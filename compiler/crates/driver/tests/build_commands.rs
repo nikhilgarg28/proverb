@@ -3153,14 +3153,16 @@ fn main() -> u32 {
 }"#;
     w.write("provider/src/lib.prvb", &provider);
     w.write("app/src/main.prvb", client);
-    success(w.run(&["check", "app"]));
+    success(w.run(&["check", "--chapter13", "app"]));
+    let out = w.run(&["run", "--chapter13", "app"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
 
     let unpacked = client.replace(
         "    read(output)",
         "    let Renamed { place, deed, value } = output;\n    value",
     );
     w.write("app/src/main.prvb", &unpacked);
-    let rejected = w.run(&["check", "app"]);
+    let rejected = w.run(&["check", "--chapter13", "app"]);
     assert!(!rejected.status.success());
     let diagnostic = text(&rejected);
     assert!(
@@ -3184,14 +3186,16 @@ fn main() -> u32 {
         );
     w.write("provider/src/lib.prvb", public_provider);
     w.write("app/src/main.prvb", &constructed);
-    success(w.run(&["check", "app"]));
+    success(w.run(&["check", "--chapter13", "app"]));
+    let out = w.run(&["run", "--chapter13", "app"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
 
     let stale = constructed.replace(
         "    let input = Renamed { place, deed, value: 42 };",
         "    let (other, other_deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place: other, deed, value: 42 };",
     );
     w.write("app/src/main.prvb", stale);
-    let rejected = w.run(&["check", "app"]);
+    let rejected = w.run(&["check", "--chapter13", "app"]);
     assert!(!rejected.status.success());
     let diagnostic = text(&rejected);
     assert!(

@@ -158,6 +158,15 @@ impl Types<'_> {
     }
 }
 
+/// The local `e` reads, through a move or a borrow.
+pub(super) fn read_local(e: &t::Expr) -> Option<t::LocalId> {
+    match &e.kind {
+        t::ExprKind::Local(l) => Some(*l),
+        t::ExprKind::Use { place, .. } | t::ExprKind::Borrow { place, .. } => read_local(place),
+        _ => None,
+    }
+}
+
 impl StepBody<'_, '_> {
     fn node(&self) -> t::NodeId {
         self.tys.d.node
@@ -224,17 +233,6 @@ impl StepBody<'_, '_> {
         }
     }
 
-    /// The local `e` reads, through a move or a borrow.
-    fn read_local(e: &t::Expr) -> Option<t::LocalId> {
-        match &e.kind {
-            t::ExprKind::Local(l) => Some(*l),
-            t::ExprKind::Use { place, .. } | t::ExprKind::Borrow { place, .. } => {
-                Self::read_local(place)
-            }
-            _ => None,
-        }
-    }
-
     fn bindings(pat: &t::Pat) -> R<Vec<t::LocalId>> {
         let binds: Vec<t::LocalId> = match &pat.kind {
             t::PatKind::Bind {
@@ -262,7 +260,7 @@ impl StepBody<'_, '_> {
             return Ok(());
         }
         // a deed moved into another name
-        if let ([to], Some(from)) = (binds.as_slice(), Self::read_local(init))
+        if let ([to], Some(from)) = (binds.as_slice(), read_local(init))
             && let Some(d) = self.deeds.remove(&from)
         {
             self.deeds.insert(*to, d);
@@ -298,7 +296,7 @@ impl StepBody<'_, '_> {
         // a logical value named: the term it stands for, wherever the
         // body names it
         if let [to] = binds.as_slice()
-            && Self::read_local(init).is_none_or(|l| !self.deeds.contains_key(&l))
+            && read_local(init).is_none_or(|l| !self.deeds.contains_key(&l))
         {
             let t = self.term(init)?;
             self.logical.push(*to);
@@ -320,20 +318,18 @@ impl StepBody<'_, '_> {
             };
             let mut out = vec![];
             for p in parts {
-                out.push(
-                    match Self::read_local(p).and_then(|l| self.deeds.remove(&l)) {
-                        Some((k, _)) => c::LArg::Perm {
-                            k,
-                            mode: c::Mode::Val,
-                        },
-                        None => {
-                            let t = self.term(p)?;
-                            c::LArg::Term {
-                                t: c::tree::id(self.st, &t),
-                            }
-                        }
+                out.push(match read_local(p).and_then(|l| self.deeds.remove(&l)) {
+                    Some((k, _)) => c::LArg::Perm {
+                        k,
+                        mode: c::Mode::Val,
                     },
-                );
+                    None => {
+                        let t = self.term(p)?;
+                        c::LArg::Term {
+                            t: c::tree::id(self.st, &t),
+                        }
+                    }
+                });
             }
             out
         };
@@ -434,7 +430,7 @@ impl Call<'_, '_> {
                 Slot::Need(i) => {
                     let need = &step.sig.needs[*i];
                     if need.perm {
-                        let Some(l) = StepBody::read_local(a) else {
+                        let Some(l) = read_local(a) else {
                             return unsupported(a.node, "a deed passed that is not a local");
                         };
                         let held = if need.mode == c::Mode::Val {

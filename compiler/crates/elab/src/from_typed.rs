@@ -39,6 +39,7 @@ mod logic;
 mod opening;
 mod order;
 mod ranges;
+mod records;
 mod search;
 mod steps;
 pub use steps::PermStep;
@@ -68,6 +69,7 @@ pub struct Member {
 /// A struct's fields in declaration order, with whether each is logical.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StructFields {
+    permissions: bool,
     pub fields: Vec<(String, bool)>,
 }
 
@@ -785,7 +787,17 @@ impl Env {
                         .iter()
                         .map(|f| (f.name.clone(), env.logical(d, f.ty)))
                         .collect();
-                    env.structs.insert(path, StructFields { fields });
+                    let permissions = s
+                        .fields
+                        .iter()
+                        .any(|f| Types::new(&env, d).is_permission(f.ty));
+                    env.structs.insert(
+                        path,
+                        StructFields {
+                            fields,
+                            permissions,
+                        },
+                    );
                     if let Some(f) = s.drop {
                         env.drop_fns.insert(d.path_of(f).to_string());
                     }
@@ -1525,14 +1537,11 @@ fn elaborate_with_reads(
                 .fields
                 .iter()
                 .map(|f| {
-                    if !matches!(tys.d.ty(f.ty), t::Ty::Proof(_)) {
+                    if !matches!(tys.d.ty(f.ty), t::Ty::Proof(_)) && !tys.is_permission(f.ty) {
                         return Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?));
                     }
                     let mut scope = logic::Scope::new(&indices, &siblings, &names);
-                    let (entry, perm) = tys.entry_type(d.node, f.ty, &mut scope)?;
-                    if perm {
-                        return unsupported(d.node, "a permission field");
-                    }
+                    let (entry, _) = tys.entry_type(d.node, f.ty, &mut scope)?;
                     Ok((f.name.clone(), c::Ty::Logical { ty: entry.core(st) }))
                 })
                 .collect::<R<Vec<_>>>()?;
@@ -3994,6 +4003,14 @@ type Closed = (c::Stmt, Vec<Origin>);
 
 /// A statement waiting for the rest of its block.
 enum Frame {
+    Put {
+        p: c::Place,
+        k: String,
+    },
+    Take {
+        p: c::Place,
+        k: String,
+    },
     Var {
         x: String,
         ty: c::Ty,
@@ -4215,6 +4232,8 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     vec![],
                     chain,
                 ),
+                Frame::Put { p, k } => (c::Stmt::Put { p, k, rest }, vec![], chain),
+                Frame::Take { p, k } => (c::Stmt::Take { p, k, rest }, vec![], chain),
                 Frame::Destruct { p } => (c::Stmt::Destruct { p, rest }, vec![], chain),
                 Frame::Hold { x, exclusive, p } => (
                     c::Stmt::Hold {
@@ -6152,6 +6171,14 @@ impl<'a> Body<'a> {
                 name: None,
             } if self.tys.is_step_call(e) => {
                 self.step_call(e, Some(pat))?;
+            }
+            t::Stmt::Let {
+                pat,
+                init: Some(e),
+                els: None,
+                name: None,
+            } if self.tys.is_permission(pat.ty) => {
+                self.bind_permission(pat, e)?;
             }
             t::Stmt::Expr(e) if self.tys.is_step_call(e) => {
                 self.step_call(e, None)?;
@@ -8367,6 +8394,9 @@ impl<'a> Body<'a> {
                 if base.is_some() {
                     return unsupported(e.node, "struct update syntax");
                 }
+                if self.holds_permissions(e.ty) {
+                    return self.construct_record(e, fields);
+                }
                 let ty = self.ty(e)?;
                 let c::Ty::Named { name, .. } = &ty else {
                     return unsupported(e.node, "a struct of this type");
@@ -9322,6 +9352,24 @@ impl<'a> Body<'a> {
         let (place, by_value) = self.matched(init)?;
         if self.ended() {
             return Ok(());
+        }
+        if by_value
+            && els.is_none()
+            && name.is_none()
+            && self.holds_permissions(init.ty)
+            && let t::PatKind::Struct { fields, .. } = &pat.kind
+        {
+            return self.destruct_record(
+                Col {
+                    place,
+                    by_value,
+                    ty: init.ty,
+                    pat,
+                    known: None,
+                    copied: false,
+                },
+                fields,
+            );
         }
         // A simple reference binding always succeeds. Emit the borrow
         // here, outside any decision-tree join, so it surrounds the
