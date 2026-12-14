@@ -51,6 +51,12 @@ The optional `demo` feature provides the example compiler.
    See the [storage contract](store/README.md). The engine omits LMDB by
    default. Enable its `lmdb` feature to use `jitter::store::Lmdb`.
 
+A test that exhausts its budget returns an error carrying
+[`isolate::TestTimeout`](src/isolate/mod.rs). The budget starts after
+the pool admits the request and includes work on demand. A timeout
+leaves the parent available for subsequent tests. Startup and linking
+errors have their own diagnostics.
+
 Language-specific checks, report encoding and decisions about AOT fallback
 belong to the embedding driver. See the [Proverb adapter](../compiler/crates/driver/src/jit.rs)
 for a second consumer.
