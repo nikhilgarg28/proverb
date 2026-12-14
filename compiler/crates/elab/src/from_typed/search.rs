@@ -834,17 +834,17 @@ fn opening(
     has_type(k, st, l, &proof, &a).then_some(proof)
 }
 
-/// Expose the component propositions of a tuple comparison to the
-/// existing conjunction rules. The kernel checks the proof at the
-/// original application, including the selected dictionaries.
-fn tuple_comparisons(
+/// Expose the component propositions of a transparent comparison to
+/// the conjunction rules. The member name is a search hint only.
+/// The kernel refuses opaque heads and checks the resulting proof at
+/// the original application, including the selected dictionaries.
+fn component_comparisons(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     term: &mut c::TmTree,
 ) {
     if let Some((name, _, _)) = spine(term)
-        && name.starts_with("std::tuple::")
         && name.ends_with("::equiv")
     {
         let id = c::tree::id(st, term);
@@ -855,12 +855,12 @@ fn tuple_comparisons(
     }
     match term {
         c::TmTree::App { f, a } => {
-            tuple_comparisons(k, st, l, f);
-            tuple_comparisons(k, st, l, a);
+            component_comparisons(k, st, l, f);
+            component_comparisons(k, st, l, a);
         }
         c::TmTree::Pi { domain, body } => {
-            tuple_comparisons(k, st, l, domain);
-            tuple_comparisons(k, st, l, body);
+            component_comparisons(k, st, l, domain);
+            component_comparisons(k, st, l, body);
         }
         _ => {}
     }
@@ -1140,7 +1140,7 @@ pub(super) fn solve(
             read_through(&defs, &g)
         };
         let mut g = g;
-        tuple_comparisons(k, st, l, &mut g);
+        component_comparisons(k, st, l, &mut g);
         if has_record_field(&g) {
             record_fields(&g)
         } else {

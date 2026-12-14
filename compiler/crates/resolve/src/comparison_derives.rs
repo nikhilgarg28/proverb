@@ -183,7 +183,7 @@ pub(super) fn expand(world: &mut World, done: usize) {
                 )
                 .unwrap();
                 if matches!(relation, "PartialEq" | "PartialEquiv") {
-                    let body = compare(decl, text, name, runtime);
+                    let body = compare(decl, text, name, runtime.then_some(path.as_str()));
                     if runtime {
                         writeln!(suffix,"fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {{ {body} }}").unwrap();
                     } else {
@@ -225,15 +225,25 @@ pub(super) fn expand(world: &mut World, done: usize) {
     }
 }
 
-fn compare(decl: Node<'_>, text: &str, name: &str, runtime: bool) -> String {
-    let (a, b, yes, no) = if runtime {
-        ("self", "other", "true", "false")
-    } else {
-        ("a", "b", "0 === 0", "0 !== 0")
+fn compare(decl: Node<'_>, text: &str, name: &str, runtime_trait: Option<&str>) -> String {
+    // Use the resolved derive path, including an import alias. Each field
+    // supplies the same comparison contract even when its operator would
+    // lower directly to a primitive, or it has an inherent method named eq.
+    let comparison = |left: String, right: String| match runtime_trait {
+        Some(path) => format!("{path}::eq(&{left}, &{right})"),
+        None => format!("{left} == {right}"),
     };
+    let runtime = runtime_trait.is_some();
+    let (a, b) = if runtime {
+        ("self", "other")
+    } else {
+        ("a", "b")
+    };
+    // Boolean literals lift to propositions in the logical implementation.
+    // Both matches then reduce to the same value on tag-only branches.
     let and = |terms: Vec<String>| {
         if terms.is_empty() {
-            yes.to_owned()
+            "true".to_owned()
         } else {
             terms.join(" && ")
         }
@@ -260,14 +270,16 @@ fn compare(decl: Node<'_>, text: &str, name: &str, runtime: bool) -> String {
                 }
                 pat
             };
-            let same = and((0..count).map(|i| format!("a{i} == b{i}")).collect());
+            let same = and((0..count)
+                .map(|i| comparison(format!("a{i}"), format!("b{i}")))
+                .collect());
             let other = if variants
                 .children()
                 .filter(|n| n.kind() == K::Variant)
                 .count()
                 > 1
             {
-                format!(", _ => {no}")
+                ", _ => false".to_owned()
             } else {
                 String::new()
             };
@@ -292,7 +304,7 @@ fn compare(decl: Node<'_>, text: &str, name: &str, runtime: bool) -> String {
             let key = f
                 .child(K::Ident)
                 .map_or_else(|| i.to_string(), |n| n.text(text).to_owned());
-            format!("{a}.{key} == {b}.{key}")
+            comparison(format!("{a}.{key}"), format!("{b}.{key}"))
         })
         .collect();
     and(fields)
