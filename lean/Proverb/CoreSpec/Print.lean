@@ -268,6 +268,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .put p k s => line ("put " ++ place p ++ " := " ++ k ++ ";") s
   | .unpack p s => line ("unpack " ++ place p ++ ";") s
   | .destruct p s => line ("destruct " ++ place p ++ ";") s
+  | .repack p lf s => line ("repack " ++ place p ++ " { " ++
+      commas (lf.map fun (f, t) => f ++ " = " ++ term t) ++ " };") s
   | .pack p [] s => line ("pack " ++ place p ++ ";") s
   | .pack p ts s => line ("pack " ++ place p ++ " using (" ++ commas (ts.map term) ++ ");") s
   | .case o h arms =>

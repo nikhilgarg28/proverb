@@ -1942,7 +1942,25 @@ def fieldPartSig (ex : Bool) : Sig :=
   { params := [("t", .mut, .named "Same" [] [])], ret := .places [(ex, .bool)] }
 def fieldPartBody (f : String) : S := .retPlaces [.field (loc "t") f] []
 
+/-- Repair the proof of a = b after replacing both with c. The value
+before the edits remains in the logic context, but its proof is stale. -/
+def repackCase (label : String) (lf : List (String × KTm)) (expect : String) : Case :=
+  let sig : Sig := { params := [("t", .mut, .named "Same" [] [])], ret := .owned .bool }
+  let field := fun f => Place.field (loc "t") f
+  let body : S := .var "x" .bool (.var "y" .bool (.unpack (loc "t")
+    (.assign (loc "x") (.replace (field "a") (.copy (field "c")))
+      (.assign (loc "y") (.replace (field "b") (.copy (field "c")))
+        (.repack (loc "t") lf (retBool true))))))
+  ⟨"repack " ++ label, sig, body, expect⟩
+
 def tupleCases : List Case := [
+  repackCase "fresh proof" [("same", refl boolTy (.field (v "t") "c"))] "ok",
+  repackCase "stale proof" [("same", .field (v "t") "same")] "core.check.construct",
+  repackCase "missing repair" [] "core.check.construct",
+  repackCase "runtime field" [("a", .field (v "t") "c"),
+    ("same", refl boolTy (.field (v "t") "c"))] "core.check.construct",
+  repackCase "duplicate field" [("same", refl boolTy (.field (v "t") "c")),
+    ("same", refl boolTy (.field (v "t") "c"))] "core.check.construct",
   ⟨"an accessor yields by &mut a field another field depends on", fieldPartSig true, fieldPartBody "a",
     "core.check.accessor-def"⟩,
   ⟨"an accessor yields by & a field another field depends on", fieldPartSig false, fieldPartBody "a", "ok"⟩,

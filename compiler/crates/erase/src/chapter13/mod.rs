@@ -388,6 +388,7 @@ pub fn statement_count(s: &c::Stmt) -> usize {
         | S::Put { rest, .. }
         | S::Unpack { rest, .. }
         | S::Destruct { rest, .. }
+        | S::Repack { rest, .. }
         | S::Pack { rest, .. }
         | S::Select { rest, .. }
         | S::SelectVal { rest, .. }

@@ -233,6 +233,10 @@ inductive Stmt (Tm LT : Type) where
   | unpack (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `destruct p; s` -/
   | destruct (p : Place Tm LT) (rest : Stmt Tm LT)
+  /-- Install checked pure terms in fields of an open record and pack it
+  in place (core.check.construct, core.check.pack). No runtime field or
+  permission is transferred and no enclosing obligation is consumed. -/
+  | repack (p : Place Tm LT) (logical : List (String × Tm)) (rest : Stmt Tm LT)
   /-- `pack p using (t..); s`; with no proofs it also closes an open trait
   value place (`core.any.close`). -/
   | pack (p : Place Tm LT) (proofs : List Tm) (rest : Stmt Tm LT)

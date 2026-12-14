@@ -1,6 +1,6 @@
 //! Restore dependent proof fields after edits to the data they describe.
-//! Reuse unpack, checked construction and clear. No new Core authority is
-//! needed, and no proof may refer to a whole value while it is open.
+//! Replace only the named proof fields. Repacking retains every runtime
+//! field and the original record's own linear and destruction obligations.
 use super::*;
 
 fn edit(stmt: &t::Stmt) -> Option<(&t::Expr, &str, Option<&t::Expr>)> {
@@ -32,6 +32,23 @@ fn edit(stmt: &t::Stmt) -> Option<(&t::Expr, &str, Option<&t::Expr>)> {
     }
 }
 
+/// Keep whole uses on the ordinary path, which diagnoses the first
+/// stale write before the use. Field reads are valid while unpacked.
+fn local_computation(e: &t::Expr, root: t::LocalId) -> bool {
+    use t::ExprKind as K;
+    let allowed = |x| local_computation(x, root);
+    match &e.kind {
+        K::Lit(_) | K::ConstLen(_) | K::Static(_) => true,
+        K::Local(id) => *id != root,
+        K::Field { base, .. } => matches!(base.kind, K::Local(_)) || allowed(base),
+        K::Index { base, index, .. } => allowed(base) && allowed(index),
+        K::Use { place, .. } | K::Borrow { place, .. } => allowed(place),
+        K::Cast { value } => allowed(value),
+        K::Call { args, .. } | K::Prim { args, .. } => args.iter().all(allowed),
+        _ => false,
+    }
+}
+
 struct Edits<'s> {
     root: &'s t::Expr,
     runtime: usize,
@@ -39,9 +56,9 @@ struct Edits<'s> {
 }
 
 impl Body<'_> {
-    /// A contiguous run of field updates followed by explicit proof
-    /// assignments. A whole use, control transfer, or intervening statement
-    /// cannot cross the run. Leave ordinary writes on their usual path.
+    /// Field updates and local computations followed by explicit proof
+    /// assignments. Lower the computations in order while the record is
+    /// open, so a use of the whole record still requires a valid invariant.
     fn edits<'s>(&self, stmts: &'s [t::Stmt]) -> Option<Edits<'s>> {
         let (root, _, _) = edit(stmts.first()?)?;
         let t::ExprKind::Local(id) = root.kind else {
@@ -57,6 +74,22 @@ impl Body<'_> {
         let mut proofs = BTreeMap::new();
         let mut runtime = 0;
         for stmt in stmts {
+            // A let-else or a borrowed binding can own the continuation.
+            // Keep those on the block path. Never defer a proof assignment
+            // past a computation which could change its meaning.
+            if proofs.is_empty()
+                && let t::Stmt::Let {
+                    pat,
+                    init: Some(init),
+                    els: None,
+                    name: None,
+                } = stmt
+                && !binds_alias(pat)
+                && local_computation(init, id)
+            {
+                runtime += 1;
+                continue;
+            }
             let Some((base, field, value)) = edit(stmt) else {
                 break;
             };
@@ -91,47 +124,7 @@ impl Body<'_> {
         };
         let p = self.place(root)?;
         let ty = self.ty(root)?;
-        if self.linear_struct(&root.ty) || self.drop_impl(&ty).is_some() {
-            return unsupported(
-                root.node,
-                "reconstructing a linear record or a record with Drop",
-            );
-        }
         let fields = self.fields_of(&ty)?;
-        // Unassigned proof fields retain their original terms. Capture
-        // them before opening and recheck each one at reconstruction.
-        // In particular, no solver may silently replace a stale proof.
-        let mut inherited = BTreeMap::new();
-        if fields
-            .iter()
-            .any(|(f, u)| u.is_logical() && !proofs.contains_key(f.as_str()))
-        {
-            let c::TmTree::ShapeTy { s } = self.tys.snapshot_type(root.node, root.ty)? else {
-                return unsupported(root.node, "a record without a structural snapshot");
-            };
-            let x = self.fresh("before");
-            let Some(snapshot) = self.place_snapshot(&p) else {
-                return unsupported(root.node, "a dependent write through this place");
-            };
-            let value = self.id(&snapshot);
-            let ty = c::LogicalTy::Snap {
-                s: c::tree::shape_id(self.st, &s),
-            };
-            self.push(Frame::LetE {
-                x: x.clone(),
-                ty,
-                value,
-            });
-            for (f, u) in &fields {
-                if u.is_logical() && !proofs.contains_key(f.as_str()) {
-                    let proof = c::TmTree::Field {
-                        t: Box::new(c::tree::var(&x)),
-                        f: f.clone(),
-                    };
-                    inherited.insert(f.clone(), self.id(&proof));
-                }
-            }
-        }
         let depth = self.seg.flow.scope.len();
         self.push(Frame::Unpack { p: p.clone() });
         for stmt in &stmts[..runtime] {
@@ -140,49 +133,18 @@ impl Body<'_> {
                 return Ok(runtime + proofs.len());
             }
         }
-        let mut values = vec![];
+        // Write the named proof fields in declaration order. Repack
+        // checks the actual type of every untouched field at its new
+        // indices. An implicit hole may never replace stale evidence.
         let mut logical = vec![];
         for (f, u) in fields {
-            if u.is_logical() {
-                let proof = match proofs.get(f.as_str()) {
-                    Some(rhs) => self.logic_id(rhs)?,
-                    None => inherited[&f],
-                };
-                logical.push((f, proof));
-            } else {
-                let q = c::Place::Field {
-                    p: Box::new(p.clone()),
-                    f: f.clone(),
-                };
-                values.push((
-                    f,
-                    if self.copy(&u) {
-                        c::Operand::Copy { p: q }
-                    } else {
-                        c::Operand::Move { p: q }
-                    },
-                ));
+            if u.is_logical()
+                && let Some(rhs) = proofs.get(f.as_str())
+            {
+                logical.push((f, self.logic_id(rhs)?));
             }
         }
-        let tmp = self.temp(ty.clone());
-        let next = c::Place::Loc { x: tmp.clone() };
-        self.write_at(
-            root.node,
-            next.clone(),
-            c::RVal::Struct {
-                ty: ty.clone(),
-                fields: values,
-                logical,
-            },
-        );
-        self.push(Frame::Clear { p: p.clone() });
-        let o = if self.copy(&ty) {
-            c::Operand::Copy { p: next }
-        } else {
-            self.seg.flow.whole.remove(&tmp);
-            c::Operand::Move { p: next }
-        };
-        self.write_at(root.node, p, c::RVal::Use { o });
+        self.push(Frame::Repack { p, logical });
         self.end_temps(depth)?;
         Ok(runtime + proofs.len())
     }

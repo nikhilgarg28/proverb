@@ -164,6 +164,7 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
         | Stmt::Put { p, rest, .. }
         | Stmt::Unpack { p, rest }
         | Stmt::Destruct { p, rest }
+        | Stmt::Repack { p, rest, .. }
         | Stmt::Pack { p, rest, .. }
         | Stmt::Select { p, rest, .. }
         | Stmt::Hold { p, rest, .. } => {
@@ -230,6 +231,7 @@ pub(crate) fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u
                 | Stmt::Put { rest, .. }
                 | Stmt::Unpack { rest, .. }
                 | Stmt::Destruct { rest, .. }
+                | Stmt::Repack { rest, .. }
                 | Stmt::Pack { rest, .. }
                 | Stmt::Select { rest, .. }
                 | Stmt::SelectVal { rest, .. }

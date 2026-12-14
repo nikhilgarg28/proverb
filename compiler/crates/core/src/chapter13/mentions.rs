@@ -155,6 +155,16 @@ impl Stmt {
                     }
                     rest
                 }
+                Stmt::Repack {
+                    p: q,
+                    logical,
+                    rest,
+                } => {
+                    if q.mentions(p) || logical.iter().any(|(_, t)| p.tm(t)) {
+                        return true;
+                    }
+                    rest
+                }
                 Stmt::Pack { p: q, proofs, rest } => {
                     if q.mentions(p) || terms(proofs, p) {
                         return true;

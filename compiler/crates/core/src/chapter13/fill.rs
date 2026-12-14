@@ -220,6 +220,11 @@ impl Stmt {
                     terms(apart, m);
                     rest
                 }
+                Stmt::Repack { p, logical, rest } => {
+                    p.map(m);
+                    logical.iter_mut().for_each(|(_, t)| *t = m.tm(*t));
+                    rest
+                }
                 Stmt::Pack { p, proofs, rest } => {
                     p.map(m);
                     terms(proofs, m);

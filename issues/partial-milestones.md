@@ -119,8 +119,11 @@ conversion. The caller cannot supply a representation witness.
   Recheck preserved and replacement evidence before the next whole use.
 - [x] Check the final slot tag and exact linear payload after a repair
   through a mutable record parameter.
-- [ ] Extend repair across intervening statements and to records with
-  their own linear or destruction obligation.
+- [x] Repair across straight-line local computations and preserve the
+  enclosing record's own linear or destruction obligation. Reject a
+  stale proof, a whole read while open and missing consumption.
+- [ ] Handle repairs across branches and borrowed bindings where the
+  ordinary join and loan rules allow them.
 - [x] Check a single in-place Filling implementation with a quantified
   full prefix and empty suffix across lengths, including zero.
 - [ ] Give push a checked contract preserving all earlier payloads
@@ -486,3 +489,20 @@ and complete relates every output element to its slot on entry. A
 separate proof that every earlier payload survives a push exceeded the
 memory budget in an initial experiment. The runtime ordering check
 does not establish that postcondition.
+
+### 2026-12-13, in-place proof fields
+
+Core now checks the installation of pure proof terms and packing in one
+step. It keeps the existing runtime fields and rechecks untouched fields
+at the current sibling values. The original record retains its own linear
+or destruction obligation. This implements `core.check.construct` and
+`core.check.pack` without a temporary or a new trusted operation.
+
+Five new Lean cases cover fresh, stale, missing, duplicate and runtime
+field updates. The compiler agreed with the model on all 794 programs.
+The linear, destructor and intervening computation probes returned 3,
+12 and 7 on LLVM, Cranelift and C. Losing a required ticket or the
+enclosing obligation fails with P0311. A whole read during the repair
+fails with P0313. All 44 isolated release comparisons still matched.
+The [two-push timing](../perf/runtime/SLOTS.md#public-sequential-builder)
+shows an overhead on Cranelift for the complete API.

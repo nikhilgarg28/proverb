@@ -3421,6 +3421,80 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let s1 = self.writes(s, &rp, opened)?;
                 Ok(Some((s1, rest)))
             }
+            Stmt::Repack { p, logical, rest } => {
+                let (rp, t, c) = self.place(&s, p)?;
+                let Content::Opened(cs, _) = c else {
+                    fail!(Rule::CheckPack, "the place is not open")
+                };
+                let Some(fs) = k.fields_of(self.st, &t) else {
+                    fail!(Rule::CheckPack, "not a struct")
+                };
+                need!(
+                    cs.iter().map(|e| &e.0).eq(fs.iter().map(|e| &e.0)),
+                    Rule::CheckPack,
+                    "the open fields are not the struct's"
+                );
+                need!(
+                    cs.iter()
+                        .filter(|c| lookup(logical, c.0.as_str()).is_some())
+                        .map(|e| &e.0)
+                        .eq(logical.iter().map(|e| &e.0)),
+                    Rule::CheckConstruct,
+                    "the proof fields are repeated, unknown or out of order"
+                );
+                // Capture all current values, then fill holes in declaration
+                // order, as for a struct literal. The final pass checks the
+                // whole record at the resulting substitution.
+                let mut inst = Inst {
+                    types: vec![],
+                    terms: vec![],
+                    params: vec![],
+                };
+                for (f, _, content) in &cs {
+                    let Content::Whole(v) = content else {
+                        fail!(Rule::CheckPack, "the field {f} is not whole")
+                    };
+                    inst.terms.push((f.clone(), *v));
+                }
+                for (i, (f, u)) in fs.iter().enumerate() {
+                    if let Some(x) = lookup(logical, f.as_str())
+                        && let Ty::Logical { ty: a } = u
+                        && !k.is_perm(a)
+                    {
+                        let want = k.subst(self.st, &inst, a);
+                        inst.terms[i].1 = self.term_here(&s, x, &want)?;
+                    }
+                }
+                need!(
+                    cs.iter().zip(&fs).zip(&inst.terms).all(
+                        |(((_, actual, _), (f, declared)), (_, term))| {
+                            if lookup(logical, f.as_str()).is_none() {
+                                let want = k.subst_ty(self.st, &inst, declared);
+                                return k.conv_ty(self.st, actual, &want);
+                            }
+                            let (Ty::Logical { ty: old }, Ty::Logical { ty: new }) =
+                                (actual, declared)
+                            else {
+                                return false;
+                            };
+                            !k.is_perm(old) && !k.is_perm(new) && {
+                                let want = k.subst(self.st, &inst, new);
+                                k.has_type(self.st, &s.logic, term, &want)
+                            }
+                        }
+                    ),
+                    Rule::CheckConstruct,
+                    "a field is stale or its new term does not check"
+                );
+                need!(
+                    self.can_write(&s, &rp),
+                    Rule::CheckHold,
+                    "the place is held, or is not exclusive"
+                );
+                let v = k.struct_(self.st, &t, &inst.terms);
+                let s1 = self.writes(s, &rp, Content::Whole(v))?;
+                Ok(Some((s1, rest)))
+            }
             Stmt::Pack { p, proofs, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 if let Content::AnyOpen(m, at_open, _, payload) = c {

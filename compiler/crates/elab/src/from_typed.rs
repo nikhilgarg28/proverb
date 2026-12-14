@@ -3689,6 +3689,10 @@ enum Frame {
     Unpack {
         p: c::Place,
     },
+    Repack {
+        p: c::Place,
+        logical: Vec<(String, c::Tm)>,
+    },
     /// Close an open struct whose fields are all whole (`core.check.pack`).
     Pack {
         p: c::Place,
@@ -3868,6 +3872,9 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     vec![],
                     chain,
                 ),
+                Frame::Repack { p, logical } => {
+                    (c::Stmt::Repack { p, logical, rest }, vec![], chain)
+                }
                 Frame::Pack { p } => (
                     c::Stmt::Pack {
                         p,

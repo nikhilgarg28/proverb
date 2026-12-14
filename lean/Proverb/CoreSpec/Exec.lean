@@ -1456,6 +1456,29 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       (.opened (fs.map fun e =>
         (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) false)
     inRest <| checkStmt sig J S1 s
+  | .repack p lf s => do
+    let (rp, T, c) ← place K D O S p
+    let .opened cs _ := c | throw (err "core.check.pack" "the place is not open")
+    let some fs := D.fieldsOf T | throw (err "core.check.pack" "not a struct")
+    need (cs.map Prod.fst == fs.map Prod.fst) (err "core.check.pack" "the open fields are not the struct's")
+    need ((cs.filter (fun e => (lf.lookup e.1).isSome)).map Prod.fst == lf.map Prod.fst)
+      (err "core.check.construct" "the proof fields are repeated, unknown or out of order")
+    let terms ← cs.mapM fun e => do
+      let .whole t := e.2.2 | throw (err "core.check.pack" s!"the field {e.1} is not whole")
+      pure (e.1, (lf.lookup e.1).getD t)
+    let σ : Inst Tm LT := { terms }
+    need (cs.all fun e =>
+        match fs.lookup e.1, lf.lookup e.1 with
+        | some U, none => O.convTy S.logic [] e.2.1 (K.substTy σ U)
+        | some (.logical B), some t =>
+          match e.2.1 with
+          | .logical A => !K.isPerm A && !K.isPerm B && O.hasType S.logic t (K.subst σ B)
+          | _ => false
+        | _, _ => false)
+      (err "core.check.construct" "a field is stale or its new term does not check")
+    need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")
+    let S1 ← writes K D O S rp (.whole (K.struct T terms))
+    inRest <| checkStmt sig J S1 s
   | .pack p proofs s => do
     let (rp, T, c) ← place K D O S p
     if let .anyOpen m t _ pc := c then
@@ -1833,7 +1856,7 @@ partial def erasedBody : Stmt Tm LT → Chk Unit
   | .assign p r s => do noStatic p.noStatic; erasedRVal D r; erasedBody s
   | .letE _ _ _ s | .endE _ s | .release _ _ s => erasedBody s
   | .clear p s => do noStatic p.noStatic; erasedBody s
-  | .take _ p s | .put p _ s | .unpack p s | .destruct p s | .pack p _ s | .select p _ _ s
+  | .take _ p s | .put p _ s | .unpack p s | .destruct p s | .repack p _ s | .pack p _ s | .select p _ _ s
   | .hold _ _ p _ s => do noStatic p.noStatic; erasedBody s
   | .case o _ arms => do noStatic o.noStatic; for a in arms do erasedBody a.2.2
   | .selectVal o _ _ _ _ s => do noStatic o.noStatic; erasedBody s

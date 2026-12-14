@@ -3278,7 +3278,7 @@ def rvalTys : RVal KTm KTy → List Ty
 partial def stmtTys : Stmt KTm KTy → List Ty
   | .var _ T s => T :: stmtTys s
   | .assign _ r s => rvalTys r ++ stmtTys s
-  | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
+  | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s | .repack _ _ s | .pack _ _ s
   | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => stmtTys s
   | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => targetTys f ++ stmtTys s

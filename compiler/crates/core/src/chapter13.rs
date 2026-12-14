@@ -606,6 +606,12 @@ pub enum Stmt {
         p: Place,
         rest: Box<Stmt>,
     },
+    /// Update checked logical fields in place, then pack the record.
+    Repack {
+        p: Place,
+        logical: Vec<(String, Tm)>,
+        rest: Box<Stmt>,
+    },
     Pack {
         p: Place,
         proofs: Vec<Tm>,

@@ -2488,6 +2488,7 @@ fn body_targets<'s>(st: &'s c::Stmt, out: &mut Vec<&'s c::Target>) {
         | S::Put { rest, .. }
         | S::Unpack { rest, .. }
         | S::Destruct { rest, .. }
+        | S::Repack { rest, .. }
         | S::Pack { rest, .. }
         | S::Select { rest, .. }
         | S::SelectVal { rest, .. }

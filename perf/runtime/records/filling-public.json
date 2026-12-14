@@ -1,0 +1,538 @@
+{
+  "driver": "7de059e4773de92be71a550c9e37176fa40e16c5e93802a6371ea006eb004d5c",
+  "cpu": 4,
+  "jobs": {
+    "direct-llvm": {
+      "ns": [
+        1.9308527431108693,
+        1.5042859528986585,
+        1.8361194155348692,
+        1.4072970572011934,
+        2.0978256771470525,
+        1.4003726071201898,
+        1.409556857958572,
+        1.462693333648232,
+        1.5122338116615024
+      ],
+      "source_sha256": "6694df0fc4d127a521155056eab5e9a687344c39757f08058adc657f207cb67e",
+      "object_sha256": "31764f71cfc30c065cd79725079a54fd4cfbc71f388faa6469c9c5306c0a6935",
+      "build": {
+        "artifact": "/workspace/proverb/perf/runtime/build/filling/direct-llvm.o",
+        "backend": "llvm",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "release",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 1.527007,
+            "stage": "package-resolution"
+          },
+          {
+            "ms": 0.26699,
+            "stage": "package-graph"
+          },
+          {
+            "ms": 355.429067,
+            "stage": "cache-context"
+          },
+          {
+            "ms": 4.749744,
+            "stage": "load-modules"
+          },
+          {
+            "ms": 0.0,
+            "recomputed": 0,
+            "reused": 1,
+            "stage": "parse-files"
+          },
+          {
+            "ms": 0.14557799999999999,
+            "stage": "dependency-trust"
+          },
+          {
+            "ms": 263.657016,
+            "stage": "std-prefix"
+          },
+          {
+            "ms": 17.430208,
+            "stage": "resolve"
+          },
+          {
+            "ms": 500.007886,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 127.70753800000001,
+            "stage": "std-load"
+          },
+          {
+            "ms": 1.545525,
+            "stage": "chapter13-frontend"
+          },
+          {
+            "ms": 20.456283,
+            "stage": "generic-growth"
+          },
+          {
+            "ms": 5.2374730000000005,
+            "stage": "chapter13-check"
+          },
+          {
+            "ms": 4.328764,
+            "stage": "chapter13-erase"
+          },
+          {
+            "ms": 0.360208,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 2.692497,
+            "stage": "codegen-llvm"
+          },
+          {
+            "ms": 31.681252,
+            "stage": "llvm-verify"
+          },
+          {
+            "ms": 33.015508,
+            "stage": "llvm-optimize"
+          },
+          {
+            "ms": 2.945105,
+            "stage": "llvm-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.209984,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.483413,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 1388.437774
+      },
+      "direct_calls": {
+        "pair": []
+      },
+      "text_bytes": 12,
+      "text_sha256": "967f059c116ed5d7ab87d4a39c2e563a3ed582234888eb41d14e0a244eafe7cd",
+      "calls": 28114868
+    },
+    "direct-cranelift": {
+      "ns": [
+        4.429218127211187,
+        7.3507533710356645,
+        5.870568221283805,
+        4.388496809912852,
+        4.6806221743433385,
+        4.841748369745751,
+        4.416921528974607,
+        4.930332072733918,
+        4.686770902860103
+      ],
+      "source_sha256": "6694df0fc4d127a521155056eab5e9a687344c39757f08058adc657f207cb67e",
+      "object_sha256": "ddb30dca00e93ac9376036c79846fde4cb13f74c1d7f4cdfc9fe26e6d928f026",
+      "build": {
+        "artifact": "/workspace/proverb/perf/runtime/build/filling/direct-cranelift.o",
+        "backend": "cranelift",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "release",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.7198070000000001,
+            "stage": "package-resolution"
+          },
+          {
+            "ms": 0.172197,
+            "stage": "package-graph"
+          },
+          {
+            "ms": 73.052493,
+            "stage": "cache-context"
+          },
+          {
+            "ms": 0.27394,
+            "stage": "load-modules"
+          },
+          {
+            "ms": 0.0,
+            "recomputed": 0,
+            "reused": 1,
+            "stage": "parse-files"
+          },
+          {
+            "ms": 0.008283,
+            "stage": "dependency-trust"
+          },
+          {
+            "ms": 68.91839499999999,
+            "stage": "std-prefix"
+          },
+          {
+            "ms": 3.060507,
+            "stage": "resolve"
+          },
+          {
+            "ms": 232.942616,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 110.898807,
+            "stage": "std-load"
+          },
+          {
+            "ms": 1.3558279999999998,
+            "stage": "chapter13-frontend"
+          },
+          {
+            "ms": 16.318005,
+            "stage": "generic-growth"
+          },
+          {
+            "ms": 4.8195369999999995,
+            "stage": "chapter13-check"
+          },
+          {
+            "ms": 4.07852,
+            "stage": "chapter13-erase"
+          },
+          {
+            "ms": 0.7880590000000001,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 41.055743,
+            "stage": "codegen-cranelift"
+          },
+          {
+            "ms": 0.0,
+            "stage": "native-lower-work",
+            "work_ms": 4.800567
+          },
+          {
+            "ms": 0.0,
+            "stage": "native-compile-work",
+            "work_ms": 34.12704100000001
+          },
+          {
+            "ms": 0.0,
+            "recomputed": 201,
+            "reused": 0,
+            "stage": "native-functions"
+          },
+          {
+            "ms": 0.23665399999999998,
+            "stage": "native-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.183334,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.09816599999999999,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 566.1162330000001
+      },
+      "direct_calls": {
+        "pair": [
+          "pv_f559"
+        ],
+        "pv_f559": []
+      },
+      "text_bytes": 26020,
+      "text_sha256": "e10d46309f11b9a332f2fb3b2654a70e09d7874f37965922cd4e2732d90c3707",
+      "calls": 11644196
+    },
+    "public-llvm": {
+      "ns": [
+        1.8927404432841117,
+        1.4275818849686013,
+        1.7111299040473562,
+        1.4675314790254672,
+        1.4768688556674814,
+        1.4203726152397964,
+        1.5255216559490257,
+        1.4684839691010536,
+        1.604238942754533
+      ],
+      "source_sha256": "5191ca48add45d978fb927b757466f9682c685a40f1a27b1c1c5ff6e0168dca5",
+      "object_sha256": "31764f71cfc30c065cd79725079a54fd4cfbc71f388faa6469c9c5306c0a6935",
+      "build": {
+        "artifact": "/workspace/proverb/perf/runtime/build/filling/public-llvm.o",
+        "backend": "llvm",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "release",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.85627,
+            "stage": "package-resolution"
+          },
+          {
+            "ms": 0.183394,
+            "stage": "package-graph"
+          },
+          {
+            "ms": 71.316452,
+            "stage": "cache-context"
+          },
+          {
+            "ms": 0.252878,
+            "stage": "load-modules"
+          },
+          {
+            "ms": 0.0,
+            "recomputed": 0,
+            "reused": 1,
+            "stage": "parse-files"
+          },
+          {
+            "ms": 0.007421,
+            "stage": "dependency-trust"
+          },
+          {
+            "ms": 67.445763,
+            "stage": "std-prefix"
+          },
+          {
+            "ms": 2.5502540000000002,
+            "stage": "resolve"
+          },
+          {
+            "ms": 230.823291,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 124.116329,
+            "stage": "std-load"
+          },
+          {
+            "ms": 1.3309909999999998,
+            "stage": "chapter13-frontend"
+          },
+          {
+            "ms": 29.927339,
+            "stage": "generic-growth"
+          },
+          {
+            "ms": 842.8186410000001,
+            "stage": "chapter13-check"
+          },
+          {
+            "ms": 28.749027,
+            "stage": "chapter13-erase"
+          },
+          {
+            "ms": 0.48199099999999995,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 2.430656,
+            "stage": "codegen-llvm"
+          },
+          {
+            "ms": 28.300546,
+            "stage": "llvm-verify"
+          },
+          {
+            "ms": 31.223899,
+            "stage": "llvm-optimize"
+          },
+          {
+            "ms": 2.2906060000000004,
+            "stage": "llvm-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.401881,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.600679,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 1475.927695
+      },
+      "direct_calls": {
+        "pair": []
+      },
+      "text_bytes": 12,
+      "text_sha256": "967f059c116ed5d7ab87d4a39c2e563a3ed582234888eb41d14e0a244eafe7cd",
+      "calls": 35643416
+    },
+    "public-cranelift": {
+      "ns": [
+        13.404802957280255,
+        14.816180647127013,
+        15.76539047863105,
+        13.140138128152174,
+        12.776835663718332,
+        15.406293351063026,
+        12.782860042716718,
+        14.035276352149607,
+        13.884355127872709
+      ],
+      "source_sha256": "5191ca48add45d978fb927b757466f9682c685a40f1a27b1c1c5ff6e0168dca5",
+      "object_sha256": "6f34efb247caa2e539dea8f09ccb3608213c8a818bef5519ea8f3121c3d8ae73",
+      "build": {
+        "artifact": "/workspace/proverb/perf/runtime/build/filling/public-cranelift.o",
+        "backend": "cranelift",
+        "command": "build",
+        "compiler": "0.0.0",
+        "emit": "obj",
+        "host": "x86_64-linux",
+        "profile": "release",
+        "schema": 1,
+        "stages": [
+          {
+            "ms": 0.817473,
+            "stage": "package-resolution"
+          },
+          {
+            "ms": 0.16147199999999998,
+            "stage": "package-graph"
+          },
+          {
+            "ms": 74.11668,
+            "stage": "cache-context"
+          },
+          {
+            "ms": 0.16529700000000003,
+            "stage": "load-modules"
+          },
+          {
+            "ms": 0.0,
+            "recomputed": 0,
+            "reused": 1,
+            "stage": "parse-files"
+          },
+          {
+            "ms": 0.008072,
+            "stage": "dependency-trust"
+          },
+          {
+            "ms": 71.639995,
+            "stage": "std-prefix"
+          },
+          {
+            "ms": 2.90186,
+            "stage": "resolve"
+          },
+          {
+            "ms": 222.680513,
+            "stage": "typecheck"
+          },
+          {
+            "ms": 112.904601,
+            "stage": "std-load"
+          },
+          {
+            "ms": 1.452563,
+            "stage": "chapter13-frontend"
+          },
+          {
+            "ms": 20.618036999999998,
+            "stage": "generic-growth"
+          },
+          {
+            "ms": 299.974264,
+            "stage": "chapter13-check"
+          },
+          {
+            "ms": 5.494508000000001,
+            "stage": "chapter13-erase"
+          },
+          {
+            "ms": 0.424795,
+            "stage": "backend-prepare"
+          },
+          {
+            "ms": 39.292035000000006,
+            "stage": "codegen-cranelift"
+          },
+          {
+            "ms": 0.0,
+            "stage": "native-lower-work",
+            "work_ms": 3.5956209999999995
+          },
+          {
+            "ms": 0.0,
+            "stage": "native-compile-work",
+            "work_ms": 33.87250899999999
+          },
+          {
+            "ms": 0.0,
+            "recomputed": 205,
+            "reused": 0,
+            "stage": "native-functions"
+          },
+          {
+            "ms": 0.282522,
+            "stage": "native-object"
+          },
+          {
+            "ms": 0.0,
+            "stage": "c-compile"
+          },
+          {
+            "ms": 0.223475,
+            "stage": "write-artifact"
+          },
+          {
+            "ms": 0.589071,
+            "stage": "publish-artifact"
+          }
+        ],
+        "success": true,
+        "threads": 0,
+        "total_ms": 861.777421
+      },
+      "direct_calls": {
+        "pair": [
+          "pv_f559"
+        ],
+        "pv_f559": [
+          "pv_f561",
+          "pv_f561",
+          "pv_f562"
+        ],
+        "pv_f562": [],
+        "pv_f561": []
+      },
+      "text_bytes": 26258,
+      "text_sha256": "46ced2a207099ff6bd200636b1686883dcc6a427b40433a4fef52ea2767882bf",
+      "calls": 3964724
+    }
+  }
+}

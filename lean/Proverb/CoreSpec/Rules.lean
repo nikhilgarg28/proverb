@@ -598,6 +598,7 @@ inductive ErasedBody : Stmt Tm LT → Prop
   | put {p k s} : p.noStatic = true → ErasedBody s → ErasedBody (.put p k s)
   | unpack {p s} : p.noStatic = true → ErasedBody s → ErasedBody (.unpack p s)
   | destruct {p s} : p.noStatic = true → ErasedBody s → ErasedBody (.destruct p s)
+  | repack {p lf s} : p.noStatic = true → ErasedBody s → ErasedBody (.repack p lf s)
   | pack {p ts s} : p.noStatic = true → ErasedBody s → ErasedBody (.pack p ts s)
   | case {o h arms} : o.noStatic = true → (∀ a ∈ arms, ErasedBody a.2.2) →
       ErasedBody (.case o h arms)
@@ -627,7 +628,7 @@ def ErasedSig (fs : FnSig Tm LT) : Prop :=
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .repack _ _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s =>
     s.callees
   | .assign _ (.call f ..) s => f.callee :: s.callees
@@ -647,7 +648,7 @@ declarations answer for as for its own type parameters (`Decls`,
 `core.any.open`). -/
 partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
   | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .repack _ _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.openedScope
@@ -907,6 +908,25 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
             (K.lenOf (.lit i)) (K.literalBound i n)))) false) S1 →
       Checks J S1 s →
       Checks J S (.destruct p s)
+  /-- A sequence of pure field assignments followed by pack. Only the
+  proof fields named in lf change. Preserve every other field's actual
+  type, including the indices of any permission. -/
+  | repack {J S S1 p rp T cs ob fs ts lf σ s} :
+      PlaceOk K D S p rp T (.opened cs ob) → D.fieldsOf T = some fs →
+      cs.map Prod.fst = fs.map Prod.fst →
+      (cs.filter (fun e => (lf.lookup e.1).isSome)).map Prod.fst = lf.map Prod.fst →
+      Forall₂ (fun (c : String × CTy Tm LT × Content Tm LT) t => c.2.2 = .whole t) cs ts →
+      σ = ({ terms := ((cs.map Prod.fst).zip ts).map fun (f, t) =>
+        (f, (lf.lookup f).getD t) } : Inst Tm LT) →
+      (∀ c ∈ cs, ∀ U, fs.lookup c.1 = some U →
+        match lf.lookup c.1 with
+        | none => K.convTy S.logic [] c.2.1 (K.substTy σ U)
+        | some t => ∃ A B, c.2.1 = .logical A ∧ U = .logical B ∧
+          K.isPerm A = false ∧ K.isPerm B = false ∧ K.hasType S.logic t (K.subst σ B)) →
+      S.canWrite K rp →
+      Writes K D S rp (.whole (K.struct T σ.terms)) S1 →
+      Checks J S1 s →
+      Checks J S (.repack p lf s)
   /-- `core.check.pack`: no field is moved-out, and each field's type equals
   its declared type at the fields' values, given the proofs. -/
   | pack {J S S1 p rp T cs ob fs ts proofs s} :

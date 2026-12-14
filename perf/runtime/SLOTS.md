@@ -360,3 +360,37 @@ taskset -c 2 python3 perf/runtime/compare_filling.py /tmp/after/proverb \
     --before /tmp/before/proverb --cpu 2 --codegen-rounds 8 \
     --output /tmp/writes-pinned.json
 ```
+
+## Public sequential builder
+
+[The two-push run](records/filling-public.json) exercises
+`std::partial::Filling<u32, 2>` with the same register inputs and
+weighted sum as the direct arithmetic control. The program checks
+five inputs before timing. Both the builds and the nine shuffled
+runtime samples per job used CPU 4 on an AMD EPYC 9V74 under x86-64 Linux.
+
+| Release backend | Direct median | Public builder median | Direct / builder Chapter 13 checking |
+| --- | ---: | ---: | ---: |
+| LLVM | 1.50 ns | 1.48 ns | 5.2 / 842.8 ms |
+| Cranelift | 4.69 ns | 13.88 ns | 4.8 / 300.0 ms |
+
+LLVM emitted the same text bytes for both programs. The small difference
+in the samples is noise. Cranelift's wrapper calls the implementation in
+both programs. Only the builder makes two more calls to push and a call
+to complete. The latter moves the record through stack temporaries
+before returning the array. Isolated open and finish still match a direct
+move in the [object checks](../partial/forward.py). A whole builder
+includes cursor updates, calls and argument and result placement.
+
+Each compiler timing is one observation with a warm sysroot and a
+development build of the compiler, including unoptimized elaboration
+and driver crates. Other checks were running on the same machine.
+Chapter 13 checking precedes backend selection for these operations.
+The observed spread in checking times does not establish a backend
+difference. An earlier run during other builds measured 2.60 / 2.97 ns
+on LLVM and 9.05 / 27.52 ns on Cranelift, with the same code hashes.
+
+```sh
+taskset -c 4 python3 perf/runtime/compare_filling.py "$PROVERB" \
+    --public --cpu 4 --output /tmp/filling-public.json
+```

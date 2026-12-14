@@ -6882,6 +6882,133 @@ fn main() -> u32 {
 }
 
 #[test]
+fn partial_values_repair_preserves_the_enclosing_obligation() {
+    let w = Workspace::new();
+    let linear = r#"
+#[derive(!Discard)]
+pub struct Limited { pub n: u32, pub small: @(n <= 4u32) }
+pub fn set(b: &mut Limited) {
+    b.n = 3;
+    b.small = _;
+}
+fn main() -> u32 {
+    let mut b = Limited { n: 1, small: _ };
+    set(&mut b);
+    let Limited { n: x, .. } = b;
+    x
+}
+"#;
+    let destructor = r#"
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+pub struct Limited { pub t: Ticket, pub n: u32, pub small: @(n <= 4u32) }
+impl Drop for Limited {
+    fn drop(&mut self) { let Ticket { x: _x } = self.t; }
+}
+pub fn set(b: &mut Limited) {
+    b.n = 3;
+    b.small = _;
+}
+fn main() -> u32 {
+    let mut b = Limited { t: Ticket { x: 9 }, n: 1, small: _ };
+    set(&mut b);
+    b.t.x.wrapping_add(b.n)
+}
+"#;
+    for (program, expected) in [(linear, 3), (destructor, 12)] {
+        w.write("repack.prvb", program);
+        for backend in ["llvm", "cranelift", "c"] {
+            success(w.run(&[
+                "build",
+                "repack.prvb",
+                "--chapter13",
+                "--profile",
+                "release",
+                "--backend",
+                backend,
+                "-o",
+                "repack",
+            ]));
+            assert_eq!(
+                Command::new(w.0.join("repack")).status().unwrap().code(),
+                Some(expected),
+                "{backend}"
+            );
+        }
+    }
+    for (bad, code) in [
+        (
+            linear.replace("let Limited { n: x, .. } = b;\n    x", "b.n"),
+            "P0311",
+        ),
+        (destructor.replace("b.n = 3;", "b.n = 5;"), "P0312"),
+    ] {
+        w.write("repack.prvb", bad);
+        let out = w.run(&["check", "repack.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_repair_keeps_local_computations_in_order() {
+    let w = Workspace::new();
+    let program = r#"
+pub struct Bounded { pub len: usize, pub full: @(len <= 4usize) }
+fn step(count: &mut u32, n: usize) -> (result: usize)
+    gives(@(result === n)) { count = count.wrapping_add(1); n }
+pub fn set(b: &mut Bounded, count: &mut u32) -> usize {
+    b.len = 3;
+    let x = step(&mut count, b.len);
+    b.len = x;
+    b.full = _;
+    x
+}
+fn main() -> u32 {
+    let mut b = Bounded { len: 0, full: _ };
+    let mut count: u32 = 0;
+    let x = set(&mut b, &mut count);
+    if x == 3usize && b.len == 3usize { count.wrapping_add(6) } else { 0 }
+}
+"#;
+    w.write("repair-let.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "repair-let.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "repair-let",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("repair-let"))
+                .status()
+                .unwrap()
+                .code(),
+            Some(7),
+            "{backend}"
+        );
+    }
+    w.write(
+        "repair-let.prvb",
+        program.replace("b.len = x;", "b.len = 5;"),
+    );
+    let out = w.run(&["check", "repair-let.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
 fn partial_values_repair_checks_the_new_values_and_preserves_independent_proofs() {
     let w = Workspace::new();
     let program = r#"

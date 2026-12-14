@@ -1454,7 +1454,7 @@ impl Fx<'_, '_> {
                 | c::Stmt::Put { rest, .. }
                 | c::Stmt::Unpack { rest, .. }
                 | c::Stmt::Destruct { rest, .. }
-                | c::Stmt::Pack { rest, .. }
+                | c::Stmt::Repack { rest, .. } | c::Stmt::Pack { rest, .. }
                 | c::Stmt::Select { rest, .. }
                 // `clear p` (RFC 0032) ends a plain value: no run-time effect.
                 | c::Stmt::Clear { rest, .. } => rest,

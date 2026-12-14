@@ -49,8 +49,10 @@ def main():
     parser.add_argument("driver", type=Path)
     parser.add_argument("--before", type=Path,
                         help="Include the previous compiler in the same shuffled rounds")
+    parser.add_argument("--public", action="store_true",
+                        help="Compare the standard Filling<u32, 2> with direct arithmetic")
     parser.add_argument("--codegen-rounds", type=int, default=0,
-                        help="Alternate extra Cranelift builds of the quantified example")
+                        help="Alternate extra Cranelift builds of the selected builder")
     parser.add_argument("--cpu", required=True, type=int)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
@@ -73,6 +75,15 @@ def main():
         builder = builder.replace(original, replacement)
     quantified = quantified_builder(2) + "\n" + entry + builder.split(entry)[1]
     direct = entry + " first.wrapping_mul(10).wrapping_add(second) }\n"
+    programs = [("direct", direct)]
+    repeated = "public" if args.public else "quantified"
+    if args.public:
+        # Use the same pushes, completion and arithmetic as both local
+        # examples, changing only which type provides the operations.
+        public = "use std::partial::Filling;\n" + entry + builder.split(entry)[1]
+        programs.append(("public", public.replace("Filling<u32>", "Filling<u32, 2>")))
+    else:
+        programs.extend([("push", builder), ("quantified", quantified)])
     adapter = out / "inputs.c"
     adapter.write_text("""#include <stdint.h>
 extern uint32_t pair(uint32_t, uint32_t);
@@ -85,7 +96,7 @@ uint32_t bench(uint32_t n) { return pair(n, n >> 16); }
                for backend in ("llvm", "cranelift")]
     jobs = {}
     n = 123456789
-    for label, program in [("direct", direct), ("push", builder), ("quantified", quantified)]:
+    for label, program in programs:
         source = out / f"{label}.prvb"
         source.write_text(program)
         for prefix, compiler, backend in targets:
@@ -93,8 +104,10 @@ uint32_t bench(uint32_t n) { return pair(n, n >> 16); }
             exe = out / name
             obj = exe.with_suffix(".o")
             code = exe.with_suffix(".text")
+            timing = obj.with_suffix(".timings.json")
             command([compiler, "build", source, "--chapter13", "--profile", "release",
-                     "--backend", backend, "--emit=obj", "-o", obj], timeout=600)
+                     "--backend", backend, "--emit=obj", "--timings-json", timing,
+                     "-o", obj], timeout=600)
             command(["objcopy", "-O", "binary", "--only-section=.text", obj, code])
             if code.stat().st_size == 0:
                 raise ValueError(f"Missing .text in {obj}")
@@ -105,6 +118,7 @@ uint32_t bench(uint32_t n) { return pair(n, n >> 16); }
             jobs[name] = {"argv": ["taskset", "-c", args.cpu, exe, 4, n,
                                     *(expected(n - j) for j in range(4))],
                           "ns": [], "source_sha256": sha(source), "object_sha256": sha(obj),
+                          "build": json.loads(timing.read_text()),
                           "direct_calls": direct_calls(obj),
                           "text_bytes": code.stat().st_size, "text_sha256": sha(code)}
     # The timed executable was already linked. Measure lowering again
@@ -112,10 +126,10 @@ uint32_t bench(uint32_t n) { return pair(n, n >> 16); }
     # out of the runtime samples and verify that the emitted code matches.
     for i in range(args.codegen_rounds):
         for prefix, compiler in compilers[::1 if i % 2 == 0 else -1]:
-            name = f"{prefix}quantified-cranelift"
+            name = f"{prefix}{repeated}-cranelift"
             timing = out / f"{name}.timings.json"
             obj = out / f"{name}-repeat.o"
-            command([compiler, "build", out / "quantified.prvb", "--chapter13",
+            command([compiler, "build", out / f"{repeated}.prvb", "--chapter13",
                      "--profile", "release", "--backend", "cranelift", "--emit=obj",
                      "--timings-json", timing, "-o", obj], timeout=600)
             code = obj.with_suffix(".text")

@@ -697,6 +697,18 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
             Stmt::Put { p, k, rest } => (format!("put {} := {k};", place(st, p)), rest),
             Stmt::Unpack { p, rest } => (format!("unpack {};", place(st, p)), rest),
             Stmt::Destruct { p, rest } => (format!("destruct {};", place(st, p)), rest),
+            Stmt::Repack { p, logical, rest } => (
+                format!(
+                    "repack {} {{ {} }};",
+                    place(st, p),
+                    commas(
+                        logical
+                            .iter()
+                            .map(|(f, x)| format!("{f} = {}", term(st, x)))
+                    )
+                ),
+                rest,
+            ),
             Stmt::Pack { p, proofs, rest } if proofs.is_empty() => {
                 (format!("pack {};", place(st, p)), rest)
             }
