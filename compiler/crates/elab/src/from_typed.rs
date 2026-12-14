@@ -6443,6 +6443,13 @@ impl<'a> Body<'a> {
         };
         match s {
             t::Stmt::Let {
+                pat,
+                init: Some(e),
+                els: None,
+                name: None,
+            } if self.tys.is_step_call(e) => self.step_call(e, Some(pat))?,
+            t::Stmt::Expr(e) if self.tys.is_step_call(e) => self.step_call(e, None)?,
+            t::Stmt::Let {
                 pat:
                     t::Pat {
                         kind:
@@ -6675,6 +6682,11 @@ impl<'a> Body<'a> {
             && self.kept.contains_key(&h)
         {
             self.kept_assign(h, value)?;
+            self.unit_into(dest);
+            return Ok(());
+        }
+        if self.tys.is_step_call(e) {
+            self.step_call(e, None)?;
             self.unit_into(dest);
             return Ok(());
         }

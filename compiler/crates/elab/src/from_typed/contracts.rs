@@ -212,42 +212,15 @@ impl Body<'_> {
         binding: Option<t::LocalId>,
         reserved: impl Iterator<Item = &'r c::LArg> + Clone,
     ) -> R<c::LArg> {
-        let live = &mut self.seg.flow.records;
-        let candidates = live
-            .iter()
-            .filter(|r| (binding.is_none() || binding == r.binding) && permits(r.mode, mode))
-            .map(|r| (r.binding.is_none(), r.name.as_str(), &r.ty));
-        let Some(arg) = select_record(mode, candidates, reserved, wanted) else {
-            let c::LogicalTy::Perm { name, .. } = wanted else {
-                return unsupported(node, "a missing permission type");
-            };
-            return Err(Unsupported {
-                node,
-                construct: "a missing indexed permission",
-                diagnostic: Some(SourceError {
-                    file: self.tys.d.file,
-                    code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                    message: "no available permission matches the required indices and mode",
-                    help: format!(
-                        "Provide {} {name} permission for the same arguments.",
-                        match mode {
-                            c::Mode::Val => "an owned",
-                            c::Mode::Shr => "a shared",
-                            c::Mode::Mut => "an exclusive",
-                        }
-                    ),
-                }),
-                internal: false,
-            });
-        };
-        if let c::LArg::Perm {
-            k,
-            mode: c::Mode::Val,
-        } = &arg
-        {
-            live.retain(|r| &r.name != k);
-        }
-        Ok(arg)
+        take_record(
+            &mut self.seg.flow.records,
+            self.tys.d.file,
+            node,
+            wanted,
+            mode,
+            binding,
+            reserved,
+        )
     }
 
     /// Pass each owned record as a Core join parameter. The first
@@ -386,4 +359,52 @@ pub(super) fn select_record<'a, 'b>(
         named.get_or_insert(arg);
     }
     named
+}
+
+/// Both kinds of body share one lookup and move discipline. In particular
+/// a borrow acquired on entry cannot become owned by crossing a step.
+pub(super) fn take_record<'r>(
+    live: &mut Vec<Live>,
+    file: u32,
+    node: t::NodeId,
+    wanted: &c::LogicalTy,
+    mode: c::Mode,
+    binding: Option<t::LocalId>,
+    reserved: impl Iterator<Item = &'r c::LArg> + Clone,
+) -> R<c::LArg> {
+    let candidates = live
+        .iter()
+        .filter(|r| (binding.is_none() || binding == r.binding) && permits(r.mode, mode))
+        .map(|r| (r.binding.is_none(), r.name.as_str(), &r.ty));
+    let Some(arg) = select_record(mode, candidates, reserved, wanted) else {
+        let c::LogicalTy::Perm { name, .. } = wanted else {
+            return unsupported(node, "a missing permission type");
+        };
+        return Err(Unsupported {
+            node,
+            construct: "a missing indexed permission",
+            diagnostic: Some(SourceError {
+                file,
+                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                message: "no available permission matches the required indices and mode",
+                help: format!(
+                    "Provide {} {name} permission for the same arguments.",
+                    match mode {
+                        c::Mode::Val => "an owned",
+                        c::Mode::Shr => "a shared",
+                        c::Mode::Mut => "an exclusive",
+                    }
+                ),
+            }),
+            internal: false,
+        });
+    };
+    if let c::LArg::Perm {
+        k,
+        mode: c::Mode::Val,
+    } = &arg
+    {
+        live.retain(|r| &r.name != k);
+    }
+    Ok(arg)
 }

@@ -71,17 +71,20 @@ def implementations(obj):
     return implementation
 
 
-def inspect(obj):
+STRUCTURAL = (
+    "leaf", "record", "array", "open_only", "finish_only",
+    "prefix", "arithmetic_prefix", "generic", "vacant", "wider",
+    "thirty_two", "open_only_pair", "finish_only_pair",
+    "rows", "open_only_rows", "finish_only_rows",
+    "associated", "open_associated", "finish_associated",
+    "symbolic", "open_only_symbolic", "finish_only_symbolic",
+    "saved_model",
+)
+
+
+def inspect(obj, controls=STRUCTURAL):
     implementation = implementations(obj)
-    for name in (
-        "leaf", "record", "array", "open_only", "finish_only",
-        "prefix", "arithmetic_prefix", "generic", "vacant", "wider",
-        "thirty_two", "open_only_pair", "finish_only_pair",
-        "rows", "open_only_rows", "finish_only_rows",
-        "associated", "open_associated", "finish_associated",
-        "symbolic", "open_only_symbolic", "finish_only_symbolic",
-        "saved_model",
-    ):
+    for name in controls:
         direct = implementation(name + "_direct")
         actual = implementation(name)
         if direct != actual:
@@ -96,11 +99,15 @@ def main():
     source = Path(__file__).with_suffix(".prvb")
     with tempfile.TemporaryDirectory() as tmp:
         for backend in ("cranelift", "llvm"):
-            target = Path(tmp) / (backend + ".o")
-            subprocess.run([args.compiler.resolve(), "build", source, "--chapter13",
-                            "--profile", "release", "--backend", backend,
-                            "--emit", "obj", "-o", target], check=True)
-            inspect(target)
+            for stem, suite, controls in (
+                (backend, source, STRUCTURAL),
+                (backend + "-steps", source.with_name("steps.prvb"), ("erased_step",)),
+            ):
+                target = Path(tmp) / (stem + ".o")
+                subprocess.run([args.compiler.resolve(), "build", suite, "--chapter13",
+                                "--profile", "release", "--backend", backend,
+                                "--emit", "obj", "-o", target], check=True)
+                inspect(target, controls)
 
 
 if __name__ == "__main__":

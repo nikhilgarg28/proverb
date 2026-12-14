@@ -208,6 +208,15 @@ On Linux x86-64, run the following with GNU binutils on the path.
 python3 perf/partial/forward.py compiler/target/release/proverb
 ```
 
+The script checks 23 structural controls and [a separate linear
+receipt](steps.prvb) on each backend. The receipt is created, borrowed,
+transferred and consumed around a wrapping addition. In the x86-64
+release objects both versions of the addition occupied 9 bytes on
+LLVM. On Cranelift each had a 25-byte entry point and a 27-byte body.
+All 48 comparisons matched, including the relocation checks. This
+example measures the cost of erased steps in a runtime function.
+It exercises no heap access.
+
 [The source](forward.prvb) compares scalar, two-field and two-element
 round trips with direct code. It also compares opening a single slot
 with constructing its full variant and passing both to the same consumer,

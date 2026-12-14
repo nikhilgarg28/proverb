@@ -10623,3 +10623,39 @@ fn relay() -> u32 needs(Ticket(1), Ticket(2)) gives(Ticket(1), Ticket(2)) {
         );
     }
 }
+
+#[test]
+fn partial_values_storage_erases_steps_among_runtime_statements() {
+    let w = Workspace::new();
+    let source = include_str!("../../../../perf/partial/steps.prvb");
+    let executable = format!("{source}\nfn main() -> u32 {{ erased_step(5) }}\n");
+    w.write("steps.prvb", executable);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "steps.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "steps",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("steps")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    w.write(
+        "steps.prvb",
+        source.replace("settle(1, fresh)", "settle(1, r)"),
+    );
+    let out = w.run(&["check", "steps.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0310"),
+        "{}",
+        text(&out)
+    );
+}

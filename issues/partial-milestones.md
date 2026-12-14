@@ -212,7 +212,7 @@ conversion. The caller cannot supply a representation witness.
   conditional joins and loop heads and exits. Check every transfer.
 - [x] Support named and positional record arguments and results at calls.
   Preserve the exact type when a returned permission gets a name.
-- [ ] Invoke erased permission steps in runtime functions and check
+- [x] Invoke erased permission steps in runtime functions and check
   their effect on later runtime calls. Verify the steps erase.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
@@ -1344,3 +1344,25 @@ include positional and named outputs, wrong labels selecting the other
 index, and attempts to share a permission reserved for consumption.
 The recorded types, typed trees and elaboration passed on the named
 output revision.
+
+### Erased steps inside runtime functions
+
+Runtime and erased calls now draw from one set of live permissions.
+A spent input is unavailable to either kind of call. A step can bind
+a result and consume it later. Only the logical results of a step reach
+the next branch join. An unchanged pointer can lend the receipt for
+its cell. Replacing the pointer before lending that receipt fails.
+
+The mixed call example failed before this change. Keeping the unit
+temporary live on just one arm also failed the join check. All 13
+source groups passed after the fixes. The preceding runtime version
+passed all 23 selected driver and replay tests, including execution on
+LLVM, Cranelift and C, a moved receipt and the whole-value check.
+The two new release comparisons in `perf/partial/steps.prvb` and all
+46 existing ones matched their direct controls. These measurements
+cover erased receipt operations without heap access.
+
+The preceding explicit-argument revision matched the Lean reference
+on 891 programs at each pointer width and 474 erased programs in
+each of the three specialization modes. Workspace Clippy passed
+again after the pointer cases.

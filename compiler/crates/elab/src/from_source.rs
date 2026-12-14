@@ -432,7 +432,25 @@ pub perm Storage<T: ?Discard>(id: CellId, a: Addr) { state: Nat }
         let source = r#"use std::mem::{Addr, Storage as Right};
 logic fn transfer(p: Ptr<()>, _q: Ptr<()>, _a: Addr, s: Right<()>(p.addr)) -> Right<()>(p.addr) { s }
 "#;
+        let runtime = format!(
+            "{source}{}",
+            r#"
+logic fn view(p: Ptr<()>, r: &Right<()>(p.addr)) {}
+fn inspect(p: Ptr<()>, _q: Ptr<()>, r: &Right<()>(p.addr), flag: bool) {
+    if flag { view(p, &r); }
+    view(p, &r);
+}
+"#
+        );
+        let mutable = runtime.replace("fn inspect(p: Ptr", "fn inspect(p: &mut Ptr");
         for (program, expected) in [
+            (runtime.clone(), "ok"),
+            (mutable.clone(), "ok"),
+            (
+                mutable.replace("if flag { view", "if flag { p = _q; view"),
+                "other",
+            ),
+            (runtime.replace("view(p, &r)", "view(_q, &r)"), "other"),
             (source.to_owned(), "ok"),
             (
                 source
@@ -747,6 +765,7 @@ impl<T: ?Discard, row: Addr> Fungible for Seat<T>(row) {
 fn inspect<T: ?Discard>(p: Ptr<T>) needs(s: &Seat<T>(p.addr)) {}
 fn relay(x: Ptr<u32>, y: Ptr<u32>) needs(first: &Seat<u32>(x.addr), second: &Seat<u32>(y.addr)) { inspect(x); }
 "#;
+        let erased = pointers.replace("fn inspect", "logic fn inspect");
         let exclusive = source
             .replace("inspect() needs", "inspect(r: &mut Seat(1)) needs")
             .replace(
@@ -808,6 +827,11 @@ fn relay() needs(&Share(1)) { inspect<1>(); }
                 true,
             ),
             (exclusive, false),
+            (erased.clone(), true),
+            (
+                erased.replace("first: &Seat<u32>(x.addr)", "first: &Seat<u32>(y.addr)"),
+                false,
+            ),
             (pointers.to_owned(), true),
             (
                 pointers.replace("first: &Seat<u32>(x.addr)", "first: &Seat<u32>(y.addr)"),
@@ -1100,6 +1124,37 @@ fn relay() needs(first: Seat(1), second: Seat(1)) gives(Seat(1), Seat(1)) {
             (source.replace("first: Seat(1)", "first: Seat(2)"), false),
             (source.replace("second: Seat(1)", "second: Seat(2)"), false),
             (source.replace("\nfn ", "\nlogic fn "), true),
+        ] {
+            check_record_call(&program, expected);
+        }
+    }
+
+    #[test]
+    fn runtime_calls_interleave_with_erased_steps() {
+        let source = r#"
+use std::perm::Fungible;
+#[derive(!Discard)]
+perm Seat(row: Nat) { fixed: @(true) }
+impl<row: Nat> Fungible for Seat(row) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+logic fn forward(row: Nat) needs(Seat(row)) gives(got: Seat(row)) {}
+logic fn take_back(row: Nat, s: Seat(row)) -> Seat(row) { s }
+fn inspect() needs(&Seat(1)) {}
+fn relay() -> u32 needs(Seat(1)) gives(Seat(1)) {
+    forward(1);
+    let () # {got: kept} = forward(1);
+    inspect() # (&kept);
+    let back = take_back(1, kept);
+    inspect() # (&back);
+    7u32
+}
+"#;
+        for (program, expected) in [
+            (source.to_owned(), true),
+            (source.replace("forward(1);", "forward(2);"), false),
+            (source.replace("(&back)", "(&kept)"), false),
+            (source.replace("needs(Seat(1))", "needs(&Seat(1))"), false),
         ] {
             check_record_call(&program, expected);
         }

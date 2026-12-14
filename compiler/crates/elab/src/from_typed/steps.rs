@@ -12,7 +12,7 @@
 //! read here. A move of a deed into another name is a rename: the old
 //! name leaves the map, so a second use of it is refused.
 
-use std::collections::BTreeMap;
+use super::contracts::Live;
 
 use proverb_core::chapter13 as c;
 use proverb_store::terms::Store;
@@ -98,18 +98,21 @@ enum Frame {
     },
 }
 
+struct RuntimeScope {
+    parts: Vec<(t::LocalId, c::TmTree)>,
+    stable: Vec<t::LocalId>,
+}
+
 struct StepBody<'t, 'a> {
     tys: &'t Types<'a>,
     st: &'t mut Store,
-    sig: &'t c::FnSig,
+    gives: &'t [(String, c::LogicalTy)],
     names: Vec<String>,
     /// The locals a term may name: the step's logical values and the
     /// logical values its calls give.
     logical: Vec<t::LocalId>,
-    /// The deeds held, each with its Core name and type.
-    deeds: BTreeMap<t::LocalId, (String, c::LogicalTy)>,
-    /// Contract outputs have a Core name but no source local.
-    returned: Vec<(String, c::LogicalTy)>,
+    /// Includes both named permissions and unbound contract results.
+    deeds: Vec<Live>,
     results: usize,
     frames: Vec<(t::NodeId, Frame)>,
     fresh: u32,
@@ -118,9 +121,17 @@ struct StepBody<'t, 'a> {
     lets: Vec<(String, c::TmTree)>,
     /// The number of the next proof left to the search.
     next_id: u32,
+    /// Present for a call from runtime code, where a logical term can
+    /// refer to the current value of a runtime place.
+    runtime: Option<RuntimeScope>,
 }
 
 impl Types<'_> {
+    pub(super) fn is_step_call(&self, e: &t::Expr) -> bool {
+        matches!(&e.kind, t::ExprKind::Call { callee, .. }
+            if self.env.steps.contains_key(self.d.path_of(callee.item)))
+    }
+
     /// A permission's Fungible law is a checked erased step. The trait
     /// header alone is no evidence. Check the exact result on the two
     /// borrowed snapshots. Core checks the step's body independently.
@@ -267,13 +278,18 @@ impl Types<'_> {
     ) -> R<super::Closed> {
         let step = self.step(st, f, names, String::new())?;
         let mut logical = super::contract_locals(self.d, f);
-        let mut deeds = BTreeMap::new();
+        let mut deeds = Vec::new();
         for (p, slot) in f.params.iter().zip(&step.params) {
             match slot {
                 Slot::Generic(_) => logical.push(p.local),
                 Slot::Need(i) if sig.needs[*i].perm => {
                     let n = &sig.needs[*i];
-                    deeds.insert(p.local, (n.name.clone(), n.ty.clone()));
+                    deeds.push(Live {
+                        name: n.name.clone(),
+                        ty: n.ty.clone(),
+                        mode: n.mode,
+                        binding: (f.locals[p.local.0 as usize].name != "_").then_some(p.local),
+                    });
                 }
                 Slot::Need(_) => logical.push(p.local),
             }
@@ -281,25 +297,97 @@ impl Types<'_> {
         let explicit = sig.needs.len() - f.needs.len();
         for (q, n) in f.needs.iter().zip(&sig.needs[explicit..]) {
             if n.perm {
-                deeds.insert(q.local, (n.name.clone(), n.ty.clone()));
+                deeds.push(Live {
+                    name: n.name.clone(),
+                    ty: n.ty.clone(),
+                    mode: n.mode,
+                    binding: (f.locals[q.local.0 as usize].name != "_").then_some(q.local),
+                });
             }
         }
         let mut body = StepBody {
             tys: self,
             st,
-            sig,
+            gives: &sig.gives,
             names: names.to_vec(),
             logical,
             deeds,
-            returned: vec![],
             results: step.results,
             frames: vec![],
             fresh: 0,
             lets: vec![],
             next_id: 0,
+            runtime: None,
         };
         let ret = body.block(b)?;
         Ok(body.close(ret, b.tail.as_ref().map_or(b.node, |e| e.node)))
+    }
+}
+
+impl super::Body<'_> {
+    /// A runtime body and an erased one use the same Core call. Transfer
+    /// the live entries into the step and keep its updated set. No deed
+    /// can remain available in a separate runtime environment.
+    pub(super) fn step_call(&mut self, e: &t::Expr, pat: Option<&t::Pat>) -> R<()> {
+        let mut names = self.names.clone();
+        for r in &self.seg.flow.records {
+            if let Some(l) = r.binding {
+                names[l.0 as usize].clone_from(&r.name);
+            }
+        }
+        // An immutable pointer parameter already has a snapshot at
+        // entry. Its two indices in a contract refer to that binder.
+        // A mutable place must keep its current value instead.
+        let stable = match &self.tys.d.kind {
+            t::DeclKind::Fn(f) => f
+                .params
+                .iter()
+                .filter(|p| {
+                    p.mode != t::Mode::Mut
+                        && !f.locals[p.local.0 as usize].mutable
+                        && matches!(self.tys.d.ty(p.ty), t::Ty::Ptr(_))
+                })
+                .map(|p| p.local)
+                .collect(),
+            _ => vec![],
+        };
+        let parts = self.alias_parts();
+        let mut step = StepBody {
+            tys: &self.tys,
+            st: self.st,
+            gives: &[],
+            names,
+            logical: std::mem::take(&mut self.contract),
+            deeds: std::mem::take(&mut self.seg.flow.records),
+            results: 0,
+            frames: vec![],
+            fresh: self.fresh,
+            lets: vec![],
+            next_id: self.next_id,
+            runtime: Some(RuntimeScope { parts, stable }),
+        };
+        if let Some(p) = pat {
+            step.let_(p, e)?;
+        } else {
+            step.call(e, vec![])?;
+        }
+        self.contract = step.logical;
+        self.seg.flow.records = step.deeds;
+        self.fresh = step.fresh;
+        self.next_id = step.next_id;
+        for (node, frame) in step.frames {
+            let Frame::Call { tmp, call } = frame else {
+                return unsupported(node, "an unexpected proof in a permission call");
+            };
+            // Only the logical results survive. Leaving the unit
+            // temporary in scope changes the locals at the next join.
+            let outer = std::mem::replace(&mut self.at, node);
+            self.declare(tmp.clone(), c::Ty::Tuple { elems: vec![] });
+            self.write(c::Place::Loc { x: tmp.clone() }, call);
+            self.end(&tmp)?;
+            self.at = outer;
+        }
+        Ok(())
     }
 }
 
@@ -318,15 +406,30 @@ impl StepBody<'_, '_> {
     fn visible(&self) -> Vec<t::LocalId> {
         self.logical
             .iter()
-            .chain(self.deeds.keys())
             .copied()
+            .chain(self.deeds.iter().filter_map(|r| r.binding))
             .collect()
     }
 
-    fn term(&self, e: &t::Expr) -> R<c::TmTree> {
+    fn term(&mut self, e: &t::Expr) -> R<c::TmTree> {
         let logical = self.visible();
         let mut s = logic::Scope::new(&logical, &[], &self.names);
-        let t = self.tys.term(e, &mut s)?;
+        if let Some(runtime) = &self.runtime {
+            s.next_id = Some(self.next_id);
+            s.modeled = &runtime.stable;
+            s.parts.clone_from(&runtime.parts);
+        }
+        // A step's pointer parameter denotes the complete current
+        // snapshot. Keep both observations, even for zero-sized cells.
+        let t = if self.runtime.is_some()
+            && matches!(self.tys.d.ty(e.ty), t::Ty::Ptr(_))
+            && Self::read_local(e).is_some()
+        {
+            self.tys.snapshot(e, &mut s)?
+        } else {
+            self.tys.term(e, &mut s)?
+        };
+        self.next_id = s.next_id.unwrap_or(self.next_id);
         Ok(match self.lets.is_empty() {
             true => t,
             false => holes::subst_under(&t, &self.lets),
@@ -380,7 +483,7 @@ impl StepBody<'_, '_> {
                     els: None,
                     name: None,
                 } => self.let_(pat, init)?,
-                t::Stmt::Expr(e) if self.is_step_call(e) => {
+                t::Stmt::Expr(e) if self.tys.is_step_call(e) => {
                     self.call(e, vec![])?;
                 }
                 _ => return unsupported(self.node(), "this statement in a permission step"),
@@ -403,59 +506,37 @@ impl StepBody<'_, '_> {
         binding: Option<t::LocalId>,
         reserved: impl Iterator<Item = &'a c::LArg> + Clone,
     ) -> R<c::LArg> {
-        let t::DeclKind::Fn(f) = &self.tys.d.kind else {
-            return unsupported(node, "a step call outside a function");
-        };
-        let held = self
-            .deeds
-            .iter()
-            .filter(|(local, _)| binding.is_none_or(|b| **local == b))
-            .filter(|(_, (name, _))| {
-                let have = self
-                    .sig
-                    .needs
-                    .iter()
-                    .find(|n| &n.name == name)
-                    .map_or(c::Mode::Val, |n| n.mode);
-                super::contracts::permits(have, mode)
-            })
-            .map(|(&local, (name, ty))| {
-                (f.locals[local.0 as usize].name == "_", name.as_str(), ty)
-            });
-        let outputs = self
-            .returned
-            .iter()
-            .filter(|_| binding.is_none())
-            .map(|(name, ty)| (true, name.as_str(), ty));
-        let Some(arg) =
-            super::contracts::select_record(mode, held.chain(outputs), reserved, wanted)
-        else {
-            return Err(super::Unsupported {
-                node,
-                construct: "a missing indexed permission in a step",
-                diagnostic: Some(super::SourceError {
-                    file: self.tys.d.file,
-                    code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                    message: "no available permission matches this step's indices and mode",
-                    help: "Supply a permission at the required indices. Returning or transferring it requires ownership.".into(),
-                }),
-                internal: false,
-            });
-        };
-        if let c::LArg::Perm {
-            k,
+        super::contracts::take_record(
+            &mut self.deeds,
+            self.tys.d.file,
+            node,
+            wanted,
+            mode,
+            binding,
+            reserved,
+        )
+    }
+
+    fn introduce(&mut self, name: String, ty: c::LogicalTy, binding: Option<t::LocalId>) {
+        self.deeds.push(Live {
+            name,
+            ty,
+            binding,
             mode: c::Mode::Val,
-        } = &arg
-        {
-            self.deeds.retain(|_, (name, _)| name != k);
-            self.returned.retain(|(name, _)| name != k);
-        }
-        Ok(arg)
+        });
+    }
+
+    fn held(&self, l: t::LocalId) -> Option<&Live> {
+        self.deeds.iter().find(|r| r.binding == Some(l))
+    }
+
+    fn remove(&mut self, l: t::LocalId) -> Option<Live> {
+        let i = self.deeds.iter().position(|r| r.binding == Some(l))?;
+        Some(self.deeds.remove(i))
     }
 
     fn ret(&mut self, node: t::NodeId, mut gives: Vec<c::LArg>) -> R<c::Stmt> {
-        let sig = self.sig;
-        for (_, ty) in &sig.gives[self.results..] {
+        for (_, ty) in &self.gives[self.results..] {
             gives.push(self.take_entry(node, ty, c::Mode::Val, None, gives.iter())?);
         }
         Ok(c::Stmt::Ret {
@@ -475,21 +556,16 @@ impl StepBody<'_, '_> {
         }
     }
 
-    fn is_step_call(&self, e: &t::Expr) -> bool {
-        matches!(&e.kind, t::ExprKind::Call { callee, .. }
-            if self.tys.env.steps.contains_key(self.tys.d.path_of(callee.item)))
-    }
-
     fn permission(&mut self, a: &t::Expr, mode: c::Mode) -> R<(String, c::LogicalTy)> {
         let Some(l) = Self::read_local(a) else {
             return unsupported(a.node, "a permission argument that is not a local");
         };
         let held = if mode == c::Mode::Val {
-            self.deeds.remove(&l)
+            self.remove(l)
         } else {
-            self.deeds.get(&l).cloned()
+            self.held(l).cloned()
         };
-        held.ok_or_else(|| super::Unsupported {
+        held.map(|r| (r.name, r.ty)).ok_or_else(|| super::Unsupported {
             node: a.node,
             construct: "a moved permission",
             diagnostic: Some(super::SourceError {
@@ -608,7 +684,7 @@ impl StepBody<'_, '_> {
             if matches!(ty, c::LogicalTy::Ty { .. }) {
                 self.logical.push(local);
             } else {
-                self.deeds.insert(local, (bound.clone(), ty));
+                self.introduce(bound.clone(), ty, Some(local));
             }
             // Later proofs name the opened field at its fresh binding.
             subst.push((x.clone(), c::TmTree::Var { x: bound.clone() }));
@@ -649,17 +725,18 @@ impl StepBody<'_, '_> {
                 .collect::<R<_>>()?,
             _ => return unsupported(pat.node, "this pattern in a permission step"),
         };
-        if self.is_step_call(init) {
+        if self.tys.is_step_call(init) {
             let given = self.call(init, binds.iter().map(|l| Some(*l)).collect())?;
             debug_assert_eq!(given.len(), binds.len());
             return Ok(());
         }
         // a deed moved into another name
         if let ([to], Some(from)) = (binds.as_slice(), Self::read_local(init))
-            && let Some(d) = self.deeds.remove(&from)
+            && let Some(mut d) = self.remove(from)
         {
-            self.names[to.0 as usize] = d.0.clone();
-            self.deeds.insert(*to, d);
+            self.names[to.0 as usize] = d.name.clone();
+            d.binding = Some(*to);
+            self.deeds.push(d);
             return Ok(());
         }
         // a proof named: a `let` of Core, its proof found by the search
@@ -694,7 +771,7 @@ impl StepBody<'_, '_> {
         // a logical value named: the term it stands for, wherever the
         // body names it
         if let [to] = binds.as_slice()
-            && Self::read_local(init).is_none_or(|l| !self.deeds.contains_key(&l))
+            && Self::read_local(init).is_none_or(|l| self.held(l).is_none())
         {
             let t = self.term(init)?;
             self.logical.push(*to);
@@ -706,7 +783,7 @@ impl StepBody<'_, '_> {
 
     /// The step's result: what `e` gives, each part as the step's `gives`.
     fn give(&mut self, e: &t::Expr) -> R<c::Stmt> {
-        let gives = if self.is_step_call(e) {
+        let gives = if self.tys.is_step_call(e) {
             let parts = self.results;
             self.call(e, vec![None; parts])?
         } else {
@@ -717,36 +794,34 @@ impl StepBody<'_, '_> {
             let mut out = vec![];
             for (i, p) in parts.into_iter().enumerate() {
                 if matches!(p.kind, t::ExprKind::Struct { .. }) && self.tys.record_ty(p.ty) {
-                    let Some((_, ty)) = self.sig.gives.get(i) else {
+                    let Some((_, ty)) = self.gives.get(i) else {
                         return unsupported(p.node, "an extra permission result");
                     };
                     out.push(self.pack(p, ty)?);
                     continue;
                 }
-                out.push(
-                    match Self::read_local(p).and_then(|l| self.deeds.remove(&l)) {
-                        Some((k, _)) => c::LArg::Perm {
-                            k,
-                            mode: c::Mode::Val,
-                        },
-                        None => {
-                            // An explicit proof hole in a step result gets
-                            // its goal from the checked return signature.
-                            let t = if matches!(p.kind, t::ExprKind::Hole)
-                                && matches!(self.tys.d.ty(p.ty), t::Ty::Proof(_))
-                            {
-                                let id = self.next_id;
-                                self.next_id += 1;
-                                c::TmTree::Hole { id }
-                            } else {
-                                self.term(p)?
-                            };
-                            c::LArg::Term {
-                                t: c::tree::id(self.st, &t),
-                            }
-                        }
+                out.push(match Self::read_local(p).and_then(|l| self.remove(l)) {
+                    Some(r) => c::LArg::Perm {
+                        k: r.name,
+                        mode: c::Mode::Val,
                     },
-                );
+                    None => {
+                        // An explicit proof hole in a step result gets
+                        // its goal from the checked return signature.
+                        let t = if matches!(p.kind, t::ExprKind::Hole)
+                            && matches!(self.tys.d.ty(p.ty), t::Ty::Proof(_))
+                        {
+                            let id = self.next_id;
+                            self.next_id += 1;
+                            c::TmTree::Hole { id }
+                        } else {
+                            self.term(p)?
+                        };
+                        c::LArg::Term {
+                            t: c::tree::id(self.st, &t),
+                        }
+                    }
+                });
             }
             out
         };
@@ -854,7 +929,10 @@ impl StepBody<'_, '_> {
                 continue;
             };
             let (x, _) = super::contracts::written_record(arg)?;
-            if let Some((_, c::LogicalTy::Perm { name, indices })) = self.deeds.get(&x)
+            if let Some(Live {
+                ty: c::LogicalTy::Perm { name, indices },
+                ..
+            }) = self.deeds.iter().find(|r| r.binding == Some(x))
                 && let c::LogicalTy::Perm {
                     name: wanted,
                     indices: patterns,
@@ -941,17 +1019,13 @@ impl StepBody<'_, '_> {
             let ty = subst_logical(self.st, ty, &subst);
             let perm = matches!(ty, c::LogicalTy::Perm { .. });
             if i >= step.results {
-                if let Some(local) = written {
-                    self.deeds.insert(local, (name.clone(), ty));
-                } else {
-                    self.returned.push((name.clone(), ty));
-                }
+                self.introduce(name.clone(), ty, written);
                 bound.push(name);
                 continue;
             }
             match (b, perm) {
                 (Some(l), true) => {
-                    self.deeds.insert(*l, (name.clone(), ty));
+                    self.introduce(name.clone(), ty, Some(*l));
                 }
                 (Some(l), false) => self.logical.push(*l),
                 (None, _) => {}
