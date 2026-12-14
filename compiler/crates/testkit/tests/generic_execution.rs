@@ -1962,26 +1962,6 @@ fn scoped_generic_proofs_execute_with_dictionary_and_specialized_calls() {
 }
 
 #[test]
-fn joined_generic_proofs_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-proof-join.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
 fn runtime_certificates_use_trait_laws_in_both_profiles_and_backends() {
     let mut count = 0;
     for (_, fixture) in fixtures() {
@@ -2054,26 +2034,6 @@ fn run_native(p: &proverb_core::Program, optimized: bool) -> proverb_testkit::Re
 }
 
 #[test]
-fn nested_generic_proofs_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-proof-forks.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
 fn kept_generic_join_proofs_execute_with_dictionary_and_specialized_calls() {
     let source = include_str!("../../elab/tests/generic-kept-joins.prvb");
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
@@ -2116,26 +2076,6 @@ fn historical_generic_proofs_execute_with_dictionary_and_specialized_calls() {
 #[test]
 fn generic_while_conditions_execute_with_dictionary_and_specialized_calls() {
     let source = include_str!("../../elab/tests/generic-while-conditions.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
-fn generic_proof_exports_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-proof-exports.prvb");
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);
@@ -2292,11 +2232,6 @@ fn shared_permission_tuples_erase_in_both_profiles() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/shared-permission-tuples.prvb"
     ));
-}
-
-#[test]
-fn character_models_and_arm_proofs_erase_in_both_profiles() {
-    assert_source_returns_42(include_str!("../../elab/tests/character-match-proofs.prvb"));
 }
 
 #[test]

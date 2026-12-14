@@ -71,3 +71,22 @@ fn boolean_payload_patterns_capture_both_fields_before_a_guard_changes_the_paren
 fn guarded_ticket_moves_only_on_success() {
     assert_source_returns_42(include_str!("../../elab/tests/guarded-place-transfer.prvb"));
 }
+#[test]
+fn joined_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-proof-join.prvb"));
+}
+
+#[test]
+fn nested_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-proof-forks.prvb"));
+}
+
+#[test]
+fn generic_proof_exports_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-proof-exports.prvb"));
+}
+
+#[test]
+fn character_models_and_arm_proofs_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/character-match-proofs.prvb"));
+}
