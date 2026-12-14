@@ -921,6 +921,11 @@ impl<'a> Emit<'a> {
         let Some(&checked) = self.body.exprs.get(&n.index()) else {
             return unsupported(n, "an expression this stage did not type");
         };
+        if matches!(self.view.kind(checked), Kind::Tuple(_) | Kind::Proof)
+            && let Some(expr) = self.evidence_place(n)
+        {
+            return Ok(expr);
+        }
         if let Some(Def::Local(l)) = self.def_of_path(n) {
             let Some(&id) = self.local_index.get(&l.decl) else {
                 return unsupported(n, "a name bound outside this declaration");

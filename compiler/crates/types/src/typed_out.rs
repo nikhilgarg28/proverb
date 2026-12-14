@@ -2349,7 +2349,61 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// The checker's bare Proof kind omits the proposition. Follow a
+    /// projection through the written tuple type to keep each component's
+    /// own proof, including when the tuple is forwarded to another call.
+    fn evidence_place(&self, n: Node<'_>) -> Option<t::Expr> {
+        let (ty, kind) = match n.kind() {
+            K::PathExpr => {
+                let Def::Local(l) = self.def_of_path(n)? else {
+                    return None;
+                };
+                let id = *self.local_index.get(&l.decl)?;
+                let ty = self.locals[id.0 as usize].ty;
+                if !matches!(self.tys[ty.0 as usize], t::Ty::Tuple(_))
+                    || !t::is_evidence(&self.tys, ty)
+                {
+                    return None;
+                }
+                (ty, t::ExprKind::Local(id))
+            }
+            K::FieldExpr => {
+                let field = n.child(K::Int)?.text(self.text);
+                let base = self.evidence_place(n.children().find(|c| !c.is_token())?)?;
+                let t::Ty::Tuple(parts) = &self.tys[base.ty.0 as usize] else {
+                    return None;
+                };
+                let ty = *parts.get(field.parse::<usize>().ok()?)?;
+                (
+                    ty,
+                    t::ExprKind::Field {
+                        base: Box::new(base),
+                        field: field.into(),
+                    },
+                )
+            }
+            K::ParenExpr => return self.evidence_place(n.children().find(|c| !c.is_token())?),
+            _ => return None,
+        };
+        Some(t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Proof,
+            kind,
+        })
+    }
+
     fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if matches!(n.kind(), K::FieldExpr | K::PathExpr)
+            && self
+                .body
+                .exprs
+                .get(&n.index())
+                .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Tuple(_) | Kind::Proof))
+            && let Some(expr) = self.evidence_place(n)
+        {
+            return Ok(expr);
+        }
         if self.logic && !matches!(n.kind(), K::MatchExpr | K::IfExpr | K::Block) {
             return self.term(n);
         }

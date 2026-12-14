@@ -1155,6 +1155,16 @@ pub enum LenKey {
     Param(String),
 }
 
+/// A proof or a nonempty tuple consisting entirely of proofs has no
+/// runtime representation. A unit or mixed tuple is not a proof.
+pub fn is_evidence(tys: &[Ty], id: TyId) -> bool {
+    match &tys[id.0 as usize] {
+        Ty::Proof(_) => true,
+        Ty::Tuple(parts) => !parts.is_empty() && parts.iter().all(|&p| is_evidence(tys, p)),
+        _ => false,
+    }
+}
+
 impl TypedDecl {
     pub fn ty(&self, id: TyId) -> &Ty {
         &self.tys[id.0 as usize]
