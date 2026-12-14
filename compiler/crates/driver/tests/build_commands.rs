@@ -5207,6 +5207,29 @@ fn chapter13_jitter_preserves_slice_bounds_and_reuses_the_reader() {
 
 #[cfg(feature = "jitter")]
 #[test]
+fn chapter13_jitter_demands_only_the_linked_readers_data() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    w.write(
+        "src/lib.prvb",
+        "static USED: u32 = 42u32;
+         static OTHER: u32 = 7u32;
+         fn left() -> u32 { USED }
+         fn right() -> u32 { OTHER }
+         fn read(take: bool) -> u32 { if take { left() } else { right() } }
+         #[test] fn probe() -> Result<(),u32> { Err(read(true)) }",
+    );
+    for _ in 0..2 {
+        let (out, rows) = failing_reports(&w, &["--jitter"]);
+        assert!(rows.iter().any(|r| r["code"] == 42), "{rows:?}");
+        let log = text(&out);
+        assert!(log.contains("1 of 2 initializers ready"), "{log}");
+    }
+}
+
+#[cfg(feature = "jitter")]
+#[test]
 fn chapter13_jitter_reuses_the_reader_of_changed_immutable_data() {
     check_jitter_leaf_edit(0, |value| {
         format!(

@@ -45,6 +45,10 @@ The optional `demo` feature provides the example compiler.
    An isolated revision can also declare aligned zero-initialized storage
    through `Revision::zeroed` and initialized bytes through
    `Revision::initialized`. The host validates all declarations before launch.
+   Use `Initializer::new` for ready bytes and `Initializer::deferred` for
+   plain data whose producer can retain the validated revision. Concurrent
+   readers share the first result, including a failure. A payload with a
+   different length from its declaration fails before transmission.
    On the first link that imports plain bytes, ORC requests them from the
    pinned revision and publishes one aligned address in that process.
    A promoted object makes the parent load any missing data independently.
