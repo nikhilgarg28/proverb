@@ -187,7 +187,21 @@ impl Pool {
                 }
             };
             // Both direct and factory images receive their own declarations.
-            wire::write(&mut control, &program.zeroed()).await?;
+            // Send only layouts as JSON. Stream the payloads in the
+            // same key order directly into the image's aligned storage.
+            let layouts: Vec<_> = program
+                .initialized()
+                .iter()
+                .map(|(name, init)| crate::Zeroed {
+                    name: name.clone(),
+                    bytes: init.bytes.len(),
+                    align: init.align,
+                })
+                .collect();
+            wire::write(&mut control, &(program.zeroed(), layouts)).await?;
+            for init in program.initialized().values() {
+                control.write_all(&init.bytes).await?;
+            }
             let (_, linked, timings) = self
                 .serve(&program, &mut control, Operation::Prelink)
                 .await?;
