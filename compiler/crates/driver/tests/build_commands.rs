@@ -6516,6 +6516,38 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             }
         }
     }
+
+    // Same postcondition count, different strength. Reusing the raw
+    // caller must never authorize its old proof against the weaker leaf.
+    for (i, rhs) in ["n", "r", "n"].into_iter().enumerate() {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn caller(n: u32) -> (r: u32) gives(@(r === n)) {{ leaf(n) }}
+                 fn leaf(n: u32) -> (r: u32) gives(@(r === {rhs})) {{ n }}
+                 #[test] fn report() -> Result<(), u32> {{
+                     let value = caller(63u32);
+                     if value == 63u32 {{ Ok(()) }} else {{ Err(value) }}
+                 }}"
+            ),
+        );
+        let (events, done) = request();
+        let stages = done["stages"].as_array().unwrap();
+        let raw = counts(stages, "elaborated-decl");
+        if i == 1 {
+            assert_eq!(done["success"], false);
+            assert_eq!(raw, [(1, 1)]);
+            assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
+            assert!(events.iter().all(|e| e.get("event").is_none()));
+            assert!(counts(stages, "erased-instance").is_empty());
+        } else {
+            comparisons(stages, 2, 2, 2);
+            assert_eq!(done["success"], true, "{events:?}");
+            if i == 2 {
+                assert_eq!(raw, [(1, 1), (4, 0)]);
+            }
+        }
+    }
     drop(input);
     assert!(child.wait().unwrap().success());
 }

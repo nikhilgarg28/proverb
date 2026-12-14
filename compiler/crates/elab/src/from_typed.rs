@@ -1314,7 +1314,7 @@ fn elaborate_with_reads(
     st: &mut Store,
     env: &Env,
     d: &t::TypedDecl,
-    reads: Option<&live::Definitions>,
+    reads: Option<&live::Reads>,
     prepared: Option<Bindings>,
 ) -> R<Elaborated> {
     let tys = Types { env, d, reads };
@@ -3007,7 +3007,7 @@ impl Element {
 struct Types<'a> {
     env: &'a Env,
     d: &'a t::TypedDecl,
-    reads: Option<&'a live::Definitions>,
+    reads: Option<&'a live::Reads>,
 }
 
 impl<'a> Types<'a> {
@@ -3024,9 +3024,31 @@ impl<'a> Types<'a> {
     /// including lookups that did not find a lowered definition.
     fn definition(&self, name: &str) -> Option<&'a LogicDef> {
         if let Some(reads) = self.reads {
-            reads.borrow_mut().insert(name.to_owned());
+            reads
+                .borrow_mut()
+                .insert(live::Read::Definition(name.to_owned()));
         }
         self.env.logic_fns.get(name)
+    }
+
+    // Record absent entries too. Adding the first postcondition changes
+    // the number of binders a previously unchanged caller must emit.
+    fn gives_count(&self, path: &str) -> usize {
+        if let Some(reads) = self.reads {
+            reads
+                .borrow_mut()
+                .insert(live::Read::Gives(path.to_owned()));
+        }
+        self.env.gives.get(path).copied().unwrap_or(0)
+    }
+
+    fn proof_patterns(&self, path: &str) -> Option<&'a (Vec<String>, Vec<c::TmTree>)> {
+        if let Some(reads) = self.reads {
+            reads
+                .borrow_mut()
+                .insert(live::Read::Proofs(path.to_owned()));
+        }
+        self.env.fn_proofs.get(path)
     }
 }
 
@@ -5130,10 +5152,8 @@ impl<'a> Body<'a> {
             });
         }
         largs.extend(self.entries(e.node, needs)?);
-        let gives = self.tys.env.gives.get(&self.tys.path(callee.item)).copied();
-        let binds = (0..gives.unwrap_or(0))
-            .map(|_| self.fresh("given"))
-            .collect();
+        let gives = self.tys.gives_count(&self.tys.path(callee.item));
+        let binds = (0..gives).map(|_| self.fresh("given")).collect();
         let args = self.args(args)?;
         let x = self.fresh(&HELD[1..]);
         if self
@@ -7746,7 +7766,7 @@ impl<'a> Body<'a> {
             return self.indices(callee);
         }
         let path = self.tys.path(callee.item);
-        let Some((generics, props)) = self.tys.env.fn_proofs.get(&path) else {
+        let Some((generics, props)) = self.tys.proof_patterns(&path) else {
             return unsupported(node, "a generic logical argument left to infer");
         };
         let mut solved: Vec<(String, Option<c::TmTree>)> = vec![];
@@ -8452,9 +8472,7 @@ impl<'a> Body<'a> {
                     let (value, openings) = self.logic_with_openings(a)?;
                     let value = self
                         .tys
-                        .env
-                        .fn_proofs
-                        .get(&target)
+                        .proof_patterns(&target)
                         .and_then(|(_, props)| props.get(i))
                         .and_then(|expected| {
                             openings
@@ -8467,10 +8485,8 @@ impl<'a> Body<'a> {
                 largs.extend(self.entries(e.node, needs)?);
                 // A name for each fact the callee gives, which joins `L`
                 // for what follows the call.
-                let gives = self.tys.env.gives.get(&self.tys.path(callee.item)).copied();
-                let binds = (0..gives.unwrap_or(0))
-                    .map(|_| self.fresh("given"))
-                    .collect();
+                let gives = self.tys.gives_count(&target);
+                let binds = (0..gives).map(|_| self.fresh("given")).collect();
                 let args = self.args(args)?;
                 let apart = (0..apart_pairs(&args, &largs))
                     .map(|_| {
