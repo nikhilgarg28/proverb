@@ -41,6 +41,7 @@ mod opening;
 mod order;
 mod ranges;
 mod records;
+mod roots;
 mod search;
 mod steps;
 pub use steps::PermStep;
@@ -1486,7 +1487,8 @@ fn elaborate_with_reads(
                 ),
                 Some(b) => {
                     let mut body = Body::new(st, tys, f, names, contract, &sig)?;
-                    let (s, chain) = body.run(b)?;
+                    let (mut s, chain) = body.run(b)?;
+                    roots::thread(&sig, &mut s);
                     strings = body.strings;
                     let prims = body.prims;
                     (
