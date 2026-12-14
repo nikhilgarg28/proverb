@@ -158,7 +158,9 @@ impl Lower<'_> {
     fn element(&mut self, base: &str, t: TypeId, i: Index) -> (String, TypeId) {
         let (base, t) = match self.p.types[t.0] {
             Type::Array(t, _) => (base.into(), t),
-            Type::Slice(t) => (self.expr(format!("load ptr, ptr {base}, align 1")), t),
+            Type::Slice(t) | Type::Pointer(t) => {
+                (self.expr(format!("load ptr, ptr {base}, align 1")), t)
+            }
             _ => unreachable!(),
         };
         let stride = self.layouts[t.0].size;
@@ -747,11 +749,10 @@ impl Lower<'_> {
                 let a = self.index(*lo);
                 let b = self.index(*hi);
                 let n = self.expr(format!("sub i64 {b}, {a}"));
-                let n = self.expr(format!("trunc i64 {n} to i32"));
                 let ptr = self.stack(expected);
                 self.ins(format!("store ptr {base}, ptr {ptr}, align 8"));
                 let len = self.offset(&ptr, 8);
-                self.ins(format!("store i32 {n}, ptr {len}, align 4"));
+                self.ins(format!("store i64 {n}, ptr {len}, align 8"));
                 Val {
                     ty: expected,
                     v: ptr,
@@ -763,9 +764,9 @@ impl Lower<'_> {
                     Type::Array(_, n) => n.to_string(),
                     Type::Slice(_) => {
                         let p = self.offset(&address, 8);
-                        let len = self.expr(format!("load i32, ptr {p}, align 4"));
-                        if *bits == 64 {
-                            self.expr(format!("zext i32 {len} to i64"))
+                        let len = self.expr(format!("load i64, ptr {p}, align 8"));
+                        if *bits == 32 {
+                            self.expr(format!("trunc i64 {len} to i32"))
                         } else {
                             len
                         }

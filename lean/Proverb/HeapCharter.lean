@@ -577,13 +577,12 @@ theorem split_last (r : StorageRange (s.Snap t) (n+1))
 
 end Partition
 
-private theorem replace_range (r : StorageRange (s.Snap t) n)
+private theorem region_frame (r : StorageRange (s.Snap t) n)
     (q : StorageRange (s.Snap u) n) (ex : r.Owned den) (ey : q.Owned den)
     (same : r.base = q.base) (_ : a.size = b.size)
-    (owned : (w.ledger s.asset).Perm (region t a r :: rest)) :
-    WorldStep w { w with ledger := w.ledger.set s.asset (region u b q :: rest) } := by
-  apply WorldStep.update w s.asset (region t a r) (region u b q) rest owned
-  intro f h j
+    (f : Stake s den) (h : valid (join (region t a r) f)) :
+    valid (join (region u b q) f) := by
+  intro j
   have hj := h j
   have hf := (valid_part _ _ (show valid (join f (region t a r)) by rw [comm]; exact h))
   simp only [Charter.join, add, region, ← same, ex.1, ey.1] at hj ⊢
@@ -599,6 +598,63 @@ private theorem replace_range (r : StorageRange (s.Snap t) n)
         simpa only [hp, Charter.join, add, x] using hj
       · simpa [Charter.join, add, one, e] using hf k
     simpa only [hp, Charter.join, add, y] using frame x y ex.2 f old j
+
+private theorem replace_range (r : StorageRange (s.Snap t) n)
+    (q : StorageRange (s.Snap u) n) (ex : r.Owned den) (ey : q.Owned den)
+    (same : r.base = q.base) (bySize : a.size = b.size)
+    (owned : (w.ledger s.asset).Perm (region t a r :: rest)) :
+    WorldStep w { w with ledger := w.ledger.set s.asset (region u b q :: rest) } := by
+  apply WorldStep.update w s.asset (region t a r) (region u b q) rest owned
+  exact region_frame r q ex ey same bySize
+
+/-- A shared range loan fixes every tag and payload at its own logical
+offset. The statement includes nonzero starting positions, zero stride
+and the unique empty sequence. -/
+theorem storage_slice (h : Contents s) (r : StorageRange (s.Snap t) n) (f : Stake s den)
+    (pos : 0 < r.units) (ok : Agrees h (join (region t a r) f)) :
+    ∀ i : Fin n, h (key (r.cell a i)) = some (observed t (r.cell a i)) := by
+  intro i
+  apply ok
+  simp [Charter.join, add, region, position_cell, one]
+  omega
+
+/-- Returning the exclusive slice replaces precisely its ordered
+observations, including any newly filled or vacated slots. -/
+def returnSlice (h : Contents s) (r : StorageRange (s.Snap t) n)
+    (l : Layout (s.Snap t)) (j : CellId) : Option (Observation s) :=
+  match position r.base n j with
+  | some i => some (observed t (r.cell l i))
+  | none => h j
+
+theorem storage_slice_mut (h : Contents s) (r : StorageRange (s.Snap t) n)
+    (f : Stake s den) (ex : r.Owned den) (ok : Agrees h (join (region t a r) f))
+    (v : valid (join (region t a r) f)) (final : Fin n → Option (s.Snap t)) :
+    let q := { r with state := final }
+    let h' := returnSlice h q a
+    (∀ i, h (key (r.cell a i)) = some (observed t (r.cell a i))) ∧
+    (∀ i, h' (key (r.cell a i)) = some (observed t (q.cell a i))) ∧
+    valid (join (region t a q) f) ∧ Agrees h' (join (region t a q) f) ∧
+    ∀ j, position r.base n j = none → h' j = h j := by
+  intro q h'
+  have pos : 0 < r.units := ex.1.symm ▸ ex.2
+  have fresh := region_frame (b := a) r q ex ex rfl rfl f v
+  have same : q.base = r.base := rfl
+  refine ⟨storage_slice h r f pos ok, ?_, fresh, ?_, ?_⟩
+  · intro i
+    simp only [h', returnSlice, same, position_cell]
+  · intro j o present
+    cases hp : position r.base n j with
+    | none =>
+      simp only [h', returnSlice, same, hp]
+      apply ok
+      simpa only [Charter.join, add, region, same, hp] using present
+    | some i =>
+      have atI : 0 < (join (region t a q) f).units j (observed t (q.cell a i)) := by
+        simp [Charter.join, add, region, one, same, hp, show q.units = r.units from rfl]
+        omega
+      simp only [h', returnSlice, same, hp, (fresh j).2 _ _ atI present]
+  · intro j hp
+    simp only [h', returnSlice, same, hp]
 
 theorem finish_range (p : Conversion a b) (r : StorageRange (s.Snap t) n)
     (ex : r.Owned den) (xs : Fin n → s.Snap t) (h : r.Holds xs) (full : ∀ i, p.full (xs i))

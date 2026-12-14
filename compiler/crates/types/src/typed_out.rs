@@ -4554,7 +4554,7 @@ impl<'a> Emit<'a> {
 
     fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         if let Some(recv) = self.builtin_len(n) {
-            if !self.place_expr(recv) {
+            if !self.place_expr(recv) && !self.accessor_call(recv) {
                 return unsupported(n, "the length of a value that is not a place");
             }
             return Ok(t::ExprKind::Len {
@@ -5060,7 +5060,9 @@ pub fn emit_adt(
                 // A sealed standard heap deed is indexed like a record, but
                 // has no record constructor. Only the library declaration
                 // can select this representation.
-                let sealed = world.is_lang(item, "mem.heap_deed") && adt.not_discard;
+                let sealed = (world.is_lang(item, "mem.heap_deed")
+                    || world.is_lang(item, "mem.heap_range_deed"))
+                    && adt.not_discard;
                 if (fields.is_empty() && !sealed) || adt.copy {
                     return unsupported(decl, "an empty or Copy permission record");
                 }

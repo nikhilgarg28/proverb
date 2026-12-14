@@ -427,9 +427,9 @@ mod tests {
         // grants no access to memory and has no trusted constructor.
         let storage = r#"
 #[derive(!Discard)]
-pub perm StorageRange<T: ?Discard>(id: CellId, a: Addr) { state: Nat }
+pub perm PointerIndexProbe<T: ?Discard>(id: CellId, a: Addr) { state: Nat }
 "#;
-        let source = r#"use std::mem::{Addr, StorageRange as Right};
+        let source = r#"use std::mem::{Addr, PointerIndexProbe as Right};
 logic fn transfer(p: Ptr<()>, _q: Ptr<()>, _a: Addr, s: Right<()>(p.addr)) -> Right<()>(p.addr) { s }
 "#;
         let runtime = format!(
@@ -454,7 +454,7 @@ fn inspect(p: Ptr<()>, _q: Ptr<()>, r: &Right<()>(p.addr), flag: bool) {
             (source.to_owned(), "ok"),
             (
                 source
-                    .replace("Addr, StorageRange", "Addr, CellId, StorageRange")
+                    .replace("Addr, PointerIndexProbe", "Addr, CellId, PointerIndexProbe")
                     .replace("_a: Addr", "id: CellId, _a: Addr")
                     .replace("Right<()>(p.addr)", "Right<()>(id, p.addr)"),
                 "long",
@@ -499,7 +499,7 @@ fn inspect(p: Ptr<()>, _q: Ptr<()>, r: &Right<()>(p.addr), flag: bool) {
             let std = std_trees(&resolved, &checked).unwrap();
             let record = std
                 .iter()
-                .find(|t| t.path_of(t.path) == "std::mem::StorageRange")
+                .find(|t| t.path_of(t.path) == "std::mem::PointerIndexProbe")
                 .expect("memory record");
             own.insert(0, record.clone());
             let st = &mut c::new_store();
@@ -553,15 +553,15 @@ fn inspect(p: Ptr<()>, _q: Ptr<()>, r: &Right<()>(p.addr), flag: bool) {
             }
         }
         let local = format!(
-            "use std::mem::{{CellId, Addr}};\n{storage}\nlogic fn local(p: Ptr<()>, s: StorageRange<()>(p.addr)) {{}}"
+            "use std::mem::{{CellId, Addr}};\n{storage}\nlogic fn local(p: Ptr<()>, s: PointerIndexProbe<()>(p.addr)) {{}}"
         );
         let r = proverb_resolve::resolve(PackageSource::from_example(&local));
         let checked = proverb_types::check_with_locals(&r, 1);
-        assert!(
-            checked.files.iter().flat_map(|f| &f.diags).any(
-                |d| d.code.0 == 201 && d.message.contains("logical indices for `StorageRange`")
-            )
-        );
+        assert!(checked.files.iter().flat_map(|f| &f.diags).any(|d| {
+            d.code.0 == 201
+                && d.message
+                    .contains("logical indices for `PointerIndexProbe`")
+        }));
     }
 
     #[test]
@@ -1383,6 +1383,10 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
                         | "std::mem::storage_ref"
                         | "std::mem::read_slot"
                         | "std::mem::edit_slot"
+                        | "std::mem::HeapRangeDeed"
+                        | "std::mem::StorageRange"
+                        | "std::mem::storage_slice"
+                        | "std::mem::storage_slice_mut"
                         | "std::partial::Slot::get"
                         | "std::partial::Slot::get_mut"
                         | "std::mem::Frac"
@@ -1405,6 +1409,11 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
             ("hole_read", Rule::ElabHole),
             ("edit_stale", Rule::ElabHole),
             ("half_edit", Rule::CheckCall),
+            ("region_moved", Rule::CheckCall),
+            ("region_shift", Rule::CheckCall),
+            ("region_half", Rule::CheckCall),
+            ("region_stale", Rule::ElabHole),
+            ("region_order", Rule::ElabHole),
         ] {
             let path = format!("std::mem::probe_{name}");
             declarations.push(

@@ -299,6 +299,8 @@ pub enum Value {
     /// its payload, even when the slot is empty.
     StorageSlot(Operand),
     ArrayRepeat(Operand),
+    /// Subrange of an array, an existing slice or the pointer to
+    /// the slots of a checked storage region.
     Range(Place, Index, Index),
     Len(Place, u32),
     CallPtr(Operand, Vec<Arg>),

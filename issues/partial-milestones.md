@@ -236,6 +236,12 @@ conversion. The caller cannot supply a representation witness.
   snapshots and exercise the actual pointer on all three backends.
 - [x] Check shared and exclusive payload access through the borrowed
   slot, including forwarding a loan through a copied pointer.
+- [x] Seal the range deed and check the private shared and mutable
+  slice accessors. Prove restoration of the ordered state without
+  changing any identity outside the range.
+- [x] Return slice descriptors by value and preserve target-width
+  lengths. Test nonzero offsets and zero-sized elements at large
+  indices on C, LLVM and Cranelift.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1735,3 +1741,36 @@ was 5.48 s before and 5.43 s after. Wall times on the shared host were
 3,200 placement calls passed. The direct and public filling code
 hashes were unchanged on both native backends. Cranelift still emitted
 different code for the public loop and its direct control.
+
+### Returning a range of slots
+
+The checker control for the accessor change used two release binaries
+on the same machine. Single-worker checking took 2.93 and 2.58 ms
+on small, 17.42 and 16.24 ms on long (before and after). These
+`bench-run` measurements in `perf/log.jsonl` overlapped other builds.
+They do not establish a speedup.
+
+The two additional approved storage accessors operate on a sealed
+range. Its state is a slice snapshot, the ordered list of slot
+snapshots paired with its length bound. The heap theorem establishes
+the initial observation for every index and restores exactly the final
+slot list while retaining the frame. No offset calculation divides
+by a byte stride.
+
+The old accessor ABI could return the address of a slice descriptor in
+the callee's frame. A returned slice now carries the original data
+pointer and length by value. All three backends use the target width
+for the length. A generic result with a dynamically typed slice
+element currently requires specialization. Ordinary sized loans still
+return the place address.
+
+The guarded cell test also exercises a forwarded shared and exclusive
+range at offset one. It initializes the middle cell through the
+returned slice and checks both neighbors. It calls the checked length
+operation directly on a shared loan of zero-sized elements for an empty
+range starting above 2^32 and a range of length 2^32 + 5. It ran
+successfully under both specialization policies and both profiles on
+all three backends. The harness supplies the storage after checking
+the source clients. Separate negative tests reject the wrong identity,
+a shifted interval, a mutable loan of a half share, an unproved order
+of endpoints and stale evidence.

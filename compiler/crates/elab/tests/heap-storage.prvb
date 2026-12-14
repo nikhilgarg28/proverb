@@ -44,3 +44,29 @@ fn probe_half_edit(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, Frac::half()), v: u
     needs(@(matches!(s.state, Slot::Full(_)))) {
     edit_slot<u32>(p, &mut s) = v;
 }
+
+fn probe_region_moved<f: Frac>(p: Ptr<u32>, q: Ptr<u32>, s: &StorageRange<u32>(p.addr, 1, 2, f))
+    -> (r: &[Slot<u32>]) needs(@(p.addr === q.addr)) {
+    storage_slice<u32, f>(q, 1, 2, &s)
+}
+
+fn probe_region_shift<f: Frac>(p: Ptr<u32>, s: &StorageRange<u32>(p.addr, 1, 2, f))
+    -> (r: &[Slot<u32>]) {
+    storage_slice<u32, f>(p, 0, 1, &s)
+}
+
+fn probe_region_half(p: Ptr<u32>, s: &mut StorageRange<u32>(p.addr, 1, 2, Frac::half()))
+    -> (r: &mut [Slot<u32>]) {
+    storage_slice_mut<u32>(p, 1, 2, &mut s)
+}
+
+fn probe_region_stale(p: Ptr<u32>, s: &mut StorageRange<u32>(p.addr, 1, 2, 1))
+    -> (r: &mut [Slot<u32>])
+    gives(@(final!(s).state === s.state)) {
+    storage_slice_mut<u32>(p, 1, 2, &mut s)
+}
+
+fn probe_region_order<f: Frac>(p: Ptr<u32>, lo: usize, hi: usize, s: &StorageRange<u32>(p.addr, lo, hi, f))
+    -> (r: &[Slot<u32>]) {
+    storage_slice<u32, f>(p, lo, hi, &s)
+}

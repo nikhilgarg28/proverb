@@ -3682,7 +3682,13 @@ impl Types<'_> {
             Some(item)
                 if f.attrs.trusted
                     && f.body.is_none()
-                    && matches!(item.as_str(), "mem.storage_ref" | "mem.storage_mut") =>
+                    && matches!(
+                        item.as_str(),
+                        "mem.storage_ref"
+                            | "mem.storage_mut"
+                            | "mem.storage_slice"
+                            | "mem.storage_slice_mut"
+                    ) =>
             {
                 None
             }
@@ -7165,7 +7171,7 @@ impl<'a> Body<'a> {
                         }
                     }
                 }
-                if matches!(e.kind, K::Call { .. } | K::CallPtr { .. }) {
+                if matches!(e.kind, K::Call { .. } | K::CallPtr { .. } | K::Len { .. }) {
                     self.release_since(held);
                 }
                 Ok(())

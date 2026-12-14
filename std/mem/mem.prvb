@@ -118,6 +118,35 @@ fn edit_slot<T: ?Discard>(p: Ptr<T>, s: &mut Storage<T>(p.addr, 1)) -> (r: &mut 
           @(final!(s).state === Slot::Full(snap!(final!(r)))))
 { storage_mut<T>(p, &mut s).get_mut() }
 
+// An ordered region. The state includes the proof that the list
+// length fits the target width, as for every slice snapshot.
+#[derive(!Discard)]
+#[attr(Lang { item: "mem.heap_range_deed" })]
+perm HeapRangeDeed<T: ?Discard>(
+    origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac, state: Snap<[Slot<T>]>
+) {}
+
+#[derive(!Discard)]
+perm StorageRange<T: ?Discard>(origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac) {
+    state: Snap<[Slot<T>]>,
+    deed: HeapRangeDeed<T>(origin, base, lo, hi, f, state)
+}
+
+#[attr(Lang { item: "mem.storage_slice" })]
+trusted "Lend the ordered slots described by this exact region of the heap"
+fn storage_slice<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &StorageRange<T>(p.addr, lo, hi, f)) -> (r: &[Slot<T>])
+    needs(@(lo <= hi))
+    gives(@(lo + r.len() === hi), @(snap!(r) === s.state), @(s.state === snap!(r)));
+
+#[attr(Lang { item: "mem.storage_slice_mut" })]
+trusted "Lend the ordered slots exclusively and restore their final states at the same identities"
+fn storage_slice_mut<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &mut StorageRange<T>(p.addr, lo, hi, 1)) -> (r: &mut [Slot<T>])
+    needs(@(lo <= hi))
+    gives(@(lo + r.len() === hi), @(snap!(r) === s.state), @(s.state === snap!(r)),
+          @(final!(r).len() === r.len()), @(final!(s).state === snap!(final!(r))));
+
 // The ledger operations of RFC 0076. The same description function
 // determines the stake before and after an update. These helpers
 // transform deeds only. The memory accessors need the particular

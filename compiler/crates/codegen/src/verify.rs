@@ -479,7 +479,15 @@ impl Verify<'_> {
                         t
                     }
                     Type::Slice(t) => t,
-                    _ => return Err("range requires an array or slice".into()),
+                    Type::Pointer(t)
+                        if let Type::Enum(e) = self.p.types[t.0]
+                            && self.p.enums[e].untagged
+                            && matches!(self.p.enums[e].variants.as_slice(),
+                            [empty,full] if empty.fields.is_empty() && full.fields.len() == 1) =>
+                    {
+                        t
+                    }
+                    _ => return Err("range requires an array, slice or heap slot pointer".into()),
                 };
                 if let (Index::Literal(a), Index::Literal(b)) = (lo, hi)
                     && a > b

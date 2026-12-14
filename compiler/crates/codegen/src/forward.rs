@@ -691,6 +691,21 @@ mod tests {
         p.types.extend([0, 1, 4].map(|i| Type::Pointer(TypeId(i))));
         p.functions = vec![unary(25, 26, Value::StorageSlot(read(0)))];
         crate::verify(&p, 1).unwrap();
+        // A range may start from a slot pointer. Raw payload pointers
+        // and pointers to unrelated products are not storage slices.
+        let range = |lo, hi| {
+            Value::Range(
+                Place::local(LocalId(0)),
+                Index::Literal(lo),
+                Index::Literal(hi),
+            )
+        };
+        p.functions = vec![unary(26, 19, range(1, 2))];
+        crate::verify(&p, 1).unwrap();
+        for (from, to, lo, hi) in [(25, 20, 1, 2), (26, 20, 1, 2), (26, 19, 2, 1)] {
+            p.functions = vec![unary(from, to, range(lo, hi))];
+            assert!(crate::verify(&p, 1).is_err());
+        }
         for (from, to) in [
             (26, 25),
             (27, 26),

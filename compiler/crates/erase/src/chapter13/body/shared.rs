@@ -140,8 +140,9 @@ pub(crate) fn thunk_abi(cx: &Cx<'_>, sig: &c::FnSig) -> Result<RTy> {
 
 /// The run-time result of a shared body that yields places declared
 /// `components`: per place, a byte pointer where its declared type is
-/// generic, a typed pointer where it is concrete and has bytes; one bare,
-/// several in a tuple.
+/// generic, a descriptor for a concrete slice or string, and
+/// a typed pointer for other concrete types with bytes. Several
+/// components are returned together in a tuple.
 pub(crate) fn shared_places_rty(cx: &Cx<'_>, components: &[(bool, Ty)]) -> Result<RTy> {
     let mut ptrs = vec![];
     for (_, t) in components {
@@ -151,7 +152,7 @@ pub(crate) fn shared_places_rty(cx: &Cx<'_>, components: &[(bool, Ty)]) -> Resul
         }
         let rt = cx.rty(t)?;
         if rt.is_runtime() {
-            ptrs.push(RTy::Ptr(Box::new(rt)));
+            ptrs.push(loan_repr(rt));
         }
     }
     Ok(match ptrs.len() {
@@ -162,7 +163,7 @@ pub(crate) fn shared_places_rty(cx: &Cx<'_>, components: &[(bool, Ty)]) -> Resul
 
 /// One place yielded through the shared ABI, as its caller sees it.
 enum Yielded {
-    /// A typed pointer to it.
+    /// A typed pointer or a slice descriptor.
     Typed(LocalId),
     /// A byte pointer to it: its type is dynamic for the caller.
     Dyn(LocalId),
@@ -1034,15 +1035,15 @@ impl Fx<'_, '_> {
         self.flush(start, out);
         let bind = match (yielded.as_slice(), components.as_slice()) {
             ([y], [(_, t)]) => match y {
-                Yielded::Typed(p) => Bind::Place(Place::local(*p).deref(), t.clone()),
+                Yielded::Typed(p) => Bind::Place(loan_place(Place::local(*p), t), t.clone()),
                 Yielded::Dyn(l) => Bind::Dyn(*l, t.clone()),
                 Yielded::Erased => Bind::Erased(t.clone()),
             },
             _ => {
                 let mut parts = vec![];
-                for y in &yielded {
+                for (y, (_, t)) in yielded.iter().zip(components) {
                     parts.push(match y {
-                        Yielded::Typed(p) => Some(Place::local(*p).deref()),
+                        Yielded::Typed(p) => Some(loan_place(Place::local(*p), t)),
                         Yielded::Erased => None,
                         Yielded::Dyn(_) => {
                             return Err(unsupported(
@@ -1091,7 +1092,7 @@ impl Fx<'_, '_> {
             i += 1;
             if !mentions_param(d) {
                 let rt = self.rty(t)?;
-                let l = self.temp(RTy::Ptr(Box::new(rt)));
+                let l = self.temp(loan_repr(rt));
                 self.emit(Stmt::Assign(
                     Place::local(l),
                     Value::Use(Operand::Read(field)),
@@ -1109,7 +1110,15 @@ impl Fx<'_, '_> {
                 continue;
             }
             let rt = self.rty(t)?;
-            out.push(if rt.is_runtime() {
+            out.push(if descriptor(t) {
+                let ptr = self.typed_pointer(b, rt.clone());
+                let tmp = self.temp(rt);
+                self.emit(Stmt::Assign(
+                    Place::local(tmp),
+                    Value::Use(Operand::Read(Place::local(ptr).deref())),
+                ));
+                Yielded::Typed(tmp)
+            } else if rt.is_runtime() {
                 Yielded::Typed(self.typed_pointer(b, rt))
             } else {
                 Yielded::Erased
@@ -2606,7 +2615,10 @@ fn needs_specializing(cx: &Cx<'_>, forced: &HashSet<String>, f: &c::Target) -> b
             forced.contains(g)
                 || matches!(
                     g.as_str(),
-                    "std::mem::storage_ref" | "std::mem::storage_mut"
+                    "std::mem::storage_ref"
+                        | "std::mem::storage_mut"
+                        | "std::mem::storage_slice"
+                        | "std::mem::storage_slice_mut"
                 )
         })
     {
@@ -2643,9 +2655,11 @@ pub(crate) fn forced_specialize(cx: &Cx<'_>) -> HashSet<String> {
     let mut forced: HashSet<String> = generic
         .iter()
         .filter(|(name, _)| {
-            cx.fns
-                .get(*name)
-                .is_some_and(|sig| sig.type_params.iter().any(|q| q.length_param))
+            cx.fns.get(*name).is_some_and(|sig| {
+                sig.type_params.iter().any(|q| q.length_param)
+                    || matches!(&sig.ret, FnResult::Places {components}
+                        if components.iter().any(|(_,ty)| descriptor(ty) && mentions_param(ty)))
+            })
         })
         .map(|(name, _)| name.to_string())
         .collect();

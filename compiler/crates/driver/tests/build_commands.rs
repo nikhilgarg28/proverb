@@ -11525,6 +11525,31 @@ fn edit_number(p: Ptr<u32>, v: u32, s: &mut Storage<u32>(p.addr, 1))
 fn take_number(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1)) -> u32
     needs(@(matches!(s.state, Slot::Full(_))))
 { take_slot<u32>(p, &mut s) }
+
+fn probe_shared<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &StorageRange<T>(p.addr, lo, hi, f)) -> (r: &[Slot<T>])
+    needs(@(lo <= hi))
+    gives(@(lo + r.len() === hi), @(snap!(r) === s.state))
+{ storage_slice<T, f>(p, lo, hi, &s) }
+
+fn probe_exclusive<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &mut StorageRange<T>(p.addr, lo, hi, 1)) -> (r: &mut [Slot<T>])
+    needs(@(lo <= hi))
+    gives(@(lo + r.len() === hi), @(snap!(r) === s.state),
+          @(final!(r).len() === r.len()), @(final!(s).state === snap!(final!(r))))
+{ storage_slice_mut<T>(p, lo, hi, &mut s) }
+fn probe_offset(p: Ptr<u32>, s: &mut StorageRange<u32>(p.addr, 1, 2, 1)) -> (r: &mut [Slot<u32>])
+    gives(@(1 + r.len() === 2), @(snap!(r) === s.state),
+          @(final!(r).len() === r.len()), @(final!(s).state === snap!(final!(r))))
+{ probe_exclusive<u32>(p, 1, 2, &mut s) }
+
+fn probe_load<f: Frac>(p: Ptr<u32>, s: &StorageRange<u32>(p.addr, 1, 2, f)) -> (r: &[Slot<u32>])
+    gives(@(1 + r.len() === 2), @(snap!(r) === s.state))
+{ probe_shared<u32, f>(p, 1, 2, &s) }
+
+fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p.addr, lo, hi, f)) -> usize
+    needs(@(lo <= hi))
+{ probe_shared<(), f>(p, lo, hi, &s).len() }
 "#,
     );
     let resolved = proverb_resolve::resolve(packages);
@@ -11547,6 +11572,15 @@ fn take_number(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1)) -> u32
                     | "std::mem::whole_share"
                     | "std::mem::Storage"
                     | "std::mem::storage_ref"
+                    | "std::mem::storage_slice"
+                    | "std::mem::storage_slice_mut"
+                    | "std::mem::StorageRange"
+                    | "std::mem::HeapRangeDeed"
+                    | "std::mem::probe_shared"
+                    | "std::mem::probe_exclusive"
+                    | "std::mem::probe_offset"
+                    | "std::mem::probe_load"
+                    | "std::mem::probe_large"
                     | "std::mem::storage_mut"
                     | "std::mem::write_slot"
                     | "std::mem::take_slot"
@@ -11589,6 +11623,20 @@ fn take_number(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1)) -> u32
         };
         let (store, load, take) = (id("store_number"), id("load_number"), id("take_number"));
         let edit = id("edit_number");
+        let (region, view, large) = (id("probe_offset"), id("probe_load"), id("probe_large"));
+        let slice = ir.functions[region].result;
+        assert_eq!(slice, ir.functions[view].result);
+        let Type::Slice(element) = ir.types[slice.0] else {
+            panic!("the slice descriptor must outlive its callee")
+        };
+        let Type::Enum(slot) = ir.types[element.0] else {
+            panic!("expected Slot")
+        };
+        let word = ir.functions[large].result;
+        let zptr = ir.functions[large].locals[ir.functions[large].params[0].local.0].ty;
+        let Type::Pointer(zero) = ir.types[zptr.0] else {
+            panic!("expected pointer")
+        };
         let u = ir.functions[load].result;
         let pointer = ir.functions[store].locals[ir.functions[store].params[0].local.0].ty;
         let mut intern = |ty: Type| {
@@ -11601,17 +11649,40 @@ fn take_number(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1)) -> u32
         };
         let a = intern(Type::Array(u, 3));
         let b = intern(Type::Bool);
-        let locals = [u, a, pointer, ir.functions[store].result, u, u, b]
-            .into_iter()
-            .enumerate()
-            .map(|(i, ty)| Local {
-                name: format!("local{i}"),
-                ty,
-            })
-            .collect();
+        let locals = [
+            u,
+            a,
+            pointer,
+            ir.functions[store].result,
+            u,
+            u,
+            b,
+            pointer,
+            slice,
+            slice,
+            u,
+            word,
+            zero,
+            zptr,
+            word,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, ty)| Local {
+            name: format!("local{i}"),
+            ty,
+        })
+        .collect();
         let l = |i| Place::local(LocalId(i));
         let elem = |i| l(1).then(Proj::Element(Index::Literal(i)));
         let ptr = || Arg::Value(Operand::Read(l(2)));
+        let at = |i| l(i).then(Proj::Element(Index::Literal(0)));
+        let size = |n| Operand::Integer {
+            bits: 64,
+            signed: false,
+            value: proverb_erase::IntegerValue::Unsigned(n),
+        };
+        let base = || Arg::Value(Operand::Read(l(7)));
         let mut body = vec![
             Stmt::Assign(elem(0), Value::Use(Operand::U32(77))),
             Stmt::Assign(elem(2), Value::Use(Operand::U32(88))),
@@ -11626,9 +11697,48 @@ fn take_number(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1)) -> u32
                 Value::Call(edit, vec![ptr(), Arg::Value(Operand::U32(1234567))]),
             ),
             Stmt::Assign(l(5), Value::Call(take, vec![ptr()])),
+            // A returned slice must still point into the middle cell
+            // after the callee's frame is gone. It spans only [1,2).
+            Stmt::Assign(l(7), Value::Address(elem(0))),
+            Stmt::Assign(l(8), Value::Call(region, vec![base()])),
+            Stmt::Assign(l(11), Value::Len(l(8), 64)),
+            Stmt::Assign(at(8), Value::Enum(slot, 1, vec![Operand::Read(l(0))])),
+            Stmt::Assign(l(9), Value::Call(view, vec![base()])),
+            Stmt::Assign(
+                l(10),
+                Value::Use(Operand::Read(at(9).then(Proj::Payload {
+                    variant: 1,
+                    field: 0,
+                }))),
+            ),
+            Stmt::Assign(l(13), Value::Address(l(12))),
         ];
+        // At stride zero these lengths need no backing bytes. Exercise
+        // the full target width, including an empty interval at a high index.
+        for count in [0, (1u128 << 32) + 5] {
+            let lo = (1u128 << 32) + 2;
+            body.push(Stmt::Assign(
+                l(14),
+                Value::Call(
+                    large,
+                    vec![
+                        Arg::Value(Operand::Read(l(13))),
+                        Arg::Value(size(lo)),
+                        Arg::Value(size(lo + count)),
+                    ],
+                ),
+            ));
+            body.push(Stmt::Assign(
+                l(6),
+                Value::Prim(Op::Eq, Overflow::Checked, Operand::Read(l(14)), size(count)),
+            ));
+            body.push(Stmt::Assert(Operand::Read(l(6))));
+        }
         for (place, expected) in [
             (l(4), Operand::Read(l(0))),
+            (l(10), Operand::Read(l(0))),
+            (l(11), size(1)),
+            (elem(1), Operand::Read(l(0))),
             (elem(0), Operand::U32(77)),
             (elem(2), Operand::U32(88)),
         ] {

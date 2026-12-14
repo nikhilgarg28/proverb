@@ -1696,9 +1696,9 @@ impl Fx<'_, '_> {
         Ok(())
     }
 
-    /// The trusted heap accessors lend an existing address. Their
-    /// checked contracts hold the deed and restore its snapshot. Only
-    /// the pointer survives. No payload need be live at this point.
+    /// Lower only the sealed library accessors. The permissions and
+    /// snapshot equations are erased. With one cell only the pointer
+    /// survives. A slice also keeps the element offsets and length.
     fn storage_slot(
         &mut self,
         x: &str,
@@ -1709,9 +1709,11 @@ impl Fx<'_, '_> {
         let Callee::Fn { g } = &f.callee else {
             return Ok(false);
         };
-        let exclusive = match g.as_str() {
-            "std::mem::storage_ref" => false,
-            "std::mem::storage_mut" => true,
+        let (exclusive, range) = match g.as_str() {
+            "std::mem::storage_ref" => (false, false),
+            "std::mem::storage_mut" => (true, false),
+            "std::mem::storage_slice" => (false, true),
+            "std::mem::storage_slice_mut" => (true, true),
             _ => return Ok(false),
         };
         let Some((_, _, sig)) = self.target(f)? else {
@@ -1720,45 +1722,57 @@ impl Fx<'_, '_> {
         let FnResult::Places { components } = &sig.ret else {
             return Err(unsupported("a storage accessor returning a value"));
         };
-        let (
-            [(_, (CMode::Val, Ty::Ptr { target }))],
-            [
-                (
-                    mode,
-                    slot @ Ty::Named {
-                        name, args: types, ..
-                    },
-                ),
-            ],
-        ) = (sig.params.as_slice(), components.as_slice())
+        let ([(_, (CMode::Val, Ty::Ptr { target })), rest @ ..], [(mode, result)]) =
+            (sig.params.as_slice(), components.as_slice())
         else {
             return Err(unsupported("invalid storage accessor signature"));
         };
+        let slot = match (result, range) {
+            (Ty::Slice { elem }, true) => elem.as_ref(),
+            (t, false) => t,
+            _ => return Err(unsupported("a storage slice without a slice result")),
+        };
         if self.cx.bodies.contains_key(g.as_str())
             || *mode != exclusive
-            || name != "std::partial::Slot"
-            || !matches!(types.as_slice(), [t] if t == target.as_ref())
+            || !matches!(slot, Ty::Named { name, args: types, .. }
+              if name == "std::partial::Slot" && matches!(types.as_slice(), [t] if t == target.as_ref()))
         {
             return Err(unsupported(
                 "storage accessor does not lend its pointer's slot",
             ));
         }
         let start = self.stmts.len();
-        let args = self.args(&sig.params, args)?;
-        let [Arg::Value(o)] = args.as_slice() else {
-            return Err(unsupported("a storage accessor without one pointer"));
+        let [CArg::Val { o }, indices @ ..] = args else {
+            return Err(unsupported("a storage accessor without a pointer"));
         };
-        let rt = result_rty(self.cx, &sig.ret)?;
-        let tmp = self.temp(rt);
-        self.emit(Stmt::Assign(
-            Place::local(tmp),
-            Value::StorageSlot(o.clone()),
-        ));
+        let Some(base) = self.operand(o)? else {
+            return Err(unsupported("an erased storage address"));
+        };
+        let slot_type = self.rty(slot)?;
+        let ptr = self.temp(RTy::Ptr(Box::new(slot_type)));
+        self.emit(Stmt::Assign(Place::local(ptr), Value::StorageSlot(base)));
+        let place = match (range, rest, indices) {
+            (false, [], []) => Place::local(ptr).deref(),
+            (
+                true,
+                [(_, (CMode::Val, a)), (_, (CMode::Val, b))],
+                [CArg::Val { o: lo }, CArg::Val { o: hi }],
+            ) if a == b && self.rty(a)? == self.cx.usize_rty() => {
+                let lo = self.index(lo)?;
+                let hi = self.index(hi)?;
+                let slice = self.rty(result)?;
+                let local = Place::local(self.temp(slice));
+                self.emit(Stmt::Assign(
+                    local.clone(),
+                    Value::Range(Place::local(ptr), lo, hi),
+                ));
+                local
+            }
+            _ => return Err(unsupported("invalid storage range indices")),
+        };
         self.flush(start, out);
-        self.names.insert(
-            x.to_string(),
-            Bind::Place(Place::local(tmp).deref(), slot.clone()),
-        );
+        self.names
+            .insert(x.to_string(), Bind::Place(place, result.clone()));
         Ok(true)
     }
 
@@ -1786,15 +1800,13 @@ impl Fx<'_, '_> {
         self.emit(Stmt::Assign(Place::local(tmp), Value::Call(id, args)));
         self.flush(start, out);
         let bind = match components.as_slice() {
-            [(_, t)] => Bind::Place(Place::local(tmp).then(Proj::Deref), t.clone()),
+            [(_, t)] => Bind::Place(loan_place(Place::local(tmp), t), t.clone()),
             _ => {
                 let mut parts = vec![];
                 let mut i = 0;
                 for (_, t) in components {
                     if self.rty(t)?.is_runtime() {
-                        parts.push(Some(
-                            Place::local(tmp).then(Proj::Field(i)).then(Proj::Deref),
-                        ));
+                        parts.push(Some(loan_place(Place::local(tmp).then(Proj::Field(i)), t)));
                         i += 1;
                     } else {
                         parts.push(None);
@@ -1822,9 +1834,13 @@ impl Fx<'_, '_> {
                     if !rt.is_runtime() {
                         continue;
                     }
-                    let place = path.clone();
-                    let tmp = self.temp(RTy::Ptr(Box::new(rt)));
-                    self.emit(Stmt::Assign(Place::local(tmp), Value::Address(place)));
+                    let tmp = self.temp(loan_repr(rt));
+                    let value = if descriptor(&t) {
+                        Value::Use(Operand::Read(path))
+                    } else {
+                        Value::Address(path)
+                    };
+                    self.emit(Stmt::Assign(Place::local(tmp), value));
                     addrs.push((tmp, self.locals[tmp.0].ty));
                 }
                 PlaceL::Erased(_) => {}
@@ -2090,6 +2106,25 @@ pub(crate) fn close_sig_in(
 
 /// The runtime result of a function: its value, or a pointer per yielded
 /// place (a tuple of them for more than one).
+// A slice place includes its length. A range expression builds a fresh
+// descriptor in the callee, so returning its address would leave a
+// dangling pointer. Return the two words by value, keeping the loan on
+// the original elements. Sized places still return their address.
+fn descriptor(t: &Ty) -> bool {
+    matches!(t, Ty::Slice { .. } | Ty::Str)
+}
+
+fn loan_repr(rt: RTy) -> RTy {
+    match rt {
+        RTy::Slice(_) | RTy::Str => rt,
+        _ => RTy::Ptr(Box::new(rt)),
+    }
+}
+
+fn loan_place(p: Place, ty: &Ty) -> Place {
+    if descriptor(ty) { p } else { p.deref() }
+}
+
 pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
     Ok(match r {
         FnResult::Owned { ty } => match cx.rty(ty)? {
@@ -2101,7 +2136,7 @@ pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
             for (_, t) in components {
                 let rt = cx.rty(t)?;
                 if rt.is_runtime() {
-                    ptrs.push(RTy::Ptr(Box::new(rt)));
+                    ptrs.push(loan_repr(rt));
                 }
             }
             match ptrs.len() {
