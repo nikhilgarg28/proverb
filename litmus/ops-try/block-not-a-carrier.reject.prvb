@@ -1,0 +1,7 @@
+//~ question: Is a try block that builds no carrier rejected?
+//~ spec: ops.try.target
+
+fn f() -> u32 {
+    let r: u32 = try { 1u32 }; //~ error[P0225]: does not implement `std::ops::Try`
+    r
+}

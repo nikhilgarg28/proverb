@@ -1,0 +1,8 @@
+//~ question: Does `?` in a function body return the residual from the function?
+//~ spec: ops.try, ops.try.residual, ops.try.standard
+
+fn get(r: Result<u32, u8>) -> Result<u32, u8> {
+    let x = r?;
+    Ok(x)
+}
+

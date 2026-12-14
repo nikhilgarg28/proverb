@@ -512,6 +512,9 @@ struct Fcx<'c, 'r> {
     vars: Vec<Var>,
     locals: FastMap<u32, Local>,
     loops: Vec<LoopCx<'r>>,
+    /// The carriers of the try blocks around, innermost last: where a `?`
+    /// goes (`ops.try.control`).
+    try_targets: Vec<Ty>,
     /// with the file each is in
     diags: Vec<(FileId, Diagnostic)>,
     /// integer literals to hold to their type's range: where, the type,
@@ -785,6 +788,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             vars: Vec::new(),
             locals: FastMap::default(),
             loops: Vec::new(),
+            try_targets: Vec::new(),
             diags: Vec::new(),
             literals: Vec::new(),
             comparisons: Vec::new(),
@@ -5135,6 +5139,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::LoopExpr => self.loop_body(n, LoopKind::Loop, exp),
             K::WhileExpr => self.while_expr(n, exp),
             K::ForExpr => self.for_expr(n, exp),
+            K::TryExpr => self.try_expr(n, exp),
+            K::TryBlockExpr => self.try_block(n, exp),
             K::RefExpr if result && self.f.ret_mode != Mode::Val => {
                 self.returned_borrow(n, exp, self.f.ret_mode)
             }
@@ -5586,7 +5592,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.exit_entries(n, gives, "`else` block");
                 t
             }
-            K::WithPerms | K::WitnessExpr | K::TryExpr => {
+            K::TryExpr => self.try_expr(n, None),
+            K::TryBlockExpr => self.try_block(n, None),
+            K::WithPerms | K::WitnessExpr => {
                 // the runtime part is the first expression; the rest is logic
                 if let Some(e) = first_expr(n) {
                     let was = std::mem::replace(&mut self.contract_call, n.kind() == K::WithPerms);
@@ -5606,10 +5614,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.check_contract_arguments(n, *target, &types);
                         }
                     }
-                    if n.kind() != K::TryExpr {
-                        return t;
-                    }
-                    self.absorb(t);
+                    return t;
                 }
                 self.unknown()
             }
@@ -5662,6 +5667,196 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// `for` (`ops.for`).
+    /// The `Output` and `Residual` of a carrier type under `std::ops::Try`
+    /// (`ops.try.trait`): `Err` where nothing more is to be said, as for a
+    /// missing library.
+    fn try_parts(&mut self, carrier: Ty) -> Result<Option<(Ty, Ty)>, ()> {
+        let carrier = self.zonk(carrier);
+        crate::queries::try_parts(
+            &self.cx.reader,
+            self.cx.sigs,
+            &mut self.tys,
+            &self.f,
+            carrier,
+        )
+        .map_err(|_| ())
+    }
+
+    /// Whether nothing more is to be said of a type: not known here, or an
+    /// error already reported.
+    fn unsaid(&mut self, t: Ty) -> bool {
+        let t = self.shallow(t);
+        matches!(self.kind(t), Kind::Unknown | Kind::Error)
+    }
+
+    /// The call of `Try`'s member `name` at `carrier` that `key` makes,
+    /// kept for elaboration (`ops.try`, `ops.try.block`).
+    fn try_call(&mut self, key: Node<'r>, name: &str, carrier: Ty) {
+        if !self.cx.locals {
+            return;
+        }
+        let Some(id) = self.cx.reader.resolved().world.lang_item("try") else {
+            return;
+        };
+        let Some(tr) = self.cx.sigs.traits.get(&id) else {
+            return;
+        };
+        if let Some(&fid) = tr
+            .methods
+            .iter()
+            .find(|f| self.cx.sigs.fns[f.0 as usize].name == name)
+        {
+            self.calls.push((key.index(), fid, vec![carrier]));
+        }
+    }
+
+    /// `e?`: the operand's output; its residual goes to the innermost try
+    /// block's carrier, or else to the function's result, which must take
+    /// the same residual (`ops.try`, `ops.try.residual`, `ops.try.control`).
+    fn try_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let Some(operand) = first_expr(n) else {
+            return self.unknown();
+        };
+        let t = self.check(operand, None);
+        self.absorb(t);
+        self.settle_numbers(t);
+        let t = self.zonk(t);
+        if self.unsaid(t) {
+            return self.unknown();
+        }
+        let Ok(parts) = self.try_parts(t) else {
+            return self.unknown();
+        };
+        let Some((out, res)) = parts else {
+            let shown = self.show(t);
+            self.report(
+                Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!(
+                        "`{shown}` does not implement `std::ops::Try`, so `?` cannot take it apart"
+                    ),
+                    operand.span(),
+                    "not a carrier `?` takes apart",
+                )
+                .help("match on the value, or convert it to an `Option` or a `Result` first"),
+            );
+            return self.error_ty();
+        };
+        self.try_call(n, "branch", t);
+        let (dest, inner) = match self.try_targets.last() {
+            Some(&d) => (d, true),
+            None => (self.sig.ret, false),
+        };
+        if !self.unsaid(dest) {
+            match self.try_parts(dest) {
+                Ok(None) => {
+                    let shown = self.show(dest);
+                    let to = if inner { "try block" } else { "function" };
+                    self.report(
+                        Diagnostic::new(
+                            codes::GENERIC_REQUIREMENT,
+                            format!(
+                                "`?` passes its failure to the enclosing {to}, whose `{shown}` does not implement `std::ops::Try`"
+                            ),
+                            n.span(),
+                            "the failure has nowhere to go",
+                        )
+                        .help("make the result an `Option` or a `Result`, or handle the failure with `match`"),
+                    );
+                }
+                Ok(Some((_, dest_res))) => {
+                    if self.unify(res, dest_res) {
+                        if let Some(q) = n.child(K::Question) {
+                            self.try_call(q, "from_residual", dest);
+                        }
+                    } else {
+                        let (got, want) = (self.show(res), self.show(dest_res));
+                        self.report(
+                            Diagnostic::new(
+                                codes::MISMATCH,
+                                format!(
+                                    "`?` passes on `{got}`, but the {} it goes to takes `{want}`",
+                                    if inner { "try block" } else { "function" }
+                                ),
+                                n.span(),
+                                format!("passes on `{got}`"),
+                            )
+                            .help("nothing converts failures on its own: convert this one first, with `ok_or` or `map_err`"),
+                        );
+                    }
+                }
+                Err(()) => {}
+            }
+        }
+        self.expect(n, out, exp);
+        out
+    }
+
+    /// `try { body }`: of the carrier type expected of it, whose output
+    /// the body gives; its `?`s go to it (`ops.try.block`,
+    /// `ops.try.target`).
+    fn try_block(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let body = n.child(K::Block);
+        let carrier = exp.map(|e| e.ty).and_then(|e| {
+            let e = self.shallow(e);
+            (!matches!(self.kind(e), Kind::Var(_))).then_some(e)
+        });
+        let Some(carrier) = carrier else {
+            self.report(
+                Diagnostic::new(
+                    codes::TRY_CARRIER,
+                    "a try block needs to know what it builds",
+                    n.span(),
+                    "of a type nothing here says",
+                )
+                .help("annotate it, as in `let r: Option<u32> = try { .. };`"),
+            );
+            let error = self.error_ty();
+            self.try_body(body, error, None);
+            return error;
+        };
+        if self.unsaid(carrier) {
+            self.try_body(body, carrier, None);
+            return carrier;
+        }
+        match self.try_parts(carrier) {
+            Ok(Some((out, _))) => {
+                self.try_call(n, "from_output", carrier);
+                self.try_body(body, carrier, Some(out));
+            }
+            Ok(None) => {
+                let shown = self.show(carrier);
+                self.report(
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        format!("a try block builds a `{shown}`, which does not implement `std::ops::Try`"),
+                        n.span(),
+                        "not a carrier a try block builds",
+                    )
+                    .help("a try block builds an `Option`, a `Result` or another `std::ops::Try` type"),
+                );
+                let error = self.error_ty();
+                self.try_body(body, error, None);
+            }
+            Err(()) => {
+                let unknown = self.unknown();
+                self.try_body(body, unknown, None);
+            }
+        }
+        carrier
+    }
+
+    /// A try block's body, with the block as where its `?`s go, giving
+    /// `out` when known.
+    fn try_body(&mut self, body: Option<Node<'r>>, target: Ty, out: Option<Ty>) {
+        self.try_targets.push(target);
+        if let Some(b) = body {
+            let exp = out.map(|ty| Exp { ty, why: None });
+            self.check(b, exp.as_ref());
+        }
+        self.try_targets.pop();
+    }
+
     fn for_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let elem = first_expr(n).and_then(|head| self.for_head(n, head));
         for p in n.children().filter(|c| is_pattern(c.kind())) {

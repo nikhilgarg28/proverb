@@ -350,7 +350,178 @@
     }
   }
 }
-no tree: node 186: a pattern of a variant this stage did not find
+{
+  "path": 0,
+  "paths": [
+    "runtime_models::get",
+    "std::logical::Model",
+    "runtime_models::Opt"
+  ],
+  "file": 33,
+  "node": 146,
+  "tys": [
+    {
+      "int": "u32"
+    },
+    {
+      "adt": {
+        "path": 2,
+        "args": [
+          0
+        ],
+        "indices": []
+      }
+    },
+    {
+      "assoc": {
+        "trait": 1,
+        "name": "M",
+        "args": [
+          1
+        ]
+      }
+    },
+    "nat"
+  ],
+  "terms": [],
+  "kind": {
+    "logicFn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "val",
+          "ty": 2
+        }
+      ],
+      "needs": [],
+      "ret": 3,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "item",
+          "ty": 2,
+          "mutable": false,
+          "node": 153
+        },
+        {
+          "name": "x",
+          "ty": 3,
+          "mutable": false,
+          "node": 192
+        }
+      ],
+      "body": {
+        "node": 176,
+        "ty": 3,
+        "stmts": [],
+        "tail": {
+          "node": 179,
+          "ty": 3,
+          "role": "runtime",
+          "kind": {
+            "match": {
+              "scrutinee": {
+                "node": 181,
+                "ty": 2,
+                "role": "runtime",
+                "kind": {
+                  "use": {
+                    "mode": "move",
+                    "place": {
+                      "node": 181,
+                      "ty": 2,
+                      "role": "term",
+                      "kind": {
+                        "local": 0
+                      }
+                    }
+                  }
+                }
+              },
+              "arms": [
+                {
+                  "pat": {
+                    "node": 186,
+                    "ty": 2,
+                    "kind": {
+                      "variant": {
+                        "variant": "Yes",
+                        "fields": [
+                          {
+                            "node": 191,
+                            "ty": 3,
+                            "kind": {
+                              "bind": {
+                                "local": 1,
+                                "mode": "byValue",
+                                "sub": null
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "guard": null,
+                  "body": {
+                    "node": 195,
+                    "ty": 3,
+                    "role": "runtime",
+                    "kind": {
+                      "use": {
+                        "mode": "move",
+                        "place": {
+                          "node": 195,
+                          "ty": 3,
+                          "role": "term",
+                          "kind": {
+                            "local": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "pat": {
+                    "node": 200,
+                    "ty": 2,
+                    "kind": {
+                      "variant": {
+                        "variant": "No",
+                        "fields": []
+                      }
+                    }
+                  },
+                  "guard": null,
+                  "body": {
+                    "node": 205,
+                    "ty": 3,
+                    "role": "term",
+                    "kind": {
+                      "lit": {
+                        "int": "0"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}
 {
   "path": 0,
   "paths": [
