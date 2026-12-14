@@ -102,6 +102,8 @@ struct StepBody<'t, 'a> {
     logical: Vec<t::LocalId>,
     /// The deeds held, each with its Core name and type.
     deeds: Deeds,
+    perms: Vec<super::PermissionInput>,
+    outputs: &'t [t::Give],
     frames: Vec<Frame>,
     fresh: u32,
     /// The logical values the body names by `let`, each its Core name
@@ -145,6 +147,8 @@ impl Types<'_> {
             names: names.to_vec(),
             logical,
             deeds,
+            perms: self.permission_inputs(f, sig),
+            outputs: &f.gives,
             frames: vec![],
             fresh: 0,
             lets: vec![],
@@ -221,16 +225,29 @@ impl StepBody<'_, '_> {
         }
         match &b.tail {
             Some(e) => self.give(e),
-            None if self.sig.gives.is_empty() => Ok(self.ret(vec![])),
+            None if self.sig.gives.len() == self.outputs.len() => self.ret(vec![]),
             None => unsupported(b.node, "a permission step that gives nothing back"),
         }
     }
 
-    fn ret(&self, gives: Vec<c::LArg>) -> c::Stmt {
-        c::Stmt::Ret {
+    fn ret(&mut self, mut gives: Vec<c::LArg>) -> R<c::Stmt> {
+        for output in self.outputs {
+            let k = self.tys.permission_input(
+                &mut self.perms,
+                self.tys.d.node,
+                output.ty,
+                t::Mode::Val,
+                &gives,
+            )?;
+            gives.push(c::LArg::Perm {
+                k,
+                mode: c::Mode::Val,
+            });
+        }
+        Ok(c::Stmt::Ret {
             o: c::Operand::Const { c: c::Const::Unit },
             gives,
-        }
+        })
     }
 
     fn bindings(pat: &t::Pat) -> R<Vec<t::LocalId>> {
@@ -309,7 +326,7 @@ impl StepBody<'_, '_> {
     /// The step's result: what `e` gives, each part as the step's `gives`.
     fn give(&mut self, e: &t::Expr) -> R<c::Stmt> {
         let gives = if self.tys.is_step_call(e) {
-            let parts = self.sig.gives.len();
+            let parts = self.sig.gives.len() - self.outputs.len();
             self.call(e, vec![None; parts])?
         } else {
             let parts: Vec<&t::Expr> = match &e.kind {
@@ -333,10 +350,10 @@ impl StepBody<'_, '_> {
             }
             out
         };
-        if gives.len() != self.sig.gives.len() {
+        if gives.len() + self.outputs.len() != self.sig.gives.len() {
             return unsupported(e.node, "a permission step's result of another shape");
         }
-        Ok(self.ret(gives))
+        self.ret(gives)
     }
 
     /// A call of a step, its `gives` bound to `binds` where given: the
