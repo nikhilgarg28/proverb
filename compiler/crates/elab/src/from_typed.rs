@@ -448,19 +448,12 @@ impl Env {
                     .insert(d.path_of(d.path).to_string(), false);
             }
         }
-        // The implementation witness itself uses conversion between its
-        // logical fields and the trait interface.
+        // An implementation witness selects the member, but does not
+        // authorize reduction of its body (logic.fn.opaque).
         for d in decls {
             for &path in &d.opened_bodies {
                 if let Some(requested) = self.source_logic.get_mut(d.path_of(path)) {
                     *requested = true;
-                }
-            }
-            if let t::DeclKind::Impl(i) = &d.kind
-                && i.r#trait.is_some()
-            {
-                for (_, f) in &i.members {
-                    self.source_logic.remove(d.path_of(*f));
                 }
             }
         }

@@ -613,6 +613,36 @@ mod tests {
     }
 
     #[test]
+    fn selecting_a_trait_member_does_not_open_its_body() {
+        let source = "trait Value { logic fn value() -> Nat; }
+            struct S {}
+            impl Value for S { logic fn value() -> Nat { 7 } }";
+        for (body, valid) in [
+            ("_", false),
+            ("prove!(S::value() === unfold!(S::value()))", true),
+        ] {
+            let text =
+                format!("{source} impl S {{ logic fn law() -> @(S::value() === 7) {{ {body} }} }}");
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).expect("typed trees");
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let result = elaborate_program_with_origins(st, &env, &own);
+            if valid {
+                let (p, _) = result.expect("explicit opening");
+                crate::from_typed::fill_holes(st, &mut p.after(c::prelude())).unwrap();
+            } else {
+                let error = result.err().expect("implicit reduction");
+                assert_eq!(error.diagnostic.expect("proof diagnostic").code, 312);
+            }
+        }
+    }
+
+    #[test]
     fn only_named_bodies_get_equations_and_only_written_sites_use_them() {
         use proverb_core::proof_kernel::unfold::equation_name;
         let source = "
