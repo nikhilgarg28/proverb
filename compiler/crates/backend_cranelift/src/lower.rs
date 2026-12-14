@@ -1185,7 +1185,8 @@ impl Lower<'_, '_> {
                 }
             }
             proverb_erase::Value::Use(o) => self.operand(o),
-            proverb_erase::Value::SlotArray(o)
+            proverb_erase::Value::StorageSlot(o)
+            | proverb_erase::Value::SlotArray(o)
             | proverb_erase::Value::CharConversion(o)
             | proverb_erase::Value::FloatBitConversion(o) => Value {
                 ty: expected,

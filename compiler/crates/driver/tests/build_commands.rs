@@ -11487,3 +11487,209 @@ fn partial_values_storage_borrowed_deeds_keep_their_parent() {
         "{why}"
     );
 }
+
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn partial_values_storage_slot_borrows_the_cell_address() {
+    use proverb_core::chapter13 as c;
+    use proverb_elab::{from_source, from_typed};
+    use proverb_erase::chapter13::{Checked13, Specialization, erase_with};
+    use proverb_resolve::PackageSource;
+    // Compile clients in the memory module, where the sealed names are
+    // visible. The harness supplies the storage after checking and
+    // erasure. No source operation manufactures a heap permission.
+    let mut packages = proverb_resolve::with_std(PackageSource::from_example("fn test() {}"));
+    let mem = packages
+        .iter_mut()
+        .find(|p| p.standard)
+        .unwrap()
+        .files
+        .iter_mut()
+        .find(|(_, t)| t.contains("mem.heap_deed"))
+        .unwrap();
+    mem.1.push_str(
+        r#"
+fn store_number(p: Ptr<u32>, v: u32, s: &mut Storage<u32>(p.addr, 1))
+    needs(@(matches!(s.state, Slot::Empty)))
+{ write_slot<u32>(p, v, &mut s); }
+
+fn load_number(p: Ptr<u32>, s: &Storage<u32>(p.addr, 1)) -> u32
+    needs(@(matches!(s.state, Slot::Full(_))))
+{ storage_ref<u32, whole_share()>(p, &s).get() }
+
+fn take_number(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1)) -> u32
+    needs(@(matches!(s.state, Slot::Full(_))))
+{ take_slot<u32>(p, &mut s) }
+"#,
+    );
+    let resolved = proverb_resolve::resolve(packages);
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let mut st = c::new_store();
+    let env = from_source::std_env(&mut st, &resolved, &checked, 64).unwrap();
+    let declarations = proverb_types::typed_out::emit_std_named(&resolved, &checked)
+        .into_iter()
+        .filter_map(|(_, _, d)| d.ok())
+        .filter(|d| {
+            matches!(
+                d.path_of(d.path),
+                "std::mem::HeapDeed"
+                    | "std::mem::Frac"
+                    | "std::mem::whole_share"
+                    | "std::mem::Storage"
+                    | "std::mem::storage_ref"
+                    | "std::mem::storage_mut"
+                    | "std::mem::write_slot"
+                    | "std::mem::take_slot"
+                    | "std::partial::Slot"
+                    | "std::partial::Slot::write"
+                    | "std::partial::Slot::take"
+                    | "std::partial::Slot::finish"
+                    | "std::partial::Slot::get"
+                    | "std::mem::store_number"
+                    | "std::mem::load_number"
+                    | "std::mem::take_number"
+            )
+        })
+        .collect::<Vec<_>>();
+    let (p, _) = from_typed::elaborate_program_with_origins(&mut st, &env, &declarations).unwrap();
+    let mut p = p.after(c::prelude());
+    from_typed::fill_holes(&mut st, &mut p).unwrap();
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    let w = Workspace::new();
+    for policy in [
+        Specialization::AlwaysSpecialize,
+        Specialization::AlwaysShare,
+    ] {
+        let mut ir = erase_with(&checked, proverb_target::Target::host(), policy, 1).unwrap();
+        // The external test only needs a scalar ABI. Provide one local
+        // backing array in the test IR. Its middle cell starts empty.
+        use proverb_erase::{
+            Arg, Function, Index, Local, LocalId, Mode, Op, Operand, Overflow, Param, Place, Proj,
+            Stmt, StmtId, Type, TypeId, Value,
+        };
+        let id = |name: &str| {
+            ir.functions
+                .iter()
+                .position(|f| f.name == format!("std::mem::{name}"))
+                .unwrap()
+        };
+        let (store, load, take) = (id("store_number"), id("load_number"), id("take_number"));
+        let u = ir.functions[load].result;
+        let pointer = ir.functions[store].locals[ir.functions[store].params[0].local.0].ty;
+        let mut intern = |ty: Type| {
+            if let Some(i) = ir.types.iter().position(|t| *t == ty) {
+                return TypeId(i);
+            }
+            let i = TypeId(ir.types.len());
+            ir.types.push(ty);
+            i
+        };
+        let a = intern(Type::Array(u, 3));
+        let b = intern(Type::Bool);
+        let locals = [u, a, pointer, ir.functions[store].result, u, u, b]
+            .into_iter()
+            .enumerate()
+            .map(|(i, ty)| Local {
+                name: format!("local{i}"),
+                ty,
+            })
+            .collect();
+        let l = |i| Place::local(LocalId(i));
+        let elem = |i| l(1).then(Proj::Element(Index::Literal(i)));
+        let ptr = || Arg::Value(Operand::Read(l(2)));
+        let mut body = vec![
+            Stmt::Assign(elem(0), Value::Use(Operand::U32(77))),
+            Stmt::Assign(elem(2), Value::Use(Operand::U32(88))),
+            Stmt::Assign(l(2), Value::Address(elem(1))),
+            Stmt::Assign(
+                l(3),
+                Value::Call(store, vec![ptr(), Arg::Value(Operand::Read(l(0)))]),
+            ),
+            Stmt::Assign(l(4), Value::Call(load, vec![ptr()])),
+            Stmt::Assign(l(5), Value::Call(take, vec![ptr()])),
+        ];
+        for (place, expected) in [
+            (l(4), Operand::Read(l(0))),
+            (elem(0), Operand::U32(77)),
+            (elem(2), Operand::U32(88)),
+        ] {
+            body.push(Stmt::Assign(
+                l(6),
+                Value::Prim(Op::Eq, Overflow::Checked, Operand::Read(place), expected),
+            ));
+            body.push(Stmt::Assert(Operand::Read(l(6))));
+        }
+        body.push(Stmt::Return(Operand::Read(l(5))));
+        let block = StmtId(body.len());
+        body.push(Stmt::Block((0..body.len()).map(StmtId).collect()));
+        ir.functions.push(Function {
+            name: "probe".into(),
+            linkage: proverb_core::Linkage::Export("test_cell".into()),
+            params: vec![Param {
+                local: LocalId(0),
+                mode: Mode::Value,
+            }],
+            result: u,
+            locals,
+            statements: body,
+            body: Some(block),
+        });
+        w.write(
+            "probe.c",
+            r#"#include <stdint.h>
+extern uint32_t test_cell(uint32_t);
+int main(void) {
+    for (uint32_t i=0; i<100; ++i) {
+        uint32_t v = i * 2654435761u;
+        if (test_cell(v)!=v) return 1;
+    }
+    return 0;
+}
+"#,
+        );
+        let options = proverb_codegen::Options::default();
+        let c_source = proverb_backend_c::emit(&ir, &options).unwrap();
+        w.write("slots.c", c_source);
+        for optimize in [false, true] {
+            let level = if optimize { "-O2" } else { "-O0" };
+            success(
+                Command::new("cc")
+                    .current_dir(&w.0)
+                    .args([level, "probe.c", "slots.c", "-o", "probe"])
+                    .output()
+                    .unwrap(),
+            );
+            success(Command::new(w.0.join("probe")).output().unwrap());
+
+            let llvm = proverb_backend_llvm::emit(
+                &ir,
+                &options,
+                &proverb_backend_llvm::NativeOptions {
+                    optimize,
+                    retain_ir: false,
+                },
+            )
+            .unwrap();
+            let cl = proverb_backend_cranelift::emit(
+                &ir,
+                &options,
+                &proverb_backend_cranelift::NativeOptions {
+                    optimize,
+                    retain_ir: false,
+                },
+            )
+            .unwrap();
+            for object in [llvm.object, cl.object] {
+                w.write("slots.o", object);
+                success(
+                    Command::new("cc")
+                        .current_dir(&w.0)
+                        .args(["-no-pie", "probe.c", "slots.o", "-o", "probe"])
+                        .output()
+                        .unwrap(),
+                );
+                success(Command::new(w.0.join("probe")).output().unwrap());
+            }
+        }
+    }
+}

@@ -625,6 +625,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     Value::Use(o)
                     | Value::CharConversion(o)
                     | Value::FloatBitConversion(o)
+                    | Value::StorageSlot(o)
                     | Value::SlotArray(o)
                     | Value::ArrayRepeat(o)
                     | Value::Not(o)

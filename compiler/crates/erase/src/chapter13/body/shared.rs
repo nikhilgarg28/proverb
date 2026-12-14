@@ -2601,7 +2601,15 @@ fn needs_specializing(cx: &Cx<'_>, forced: &HashSet<String>, f: &c::Target) -> b
         return false;
     };
     let dynamic = ts.iter().any(mentions_param);
-    if dynamic && g.as_ref().is_some_and(|g| forced.contains(g)) {
+    if dynamic
+        && g.as_ref().is_some_and(|g| {
+            forced.contains(g)
+                || matches!(
+                    g.as_str(),
+                    "std::mem::storage_ref" | "std::mem::storage_mut"
+                )
+        })
+    {
         return true;
     }
     (dynamic || g.is_none())

@@ -414,6 +414,20 @@ impl Verify<'_> {
                 self.operands(os, std::iter::repeat_n(t, os.len()))?;
                 Ok(expected)
             }
+            Value::StorageSlot(o) => {
+                let source = self.operand(o)?;
+                // A storage accessor lends exactly one layer of Slot.
+                // In particular this is not a general reverse view of
+                // arbitrary compatible products.
+                if let (Type::Pointer(a), Type::Pointer(b)) =
+                    (&self.p.types[source.0], &self.p.types[expected.0])
+                    && matches!(self.p.types[b.0], Type::Enum(_))
+                    && self.companion_fields(*b, *a, 1)
+                {
+                    return Ok(expected);
+                }
+                Err("incompatible heap slot pointer".into())
+            }
             Value::SlotArray(o) => {
                 let source = self.operand(o)?;
                 // The pointer form is a view. Only the direction from

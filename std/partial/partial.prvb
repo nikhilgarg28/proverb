@@ -36,14 +36,16 @@ impl Partible for f64 { type Partial = Slot<f64>; }
 impl<T: ?Discard> Slot<T> {
     pub fn write(&mut self, value: T)
         needs(@(matches!(self, Slot::Empty)))
-        gives(@(matches!(final!(self), Slot::Full(_))), @(final!(self) === Slot::Full(value)))
+        gives(@(matches!(final!(self), Slot::Full(_))), @(final!(self) === Slot::Full(value)),
+              @(snap!(final!(self)) === Slot::Full(snap!(value))))
     {
         self = Slot::Full(value);
     }
 
     pub fn take(&mut self) -> (v: T)
         needs(@(matches!(self, Slot::Full(_))))
-        gives(@(matches!(final!(self), Slot::Empty)), @(self === Slot::Full(v)))
+        gives(@(matches!(final!(self), Slot::Empty)), @(self === Slot::Full(v)),
+              @(snap!(self) === Slot::Full(snap!(v))))
     {
         let old = self;
         self = Slot::Empty;
@@ -52,7 +54,8 @@ impl<T: ?Discard> Slot<T> {
 
     pub fn finish(self) -> (v: T)
         needs(@(matches!(self, Slot::Full(_))))
-        gives(@(self === Slot::Full(v)))
+        gives(@(self === Slot::Full(v)),
+              @(snap!(self) === Slot::Full(snap!(v))))
     { match self { Slot::Full(x) => x, Slot::Empty => unreachable(_) } }
 
     pub fn get(&self) -> (v: &T)

@@ -5057,7 +5057,11 @@ pub fn emit_adt(
             }
             let fields = out;
             if record {
-                if fields.is_empty() || adt.copy {
+                // A sealed standard heap deed is indexed like a record, but
+                // has no record constructor. Only the library declaration
+                // can select this representation.
+                let sealed = world.is_lang(item, "mem.heap_deed") && adt.not_discard;
+                if (fields.is_empty() && !sealed) || adt.copy {
                     return unsupported(decl, "an empty or Copy permission record");
                 }
                 let kind = t::DeclKind::Perm(t::PermDecl {

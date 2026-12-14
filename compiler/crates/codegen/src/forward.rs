@@ -686,6 +686,23 @@ mod tests {
             p.functions = vec![unary(from, to, Value::SlotArray(read(0)))];
             assert!(crate::verify(&p, 1).is_err());
         }
+        // The storage primitive only lends one slot at a pointer.
+        // It cannot invert a general product, array or slice view.
+        p.types.extend([0, 1, 4].map(|i| Type::Pointer(TypeId(i))));
+        p.functions = vec![unary(25, 26, Value::StorageSlot(read(0)))];
+        crate::verify(&p, 1).unwrap();
+        for (from, to) in [
+            (26, 25),
+            (27, 26),
+            (25, 25),
+            (13, 12),
+            (18, 17),
+            (23, 22),
+            (0, 1),
+        ] {
+            p.functions = vec![unary(from, to, Value::StorageSlot(read(0)))];
+            assert!(crate::verify(&p, 1).is_err(), "{from} -> {to}");
+        }
         // Establish a valid record conversion before mutating its
         // fields. The previous negative case must not be the failure.
         p.functions = vec![unary(17, 18, Value::SlotArray(read(0)))];

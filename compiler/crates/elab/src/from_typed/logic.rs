@@ -2372,11 +2372,19 @@ impl Types<'_> {
                 match root_perm(self.d.path_of(*path)) {
                     Some(r) if args.is_empty() && indices.is_empty() => Ok((Entry::Root(r), true)),
                     Some(_) => unsupported(node, "a permission in a contract"),
-                    None if args.is_empty() || self.record_ty(ty) => {
+                    None if args.is_empty()
+                        || self.record_ty(ty)
+                        || self.env.sealed_indices.contains_key(self.d.path_of(*path)) =>
+                    {
                         let mut terms = Vec::new();
                         let mut written = indices.iter();
                         let record = self.d.path_of(*path);
-                        if let Some((carriers, count)) = self.env.record_indices.get(record) {
+                        if let Some((carriers, count)) = self
+                            .env
+                            .record_indices
+                            .get(record)
+                            .or_else(|| self.env.sealed_indices.get(record))
+                        {
                             let count = *count;
                             let short = record.strip_prefix("std::mem::").is_some_and(|name| {
                                 proverb_types::items::short_cell_indices(name, count, indices.len())

@@ -357,7 +357,7 @@ impl Lower<'_> {
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
         match v {
-            Value::SlotArray(o) => Val {
+            Value::StorageSlot(o) | Value::SlotArray(o) => Val {
                 ty: expected,
                 v: self.operand(o).v,
             },

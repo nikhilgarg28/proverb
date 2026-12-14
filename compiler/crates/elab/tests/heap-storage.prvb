@@ -1,0 +1,31 @@
+// Clients inside std::mem, where the sealed types can be named.
+logic fn probe_forge<T: ?Discard, id: CellId, a: Addr>(state: Snap<Slot<T>>) -> HeapDeed<T>(id,a,1,state) {
+    HeapDeed {}
+}
+
+fn probe_half<T: ?Discard>(p: Ptr<T>, s: &mut Storage<T>(p.addr, Frac::half()), v:T)
+    needs(@(matches!(s.state, Slot::Empty))) {
+    storage_mut<T>(p,&mut s).write(v);
+}
+
+fn probe_switch<T: ?Discard>(p: Ptr<T>, q: Ptr<T>, s: &mut Storage<T>(p.addr, 1), v:T)
+    needs(@(matches!(s.state, Slot::Empty)), @(p.addr === q.addr)) {
+    storage_mut<T>(q,&mut s).write(v);
+}
+
+fn probe_empty<T: ?Discard>(p: Ptr<T>, s: &mut Storage<T>(p.addr, 1)) -> T {
+    storage_mut<T>(p,&mut s).take()
+}
+
+fn probe_stale(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1), v: u32)
+    needs(@(matches!(s.state, Slot::Empty)))
+    gives(@(final!(s).state === s.state)) {
+    storage_mut<u32>(p,&mut s).write(v);
+}
+
+fn probe_overlap(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1), v: u32)
+    needs(@(matches!(s.state, Slot::Empty))) {
+    let slot = &mut storage_mut<u32>(p,&mut s);
+    storage_mut<u32>(p,&mut s).write(v);
+    slot.write(v);
+}

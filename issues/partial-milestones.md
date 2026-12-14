@@ -231,6 +231,11 @@ conversion. The caller cannot supply a representation witness.
 - [x] Check the private live and vacant wrappers over a generic deed,
   including a full outer cell with an empty inner slot, opening and
   repackaging, and payload agreement through splitting and joining.
+- [x] Seal the single-cell heap deed and check the two private
+  accessors against Storage. Verify generic write and take with exact
+  snapshots and exercise the actual pointer on all three backends.
+- [ ] Check shared and exclusive payload access through the borrowed
+  slot, including forwarding a loan through a copied pointer.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1670,3 +1675,37 @@ actual child from which it was read, in both runtime and erased bodies.
 Five focused driver tests, all 19 source groups, regenerated type
 snapshots and their unblessed rerun, workspace Clippy, formatting and
 the Lean build passed. The placement checks passed all 3,200 calls.
+
+### 2026-12-13, one slot at a pointer
+
+Heap.deed is the interpretation of the private sealed HeapDeed field.
+The compiler emits its nominal type, snapshot type, cell, address,
+share and current slot state as indices. It generates neither pack
+nor unpack for the field. Unlike a generic CellStorage parameterized
+by the caller, this permission can be used by the two trusted storage
+accessors. No code constructs a fresh heap deed yet. A machine heap
+observation can now be absent, present with an empty slot, or present
+with an exact payload. Lean proves agreement for a borrowed share
+and preservation of every other logical cell across restoration.
+
+The checked write_slot and take_slot functions borrow the slot
+and call ordinary Slot methods. Their proofs need the exact snapshot
+even when a custom model drops information. The accessor hold lasts
+through a call using the slot as its receiver. On release the proof
+of the returned state is available on the originating record. The
+storage IR operation converts only a pointer to a pointer to its own
+one-layer slot. Calls with a dynamic payload in a shared body currently
+require specialization.
+
+A test compiles three clients in the memory module and checks their
+Core before erasure. A small runtime IR harness then provides an actual
+uninitialized cell between two guards. Only its scalar interface is
+exported. On x86-64 Linux it passed 100 write, read and take cycles
+on LLVM, Cranelift and C with and without optimization under both
+specialization policies. No timing claim follows from this harness.
+Separate cases reject manufacturing a deed, writing through half a
+share, substituting a pointer with an equal address, taking without a
+full tag, retaining stale evidence and overlapping two exclusive loans.
+The private permission is an abstract interface to the modeled heap.
+Linking this interface to allocation and to the agreement proof needed
+by implicit public contracts remains open.

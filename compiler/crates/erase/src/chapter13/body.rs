@@ -1696,6 +1696,72 @@ impl Fx<'_, '_> {
         Ok(())
     }
 
+    /// The trusted heap accessors lend an existing address. Their
+    /// checked contracts hold the deed and restore its snapshot. Only
+    /// the pointer survives. No payload need be live at this point.
+    fn storage_slot(
+        &mut self,
+        x: &str,
+        f: &c::Target,
+        args: &[CArg],
+        out: &mut Vec<StmtId>,
+    ) -> Result<bool> {
+        let Callee::Fn { g } = &f.callee else {
+            return Ok(false);
+        };
+        let exclusive = match g.as_str() {
+            "std::mem::storage_ref" => false,
+            "std::mem::storage_mut" => true,
+            _ => return Ok(false),
+        };
+        let Some((_, _, sig)) = self.target(f)? else {
+            return Err(unsupported("missing storage accessor"));
+        };
+        let FnResult::Places { components } = &sig.ret else {
+            return Err(unsupported("a storage accessor returning a value"));
+        };
+        let (
+            [(_, (CMode::Val, Ty::Ptr { target }))],
+            [
+                (
+                    mode,
+                    slot @ Ty::Named {
+                        name, args: types, ..
+                    },
+                ),
+            ],
+        ) = (sig.params.as_slice(), components.as_slice())
+        else {
+            return Err(unsupported("invalid storage accessor signature"));
+        };
+        if self.cx.bodies.contains_key(g.as_str())
+            || *mode != exclusive
+            || name != "std::partial::Slot"
+            || !matches!(types.as_slice(), [t] if t == target.as_ref())
+        {
+            return Err(unsupported(
+                "storage accessor does not lend its pointer's slot",
+            ));
+        }
+        let start = self.stmts.len();
+        let args = self.args(&sig.params, args)?;
+        let [Arg::Value(o)] = args.as_slice() else {
+            return Err(unsupported("a storage accessor without one pointer"));
+        };
+        let rt = result_rty(self.cx, &sig.ret)?;
+        let tmp = self.temp(rt);
+        self.emit(Stmt::Assign(
+            Place::local(tmp),
+            Value::StorageSlot(o.clone()),
+        ));
+        self.flush(start, out);
+        self.names.insert(
+            x.to_string(),
+            Bind::Place(Place::local(tmp).deref(), slot.clone()),
+        );
+        Ok(true)
+    }
+
     /// `hold x = f(..)`: the accessor returns a pointer per yielded place.
     fn hold_call(
         &mut self,
@@ -1704,7 +1770,7 @@ impl Fx<'_, '_> {
         args: &[CArg],
         out: &mut Vec<StmtId>,
     ) -> Result<()> {
-        if self.hold_shared(x, f, args, out)? {
+        if self.storage_slot(x, f, args, out)? || self.hold_shared(x, f, args, out)? {
             return Ok(());
         }
         let start = self.stmts.len();

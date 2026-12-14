@@ -83,6 +83,10 @@ pub struct Env {
     /// Per-parameter choice of a checked charter witness (true) or a
     /// payload snapshot (false), followed by the number of written indices.
     pub record_indices: LayeredMap<String, (Vec<bool>, usize)>,
+    /// The same nominal indices on a sealed permission. Never add
+    /// such a permission to the tables for packing or projection.
+    #[serde(default)]
+    sealed_indices: LayeredMap<String, (Vec<bool>, usize)>,
     /// The same state and authority fields the kernel uses to
     /// generate checked constructors and destructors.
     pub records: LayeredMap<String, c::PermRecord>,
@@ -221,6 +225,7 @@ impl Env {
         self.structs.freeze();
         self.perms.freeze();
         self.record_indices.freeze();
+        self.sealed_indices.freeze();
         self.records.freeze();
         self.record_snapshots.freeze();
         self.record_laws.freeze();
@@ -491,6 +496,7 @@ impl Env {
             structs: LayeredMap::new(),
             perms: LayeredSet::new(),
             record_indices: LayeredMap::new(),
+            sealed_indices: LayeredMap::new(),
             records: LayeredMap::new(),
             record_snapshots: LayeredMap::new(),
             record_laws: LayeredSet::new(),
@@ -647,10 +653,14 @@ impl Env {
                     env.impl_members.insert(path, members);
                 }
                 t::DeclKind::Perm(p) => {
-                    if !p.fields.is_empty() {
+                    if !p.fields.is_empty() || !p.type_params.is_empty() {
                         let carriers = p.type_params.iter().map(|q| !q.bounds.is_empty()).collect();
-                        env.record_indices
-                            .insert(path.clone(), (carriers, p.indices.len()));
+                        let table = if p.fields.is_empty() {
+                            &mut env.sealed_indices
+                        } else {
+                            &mut env.record_indices
+                        };
+                        table.insert(path.clone(), (carriers, p.indices.len()));
                     }
                     env.perms.insert(path);
                 }
@@ -1757,9 +1767,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
         // give its proofs.
         // An opaque permission, `perm Alive(k: Lifetime);`: a permission
         // type of the program that only trusted rules give.
-        t::DeclKind::Perm(p) if p.fields.is_empty() && p.type_params.is_empty() => {
-            Ok(Elaborated::Perm(name, p.linear))
-        }
+        t::DeclKind::Perm(p) if p.fields.is_empty() => Ok(Elaborated::Perm(name, p.linear)),
         t::DeclKind::Perm(p) if !p.fields.is_empty() => {
             // A permission's shape contains its state. Its owned fields
             // are transferred by the generated steps, never by projection.
@@ -3671,6 +3679,13 @@ impl Types<'_> {
             {
                 None
             }
+            Some(item)
+                if f.attrs.trusted
+                    && f.body.is_none()
+                    && matches!(item.as_str(), "mem.storage_ref" | "mem.storage_mut") =>
+            {
+                None
+            }
             Some(item) => match intrinsic_of_lang_item(item) {
                 Some((i, ty))
                     if f.body.is_none()
@@ -5246,6 +5261,16 @@ impl<'a> Body<'a> {
         self.push(Frame::Release { x, binds });
     }
 
+    /// End temporary holds in reverse order. A call can borrow an
+    /// accessor's place as an argument or receiver. Its final facts
+    /// become available after the call writes its result.
+    fn release_since(&mut self, depth: usize) {
+        while self.holds.len() > depth {
+            let h = self.holds.pop().expect("a hold above the depth");
+            self.release_accessor(h);
+        }
+    }
+
     /// Hold the source until the assignment has finished. Projected
     /// parts stay whole, as when assigning through an element path.
     fn assign_through_accessor(
@@ -5270,10 +5295,7 @@ impl<'a> Body<'a> {
             // Replace yields the old value and checks its cleanup.
             self.replace_operand(e, place, p, o, Dest::Discard)?;
         }
-        while self.holds.len() > depth {
-            let h = self.holds.pop().expect("a hold above the depth");
-            self.release_accessor(h);
-        }
+        self.release_since(depth);
         self.unit_into(dest);
         Ok(())
     }
@@ -5299,10 +5321,7 @@ impl<'a> Body<'a> {
                 o: c::Operand::Copy { p },
             },
         );
-        while self.holds.len() > depth {
-            let h = self.holds.pop().expect("a hold above the depth");
-            self.release_accessor(h);
-        }
+        self.release_since(depth);
         Ok(c::Operand::Copy {
             p: c::Place::Loc { x },
         })
@@ -7124,6 +7143,7 @@ impl<'a> Body<'a> {
                 Ok(())
             }
             _ => {
+                let held = self.holds.len();
                 let r = self.rval(e)?;
                 if self.ended() {
                     return Ok(());
@@ -7144,6 +7164,9 @@ impl<'a> Body<'a> {
                             self.write(c::Place::Loc { x }, r);
                         }
                     }
+                }
+                if matches!(e.kind, K::Call { .. } | K::CallPtr { .. }) {
+                    self.release_since(held);
                 }
                 Ok(())
             }

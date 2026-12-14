@@ -253,362 +253,368 @@ std/mem/mem.prvb:
   44:26 a: T, held by `&mut`
   44:37 b: T, held by `&mut`
   47:9 x: T
-  82:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  83:5 s: CellStorage<C, T>, held by `&`
-  89:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  90:5 s: CellStorage<C, T>
-  91:5 next: Snap<Slot<T>>
-  92:5 frame: @(..)
-  92:22 r: C
-  94:7 out: CellStorage<C, T>
-  94:57 proof: @(..)
-  101:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  102:5 s: CellStorage<C, T>
-  103:5 frame: @(..)
-  103:22 r: C
-  107:5 left: CellStorage<C, T>
-  108:5 right: CellStorage<C, T>
-  109:5 l: @(..)
-  109:35 r: @(..)
-  111:23 state: Snap<Slot<T>>
-  111:30 deed: Deed<C>
-  112:9 half: C
-  113:9 combined: Deed<C>
-  114:10 a: Deed<C>
-  114:13 b: Deed<C>
-  119:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  120:5 left: CellStorage<C, T>
-  121:5 right: CellStorage<C, T>
-  122:5 same: @(..)
-  123:5 frame: @(..)
-  123:22 r: C
-  126:7 out: CellStorage<C, T>
-  127:5 l: @(..)
-  127:37 r: @(..)
-  128:23 state: Snap<Slot<T>>
-  128:36 a: Deed<C>
-  129:30 _other: Snap<Slot<T>>
-  129:44 b: Deed<C>
-  130:9 combined: Deed<C>
-  131:9 whole: Deed<C>
-  136:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  137:5 l: CellStorage<C, T>, held by `&`
-  138:5 r: CellStorage<C, T>, held by `&`
-  139:5 different: @(..)
-  147:5 from: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  148:5 to: CellId -> Addr -> Frac -> Snap<Slot<U>> -> C
-  149:5 s: CellStorage<C, T>
-  150:5 next: Snap<Slot<U>>
-  151:5 frame: @(..)
-  151:22 r: C
-  153:7 out: CellStorage<C, U>
-  153:55 proof: @(..)
-  154:30 _old: Snap<Slot<T>>
-  154:36 deed: Deed<C>
-  155:9 updated: Deed<C>
-  181:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  182:5 s: CellStorage<C, T>
-  183:5 value: Snap<T>
-  183:21 ready: @(..)
-  184:7 out: LiveStake<C, T>
-  184:55 exact: @(..)
-  189:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  190:5 s: CellStorage<C, T>
-  191:5 clear: @(..)
-  197:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  198:5 w: LiveStake<C, T>, held by `&`
-  204:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  205:5 w: VacantStake<C, T>, held by `&`
-  211:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  212:5 w: LiveStake<C, T>
-  213:7 out: CellStorage<C, T>
-  213:57 exact: @(..)
-  214:21 storage: CellStorage<C, T>
-  214:37 _v: Snap<T>
-  214:47 _full: @(..)
-  219:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  220:5 w: VacantStake<C, T>
-  221:7 out: CellStorage<C, T>
-  221:57 clear: @(..)
-  222:23 storage: CellStorage<C, T>
-  222:32 empty: @(..)
-  230:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  231:5 s: LiveStake<C, T>
-  232:5 _frame: @(..)
-  232:23 r: C
-  236:5 l: LiveStake<C, T>
-  237:5 r: LiveStake<C, T>
-  238:5 a: @(..)
-  238:32 b: @(..)
-  240:21 storage: CellStorage<C, T>
-  240:30 value: Snap<T>
-  240:43 _full: @(..)
-  241:10 x: CellStorage<C, T>
-  241:13 y: CellStorage<C, T>
-  241:16 _vx: @(..)
-  241:21 _vy: @(..)
-  242:10 left: LiveStake<C, T>
-  242:16 _l: @(..)
-  243:10 right: LiveStake<C, T>
-  243:17 _r: @(..)
-  248:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  249:5 l: LiveStake<C, T>
-  250:5 r: LiveStake<C, T>
-  251:5 _same: @(..)
-  252:5 _frame: @(..)
-  252:23 x: C
-  255:7 out: LiveStake<C, T>
-  256:5 a: @(..)
-  256:34 b: @(..)
-  257:30 x: CellStorage<C, T>
-  257:33 value: Snap<T>
-  257:46 _fx: @(..)
-  258:30 y: CellStorage<C, T>
-  258:40 _other: Snap<T>
-  258:54 _fy: @(..)
-  259:10 s: CellStorage<C, T>
-  259:13 _a: @(..)
-  259:17 _b: @(..)
-  260:10 out: LiveStake<C, T>
-  260:15 _v: @(..)
-  278:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
-  279:5 r: RangeStake<C, T>, held by `&`
-  284:25 lo: Nat
-  284:34 mid: Nat
-  284:44 hi: Nat
-  284:53 l: List<A>
-  284:65 h: List<A>
-  285:5 first: @(..)
-  285:36 second: @(..)
-  287:9 total: @(..)
-  294:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
-  295:5 r: RangeStake<C, T>
-  296:5 mid: Nat
-  296:15 before: List<Snap<Slot<T>>>
-  296:44 after: List<Snap<Slot<T>>>
-  297:5 cut: @(..)
-  297:39 end: @(..)
-  298:5 ordered: @(..)
-  299:5 frame: @(..)
-  299:22 x: C
-  302:5 l: RangeStake<C, T>
-  303:5 h: RangeStake<C, T>
-  304:5 a: @(..)
-  304:31 b: @(..)
-  305:5 in_order: @(..)
-  307:29 _saved: List<Snap<Slot<T>>>
-  307:43 _span: @(..)
-  307:50 deed: Deed<C>
-  308:9 first: C
-  309:9 second: C
-  310:9 both: Deed<C>
-  311:10 a: Deed<C>
-  311:13 b: Deed<C>
-  316:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
-  317:5 l: RangeStake<C, T>
-  318:5 h: RangeStake<C, T>
-  319:5 frame: @(..)
-  319:22 x: C
-  322:7 out: RangeStake<C, T>
-  323:5 order: @(..)
-  324:29 before: List<Snap<Slot<T>>>
-  324:43 _ls: @(..)
-  324:54 a: Deed<C>
-  325:29 after: List<Snap<Slot<T>>>
-  325:42 _hs: @(..)
-  325:53 b: Deed<C>
-  326:9 state: List<Snap<Slot<T>>>
-  327:9 parts: Deed<C>
-  328:9 deed: Deed<C>
-  334:33 v: Snap<T>
-  336:32 values: List<Snap<T>>
-  337:15 v: Snap<T>
-  340:35 values: List<Snap<T>>
-  341:9 same: @(..)
-  342:9 lengths: @(..)
-  342:28 v: Snap<T>
-  346:30 slots: List<Snap<Slot<T>>>
-  349:20 s: Snap<Slot<T>>
-  349:23 ss: List<Snap<Slot<T>>>
-  373:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
-  374:5 storage: RangeStake<C, T>
-  375:5 values: List<Snap<T>>
-  375:28 full: @(..)
-  376:7 out: LiveRangeStake<C, T>
-  377:5 same: @(..)
-  378:5 fact: @(..)
-  383:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
-  384:5 storage: RangeStake<C, T>
-  385:5 empty: @(..)
-  390:22 lo: Nat
-  390:31 n: Nat
-  390:39 xs: List<A>
-  390:52 size: @(..)
-  395:25 lo: Nat
-  395:34 hi: Nat
-  395:43 n: Nat
-  395:51 left: List<A>
-  395:66 right: List<A>
-  395:82 state: List<A>
-  396:5 span: @(..)
-  396:38 ready: @(..)
-  396:79 size: @(..)
-  398:9 same: @(..)
-  399:9 total: @(..)
-  400:9 size_left: @(..)
-  409:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
-  410:5 r: RangeStake<C, T>
-  411:5 values: List<Snap<T>>
-  411:28 tail: List<Snap<Slot<T>>>
-  412:5 ready: @(..)
-  412:62 clear: @(..)
-  413:5 frame: @(..)
-  413:22 x: C
-  417:5 added: LiveRangeStake<C, T>
-  418:5 spare: VacantRangeStake<C, T>
-  419:5 exact: @(..)
-  420:5 stored: @(..)
-  422:9 mid: Nat
-  423:9 before: List<Snap<Slot<T>>>
-  424:9 span: @(..)
-  425:9 occupied_len: @(..)
-  426:9 cut: @(..)
-  427:9 end: @(..)
-  428:10 l: RangeStake<C, T>
-  428:13 h: RangeStake<C, T>
-  428:16 a: @(..)
-  428:19 _b: @(..)
-  428:23 _order: @(..)
-  429:10 added: LiveRangeStake<C, T>
-  429:17 exact: @(..)
-  429:24 stored: @(..)
-  430:9 spare: VacantRangeStake<C, T>
-  434:35 xs: List<Snap<T>>
-  434:54 ys: List<Snap<T>>
-  436:9 before: @(..)
-  437:9 after: @(..)
-  438:9 combined: @(..)
-  439:9 mapped: @(..)
-  439:30 v: Snap<T>
-  445:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
-  446:5 first: LiveRangeStake<C, T>
-  447:5 second: LiveRangeStake<C, T>
-  448:5 _frame: @(..)
-  448:23 x: C
-  451:7 out: LiveRangeStake<C, T>
-  452:5 ordered: @(..)
-  453:34 xs: List<Snap<T>>
-  453:47 l: RangeStake<C, T>
-  453:56 _left: @(..)
-  454:34 ys: List<Snap<T>>
-  454:47 h: RangeStake<C, T>
-  454:56 _right: @(..)
-  455:10 storage: RangeStake<C, T>
-  455:19 _order: @(..)
-  456:9 _both: @(..)
-  457:10 out: LiveRangeStake<C, T>
-  457:15 exact: @(..)
-  457:22 _state: @(..)
-  489:5 block: AllocId -> Addr -> Nat -> A
-  490:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
-  491:5 v: VectorStake<A, C, T>
-  493:5 r: ReservedStake<A, C, T>
-  494:5 saved: @(..)
-  495:5 clear: @(..)
-  497:23 allocation: Deed<A>
-  497:35 prefix: LiveRangeStake<C, T>
-  497:43 spare: VacantRangeStake<C, T>
-  498:28 storage: RangeStake<C, T>
-  498:44 _empty: @(..)
-  502:31 xs: List<A>
-  502:44 ys: List<A>
-  502:57 old: List<A>
-  502:71 values: List<A>
-  502:88 out: List<A>
-  503:5 a: @(..)
-  503:23 b: @(..)
-  503:44 c: @(..)
-  512:5 block: AllocId -> Addr -> Nat -> A
-  513:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
-  514:5 r: ReservedStake<A, C, T>
-  515:5 values: List<Snap<T>>
-  515:28 tail: List<Snap<Slot<T>>>
-  516:5 ready: @(..)
-  516:68 clear: @(..)
-  517:5 split: @(..)
-  517:22 x: C
-  520:5 merge: @(..)
-  520:22 x: C
-  526:5 v: VectorStake<A, C, T>
-  527:5 saved: @(..)
-  529:9 old: List<Snap<T>>
-  530:25 allocation: Deed<A>
-  530:37 prefix: LiveRangeStake<C, T>
-  530:45 spare: RangeStake<C, T>
-  531:10 added: LiveRangeStake<C, T>
-  531:17 rest: VacantRangeStake<C, T>
-  531:23 added_values: @(..)
-  531:37 _stored: @(..)
-  533:9 xs: List<Snap<T>>
-  534:9 ys: List<Snap<T>>
-  535:10 next: LiveRangeStake<C, T>
-  535:16 ordered: @(..)
-  536:9 _saved: @(..)
-  554:5 block: AllocId -> Addr -> Nat -> A
-  555:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
-  556:5 r: ReservedStake<A, C, T>
-  558:5 held: BackedPrefix<A, C, T>
-  559:5 slots: RangeStake<C, T>
-  560:5 kept: @(..)
-  560:54 exact: @(..)
-  561:5 extent: @(..)
-  563:25 allocation: Deed<A>
-  563:37 prefix: LiveRangeStake<C, T>
-  563:45 spare: RangeStake<C, T>
-  564:9 extent: @(..)
-  571:5 block: AllocId -> Addr -> Nat -> A
-  572:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
-  573:5 held: BackedPrefix<A, C, T>
-  574:5 slots: RangeStake<C, T>
-  576:5 r: ReservedStake<A, C, T>
-  577:5 kept: @(..)
-  577:54 exact: @(..)
-  579:24 allocation: Deed<A>
-  579:36 prefix: LiveRangeStake<C, T>
-  588:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  589:5 slots: CellId -> Addr -> Frac -> Snap<Slot<Slot<T>>> -> C
-  590:5 s: LiveStake<C, T>
-  591:5 frame: @(..)
-  591:22 r: C
-  593:7 out: LiveStake<C, Slot<T>>
-  594:5 exact: @(..)
-  595:21 value: Snap<T>
-  595:28 storage: CellStorage<C, T>
-  595:43 _full: @(..)
-  596:9 payload: Snap<Slot<T>>
-  597:9 next: Snap<Slot<Slot<T>>>
-  598:10 updated: CellStorage<C, Slot<T>>
-  598:19 _stored: @(..)
-  599:10 out: LiveStake<C, Slot<T>>
-  599:15 _same: @(..)
-  604:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
-  605:5 slots: CellId -> Addr -> Frac -> Snap<Slot<Slot<T>>> -> C
-  606:5 s: LiveStake<C, Slot<T>>
-  607:5 value: Snap<T>
-  607:21 _full: @(..)
-  608:5 frame: @(..)
-  608:22 r: C
-  610:7 out: LiveStake<C, T>
-  611:5 exact: @(..)
-  611:36 original: @(..)
-  612:28 _slot: Snap<Slot<T>>
-  612:35 storage: CellStorage<C, Slot<T>>
-  612:50 _outer: @(..)
-  613:9 next: Snap<Slot<T>>
-  614:10 updated: CellStorage<C, T>
-  614:19 _stored: @(..)
-  615:10 out: LiveStake<C, T>
-  615:15 _same: @(..)
+  93:28 p: Ptr<T>
+  93:39 value: T
+  93:49 s: Storage<T>, held by `&mut`
+  100:27 p: Ptr<T>
+  100:38 s: Storage<T>, held by `&mut`
+  100:73 value: T
+  121:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  122:5 s: CellStorage<C, T>, held by `&`
+  128:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  129:5 s: CellStorage<C, T>
+  130:5 next: Snap<Slot<T>>
+  131:5 frame: @(..)
+  131:22 r: C
+  133:7 out: CellStorage<C, T>
+  133:57 proof: @(..)
+  140:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  141:5 s: CellStorage<C, T>
+  142:5 frame: @(..)
+  142:22 r: C
+  146:5 left: CellStorage<C, T>
+  147:5 right: CellStorage<C, T>
+  148:5 l: @(..)
+  148:35 r: @(..)
+  150:23 state: Snap<Slot<T>>
+  150:30 deed: Deed<C>
+  151:9 half: C
+  152:9 combined: Deed<C>
+  153:10 a: Deed<C>
+  153:13 b: Deed<C>
+  158:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  159:5 left: CellStorage<C, T>
+  160:5 right: CellStorage<C, T>
+  161:5 same: @(..)
+  162:5 frame: @(..)
+  162:22 r: C
+  165:7 out: CellStorage<C, T>
+  166:5 l: @(..)
+  166:37 r: @(..)
+  167:23 state: Snap<Slot<T>>
+  167:36 a: Deed<C>
+  168:30 _other: Snap<Slot<T>>
+  168:44 b: Deed<C>
+  169:9 combined: Deed<C>
+  170:9 whole: Deed<C>
+  175:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  176:5 l: CellStorage<C, T>, held by `&`
+  177:5 r: CellStorage<C, T>, held by `&`
+  178:5 different: @(..)
+  186:5 from: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  187:5 to: CellId -> Addr -> Frac -> Snap<Slot<U>> -> C
+  188:5 s: CellStorage<C, T>
+  189:5 next: Snap<Slot<U>>
+  190:5 frame: @(..)
+  190:22 r: C
+  192:7 out: CellStorage<C, U>
+  192:55 proof: @(..)
+  193:30 _old: Snap<Slot<T>>
+  193:36 deed: Deed<C>
+  194:9 updated: Deed<C>
+  220:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  221:5 s: CellStorage<C, T>
+  222:5 value: Snap<T>
+  222:21 ready: @(..)
+  223:7 out: LiveStake<C, T>
+  223:55 exact: @(..)
+  228:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  229:5 s: CellStorage<C, T>
+  230:5 clear: @(..)
+  236:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  237:5 w: LiveStake<C, T>, held by `&`
+  243:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  244:5 w: VacantStake<C, T>, held by `&`
+  250:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  251:5 w: LiveStake<C, T>
+  252:7 out: CellStorage<C, T>
+  252:57 exact: @(..)
+  253:21 storage: CellStorage<C, T>
+  253:37 _v: Snap<T>
+  253:47 _full: @(..)
+  258:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  259:5 w: VacantStake<C, T>
+  260:7 out: CellStorage<C, T>
+  260:57 clear: @(..)
+  261:23 storage: CellStorage<C, T>
+  261:32 empty: @(..)
+  269:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  270:5 s: LiveStake<C, T>
+  271:5 _frame: @(..)
+  271:23 r: C
+  275:5 l: LiveStake<C, T>
+  276:5 r: LiveStake<C, T>
+  277:5 a: @(..)
+  277:32 b: @(..)
+  279:21 storage: CellStorage<C, T>
+  279:30 value: Snap<T>
+  279:43 _full: @(..)
+  280:10 x: CellStorage<C, T>
+  280:13 y: CellStorage<C, T>
+  280:16 _vx: @(..)
+  280:21 _vy: @(..)
+  281:10 left: LiveStake<C, T>
+  281:16 _l: @(..)
+  282:10 right: LiveStake<C, T>
+  282:17 _r: @(..)
+  287:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  288:5 l: LiveStake<C, T>
+  289:5 r: LiveStake<C, T>
+  290:5 _same: @(..)
+  291:5 _frame: @(..)
+  291:23 x: C
+  294:7 out: LiveStake<C, T>
+  295:5 a: @(..)
+  295:34 b: @(..)
+  296:30 x: CellStorage<C, T>
+  296:33 value: Snap<T>
+  296:46 _fx: @(..)
+  297:30 y: CellStorage<C, T>
+  297:40 _other: Snap<T>
+  297:54 _fy: @(..)
+  298:10 s: CellStorage<C, T>
+  298:13 _a: @(..)
+  298:17 _b: @(..)
+  299:10 out: LiveStake<C, T>
+  299:15 _v: @(..)
+  317:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  318:5 r: RangeStake<C, T>, held by `&`
+  323:25 lo: Nat
+  323:34 mid: Nat
+  323:44 hi: Nat
+  323:53 l: List<A>
+  323:65 h: List<A>
+  324:5 first: @(..)
+  324:36 second: @(..)
+  326:9 total: @(..)
+  333:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  334:5 r: RangeStake<C, T>
+  335:5 mid: Nat
+  335:15 before: List<Snap<Slot<T>>>
+  335:44 after: List<Snap<Slot<T>>>
+  336:5 cut: @(..)
+  336:39 end: @(..)
+  337:5 ordered: @(..)
+  338:5 frame: @(..)
+  338:22 x: C
+  341:5 l: RangeStake<C, T>
+  342:5 h: RangeStake<C, T>
+  343:5 a: @(..)
+  343:31 b: @(..)
+  344:5 in_order: @(..)
+  346:29 _saved: List<Snap<Slot<T>>>
+  346:43 _span: @(..)
+  346:50 deed: Deed<C>
+  347:9 first: C
+  348:9 second: C
+  349:9 both: Deed<C>
+  350:10 a: Deed<C>
+  350:13 b: Deed<C>
+  355:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  356:5 l: RangeStake<C, T>
+  357:5 h: RangeStake<C, T>
+  358:5 frame: @(..)
+  358:22 x: C
+  361:7 out: RangeStake<C, T>
+  362:5 order: @(..)
+  363:29 before: List<Snap<Slot<T>>>
+  363:43 _ls: @(..)
+  363:54 a: Deed<C>
+  364:29 after: List<Snap<Slot<T>>>
+  364:42 _hs: @(..)
+  364:53 b: Deed<C>
+  365:9 state: List<Snap<Slot<T>>>
+  366:9 parts: Deed<C>
+  367:9 deed: Deed<C>
+  373:33 v: Snap<T>
+  375:32 values: List<Snap<T>>
+  376:15 v: Snap<T>
+  379:35 values: List<Snap<T>>
+  380:9 same: @(..)
+  381:9 lengths: @(..)
+  381:28 v: Snap<T>
+  385:30 slots: List<Snap<Slot<T>>>
+  388:20 s: Snap<Slot<T>>
+  388:23 ss: List<Snap<Slot<T>>>
+  412:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  413:5 storage: RangeStake<C, T>
+  414:5 values: List<Snap<T>>
+  414:28 full: @(..)
+  415:7 out: LiveRangeStake<C, T>
+  416:5 same: @(..)
+  417:5 fact: @(..)
+  422:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  423:5 storage: RangeStake<C, T>
+  424:5 empty: @(..)
+  429:22 lo: Nat
+  429:31 n: Nat
+  429:39 xs: List<A>
+  429:52 size: @(..)
+  434:25 lo: Nat
+  434:34 hi: Nat
+  434:43 n: Nat
+  434:51 left: List<A>
+  434:66 right: List<A>
+  434:82 state: List<A>
+  435:5 span: @(..)
+  435:38 ready: @(..)
+  435:79 size: @(..)
+  437:9 same: @(..)
+  438:9 total: @(..)
+  439:9 size_left: @(..)
+  448:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  449:5 r: RangeStake<C, T>
+  450:5 values: List<Snap<T>>
+  450:28 tail: List<Snap<Slot<T>>>
+  451:5 ready: @(..)
+  451:62 clear: @(..)
+  452:5 frame: @(..)
+  452:22 x: C
+  456:5 added: LiveRangeStake<C, T>
+  457:5 spare: VacantRangeStake<C, T>
+  458:5 exact: @(..)
+  459:5 stored: @(..)
+  461:9 mid: Nat
+  462:9 before: List<Snap<Slot<T>>>
+  463:9 span: @(..)
+  464:9 occupied_len: @(..)
+  465:9 cut: @(..)
+  466:9 end: @(..)
+  467:10 l: RangeStake<C, T>
+  467:13 h: RangeStake<C, T>
+  467:16 a: @(..)
+  467:19 _b: @(..)
+  467:23 _order: @(..)
+  468:10 added: LiveRangeStake<C, T>
+  468:17 exact: @(..)
+  468:24 stored: @(..)
+  469:9 spare: VacantRangeStake<C, T>
+  473:35 xs: List<Snap<T>>
+  473:54 ys: List<Snap<T>>
+  475:9 before: @(..)
+  476:9 after: @(..)
+  477:9 combined: @(..)
+  478:9 mapped: @(..)
+  478:30 v: Snap<T>
+  484:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  485:5 first: LiveRangeStake<C, T>
+  486:5 second: LiveRangeStake<C, T>
+  487:5 _frame: @(..)
+  487:23 x: C
+  490:7 out: LiveRangeStake<C, T>
+  491:5 ordered: @(..)
+  492:34 xs: List<Snap<T>>
+  492:47 l: RangeStake<C, T>
+  492:56 _left: @(..)
+  493:34 ys: List<Snap<T>>
+  493:47 h: RangeStake<C, T>
+  493:56 _right: @(..)
+  494:10 storage: RangeStake<C, T>
+  494:19 _order: @(..)
+  495:9 _both: @(..)
+  496:10 out: LiveRangeStake<C, T>
+  496:15 exact: @(..)
+  496:22 _state: @(..)
+  528:5 block: AllocId -> Addr -> Nat -> A
+  529:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  530:5 v: VectorStake<A, C, T>
+  532:5 r: ReservedStake<A, C, T>
+  533:5 saved: @(..)
+  534:5 clear: @(..)
+  536:23 allocation: Deed<A>
+  536:35 prefix: LiveRangeStake<C, T>
+  536:43 spare: VacantRangeStake<C, T>
+  537:28 storage: RangeStake<C, T>
+  537:44 _empty: @(..)
+  541:31 xs: List<A>
+  541:44 ys: List<A>
+  541:57 old: List<A>
+  541:71 values: List<A>
+  541:88 out: List<A>
+  542:5 a: @(..)
+  542:23 b: @(..)
+  542:44 c: @(..)
+  551:5 block: AllocId -> Addr -> Nat -> A
+  552:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  553:5 r: ReservedStake<A, C, T>
+  554:5 values: List<Snap<T>>
+  554:28 tail: List<Snap<Slot<T>>>
+  555:5 ready: @(..)
+  555:68 clear: @(..)
+  556:5 split: @(..)
+  556:22 x: C
+  559:5 merge: @(..)
+  559:22 x: C
+  565:5 v: VectorStake<A, C, T>
+  566:5 saved: @(..)
+  568:9 old: List<Snap<T>>
+  569:25 allocation: Deed<A>
+  569:37 prefix: LiveRangeStake<C, T>
+  569:45 spare: RangeStake<C, T>
+  570:10 added: LiveRangeStake<C, T>
+  570:17 rest: VacantRangeStake<C, T>
+  570:23 added_values: @(..)
+  570:37 _stored: @(..)
+  572:9 xs: List<Snap<T>>
+  573:9 ys: List<Snap<T>>
+  574:10 next: LiveRangeStake<C, T>
+  574:16 ordered: @(..)
+  575:9 _saved: @(..)
+  593:5 block: AllocId -> Addr -> Nat -> A
+  594:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  595:5 r: ReservedStake<A, C, T>
+  597:5 held: BackedPrefix<A, C, T>
+  598:5 slots: RangeStake<C, T>
+  599:5 kept: @(..)
+  599:54 exact: @(..)
+  600:5 extent: @(..)
+  602:25 allocation: Deed<A>
+  602:37 prefix: LiveRangeStake<C, T>
+  602:45 spare: RangeStake<C, T>
+  603:9 extent: @(..)
+  610:5 block: AllocId -> Addr -> Nat -> A
+  611:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  612:5 held: BackedPrefix<A, C, T>
+  613:5 slots: RangeStake<C, T>
+  615:5 r: ReservedStake<A, C, T>
+  616:5 kept: @(..)
+  616:54 exact: @(..)
+  618:24 allocation: Deed<A>
+  618:36 prefix: LiveRangeStake<C, T>
+  627:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  628:5 slots: CellId -> Addr -> Frac -> Snap<Slot<Slot<T>>> -> C
+  629:5 s: LiveStake<C, T>
+  630:5 frame: @(..)
+  630:22 r: C
+  632:7 out: LiveStake<C, Slot<T>>
+  633:5 exact: @(..)
+  634:21 value: Snap<T>
+  634:28 storage: CellStorage<C, T>
+  634:43 _full: @(..)
+  635:9 payload: Snap<Slot<T>>
+  636:9 next: Snap<Slot<Slot<T>>>
+  637:10 updated: CellStorage<C, Slot<T>>
+  637:19 _stored: @(..)
+  638:10 out: LiveStake<C, Slot<T>>
+  638:15 _same: @(..)
+  643:5 cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+  644:5 slots: CellId -> Addr -> Frac -> Snap<Slot<Slot<T>>> -> C
+  645:5 s: LiveStake<C, Slot<T>>
+  646:5 value: Snap<T>
+  646:21 _full: @(..)
+  647:5 frame: @(..)
+  647:22 r: C
+  649:7 out: LiveStake<C, T>
+  650:5 exact: @(..)
+  650:36 original: @(..)
+  651:28 _slot: Snap<Slot<T>>
+  651:35 storage: CellStorage<C, Slot<T>>
+  651:50 _outer: @(..)
+  652:9 next: Snap<Slot<T>>
+  653:10 updated: CellStorage<C, T>
+  653:19 _stored: @(..)
+  654:10 out: LiveStake<C, T>
+  654:15 _same: @(..)
 std/ops/ops.prvb:
   9:20 p: @(..)
   18:15 c: bool
@@ -843,78 +849,78 @@ std/option/option.prvb:
 std/partial/partial.prvb:
   37:23 self: Slot<T>, held by `&mut`
   37:29 value: T
-  44:22 self: Slot<T>, held by `&mut`
-  44:32 v: T
-  48:13 old: Slot<T>
-  53:19 self: Slot<T>
-  53:29 v: T
-  56:31 x: T
-  58:17 self: Slot<T>, held by `&`
-  58:27 v: T
-  62:34 x: T, held by `&`
-  65:25 self: Slot<T>, held by `&mut`
-  65:35 v: T
-  69:36 x: T, held by `&mut`
-  77:28 slot: Slot<T>
-  77:47 value: T
-  83:26 value: T
-  83:40 slot: Slot<T>
-  90:25 slot: Slot<T>, held by `&`
-  90:45 v: T
-  96:29 slot: Slot<T>, held by `&mut`
-  96:53 v: T
-  103:26 value: T
-  103:40 result: T
-  109:40 a: [Slot<T>; N], held by `&mut`
-  109:62 i: usize
-  109:72 x: T
-  111:21 j: Nat
-  112:21 j: Nat
+  45:22 self: Slot<T>, held by `&mut`
+  45:32 v: T
+  50:13 old: Slot<T>
+  55:19 self: Slot<T>
+  55:29 v: T
+  59:31 x: T
+  61:17 self: Slot<T>, held by `&`
+  61:27 v: T
+  65:34 x: T, held by `&`
+  68:25 self: Slot<T>, held by `&mut`
+  68:35 v: T
+  72:36 x: T, held by `&mut`
+  80:28 slot: Slot<T>
+  80:47 value: T
+  86:26 value: T
+  86:40 slot: Slot<T>
+  93:25 slot: Slot<T>, held by `&`
+  93:45 v: T
+  99:29 slot: Slot<T>, held by `&mut`
+  99:53 v: T
+  106:26 value: T
+  106:40 result: T
+  112:40 a: [Slot<T>; N], held by `&mut`
+  112:62 i: usize
+  112:72 x: T
   114:21 j: Nat
   115:21 j: Nat
-  116:21 j: Nat
-  132:22 b: Filling<T, N>
-  136:22 self: Filling<T, N>, held by `&mut`
-  136:28 x: T
-  140:25 j: Nat
-  142:13 i: usize
-  150:17 self: Filling<T, N>, held by `&`
-  150:23 i: usize
-  150:37 v: T
-  155:21 self: Filling<T, N>
-  155:31 values: [T; N]
-  157:25 j: Nat
-  170:47 b: [Slot<U>; N]
-  170:68 out: [U; N]
-  171:21 j: Nat
-  172:21 j: Nat
-  178:5 values: [T; N]
-  178:21 step: S, held by `&`
-  179:7 out: [U; N]
-  180:21 j: Nat
-  182:9 before: List<<T as Model>::M>
-  183:13 slots: [Slot<T>; N]
-  184:13 output: [Slot<U>; N]
-  185:13 i: usize
-  186:13 limit: @(..)
-  187:13 filled: @(..)
-  187:31 j: Nat
-  188:13 free: @(..)
-  188:29 j: Nat
-  189:13 empty: @(..)
-  189:30 j: Nat
-  190:13 full: @(..)
-  190:29 j: Nat
-  191:13 remaining: @(..)
-  191:34 j: Nat
-  192:13 done: @(..)
-  192:29 j: Nat
-  194:13 v: T
-  195:13 _same: @(..)
-  196:13 y: U
-  197:13 _expected: @(..)
-  208:9 _cleared: @(..)
-  208:29 j: Nat
+  117:21 j: Nat
+  118:21 j: Nat
+  119:21 j: Nat
+  135:22 b: Filling<T, N>
+  139:22 self: Filling<T, N>, held by `&mut`
+  139:28 x: T
+  143:25 j: Nat
+  145:13 i: usize
+  153:17 self: Filling<T, N>, held by `&`
+  153:23 i: usize
+  153:37 v: T
+  158:21 self: Filling<T, N>
+  158:31 values: [T; N]
+  160:25 j: Nat
+  173:47 b: [Slot<U>; N]
+  173:68 out: [U; N]
+  174:21 j: Nat
+  175:21 j: Nat
+  181:5 values: [T; N]
+  181:21 step: S, held by `&`
+  182:7 out: [U; N]
+  183:21 j: Nat
+  185:9 before: List<<T as Model>::M>
+  186:13 slots: [Slot<T>; N]
+  187:13 output: [Slot<U>; N]
+  188:13 i: usize
+  189:13 limit: @(..)
+  190:13 filled: @(..)
+  190:31 j: Nat
+  191:13 free: @(..)
+  191:29 j: Nat
+  192:13 empty: @(..)
+  192:30 j: Nat
+  193:13 full: @(..)
+  193:29 j: Nat
+  194:13 remaining: @(..)
+  194:34 j: Nat
+  195:13 done: @(..)
+  195:29 j: Nat
+  197:13 v: T
+  198:13 _same: @(..)
+  199:13 y: U
+  200:13 _expected: @(..)
+  211:9 _cleared: @(..)
+  211:29 j: Nat
 std/perm/perm.prvb:
   11:19 a: (), held by `&`
   11:29 b: (), held by `&`

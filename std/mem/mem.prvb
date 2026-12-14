@@ -65,6 +65,45 @@ logic fn whole_share() -> Frac {
     Frac { numerator: 1, denominator: 1 }
 }
 
+// Sealed view of one deed of the heap asset, indexed by both the
+// nominal type and its snapshot. The interpretation is Heap.deed in
+// Proverb/HeapCharter.lean. No constructor or unpacking step is
+// generated for this declaration.
+#[derive(!Discard)]
+#[attr(Lang { item: "mem.heap_deed" })]
+perm HeapDeed<T: ?Discard>(id: CellId, a: Addr, f: Frac, state: Snap<Slot<T>>) {}
+
+#[derive(!Discard)]
+perm Storage<T: ?Discard>(id: CellId, a: Addr, f: Frac) {
+    state: Snap<Slot<T>>,
+    deed: HeapDeed<T>(id, a, f, state)
+}
+
+#[attr(Lang { item: "mem.storage_ref" })]
+trusted "Lend the exact stored slot for the duration of the shared heap deed borrow"
+fn storage_ref<T: ?Discard, f: Frac>(p: Ptr<T>, s: &Storage<T>(p.addr, f)) -> (r: &Slot<T>)
+    gives(@(snap!(r) === s.state));
+
+#[attr(Lang { item: "mem.storage_mut" })]
+trusted "Lend the exact stored slot exclusively and restore the returned slot to the same cell"
+fn storage_mut<T: ?Discard>(p: Ptr<T>, s: &mut Storage<T>(p.addr, 1)) -> (r: &mut Slot<T>)
+    gives(@(snap!(r) === s.state), @(s.state === snap!(r)),
+          @(final!(s).state === snap!(final!(r))));
+
+fn write_slot<T: ?Discard>(p: Ptr<T>, value: T, s: &mut Storage<T>(p.addr, 1))
+    needs(@(matches!(s.state, Slot::Empty)))
+    gives(@(final!(s).state === Slot::Full(snap!(value))))
+{
+    storage_mut<T>(p, &mut s).write(value);
+}
+
+fn take_slot<T: ?Discard>(p: Ptr<T>, s: &mut Storage<T>(p.addr, 1)) -> (value: T)
+    needs(@(matches!(s.state, Slot::Full(_))))
+    gives(@(matches!(final!(s).state, Slot::Empty)), @(s.state === Slot::Full(snap!(value))))
+{
+    storage_mut<T>(p, &mut s).take()
+}
+
 // The ledger operations of RFC 0076. The same description function
 // determines the stake before and after an update. These helpers
 // transform deeds only. The memory accessors need the particular

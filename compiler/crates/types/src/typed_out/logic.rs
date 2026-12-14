@@ -1004,6 +1004,11 @@ impl<'a> Emit<'a> {
     }
 
     fn snapshot_place(&mut self, place: Node<'a>) -> R<t::Expr> {
+        // A final value is a place version in a signature. Keep the
+        // version for snapshot lowering, before applying any Model.
+        if place.kind() == K::FinalExpr {
+            return self.final_value(place);
+        }
         let was = std::mem::replace(&mut self.logic, false);
         let inner = self.expr(place);
         self.logic = was;

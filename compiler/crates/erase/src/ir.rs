@@ -295,6 +295,9 @@ pub enum Value {
     /// and result have identical field offsets, stride and alignment.
     /// The pointer form only lends payloads from a full representation.
     SlotArray(Operand),
+    /// Reborrow the addressed cell as one slot. This does not load
+    /// its payload, even when the slot is empty.
+    StorageSlot(Operand),
     ArrayRepeat(Operand),
     Range(Place, Index, Index),
     Len(Place, u32),
@@ -358,6 +361,7 @@ impl Stmt {
                 | Value::CharConversion(o)
                 | Value::FloatBitConversion(o)
                 | Value::PointerCast(o, _)
+                | Value::StorageSlot(o)
                 | Value::SlotArray(o)
                 | Value::ArrayRepeat(o) => vec![o],
                 Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => vec![a, b],

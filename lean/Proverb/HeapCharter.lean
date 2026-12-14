@@ -152,6 +152,65 @@ def observed (t : s.Ty) (x : Cell (s.Snap t)) : Observation s :=
 noncomputable def deed (t : s.Ty) (x : Cell (s.Snap t)) : Stake s den :=
   one (key x) (observed t x) x.units
 
+/-- The machine heap as observed through the program's snapshot types.
+A missing cell is distinct from a present cell whose slot is empty. -/
+abbrev Contents (s : Schema) := CellId → Option (Observation s)
+
+/-- Agreement for a portion of the heap asset, including any framed
+shares. The stored value, not the observation, owns its resources. -/
+def Agrees (h : Contents s) (a : Stake s den) : Prop :=
+  ∀ i o, 0 < a.units i o → h i = some o
+
+/-- The sealed one-cell permission is just the existing heap deed.
+Even a borrowed fraction fixes the tag and the exact payload. -/
+theorem storage_ref (h : Contents s) (x : Cell (s.Snap t)) (f : Stake s den)
+    (pos : 0 < x.units) (ok : Agrees h (join (deed t x) f)) :
+    h (key x) = some (observed t x) := by
+  apply ok
+  simp [deed, Charter.join, add, one]
+  omega
+
+/-- Restoring the slot changes only this identity, even when another
+cell occupies the same byte address. The final state is the actual
+returned slot. It need not have the original tag. -/
+theorem storage_mut (h : Contents s) (x : Cell (s.Snap t)) (f : Stake s den)
+    (ex : Exclusive den x) (ok : Agrees h (join (deed t x) f))
+    (v : valid (join (deed t x) f)) (final : Option (s.Snap t)) :
+    let y := { x with state := final }
+    let h' := fun i => if i = key x then some (observed t y) else h i
+    h (key x) = some (observed t x) ∧
+    h' (key x) = some (observed t y) ∧
+    valid (join (deed t y) f) ∧ Agrees h' (join (deed t y) f) ∧
+    ∀ j, j ≠ key x → h' j = h j := by
+  classical
+  intro y h'
+  have start := storage_ref h x f (ex.1.symm ▸ ex.2) ok
+  have same : key y = key x := rfl
+  have full : y.units = den := ex.1
+  unfold deed at v
+  rw [ex.1] at v
+  refine ⟨start, ?_, ?_, ?_, ?_⟩
+  · simp [h']
+  · unfold deed
+    rw [same, full]
+    exact frame _ _ ex.2 f v
+  · intro i o present
+    by_cases hit : i = key x
+    · subst i
+      have zero := isolated ex.2 v o
+      simp [deed, Charter.join, add, one, same, zero] at present
+      have eq : observed t y = o := by
+        apply Classical.byContradiction
+        intro ne
+        simp [ne] at present
+      simp [h', eq]
+    · have rest : 0 < f.units i o := by
+        simpa [deed, Charter.join, add, one, same, Ne.symm hit] using present
+      simp only [h', ite_eq_right hit]
+      exact ok _ _ (Nat.lt_of_lt_of_le rest (Nat.le_add_left _ _))
+  · intro j different
+    simp [h', different]
+
 /-- Two distinct allocations can own full shares on this same asset,
 even if their addresses and cell indices coincide. -/
 theorem different_origins (x : Cell (s.Snap t)) (y : Cell (s.Snap u))

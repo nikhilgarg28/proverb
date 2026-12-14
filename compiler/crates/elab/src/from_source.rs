@@ -427,9 +427,9 @@ mod tests {
         // grants no access to memory and has no trusted constructor.
         let storage = r#"
 #[derive(!Discard)]
-pub perm Storage<T: ?Discard>(id: CellId, a: Addr) { state: Nat }
+pub perm StorageRange<T: ?Discard>(id: CellId, a: Addr) { state: Nat }
 "#;
-        let source = r#"use std::mem::{Addr, Storage as Right};
+        let source = r#"use std::mem::{Addr, StorageRange as Right};
 logic fn transfer(p: Ptr<()>, _q: Ptr<()>, _a: Addr, s: Right<()>(p.addr)) -> Right<()>(p.addr) { s }
 "#;
         let runtime = format!(
@@ -454,7 +454,7 @@ fn inspect(p: Ptr<()>, _q: Ptr<()>, r: &Right<()>(p.addr), flag: bool) {
             (source.to_owned(), "ok"),
             (
                 source
-                    .replace("Addr, Storage", "Addr, CellId, Storage")
+                    .replace("Addr, StorageRange", "Addr, CellId, StorageRange")
                     .replace("_a: Addr", "id: CellId, _a: Addr")
                     .replace("Right<()>(p.addr)", "Right<()>(id, p.addr)"),
                 "long",
@@ -499,7 +499,7 @@ fn inspect(p: Ptr<()>, _q: Ptr<()>, r: &Right<()>(p.addr), flag: bool) {
             let std = std_trees(&resolved, &checked).unwrap();
             let record = std
                 .iter()
-                .find(|t| t.path_of(t.path) == "std::mem::Storage")
+                .find(|t| t.path_of(t.path) == "std::mem::StorageRange")
                 .expect("memory record");
             own.insert(0, record.clone());
             let st = &mut c::new_store();
@@ -553,16 +553,14 @@ fn inspect(p: Ptr<()>, _q: Ptr<()>, r: &Right<()>(p.addr), flag: bool) {
             }
         }
         let local = format!(
-            "use std::mem::{{CellId, Addr}};\n{storage}\nlogic fn local(p: Ptr<()>, s: Storage<()>(p.addr)) {{}}"
+            "use std::mem::{{CellId, Addr}};\n{storage}\nlogic fn local(p: Ptr<()>, s: StorageRange<()>(p.addr)) {{}}"
         );
         let r = proverb_resolve::resolve(PackageSource::from_example(&local));
         let checked = proverb_types::check_with_locals(&r, 1);
         assert!(
-            checked
-                .files
-                .iter()
-                .flat_map(|f| &f.diags)
-                .any(|d| d.code.0 == 201 && d.message.contains("logical indices for `Storage`"))
+            checked.files.iter().flat_map(|f| &f.diags).any(
+                |d| d.code.0 == 201 && d.message.contains("logical indices for `StorageRange`")
+            )
         );
     }
 
@@ -1348,5 +1346,80 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
                 "{name}: the extended view differs"
             );
         }
+    }
+
+    #[test]
+    fn heap_storage_preserves_identity_authority_and_final_state() {
+        use c::error::Rule;
+        use proverb_resolve::PackageSource;
+        let mut packages = proverb_resolve::with_std(PackageSource::from_example("fn test() {}"));
+        let mem = packages
+            .iter_mut()
+            .find(|p| p.standard)
+            .unwrap()
+            .files
+            .iter_mut()
+            .find(|(_, t)| t.contains("mem.heap_deed"))
+            .unwrap();
+        mem.1.push_str(include_str!("../tests/heap-storage.prvb"));
+        let resolved = proverb_resolve::resolve(packages);
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        for (file, info) in resolved.world.files.iter().zip(&checked.files) {
+            if file.text.contains("mem.heap_deed") {
+                assert!(info.diags.is_empty(), "{:?}", info.diags);
+            }
+        }
+        let std = std_trees(&resolved, &checked).expect("typed storage declarations");
+        let st = &mut c::new_store();
+        let env = Env::of(st, 64, &std);
+        let mut declarations: Vec<_> = std
+            .iter()
+            .filter(|d| {
+                matches!(
+                    d.path_of(d.path),
+                    "std::mem::HeapDeed"
+                        | "std::mem::Storage"
+                        | "std::mem::storage_mut"
+                        | "std::mem::Frac"
+                        | "std::mem::Frac::half"
+                        | "std::mem::whole_share"
+                        | "std::partial::Slot"
+                        | "std::partial::Slot::write"
+                        | "std::partial::Slot::take"
+                        | "std::partial::Slot::finish"
+                )
+            })
+            .cloned()
+            .collect();
+        for (name, rule) in [
+            ("half", Rule::CheckCall),
+            ("switch", Rule::CheckCall),
+            ("empty", Rule::ElabHole),
+            ("stale", Rule::ElabHole),
+            ("overlap", Rule::CheckHold),
+        ] {
+            let path = format!("std::mem::probe_{name}");
+            declarations.push(
+                std.iter()
+                    .find(|d| d.path_of(d.path) == path)
+                    .unwrap()
+                    .clone(),
+            );
+            let (p, _) =
+                elaborate_program_with_origins(st, &env, &declarations).expect("elaboration");
+            let mut p = p.after(c::prelude());
+            let err = crate::from_typed::fill_holes(st, &mut p).expect_err("bad storage use");
+            assert_eq!(err.decl, path, "{err:?}");
+            assert_eq!(err.rule, rule, "{err:?}");
+            declarations.pop();
+        }
+        // No generated pack operation may construct a heap deed.
+        declarations.push(
+            std.iter()
+                .find(|d| d.path_of(d.path) == "std::mem::probe_forge")
+                .unwrap()
+                .clone(),
+        );
+        assert!(elaborate_program_with_origins(st, &env, &declarations).is_err());
     }
 }
