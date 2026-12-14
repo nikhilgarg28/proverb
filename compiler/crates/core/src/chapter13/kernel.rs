@@ -3788,27 +3788,45 @@ impl<'p> Kernel<'p> {
         ty: &Ty,
         value: Tm,
     ) -> bool {
-        let Ty::Array { elem, len } = ty else {
+        if !matches!(ty, Ty::Array { .. }) {
             return false;
-        };
+        }
         if self.empty_construction(st, ty, value) {
             return true;
         }
-        let Some(empty) = self.empty_case(elem) else {
+        // The innermost index/proof pair occupies binders (1, 0).
+        // Build a projection for every dimension, then quantify them
+        // from the inside out, as in Kernel.emptyArray. No enumeration.
+        let mut dims = Vec::new();
+        let mut leaf = ty;
+        while let Ty::Array { elem, len } = leaf {
+            if dims.len() == 63 {
+                return false;
+            }
+            dims.push((leaf, len));
+            leaf = elem;
+        }
+        let Some(empty) = self.empty_case(leaf) else {
             return false;
         };
-        let n = self.len_of(st, len);
-        let idx = mk::bound(st, 1);
-        let h = mk::bound(st, 0);
-        let entry = self.elem(st, ty, &value, &idx, h);
-        let LogicalTy::Ty { r#type: tag } = self.is_variant(st, elem, &entry, empty) else {
+        let mut entry = value;
+        for ((array, _), i) in dims.iter().zip((0..dims.len() as u32).rev()) {
+            let idx = mk::bound(st, 2 * i + 1);
+            let h = mk::bound(st, 2 * i);
+            entry = self.elem(st, array, &entry, &idx, h);
+        }
+        let LogicalTy::Ty { r#type: mut body } = self.is_variant(st, leaf, &entry, empty) else {
             return false;
         };
-        let j = mk::bound(st, 0);
-        let bound = nat_lt(st, j, n);
-        let body = mk::pi(st, bound, tag);
         let domain = c(st, "Nat", &[]);
-        let goal = prop(mk::pi(st, domain, body));
+        let j = mk::bound(st, 0);
+        for (_, len) in dims.into_iter().rev() {
+            let n = self.len_of(st, len);
+            let bound = nat_lt(st, j, n);
+            let predicate = mk::pi(st, bound, body);
+            body = mk::pi(st, domain, predicate);
+        }
+        let goal = prop(body);
         l.iter()
             .any(|(_, a)| a == &goal || self.conv(st, l, a, &goal))
     }

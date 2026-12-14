@@ -67,3 +67,44 @@ pub fn open<T: ?Discard>(value: T) -> (slot: Slot<T>)
 fn identity<T: ?Discard>(value: T) -> (result: T)
     gives(@(result === value))
 { value }
+
+// A sequential builder. The first len slots own payloads and the rest
+// are empty. A push repairs both proofs before giving the borrow back.
+// The length is visible so the caller can test the push and completion
+// conditions. The buffer and its proof fields stay private.
+pub struct Filling<T: ?Discard, const N: usize> {
+    data: [Slot<T>; N],
+    pub len: usize,
+    limit: @(len <= N),
+    empty: @(forall |j: Nat| len <= j && j < N ==> matches!(data[j], Slot::Empty)),
+    full: @(forall |j: Nat| j < len && j < N ==> matches!(data[j], Slot::Full(_))),
+}
+
+impl<T: ?Discard, const N: usize> Filling<T, N> {
+    pub fn new() -> (b: Filling<T, N>)
+        gives(@(b.len === 0usize))
+    { Filling { data: [Slot::Empty; N], len: 0, limit: _, empty: _, full: _ } }
+
+    pub fn push(&mut self, x: T)
+        needs(@(self.len < N))
+        gives(@(final!(self).len === self.len + 1),
+              @(final!(self).data[self.len] === Slot::Full(x)))
+    {
+        let i = self.len;
+        self.data[i].write(x);
+        self.len = i + 1;
+        self.limit = _;
+        self.full = _;
+        self.empty = _;
+    }
+
+    pub fn get(&self, i: usize) -> (v: &T)
+        needs(@(i < self.len))
+        gives(@(self.data[i] === Slot::Full(v)))
+    { self.data[i].get() }
+
+    pub fn complete(self) -> (values: [T; N])
+        needs(@(self.len === N))
+        gives(@(forall |j: Nat| j < N ==> self.data[j] === Slot::Full(values[j])))
+    { finish<[Slot<T>; N], [T; N]>(self.data) }
+}

@@ -890,3 +890,36 @@ These counts come from the stack adjustments and relocations in
 `objdump -dr`, excluding frame-pointer saves. LLVM reduced this
 particular probe to returning the input. A single push followed by a
 read gives no estimate of end-to-end throughput.
+
+### Public builder
+
+Run these probes from the repository root on x86-64 Linux with GNU
+objdump. Set `PROVERB` to the compiler executable.
+
+```sh
+python3 perf/partial/grow.py "$PROVERB"
+for backend in llvm cranelift c; do
+    "$PROVERB" build perf/partial/generic-filling.prvb --chapter13 \
+        --profile release --backend "$backend" --timings -o "/tmp/filling-$backend" || exit 1
+    code=0
+    "/tmp/filling-$backend" || code=$?
+    test "$code" = 12 || exit 1
+done
+```
+
+`grow.py` follows relocations from the export through the public
+`Filling<u32, 2048>` constructor, push and checked read. It fails on an
+unexpected relocation, a repeated string move or fill, or enough stack
+adjustments for two buffers. Cranelift reserved 16 bytes in the wrapper,
+8,256 in the caller (including the 8,192-byte buffer), 48 in push, and
+32 and 16 in the accessors. The public read accounts for extra code
+compared with the earlier direct field probe. LLVM returned its argument
+with no stack adjustment. This check does not detect every possible
+hand-written copy loop.
+
+`generic-filling.prvb` checks both endpoints of a 2,048-element array,
+instantiates the same function at zero and consumes two linear tickets
+in order. An exit status of 12 encodes the two ticket values. On the
+development compiler with a warm sysroot, checking the smaller `grow`
+probe took 2.51 s, including 2.18 s in Chapter 13 checking and 86 ms
+loading the standard library. These are compiler timings.

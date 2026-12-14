@@ -303,3 +303,29 @@ new prefix and suffix and records the value at the written index. At
 `complete`, the prefix covers every index. This example fixes the
 capacity at four and requires copyable elements. The tag invariant
 alone does not specify what values the earlier pushes wrote.
+
+For a sequential build, use [`std::partial::Filling<T, N>`](partial/partial.prvb).
+The length and the proofs belong to the builder. The caller supplies the
+bound at each call. For example, this produces a whole array for any
+capacity, including zero.
+
+```proverb
+use std::partial::Filling;
+
+fn build<const N: usize>(x: u32) -> [u32; N] {
+    let mut b: Filling<u32, N> = Filling::new();
+    let mut value = x;
+    while b.len < N gives(@(b.len === N)) {
+        b.push(value);
+        value = value.wrapping_add(1);
+    }
+    b.complete()
+}
+```
+
+Use `b.get(i)` to borrow an element when `i < b.len`. A push requires
+`b.len < N` and establishes the new length and the value at the index
+just written. Completion consumes the builder and requires `b.len === N`.
+Its contract relates each output element to the corresponding slot at
+completion. The [linear example](../perf/partial/generic-filling.prvb)
+also shows how to consume the result when elements cannot be discarded.

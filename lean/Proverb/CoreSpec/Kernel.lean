@@ -2562,13 +2562,26 @@ def emptyCase (P : Program) : Ty → Option String
     pure empty
   | _ => none
 
-/-- Check the quantified fact at the exact current snapshot. -/
+/-- Check a quantified fact at the exact current snapshot. Each
+dimension contributes an index and a proof of its own bound. Build the
+projections from the outside in and the binders in the opposite order.
+Work depends on nesting depth, independently of the capacities. -/
 def emptyArray (P : Program) (L : List (String × KTy)) (T : Ty) (t : KTm) : Bool := Id.run do
-  let .array elem len := T | return false
-  let some empty := emptyCase P elem | return false
-  let entry := (logic P).elem T t (.bound 1) (.bound 0)
-  let .ty tag := (logic P).isVariant elem entry empty | return false
-  let goal := KTy.ty (.pi (c "Nat") (.pi (natLt (.bound 0) (lenTm len)) tag))
+  let mut dims : List (Ty × Len) := []
+  let mut leaf := T
+  for _ in [:63] do
+    let .array elem n := leaf | break
+    dims := (leaf, n) :: dims
+    leaf := elem
+  if dims.isEmpty then return false
+  let some empty := emptyCase P leaf | return false
+  let K := logic P
+  let mut entry := t
+  for ((ty, _), i) in dims.zipIdx.reverse do
+    entry := K.elem ty entry (.bound (2*i + 1)) (.bound (2*i))
+  let .ty tag := K.isVariant leaf entry empty | return false
+  let goal := KTy.ty (dims.foldl (fun body (_, n) =>
+    .pi (c "Nat") (.pi (natLt (.bound 0) (lenTm n)) body)) tag)
   return L.any fun (_, a) => a == goal || accepted (convertible P L a goal)
 
 /-- Only the nullary case of a union without independent cleanup, and

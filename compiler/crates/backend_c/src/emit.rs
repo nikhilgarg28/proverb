@@ -41,6 +41,16 @@ impl Emit<'_> {
             out = match (proj, &self.p.types[ty.0]) {
                 (Proj::Deref, _) => format!("(*({out}))"),
                 (Proj::Field(f), Type::Struct(s)) => format!("{out}.{}", field_name(self.p, *s, f)),
+                // Specializing a generic loop at N = 0 can leave a
+                // provably unreachable subscript. Neither the array
+                // nor its enclosing field exists in C. Keep a typed
+                // lvalue for subsequent projections and borrows.
+                (Proj::Element(_), Type::Array(elem, 0)) if !self.p.zero_sized(*elem) => {
+                    format!(
+                        "(*(({} *)(pv_abort(\"index into empty array\"), (void *)0)))",
+                        c_type(*elem)
+                    )
+                }
                 (Proj::Element(ix), _) => format!("{out}.data[{}]", self.index(ix)),
                 (Proj::Payload { variant, field }, _) => {
                     format!("({out}).payload.v{variant}.f{field}")

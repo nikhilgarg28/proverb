@@ -6007,7 +6007,30 @@ fn main() -> u32 {
 { i + 1 }
 fn main() -> u32 { if next<2>(1) == 2usize { 2 } else { 0 } }
 "#;
-    for (program, expected) in [(lengths, 17), (slots, 4), (values, 2), (step, 2)] {
+    // A zero-length member has no C field. The body at N=0 must
+    // still compile, even when a subscript in it cannot execute.
+    let indexed = r#"struct Buffer<const N: usize> { data: [u32; N], next: usize }
+fn write<const N: usize>(b: &mut Buffer<N>, x: u32)
+    needs(@(b.next < N))
+{ let i = b.next; b.data[i] = x; }
+fn first<const N: usize>(x: u32) -> u32 {
+    let mut b = Buffer { data: [0u32; N], next: 0 };
+    let i = b.next;
+    if i < N {
+        write(&mut b, x);
+        return b.data[i];
+    }
+    0
+}
+fn main() -> u32 { first<0>(7).wrapping_add(first<2>(12)) }
+"#;
+    for (program, expected) in [
+        (lengths, 17),
+        (slots, 4),
+        (values, 2),
+        (step, 2),
+        (indexed, 12),
+    ] {
         w.write("capacities.prvb", program);
         for backend in ["llvm", "cranelift", "c"] {
             success(w.run(&[
@@ -6055,6 +6078,96 @@ fn main() -> u32 { if next<2>(1) == 2usize { 2 } else { 0 } }
         let out = w.run(&["check", "capacities.prvb", "--chapter13"]);
         let why = text(&out);
         assert!(!out.status.success() && why.contains(code), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_nested_slot_arrays_require_current_evidence() {
+    let w = Workspace::new();
+    w.write(
+        "nested.prvb",
+        r#"use std::partial::Slot;
+pub fn clear<T: ?Discard, const M: usize, const N: usize>(a: [[Slot<T>; M]; N])
+    needs(@(forall |i: Nat| i < N ==> forall |j: Nat| j < M ==> matches!(a[i][j], Slot::Empty)))
+{}
+"#,
+    );
+    success(w.run(&["check", "nested.prvb", "--chapter13"]));
+    for bad in [
+        r#"use std::partial::Slot;
+pub fn clear<T: ?Discard, const M: usize, const N: usize>(
+    _a: [[Slot<T>; M]; N], b: &[[Slot<T>; M]; N],
+)
+    needs(@(forall |i: Nat| i < N ==> forall |j: Nat| j < M ==> matches!(b[i][j], Slot::Empty)))
+{}
+"#,
+        r#"use std::partial::Slot;
+pub fn fill_one<T: ?Discard, const M: usize, const N: usize>(
+    a: [[Slot<T>; M]; N], i: usize, j: usize, x: T,
+)
+    needs(@(i < N), @(j < M), @(matches!(a[i][j], Slot::Empty)),
+          @(forall |r: Nat| r < N ==> forall |c: Nat| c < M ==> matches!(a[r][c], Slot::Empty)))
+{
+    let mut b = a;
+    b[i][j].write(x);
+}
+"#,
+    ] {
+        w.write("nested.prvb", bad);
+        let out = w.run(&["check", "nested.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0311"), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_filling_checks_capacity_and_prefix_access() {
+    let w = Workspace::new();
+    let read = include_str!("../../../../perf/partial/grow.prvb");
+    let program = format!("{read}\nfn main() -> u32 {{ grow(12) }}\n");
+    w.write("prefix.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "prefix.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "prefix",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("prefix")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    for bad in [
+        r#"use std::partial::Filling;
+
+fn main() -> u32 {
+    let b: Filling<u32, 2> = Filling::new();
+    let a = b.complete(); a[0]
+}
+"#
+        .to_owned(),
+        r#"use std::partial::Filling;
+
+fn main() -> u32 {
+    let mut b: Filling<u32, 0> = Filling::new();
+    b.push(1);
+    0
+}
+"#
+        .to_owned(),
+        read.replace("a.get(0)", "a.get(1)"),
+    ] {
+        w.write("prefix.prvb", bad);
+        let out = w.run(&["check", "prefix.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
     }
 }
 

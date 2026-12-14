@@ -71,9 +71,11 @@ conversion. The caller cannot supply a representation witness.
   may require destruction or consumption.
 - [x] Check large repeated empty slot constructions and disposal using
   a quantified fact about the current snapshot. Reject a stale proof.
-- [ ] Extend recursive empty disposal to arbitrary lengths and dependent
-  generic representations. Retain all independent destruction and linear
-  obligations.
+- [x] Prove disposal for nested slot arrays with symbolic lengths using
+  the exact current snapshot at each dimension. Reject a different
+  array, an incorrect inner bound and evidence invalidated by a write.
+- [ ] Extend recursive empty disposal to dependent generic products.
+  Retain all independent destruction and linear obligations.
 - [ ] Support same-mode loans through full products, arrays and slices.
   Restore the final payload and retain the identity of every slot.
   Reject holes, aliasing and weakening a mutable view.
@@ -119,8 +121,11 @@ conversion. The caller cannot supply a representation witness.
   through a mutable record parameter.
 - [ ] Extend repair across intervening statements and to records with
   their own linear or destruction obligation.
-- [ ] Check a single in-place Filling implementation with a quantified
+- [x] Check a single in-place Filling implementation with a quantified
   full prefix and empty suffix across lengths, including zero.
+- [ ] Give push a checked contract preserving all earlier payloads
+  so callers can prove an entire sequence across successive pushes.
+- [ ] Consume a generic array in order with a checked map operation.
 
 ### Storage, vectors and measurements
 
@@ -463,3 +468,21 @@ The [object comparison](../perf/partial/forward.py) now checks 22
 control pairs per native backend. The new functions convert an array at
 symbolic length and specialize at two elements. These comparisons cover
 specialized code and leave shared generic bodies on the checklist.
+
+### 2026-12-13, public sequential builder
+
+[The standard builder](../std/partial/partial.prvb) now checks one body
+for all capacities. The [release example](../perf/partial/generic-filling.prvb)
+returned 12 on LLVM, Cranelift and C. It instantiates the same loop at
+0 and 2,048 and consumes two linear tickets in order. Checking the whole
+example with a development compiler and a warm sysroot spent 151.72 s of
+152.21 s in Chapter 13 on the C run. Code generation and the C compiler
+together took under 50 ms. The much smaller [single-push check](../perf/partial/grow.py)
+also follows the calls in the exported object. Neither native backend
+emitted a bulk copy or fill in this probe.
+
+The stored facts establish occupancy. Push specifies the written value
+and complete relates every output element to its slot on entry. A
+separate proof that every earlier payload survives a push exceeded the
+memory budget in an initial experiment. The runtime ordering check
+does not establish that postcondition.

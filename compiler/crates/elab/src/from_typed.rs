@@ -769,31 +769,14 @@ impl Env {
                 _ => {}
             }
         }
-        let mut adts = (vec![], vec![]);
-        for d in decls {
-            match elaborate(st, &env, d) {
-                Ok(Elaborated::Struct(s)) => {
-                    let logical: Vec<(String, c::TmTree)> = s
-                        .fields
-                        .iter()
-                        .filter_map(|(f, u)| match u {
-                            c::Ty::Logical {
-                                ty: c::LogicalTy::Ty { r#type },
-                            } => Some((f.clone(), c::tree::tree(st, *r#type))),
-                            _ => None,
-                        })
-                        .collect();
-                    if !logical.is_empty() {
-                        env.logical_fields.insert(s.name.clone(), logical);
-                    }
-                    adts.0.push(s)
-                }
-                Ok(Elaborated::Enum(e)) => adts.1.push(e),
-                _ => {}
-            }
-        }
-        env.adts.0.extend(adts.0);
-        env.adts.1.extend(adts.1);
+        // A record's proof fields can mention an enum or a logical
+        // definition in the same package. Collect data declarations
+        // along with the definitions they need. A failed declaration
+        // remains pending and its own elaboration reports the error.
+        let mut pending: Vec<_> = decls
+            .iter()
+            .filter(|d| matches!(d.kind, t::DeclKind::Struct(_) | t::DeclKind::Enum(_)))
+            .collect();
         // A logic fn that does not lower keeps none, and its own
         // elaboration reports why. A logic fn is lowered after the logic
         // fns its declaration names, so a call meets the callee's
@@ -805,6 +788,31 @@ impl Env {
         let logic = logic_fns_in_dependency_order(decls);
         loop {
             let mut added = false;
+            pending.retain(|&d| {
+                match elaborate(st, &env, d) {
+                    Ok(Elaborated::Struct(s)) => {
+                        let logical: Vec<(String, c::TmTree)> = s
+                            .fields
+                            .iter()
+                            .filter_map(|(f, u)| match u {
+                                c::Ty::Logical {
+                                    ty: c::LogicalTy::Ty { r#type },
+                                } => Some((f.clone(), c::tree::tree(st, *r#type))),
+                                _ => None,
+                            })
+                            .collect();
+                        if !logical.is_empty() {
+                            env.logical_fields.insert(s.name.clone(), logical);
+                        }
+                        env.adts.0.push(s);
+                    }
+                    Ok(Elaborated::Enum(e)) => env.adts.1.push(e),
+                    Err(_) => return true,
+                    _ => return false,
+                }
+                added = true;
+                false
+            });
             for &(d, f) in &logic {
                 let path = d.path_of(d.path);
                 if env.logic_types.contains_key(path) {

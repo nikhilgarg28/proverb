@@ -135,7 +135,29 @@ def main : IO UInt32 := do
         needs := [{ name := "empty", ty := goal }], ret := .owned .bool }
     ({ name := s!"dispose by a quantified {tag} fact about {array} at {n}",
        enums := [slotDecl true], sig, body := .endE "a" (retBool true), expect } : TraitCase)
+  let matrix := fun (array : String) (m : Nat) (plain : Bool) (expect : String) =>
+    let item := slot (.param "T")
+    let row : Ty := .array item (.lit 2048)
+    let ty : Ty := .array row (.param "N")
+    let scope : List (Proverb.CoreSpec.TyParam KTm KTy) :=
+      [{ name := "T", maybeLinear := true }, { name := "N", lengthParam := true }]
+    let K := logic { P with enums := slotDecl plain :: P.enums, scope }
+    let outer := K.elem ty (v array) (.bound 3) (.bound 2)
+    let entry := K.elem row outer (.bound 1) (.bound 0)
+    let all := fun n b => KTm.pi (c "Nat") (.pi (natLt (.bound 0) n) b)
+    let goal := match K.isVariant item entry "Empty" with
+      | .ty t => KTy.ty (all (v "N") (all (.nat m) t))
+      | _ => KTy.none
+    let sig : KernelLitmus.Sig :=
+      { typeParams := scope, params := [("a", .val, ty), ("b", .shr, ty)]
+        needs := [{ name := "empty", ty := goal }], ret := .owned .bool }
+    ({ name := s!"nested empty proof for {array} width {m} plain {plain}",
+       enums := [slotDecl plain], sig, body := .endE "a" (retBool true), expect } : TraitCase)
   let byProof := [
+    matrix "a" 2048 true "ok",
+    matrix "a" 2047 true "core.check.end",
+    matrix "b" 2048 true "core.check.end",
+    matrix "a" 2048 false "core.check.end",
     atLength "a" 2048 "Empty" "ok",
     atLength "b" 2048 "Empty" "core.check.end",
     atLength "a" 2047 "Empty" "core.check.end",
