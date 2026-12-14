@@ -1558,6 +1558,7 @@ fn elaborate_with_reads(
                 r#fn: o.r#fn.clone(),
             });
             Ok(Elaborated::Struct(c::StructDecl {
+                c_abi: s.c_abi,
                 model,
                 own,
                 name,

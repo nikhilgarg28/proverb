@@ -6808,6 +6808,90 @@ impl Snapshot {
     }
 }
 
+/// Validate the complete type, including fields that erasure removes.
+/// The memo also rejects a by-value cycle without revisiting a subtree.
+fn foreign_value(p: &Program, t: &Ty, known: &mut std::collections::HashMap<String, bool>) -> bool {
+    match t {
+        Ty::Int { width, .. } => matches!(width, 8 | 16 | 32 | 64 | 128),
+        Ty::Float { width } => matches!(width, 32 | 64),
+        Ty::Bool => true,
+        Ty::Named {
+            name,
+            args,
+            indices,
+        } if args.is_empty() && indices.is_empty() => {
+            if let Some(ok) = known.get(name) {
+                return *ok;
+            }
+            known.insert(name.clone(), false);
+            let ok = p.structs.iter().find(|s| &s.name == name).is_some_and(|s| {
+                s.c_abi
+                    && s.type_params.is_empty()
+                    && s.indices.is_empty()
+                    && s.copy
+                    && s.plain
+                    && !s.linear
+                    && s.drop.is_none()
+                    && !s.fields.is_empty()
+                    && s.fields.iter().all(|(_, t)| foreign_value(p, t, known))
+            });
+            known.insert(name.clone(), ok);
+            ok
+        }
+        _ => false,
+    }
+}
+
+fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
+    need!(
+        sig.type_params.is_empty() && sig.generic.is_empty(),
+        Rule::CheckForeign,
+        "defined extern functions cannot have generic parameters"
+    );
+    need!(
+        sig.needs.is_empty(),
+        Rule::CheckForeign,
+        "defined extern functions cannot have a nonempty needs block"
+    );
+    let mut known = std::collections::HashMap::new();
+    need!(
+        sig.params
+            .iter()
+            .all(|(_, (m, t))| *m == Mode::Val && foreign_value(k.program, t, &mut known)),
+        Rule::CheckForeign,
+        "an extern parameter is not a conservative by-value type"
+    );
+    let FnResult::Owned { ty } = &sig.ret else {
+        fail!(Rule::CheckForeign, "an extern result cannot be a place")
+    };
+    need!(
+        matches!(ty,Ty::Tuple {elems} if elems.is_empty())
+            || foreign_value(k.program, ty, &mut known),
+        Rule::CheckForeign,
+        "an extern result is not a conservative value type"
+    );
+    if !sig.gives.is_empty() {
+        let mut logic: Vec<_> = sig
+            .params
+            .iter()
+            .map(|(x, (_, t))| (x.clone(), k.snap(st, t)))
+            .collect();
+        logic.push((sig.result.clone(), k.snap(st, ty)));
+        let prop = LogicalTy::Ty {
+            r#type: super::terms::mk::sort(st, 0),
+        };
+        for (x, a) in &sig.gives {
+            need!(
+                matches!(a, LogicalTy::Ty { r#type: t } if k.has_type(st,&logic,t,&prop)),
+                Rule::CheckForeign,
+                "an extern function gives only propositions"
+            );
+            logic.push((x.clone(), a.clone()));
+        }
+    }
+    Ok(())
+}
+
 /// Checks decided by the declaration environment, initializers and
 /// body-presence bits. Ordinary body contents must never be consulted
 /// here: their judgments and the erased call graph have separate inputs.
@@ -6889,6 +6973,9 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, defined: &[bool]) -> Chk<(
     // `core.check.call`: only a trusted function, which has no
     // body, gives logical results ahead of its result
     for (slot, (name, sig)) in p.fns.iter().enumerate() {
+        if sig.c_abi && defined[slot] {
+            check_foreign(k, st, sig).map_err(|e| e.in_decl(name))?;
+        }
         if sig.results != 0 && (defined[slot] || sig.results > sig.gives.len()) {
             return Err(CoreError::new(
                 Rule::CheckCall,

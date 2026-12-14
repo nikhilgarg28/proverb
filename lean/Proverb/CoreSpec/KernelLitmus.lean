@@ -2038,6 +2038,28 @@ def scopeCases : List TraitCase :=
       { exitSig with needs := [{ name := "p", perm := true, mode := .val, ty := .root .abort }] },
     case_ "enter omits a binding" endCall "core.check.call" exitSig [] ]
 
+/-- Even an unused external entry is checked before erasure. -/
+def foreignCases : List TraitCase :=
+  let pair : StructDecl := {
+    name := "Wire", cAbi := true, plain := true, copy := true,
+    fields := [("left", .bool), ("right", .bool)] }
+  let wire : Ty := .named "Wire" [] []
+  let externalSig : Sig := { params := [("arg", .val, wire)], ret := .owned .bool, cAbi := true }
+  let case_ (name : String) (sig : Sig) (record := pair) (expect := "core.check.foreign") : TraitCase :=
+    { name, sig := freshMainSig, body := retBool true, structs := [record],
+      fns := [("pair_get", pairGetSig), ("external", sig)],
+      bodies := [("pair_get", pairGetBody), ("external", retBool true)], expect }
+  [ case_ "copyable external struct" externalSig pair "ok",
+    case_ "plain struct without external declaration" externalSig { pair with cAbi := false },
+    case_ "logical field in an external struct" externalSig
+      { pair with fields := pair.fields ++ [("hidden", .logical (.ty boolTy))] },
+    case_ "caller obligation" { externalSig with needs := [{ name := "proof", ty := .ty (c "True") }] },
+    case_ "borrowed parameter" { externalSig with params := [("arg", .shr, .bool)] },
+    case_ "nonpropositional result" { externalSig with gives := [("value", .ty boolTy)] },
+    case_ "permission result" { externalSig with gives := [("p", .root .abort)] },
+    case_ "generic entry" { externalSig with typeParams := [{name := "T"}] },
+    case_ "nonportable return" { externalSig with ret := .owned (.tuple [.bool]) } ]
+
 def cases : List Case := [
   ⟨"a field's value is proved at return", firstSig "a", firstBody, "ok"⟩,
   ⟨"the proof is of another field", firstSig "b", firstBody, "core.check.join"⟩,
@@ -2583,6 +2605,7 @@ def programs (base : Program) : List (String × Program) :=
   primCases.map (fun t => (s!"primitive operations, {t.name}", traitProgram P t)) ++
   joinCases.map (fun t => (s!"joins, {t.name}", traitProgram P t)) ++
   dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
+  foreignCases.map (fun t => (s!"foreign entries, {t.name}", traitProgram P t)) ++
   scopeCases.map (fun t => (s!"scope pins, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
