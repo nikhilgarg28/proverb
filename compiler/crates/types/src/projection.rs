@@ -30,6 +30,7 @@ fn exact<'a>(
 /// dependent, abstract and nested projections for Core to resolve.
 pub(crate) fn concrete(
     sigs: &Sigs,
+    own: Option<ImplId>,
     id: proverb_resolve::ItemId,
     member: u32,
     parts: &[Ty],
@@ -40,9 +41,11 @@ pub(crate) fn concrete(
     if a.indexed || Some(id) == sigs.model_trait || !tr.ordinary_parameters() {
         return None;
     }
-    let imp = exact(sigs, None, id, receiver, arguments)?;
+    let imp = exact(sigs, own, id, receiver, arguments)?;
     let value = imp.associated_value(&a.name)?;
-    (!crate::founded::names_associated(&sigs.interner, value)).then_some(value)
+    // An exact logical output can itself name a parameter's associated
+    // type. Export that projection in the implementing member's scope.
+    (a.logical || !crate::founded::names_associated(&sigs.interner, value)).then_some(value)
 }
 
 /// Each projection in `t` whose implementation is a single non-generic
