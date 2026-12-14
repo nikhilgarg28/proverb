@@ -434,6 +434,39 @@ pub(super) fn order_le(
     order(k, st, l, x, y, ORDER_DEPTH)
 }
 
+/// A branch records IsBool. A function postcondition such as `gives(@c)`
+/// can instead supply its kernel equation. Both carry the same evidence.
+fn decided(t: &c::TmTree) -> Option<(&c::TmTree, bool)> {
+    if let c::TmTree::IsBool { t, value } = t {
+        return Some((t, *value));
+    }
+    let ("Eq", [1], args) = spine(t)? else {
+        return None;
+    };
+    let &[ty, term, value] = args.as_slice() else {
+        return None;
+    };
+    if *ty != c::tree::bool_ty() {
+        return None;
+    }
+    match value {
+        c::TmTree::Const { name, .. } if name == "Bool.true" => Some((term, true)),
+        c::TmTree::Const { name, .. } if name == "Bool.false" => Some((term, false)),
+        _ => None,
+    }
+}
+
+fn comparison(d: &str, x: &c::TmTree, y: &c::TmTree) -> Option<c::TmTree> {
+    Some(match d {
+        "Nat.ble" => apps(konst("Nat.le"), [x.clone(), y.clone()]),
+        "Int.ble" => apps(konst("Int.le"), [x.clone(), y.clone()]),
+        "Int.blt" => apps(konst("Int.lt"), [x.clone(), y.clone()]),
+        "Nat.beq" => c::tree::eq(konst("Nat"), x.clone(), y.clone()),
+        "Int.beq" => c::tree::eq(konst("Int"), x.clone(), y.clone()),
+        _ => return None,
+    })
+}
+
 /// The facts in scope with the parts of each conjunction, as proofs and
 /// their propositions: `h`, and for `h : And p q` also `And.left` and
 /// `And.right` of it, a few levels deep.
@@ -460,48 +493,21 @@ fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)
             let v = konst(if *value { "Bool.true" } else { "Bool.false" });
             out.push((p.clone(), c::tree::eq(c::tree::bool_ty(), (**b).clone(), v)));
         }
-        // A decided comparison at `true` is also the comparison, by its
-        // decider's `sound` lemma.
-        if let c::TmTree::IsBool { t: d, value: true } = &t
+        // Reflect both forms of a decision through the same checked lemma.
+        if let Some((d, value)) = decided(&t)
             && let Some((name, _, args)) = spine(d)
             && let &[x, y] = args.as_slice()
+            && let Some(prop) = comparison(name, x, y)
         {
-            let prop = match name {
-                "Nat.ble" => Some(apps(konst("Nat.le"), [x.clone(), y.clone()])),
-                "Int.ble" => Some(apps(konst("Int.le"), [x.clone(), y.clone()])),
-                "Int.blt" => Some(apps(konst("Int.lt"), [x.clone(), y.clone()])),
-                "Nat.beq" => Some(c::tree::eq(konst("Nat"), x.clone(), y.clone())),
-                "Int.beq" => Some(c::tree::eq(konst("Int"), x.clone(), y.clone())),
-                _ => None,
-            };
-            if let Some(prop) = prop {
-                let sound = apps(
-                    konst(&format!("{name}.sound")),
-                    [x.clone(), y.clone(), p.clone()],
-                );
-                out.push((sound, prop));
-            }
-        }
-        // A comparison decided `false` is its negation, by the decider's
-        // `refute` lemma (which is read on as a fact itself); `x != 0` is
-        // also `1 <= x` on `Nat`.
-        if let c::TmTree::IsBool { t: d, value: false } = &t
-            && let Some((name, _, args)) = spine(d)
-            && let &[x, y] = args.as_slice()
-        {
-            let prop = match name {
-                "Nat.ble" => Some(apps(konst("Nat.le"), [x.clone(), y.clone()])),
-                "Int.ble" => Some(apps(konst("Int.le"), [x.clone(), y.clone()])),
-                "Int.blt" => Some(apps(konst("Int.lt"), [x.clone(), y.clone()])),
-                "Nat.beq" => Some(c::tree::eq(konst("Nat"), x.clone(), y.clone())),
-                "Int.beq" => Some(c::tree::eq(konst("Int"), x.clone(), y.clone())),
-                _ => None,
-            };
-            if let Some(prop) = prop {
-                let ne = apps(
-                    konst(&format!("{name}.refute")),
-                    [x.clone(), y.clone(), p.clone()],
-                );
+            let lemma = if value { "sound" } else { "refute" };
+            let proof = apps(
+                konst(&format!("{name}.{lemma}")),
+                [x.clone(), y.clone(), p.clone()],
+            );
+            if value {
+                out.push((proof, prop));
+            } else {
+                let ne = proof;
                 if name == "Nat.beq" && matches!(y, c::TmTree::Nat { n } if n == "0") {
                     out.push((
                         apps(konst("Nat.pos_of_ne_zero'"), [x.clone(), ne.clone()]),
@@ -697,29 +703,10 @@ fn decided_both_ways(
     direct: bool,
 ) -> Option<c::TmTree> {
     let known = facts(st, l);
-    let decided = |b: &c::TmTree| -> Option<(c::TmTree, bool)> {
-        match b {
-            c::TmTree::IsBool { t, value } => Some(((**t).clone(), *value)),
-            _ => match spine(b) {
-                Some(("Eq", [1], args)) if args.len() == 3 && *args[0] == konst("Bool") => {
-                    match args[2] {
-                        c::TmTree::Const { name, .. } if name == "Bool.true" => {
-                            Some(((*args[1]).clone(), true))
-                        }
-                        c::TmTree::Const { name, .. } if name == "Bool.false" => {
-                            Some(((*args[1]).clone(), false))
-                        }
-                        _ => None,
-                    }
-                }
-                _ => None,
-            },
-        }
-    };
     // the facts that decide a `bool`, as `t = v`
     let bools: Vec<(c::TmTree, c::TmTree, bool)> = known
         .iter()
-        .filter_map(|(h, b)| decided(b).map(|(t, v)| (h.clone(), t, v)))
+        .filter_map(|(h, b)| decided(b).map(|(t, v)| (h.clone(), t.clone(), v)))
         .collect();
     for (h, t, value) in bools.iter().cloned() {
         let other = c::tree::eq(konst("Bool"), t.clone(), bool_const(!value));
@@ -2376,14 +2363,7 @@ fn complete(
         return along(x, ha, goal, inner);
     }
     let (x, y) = ((*x).clone(), (*y).clone());
-    let comparison = match d {
-        "Nat.ble" => apps(konst("Nat.le"), [x.clone(), y.clone()]),
-        "Int.ble" => apps(konst("Int.le"), [x.clone(), y.clone()]),
-        "Int.blt" => apps(konst("Int.lt"), [x.clone(), y.clone()]),
-        "Nat.beq" => c::tree::eq(konst("Nat"), x.clone(), y.clone()),
-        "Int.beq" => c::tree::eq(konst("Int"), x.clone(), y.clone()),
-        _ => return None,
-    };
+    let comparison = comparison(d, &x, &y)?;
     let p = derive_t(k, st, l, &comparison)?;
     Some(apps(konst(&format!("{d}.complete")), [x, y, p]))
 }
