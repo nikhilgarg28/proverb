@@ -1349,3 +1349,57 @@ fn inherited_associated_types_still_require_the_declared_classes() {
     let report = batch.render(&resolved);
     assert!(report.contains("is not `Copy`"), "{report}");
 }
+
+#[test]
+fn logical_arguments_are_not_silently_discarded_on_non_functions() {
+    for ty in [
+        "Nat<Prop>",
+        "A<Nat>",
+        "A(0)",
+        "bool<Nat>",
+        "Prop<u32>",
+        "Int<A>",
+    ] {
+        let source = format!("logic fn bad<A: Logical + Copy>(n: {ty}) -> Nat {{ 42 }}");
+        let resolved = resolve(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check(&resolved, 1);
+        let diagnostics = checked.render(&resolved);
+        assert_eq!(checked.errors(), 1, "{ty}: {diagnostics}");
+        assert!(diagnostics.contains("P0201"), "{ty}: {diagnostics}");
+    }
+}
+
+#[test]
+fn final_reads_require_a_postcondition_and_an_exclusive_borrow() {
+    for (source, valid) in [
+        (
+            "fn f(x:&mut bool) gives(@(final!(x) === true)) { x=true; }",
+            true,
+        ),
+        ("fn f(x:bool) gives(@(final!(x) === true)) {}", false),
+        ("fn f(x:&bool) gives(@(final!(x) === true)) {}", false),
+        ("fn f(x:&mut bool) needs(@(final!(x) === false)) {}", false),
+        (
+            "fn f(x:&mut bool) needs(@(model!(final!(x)) === true)) {}",
+            false,
+        ),
+        (
+            "fn f(x:&mut bool) { let h=prove!(final!(x) === true); }",
+            false,
+        ),
+    ] {
+        let resolved = resolve(PackageSource::from_example(source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check(&resolved, 1);
+        let diagnostics = checked.render(&resolved);
+        assert_eq!(
+            checked.errors(),
+            usize::from(!valid),
+            "{source}: {diagnostics}"
+        );
+        if !valid {
+            assert!(diagnostics.contains("P0202"), "{source}: {diagnostics}");
+        }
+    }
+}

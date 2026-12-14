@@ -387,7 +387,7 @@ impl<'a> Emit<'a> {
 
     fn term_as_written(&mut self, n: Node<'a>) -> R<t::Expr> {
         let kind = match n.kind() {
-            K::ParenExpr => {
+            K::ParenExpr | K::ModelExpr => {
                 let Some(inner) = n.children().find(|c| !c.is_token()) else {
                     return unsupported(n, "empty parentheses");
                 };
