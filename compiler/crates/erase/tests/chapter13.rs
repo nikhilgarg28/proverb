@@ -17,39 +17,39 @@ fn read<T: serde::de::DeserializeOwned>(st: &mut Store, path: &std::path::Path) 
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// The corpus's accepted programs, their terms in one store.
-fn programs() -> (Store, Vec<(String, Program)>) {
-    let mut st = c::new_store();
-    let st = &mut st;
-    let prelude: Program = read(st, &corpus().join("prelude.json"));
+/// Keep only the prelude across fixtures. Each case owns a child store,
+/// so temporary terms and the expanded program leave with that iteration.
+fn programs() -> impl ExactSizeIterator<Item = (Store, String, Program)> {
+    let mut prelude = c::prelude().clone();
+    prelude.freeze();
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.to_string_lossy().ends_with(".accept.json"))
         .collect();
     paths.sort();
-    let programs = paths
-        .iter()
-        .map(|p| {
-            let f: Fixture = read(st, p);
-            (f.name.clone(), f.whole(st, &prelude))
-        })
-        .collect();
-    (std::mem::replace(st, c::new_store()), programs)
+    paths.into_iter().map(move |path| {
+        let mut st = c::new_store();
+        let f: Fixture = read(&mut st, &path);
+        let name = f.name.clone();
+        let program = f.whole(&mut st, &prelude);
+        (st, name, program)
+    })
 }
 
 #[test]
 fn every_accepted_program_erases_to_verified_ir() {
-    let (mut st, programs) = programs();
-    assert!(programs.len() >= 50, "only {} programs", programs.len());
+    let cases = programs();
+    let count = cases.len();
+    assert!(count >= 50, "only {count} programs");
     let mut failures = vec![];
     // Trait values are checked but not yet compiled (RFC 0022; erasure with
     // member tables is a later step of that build): erasure refuses each
     // such program by name, and this counts them so none is missed when it
     // lands.
     let mut trait_values = 0;
-    for (name, program) in &programs {
-        let checked = Checked13::new(&mut st, program).unwrap_or_else(|e| panic!("{name}: {e}"));
+    for (mut st, name, program) in cases {
+        let checked = Checked13::new(&mut st, &program).unwrap_or_else(|e| panic!("{name}: {e}"));
         match erase(&checked, proverb_target::Target::LITTLE_64, 1) {
             Ok(ir) => {
                 if let Err(e) = proverb_codegen::verify(&ir, 1) {
@@ -71,22 +71,21 @@ fn every_accepted_program_erases_to_verified_ir() {
         failures.is_empty(),
         "{} of {} fail:\n{}",
         failures.len(),
-        programs.len(),
+        count,
         failures.join("\n")
     );
 }
 
 #[test]
 fn erasure_does_not_depend_on_the_thread_count() {
-    let (mut st, programs) = programs();
-    for (name, program) in programs {
+    for (mut st, name, program) in programs() {
         let checked = Checked13::new(&mut st, &program).unwrap();
         let one = erase(&checked, proverb_target::Target::LITTLE_64, 1)
             .map(|p| serde_json::to_string(&p).unwrap());
         for _ in 0..3 {
             let many = erase(&checked, proverb_target::Target::LITTLE_64, 8)
                 .map(|p| serde_json::to_string(&p).unwrap());
-            assert_eq!(one.as_ref().ok(), many.as_ref().ok(), "{name}");
+            assert_eq!(one, many, "{name}");
         }
     }
 }
@@ -106,8 +105,7 @@ fn programs_erase_for_a_32_bit_target() {
     let mut failures = vec![];
     let mut erased = 0;
     let mut records = 0;
-    let (mut st, programs) = programs();
-    for (name, program) in programs {
+    for (mut st, name, program) in programs() {
         if c::terms::with_store(&mut st, || serde_json::to_string(&program))
             .unwrap()
             .contains("\"size\":true")
