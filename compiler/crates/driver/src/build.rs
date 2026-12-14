@@ -82,6 +82,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
                 "Here `a` and `b` are the left and right operands. Pass a proof of this proposition with `by`.",
             )
         }
+        Some(Cause::MissingBounds(_)) => Failure::new(
+            312,
+            "a bounds proof is missing in this function",
+            "Establish the bounds before this point or supply their proof with `by`.",
+        ),
         Some(Cause::IndexProof) => Failure::new(
             312,
             "this term does not prove the index is in bounds",
@@ -312,6 +317,22 @@ pub(crate) fn chapter13_rejection(
             format!("core rejected the program: {e}"),
             "Supply complete checked Core, including all proof terms.",
         );
+    }
+    if let Some(proverb_core::chapter13::error::Cause::MissingBounds(id)) = &e.cause
+        && let Some(f) = source.origins.iter().find(|f| f.name == e.decl)
+        && let Some(node) = f.origins.bounds.get(id)
+        && let Some(file) = loaded.files.get(f.file as usize)
+    {
+        let access = file.text_of(node.0);
+        let d = proverb_syntax::Diagnostic::new(
+            proverb_elab::codes::PROOF_NOT_FOUND,
+            format!("cannot prove that `{access}` is in bounds",),
+            file.span_of(node.0),
+            "a bounds proof is needed here",
+        )
+        .help(chapter13_failure(e).help);
+        pipeline::diagnostic(file, &d, options.json);
+        return Failure::reported();
     }
     if e.rule == proverb_core::chapter13::error::Rule::SyntaxDecls
         && let Some(f) = source.origins.iter().find(|f| f.name == e.decl)

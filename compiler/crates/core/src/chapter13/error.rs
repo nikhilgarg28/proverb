@@ -240,6 +240,8 @@ pub enum Cause {
     BindingType,
     PermissionType,
     FieldIndex(Box<FieldIndex>),
+    /// A whole bounds obligation left to search, identified within its body.
+    MissingBounds(u32),
     IndexProof,
     RangeProof,
     ArithmeticProof {
