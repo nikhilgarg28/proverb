@@ -365,6 +365,20 @@ def addrSig : Sig :=
 def addrBody : S :=
   .ret (.copy (loc "p")) [.term (refl (c "Addr" []) (apps (c "Ptr.addr" []) [boolTy, v "q"]))]
 
+/-- Even when two addresses agree, the cell index of the returned
+pointer is the one on the copied pointer. -/
+def cellAt (x : String) : KTm := apps (c "Ptr.cell") [boolTy, v x]
+
+def cellSig (which : String) : Sig :=
+  let addrAt x := apps (c "Ptr.addr") [boolTy, v x]
+  { params := [("p", .val, ptrBool), ("q", .val, ptrBool)], ret := .owned ptrBool
+    needs := [{ name := "sameAddr", ty := .ty (eq (c "Addr") (addrAt "p") (addrAt "q")) }]
+    gives := [("pf", .ty (eq (c "CellId") (cellAt "result") (cellAt which)))] }
+
+def cellBody : S :=
+  .var "copy" ptrBool (.assign (loc "copy") (.use (.copy (loc "p")))
+    (.ret (.copy (loc "copy")) [.term (refl (c "CellId") (cellAt "p"))]))
+
 /-! ## Trait members (`core.check.trait`) -/
 
 /-- `trait Flag { type Out; fn get(x: &Self) -> bool; }`; its logical
@@ -2058,6 +2072,8 @@ def cases : List Case := [
   ⟨"an erased function that aborts", erasedRoundSig, erasedAborts, "fn.erase.body"⟩,
   ⟨"the address of an erased function", addressSig, addressBody, "fn.erase.signature"⟩,
   ⟨"a pointer is copied and returned", samePtrSig (v "p"), samePtrBody, "ok"⟩,
+  ⟨"a pointer copy preserves cell identity", cellSig "p", cellBody, "ok"⟩,
+  ⟨"a shared address cannot substitute cell identity", cellSig "q", cellBody, "core.check.join"⟩,
   ⟨"two pointers are not known to share an address", addrSig, addrBody, "core.check.join"⟩,
   ⟨"a payload read in its arm", peekSig, peekBody false, "ok"⟩,
   ⟨"a payload read in another variant's arm", peekSig, peekBody true, "core.check.select"⟩,

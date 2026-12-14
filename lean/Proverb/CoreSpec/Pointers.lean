@@ -9,12 +9,10 @@ reached by trusted calls whose contracts name memory permissions
 (`mem.trusted`), which `std` declares. What the core needs from the logic is
 only a pointer's snapshot.
 
-The snapshot of `Ptr T` is `Ptr T`, an opaque family, with `Ptr.addr`, its
-address (`mem.model`: `Addr` is opaque). Both come from one opaque pair, so
-nothing about them is known beyond their types: two pointers' snapshots are
-equal only when a proof says so. The cell identity of `mem.cell.identity`
-is not modelled yet; it joins the memory permissions when `std::mem` is
-checked here.
+The snapshot of `Ptr T` exposes both an opaque placement (`Ptr.addr`,
+`mem.model`) and an opaque cell identity (`Ptr.cell`, `mem.cell.identity`).
+Copying a pointer preserves both observations. A proof of equal addresses
+alone never gives equality of cell identities or authority to read.
 -/
 namespace Proverb.CoreSpec.Kernel.Pointers
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel
@@ -23,36 +21,54 @@ open Proverb.CoreSpec Proverb.CoreSpec.Kernel
 def addrDefinition : ProofKernel.Definition :=
   { name := "Addr", type := .sort 1, value := .constant "Nat" [], opaqueBody := true }
 
-/-- `Σ' (P : Type → Type), (T : Type) → P T → Addr`, opaque: the pointer
-family and its address. -/
+/-- A logical cell identity. Its representation is opaque, like an
+address. The two types cannot be unified even under address equality. -/
+def cellDefinition : ProofKernel.Definition :=
+  { name := "CellId", type := .sort 1, value := .constant "Nat" [], opaqueBody := true }
+
+private def family : KTerm := .pi (.sort 1) (.sort 1)
+private def addr : KTerm := .constant "Addr" []
+private def cell : KTerm := .constant "CellId" []
+
+/-- The two observations are independent. There is no map from an
+address to a cell and no constructor of a pointer in the logic. -/
+private def observations (op : String) : KTerm :=
+  .app (.app (.constant op [1, 1]) addr) (.lam addr cell)
+
+private def view : KTerm :=
+  .pi (.sort 1) (.pi (.app (.bound 1) (.bound 0)) (observations "PSigma"))
+
+private def modelPair (op : String) : KTerm :=
+  .app (.app (.constant op [2, 2]) family) (.lam family view)
+
+/-- One opaque package provides the pointer family and its observations.
+The witness only demonstrates that this interface is inhabited. -/
 def modelDefinition : ProofKernel.Definition :=
-  let family : KTerm := .pi (.sort 1) (.sort 1)
-  let addrOf : KTerm := .pi (.sort 1) (.pi (.app (.bound 1) (.bound 0)) (.constant "Addr" []))
+  let pair := observations "PSigma"
   { name := "Ptr.model"
-    type := .app (.app (.constant "PSigma" [2, 2]) family) (.lam family addrOf)
-    value := .app (.app (.app (.app (.constant "PSigma.mk" [2, 2]) family) (.lam family addrOf))
-      (.lam (.sort 1) (.constant "Addr" []))) (.lam (.sort 1) (.lam (.constant "Addr" []) (.bound 0)))
+    type := modelPair "PSigma"
+    value := .app (.app (modelPair "PSigma.mk") (.lam (.sort 1) pair))
+      (.lam (.sort 1) (.lam pair (.bound 0)))
     opaqueBody := true }
 
 def ptrDefinition : ProofKernel.Definition :=
-  let family : KTerm := .pi (.sort 1) (.sort 1)
-  let addrOf : KTerm := .pi (.sort 1) (.pi (.app (.bound 1) (.bound 0)) (.constant "Addr" []))
   { name := "Ptr", type := family
-    value := .app (.app (.app (.constant "PSigma.fst" [2, 2]) family) (.lam family addrOf))
-      (.constant "Ptr.model" []) }
+    value := .app (modelPair "PSigma.fst") (.constant "Ptr.model" []) }
 
-def ptrAddrDefinition : ProofKernel.Definition :=
-  let family : KTerm := .pi (.sort 1) (.sort 1)
-  let addrOf : KTerm := .pi (.sort 1) (.pi (.app (.bound 1) (.bound 0)) (.constant "Addr" []))
-  { name := "Ptr.addr"
-    type := .pi (.sort 1) (.pi (.app (.constant "Ptr" []) (.bound 0)) (.constant "Addr" []))
-    value := .app (.app (.app (.constant "PSigma.snd" [2, 2]) family) (.lam family addrOf))
-      (.constant "Ptr.model" []) }
+private def projection (name op : String) (result : KTerm) : ProofKernel.Definition :=
+  let ptr : KTerm := .app (.constant "Ptr" []) (.bound 0)
+  let get : KTerm := .app (modelPair "PSigma.snd") (.constant "Ptr.model" [])
+  { name, type := .pi (.sort 1) (.pi ptr result)
+    value := .lam (.sort 1) (.lam ptr
+      (.app (observations op) (.app (.app get (.bound 1)) (.bound 0)))) }
+
+def ptrAddrDefinition := projection "Ptr.addr" "PSigma.fst" addr
+def ptrCellDefinition := projection "Ptr.cell" "PSigma.snd" cell
 
 /-- A program with the pointer family. -/
 def withPointers (P : Program) : Program :=
   { P with
-    definitions := [addrDefinition, modelDefinition, ptrDefinition, ptrAddrDefinition] ++
-      P.definitions }
+    definitions := [addrDefinition, cellDefinition, modelDefinition, ptrDefinition,
+      ptrAddrDefinition, ptrCellDefinition] ++ P.definitions }
 
 end Proverb.CoreSpec.Kernel.Pointers

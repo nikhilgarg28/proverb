@@ -183,8 +183,10 @@ conversion. The caller cannot supply a representation witness.
   of payload types with equal snapshot representations.
 - [x] Pack, unpack and forward a generic permission record through
   checked erased helpers while preserving the state-dependent deed.
-- [ ] Check pointer copies and separate cell identity from address
+- [x] Check pointer copies and separate cell identity from address
   equality even for two pointers known to have the same address.
+- [ ] Expose pointer placement to logical source terms and preserve the
+  cell index in each checked memory operation.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1001,3 +1003,19 @@ The preceding GitHub model job found a source comparison difference
 on the expressions for a deed field. The Lean source reference now
 checks those expressions in the scope of the indices and sibling
 state. No decided example changed.
+
+### 2026-12-14, pointer observations
+
+The opaque pointer model has separate address and cell observations.
+Two generated cases check that a copy retains the cell and that
+another pointer with an equal address cannot stand in for it. In a
+separate run, using the address equality as evidence for the cell
+equality failed. Weakening the required result to address equality
+made the same proof pass. This adds no runtime field or memory access.
+
+The first local test binary still expected 822 cases and failed all
+three count assertions. With the two exported examples counted, all
+20 Chapter 13 tests passed over the 824-program corpus. Erasure
+matched Lean on 464 programs in each of the three modes. The pointer
+examples have parameters and no runnable entry point. The targeted
+execution comparison ran zero programs.
