@@ -2413,7 +2413,7 @@ fn body_targets<'s>(st: &'s c::Stmt, out: &mut Vec<&'s c::Target>) {
     }
 }
 
-/// What a call target calls, for [`needs_specializing`].
+/// What a call target calls, for [`requirement`].
 struct Called<'p> {
     /// The function; none for a member called through its receiver's table.
     g: Option<String>,
@@ -2470,66 +2470,126 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
     }
 }
 
-/// Whether the call `f`, in the body of a generic function whose type
-/// parameters are not known, needs what that function's shared body cannot
-/// give it: the member table of a bound at a type that is not a type
-/// parameter but mentions one (a shared body has static tables for concrete
-/// types and its caller's for its type parameters), or the shared body of a
-/// function in `forced`, at type arguments that mention a type parameter.
-fn needs_specializing(cx: &Cx<'_>, forced: &HashSet<String>, f: &c::Target) -> bool {
-    let Some(Called {
-        g,
-        types: ts,
-        params,
-        subst: s,
-    }) = called(cx, f)
-    else {
-        return false;
-    };
-    let dynamic = ts.iter().any(mentions_param);
-    if dynamic && g.as_ref().is_some_and(|g| forced.contains(g)) {
-        return true;
-    }
-    (dynamic || g.is_none())
-        && params.iter().zip(&ts).any(|(p, u)| {
-            !matches!(u, Ty::Param { .. })
-                && bound_refs(cx, p).iter().any(|b| {
-                    mentions_param(u) || bound_at(cx, b, &s).args.iter().any(mentions_param)
-                })
-        })
+/// A generic body either requires its concrete ABI directly, or can
+/// share only if every dynamic callee it needs can share too. Concrete
+/// calls go through the ordinary instance and impose no such constraint.
+#[derive(PartialEq, Eq)]
+enum Requirement {
+    Concrete,
+    Calls(Vec<String>),
 }
 
-/// The generic functions compiled once per argument whatever the policy:
-/// those with a call that [`needs_specializing`], to a fixed point, since a
-/// call at type arguments that mention a type parameter reaches its
-/// callee's shared body.
-pub(crate) fn forced_specialize(cx: &Cx<'_>) -> HashSet<String> {
-    let generic: Vec<(&str, Vec<&c::Target>)> =
-        cx.p.bodies
-            .iter()
-            .filter(|(n, _)| {
-                cx.fns
-                    .get(n.as_str())
-                    .is_some_and(|sig| !sig.type_params.is_empty())
-            })
-            .map(|(n, b)| {
-                let mut out = vec![];
-                body_targets(b, &mut out);
-                (n.as_str(), out)
-            })
-            .collect();
-    let mut forced = HashSet::new();
-    loop {
-        let more: Vec<String> = generic
-            .iter()
-            .filter(|(n, ts)| {
-                !forced.contains(*n) && ts.iter().any(|f| needs_specializing(cx, &forced, f))
-            })
-            .map(|(n, _)| (*n).to_string())
-            .collect();
-        if more.is_empty() {
-            return forced;
+fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
+    let sig = cx.fns.get(name)?;
+    if sig.type_params.is_empty() || sig.intrinsic.is_some() {
+        return None;
+    }
+    // Closed witnesses must have static tables in all profiles. Until
+    // partial specialization is available, specialize the entire instance.
+    if sig.type_params.iter().any(|p| sig.closed.contains(&p.name)) {
+        return Some(Requirement::Concrete);
+    }
+    let Some(body) = cx.bodies.get(name) else {
+        // An external declaration has no body to share.
+        return Some(Requirement::Concrete);
+    };
+    let mut targets = vec![];
+    body_targets(body, &mut targets);
+    let mut calls = vec![];
+    for target in targets {
+        let Some(Called {
+            g,
+            types,
+            params,
+            subst,
+        }) = called(cx, target)
+        else {
+            continue;
+        };
+        let dynamic = types.iter().any(mentions_param);
+        if !dynamic && g.is_some() {
+            continue;
         }
-        forced.extend(more);
+        // A shared body has static tables for concrete types and the
+        // caller's tables for parameters, but cannot synthesize one
+        // for a composite type that depends on a parameter.
+        if params.iter().zip(&types).any(|(p, u)| {
+            !matches!(u, Ty::Param { .. })
+                && bound_refs(cx, p).iter().any(|b| {
+                    mentions_param(u) || bound_at(cx, b, &subst).args.iter().any(mentions_param)
+                })
+        }) {
+            return Some(Requirement::Concrete);
+        }
+        if let Some(g) = g {
+            calls.push(g);
+        }
+    }
+    (!calls.is_empty()).then_some(Requirement::Calls(calls))
+}
+
+/// Only names cross revisions. Reuse requires the same declaration
+/// environment as live checking. A changed edge can *remove* a constraint,
+/// including the last reason for a recursive component to specialize.
+#[derive(Default)]
+pub(crate) struct Constraints {
+    requirements: FxMap<String, Requirement>,
+    forced: HashSet<String>,
+}
+
+impl Constraints {
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.forced.contains(name)
+    }
+
+    /// Returns whether the resulting policy changed for any definition.
+    pub(crate) fn update<'a>(&mut self, cx: &Cx<'_>, names: impl Iterator<Item = &'a str>) -> bool {
+        let mut changed = false;
+        for name in names {
+            let next = requirement(cx, name);
+            if self.requirements.get(name) != next.as_ref() {
+                changed = true;
+                if let Some(value) = next {
+                    self.requirements.insert(name.to_owned(), value);
+                } else {
+                    self.requirements.remove(name);
+                }
+            }
+        }
+        if !changed {
+            return false;
+        }
+        let forced = self.propagate();
+        if self.forced == forced {
+            return false;
+        }
+        self.forced = forced;
+        true
+    }
+
+    fn propagate(&self) -> HashSet<String> {
+        let mut callers = FxMap::<&str, Vec<&str>>::default();
+        let mut work = Vec::new();
+        for (name, requirement) in &self.requirements {
+            match requirement {
+                Requirement::Concrete => work.push(name.as_str()),
+                Requirement::Calls(callees) => {
+                    for callee in callees {
+                        callers.entry(callee).or_default().push(name);
+                    }
+                }
+            }
+        }
+        let mut forced = HashSet::new();
+        while let Some(name) = work.pop() {
+            if forced.contains(name) {
+                continue;
+            }
+            forced.insert(name.to_owned());
+            if let Some(parents) = callers.get(name) {
+                work.extend_from_slice(parents);
+            }
+        }
+        forced
     }
 }

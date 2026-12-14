@@ -239,3 +239,58 @@ fn a_named_static_can_be_requested_without_any_table() {
         item.init
     );
 }
+
+#[test]
+fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
+    let mut st = c::new_store();
+    let p = corpus_program(
+        &mut st,
+        "trait-values-a-closed-type-parameter-given-for-a-closed-parameter.accept.json",
+    );
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    let mut cx = Erasure::new(
+        &checked,
+        proverb_target::Target::LITTLE_64,
+        Specialization::AlwaysShare,
+    )
+    .unwrap()
+    .cx;
+    let mut constraints = std::mem::take(&mut cx.constraints);
+    assert!(constraints.contains("wrap"));
+    assert!(constraints.contains("outer"));
+    assert!(!constraints.contains("id"));
+    assert!(!constraints.contains("nest"));
+
+    // nest<T> calls id<GPair<T>>. Change only id's availability in the
+    // index, keeping the original caller summary across both transitions.
+    let body = cx.bodies.remove("id").unwrap();
+    assert!(constraints.update(&cx, std::iter::once("id")));
+    assert!(constraints.contains("id"));
+    assert!(constraints.contains("nest"));
+    assert!(!constraints.contains("mk"));
+    assert!(!constraints.update(&cx, std::iter::once("id")));
+    cx.bodies.insert("id", body);
+    assert!(constraints.update(&cx, std::iter::once("id")));
+    assert!(!constraints.contains("id"));
+    assert!(!constraints.contains("nest"));
+    assert!(constraints.contains("wrap"));
+}
+
+#[test]
+fn a_bodyless_generic_keeps_its_declared_abi_when_sharing() {
+    let mut st = c::new_store();
+    let p = corpus_program(
+        &mut st,
+        "trait-members-a-generic-implementation-s-witness-from-its-parameter-s-at-an-instance.accept.json",
+    );
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    let target = proverb_target::Target::LITTLE_64;
+    let shared = erase_with(&checked, target, Specialization::AlwaysShare, 2).unwrap();
+    assert!(
+        shared
+            .functions
+            .iter()
+            .any(|f| f.name.starts_with("dict_of") && f.body.is_none())
+    );
+    assert_eq!(shared, erase(&checked, target, 1).unwrap());
+}
