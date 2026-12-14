@@ -1211,13 +1211,12 @@ pub enum UnwrittenKind {
     Local,
 }
 
-/// A function whose contract leaves proofs to the search, of the file
-/// `file`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PendingSig {
-    pub name: String,
-    pub file: u32,
-    pub holes: Vec<holes::Hole>,
+/// Local slot in the program being assembled. Proofs are filled before
+/// primitive signatures are prepended. The slot never enters a cache.
+struct PendingSig {
+    slot: usize,
+    file: u32,
+    holes: Vec<holes::Hole>,
 }
 
 /// Elaborate one declaration.
@@ -1963,7 +1962,7 @@ fn elaborate_program_over(
                 } = *f;
                 if !sig_holes.is_empty() {
                     sigs.push(PendingSig {
-                        name: name.clone(),
+                        slot: p.fns.len(),
                         file: d.file,
                         holes: sig_holes,
                     });
@@ -2090,7 +2089,7 @@ fn inductives_in_order(
 ///
 /// `strict`, the first logic fn whose proofs are not found stops; else
 /// each is left out, with those that use it, and listed with why.
-pub(crate) fn fill_definitions(
+fn fill_definitions(
     st: &mut Store,
     p: &mut c::Program,
     pending: Vec<Pending>,
@@ -2100,9 +2099,25 @@ pub(crate) fn fill_definitions(
     pow: Option<&str>,
 ) -> R<Vec<(String, Unsupported)>> {
     let mut failed: Vec<(String, Unsupported)> = vec![];
+    // Admission reads the data and logic declarations. Keep client
+    // executable bodies and signatures out of the temporary program.
     let mut search = c::Program {
-        definitions: vec![].into(),
-        ..p.clone()
+        pointer_width: p.pointer_width,
+        inductives: p.inductives.clone(),
+        definitions: Default::default(),
+        structs: p.structs.clone(),
+        enums: p.enums.clone(),
+        traits: p.traits.clone(),
+        impls: p.impls.clone(),
+        perms: p.perms.clone(),
+        records: p.records.clone(),
+        fns: Default::default(),
+        trusted: p.trusted.clone(),
+        erased_fns: p.erased_fns.clone(),
+        bodies: Default::default(),
+        statics: p.statics.clone(),
+        bound: p.bound.clone(),
+        reserved: p.reserved.clone(),
     }
     .linked_after(base);
     search.fns.clear();
@@ -2313,27 +2328,24 @@ pub(crate) fn fill_definitions(
     }
     // Then the contracts, with every definition admitted.
     let mut k = k.finish();
-    for PendingSig { name, file, holes } in sigs {
-        let Some(at) = p.fns.iter().position(|(n, _)| *n == name) else {
-            continue;
-        };
+    for PendingSig { slot, file, holes } in sigs {
+        let (name, sig) = &mut p.fns[slot];
         let node = holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
-        k.scope = p.fns[at].1.type_params.clone();
-        let sig = &p.fns[at].1;
-        let mut used = BTreeSet::new();
-        for a in sig
-            .needs
-            .iter()
-            .map(|q| &q.ty)
-            .chain(sig.gives.iter().map(|g| &g.1))
-        {
-            if let c::LogicalTy::Ty { r#type } = a {
-                used.extend(c::terms::constants(st, *r#type));
-            }
-        }
-        let uses_failed = used.iter().any(|n| failed_names.contains(n.as_str()));
+        k.scope = sig.type_params.clone();
+        let uses_failed = !failed_names.is_empty()
+            && sig
+                .needs
+                .iter()
+                .map(|q| &q.ty)
+                .chain(sig.gives.iter().map(|g| &g.1))
+                .any(|a| match a {
+                    c::LogicalTy::Ty { r#type } => c::terms::constants(st, *r#type)
+                        .iter()
+                        .any(|n| failed_names.contains(n)),
+                    _ => false,
+                });
         let outcome = if !uses_failed {
-            fill_sig(&k, st, &mut p.fns[at].1).map_err(|e| match e {
+            fill_sig(&k, st, sig).map_err(|e| match e {
                 holes::Unfilled::Unproved(id) => {
                     let h = holes.iter().find(|h| h.id == id);
                     Unsupported {
@@ -2367,7 +2379,7 @@ pub(crate) fn fill_definitions(
             Err(e) if strict => return Err(e),
             Err(e) => {
                 failed_names.insert(name.clone());
-                failed.push((name, e));
+                failed.push((name.clone(), e));
             }
         }
     }
@@ -2583,7 +2595,7 @@ pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(Strin
             Elaborated::Perm(name, linear) => p.perms.push((name, linear)),
             Elaborated::Fn(f) if !f.sig_holes.is_empty() => {
                 sigs.push(PendingSig {
-                    name: f.name.clone(),
+                    slot: p.fns.len(),
                     file: 0,
                     holes: f.sig_holes.clone(),
                 });
