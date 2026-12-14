@@ -389,7 +389,8 @@ pub fn erased_acyclic(
                 "the erased functions [{}] call each other in a cycle",
                 names.join(", ")
             ),
-        ));
+        )
+        .because(super::error::Cause::ErasedCycle(names[0].to_string())));
     }
     Ok(())
 }

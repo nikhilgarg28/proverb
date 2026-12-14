@@ -76,10 +76,11 @@ pub fn rejection<'a>(
     file: impl Fn(u32) -> Option<(&'a Tree, &'a str)>,
 ) -> Result<(u32, Diagnostic), Failure> {
     let failure = chapter13_failure(e);
-    let Some(f) = origins
-        .iter()
-        .find(|f| !e.decl.is_empty() && f.name == e.decl)
-    else {
+    let decl = match &e.cause {
+        Some(Cause::ErasedCycle(caller)) => caller,
+        _ => &e.decl,
+    };
+    let Some(f) = origins.iter().find(|f| !decl.is_empty() && f.name == *decl) else {
         return Err(failure);
     };
     if let Some(Cause::LogicalBinding(index)) = &e.cause
@@ -236,6 +237,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
                 "Supply a permission indexed by the values stored in this record.",
             )
         }
+        Some(Cause::ErasedCycle(_)) => Failure::new(
+            200,
+            "this helper can reach a cycle of permission calls",
+            "Break the cycle. For a trait call, check both the default body and its overrides.",
+        ),
         Some(Cause::PermissionType) => Failure::new(
             200,
             "the permission does not have the required type",

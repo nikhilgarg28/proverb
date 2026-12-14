@@ -598,3 +598,20 @@ fn an_explicit_asset_cannot_be_inferred_from_a_different_deed() {
         );
     }
 }
+
+#[test]
+fn permission_cycles_through_a_trait_member_report_the_source_helper() {
+    let composed = include_str!("../../elab/tests/deed-charter-member.prvb").replace(
+        "<bool as CertifyDeed>::observe<Piece, key>(&deed)",
+        "certify<bool, Piece, key>(&deed)",
+    ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
+    let source = include_str!("../../elab/tests/charter-laws.prvb")
+        .replace("fn main() -> u32 { 42 }", &composed);
+    accepted(&source);
+    let cycle = source.replace("Deed<R>::validate(&deed)", "certify<bool, R, key>(&deed)");
+    let report = proverb_testkit::litmus::report(&cycle);
+    let error = report.core.expect("a permission cycle through an override");
+    assert_eq!(error.code, "P0200", "{}", error.rendered);
+    assert!(error.message.contains("cycle"), "{}", error.rendered);
+    assert!(error.line.is_some(), "{}", error.rendered);
+}
