@@ -14,6 +14,23 @@ use std::fmt;
 use super::{Cx, unsupported};
 use crate::Result;
 
+/// Search the runtime type structure without following erased logical
+/// indices or expanding nominal definitions.
+pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
+    let visit = |u: &Ty| any_component(u, test);
+    test(t)
+        || match t {
+            Ty::Ptr { target } => visit(target),
+            Ty::Array { elem, .. } | Ty::Slice { elem } => visit(elem),
+            Ty::Tuple { elems } => elems.iter().any(visit),
+            Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().any(visit),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                params.iter().any(visit) || visit(ret)
+            }
+            _ => false,
+        }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum RTy {
     Int {
