@@ -1960,8 +1960,13 @@ impl Types<'_> {
                 Some(_) => self.own_generic_vars(f),
                 None => vec![],
             };
+            let field = if self.env.restated.contains(f) {
+                super::restate::name(f)
+            } else {
+                f.to_string()
+            };
             fields.push(t_::apps(
-                t_::c(f, &[]),
+                t_::c(&field, &[]),
                 vars.into_iter().map(|x| c::TmTree::Var { x }),
             ));
         }
@@ -4659,6 +4664,7 @@ impl Types<'_> {
         // The logical parameters first, then the parameters, each a binder
         // over those before it (`logic.fn`).
         let mut domains = vec![];
+        let mut opened = vec![];
         let mut locals: Vec<t::LocalId> = vec![];
         // a struct's own model function reads the snapshot alone: its
         // implementation's indices, which the snapshot does not depend on,
@@ -4674,13 +4680,17 @@ impl Types<'_> {
             let l = self.d_fn_local(node, x)?;
             let mut scope = new_scope();
             // a proof parameter's type is its proposition
-            let d = self.under_all(&locals, &mut scope, |s| match self.d.ty(l.ty) {
-                t::Ty::Proof(_) => match self.entry_type(node, l.ty, s)? {
-                    (Entry::Ty(r#type), false) => Ok(r#type),
-                    _ => unsupported(node, "a logic fn taking a permission"),
-                },
-                // a run-time type's binder holds its model (`logic.capture`)
-                _ => self.model_type(node, l.ty),
+            let d = self.under_all(&locals, &mut scope, |s| {
+                let result = match self.d.ty(l.ty) {
+                    t::Ty::Proof(_) => match self.entry_type(node, l.ty, s)? {
+                        (Entry::Ty(r#type), false) => Ok(r#type),
+                        _ => unsupported(node, "a logic fn taking a permission"),
+                    },
+                    // a run-time type's binder holds its model (`logic.capture`)
+                    _ => self.model_type(node, l.ty),
+                };
+                opened.push(std::mem::take(&mut s.openings));
+                result
             })?;
             domains.push(d);
             locals.push(x);
@@ -4689,8 +4699,11 @@ impl Types<'_> {
         // proposition over them and the proofs before it (`fn.contract`).
         for n in &f.needs {
             let mut scope = new_scope();
-            let (a, perm) =
-                self.under_all(&locals, &mut scope, |s| self.entry_type(node, n.ty, s))?;
+            let (a, perm) = self.under_all(&locals, &mut scope, |s| {
+                let result = self.entry_type(node, n.ty, s);
+                opened.push(std::mem::take(&mut s.openings));
+                result
+            })?;
             let Entry::Ty(r#type) = a else {
                 return unsupported(node, "a logic fn that needs a permission");
             };
@@ -4720,6 +4733,17 @@ impl Types<'_> {
             }
             _ => self.logical_type(node, f.ret)?,
         };
+        let path = self.d.path_of(self.d.path);
+        let mut adapter = (with_body && self.env.restated.contains(path)).then(|| {
+            Box::new(super::restate::logical(
+                path,
+                &binders,
+                &domains,
+                &opened,
+                &ret,
+                &return_openings,
+            ))
+        });
         let ty = domains
             .iter()
             .rev()
@@ -4815,6 +4839,18 @@ impl Types<'_> {
             ) else {
                 return unsupported(node, "a generic logic fn with this body");
             };
+            if let Some(pair) = &mut adapter {
+                let close = |v: &c::TmTree| {
+                    super::search::abstract_var(v, x, 0)
+                        .ok_or(())
+                        .or_else(|_| unsupported(node, "a generic restated contract"))
+                };
+                pair.0 = pi(domain.clone(), close(&pair.0)?);
+                pair.1 = c::TmTree::Lam {
+                    domain: Box::new(domain.clone()),
+                    body: Box::new(close(&pair.1)?),
+                };
+            }
             ty = pi(domain.clone(), t);
             value = c::TmTree::Lam {
                 domain: Box::new(domain.clone()),
@@ -4822,6 +4858,7 @@ impl Types<'_> {
             };
         }
         Ok(super::LogicDef {
+            adapter,
             ty,
             value,
             holes,
