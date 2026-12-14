@@ -240,6 +240,10 @@ pub enum Ty {
     Ptr {
         target: Box<Ty>,
     },
+    /// A const argument of a generic declaration. It never has storage.
+    ConstLen {
+        len: Len,
+    },
     Array {
         elem: Box<Ty>,
         len: Len,
@@ -529,7 +533,11 @@ pub enum RVal {
     },
     Repeated {
         o: Operand,
-        n: u64,
+        n: Len,
+    },
+    /// The value of a const usize in a specialization.
+    ConstLen {
+        n: Len,
     },
     Len {
         p: Place,
@@ -918,6 +926,9 @@ impl<'de> Deserialize<'de> for Bound {
 #[serde(rename_all = "camelCase")]
 pub struct TyParam {
     pub name: String,
+    /// A const binder for an array length, distinct from a type binder.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub length_param: bool,
     pub bounds: Vec<Bound>,
     /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
     #[serde(default)]

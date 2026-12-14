@@ -425,7 +425,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => core::Ty::Ptr(Box::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
             )),
-            Kind::Array(t, Some(n)) => core::Ty::Array(Box::new(self.encode(t, trait_scope)?), n),
+            Kind::Array(t, Some(n)) => {
+                let Kind::ConstLen(n) = self.store.read_kind(n) else {
+                    return Err("symbolic length in a legacy type query".into());
+                };
+                core::Ty::Array(Box::new(self.encode(t, trait_scope)?), n)
+            }
             Kind::Slice(t) => core::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
             Kind::FnPtr(l, r, ext) => {
                 let n = self.store.read_len(l);
@@ -1034,7 +1039,10 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
                 Kind::Param(if trait_scope { i + 1 } else { i })
             }
         }
-        core::Ty::Array(t, n) => Kind::Array(decode(store, sigs, t, trait_scope)?, Some(*n)),
+        core::Ty::Array(t, n) => Kind::Array(
+            decode(store, sigs, t, trait_scope)?,
+            Some(store.mk(Kind::ConstLen(*n))),
+        ),
         core::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
         core::Ty::FnPtr(ps, r) => {
             let mut params = Vec::with_capacity(ps.len());

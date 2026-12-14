@@ -45,6 +45,8 @@ structure Oracle (Tm LT : Type) where
   convTy : List (String × LT) → List Tm → CTy Tm LT → CTy Tm LT → Bool
   implements : CTy Tm LT → Bound Tm LT → Bool
   copy : CTy Tm LT → Bool
+  validLength : Len → Bool := fun _ => false
+  validLayout : CTy Tm LT → Bool := fun _ => true
   plain : CTy Tm LT → Bool
   /-- `Decls.anyType`. -/
   anyType : CTy Tm LT → Bool := fun _ => true
@@ -410,7 +412,12 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
   -- A proof of a particular union tag never establishes a class of
   -- the type argument. Check the classes even for a dictionary-free call.
   need ((typeParams.zip f.types).all fun e =>
-    (!e.1.copy || O.copy e.2) && (e.1.maybeLinear || O.plain e.2 || O.droppable e.2))
+    match e.2 with
+    | .constLen n => e.1.lengthParam && O.validLength n
+    | T => !e.1.lengthParam && O.validLayout T)
+    (err "core.check.trait" "expected an in-scope const usize for each length and a type for each type parameter")
+  need ((typeParams.zip f.types).all fun e =>
+    e.1.lengthParam || ((!e.1.copy || O.copy e.2) && (e.1.maybeLinear || O.plain e.2 || O.droppable e.2)))
     (err "core.check.trait" "a type argument lacks the required Copy or Discard evidence")
   need ((typeParams.zip f.types).all fun e => e.1.bounds.all fun b => O.implements e.2 (K.substBound σ b))
     (err "core.check.trait" "a type argument does not meet its bound")
@@ -1069,14 +1076,24 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm
     pure (.array U (.lit os.length), K.array U ts, S1)
   | .repeated o n => do
     let (T, t, S1) ← operand K D O S o
-    need (O.copy T || n == 1 || O.emptyConstruction T t) (err "core.syntax.statements" "[o; n] copies a value that is not Copy")
-    pure (.array T (.lit n), K.repeated T t n, S1)
+    need (O.validLength n) (err "core.syntax.statements" "invalid array repetition length")
+    need (O.copy T || n == .lit 1 || O.emptyConstruction T t) (err "core.syntax.statements" "[o; n] copies a value that is not Copy")
+    pure (.array T n, K.repeated T t (K.lenOf n), S1)
+  | .constLen n => do
+    need (O.validLength n) (err "core.check.len" "invalid const usize")
+    pure (.int D.usize false true, K.lengthValue n, S)
   | .len p => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.len" "the place is not whole")
-    need T.unsized (err "core.check.len" "not a slice or text")
+    let value ← match T with
+      | .array _ n => do
+        need (O.validLength n) (err "core.check.len" "invalid const usize")
+        pure (K.lengthValue n)
+      | _ => do
+        need T.unsized (err "core.check.len" "not an array, slice or text")
+        pure (K.len T t)
     need (canRead K S rp) (err "core.check.hold" "the place is held by &mut")
-    pure (.int D.usize false true, K.len T t, S)
+    pure (.int D.usize false true, value, S)
   | .replace p o => do
     let (U, t, S1) ← operand K D O S o
     let (rp, T, c) ← place K D O S1 p
@@ -1332,6 +1349,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .var x T s => do
     need (decide (x ∉ S.names)) (err "core.syntax.statements" s!"the name {x} is not fresh")
     need (!T.unsized) (err "core.ctx.unsized" "a local of an unsized type")
+    need (O.validLayout T) (err "core.syntax.types" "ill-kinded array length or const argument")
     inRest <| checkStmt sig J (S.addLocal x { ty := T, content := .moved }) s
   | .assign p r s => do
     let (rp, T, c) ← place K D O S p
@@ -1787,6 +1805,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
   | .struct _ fs _ => noStatic (fs.all (·.2.noStatic))
   | .variant _ _ os _ | .tuple os | .array _ os => noStatic (os.all (·.noStatic))
   | .repeated o _ => noStatic o.noStatic
+  | .constLen _ => pure ()
   | .len p => noStatic p.noStatic
   | .replace p o => noStatic (p.noStatic && o.noStatic)
   | .anyMk .. => throw (err "fn.erase.body" "a trait value is not built in an erased body yet")

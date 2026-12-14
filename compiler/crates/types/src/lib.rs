@@ -1367,7 +1367,12 @@ pub(crate) fn show_in(
         Kind::Char => "char".to_string(),
         Kind::Str => "str".to_string(),
         Kind::Tuple(l) => format!("({})", list(l).join(", ")),
-        Kind::Array(e, Some(n)) => format!("[{}; {n}]", show_in(reader, i, generics, e)),
+        Kind::ConstLen(n) => n.to_string(),
+        Kind::Array(e, Some(n)) => format!(
+            "[{}; {}]",
+            show_in(reader, i, generics, e),
+            show_in(reader, i, generics, n)
+        ),
         Kind::Array(e, None) => format!("[{}; _]", show_in(reader, i, generics, e)),
         Kind::Slice(e) => format!("[{}]", show_in(reader, i, generics, e)),
         Kind::Adt(id, l) => {

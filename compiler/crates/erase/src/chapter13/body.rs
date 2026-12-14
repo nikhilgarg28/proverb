@@ -1188,19 +1188,46 @@ impl Fx<'_, '_> {
             // The operand was evaluated even at length zero. Runtime
             // repetition starts by writing element zero, so use the
             // existing empty array literal when there are no elements.
-            c::RVal::Repeated { o, n } => match self.operand(o)? {
-                Some(_) if *n == 0 => Some(Value::Array(vec![])),
+            c::RVal::Repeated { o, .. } => match self.operand(o)? {
+                Some(_)
+                    if matches!(
+                        t,
+                        Ty::Array {
+                            len: c::Len::Lit { n: 0 },
+                            ..
+                        }
+                    ) =>
+                {
+                    Some(Value::Array(vec![]))
+                }
                 Some(o) => Some(Value::ArrayRepeat(o)),
                 None => return Err(unsupported("an array of logical values")),
             },
+            c::RVal::ConstLen { n } => {
+                let Ty::ConstLen {
+                    len: c::Len::Lit { n },
+                } = self.close(&Ty::ConstLen { len: n.clone() })
+                else {
+                    return Err(unsupported("an open const usize"));
+                };
+                Some(Value::Use(self.cx.usize_const(n)))
+            }
             c::RVal::Len { p } => {
-                let PlaceL::Whole(path, _) = self.place(p)? else {
+                let PlaceL::Whole(path, arr) = self.place(p)? else {
                     return Err(unsupported("the length of a place that is not whole"));
                 };
                 let Ty::Int { width, .. } = t else {
                     return Err(unsupported("a length that is not an integer"));
                 };
-                Some(Value::Len(path.clone(), *width))
+                if let Ty::Array {
+                    len: c::Len::Lit { n },
+                    ..
+                } = arr
+                {
+                    Some(Value::Use(self.cx.usize_const(n)))
+                } else {
+                    Some(Value::Len(path.clone(), *width))
+                }
             }
             // `core.check.replace`: `o` first, then the old cells out and
             // `o`'s in.

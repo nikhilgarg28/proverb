@@ -80,7 +80,12 @@ conversion. The caller cannot supply a representation witness.
 
 ### Generic filling
 
-- [ ] Carry const lengths through Chapter 13 checking and erasure.
+- [x] Carry const usize lengths through Chapter 13 checking and erasure.
+  Exercise forwarding, aliases, records, repetition, array length and
+  length terms in contracts and runtime expressions.
+- [ ] Convert a full array of slots at symbolic capacity and recover
+  each exact payload. Test empty, incorrect and stale proofs and compare
+  isolated open, finish and round trips against direct array moves.
 - [x] Prove reads at a written index and preservation at a distinct
   index. Check counterexamples with insufficient bounds or separation.
 - [x] Check an in-place push with a quantified full prefix and empty
@@ -419,3 +424,26 @@ supports adjacent writes on a local or parameter followed by explicit
 proof assignments. The source has no whole-record replacement. The
 compiler still introduces a temporary, and neither a constant-time
 push nor general const lengths follow from this test.
+
+### 2026-12-13, const usize lengths
+
+The driver test `partial_values_const_lengths_preserve_layout_and_ownership`
+passes a const parameter through a second generic, a record, a type
+alias and a return contract. The first three examples return 17, 4
+and 2 on LLVM, Cranelift and C. The first counts an effect in the
+operand of a zero-length repeat. The second creates and ends empty
+slots for a linear payload at capacities 0, 2 and 2,048. The third
+compares the result of an array length query with a const expression
+in a contract. A fourth proves that `i < N` suffices for `i + 1` to fit,
+while `i <= N` alone is insufficient. It returns 2 on all three backends.
+The type comparison covered 888 programs and 45,237 types on each of
+the 32-bit and 64-bit targets with zero disagreements. Erasure matched
+the reference in 446 programs under three specialization policies.
+
+Const arguments are checked against the target's usize range. The
+compiler specializes functions with length parameters and carries no
+extra runtime argument for the capacity. Existing layout limits still
+apply to materialized arrays. This covers literals and const usize
+binders. It does not add arbitrary const arithmetic in types. Generic
+conversion, construction with a cursor and the native cost checks are
+tracked separately above.

@@ -392,7 +392,13 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             )
         ),
         Ty::Never => "!".into(),
-        Ty::Param { name } => name.clone(),
+        Ty::ConstLen {
+            len: Len::Lit { n },
+        } => n.to_string(),
+        Ty::ConstLen {
+            len: Len::Param { name },
+        }
+        | Ty::Param { name } => name.clone(),
         Ty::Logical { ty: a } => logical_ty(st, a),
     }
 }
@@ -595,7 +601,12 @@ pub fn rval(st: &Store, r: &RVal) -> String {
                 commas(elems.iter().map(|x| operand(st, x)))
             )
         }
-        RVal::Repeated { o, n } => format!("[{}; {n}]", operand(st, o)),
+        RVal::Repeated { o, n } => format!(
+            "[{}; {}]",
+            operand(st, o),
+            ty(st, &Ty::ConstLen { len: n.clone() })
+        ),
+        RVal::ConstLen { n } => ty(st, &Ty::ConstLen { len: n.clone() }),
         RVal::Len { p } => format!("len(&{})", place(st, p)),
         RVal::Replace { p, o } => format!("replace(&mut {}, {})", place(st, p), operand(st, o)),
         RVal::AnyMk {
@@ -931,6 +942,9 @@ pub fn bound(st: &Store, b: &Bound) -> String {
 }
 
 fn ty_param(st: &Store, p: &TyParam) -> String {
+    if p.length_param {
+        return format!("const {}: usize", p.name);
+    }
     let mut bounds: Vec<&str> = Vec::new();
     if p.maybe_linear {
         bounds.push("?Discard");

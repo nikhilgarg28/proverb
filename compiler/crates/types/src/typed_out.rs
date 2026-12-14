@@ -682,11 +682,23 @@ impl<'a> Emit<'a> {
                 let parts = self.view.list(l).to_vec();
                 t::Ty::Tuple(self.ty_list_in(at, &parts, args)?)
             }
-            Kind::Array(elem, Some(n)) => t::Ty::Array {
-                elem: self.ty_in(at, elem, args)?,
-                len: t::LenKey::Lit(n),
-            },
-            Kind::Array(..) => return unsupported(at, "an array whose length is a parameter"),
+            Kind::ConstLen(n) => t::Ty::ConstLen(t::LenKey::Lit(n)),
+            Kind::Array(elem, Some(n)) => {
+                let len = if let Kind::ConstLen(n) = self.view.kind(n) {
+                    t::LenKey::Lit(n)
+                } else {
+                    let arg = self.ty_in(at, n, args)?;
+                    let t::Ty::ConstLen(len) = &self.tys[arg.0 as usize] else {
+                        return unsupported(at, "an array length that is not const usize");
+                    };
+                    len.clone()
+                };
+                t::Ty::Array {
+                    elem: self.ty_in(at, elem, args)?,
+                    len,
+                }
+            }
+            Kind::Array(..) => return unsupported(at, "an unresolved array length"),
             Kind::Slice(elem) => t::Ty::Slice(self.ty_in(at, elem, args)?),
             Kind::Adt(item, l) => {
                 let parts = self.view.list(l).to_vec();
@@ -739,10 +751,11 @@ impl<'a> Emit<'a> {
                 let Some(g) = self.generics.get(i as usize) else {
                     return unsupported(at, "a type parameter out of place");
                 };
-                if g.kind != GenericKind::Type {
-                    return unsupported(at, "a type that depends on a logical parameter");
+                match g.kind {
+                    GenericKind::Type => t::Ty::Param(g.name.clone()),
+                    GenericKind::Length => t::Ty::ConstLen(t::LenKey::Param(g.name.clone())),
+                    _ => return unsupported(at, "a type that depends on a logical parameter"),
                 }
-                t::Ty::Param(g.name.clone())
             }
             Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => t::Ty::Adt {
                 path: self.path(format!("std::perm::{}", s.name())),
@@ -1272,7 +1285,7 @@ impl<'a> Emit<'a> {
                 continue;
             }
             position.push(Some(type_params.len()));
-            if g.kind != GenericKind::Type {
+            if !matches!(g.kind, GenericKind::Type | GenericKind::Length) {
                 return unsupported(decl, "a declaration with a logical or const parameter");
             }
             let default = match self.sigs.defaults.get(&(self.file, g.decl)) {
@@ -1280,6 +1293,7 @@ impl<'a> Emit<'a> {
                 None => None,
             };
             type_params.push(t::TyParam {
+                length_param: g.kind == GenericKind::Length,
                 name: g.name.clone(),
                 bounds: Vec::new(),
                 default,
@@ -2272,6 +2286,7 @@ impl<'a> Emit<'a> {
         // nor is the place an accessor yields
         if self.yields.contains(&n.index())
             || !self.place_expr(n)
+            || matches!(e.kind, t::ExprKind::ConstLen(_))
             || matches!(e.role, t::Role::Proof | t::Role::Prop)
         {
             return Ok(e);
@@ -2412,6 +2427,13 @@ impl<'a> Emit<'a> {
             K::PathExpr | K::PathType => match self.def_of_path(n) {
                 Some(Def::Local(l)) => match self.local_index.get(&l.decl) {
                     Some(&id) => t::ExprKind::Local(id),
+                    None if let Some(g) = self
+                        .generics
+                        .iter()
+                        .find(|g| g.kind == GenericKind::Length && g.decl == l.decl) =>
+                    {
+                        t::ExprKind::ConstLen(t::LenKey::Param(g.name.clone()))
+                    }
                     None => return unsupported(n, "a name bound outside this function"),
                 },
                 // a function's address (`fn.pointer.from`): the use was
@@ -2503,17 +2525,13 @@ impl<'a> Emit<'a> {
                 let value = n.children().find(|c| !c.is_token()).unwrap();
                 let value = Box::new(self.value(value)?);
                 let ty = self.expr_ty(n)?;
-                let t::Ty::Array {
-                    len: t::LenKey::Lit(len),
-                    ..
-                } = self.tys[ty.0 as usize]
-                else {
-                    return unsupported(
-                        n,
-                        "an array repeated a number of times that is not a literal",
-                    );
+                let t::Ty::Array { len, .. } = &self.tys[ty.0 as usize] else {
+                    return unsupported(n, "an array repeated without a constant length");
                 };
-                t::ExprKind::Repeat { value, len }
+                t::ExprKind::Repeat {
+                    value,
+                    len: len.clone(),
+                }
             }
             K::Block => t::ExprKind::Block(self.block(n)?),
             K::IfExpr => self.if_expr(n)?,

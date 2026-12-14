@@ -679,3 +679,77 @@ fn dependent_proof_belongs_to_the_selected_snapshot() {
     };
     assert!(check(&k, &mut st, &[], &stale, &ty).is_err());
 }
+
+#[test]
+fn lengths_have_a_kind_and_use_the_targets_usize_range() {
+    use super::{Len, Ty, TyParam, kernel::Kernel};
+    let mut st = super::new_store();
+    let program = Program {
+        pointer_width: Some(32),
+        ..Program::default()
+    };
+    let mut k = Kernel::new(&mut st, &program);
+    k.scope = ["T", "N"]
+        .into_iter()
+        .map(|name| TyParam {
+            name: name.into(),
+            length_param: name == "N",
+            bounds: vec![],
+            maybe_linear: false,
+            copy: false,
+        })
+        .collect();
+    let array = |len| Ty::Array {
+        elem: Box::new(Ty::Bool),
+        len,
+    };
+    let param = |name: &str| Len::Param { name: name.into() };
+    assert!(k.valid_layout(&array(Len::Lit { n: 0 })));
+    assert!(k.valid_layout(&array(Len::Lit { n: u32::MAX.into() })));
+    assert!(!k.valid_layout(&array(Len::Lit { n: 1 << 32 })));
+    assert!(k.valid_layout(&array(param("N"))));
+    assert!(!k.valid_layout(&array(param("Unknown"))));
+    assert!(!k.valid_layout(&array(param("T"))));
+    assert!(!k.valid_layout(&Ty::Param { name: "N".into() }));
+    assert!(!k.valid_layout(&Ty::Tuple {
+        elems: vec![Ty::Bool, Ty::ConstLen { len: param("N") }]
+    }));
+
+    // A caller's M must not be captured by an unrelated M in the callee.
+    let args = [
+        ("N".into(), Ty::ConstLen { len: param("M") }),
+        (
+            "M".into(),
+            Ty::ConstLen {
+                len: Len::Lit { n: 2 },
+            },
+        ),
+    ];
+    let ty = array(param("N"));
+    assert_eq!(ty.subst_types(&args), array(param("M")));
+    assert_eq!(ty.subst(&mut st, &args, &[]), array(param("M")));
+
+    use super::kernel::{match_ty, unify_ty};
+    let two = array(Len::Lit { n: 2 });
+    let three = array(Len::Lit { n: 3 });
+    let mut subst = vec![];
+    match_ty(&["N"], &mut subst, &ty, &two).unwrap();
+    assert_eq!(ty.subst_types(&subst), two);
+    assert!(match_ty(&["N"], &mut subst, &ty, &three).is_none());
+    let vars = ["N".to_string()];
+    subst.clear();
+    unify_ty(&vars, &mut subst, &two, &ty).unwrap();
+    assert_eq!(ty.subst_types(&subst), two);
+    assert!(unify_ty(&vars, &mut subst, &three, &ty).is_none());
+    assert!(
+        unify_ty(
+            &vars,
+            &mut vec![],
+            &Ty::Param { name: "N".into() },
+            &Ty::ConstLen {
+                len: Len::Lit { n: 2 }
+            }
+        )
+        .is_none()
+    );
+}

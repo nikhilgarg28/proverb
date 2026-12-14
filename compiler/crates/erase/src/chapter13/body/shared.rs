@@ -69,7 +69,14 @@ pub(crate) fn byte_ptr() -> RTy {
 /// Whether a type mentions a type parameter.
 fn mentions_param(t: &Ty) -> bool {
     match t {
-        Ty::Param { .. } => true,
+        Ty::Param { .. }
+        | Ty::ConstLen {
+            len: c::Len::Param { .. },
+        }
+        | Ty::Array {
+            len: c::Len::Param { .. },
+            ..
+        } => true,
         Ty::Ptr { target } => mentions_param(target),
         Ty::Array { elem, .. } | Ty::Slice { elem } => mentions_param(elem),
         Ty::Tuple { elems } => elems.iter().any(mentions_param),
@@ -655,7 +662,14 @@ impl Fx<'_, '_> {
             }
             // The operand's evaluation precedes this assignment. An
             // empty array needs no element witness or dynamic copy.
-            c::RVal::Repeated { n: 0, .. } => {}
+            c::RVal::Repeated { .. }
+                if matches!(
+                    t,
+                    Ty::Array {
+                        len: c::Len::Lit { n: 0 },
+                        ..
+                    }
+                ) => {}
             c::RVal::Array { elems, .. } => {
                 let Ty::Array {
                     elem,
@@ -2612,7 +2626,15 @@ pub(crate) fn forced_specialize(cx: &Cx<'_>) -> HashSet<String> {
                 (n.as_str(), out)
             })
             .collect();
-    let mut forced = HashSet::new();
+    let mut forced: HashSet<String> = generic
+        .iter()
+        .filter(|(name, _)| {
+            cx.fns
+                .get(*name)
+                .is_some_and(|sig| sig.type_params.iter().any(|q| q.length_param))
+        })
+        .map(|(name, _)| name.to_string())
+        .collect();
     loop {
         let more: Vec<String> = generic
             .iter()

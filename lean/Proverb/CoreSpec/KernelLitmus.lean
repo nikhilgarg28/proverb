@@ -2400,7 +2400,7 @@ def seqCases : List TraitCase :=
    case "another element of an array literal" (u32Main 3)
      (withArray 3 lit (readAt 1 (refl E32 (intConst 3 32 false)))) "core.check.join",
    case "an element of a repeated value" (u32Main 7)
-     (withArray 3 (.repeated (u32c 7) 3) (readAt 2 (refl E32 (intConst 7 32 false)))) "ok",
+     (withArray 3 (.repeated (u32c 7) (.lit 3)) (readAt 2 (refl E32 (intConst 7 32 false)))) "ok",
    case "the len of a range of an array, computed"
      { params := [], ret := .owned usz, gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") (.nat 2)))] }
      (.var "a" (.array u32 (.lit 4)) (.assign (loc "a") (.array u32 [u32c 1, u32c 2, u32c 3, u32c 4])

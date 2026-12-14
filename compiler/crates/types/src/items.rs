@@ -36,6 +36,8 @@ pub enum GenericKind {
     /// a logical parameter: `k: Lifetime`, `a: AllocId`
     Logical,
     Const,
+    /// A compile-time usize in a layout or a logical length.
+    Length,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -833,7 +835,6 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     pub fn ty(&mut self, n: Node<'r>) -> Ty {
-        let text = self.reader.text(self.file);
         match n.kind() {
             K::NeverType => self.mk(Kind::Never),
             K::PathType => self.path(n),
@@ -857,11 +858,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 };
                 let len = n
                     .children()
-                    .filter(|c| c.kind() == K::Lit)
+                    .filter(|c| matches!(c.kind(), K::Lit | K::PathExpr))
                     .last()
-                    .and_then(|l| l.child(K::Int))
-                    .and_then(|i| crate::check::int_value(i.text(text)))
-                    .and_then(|(v, _)| u64::try_from(v).ok());
+                    .and_then(|l| self.length(l));
                 self.mk(Kind::Array(elem, len))
             }
             K::SliceType => {
@@ -1179,6 +1178,49 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         crate::partial::projection(self.reader, self.interner, projection)
     }
 
+    /// Resolve the binder by declaration so an ordinary variable with
+    /// the same spelling cannot acquire a place in a type.
+    pub(crate) fn length(&mut self, node: Node<'r>) -> Option<Ty> {
+        if node.kind() == K::Lit {
+            let i = node.child(K::Int)?;
+            let (v, _) = crate::check::int_value(i.text(self.reader.text(self.file)))?;
+            return Some(self.mk(Kind::ConstLen(u64::try_from(v).ok()?)));
+        }
+        if !matches!(node.kind(), K::PathExpr | K::PathType)
+            || node.children().filter(|n| n.kind() == K::PathSeg).count() != 1
+            || last_args(node).is_some()
+            || node.child(K::ValueArgs).is_some()
+        {
+            return None;
+        }
+        let Def::Local(l) = self.reader.def(self.file, last_segment(node)?.index())? else {
+            return None;
+        };
+        let i = self
+            .generics
+            .iter()
+            .position(|g| g.kind == GenericKind::Length && g.decl == l.decl)?;
+        Some(self.mk(Kind::Param(i as u32)))
+    }
+
+    pub(crate) fn length_argument(&mut self, node: Node<'r>) -> Ty {
+        let suffix = node
+            .child(K::Int)
+            .and_then(|i| crate::check::int_value(i.text(self.reader.text(self.file))))
+            .and_then(|(_, s)| s);
+        if matches!(suffix, None | Some(crate::check::Suffix::Int(IntTy::Usize)))
+            && let Some(t) = self.length(node)
+        {
+            return t;
+        }
+        self.error(Diagnostic::new(
+            codes::MISMATCH,
+            "expected a constant array length",
+            node.span(),
+            "use a usize literal or a const usize parameter",
+        ))
+    }
+
     fn args(&mut self, path: Node<'r>) -> Vec<Ty> {
         self.generic_arguments(last_args(path))
     }
@@ -1262,6 +1304,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let ty = match (p.kind, p.opaque_index) {
                 (_, Some(expected)) => inner.index_argument(default, expected),
                 (GenericKind::Type, _) => inner.ty(default),
+                (GenericKind::Length, _) => inner.length_argument(default),
                 _ => inner.unknown(),
             };
             self.expanding = inner.expanding;
@@ -1315,10 +1358,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         self.diags.push((self.file, d));
     }
 
-    pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
-        let item = self.reader.item(id);
-        let parameters = generics_of(self.reader, id);
-        let args = if parameters.iter().any(|p| p.opaque_index.is_some()) {
+    fn data_arguments(&mut self, written: Option<Node<'r>>, parameters: &[Generic]) -> Vec<Ty> {
+        if parameters
+            .iter()
+            .any(|p| p.opaque_index.is_some() || p.kind == GenericKind::Length)
+        {
             written
                 .into_iter()
                 .flat_map(|l| l.children())
@@ -1327,6 +1371,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .map(|(i, arg)| {
                     if let Some(expected) = parameters.get(i).and_then(|p| p.opaque_index) {
                         self.index_argument(arg, expected)
+                    } else if parameters
+                        .get(i)
+                        .is_some_and(|p| p.kind == GenericKind::Length)
+                    {
+                        self.length_argument(arg)
                     } else {
                         self.ty(arg)
                     }
@@ -1334,7 +1383,13 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .collect()
         } else {
             self.generic_arguments(written)
-        };
+        }
+    }
+
+    pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
+        let item = self.reader.item(id);
+        let parameters = generics_of(self.reader, id);
+        let args = self.data_arguments(written, &parameters);
         let wanted = parameters.len();
         let mut args = args;
         let given = args.len();
@@ -2152,9 +2207,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             );
             return self.error(d);
         }
-        let mut args = self.args(at);
         let decl = self.reader.node(file, node);
         let declared = read_generics(self.reader, file, decl, &[]);
+        let mut args = self.data_arguments(last_args(at), &declared);
         if args.len() < declared.len() {
             self.fill_defaults(id, &declared, &mut args, None);
         }
@@ -2419,7 +2474,17 @@ pub(crate) fn read_generics(
             decl: name.index(),
             name: name.text(text).to_string(),
             kind: if p.kind() == K::ConstParam {
-                GenericKind::Const
+                if p.child(K::PathType)
+                    .and_then(last_segment)
+                    .and_then(|seg| reader.def(file, seg.index()))
+                    .is_some_and(
+                        |d| matches!(d, Def::Builtin(i) if BUILTIN[i as usize].0 == "usize"),
+                    )
+                {
+                    GenericKind::Length
+                } else {
+                    GenericKind::Const
+                }
             } else {
                 GenericKind::Type
             },
@@ -4431,7 +4496,10 @@ pub(crate) fn shift(store: &mut impl Store, ty: Ty, by: u32, cutoff: u32) -> Ty 
         Kind::Associated(id, m, l) => Kind::Associated(id, m, list(store, l, by, cutoff)),
         Kind::Trait(id, l) => Kind::Trait(id, list(store, l, by, cutoff)),
         Kind::Hidden(l, flags) => Kind::Hidden(list(store, l, by, cutoff), flags),
-        Kind::Array(t, n) => Kind::Array(shift(store, t, by, cutoff), n),
+        Kind::Array(t, n) => Kind::Array(
+            shift(store, t, by, cutoff),
+            n.map(|n| shift(store, n, by, cutoff)),
+        ),
         Kind::Slice(t) => Kind::Slice(shift(store, t, by, cutoff)),
         Kind::HiddenValue(t) => Kind::HiddenValue(shift(store, t, by, cutoff)),
         Kind::Lent(t, m) => Kind::Lent(shift(store, t, by, cutoff), m),
@@ -4476,7 +4544,10 @@ pub(crate) fn instantiate(store: &mut impl Store, ty: Ty, witnesses: &[Ty], dept
         Kind::Associated(id, m, l) => Kind::Associated(id, m, list(store, l, witnesses, depth)),
         Kind::Trait(id, l) => Kind::Trait(id, list(store, l, witnesses, depth)),
         Kind::Hidden(l, flags) => Kind::Hidden(list(store, l, witnesses, depth), flags),
-        Kind::Array(t, n) => Kind::Array(instantiate(store, t, witnesses, depth), n),
+        Kind::Array(t, n) => Kind::Array(
+            instantiate(store, t, witnesses, depth),
+            n.map(|n| instantiate(store, n, witnesses, depth)),
+        ),
         Kind::Slice(t) => Kind::Slice(instantiate(store, t, witnesses, depth)),
         Kind::HiddenValue(t) => Kind::HiddenValue(instantiate(store, t, witnesses, depth)),
         Kind::Lent(t, m) => Kind::Lent(instantiate(store, t, witnesses, depth), m),

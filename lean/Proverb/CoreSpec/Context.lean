@@ -83,13 +83,22 @@ structure Inst (Tm LT : Type) where
 def Inst.bind (σ : Inst Tm LT) (x : String) (t : Tm) : Inst Tm LT :=
   { σ with terms := (x, t) :: σ.terms }
 
+/-- Only the matching const binder can determine an array length.
+Substitute once, so a forwarded caller parameter stays in its own scope. -/
+def Len.subst (types : List (String × CTy Tm LT)) : Len → Len
+  | .lit n => .lit n
+  | .param x => match types.lookup x with
+    | some (.constLen n) => n
+    | _ => .param x
+
 mutual
 /-- A runtime type with type parameters replaced, and with `tm` and `lt`
 applied to the terms and logical types in it. -/
 def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT) :
     CTy Tm LT → CTy Tm LT
   | .ptr t => .ptr (subst types tm lt t)
-  | .array t n => .array (subst types tm lt t) n
+  | .array t n => .array (subst types tm lt t) (n.subst types)
+  | .constLen n => .constLen (n.subst types)
   | .slice t => .slice (subst types tm lt t)
   | .tuple ts => .tuple (substAll types tm lt ts)
   | .named n ts is => .named n (substAll types tm lt ts) (is.map tm)
@@ -168,6 +177,8 @@ mutual
 logical variable `a` occurs in a term or logical type in it, as `tm` and
 `lt` decide (`core.any.witness`, `core.any.exit`). -/
 def CTy.mentions (a : String) (tm : Tm → Bool) (lt : LT → Bool) : CTy Tm LT → Bool
+  | .constLen (.param n) => n == a
+  | .array t (.param n) => n == a || mentions a tm lt t
   | .ptr t | .array t _ | .slice t => mentions a tm lt t
   | .tuple ts => mentionsAll a tm lt ts
   | .named _ ts is | .assoc _ _ ts is => mentionsAll a tm lt ts || is.any tm
@@ -283,6 +294,7 @@ structure Logic (Tm LT : Type) where
   count : CTy Tm LT → Tm → Tm
   /-- The length an array type gives. -/
   lenOf : Len → Tm
+  lengthValue : Len → Tm
   /-- Literal bound for an entry enumerated by destructing an owned
   fixed array. The caller supplies only indices from List.range n. -/
   literalBound : Nat → Nat → Tm
@@ -303,7 +315,7 @@ structure Logic (Tm LT : Type) where
   /-- An array value of the element type given, from its elements. -/
   array : CTy Tm LT → List Tm → Tm
   /-- `[t; n]`, of the element type given. -/
-  repeated : CTy Tm LT → Tm → Nat → Tm
+  repeated : CTy Tm LT → Tm → Tm → Tm
   /-- `@(t === V(..))`, for a value of the type given: for an enum or
   union, that `t`'s variant is `V` (`core.check.select`). -/
   isVariant : CTy Tm LT → Tm → String → LT
@@ -390,6 +402,8 @@ structure Decls (Tm LT : Type) where
   /-- The type implements the trait at the bound's arguments. -/
   implements : CTy Tm LT → Bound Tm LT → Prop
   copy : CTy Tm LT → Prop
+  validLength : Len → Prop := fun _ => False
+  validLayout : CTy Tm LT → Prop := fun _ => True
   /-- `core.ctx.own.cell`: discarded with no action. -/
   plain : CTy Tm LT → Prop
   /-- The trait value type is well formed (`core.any.type`): each binder
@@ -973,8 +987,10 @@ def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (
   f.types.length = typeParams.length ∧
   IndicesOk K L { types := (typeParams.map TyParam.name).zip f.types, params := typeParams }
     f.indices generic σ ∧
-  (∀ e ∈ typeParams.zip f.types, (e.1.copy = true → D.copy e.2) ∧
-    (e.1.maybeLinear = false → D.plain e.2 ∨ D.droppable e.2)) ∧
+  (∀ e ∈ typeParams.zip f.types, match e.2 with
+    | .constLen n => e.1.lengthParam = true ∧ D.validLength n
+    | T => e.1.lengthParam = false ∧ D.validLayout T ∧ (e.1.copy = true → D.copy T) ∧
+           (e.1.maybeLinear = false → D.plain T ∨ D.droppable T)) ∧
   -- a bound's indices may name the logical parameters, so it is read under
   -- the whole instantiation
   (∀ e ∈ typeParams.zip f.types, ∀ b ∈ e.1.bounds, D.implements e.2 (K.substBound σ b))

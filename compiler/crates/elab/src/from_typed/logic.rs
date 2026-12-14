@@ -2409,6 +2409,7 @@ impl Types<'_> {
         let goal = s.goal.take();
         match &e.kind {
             K::Lit(l) => self.lit(e, l),
+            K::ConstLen(n) => Ok(len_tm(n)),
             K::Local(x) => {
                 if let Some(v) = s.local_at(*x) {
                     return Ok(v);
@@ -2886,6 +2887,11 @@ impl Types<'_> {
                     .collect::<R<Vec<_>>>()?;
                 Ok(t_::positional("()", parts))
             }
+            // A length occurs only as a substitution argument here.
+            // Carry its Nat term to the fields that refer to it.
+            t::Ty::ConstLen(n) => Ok(c::ShapeTree::Scalar {
+                r#type: Box::new(len_tm(n)),
+            }),
             t::Ty::Adt {
                 path,
                 args,
@@ -3047,7 +3053,20 @@ impl Types<'_> {
                 r#type: Box::new(t),
             })
         };
+        let length = |len: &c::Len| match len {
+            c::Len::Lit { n } => t_::nat((*n).into()),
+            c::Len::Param { name } => sub
+                .iter()
+                .find(|(p, _)| p == name)
+                .map(|(_, a)| shape_type((*a).clone()))
+                .unwrap_or_else(|| c::TmTree::Var { x: name.clone() }),
+        };
         match u {
+            c::Ty::ConstLen { len } => scalar(length(len)),
+            c::Ty::Array { elem, len } => {
+                let elem = self.core_shape(node, elem, sub, active)?;
+                scalar(t_::array_ty(shape_type(elem), length(len)))
+            }
             c::Ty::Bool => scalar(t_::bool_ty()),
             c::Ty::Tuple { elems } if elems.is_empty() => scalar(t_::unit_ty()),
             c::Ty::Int { width, signed, .. } => scalar(t_::int_ty(*width, *signed)),
@@ -3316,6 +3335,10 @@ impl Types<'_> {
         match &e.kind {
             K::Use { place, .. } => self.snapshot(place, s),
             K::Final(x) => Ok(self.final_snapshot(e, *x, s)?.1),
+            K::ConstLen(n) => Ok(t_::length_value(
+                &Self::length(n),
+                self.int(t::IntTy::Usize).0,
+            )),
             K::Local(x) if s.parts.iter().any(|(p, _)| p == x) => Ok(s
                 .parts
                 .iter()
@@ -3345,14 +3368,11 @@ impl Types<'_> {
                 base,
                 index,
                 via: None,
-            } if let t::Ty::Array {
-                elem,
-                len: t::LenKey::Lit(n),
-            } = self.d.ty(base.ty) =>
-            {
+            } if let t::Ty::Array { elem, len } = self.d.ty(base.ty) => {
                 let element = self.snapshot_type(e.node, *elem)?;
                 let array = self.snapshot(base, s)?;
-                if let K::Lit(t::Lit::Int(raw)) = &index.kind
+                if let t::LenKey::Lit(n) = len
+                    && let K::Lit(t::Lit::Int(raw)) = &index.kind
                     && let Ok(i) = raw.parse::<u128>()
                 {
                     return match super::arrays::literal_element(element, array, i, u128::from(*n)) {
@@ -3361,7 +3381,7 @@ impl Types<'_> {
                     };
                 }
                 let i = self.term(index, s)?;
-                let n = t_::nat((*n).into());
+                let n = len_tm(len);
                 let h = self.hole(index.node, t_::nat_lt(i.clone(), n.clone()), "", s)?;
                 Ok(super::arrays::element(element, array, i, n, h))
             }

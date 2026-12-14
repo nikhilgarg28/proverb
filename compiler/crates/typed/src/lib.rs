@@ -112,6 +112,9 @@ impl Mode {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TyParam {
+    /// `const N: usize` is supplied at specialization, never at runtime.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub length_param: bool,
     pub name: String,
     pub bounds: Vec<TraitRef>,
     pub default: Option<TyId>,
@@ -601,6 +604,8 @@ pub enum ExprKind {
         start: Option<Box<Expr>>,
         end: Option<Box<Expr>>,
     },
+    /// The value of a compile-time length, with its binder resolved.
+    ConstLen(LenKey),
     /// `base.len()` on a built-in array, slice or `str`: its length, a
     /// `usize`.
     Len {
@@ -634,7 +639,7 @@ pub enum ExprKind {
     Array(Vec<Expr>),
     Repeat {
         value: Box<Expr>,
-        len: u64,
+        len: LenKey,
     },
     Struct {
         fields: Vec<(String, Expr)>,
@@ -1043,6 +1048,7 @@ pub enum Ty {
     Str,
     Never,
     Tuple(Vec<TyId>),
+    ConstLen(LenKey),
     Array {
         elem: TyId,
         len: LenKey,

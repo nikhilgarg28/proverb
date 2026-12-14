@@ -373,6 +373,13 @@ impl Ty {
         let is = |x: &str| x == a;
         let all = |ts: &[Ty]| ts.iter().any(|t| t.mentions(st, a));
         match self {
+            Ty::ConstLen {
+                len: super::Len::Param { name },
+            } => name == a,
+            Ty::Array {
+                len: super::Len::Param { name },
+                ..
+            } if name == a => true,
             Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
                 t.mentions(st, a)
             }
@@ -445,6 +452,7 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
         })
         .chain(bs.iter().enumerate().map(|(i, (bounds, maybe_linear))| {
             TyParam {
+                length_param: false,
                 name: any_binder(0, i),
                 bounds: bounds
                     .iter()
@@ -987,6 +995,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                         .collect();
                     let ts: Vec<Tm> = logicals.iter().map(|x| mk::var(st, x)).collect();
                     out.extend(types.iter().zip(binders).map(|(x, b)| TyParam {
+                        length_param: false,
                         name: x.clone(),
                         bounds: bounds_at(st, &cs, &ts, &b.0),
                         maybe_linear: b.1,

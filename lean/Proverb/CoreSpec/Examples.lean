@@ -64,6 +64,9 @@ def toy : Logic String LTy where
     | _ => t) ++ "}"
   len _ t := "len " ++ t
   count _ t := "len " ++ t
+  lengthValue
+    | .lit n => toString n
+    | .param n => n
   lenOf
     | .lit n => toString n
     | .param n => n
@@ -239,7 +242,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   intro h
   unfold FnChecks useTwice mainSig callConsume at h
   replace h := h.2
-  cases h with | var _ _ h =>
+  cases h with | var _ _ _ h =>
   cases h with | assign _ _ _ hr _ hw h =>
   cases hr with | call hp _ _ _ hws hg0 _ hg =>
   cases hp with | intro hf hs _ _ _ _ ha hl _ _ =>
@@ -251,7 +254,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases hg0
   cases hg
   obtain ⟨_, _, _, _, _, _, rfl⟩ := hw
-  cases h with | var _ _ h =>
+  cases h with | var _ _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ _ =>
   cases hp with | intro hf hs _ _ _ _ ha hl _ _ =>
@@ -265,7 +268,7 @@ example : ¬ FnChecks toy decls mainSig leak := by
   intro h
   unfold FnChecks leak mainSig at h
   replace h := h.2
-  cases h with | var _ _ h =>
+  cases h with | var _ _ _ h =>
   cases h with | assign _ _ _ hr _ hw h =>
   cases hr with | call hp _ _ _ hws hg0 _ hg =>
   cases hp with | intro hf hs _ _ _ _ ha hl _ _ =>
@@ -608,7 +611,7 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   intro h
   unfold FnChecks callBoth pickSig at_ at h
   replace h := h.2
-  cases h with | var _ _ h =>
+  cases h with | var _ _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ _ =>
   cases hp with | intro hf hs _ _ _ _ ha hl hap _ =>

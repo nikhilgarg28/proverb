@@ -16,7 +16,10 @@ fn pattern(t: &Ty, params: &[TyParam], side: usize) -> Option<Pattern> {
     let nested = |t: &Ty| pattern(t, params, side);
     let all = |ts: &[Ty]| ts.iter().map(nested).collect::<Option<Vec<_>>>();
     let (head, children) = match t {
-        Ty::Param { name } => {
+        Ty::Param { name }
+        | Ty::ConstLen {
+            len: crate::chapter13::Len::Param { name },
+        } => {
             return params
                 .iter()
                 .position(|p| p.name == *name)
@@ -24,7 +27,11 @@ fn pattern(t: &Ty, params: &[TyParam], side: usize) -> Option<Pattern> {
         }
         Ty::Named { name, args, .. } => (format!("named:{name}"), all(args)?),
         Ty::Tuple { elems } => ("tuple".into(), all(elems)?),
-        Ty::Array { elem, len } => (format!("array:{len:?}"), vec![nested(elem)?]),
+        Ty::ConstLen { len } => (format!("length:{len:?}"), vec![]),
+        Ty::Array { elem, len } => (
+            "array".into(),
+            vec![nested(elem)?, nested(&Ty::ConstLen { len: len.clone() })?],
+        ),
         Ty::Slice { elem } => ("slice".into(), vec![nested(elem)?]),
         Ty::Ptr { target } => ("ptr".into(), vec![nested(target)?]),
         Ty::FnPtr { modes, params, ret } => {
@@ -210,7 +217,7 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
                     RVal::Tuple { elems }
                     | RVal::Array { elems, .. }
                     | RVal::Variant { fields: elems, .. } => elems.iter().for_each(address),
-                    RVal::Len { .. } => {}
+                    RVal::ConstLen { .. } | RVal::Len { .. } => {}
                 },
                 _ => {}
             }

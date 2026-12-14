@@ -295,6 +295,9 @@ fn to_ty(t: &RTy) -> Ty {
             ret: Box::new(to_ty(r)),
         },
         RTy::Never => Ty::Never,
+        RTy::ConstLen(n) => Ty::ConstLen {
+            len: c::Len::Lit { n: *n },
+        },
         RTy::Erased => Ty::Logical {
             ty: c::LogicalTy::None,
         },
@@ -351,7 +354,7 @@ impl<'a, 'p> Types<'a, 'p> {
             return Ok(Some(*id));
         }
         let node = match t {
-            RTy::Erased => return Ok(None),
+            RTy::Erased | RTy::ConstLen(_) => return Ok(None),
             RTy::Size { bits, signed } => {
                 return self.id(&RTy::Int {
                     bits: *bits,

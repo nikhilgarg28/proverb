@@ -184,8 +184,11 @@ pub enum Kind {
     Str,
     /// a tuple; `()` is the empty one
     Tuple(List),
-    /// `[T; N]`, with `N` when it is a literal
-    Array(Ty, Option<u64>),
+    /// The length is a constant, parameter or inference variable.
+    /// A missing length has no checked Chapter 13 representation.
+    Array(Ty, Option<Ty>),
+    /// A const argument. It cannot stand for a runtime type.
+    ConstLen(u64),
     /// `[T]`, which exists only behind a borrow
     Slice(Ty),
     /// a struct, enum or union of the program, with its arguments
@@ -389,10 +392,8 @@ impl Interner {
                 | Kind::Hidden(l, _)
                 | Kind::Trait(_, l) => list(l),
                 Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) => list(l) && in_scope(ty, i),
-                Kind::Array(ty, _)
-                | Kind::Slice(ty)
-                | Kind::HiddenValue(ty)
-                | Kind::Lent(ty, _) => in_scope(ty, i),
+                Kind::Array(ty, n) => in_scope(ty, i) && n.is_none_or(|n| in_scope(n, i)),
+                Kind::Slice(ty) | Kind::HiddenValue(ty) | Kind::Lent(ty, _) => in_scope(ty, i),
                 Kind::Arrow(a, b) | Kind::Equal(a, b) => in_scope(a, i) && in_scope(b, i),
                 _ => true,
             }
@@ -533,7 +534,10 @@ pub(crate) fn import_type(
     }
     let kind = match from.kind(ty) {
         Kind::Tuple(l) => Kind::Tuple(list(into, from, l, memo)),
-        Kind::Array(e, n) => Kind::Array(import_type(into, from, e, memo), n),
+        Kind::Array(e, n) => Kind::Array(
+            import_type(into, from, e, memo),
+            n.map(|n| import_type(into, from, n, memo)),
+        ),
         Kind::Slice(e) => Kind::Slice(import_type(into, from, e, memo)),
         Kind::Arrow(a, b) => Kind::Arrow(
             import_type(into, from, a, memo),
@@ -608,6 +612,7 @@ pub trait Store {
             }
             Kind::Array(e, n) => {
                 let e = self.subst(e, args);
+                let n = n.map(|n| self.subst(n, args));
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {

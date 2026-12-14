@@ -49,6 +49,8 @@ inductive CTy (Tm LT : Type) where
   | float (width : Nat)
   | ptr (target : CTy Tm LT)
   | array (elem : CTy Tm LT) (len : Len)
+  /-- An array length in a generic argument list, never a runtime value. -/
+  | constLen (len : Len)
   | slice (elem : CTy Tm LT)
   | str
   | tuple (elems : List (CTy Tm LT))
@@ -201,7 +203,9 @@ inductive RVal (Tm LT : Type) where
   /-- `[o, ..]`, with the element type, which an empty array does not show. -/
   | array (elem : CTy Tm LT) (elems : List (Operand Tm LT))
   /-- `[o; n]` -/
-  | repeated (o : Operand Tm LT) (n : Nat)
+  | repeated (o : Operand Tm LT) (n : Len)
+  /-- The target usize value of a known length (`types.param.const`). -/
+  | constLen (n : Len)
   /-- `len(&p)` (`core.check.len`). -/
   | len (p : Place Tm LT)
   /-- `replace(&mut p, o)`: the value at `p`, which `o` then replaces
@@ -325,6 +329,8 @@ structure TyParam (Tm LT : Type) where
   /-- Bounded `Copy` (`types.param.copy`): its values may be copied
   (`core.check.generic`). -/
   copy : Bool := false
+  /-- This binder takes a target-sized array length. -/
+  lengthParam : Bool := false
 
 /-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
 owned result, or the places an accessor yields, each with its mode. `& T` is

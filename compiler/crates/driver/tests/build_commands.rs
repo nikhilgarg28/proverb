@@ -5955,6 +5955,110 @@ pub fn reset<T: ?Discard>(a: &mut [Slot<T>; 2])
 }
 
 #[test]
+fn partial_values_const_lengths_preserve_layout_and_ownership() {
+    let w = Workspace::new();
+    let lengths = r#"pub struct Holding<T: Copy, const N: usize> { arr: [T; N] }
+pub fn materialize<T: Copy, const M: usize>(a: [T; M]) -> Holding<T,M> {
+    Holding { arr: a }
+}
+pub fn keep<const N: usize>(a: [u32; N]) -> [u32; N] { a }
+pub fn pass<const M: usize>(a: [u32; M]) -> [u32; M] { keep<M>(a) }
+pub fn repeat<const N: usize>(v: u32) -> [u32; N] { [v; N] }
+fn bump(x: &mut u32) -> u32 { x = x.wrapping_add(1); x }
+fn main() -> u32 {
+    let mut count = 0u32;
+    let _a: [u32; 0] = keep<0>(repeat<0>(bump(&mut count)));
+    let b = keep<2>([7u32, 9u32]);
+    let c = pass([1u32, 2u32, 3u32]);
+    let d: Holding<u32, 2> = materialize(repeat<2>(4));
+    b[1].wrapping_add(c[2]).wrapping_add(d.arr[1]).wrapping_add(count)
+}
+"#;
+    let slots = r#"use std::partial::Slot;
+pub fn clear<T: ?Discard, const N: usize>() {
+    let _a: [Slot<T>; N] = [Slot::Empty; N];
+}
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+fn main() -> u32 {
+    clear<Ticket, 0>();
+    clear<Ticket, 2>();
+    clear<Ticket, 2048>();
+    4
+}
+"#;
+    let values = r#"pub type Row<T, const N: usize> = [T; N];
+pub fn count<const N: usize>() -> (r: usize)
+    gives(@(r === N))
+{ N }
+pub fn size<const N: usize>(a: &Row<u32, N>) -> (r: usize)
+    gives(@(r === N))
+{ a.len() }
+pub fn both<const M: usize>(a: &Row<u32, M>) -> (r: usize)
+    gives(@(r === M))
+{ let _x = size(&a); count<M>() }
+fn main() -> u32 {
+    let a: Row<u32, 2> = [3u32; 2];
+    if both(&a) == 2usize { 2 } else { 0 }
+}
+"#;
+    let step = r#"pub fn next<const N: usize>(i: usize) -> usize
+    needs(@(i < N))
+{ i + 1 }
+fn main() -> u32 { if next<2>(1) == 2usize { 2 } else { 0 } }
+"#;
+    for (program, expected) in [(lengths, 17), (slots, 4), (values, 2), (step, 2)] {
+        w.write("capacities.prvb", program);
+        for backend in ["llvm", "cranelift", "c"] {
+            success(w.run(&[
+                "build",
+                "capacities.prvb",
+                "--chapter13",
+                "--profile",
+                "release",
+                "--backend",
+                backend,
+                "-o",
+                "test-const",
+            ]));
+            assert_eq!(
+                Command::new(w.0.join("test-const"))
+                    .status()
+                    .unwrap()
+                    .code(),
+                Some(expected),
+                "{backend}"
+            );
+        }
+    }
+    for (bad, code) in [
+        (lengths.replace("keep<2>", "keep<3>"), "P0200"),
+        (lengths.replace("keep<2>", "keep<2u8>"), "P0200"),
+        (values.replace("r === M", "r === 2usize"), "P0312"),
+        (step.replace("i < N", "i <= N"), "P0312"),
+        (lengths.replace("keep<M>", "keep<2>"), "P0200"),
+        (
+            lengths.replace("Holding<u32, 2>", "Holding<u32, 0>"),
+            "P0200",
+        ),
+        (
+            slots
+                .split("fn main")
+                .next()
+                .unwrap()
+                .replace("usize>()", "usize>(x: T)")
+                .replace("Slot::Empty; N", "Slot::Full(x); N"),
+            "P0225",
+        ),
+    ] {
+        w.write("capacities.prvb", bad);
+        let out = w.run(&["check", "capacities.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains(code), "{why}");
+    }
+}
+
+#[test]
 fn partial_values_require_a_whole_input_to_open() {
     let w = Workspace::new();
     let source = r#"use std::partial::{Partible, Partial};

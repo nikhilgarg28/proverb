@@ -133,6 +133,31 @@ pub fn int_model(width: u32, signed: bool, x: &str) -> Tm {
     int_model_of(width, signed, Tm::Var { x: x.to_string() })
 }
 
+/// A length in a runtime expression has the target's unsigned snapshot.
+/// Instantiation supplies both the magnitude and its checked fit.
+pub fn length_value(n: &super::Len, width: u32) -> Tm {
+    match n {
+        super::Len::Lit { n } => int_const(Integer::from(u128::from(*n)), width, false),
+        super::Len::Param { name } => {
+            let (domain, range) = match int_parts(width, false) {
+                Ok(parts) => parts,
+                Err(e) => return Tm::Unrepresented { what: e },
+            };
+            apps(
+                c("PSigma.mk", &[1, 0]),
+                [
+                    embed(&domain),
+                    embed(&range),
+                    Tm::Var { x: name.clone() },
+                    Tm::Var {
+                        x: format!("{name}::fits"),
+                    },
+                ],
+            )
+        }
+    }
+}
+
 /// The model of an integer snapshot `t`: its value.
 pub fn int_model_of(width: u32, signed: bool, t: Tm) -> Tm {
     match int_parts(width, signed) {

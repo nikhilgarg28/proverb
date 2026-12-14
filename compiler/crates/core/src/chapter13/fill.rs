@@ -141,6 +141,7 @@ impl RVal {
                 m.ty(elem);
                 elems.iter_mut().for_each(|o| o.map(m))
             }
+            RVal::ConstLen { .. } => {}
             RVal::Len { p } => p.map(m),
             RVal::Replace { p, o } => {
                 p.map(m);

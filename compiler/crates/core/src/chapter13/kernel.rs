@@ -65,6 +65,7 @@ pub fn dict_ty(st: &mut Store, t: &super::TraitDecl, me: Tm, args: Vec<Tm>, asso
 
 pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
     std::iter::once(TyParam {
+        length_param: false,
         name: "Self".to_string(),
         bounds: vec![Bound {
             r#trait: t.name.clone(),
@@ -82,6 +83,7 @@ pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
         copy: false,
     })
     .chain(t.params.iter().map(|p| TyParam {
+        length_param: false,
         name: p.clone(),
         bounds: vec![],
         maybe_linear: false,
@@ -632,6 +634,17 @@ impl LogicalTy {
     }
 }
 
+impl Len {
+    fn subst(&self, types: &[(String, Ty)]) -> Self {
+        if let Len::Param { name } = self
+            && let Some((_, Ty::ConstLen { len })) = types.iter().find(|(x, _)| x == name)
+        {
+            return len.clone();
+        }
+        self.clone()
+    }
+}
+
 impl Ty {
     /// The type with type parameters replaced and the terms in it substituted.
     /// The type with type parameters replaced, its terms as they are.
@@ -647,7 +660,10 @@ impl Ty {
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(elem),
-                len: len.clone(),
+                len: len.subst(types),
+            },
+            Ty::ConstLen { len } => Ty::ConstLen {
+                len: len.subst(types),
             },
             Ty::Slice { elem } => Ty::Slice { elem: one(elem) },
             Ty::Tuple { elems } => Ty::Tuple { elems: all(elems) },
@@ -718,7 +734,10 @@ impl Ty {
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(st, elem),
-                len: len.clone(),
+                len: len.subst(types),
+            },
+            Ty::ConstLen { len } => Ty::ConstLen {
+                len: len.subst(types),
             },
             Ty::Slice { elem } => Ty::Slice {
                 elem: one(st, elem),
@@ -1115,20 +1134,50 @@ fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
     }
 }
 
+impl TyParam {
+    pub(super) fn argument(&self, suffix: &str) -> Ty {
+        let name = format!("{}{suffix}", self.name);
+        if self.length_param {
+            Ty::ConstLen {
+                len: Len::Param { name },
+            }
+        } else {
+            Ty::Param { name }
+        }
+    }
+}
+
 /// `t` is the pattern `p` with each of `vars` replaced, extending `s`
 /// (`Kernel.matchTy`, first-order matching).
 pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Option<()> {
     match (p, t) {
-        (Ty::Param { name: a }, _) if vars.contains(&a.as_str()) => match lookup(&*s, a.as_str()) {
-            Some(u) => (u == t).then_some(()),
-            None => {
-                s.push((a.clone(), t.clone()));
-                Some(())
+        (Ty::Param { .. }, Ty::ConstLen { .. }) => None,
+        (
+            Ty::ConstLen {
+                len: Len::Param { name: a },
+            },
+            Ty::ConstLen { .. },
+        )
+        | (Ty::Param { name: a }, _)
+            if vars.contains(&a.as_str()) =>
+        {
+            match lookup(&*s, a.as_str()) {
+                Some(u) => (u == t).then_some(()),
+                None => {
+                    s.push((a.clone(), t.clone()));
+                    Some(())
+                }
             }
-        },
+        }
         (Ty::Ptr { target: p }, Ty::Ptr { target: t }) => match_ty(vars, s, p, t),
         (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => match_ty(vars, s, p, t),
-        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) if n == m => {
+        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) => {
+            match_ty(
+                vars,
+                s,
+                &Ty::ConstLen { len: n.clone() },
+                &Ty::ConstLen { len: m.clone() },
+            )?;
             match_ty(vars, s, p, t)
         }
         (Ty::Tuple { elems: ps }, Ty::Tuple { elems: ts }) => match_tys(vars, s, ps, ts),
@@ -1178,7 +1227,17 @@ pub fn match_tys(vars: &[&str], s: &mut Vec<(String, Ty)>, ps: &[Ty], ts: &[Ty])
 /// The type parameters a type mentions (`Kernel.tyParamsOf`).
 pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
     match t {
-        Ty::Param { name } => out.push(name.clone()),
+        Ty::Param { name }
+        | Ty::ConstLen {
+            len: Len::Param { name },
+        } => out.push(name.clone()),
+        Ty::Array {
+            elem,
+            len: Len::Param { name },
+        } => {
+            out.push(name.clone());
+            ty_params_of(elem, out);
+        }
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
             ty_params_of(t, out)
         }
@@ -1198,13 +1257,36 @@ pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
 pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> Option<()> {
     let is_var = |x: &str| vars.iter().any(|v| v == x);
     let walk = |t: &Ty, s: &Vec<(String, Ty)>| match t {
-        Ty::Param { name } if is_var(name) => lookup(s, name.as_str())
+        Ty::Param { name }
+        | Ty::ConstLen {
+            len: Len::Param { name },
+        } if is_var(name) => lookup(s, name.as_str())
             .cloned()
             .unwrap_or_else(|| t.clone()),
         _ => t.clone(),
     };
     let (a, b) = (walk(a, s), walk(b, s));
     match (&a, &b) {
+        (Ty::ConstLen { .. }, Ty::ConstLen { .. }) if a == b => Some(()),
+        (Ty::ConstLen { .. }, Ty::ConstLen { .. }) => {
+            for (v, t) in [(&a, &b), (&b, &a)] {
+                if let Ty::ConstLen {
+                    len: Len::Param { name },
+                } = v
+                    && is_var(name)
+                    && lookup(&*s, name.as_str()).is_none()
+                {
+                    let one = [(name.clone(), t.clone())];
+                    for e in s.iter_mut() {
+                        e.1 = e.1.subst_types(&one);
+                    }
+                    s.extend(one);
+                    return Some(());
+                }
+            }
+            None
+        }
+        (Ty::ConstLen { .. }, _) | (_, Ty::ConstLen { .. }) => None,
         (Ty::Param { name: x }, t) | (t, Ty::Param { name: x })
             if is_var(x) && lookup(&*s, x.as_str()).is_none() =>
         {
@@ -1226,7 +1308,13 @@ pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> O
         }
         (Ty::Ptr { target: p }, Ty::Ptr { target: t }) => unify_ty(vars, s, p, t),
         (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => unify_ty(vars, s, p, t),
-        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) if n == m => {
+        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) => {
+            unify_ty(
+                vars,
+                s,
+                &Ty::ConstLen { len: n.clone() },
+                &Ty::ConstLen { len: m.clone() },
+            )?;
             unify_ty(vars, s, p, t)
         }
         (Ty::Tuple { elems: ps }, Ty::Tuple { elems: ts }) => unify_tys(vars, s, ps, ts),
@@ -1282,14 +1370,7 @@ pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
     let ren: Vec<(String, Ty)> = j
         .type_params
         .iter()
-        .map(|q| {
-            (
-                q.name.clone(),
-                Ty::Param {
-                    name: format!("{}'", q.name),
-                },
-            )
-        })
+        .map(|q| (q.name.clone(), q.argument("'")))
         .collect();
     let vars: Vec<String> = i
         .type_params
@@ -1952,6 +2033,7 @@ impl<'p> Kernel<'p> {
         bounds: Vec<Bound>,
     ) -> Vec<(String, LogicalTy)> {
         self.scoped(vec![TyParam {
+            length_param: false,
             name: v.to_string(),
             bounds,
             maybe_linear: false,
@@ -2250,6 +2332,15 @@ impl<'p> Kernel<'p> {
         };
         let mut out = vec![];
         for (a, t) in types {
+            if let Ty::ConstLen { len } = t {
+                out.push((a.clone(), self.len_of(st, len)));
+                let fit = match len {
+                    Len::Lit { n } => embed(st, &numeral_le((*n).into(), self.usize_max())),
+                    Len::Param { name } => mk::var(st, &format!("{name}::fits")),
+                };
+                out.push((format!("{a}::fits"), fit));
+                continue;
+            }
             vars(st, &mut out, a.clone(), t);
             let Some(q) = params.iter().find(|q| &q.name == a) else {
                 continue;
@@ -2761,6 +2852,13 @@ impl<'p> Kernel<'p> {
     pub(super) fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
         for a in &self.scope {
+            if a.length_param {
+                out.push((a.name.clone(), prop(c(st, "Nat", &[]))));
+                let n = mk::var(st, &a.name);
+                let max = mk::nat(st, self.usize_max());
+                out.push((format!("{}::fits", a.name), prop(nat_le(st, n, max))));
+                continue;
+            }
             out.extend(type_var_context(st, &a.name));
             let me = Ty::Param {
                 name: a.name.clone(),
@@ -3449,6 +3547,10 @@ impl<'p> Kernel<'p> {
         apps(st, trans, [value, m, um, fits, le])
     }
 
+    pub fn length_value(&self, st: &mut Store, n: &Len) -> Tm {
+        super::tree::id(st, &super::tree::length_value(n, self.usize()))
+    }
+
     pub fn len_of(&self, st: &mut Store, n: &Len) -> Tm {
         match n {
             Len::Lit { n } => mk::nat(st, n),
@@ -3660,15 +3762,11 @@ impl<'p> Kernel<'p> {
     pub(super) fn empty_construction(&self, st: &mut Store, ty: &Ty, value: Tm) -> bool {
         let mut elem = ty;
         let mut arrays = Vec::new();
-        while let Ty::Array {
-            elem: child,
-            len: super::Len::Lit { n },
-        } = elem
-        {
+        while let Ty::Array { elem: child, len } = elem {
             if arrays.len() >= 63 {
                 return false;
             }
-            arrays.push((child.as_ref(), *n));
+            arrays.push((child.as_ref(), len));
             elem = child;
         }
         let Some(empty) = self.empty_case(elem) else {
@@ -3685,9 +3783,9 @@ impl<'p> Kernel<'p> {
     }
 
     /// `[t; n]`, of the element type `u`.
-    pub fn repeated(&self, st: &mut Store, u: &Ty, t: &Tm, n: u64) -> Tm {
+    pub fn repeated(&self, st: &mut Store, u: &Ty, t: &Tm, n: &Len) -> Tm {
         let e = self.image(st, u);
-        let n = mk::nat(st, n);
+        let n = self.len_of(st, n);
         let r = array_range(st, e, n);
         let rep = c(st, "List.replicate", &[]);
         let xs = apps(st, rep, [e, n, *t]);
@@ -3976,6 +4074,62 @@ impl<'p> Kernel<'p> {
 
     pub fn usize(&self) -> u32 {
         self.program.pointer_width.unwrap_or(64)
+    }
+
+    pub(super) fn valid_length(&self, len: &Len) -> bool {
+        match len {
+            Len::Lit { n } => u128::from(*n) <= self.usize_max(),
+            Len::Param { name } => self.scope.iter().any(|q| q.length_param && &q.name == name),
+        }
+    }
+
+    /// Const lengths occur in array bounds and the corresponding
+    /// argument positions of data types. They never denote stored values.
+    pub(super) fn valid_layout(&self, t: &Ty) -> bool {
+        let valid = |t: &Ty| self.valid_layout(t);
+        match t {
+            Ty::ConstLen { .. } => false,
+            Ty::Param { name } => !self.scope.iter().any(|q| q.length_param && &q.name == name),
+            Ty::Array { elem, len } => self.valid_length(len) && valid(elem),
+            Ty::Ptr { target: t } | Ty::Slice { elem: t } => valid(t),
+            Ty::Tuple { elems } | Ty::Assoc { args: elems, .. } => elems.iter().all(valid),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                valid(ret) && params.iter().all(valid)
+            }
+            Ty::Any { binders, body, .. } => {
+                valid(body)
+                    && binders
+                        .iter()
+                        .all(|(bs, _)| bs.iter().all(|(_, ts)| ts.iter().all(valid)))
+            }
+            Ty::Named { name, args, .. } => {
+                let ps = self
+                    .program
+                    .structs
+                    .iter()
+                    .find(|d| &d.name == name)
+                    .map(|d| &d.type_params)
+                    .or_else(|| {
+                        self.program
+                            .enums
+                            .iter()
+                            .find(|d| &d.name == name)
+                            .map(|d| &d.type_params)
+                    });
+                if let Some(ps) = ps
+                    && ps.iter().any(|p| p.length_param)
+                {
+                    args.len() == ps.len()
+                        && ps.iter().zip(args).all(|(p, a)| match a {
+                            Ty::ConstLen { len } => p.length_param && self.valid_length(len),
+                            t => !p.length_param && valid(t),
+                        })
+                } else {
+                    args.iter().all(valid)
+                }
+            }
+            _ => true,
+        }
     }
 
     fn usize_max(&self) -> u128 {

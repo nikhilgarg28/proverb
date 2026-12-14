@@ -1258,6 +1258,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             Kind::Array(e, n) => {
                 let e = self.zonk(e);
+                let n = n.map(|n| self.zonk(n));
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {
@@ -1327,9 +1328,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::Associated(_, _, l)
             | Kind::Hidden(l, _)
             | Kind::Trait(_, l) => self.tys.list(l).iter().any(|t| self.occurs(v, *t)),
-            Kind::Array(e, _) | Kind::Slice(e) | Kind::HiddenValue(e) | Kind::Lent(e, _) => {
-                self.occurs(v, e)
-            }
+            Kind::Array(e, n) => self.occurs(v, e) || n.is_some_and(|n| self.occurs(v, n)),
+            Kind::Slice(e) | Kind::HiddenValue(e) | Kind::Lent(e, _) => self.occurs(v, e),
             Kind::Arrow(a, b) | Kind::Equal(a, b) => self.occurs(v, a) || self.occurs(v, b),
             Kind::Any(l, b) | Kind::FnPtr(l, b, _) => {
                 self.tys.list(l).iter().any(|t| self.occurs(v, *t)) || self.occurs(v, b)
@@ -1563,7 +1563,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             (Kind::Tuple(x), Kind::Tuple(y)) => self.unify_lists(x, y),
             (Kind::Array(x, n), Kind::Array(y, m)) => {
-                (n == m || n.is_none() || m.is_none()) && self.unify(x, y)
+                n.zip(m).is_none_or(|(n, m)| self.unify(n, m)) && self.unify(x, y)
             }
             (Kind::Slice(x), Kind::Slice(y)) => self.unify(x, y),
             // a proposition is outside a proof type's identity: the kernel
@@ -1636,7 +1636,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     format!("({})", parts.join(", "))
                 }
             }
-            Kind::Array(e, Some(n)) => format!("[{}; {n}]", self.show_at(e, level)),
+            Kind::ConstLen(n) => n.to_string(),
+            Kind::Array(e, Some(n)) => {
+                format!("[{}; {}]", self.show_at(e, level), self.show_at(n, level))
+            }
             Kind::Array(e, None) => format!("[{}; _]", self.show_at(e, level)),
             Kind::Slice(e) => format!("[{}]", self.show_at(e, level)),
             Kind::Adt(id, l) => {
@@ -5117,13 +5120,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some(e) => self.check(*e, None),
                     None => self.unknown(),
                 };
-                let len = parts.get(1).and_then(|l| {
-                    (l.kind() == K::Lit)
-                        .then(|| l.child(K::Int))
-                        .flatten()
-                        .and_then(|i| int_value(i.text(self.text)))
-                        .and_then(|(v, _)| u64::try_from(v).ok())
-                });
+                let len = parts.get(1).and_then(|l| self.type_lowerer().length(*l));
                 if let Some(l) = parts.get(1) {
                     let usize_ty = self.mk(Kind::Int(IntTy::Usize));
                     let exp = Exp {
@@ -5727,6 +5724,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         );
                         return self.error_ty();
                     }
+                    if generic.is_some_and(|g| g.kind == GenericKind::Length) {
+                        return self.mk(Kind::Int(IntTy::Usize));
+                    }
                     // a logical parameter is a value of the type it is
                     // declared with, `p: Prop`
                     if let Some(g) = generic.filter(|g| g.kind == GenericKind::Logical)
@@ -5877,7 +5877,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         f.generics
             .iter()
             .map(|g| {
-                if g.kind == GenericKind::Type || g.opaque_index.is_some() {
+                if matches!(g.kind, GenericKind::Type | GenericKind::Length)
+                    || g.opaque_index.is_some()
+                {
                     let v = self.fresh(VarKind::Any);
                     self.vars.last_mut().unwrap().model = f.logic;
                     v
@@ -5947,6 +5949,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.type_lowerer()
                         .index_argument_with_binding(given, expected, binding)
                 };
+            } else if f.generics[offset + i].kind == GenericKind::Length {
+                arguments[offset + i] = self.type_lowerer().length_argument(given);
             } else if f.generics[offset + i].kind == GenericKind::Type {
                 arguments[offset + i] = if is_type_node(given.kind()) {
                     self.lower(given)
@@ -6980,7 +6984,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 true
             }
             (Plan::Array(t, n), Kind::Array(a, Some(m)), Kind::Array(b, Some(k))) => {
-                m == k && m == *n as u64 && self.partial_arguments(t, a, b, out)
+                m == k
+                    && self.kind(m) == Kind::ConstLen(*n as u64)
+                    && self.partial_arguments(t, a, b, out)
             }
             (Plan::Tuple(ts), Kind::Tuple(xs), Kind::Tuple(ys)) => {
                 let (xs, ys) = (self.tys.list(xs), self.tys.list(ys));
@@ -8783,7 +8789,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 })
             }
             // logical values are compared in the logic, not at run time
-            Kind::ScopedIndex(..) | Kind::LocalIndex(..) => false,
+            Kind::ConstLen(_) | Kind::ScopedIndex(..) | Kind::LocalIndex(..) => false,
             Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
             // function pointers are not compared (`fn.pointer.limits`)
             Kind::FnPtr(..) | Kind::Lent(..) => false,
@@ -10633,6 +10639,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// `[p, .., q]` (`ops.pat.slice`): the parts of an array or a slice;
     /// `rest @ ..` binds those under `..`.
+    fn literal_length(&self, n: Option<Ty>) -> Option<u64> {
+        if let Kind::ConstLen(n) = self.kind(n?) {
+            Some(n)
+        } else {
+            None
+        }
+    }
     fn slice_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
         let subs: Vec<Node<'r>> = p.children().filter(|c| is_pattern(c.kind())).collect();
         let is_rest = |s: &Node<'_>| {
@@ -10642,7 +10655,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let rest = subs.iter().find(|s| is_rest(s)).copied();
         let written = subs.len() - usize::from(rest.is_some());
         let (elem, len) = match self.kind(ty) {
-            Kind::Array(e, n) => (e, n),
+            Kind::Array(e, n) => (e, self.literal_length(n)),
             Kind::Slice(e) => (e, None),
             Kind::Unknown | Kind::Error | Kind::Var(_) => {
                 for s in subs.iter().filter(|s| !is_rest(s)) {
@@ -10693,7 +10706,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             let t = match (len, mode) {
                 (Some(n), Mode::Val) => {
-                    self.mk(Kind::Array(elem, Some(n.saturating_sub(written as u64))))
+                    let rest = self.mk(Kind::ConstLen(n.saturating_sub(written as u64)));
+                    self.mk(Kind::Array(elem, Some(rest)))
                 }
                 _ => self.mk(Kind::Slice(elem)),
             };
@@ -10938,7 +10952,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.check(*e, Some(&exp));
             first.get_or_insert(e.span());
         }
-        self.mk(Kind::Array(elem, Some(elems.len() as u64)))
+        let len = self.mk(Kind::ConstLen(elems.len() as u64));
+        self.mk(Kind::Array(elem, Some(len)))
     }
 
     /// Whether `n` names a function where a function pointer is expected

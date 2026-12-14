@@ -67,7 +67,21 @@ instance {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Bound Tm L) where
       pure { trait, args, indices, bindings }
 
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
-  Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
+  Target, RVal, Stmt, NeedsParam, TyParam, Result
+
+/-- Preserve the original encoding of ordinary type binders. -/
+instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyParam Tm L) where
+  toJson p := match instToJsonTyParam.toJson p with
+    | .obj kvs => .obj (if p.lengthParam then kvs else kvs.erase "lengthParam")
+    | j => j
+
+instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (TyParam Tm L) where
+  fromJson? j := match j with
+    | .obj kvs => instFromJsonTyParam.fromJson?
+        (.obj (if kvs.contains "lengthParam" then kvs else kvs.insert "lengthParam" (.bool false)))
+    | _ => instFromJsonTyParam.fromJson? j
+
+deriving instance ToJson, FromJson for FnSig
 
 /-- A signature with no `Closed` parameter is written without the field,
 so programs that do not use trait values keep their form. -/

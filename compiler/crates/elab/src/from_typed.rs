@@ -354,6 +354,7 @@ pub const DROP: &str = "$drop";
 pub fn drop_sig() -> c::FnSig {
     c::FnSig {
         type_params: vec![c::TyParam {
+            length_param: false,
             name: "T".into(),
             bounds: vec![],
             maybe_linear: false,
@@ -2843,12 +2844,12 @@ impl Types<'_> {
             t::Ty::Tuple(es) => c::Ty::Tuple {
                 elems: self.tys(st, node, es)?,
             },
+            t::Ty::ConstLen(len) => c::Ty::ConstLen {
+                len: Self::length(len),
+            },
             t::Ty::Array { elem, len } => c::Ty::Array {
                 elem: Box::new(self.ty(st, node, *elem)?),
-                len: match len {
-                    t::LenKey::Lit(n) => c::Len::Lit { n: *n },
-                    t::LenKey::Param(x) => c::Len::Param { name: x.clone() },
-                },
+                len: Self::length(len),
             },
             t::Ty::Slice(e) => c::Ty::Slice {
                 elem: Box::new(self.ty(st, node, *e)?),
@@ -2995,6 +2996,13 @@ impl Types<'_> {
         })
     }
 
+    fn length(len: &t::LenKey) -> c::Len {
+        match len {
+            t::LenKey::Lit(n) => c::Len::Lit { n: *n },
+            t::LenKey::Param(x) => c::Len::Param { name: x.clone() },
+        }
+    }
+
     fn ty_params(&self, st: &mut Store, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
         ps.iter()
             .map(|p| {
@@ -3005,6 +3013,7 @@ impl Types<'_> {
                     .map(|b| self.bound(st, node, b))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
+                    length_param: p.length_param,
                     name: p.name.clone(),
                     bounds,
                     maybe_linear: p.maybe_linear,
@@ -5176,10 +5185,11 @@ impl<'a> Body<'a> {
             // Avoid decomposing an array above the field budget. Core
             // checks the whole snapshot at end, clear and return. Any
             // remaining payload or opaque state still fails the check.
-            c::Ty::Array {
-                elem,
-                len: c::Len::Lit { n },
-            } if *n > 1024 && self.slot_leaf(elem) => Ok(()),
+            c::Ty::Array { elem, len }
+                if !matches!(len, c::Len::Lit { n: 0..=1024 }) && self.slot_leaf(elem) =>
+            {
+                Ok(())
+            }
             c::Ty::Array {
                 len: c::Len::Lit { n: 0..=1024 },
                 ..
@@ -7899,7 +7909,7 @@ impl<'a> Body<'a> {
             // Core requires the exact nullary variant and independently
             // checks there is no obligation in it. Never copy a payload.
             K::Repeat { value, len }
-                if *len != 1
+                if !matches!(len, t::LenKey::Lit(1))
                     && let elem = self.ty(value)?
                     && !self.copy(&elem)
                     && !self.empty_slot_literal(&elem, value) =>
@@ -7918,7 +7928,7 @@ impl<'a> Body<'a> {
             }
             K::Repeat { value, len } => c::RVal::Repeated {
                 o: self.operand(value)?,
-                n: *len,
+                n: Types::length(len),
             },
             K::Struct { fields, base } => {
                 if base.is_some() {
@@ -8034,6 +8044,9 @@ impl<'a> Body<'a> {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             // the length of a built-in array or slice place
+            K::ConstLen(n) => c::RVal::ConstLen {
+                n: Types::length(n),
+            },
             K::Len { base } => c::RVal::Len {
                 p: self.place(base)?,
             },

@@ -1009,8 +1009,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         // a type argument. It cannot justify an unconditional drop.
         need!(
             type_params.iter().zip(&f.types).all(|(q, t)| {
-                (!q.copy || self.k.copy(self.st, t))
-                    && (q.maybe_linear || self.k.plain(self.st, t) || self.k.droppable(self.st, t))
+                match t {
+                    Ty::ConstLen { len } => q.length_param && self.k.valid_length(len),
+                    _ => !q.length_param && self.k.valid_layout(t),
+                }
+            }),
+            Rule::CheckTrait,
+            "expected an in-scope const usize for each length and a type for each type parameter"
+        );
+        need!(
+            type_params.iter().zip(&f.types).all(|(q, t)| {
+                q.length_param
+                    || ((!q.copy || self.k.copy(self.st, t))
+                        && (q.maybe_linear
+                            || self.k.plain(self.st, t)
+                            || self.k.droppable(self.st, t)))
             }),
             Rule::CheckTrait,
             "a type argument lacks the required Copy or Discard evidence"
@@ -2517,18 +2530,37 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             RVal::Repeated { o, n } => {
                 let (t, v, s1) = self.operand(s, o)?;
                 need!(
-                    k.copy(self.st, &t) || *n == 1 || k.empty_construction(self.st, &t, v),
+                    k.valid_length(n),
+                    Rule::SyntaxStatements,
+                    "invalid array repetition length"
+                );
+                need!(
+                    k.copy(self.st, &t)
+                        || matches!(n, super::Len::Lit { n: 1 })
+                        || k.empty_construction(self.st, &t, v),
                     Rule::SyntaxStatements,
                     "[o; n] copies a value that is not Copy"
                 );
-                let v = k.repeated(self.st, &t, &v, *n);
+                let v = k.repeated(self.st, &t, &v, n);
                 Ok((
                     Ty::Array {
                         elem: Box::new(t),
-                        len: super::Len::Lit { n: *n },
+                        len: n.clone(),
                     },
                     v,
                     s1,
+                ))
+            }
+            RVal::ConstLen { n } => {
+                need!(k.valid_length(n), Rule::CheckLen, "invalid const usize");
+                Ok((
+                    Ty::Int {
+                        width: k.usize(),
+                        signed: false,
+                        size: true,
+                    },
+                    k.length_value(self.st, n),
+                    s.clone(),
                 ))
             }
             RVal::Len { p } => {
@@ -2536,7 +2568,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Content::Whole(w) = c else {
                     fail!(Rule::CheckLen, "the place is not whole")
                 };
-                need!(t.unsized_(), Rule::CheckLen, "not a slice or text");
+                let value = if let Ty::Array { len, .. } = &t {
+                    need!(k.valid_length(len), Rule::CheckLen, "invalid const usize");
+                    k.length_value(self.st, len)
+                } else {
+                    need!(t.unsized_(), Rule::CheckLen, "not an array, slice or text");
+                    k.len(self.st, &t, &w)
+                };
                 need!(
                     self.can_read(s, &rp),
                     Rule::CheckHold,
@@ -2548,7 +2586,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         signed: false,
                         size: true,
                     },
-                    k.len(self.st, &t, &w),
+                    value,
                     s.clone(),
                 ))
             }
@@ -3050,6 +3088,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     !ty.unsized_(),
                     Rule::CtxUnsized,
                     "a local of an unsized type"
+                );
+                need!(
+                    k.valid_layout(ty),
+                    Rule::SyntaxTypes,
+                    "ill-kinded array length or const argument"
                 );
                 let s = s.add_local(
                     x.clone(),
@@ -6017,6 +6060,61 @@ fn bound_ok(p: &Program, st: &mut Store) -> Chk<()> {
     Ok(())
 }
 
+/// Check every declaration, including unused generics and trusted
+/// signatures, in its own scope before checking function bodies.
+fn lengths_ok(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
+    let bad = |name: &str| {
+        CoreError::new(
+            Rule::SyntaxTypes,
+            "ill-kinded array length or const argument",
+        )
+        .in_decl(name)
+    };
+    let p = k.program;
+    for d in &p.structs {
+        let under = k.scoped(d.type_params.clone());
+        if !d.fields.iter().all(|(_, t)| under.valid_layout(t)) {
+            return Err(bad(&d.name));
+        }
+    }
+    for d in &p.enums {
+        let under = k.scoped(d.type_params.clone());
+        if !d
+            .variants
+            .iter()
+            .flat_map(|(_, ts)| ts)
+            .all(|t| under.valid_layout(t))
+        {
+            return Err(bad(&d.name));
+        }
+    }
+    let records: Vec<_> = p
+        .records
+        .iter()
+        .flat_map(|r| super::kernel::record_fns(st, r))
+        .collect();
+    for (name, sig) in p
+        .fns
+        .iter()
+        .chain(&p.trusted)
+        .chain(&records)
+        .map(|(n, s)| (n, s))
+        .chain(p.erased_fns.iter().map(|(n, (s, _))| (n, s)))
+    {
+        let under = k.scoped(sig.type_params.clone());
+        let valid = match &sig.ret {
+            FnResult::Owned { ty } => under.valid_layout(ty),
+            FnResult::Places { components } => {
+                components.iter().all(|(_, t)| under.valid_layout(t))
+            }
+        };
+        if !valid || !sig.params.iter().all(|(_, (_, t))| under.valid_layout(t)) {
+            return Err(bad(name));
+        }
+    }
+    Ok(())
+}
+
 /// A Copy type has no cleanup: no `Drop`, not `!Discard`
 /// (`types.class.copy`); a type parameter bounded `Copy` is not `?Discard`.
 fn copy_decls_ok(p: &Program) -> Chk<()> {
@@ -6057,12 +6155,7 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
         };
         let this = Ty::Named {
             name: name.clone(),
-            args: ps
-                .iter()
-                .map(|q| Ty::Param {
-                    name: q.name.clone(),
-                })
-                .collect(),
+            args: ps.iter().map(|q| q.argument("")).collect(),
             indices: vec![],
         };
         let unit =
@@ -6094,6 +6187,15 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
         .chain(p.trusted.iter().map(|(n, s)| (n, &s.type_params)))
         .chain(p.erased_fns.iter().map(|(n, (s, _))| (n, &s.type_params)));
     for (name, ps) in params {
+        if ps
+            .iter()
+            .any(|q| q.length_param && (q.copy || q.maybe_linear || !q.bounds.is_empty()))
+        {
+            return Err(
+                CoreError::new(Rule::CheckTrait, "a length parameter has type bounds")
+                    .in_decl(name),
+            );
+        }
         if ps.iter().any(|q| q.copy && q.maybe_linear) {
             return Err(CoreError::new(
                 Rule::CheckCopy,
@@ -6324,6 +6426,7 @@ fn check_program_bodies(
     super::founded::finite_ok(p)?;
     bound_ok(p, st)?;
     copy_decls_ok(p)?;
+    lengths_ok(&k, st)?;
     for (name, sig) in &p.fns {
         if let Some(i) = sig.intrinsic {
             if !intrinsic_ok(i, sig) {
@@ -6361,13 +6464,7 @@ fn check_program_bodies(
         let under = k.scoped(d.type_params.clone());
         let me = Ty::Named {
             name: d.name.clone(),
-            args: d
-                .type_params
-                .iter()
-                .map(|a| Ty::Param {
-                    name: a.name.clone(),
-                })
-                .collect(),
+            args: d.type_params.iter().map(|a| a.argument("")).collect(),
             indices: d.indices.iter().map(|i| mk::var(st, i)).collect(),
         };
         let Some(shape) = under.shape_of_ty(st, &me) else {

@@ -472,7 +472,11 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
   | .tuple os | .array _ os => do return (← os.mapM (operand P fr)).flatten
   | .repeated o n => do
     let cs ← operand P fr o
-    pure ((List.replicate n cs).flatten)
+    let .lit count := n.subst fr.types | stuck "an open array length"
+    pure ((List.replicate count cs).flatten)
+  | .constLen n => do
+    let .lit count := n.subst fr.types | stuck "an open const usize"
+    pure [.int count]
   | .len p => do
     match ← place P fr p with
     | .at _ (.array _ (.lit n)) _ => pure [.int n]

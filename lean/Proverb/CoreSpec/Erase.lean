@@ -69,6 +69,8 @@ inductive RTy where
   | fnPtr (ps : List (IMode × RTy)) (r : RTy)
   | never
   | erased
+  /-- An instance key component. A length takes no runtime argument. -/
+  | constLen (n : Nat)
   /-- The member table of a trait: a function pointer per runtime member,
   of the shared ABI (`thunkAbi`), then a size and an alignment per
   associated type. -/
@@ -80,7 +82,7 @@ inductive RTy where
   deriving BEq, Inhabited
 
 def RTy.isRuntime : RTy → Bool
-  | .erased => false
+  | .erased | .constLen _ => false
   | _ => true
 
 partial def RTy.show : RTy → String
@@ -101,6 +103,7 @@ partial def RTy.show : RTy → String
       | .value => "" | .shared => "&" | .mutable => "&mut ") ++ RTy.show t
     "fn(" ++ ", ".intercalate (ps.map p) ++ ") -> " ++ r.show
   | .never => "!"
+  | .constLen n => toString n
   | .erased => "_"
   | .table t => s!"table {t}"
   | .record n => s!"record {n}"
@@ -114,6 +117,8 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .char => pure .char
   | .float w => pure (.float w)
   | .ptr t => return .ptr (← rty P t)
+  | .constLen (.lit n) => pure (.constLen n)
+  | .constLen (.param _) => throw (unsupported "an open length argument")
   | .array t (.lit n) => return .array (← rty P t) n
   | .array _ (.param _) => throw (unsupported "an array whose length is a parameter")
   | .slice t => return .slice (← rty P t)
@@ -147,6 +152,7 @@ partial def RTy.toTy : RTy → Kernel.Ty
   | .fnPtr ps r => .fnPtr (ps.map fun p => match p.1 with
       | .value => .val | .shared => .shr | .mutable => .mut) (ps.map (·.2.toTy)) r.toTy
   | .never => .never
+  | .constLen n => .constLen (.lit n)
   | .erased => .logical .none
   | .table _ | .record _ => panic! "a member table or a record is no type argument"
 
@@ -712,7 +718,7 @@ variable (P : Kernel.Program)
 
 /-- Whether a type mentions a type parameter. -/
 partial def mentionsParam : Kernel.Ty → Bool
-  | .param _ => true
+  | .param _ | .constLen (.param _) | .array _ (.param _) => true
   | .ptr t | .array t _ | .slice t => mentionsParam t
   | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.any mentionsParam
   | .fnPtr _ ps r | .externFn ps r => ps.any mentionsParam || mentionsParam r
@@ -725,6 +731,8 @@ partial def tyKey : Kernel.Ty → String
   | .char => "char"
   | .float w => s!"float {w}"
   | .ptr t => s!"ptr ({tyKey t})"
+  | .constLen (.lit n) => s!"const {n}"
+  | .constLen (.param n) => s!"const {n}"
   | .array t (.lit n) => s!"array ({tyKey t}) {n}"
   | .array t (.param n) => s!"array ({tyKey t}) {n}"
   | .slice t => s!"slice ({tyKey t})"
@@ -876,7 +884,9 @@ partial def forcedSpecialize : List String :=
     let more := generic.filterMap fun (n, b) =>
       if !forced.contains n && (bodyTargets b).any (needsSpecializing P forced) then some n else none
     if more.isEmpty then forced else go (forced ++ more)
-  go []
+  -- Const binders affect layout even when there is no type dictionary.
+  go (generic.filterMap fun (n, _) =>
+    if (runtimeSig P n).any (fun sig => sig.typeParams.any (·.lengthParam)) then some n else none)
 
 /-- The structs and enums of the program, as they are first met. -/
 structure Reg where
@@ -900,7 +910,7 @@ def needed : Option IType → RM IType
 mutual
 /-- The IR type of a runtime type; none for a logical one. -/
 partial def itype : RTy → RM (Option IType)
-  | .erased => pure none
+  | .erased | .constLen _ => pure none
   | .int 32 false => pure (some .u32)
   | .int b s => pure (some (.int b s))
   | .bool => pure (some .bool)
@@ -2179,12 +2189,19 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
   | .array _ elems => return some (.array (← operands P elems))
   | .repeated o _ => do
     match ← operand P o with
-    | some o => pure (some (.arrayRepeat o))
+    | some o => match t with
+      | .array _ (.lit 0) => pure (some (.array []))
+      | _ => pure (some (.arrayRepeat o))
     | none => throwE (unsupported "an array of logical values")
+  | .constLen n => do
+    let .constLen (.lit count) ← liftM (closeTy P (.constLen n))
+      | throwE (unsupported "an open const usize")
+    pure (some (.use (usizeC P.usize count)))
   | .len p => do
-    let .whole path _ ← place P p
+    let .whole path arr ← place P p
       | throwE (unsupported "the length of a place that is not whole")
     let .int w _ _ := t | throwE (unsupported "a length that is not an integer")
+    if let .array _ (.lit n) := arr then return some (.use (usizeC w n))
     pure (some (.len path.ir w))
   | .replace p o => do
     -- `core.check.replace`: `o` first, then the old cells out and `o`'s in.

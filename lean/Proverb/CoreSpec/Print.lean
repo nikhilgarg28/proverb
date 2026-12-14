@@ -139,6 +139,8 @@ partial def ty : CTy KTm KTy → String
   | .char => "char"
   | .float w => "f" ++ toString w
   | .ptr t => "Ptr<" ++ ty t ++ ">"
+  | .constLen (.lit n) => toString n
+  | .constLen (.param x) => x
   | .array t (.lit n) => "[" ++ ty t ++ "; " ++ toString n ++ "]"
   | .array t (.param n) => "[" ++ ty t ++ "; " ++ n ++ "]"
   | .slice t => "[" ++ ty t ++ "]"
@@ -238,7 +240,8 @@ def rval : RVal KTm KTy → String
   | .tuple [o] => "(" ++ operand o ++ ",)"
   | .tuple os => "(" ++ commas (os.map operand) ++ ")"
   | .array t os => "array<" ++ ty t ++ ">[" ++ commas (os.map operand) ++ "]"
-  | .repeated o n => "[" ++ operand o ++ "; " ++ toString n ++ "]"
+  | .repeated o n => "[" ++ operand o ++ "; " ++ ty (.constLen n) ++ "]"
+  | .constLen n => ty (.constLen n)
   | .len p => "len(&" ++ place p ++ ")"
   | .replace p o => "replace(&mut " ++ place p ++ ", " ++ operand o ++ ")"
   | .anyMk t Cs ts o => ty t ++ "[" ++ commas (Cs.map ty) ++ "; " ++ commas (ts.map term) ++ "](" ++ operand o ++ ")"
@@ -316,6 +319,7 @@ def bound (b : Kernel.Bound) : String :=
   else b.trait ++ "<" ++ commas (b.args.map ty ++ b.bindings.map fun (n, t) => n ++ " = " ++ ty t) ++ ">"
 
 def tyParam (p : Kernel.TyParam) : String :=
+  if p.lengthParam then "const " ++ p.name ++ ": usize" else
   let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.copy then ["Copy"] else [])
     ++ p.bounds.map bound
   match bounds with

@@ -1119,6 +1119,7 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
         unreachable!()
     };
     f.type_params = vec![t::TyParam {
+        length_param: false,
         name: "T".into(),
         bounds: vec![],
         default: None,
@@ -1147,6 +1148,7 @@ fn generic_opt() -> t::TypedDecl {
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
             type_params: vec![t::TyParam {
+                length_param: false,
                 name: "T".into(),
                 bounds: vec![],
                 default: None,
@@ -1196,6 +1198,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
         unreachable!()
     };
     f.type_params = vec![t::TyParam {
+        length_param: false,
         name: "T".into(),
         bounds: vec![],
         default: None,
@@ -1226,6 +1229,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
     });
     let slot = b.path("app::Slot");
     let param = t::TyParam {
+        length_param: false,
         name: "T".into(),
         bounds: vec![],
         default: None,
@@ -1302,6 +1306,7 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
         unreachable!()
     };
     f.type_params = vec![t::TyParam {
+        length_param: false,
         name: "T".into(),
         bounds: vec![],
         default: None,
@@ -1318,6 +1323,7 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
         unreachable!()
     };
     f.type_params = vec![t::TyParam {
+        length_param: false,
         name: "T".into(),
         bounds: vec![],
         default: None,
@@ -1428,6 +1434,7 @@ fn moving_a_struct_field_out_drops_the_others() {
     let tp = b.ty(t::Ty::Param("T".into()));
     let two = b.path("app::Two");
     let param = t::TyParam {
+        length_param: false,
         name: "T".into(),
         bounds: vec![],
         default: None,
@@ -1509,6 +1516,7 @@ fn generic_choice() -> t::TypedDecl {
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
             type_params: vec![t::TyParam {
+                length_param: false,
                 name: "T".into(),
                 bounds: vec![],
                 default: None,
@@ -1807,6 +1815,7 @@ fn a_trait_and_its_implementation_reach_core() {
         kind: t::DeclKind::Fn(t::FnDecl {
             wheres: vec![],
             type_params: vec![t::TyParam {
+                length_param: false,
                 name: "Self".into(),
                 bounds: vec![t::TraitRef {
                     indices: vec![],
@@ -3046,6 +3055,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
             path,
             t::DeclKind::Enum(t::EnumDecl {
                 type_params: vec![t::TyParam {
+                    length_param: false,
                     name: "A".into(),
                     bounds: vec![],
                     default: None,

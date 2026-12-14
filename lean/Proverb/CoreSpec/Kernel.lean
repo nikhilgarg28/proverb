@@ -1235,10 +1235,20 @@ structure Program where
   bodies : List (String × Stmt KTm KTy) := []
   statics : List StaticDecl := []
 
+def paramArgument (q : TyParam) (suffix_ : String := "") : Ty :=
+  if q.lengthParam then .constLen (.param (q.name ++ suffix_)) else .param (q.name ++ suffix_)
+
 mutual
 /-- `T` is the pattern `pat` with each of `vars` replaced, extending `σ`
 (first-order matching). -/
 partial def matchTy (vars : List String) (σ : List (String × Ty)) : Ty → Ty → Option (List (String × Ty))
+  | .constLen (.param a), T@(.constLen _) =>
+    if vars.contains a then
+      match σ.lookup a with
+      | some U => if U == T then some σ else none
+      | none => some (σ ++ [(a, T)])
+    else if T == .constLen (.param a) then some σ else none
+  | .param _, .constLen _ => none
   | .param a, T =>
     if vars.contains a then
       match σ.lookup a with
@@ -1246,7 +1256,7 @@ partial def matchTy (vars : List String) (σ : List (String × Ty)) : Ty → Ty 
       | none => some (σ ++ [(a, T)])
     else if T == .param a then some σ else none
   | .ptr p, .ptr T | .slice p, .slice T => matchTy vars σ p T
-  | .array p n, .array T m => if n == m then matchTy vars σ p T else none
+  | .array p n, .array T m => do matchTy vars (← matchTy vars σ (.constLen n) (.constLen m)) p T
   | .tuple ps, .tuple Ts => matchTys vars σ ps Ts
   -- indices are disregarded: an implementation is selected by types alone
   -- (`gen.impl.coherence`), its index constraints checked after
@@ -1467,7 +1477,11 @@ partial def typeTermsWith (P : Program) (vars : String → Ty → List (String �
     let brought := match params.find? (·.name == a) with
       | some q => broughtAt P q types T
       | none => []
-    vars a T ++ brought.flatMap fun b =>
+    let values := match T with
+      | .constLen (.lit n) => [(a, KTm.nat n), (a ++ "::fits", embed (numeralLe n (2 ^ (P.pointerWidth?.getD 64) - 1)))]
+      | .constLen (.param x) => [(a, KTm.var x), (a ++ "::fits", KTm.var (x ++ "::fits"))]
+      | _ => vars a T
+    values ++ brought.flatMap fun b =>
       match P.traits.find? (·.name == b.trait), witnessOf P vars T b.trait b.args with
       | some t, some w => (dictName a b.trait, w) ::
           t.assocs.flatMap fun N => vars (assocName a b.trait N) (.assoc b.trait N (T :: b.args) [])
@@ -1864,6 +1878,9 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
 /-- The logical variables of the type parameters in scope. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
+    if a.lengthParam then
+      [(a.name, .ty (c "Nat")), (a.name ++ "::fits", .ty (natLe (.var a.name) (.nat (2^P.usize - 1))))]
+    else
     typeVarContext a.name ++ (broughtAt P a [] (.param a.name)).flatMap fun b =>
       match P.traits.find? (·.name == b.trait) with
       | some t =>
@@ -2331,6 +2348,11 @@ def logic (P : Program) : Logic KTm KTy where
     match seqParts P T with
     | some (E, R, _, _) => listLen E (seqList E R t)
     | none => .unrepresented "the length of text"
+  lengthValue
+    | .lit n => intConst n P.usize false
+    | .param x =>
+      let (domain, range) := intParts P.usize false
+      apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, .var x, .var (x ++ "::fits")]
   lenOf
     | .lit n => .nat n
     | .param n => .var n
@@ -2390,8 +2412,8 @@ def logic (P : Program) : Logic KTm KTy where
       (refl (c "Nat") n)
   repeated U t n :=
     let E := image P U
-    seqMk E (arrayRange E (.nat n)) (apps (c "List.replicate") [E, .nat n, t])
-      (apps (c "List.length_replicate") [E, .nat n, t])
+    seqMk E (arrayRange E n) (apps (c "List.replicate") [E, n, t])
+      (apps (c "List.length_replicate") [E, n, t])
   -- an enum's or union's variant: `cases` of `t` into `Bool`, `true` at
   -- `V` and `false` elsewhere, is `true`
   isVariant T t v :=
@@ -2554,9 +2576,9 @@ arrays of those exact constructions. Rebuilding the term is bounded by
 the type's depth and independent of the array's length. -/
 def emptySnapshot (P : Program) : Nat → Ty → Option KTm
   | 0, _ => none
-  | depth + 1, .array elem (.lit n) => do
+  | depth + 1, .array elem n => do
     let t ← emptySnapshot P depth elem
-    pure ((logic P).repeated elem t n)
+    pure ((logic P).repeated elem t (lenTm n))
   | _ + 1, t@(.named _ _ []) => do
     let empty ← emptyCase P t
     let some (.enum nm vs) := shapeOfTy P fuel t | none
@@ -2745,12 +2767,40 @@ def dependedOn (P : Program) (T : Ty) (f : String) : Bool :=
   | some fs => fs.any fun (g, U) =>
     g != f && U.mentions f (fun t => t.anyVar (· == f)) (fun A => A.anyVar (· == f))
 
+def validLength (P : Program) : Len → Bool
+  | .lit n => n <= P.usizeMax
+  | .param x => P.scope.any fun q => q.name == x && q.lengthParam
+
+/-- Const arguments are permitted only in their declared positions.
+In particular a length binder cannot double as an ordinary type. -/
+partial def validLayout (P : Program) : Ty → Bool
+  | .constLen _ => false
+  | .param x => !P.scope.any fun q => q.lengthParam && q.name == x
+  | .array t n => validLength P n && validLayout P t
+  | .ptr t | .slice t => validLayout P t
+  | .tuple ts | .assoc _ _ ts _ => ts.all (validLayout P)
+  | .fnPtr _ ts r | .externFn ts r => validLayout P r && ts.all (validLayout P)
+  | .any bs _ body => validLayout P body && bs.all fun b =>
+    b.1.all fun e => e.2.all (validLayout P)
+  | .named n args _ =>
+    let ps := ((P.structs.find? (·.name == n)).map (·.typeParams) <|>
+      (P.enums.find? (·.name == n)).map (·.typeParams)).getD []
+    if ps.any (·.lengthParam) then
+      args.length == ps.length && (ps.zip args).all fun (p, a) =>
+        match a with
+        | .constLen l => p.lengthParam && validLength P l
+        | t => !p.lengthParam && validLayout P t
+    else args.all (validLayout P)
+  | _ => true
+
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f => P.sigs.lookup f
     | .member I ts m idx => memberSig P I ts m idx
   settle := settleSig P
   implements T b := meets P T b = true
+  validLength n := validLength P n = true
+  validLayout T := validLayout P T = true
   copy T := isCopy P T = true
   plain T := isPlain P T = true
   anyType T := anyTypeOk P T = true
@@ -2785,6 +2835,8 @@ def oracle (P : Program) : Oracle KTm KTy where
   conv L _ A B := accepted (convertible P L A B)
   convTy _ _ T U := normTy P T == normTy P U
   implements T b := meets P T b
+  validLength := validLength P
+  validLayout := validLayout P
   copy := isCopy P
   plain := isPlain P
   anyType := anyTypeOk P
@@ -2837,7 +2889,8 @@ def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Chk Unit
 
 /-- The type parameters a type mentions. -/
 partial def tyParamsOf : Ty → List String
-  | .param a => [a]
+  | .param a | .constLen (.param a) => [a]
+  | .array T (.param a) => a :: tyParamsOf T
   | .ptr T | .slice T | .array T _ => tyParamsOf T
   | .tuple Ts | .named _ Ts _ | .assoc _ _ Ts _ => Ts.flatMap tyParamsOf
   | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap tyParamsOf
@@ -2849,9 +2902,19 @@ mutual
 partial def unifyTy (vars : List String) (σ : List (String × Ty)) (a b : Ty) :
     Option (List (String × Ty)) :=
   let walk (T : Ty) : Ty := match T with
-    | .param x => if vars.contains x then (σ.lookup x).getD T else T
+    | .param x | .constLen (.param x) => if vars.contains x then (σ.lookup x).getD T else T
     | _ => T
+  let bindLen (x : String) (n : Len) :=
+    let t : Ty := .constLen n
+    if vars.contains x && (σ.lookup x).isNone then
+      some ((σ.map fun (y, U) => (y, U.subst [(x, t)] id id)) ++ [(x, t)])
+    else none
   match walk a, walk b with
+  | .constLen n, .constLen m =>
+    if n == m then some σ else
+    (match n with | .param x => bindLen x m | _ => none) <|>
+    (match m with | .param x => bindLen x n | _ => none)
+  | .constLen _, _ | _, .constLen _ => none
   | .param x, T | T, .param x =>
     if !vars.contains x || (σ.lookup x).isSome then
       if T == .param x then some σ else
@@ -2862,7 +2925,7 @@ partial def unifyTy (vars : List String) (σ : List (String × Ty)) (a b : Ty) :
     else if (tyParamsOf (T.subst σ id id)).contains x then none
     else some ((σ.map fun (y, U) => (y, U.subst [(x, T)] id id)) ++ [(x, T)])
   | .ptr p, .ptr T | .slice p, .slice T => unifyTy vars σ p T
-  | .array p n, .array T m => if n == m then unifyTy vars σ p T else none
+  | .array p n, .array T m => do unifyTy vars (← unifyTy vars σ (.constLen n) (.constLen m)) p T
   | .tuple ps, .tuple Ts => unifyTys vars σ ps Ts
   | .named n ps _, .named m Ts _ => if n == m then unifyTys vars σ ps Ts else none
   | .fnPtr ms ps r, .fnPtr ns Ts R => if ms == ns then unifyTys vars σ (r :: ps) (R :: Ts) else none
@@ -2879,7 +2942,7 @@ end
 /-- Two implementations of one trait could apply to one type: their heads,
 with the parameters of each renamed apart, unify. -/
 def Impl.overlaps (i j : Impl) : Bool :=
-  let ren := j.typeParams.map fun q => (q.name, (.param (q.name ++ "'") : Ty))
+  let ren := j.typeParams.map fun q => (q.name, paramArgument q "'")
   let vars := i.typeParams.map (·.name) ++ j.typeParams.map (·.name ++ "'")
   let jHead := (j.ty :: j.args).map (·.subst ren id id)
   i.trait == j.trait && (unifyTys vars [] (i.ty :: i.args) jHead).isSome
@@ -3047,7 +3110,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let some fs := P.sigs.lookup f
           | throw (err "core.check.trait" s!"no function {f}")
         let lead := t.lead
-        let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
+        let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy, q.lengthParam)
         unless (fs.typeParams.take lead.length).map key == lead.map key
             && fs.typeParams.length == lead.length + msig.typeParams.length
             && fs.generic.take t.indices.length == t.indices
@@ -3115,7 +3178,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
             | throw (err "core.check.trait" s!"no function {f}")
           -- The function takes the implementation's parameters first, as it
           -- declares them.
-          let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
+          let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy, q.lengthParam)
           unless (fs.typeParams.take vars.length).map key == i.typeParams.map key
               && fs.generic.take i.indices.length == i.indices do
             throw (err "core.check.trait" s!"{f} does not take the parameters of its implementation first")
@@ -3329,8 +3392,8 @@ def Program.check (P : Program) : Chk Unit := do
       (throw { decl := name, rule := "core.check.drop-def", detail } : Chk Unit)
     if plain then bad "a type with a Drop implementation is declared with no cleanup"
     let some sig := P.fns.lookup f | bad "its drop is not a function of the program"
-    let self : Ty := .named name (ps.map (.param ·.name)) []
-    let binder := fun (q : TyParam) => (q.name, q.bounds, q.maybeLinear, q.copy)
+    let self : Ty := .named name (ps.map (paramArgument ·)) []
+    let binder := fun (q : TyParam) => (q.name, q.bounds, q.maybeLinear, q.copy, q.lengthParam)
     unless sig.typeParams.map binder == ps.map binder do
       bad "its drop does not take the type's own type parameters, with the bounds the type declares"
     unless sig.dropDef && sig.intrinsic.isNone && !sig.erased
@@ -3338,9 +3401,17 @@ def Program.check (P : Program) : Chk Unit := do
         && sig.needs.isEmpty && sig.gives.isEmpty
         && (match sig.ret with | .owned (.tuple []) => true | _ => false) do
       bad "its drop is not written `fn drop(self: &mut Self)`"
+  let checkLengths : String → List TyParam → List Ty → Chk Unit := fun name ps ts => do
+    unless ts.all (validLayout {P with scope := ps}) do
+      throw ({ decl := name, rule := "core.syntax.types", detail := "ill-kinded array length or const argument" } : CoreError)
+  for d in P.structs do checkLengths d.name d.typeParams (d.fields.map (·.2))
+  for d in P.enums do checkLengths d.name d.typeParams (d.variants.flatMap (·.2))
+  for (name, sig) in P.sigs do checkLengths name sig.typeParams (sigTys sig)
   let paramLists := P.structs.map (fun d => (d.name, d.typeParams)) ++ P.enums.map (fun d => (d.name, d.typeParams))
     ++ P.sigs.map (fun (n, s) => (n, s.typeParams))
   for (name, ps) in paramLists do
+    if ps.any fun q => q.lengthParam && (q.copy || q.maybeLinear || !q.bounds.isEmpty) then
+      throw { decl := name, rule := "core.check.trait", detail := "a length parameter has type bounds" }
     if ps.any fun q => q.copy && q.maybeLinear then
       throw { decl := name, rule := "core.check.copy", detail := "a type parameter is both Copy and ?Discard" }
   for (name, sig) in P.fns do
@@ -3374,7 +3445,7 @@ def Program.check (P : Program) : Chk Unit := do
       if o.ty.anyVar (fns.contains ·) then
         fail "the model type names a model function"
       let P' := { P with scope := d.typeParams }
-      let some s := shapeOfTy P' fuel (.named d.name (d.typeParams.map (.param ·.name))
+      let some s := shapeOfTy P' fuel (.named d.name (d.typeParams.map (paramArgument ·))
           (d.indices.map .var))
         | fail "the struct has no snapshot type"
       let args := d.typeParams.flatMap fun a =>

@@ -405,11 +405,11 @@ impl<'a> Emit<'a> {
             && let Some(array) = self.indexed_snapshot(base, &list)?
             && let t::Ty::Array {
                 elem: element,
-                len: t::LenKey::Lit(n_elems),
+                ref len,
             } = self.tys[array.ty.0 as usize]
-            && match &index.kind {
-                t::ExprKind::Lit(t::Lit::Int(raw)) => {
-                    raw.parse::<u128>().is_ok_and(|i| i < u128::from(n_elems))
+            && match (&index.kind, len) {
+                (t::ExprKind::Lit(t::Lit::Int(raw)), t::LenKey::Lit(n_elems)) => {
+                    raw.parse::<u128>().is_ok_and(|i| i < u128::from(*n_elems))
                 }
                 _ => slots,
             }
@@ -974,6 +974,18 @@ impl<'a> Emit<'a> {
             return unsupported(n, "an expression this stage did not type");
         };
         if let Some(Def::Local(l)) = self.def_of_path(n) {
+            if let Some(g) = self
+                .generics
+                .iter()
+                .find(|g| g.kind == super::GenericKind::Length && g.decl == l.decl)
+            {
+                return Ok(t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty: self.intern(t::Ty::Nat),
+                    role: t::Role::Term,
+                    kind: t::ExprKind::ConstLen(t::LenKey::Param(g.name.clone())),
+                });
+            }
             let Some(&id) = self.local_index.get(&l.decl) else {
                 return unsupported(n, "a name bound outside this declaration");
             };

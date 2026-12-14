@@ -105,7 +105,7 @@ def main : IO UInt32 := do
     let sig : KernelLitmus.Sig :=
       { typeParams := [{ name := "T", maybeLinear := true }], params, ret := .owned .bool }
     let rest : S := .var "a" (.array (slot t) (.lit n))
-      (.assign (loc "a") (.repeated (.move (loc "s")) n) (.endE "a" (retBool true)))
+      (.assign (loc "a") (.repeated (.move (loc "s")) (.lit n)) (.endE "a" (retBool true)))
     let fields := if tag == "Full" then [Operand.move (loc "x")] else []
     let body : S := if tag == "unknown" then rest else
       .var "s" (slot t) (.assign (loc "s") (.variant (slot t) tag fields []) rest)
@@ -140,13 +140,97 @@ def main : IO UInt32 := do
     atLength "b" 2048 "Empty" "core.check.end",
     atLength "a" 2047 "Empty" "core.check.end",
     atLength "a" 2048 "Full" "core.check.end"]
-  for t in byProof ++ repetitions ++ discardCalls ++ traitCases do
+  -- Lengths in type argument lists must never be confused with ordinary
+  -- types. Equal layouts alone cannot witness a different length.
+  let sized := fun n => (CTy.array .bool n : Ty)
+  let lenCase := fun (name : String) (n : Len) (arg : Ty) (res : Len) (expect : String) =>
+    let formal := sized (.param "N")
+    let keep : KernelLitmus.Sig :=
+      { typeParams := [{name := "N", lengthParam := true}],
+        params := [("a", .val, formal)], ret := .owned formal }
+    let target := sized res
+    let sig : KernelLitmus.Sig :=
+      { typeParams := if n == .param "M" then [{name := "M", lengthParam := true}] else []
+        params := [("a", .val, sized n)], ret := .owned target }
+    let body : S := .var "r" target
+      (.assign (loc "r") (.call {callee := .fn "keep", types := [arg]}
+        [.val (.copy (loc "a"))] [] [] []) (.ret (.copy (loc "r")) []))
+    ({ name, sig, body, expect
+       fns := [("pair_get", pairGetSig), ("keep", keep)]
+       bodies := [("pair_get", pairGetBody), ("keep", .ret (.copy (loc "a")) [])] } : TraitCase)
+  let repeatN := fun (name : String) (tag : String) (n : Len) (expect : String) =>
+    let t : Ty := .param "T"
+    let sig : KernelLitmus.Sig :=
+      { typeParams := [{name := "T", maybeLinear := true}, {name := "N", lengthParam := true}]
+        params := if tag == "Full" then [("x", .val, t)] else [], ret := .owned .bool }
+    let fields := if tag == "Full" then [Operand.move (loc "x")] else []
+    let body : S := .var "s" (slot t) (.assign (loc "s") (.variant (slot t) tag fields [])
+      (.var "a" (.array (slot t) (.param "N"))
+        (.assign (loc "a") (.repeated (.move (loc "s")) n) (.endE "a" (retBool true)))))
+    ({name, enums := [slotDecl true], sig, body, expect} : TraitCase)
+  let badTy := fun (name : String) (ty : Ty) =>
+    let sig : KernelLitmus.Sig :=
+      { typeParams := [{name := "N", lengthParam := true}]
+        params := [("x", .shr, ty)], ret := .owned .bool }
+    ({name, sig, body := retBool true, expect := "core.syntax.types"} : TraitCase)
+  let on32 := {P with pointerWidth? := some 32}
+  for n in [2^32 - 1, 2^32] do
+    let ok := validLayout on32 (sized (.lit n)) == decide (n < 2^32)
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} length {n} on a 32-bit target"
+  let valueCase := fun (name : String) (n : Len) (expect : String) =>
+    let t : Ty := .int 64 false true
+    let sig : KernelLitmus.Sig :=
+      { typeParams := [{name := "N", lengthParam := true}], ret := .owned t }
+    let body : S := .var "r" t (.assign (loc "r") (.constLen n) (.ret (.copy (loc "r")) []))
+    ({name, sig, body, expect} : TraitCase)
+  let lengthOf : TraitCase := {
+    name := "length of an array at its const binder"
+    sig := { typeParams := [{name := "N", lengthParam := true}]
+             params := [("a", .shr, sized (.param "N"))]
+             ret := .owned (.int 64 false true) }
+    body := .var "r" (.int 64 false true)
+      (.assign (loc "r") (.len (loc "a")) (.ret (.copy (loc "r")) []))
+    expect := "ok" }
+  let lengths := [
+    lengthOf,
+    valueCase "length in a runtime expression" (.param "N") "ok",
+    valueCase "length expression has no binder" (.param "missing") "core.check.len",
+    valueCase "length expression overflows" (.lit (2^64)) "core.check.len",
+    badTy "length as a runtime argument" (.constLen (.lit 0)),
+    badTy "length as a type" (.param "N"),
+    badTy "length nested in a tuple" (.tuple [.bool, .constLen (.param "N")]),
+    badTy "length undeclared on input" (sized (.param "unknown")),
+    repeatN "length empty construction" "Empty" (.param "N") "ok",
+    repeatN "length live construction" "Full" (.param "N") "core.syntax.statements",
+    repeatN "length misplaced parameter" "Empty" (.param "T") "core.syntax.statements",
+    repeatN "length is not a literal" "Empty" (.lit 0) "core.check.assign",
+    lenCase "length zero" (.lit 0) (.constLen (.lit 0)) (.lit 0) "ok",
+    lenCase "length two" (.lit 2) (.constLen (.lit 2)) (.lit 2) "ok",
+    lenCase "length passed through" (.param "M") (.constLen (.param "M")) (.param "M") "ok",
+    lenCase "length wrong input" (.lit 2) (.constLen (.lit 1)) (.lit 1) "core.check.call",
+    lenCase "length wrong result" (.lit 2) (.constLen (.lit 2)) (.lit 1) "core.check.assign",
+    lenCase "length unknown" (.lit 2) (.constLen (.param "foreign")) (.lit 2) "core.check.trait",
+    lenCase "length expects a number" (.lit 2) .bool (.lit 2) "core.check.trait",
+    lenCase "length overflows" (.lit 2) (.constLen (.lit (2^64))) (.lit 2) "core.check.trait"]
+  for t in lengths ++ byProof ++ repetitions ++ discardCalls ++ traitCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} trait members, {t.name}: {got}"
+  let pat : Ty := .array .bool (.param "N")
+  let two : Ty := .array .bool (.lit 2)
+  let three : Ty := .array .bool (.lit 3)
+  let σ := [("N", (CTy.constLen (.lit 2) : Ty))]
+  unless matchTy ["N"] [] pat two == some σ &&
+      (matchTy ["N"] σ pat three).isNone &&
+      unifyTy ["N"] [] two pat == some σ &&
+      (unifyTy ["N"] σ three pat).isNone &&
+      (unifyTy ["N"] [] (.param "N") (.constLen (.lit 2))).isNone do
+    IO.println "FAIL length pattern consistency"
+    bad := bad + 1
   for t in staticCases ++ primCases ++ joinCases ++ dropCases ++ clearCases ++ consumeCases ++ copyCases ++ dropDefCases ++ listCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")

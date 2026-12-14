@@ -423,9 +423,15 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   all would lose a value that is not. A payload-free construction
   can be reproduced independently, even at length zero. -/
   | repeated {S S1 o T t n} :
-      OperandOk K D S o T t S1 → (D.copy T ∨ n = 1 ∨ D.emptyConstruction T t) →
-      RValOk S (.repeated o n) (.array T (.lit n)) (K.repeated T t n) S1
+      OperandOk K D S o T t S1 → D.validLength n →
+      (D.copy T ∨ n = .lit 1 ∨ D.emptyConstruction T t) →
+      RValOk S (.repeated o n) (.array T n) (K.repeated T t (K.lenOf n)) S1
   /-- `core.check.len`. -/
+  | constLen {S n} : D.validLength n →
+      RValOk S (.constLen n) (.int D.usize false true) (K.lengthValue n) S
+  | arrayLen {S p rp U n t} :
+      PlaceOk K D S p rp (.array U n) (.whole t) → D.validLength n → S.canRead K rp →
+      RValOk S (.len p) (.int D.usize false true) (K.lengthValue n) S
   | len {S p rp T t} :
       PlaceOk K D S p rp T (.whole t) → T.unsized = true → S.canRead K rp →
       RValOk S (.len p) (.int D.usize false true) (K.len T t) S
@@ -562,6 +568,7 @@ inductive ErasedRVal : RVal Tm LT → Prop
   | tuple {os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.tuple os)
   | array {T os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.array T os)
   | repeated {o n} : o.noStatic = true → ErasedRVal (.repeated o n)
+  | constLen {n} : ErasedRVal (.constLen n)
   | len {p} : p.noStatic = true → ErasedRVal (.len p)
   | replace {p o} : p.noStatic = true → o.noStatic = true → ErasedRVal (.replace p o)
 
@@ -770,7 +777,7 @@ statements"); `R` is the current function's signature. -/
 inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `var x: T; s`; never of an unsized type (`core.ctx.unsized`). -/
   | var {J S x T s} :
-      S.fresh x → T.unsized = false →
+      S.fresh x → T.unsized = false → D.validLayout T →
       Checks J (S.addLocal x { ty := T, content := .moved }) s →
       Checks J S (.var x T s)
   /-- `core.check.assign`: the place is moved-out, and assignment never
