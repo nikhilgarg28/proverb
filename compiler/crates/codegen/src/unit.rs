@@ -94,26 +94,40 @@ fn scalar(t: &Type) -> bool {
     )
 }
 
-// Function pointers can occur inside the aggregate used as their own
-// parameter. Restrict indirect calls to scalar signatures until we can
-// qualify such cycles and their by-reference ABI as a group.
-fn callback(t: &Type, p: &Program) -> bool {
-    matches!(t, Type::FnPtr(args, ret)
-        if scalar(&p.types[ret.0]) && args.iter().all(|(_, t)| scalar(&p.types[t.0])))
-}
-
+/// Only values copied by the body need the small-copy bound. A static
+/// table read through a field can be wider. Its fields still have to be
+/// representable and the very same layout must pass the bound on any
+/// later use of the whole table as a value.
 fn eligible_type(
     t: TypeId,
     p: &Program,
     layouts: &mut [Option<native_layout::Layout>],
 ) -> Option<()> {
-    // Check children before computing the parent's layout. A populated
-    // slot thus also means its complete type is in the supported subset.
+    qualify_layout(t, p, layouts)?;
+    (layouts[t.0].as_ref()?.size <= 8).then_some(())
+}
+
+fn qualify_layout(
+    t: TypeId,
+    p: &Program,
+    layouts: &mut [Option<native_layout::Layout>],
+) -> Option<()> {
     if layouts[t.0].is_some() {
         return Some(());
     }
     match p.types[t.0] {
-        ref ty if scalar(ty) || callback(ty, p) => {}
+        ref ty if scalar(ty) => {}
+        Type::FnPtr(ref args, result) => {
+            // A signature may mention the record containing this pointer.
+            // Its address has a fixed layout independent of the signature.
+            // Mark it before walking the cycle. Any unsupported child
+            // disqualifies the entire closure and discards this cache.
+            native_layout::layout_for(t, p, layouts).ok()?;
+            for (_, ty) in args {
+                eligible_type(*ty, p, layouts)?;
+            }
+            return eligible_type(result, p, layouts);
+        }
         Type::Struct(i) => {
             for field in &p.structs[i].fields {
                 eligible_type(field.ty, p, layouts)?;
@@ -126,9 +140,7 @@ fn eligible_type(
         }
         _ => return None,
     }
-    // Larger copies can introduce libcalls outside the supported ABI.
-    native_layout::layout_for(t, p, layouts).ok()?;
-    (layouts[t.0].as_ref()?.size <= 8).then_some(())
+    native_layout::layout_for(t, p, layouts).ok()
 }
 
 fn eligible_body(
@@ -143,10 +155,14 @@ fn eligible_body(
     let mut operand = |o: &Operand| match o {
         Operand::Read(Place {
             root: Root::Static(id),
-            ..
+            path,
         }) => {
             let data = &p.statics[*id];
-            eligible_type(data.ty, p, layouts)?;
+            if matches!(path.as_slice(), [Proj::Field(_)]) {
+                qualify_layout(data.ty, p, layouts)?;
+            } else {
+                eligible_type(data.ty, p, layouts)?;
+            }
             data.init
                 .iter()
                 .all(|o| match o {
@@ -159,10 +175,12 @@ fn eligible_body(
         Operand::Read(_) => Some(()),
         Operand::Function(id) => {
             let target = &p.functions[*id];
-            let ty = target.pointer_type();
-            if !target.linkage.is_internal() || !callback(&ty, p) {
+            // Addressed functions are in the selected closure. Their
+            // arguments and result pass the same checks as direct calls.
+            if !target.linkage.is_internal() {
                 return None;
             }
+            let ty = target.pointer_type();
             if !literals.contains(&ty) {
                 literals.push(ty);
             }
@@ -787,7 +805,7 @@ mod tests {
         );
     }
 
-    fn indirect(shift: bool, table: bool) -> UnitRequest {
+    fn indirect(shift: bool, entries: usize) -> UnitRequest {
         let (caller, leaf) = plans(shift, if shift { 20 } else { 19 });
         let mut p = (*caller.source).clone();
         if shift {
@@ -796,7 +814,7 @@ mod tests {
         let signature = TypeId(p.types.len());
         p.types.push(leaf.function().pointer_type());
         let address = Operand::Function(leaf.root);
-        let callee = if table {
+        let callee = if entries != 0 {
             let ty = TypeId(p.types.len());
             p.types.push(Type::Struct(0));
             p.structs.push(Struct {
@@ -805,17 +823,19 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
-                fields: vec![Field {
-                    name: "get".into(),
-                    ty: signature,
-                }],
+                fields: (0..entries)
+                    .map(|i| Field {
+                        name: format!("get{i}"),
+                        ty: signature,
+                    })
+                    .collect(),
             });
             p.statics.push(Static {
                 name: "ops".into(),
                 ty,
-                init: vec![address],
+                init: vec![address; entries],
             });
-            Operand::Read(Place::static_(0).field(0))
+            Operand::Read(Place::static_(0).field(entries - 1))
         } else {
             address
         };
@@ -831,9 +851,9 @@ mod tests {
 
     #[test]
     fn indirect_calls_import_only_the_relocated_signature() {
-        for table in [false, true] {
-            let caller = indirect(false, table);
-            let changed = indirect(true, table);
+        for entries in [0, 1, 3] {
+            let caller = indirect(false, entries);
+            let changed = indirect(true, entries);
             let plan = caller.plan().unwrap();
             let bytes = plan.pack().unwrap();
             assert_eq!(bytes, changed.plan().unwrap().pack().unwrap());
@@ -849,14 +869,80 @@ mod tests {
                     .count(),
                 1
             );
-            if table {
-                assert_eq!(p.statics[0].init, [Operand::Function(1)]);
+            if entries != 0 {
+                assert_eq!(p.statics[0].init, vec![Operand::Function(1); entries]);
+                assert!(matches!(&p.functions[0].statements[0],
+                    Stmt::Assign(_, Value::CallPtr(Operand::Read(place), _))
+                    if *place == Place::static_(0).field(entries - 1)));
             } else {
                 assert!(matches!(
                     p.functions[0].statements[0],
                     Stmt::Assign(_, Value::CallPtr(Operand::Function(1), _))
                 ));
             }
+        }
+    }
+
+    #[test]
+    fn projecting_a_table_does_not_qualify_a_later_whole_copy() {
+        let caller = indirect(false, 3);
+        let p = &caller.source;
+        let table = p.statics[0].ty;
+        let mut layouts = vec![None; p.types.len()];
+        qualify_layout(table, p, &mut layouts).unwrap();
+        assert!(eligible_type(table, p, &mut layouts).is_none());
+    }
+
+    #[test]
+    fn a_callback_can_take_its_own_record_when_the_whole_cycle_qualifies() {
+        for extra in [false, true] {
+            let (_, leaf) = plans(false, 42);
+            let mut p = (*leaf.source).clone();
+            let record = TypeId(p.types.len());
+            p.types.push(Type::Struct(0));
+            let signature = TypeId(p.types.len());
+            p.types
+                .push(Type::FnPtr(vec![(Mode::Value, record)], TypeId(0)));
+            let mut fields = vec![Field {
+                name: "call".into(),
+                ty: signature,
+            }];
+            if extra {
+                fields.push(Field {
+                    name: "extra".into(),
+                    ty: TypeId(0),
+                });
+            }
+            p.structs.push(Struct {
+                name: "Recursive".into(),
+                linkage: Linkage::Internal,
+                copy: true,
+                discard: true,
+                has_erased_fields: false,
+                fields,
+            });
+            // Start at the pointer so localization must reuse the nominal
+            // record and intern just one signature on the back edge.
+            p.functions[leaf.root].locals.push(Local {
+                name: "f".into(),
+                ty: signature,
+            });
+            let program = VerifiedProgram::new(p, 1).unwrap();
+            let opts = Options::default();
+            let input = Prepared::for_roots(program.interface(), &opts, &[leaf.root]).unwrap();
+            let selected = UnitRequest::selected(&program, &input);
+            if extra {
+                assert!(selected.is_none());
+                continue;
+            }
+            let selected = selected.unwrap();
+            let plan = selected[0].plan().unwrap();
+            let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
+            crate::verify(unit.program(), 1).unwrap();
+            assert_eq!(
+                unit.program().structs[0].fields[0].ty,
+                unit.program().functions[0].locals[0].ty
+            );
         }
     }
 

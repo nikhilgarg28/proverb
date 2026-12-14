@@ -5079,9 +5079,23 @@ fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
         fn n(x: X) -> u32 { x.n }
         fn dispatch(f: fn(X) -> u32) -> u32 { f(X { n: 42u32 }) }
         #[test] fn aggregate() -> Result<(), u32> { Err(dispatch(n)) }
+        fn create(x: u32) -> X { X { n: x } }
+        fn invoke(f: fn(u32) -> X) -> X { f(43u32) }
+        #[test] fn aggregate_return() -> Result<(), u32> { Err(n(invoke(create))) }
+
+        struct Large { x: u64, y: u64 }
+        fn read_large(x: Large) -> u32 {
+            if x.x == x.y { 44u32 } else { 99u32 }
+        }
+        fn wide(f: fn(Large) -> u32) -> u32 { f(Large { x: 2u64, y: 2u64 }) }
+        #[test] fn oversize() -> Result<(), u32> { Err(wide(read_large)) }
         "#,
     );
-    for (filter, expected) in [("callback_", &[42, 41, 42][..]), ("aggregate", &[42][..])] {
+    for (filter, expected) in [
+        ("callback_", &[42, 41, 42][..]),
+        ("aggregate", &[42, 43][..]),
+        ("oversize", &[44][..]),
+    ] {
         let run = |mode| failing_reports(&w, &[mode, "--release", "-j", "2", filter]);
         let (log, reports) = run("--jitter");
         let codes: Vec<_> = reports
@@ -5089,14 +5103,10 @@ fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
             .filter_map(|event| event["code"].as_u64())
             .collect();
         assert_eq!(codes, expected, "{reports:?}");
-        assert_eq!(
-            log.contains("jitter-object"),
-            filter == "callback_",
-            "{log}"
-        );
+        assert_eq!(log.contains("jitter-object"), filter != "oversize", "{log}");
         assert_eq!(
             log.contains("jitter-fallback"),
-            filter == "aggregate",
+            filter == "oversize",
             "{log}"
         );
         assert_eq!(reports, run("--chapter13").1);
