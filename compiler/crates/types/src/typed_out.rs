@@ -1755,6 +1755,45 @@ impl<'a> Emit<'a> {
         {
             self.loop_binds = Some((e.index(), list));
         }
+        let (pat, init) = if let Some(b) = els {
+            let value = init.ok_or_else(|| Unsupported {
+                node: b.index(),
+                what: "a let-else without a value".into(),
+            })?;
+            let (pat, value) = self.let_scrutinee(pattern, value)?;
+            (pat, Some(value))
+        } else {
+            self.plain_let(s, pattern, init)?
+        };
+        let els = match els {
+            Some(b) => Some(self.block(b)?),
+            None => None,
+        };
+        // `h: let p = e else { .. };` (`ops.match.named.let`)
+        let name = match (s.child(K::Ident), &init) {
+            (Some(h), Some(e)) => {
+                let prop = {
+                    let m = self.model_of(e)?;
+                    self.arm_prop(t::NodeId(s.index()), m, &pat, None)?
+                };
+                Some(self.proof_local(h, prop))
+            }
+            _ => None,
+        };
+        Ok(t::Stmt::Let {
+            pat,
+            init,
+            els,
+            name,
+        })
+    }
+
+    fn plain_let(
+        &mut self,
+        s: Node<'a>,
+        pattern: Node<'a>,
+        init: Option<Node<'a>>,
+    ) -> R<(t::Pat, Option<t::Expr>)> {
         let init = match init {
             // `let p = &e`: `e`'s place, which `p` binds in `&` mode
             // (`values.alias`, `ops.pat.modes`)
@@ -1789,31 +1828,13 @@ impl<'a> Emit<'a> {
                 .filter(|e| matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_)))
                 .map(|e| e.ty),
         };
+        let outer = std::mem::take(&mut self.moves);
         let pat = match proof {
             Some(ty) => self.proof_pattern(pattern, ty)?,
             None => self.pattern(pattern)?,
         };
-        let els = match els {
-            Some(b) => Some(self.block(b)?),
-            None => None,
-        };
-        // `h: let p = e else { .. };` (`ops.match.named.let`)
-        let name = match (s.child(K::Ident), &init) {
-            (Some(h), Some(e)) => {
-                let prop = {
-                    let m = self.model_of(e)?;
-                    self.arm_prop(t::NodeId(s.index()), m, &pat, None)?
-                };
-                Some(self.proof_local(h, prop))
-            }
-            _ => None,
-        };
-        Ok(t::Stmt::Let {
-            pat,
-            init,
-            els,
-            name,
-        })
+        self.moves = outer;
+        Ok((pat, init))
     }
 
     // ---- patterns ----------------------------------------------------
@@ -4527,6 +4548,15 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// A refutable let takes a place just as a match does. Only a
+    /// by-value binding of a non-Copy payload needs the whole value.
+    fn let_scrutinee(&mut self, pattern: Node<'a>, value: Node<'a>) -> R<(t::Pat, t::Expr)> {
+        let outer = std::mem::take(&mut self.moves);
+        let pat = self.pattern(pattern)?;
+        let moves = std::mem::replace(&mut self.moves, outer);
+        Ok((pat, self.scrutinee(value, moves)?))
+    }
+
     /// The links of an `if` or `while` condition joined by `&&`, when one
     /// is `let p = e` (`ops.match.if-let`); `None` for a plain condition.
     fn condition_links(&mut self, cond: Node<'a>) -> R<Option<Vec<t::Link>>> {
@@ -4568,10 +4598,7 @@ impl<'a> Emit<'a> {
             ) else {
                 return unsupported(part, "a `let` link with no pattern or value");
             };
-            let outer = std::mem::replace(&mut self.moves, false);
-            let pat = self.pattern(p)?;
-            let moves = std::mem::replace(&mut self.moves, outer);
-            let value = self.scrutinee(value, moves)?;
+            let (pat, value) = self.let_scrutinee(p, value)?;
             links.push(t::Link::Let { pat, value });
         }
         Ok(Some(links))
