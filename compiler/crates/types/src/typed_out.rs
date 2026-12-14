@@ -417,9 +417,9 @@ struct Emit<'a> {
     /// The `# (..)` names of a `let` around a loop, by the loop's node
     /// (`ops.loop.gives`).
     loop_binds: Option<(u32, Node<'a>)>,
-    /// the `gives` of each loop around, innermost first, for its `break`s'
-    /// entries by name (`ops.loop.gives`)
-    loop_gives_nodes: Vec<Option<Node<'a>>>,
+    /// Each enclosing loop's written gives and whether its body has a
+    /// break targeting that loop. The innermost is last.
+    loops: Vec<(Option<Node<'a>>, bool)>,
     /// the tail `v # (p)` of the `else` block being emitted, with the
     /// loop's `gives`, and the entries it passes once emitted
     exit_tail: Option<(u32, Option<Node<'a>>)>,
@@ -537,7 +537,7 @@ impl<'a> Emit<'a> {
             logic: false,
             givens: None,
             loop_binds: None,
-            loop_gives_nodes: Vec::new(),
+            loops: Vec::new(),
             exit_tail: None,
             yields: HashSet::default(),
             exit_entries: Vec::new(),
@@ -2762,7 +2762,7 @@ impl<'a> Emit<'a> {
                 match self.condition_links(cond)? {
                     Some(links) => {
                         let name = self.named_links(n, &links)?;
-                        let body = self.loop_block(n, body)?;
+                        let (body, _) = self.loop_block(n, body)?;
                         let (els, else_entries) = self.loop_else(n, els)?;
                         t::ExprKind::WhileLet {
                             label: None,
@@ -2784,7 +2784,17 @@ impl<'a> Emit<'a> {
                             }
                             None => None,
                         };
-                        let body = self.loop_block(n, body)?;
+                        let (body, breaks) = self.loop_block(n, body)?;
+                        // The false edge is the only exit. Pass the fact
+                        // through the ordinary gives proof, checked at the
+                        // exit. An else block can mutate the tested places.
+                        let mut gives = gives;
+                        if !breaks
+                            && els.is_none()
+                            && let Some(give) = self.false_condition(&cond)
+                        {
+                            gives.push(give);
+                        }
                         let (els, else_entries) = self.loop_else(n, els)?;
                         t::ExprKind::While {
                             label: None,
@@ -2804,11 +2814,14 @@ impl<'a> Emit<'a> {
                 let body = n.child(K::Block).unwrap();
                 t::ExprKind::Loop {
                     label: None,
-                    body: self.loop_block(n, body)?,
+                    body: self.loop_block(n, body)?.0,
                     gives,
                 }
             }
             K::BreakExpr => {
+                if let Some((_, breaks)) = self.loops.last_mut() {
+                    *breaks = true;
+                }
                 // `break v # (p)`: the value, and the loop's entries
                 // (`ops.loop.gives`)
                 let (value, entries) = match n.children().find(|c| !c.is_token()) {
@@ -2816,7 +2829,7 @@ impl<'a> Emit<'a> {
                         let value = w.children().find(|c| {
                             !c.is_token() && !matches!(c.kind(), K::Args | K::NamedPerms)
                         });
-                        let gives = self.loop_gives_nodes.last().copied().flatten();
+                        let gives = self.loops.last().and_then(|l| l.0);
                         (value, self.exit_entries(w, gives)?)
                     }
                     v => (v, vec![]),
@@ -3181,7 +3194,7 @@ impl<'a> Emit<'a> {
         let within = self.for_within(n, pat_node)?;
         let (body, els, else_entries) = match body {
             ForBody::Written { body, els } => {
-                let body = self.loop_block(n, body)?;
+                let (body, _) = self.loop_block(n, body)?;
                 let (els, else_entries) = self.loop_else(n, els)?;
                 (body, els, else_entries)
             }
@@ -3254,11 +3267,57 @@ impl<'a> Emit<'a> {
     }
 
     /// A loop's body, where its `break`s pass the entries of its `gives`.
-    fn loop_block(&mut self, n: Node<'a>, body: Node<'a>) -> R<t::Block> {
-        self.loop_gives_nodes.push(n.child(K::Gives));
+    fn loop_block(&mut self, n: Node<'a>, body: Node<'a>) -> R<(t::Block, bool)> {
+        self.loops.push((n.child(K::Gives), false));
         let b = self.block(body);
-        self.loop_gives_nodes.pop();
-        b
+        let (_, breaks) = self.loops.pop().expect("loop body");
+        Ok((b?, breaks))
+    }
+
+    /// Reify only stable scalar tests. A temporary, a call or a
+    /// short-circuit arm may no longer denote the value tested at exit.
+    fn false_condition(&mut self, cond: &t::Expr) -> Option<t::LoopGive> {
+        use t::ExprKind as E;
+        fn scalar(e: &t::Expr) -> bool {
+            match &e.kind {
+                E::Local(_) | E::Lit(_) => true,
+                E::Use { place, .. } => matches!(place.kind, E::Local(_)),
+                _ => false,
+            }
+        }
+        match &cond.kind {
+            E::Prim { args, .. } if args.iter().all(scalar) => {}
+            E::Use { .. } | E::Local(_) if scalar(cond) => {}
+            _ => return None,
+        }
+        // Ask for the positive fact directly on a negated test. The
+        // false edge can prove it, and clients need no double-negation
+        // elimination rule for arbitrary propositions.
+        let mut fact = self.condition_prop(cond).ok()?;
+        match &mut fact.kind {
+            E::LogicOp {
+                op: t::LogicOp::Not,
+                args,
+            } => fact = args.pop()?,
+            E::LogicOp { op, .. } if *op == t::LogicOp::Ne => *op = t::LogicOp::Eq,
+            _ => {
+                fact = t::Expr {
+                    node: cond.node,
+                    ty: fact.ty,
+                    role: t::Role::Prop,
+                    kind: E::LogicOp {
+                        op: t::LogicOp::Not,
+                        args: vec![fact],
+                    },
+                };
+            }
+        }
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(fact);
+        Some(t::LoopGive {
+            ty: self.intern(t::Ty::Proof(id)),
+            local: None,
+        })
     }
 
     /// The `else` block of `while` or `for`, and the entries its tail
