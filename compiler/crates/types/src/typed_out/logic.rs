@@ -724,8 +724,33 @@ impl<'a> Emit<'a> {
                 "`unfold!` of something other than a call of a logic function",
             );
         };
-        if !self.opened_bodies.contains(&callee.item) {
-            self.opened_bodies.push(callee.item);
+        // A trait call still names the interface in the term. Its
+        // equation and body dependency belong to the selected method.
+        let opened = if let Some(site) = self.body.calls.get(&c.index())
+            && self.sigs.fns[site.function.0 as usize]
+                .trait_owner
+                .is_some()
+            && self.sigs.fns[site.function.0 as usize].owner.is_none()
+        {
+            let sig = &self.sigs.fns[site.function.0 as usize];
+            let Some(crate::check::CallImpl::Impl { id, .. }) =
+                site.impls.as_deref().and_then(|is| is.first())
+            else {
+                return unsupported(c, "opening a member without a selected implementation");
+            };
+            let Some(&method) = self.sigs.impls[id.0 as usize]
+                .methods
+                .iter()
+                .find(|m| self.sigs.fns[m.0 as usize].name == sig.name)
+            else {
+                return unsupported(c, "opening an inherited trait default");
+            };
+            self.path(fn_path(self.resolved, self.sigs, method))
+        } else {
+            callee.item
+        };
+        if !self.opened_bodies.contains(&opened) {
+            self.opened_bodies.push(opened);
         }
         Ok(t::Expr {
             node: t::NodeId(n.index()),
