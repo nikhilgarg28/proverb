@@ -132,3 +132,25 @@ fn main() -> u32 needs(Abort) {
 "#,
     );
 }
+
+#[test]
+fn owned_abort_crosses_joins_and_loop_edges() {
+    assert_source_returns_42(
+        r#"
+fn main() -> u32 needs(Abort) {
+    let mut again = true;
+    loop {
+        if again {
+            again = false;
+            let before_continue = false || again;
+            continue;
+        }
+        assert(!again && true);
+        break;
+    }
+    assert(true && true);
+    42
+}
+"#,
+    );
+}
