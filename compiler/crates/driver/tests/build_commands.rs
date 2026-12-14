@@ -6946,3 +6946,41 @@ fn nested_explicit_proofs_must_establish_the_outer_proposition() {
     assert_eq!(wrong.status.code(), Some(1), "{}", text(&wrong));
     assert!(text(&wrong).contains("P0200"), "{}", text(&wrong));
 }
+
+#[test]
+fn partial_move_diagnostics_identify_the_failed_obligation() {
+    let w = Workspace::new();
+    for (page, code, message) in [
+        (
+            include_str!("../../../../diagnostics/P0304.md"),
+            "P0304",
+            "this value is missing a field that was moved out",
+        ),
+        (
+            include_str!("../../../../diagnostics/P0305.md"),
+            "P0305",
+            "the paths reaching this point disagree about which values have been moved",
+        ),
+        (
+            include_str!("../../../../diagnostics/P0306.md"),
+            "P0306",
+            "a mutable argument is missing a value when this function returns",
+        ),
+    ] {
+        for (kind, reject) in [(format!("reject {code}"), true), ("check".into(), false)] {
+            let (_, block) = page.split_once(&format!("```proverb {kind}\n")).unwrap();
+            w.write("case.prvb", block.split_once("```").unwrap().0);
+            let out = w.run(&["check", "--loose", "case.prvb"]);
+            if reject {
+                assert_eq!(out.status.code(), Some(1), "{code}: {}", text(&out));
+                assert!(
+                    text(&out).contains(&format!("error[{code}]: {message}\n")),
+                    "{}",
+                    text(&out)
+                );
+            } else {
+                success(out);
+            }
+        }
+    }
+}
