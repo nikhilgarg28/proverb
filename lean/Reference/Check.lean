@@ -5390,6 +5390,26 @@ partial def unclearTy : Ty → Bool
   | .arrow a b => unclearTy a || unclearTy b
   | _ => false
 
+/-- Check the declared interface even if no use ever selects the
+implementation. A method can inherit a body and an associated type can
+inherit a value. An explicit type declaration must give its own value.
+An example's `..` stands for declarations omitted from its item list. -/
+def missingMember (traitFile : SFile) (decl : Nat) (file : SFile) (items : Nat) : Bool := Id.run do
+  if file.has items "Elided" then return false
+  let some required := traitFile.child decl "ItemList" | return false
+  let supplied := file.nodes items
+  let value (f : SFile) (d : Nat) := (f.nodes d).any fun c => isType (f.kind c)
+  for d in traitFile.nodes required do
+    let k := traitFile.kind d
+    if k != "TypeItem" && k != "FnItem" then continue
+    let some name := (traitFile.child d "Ident").map traitFile.text | continue
+    let own := supplied.find? fun m =>
+      file.kind m == k && (file.child m "Ident").map file.text == some name
+    if k == "FnItem" then
+      if own.isNone && !traitFile.has d "Block" then return true
+    else if !(own.map (value file)).getD (value traitFile d) then return true
+  return false
+
 /-- An implementation's members against their trait's declarations
 (`gen.trait.contract`): own parameters of the same kinds, the same
 receiver, parameters and result, modes and types, with `Self` and the
@@ -5406,6 +5426,8 @@ def memberErrors (w : World) : Array (Nat × String × Nat) := Id.run do
     let declaredFns := ((w.traitMembers[key]?).getD #[]).map (w.fns[·]!)
     let f := w.files[i.file]!.src
     let some items := f.child i.node "ItemList" | continue
+    if missingMember w.files[tfi]!.src tdecl f items then
+      out := out.push (i.file, "P0225", i.node)
     for m in f.nodes items do
       if f.kind m != "FnItem" then continue
       let some own := w.fns.find? (fun s => s.file == i.file && s.node == m) | continue
