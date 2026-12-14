@@ -1474,6 +1474,16 @@ std/prim/isize.prvb:
   530:28 a: Int
   533:31 a: Int
 std/prim/u128.prvb:
+  74:25 self: u128
+  74:35 r: u128
+  77:24 self: u128
+  77:34 r: Option<u128>
+  78:32 v: u128
+  80:28 self: u128
+  80:38 r: u128
+  80:47 o: bool
+  83:27 self: u128
+  83:37 r: u128
   102:24 self: u128
   102:30 n: u32
   102:42 r: Option<u128>
@@ -1645,6 +1655,16 @@ std/prim/u128.prvb:
   491:46 b: Nat
   494:31 a: Nat
 std/prim/u16.prvb:
+  74:25 self: u16
+  74:35 r: u16
+  77:24 self: u16
+  77:34 r: Option<u16>
+  78:32 v: u16
+  80:28 self: u16
+  80:38 r: u16
+  80:46 o: bool
+  83:27 self: u16
+  83:37 r: u16
   102:24 self: u16
   102:30 n: u32
   102:42 r: Option<u16>
@@ -1816,6 +1836,16 @@ std/prim/u16.prvb:
   491:46 b: Nat
   494:31 a: Nat
 std/prim/u32.prvb:
+  74:25 self: u32
+  74:35 r: u32
+  77:24 self: u32
+  77:34 r: Option<u32>
+  78:32 v: u32
+  80:28 self: u32
+  80:38 r: u32
+  80:46 o: bool
+  83:27 self: u32
+  83:37 r: u32
   102:24 self: u32
   102:30 n: u32
   102:42 r: Option<u32>
@@ -1987,6 +2017,16 @@ std/prim/u32.prvb:
   491:46 b: Nat
   494:31 a: Nat
 std/prim/u64.prvb:
+  74:25 self: u64
+  74:35 r: u64
+  77:24 self: u64
+  77:34 r: Option<u64>
+  78:32 v: u64
+  80:28 self: u64
+  80:38 r: u64
+  80:46 o: bool
+  83:27 self: u64
+  83:37 r: u64
   102:24 self: u64
   102:30 n: u32
   102:42 r: Option<u64>
@@ -2158,6 +2198,16 @@ std/prim/u64.prvb:
   491:46 b: Nat
   494:31 a: Nat
 std/prim/u8.prvb:
+  74:25 self: u8
+  74:35 r: u8
+  77:24 self: u8
+  77:34 r: Option<u8>
+  78:32 v: u8
+  80:28 self: u8
+  80:38 r: u8
+  80:45 o: bool
+  83:27 self: u8
+  83:37 r: u8
   102:24 self: u8
   102:30 n: u32
   102:42 r: Option<u8>
@@ -2329,6 +2379,16 @@ std/prim/u8.prvb:
   491:46 b: Nat
   494:31 a: Nat
 std/prim/usize.prvb:
+  74:25 self: usize
+  74:35 r: usize
+  77:24 self: usize
+  77:34 r: Option<usize>
+  78:32 v: usize
+  80:28 self: usize
+  80:38 r: usize
+  80:48 o: bool
+  83:27 self: usize
+  83:37 r: usize
   102:24 self: usize
   102:30 n: u32
   102:42 r: Option<usize>
