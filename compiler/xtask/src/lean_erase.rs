@@ -8,6 +8,7 @@
 //! the two compared as JSON values; where both fail, their messages must
 //! agree.
 
+use crate::chapter13_corpus::Model;
 use proverb_erase::chapter13::Specialization;
 use proverb_erase::{
     Arg, Index, Op, Operand, Overflow, Place, Program, Proj, Root, Stmt, StmtId, Type, TypeId,
@@ -15,9 +16,9 @@ use proverb_erase::{
 };
 use serde_json::{Value as J, json};
 use std::collections::BTreeMap;
+#[cfg(test)]
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 fn tagged(k: &str, v: J) -> J {
     json!({ k: v })
@@ -378,31 +379,11 @@ pub fn compared_policies() -> [(Specialization, &'static str, &'static str, &'st
 }
 
 pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
-    let model = root.join("lean/.lake/build/bin/core-erase");
-    if !model.is_file() {
-        eprintln!("error: this comparison requires `cd lean && lake build core-erase`");
-        return false;
-    }
     let corpus = root.join("litmus-chapter13");
-    let output = match Command::new(&model)
-        .arg(&corpus)
-        .arg(COMPARE_THRESHOLD.to_string())
-        .output()
+    match Model::Erase
+        .output(root, &corpus)
+        .and_then(|bytes| compare_rows(&corpus, &bytes, only, verbose))
     {
-        Ok(o) if o.status.success() => o,
-        Ok(o) => {
-            eprintln!(
-                "error: core-erase failed: {}",
-                String::from_utf8_lossy(&o.stderr)
-            );
-            return false;
-        }
-        Err(e) => {
-            eprintln!("error: {e}");
-            return false;
-        }
-    };
-    match compare_rows(&corpus, &output.stdout, only, verbose) {
         Ok((n, bad)) => {
             println!(
                 "erase: {n} programs compared with the Lean model, each specialized, through shared bodies and under a size threshold, {bad} disagreements"
@@ -414,29 +395,6 @@ pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
             false
         }
     }
-}
-
-fn answers(bytes: &[u8], only: Option<&str>) -> Result<BTreeMap<String, J>, String> {
-    let mut rows = BTreeMap::new();
-    for (i, line) in std::str::from_utf8(bytes)
-        .map_err(|e| e.to_string())?
-        .lines()
-        .enumerate()
-    {
-        let row: J =
-            serde_json::from_str(line).map_err(|e| format!("core-erase line {}: {e}", i + 1))?;
-        let name = row["name"]
-            .as_str()
-            .ok_or_else(|| format!("core-erase line {} has no program name", i + 1))?;
-        if only.is_some_and(|o| !name.contains(o)) {
-            continue;
-        }
-        if rows.contains_key(name) {
-            return Err(format!("core-erase returned {name} twice"));
-        }
-        rows.insert(name.to_owned(), row);
-    }
-    Ok(rows)
 }
 
 /// The model returns exactly one of an IR object or a message and path.
@@ -459,50 +417,11 @@ fn compare_rows(
     only: Option<&str>,
     verbose: bool,
 ) -> Result<(usize, usize), String> {
-    use proverb_core::chapter13::{Fixture, Program, terms};
-    use proverb_store::terms::Store;
-    use std::sync::Arc;
-
-    let mut rows = answers(bytes, only)?;
-    let read =
-        |path: &Path| fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
-    let mut base = Store::new();
-    let prelude = read(&corpus.join("prelude.json"))?;
-    let mut prelude: Program = terms::with_store(&mut base, || serde_json::from_str(&prelude))
-        .map_err(|e| format!("prelude.json: {e}"))?;
-    prelude.freeze();
-    let base = Arc::new(base);
-    // Drive coverage from the fixtures, never from the model's output.
-    let mut paths = fs::read_dir(corpus)
-        .and_then(|dir| {
-            dir.map(|entry| entry.map(|e| e.path()))
-                .collect::<std::io::Result<Vec<_>>>()
-        })
-        .map_err(|e| format!("{}: {e}", corpus.display()))?;
-    paths.sort();
-    let (mut n, mut bad) = (0, 0);
-    for path in paths {
-        if !path.to_string_lossy().ends_with(".accept.json") {
-            continue;
-        }
-        let mut st = Store::over_sealed(base.clone());
-        let text = read(&path)?;
-        let f: Fixture = terms::with_store(&mut st, || serde_json::from_str(&text))
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        let name = f.name.clone();
-        if only.is_some_and(|o| !name.contains(o)) {
-            continue;
-        }
-        let row = rows
-            .remove(&name)
-            .ok_or_else(|| format!("no unique core-erase answer for {name}"))?;
-        let program = f.whole(&mut st, &prelude);
-        let checked = proverb_erase::chapter13::Checked13::new(&mut st, &program)
-            .map_err(|e| format!("{name}: compiler rejected an accepted program: {e}"))?;
-        n += 1;
+    let mut bad = 0;
+    let n = Model::Erase.visit(corpus, bytes, only, |_, name, row, checked| {
         for (policy, ok, error, what) in compared_policies() {
-            let want = outcome(&row, ok, error)?;
-            let got = canonical(&checked, policy);
+            let want = outcome(row, ok, error)?;
+            let got = canonical(checked, policy);
             let agree = match (&want, &got) {
                 (Ok(w), Ok(g)) => *w == g,
                 (Err(w), Err(g)) => w == g,
@@ -526,15 +445,8 @@ fn compare_rows(
                 }
             }
         }
-    }
-    if let Some((name, _)) = rows.first_key_value() {
-        return Err(format!(
-            "the model erased {name}, which the corpus does not hold"
-        ));
-    }
-    if n == 0 {
-        return Err("no matching accepted programs".into());
-    }
+        Ok(())
+    })?;
     Ok((n, bad))
 }
 

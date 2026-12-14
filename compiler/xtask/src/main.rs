@@ -2,6 +2,7 @@
 
 mod backend_bench;
 mod bench;
+mod chapter13_corpus;
 mod configuration_reference;
 mod lean_erase;
 mod messages;
