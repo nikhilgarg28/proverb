@@ -1197,6 +1197,35 @@ fn relay() -> u32 needs(Seat(1), Seat(2)) gives(Seat(1), Seat(2)) {
     }
 
     #[test]
+    fn borrowed_deed_field_keeps_its_parent_and_exact_state() {
+        let charter = include_str!("../tests/charter-laws.prvb")
+            .split("logic fn empty_is_valid")
+            .next()
+            .unwrap()
+            .replace(
+                "use std::perm::Charter;",
+                "use std::perm::{Asset, Charter, Deed};",
+            )
+            .replace("Piece::Empty => _", "Piece::Empty => { _ }");
+        let source = format!(
+            "{charter}\n{}",
+            include_str!("../tests/borrowed-storage.prvb")
+        );
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&source));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let own = own_trees(&resolved, &checked).expect("typed trees");
+        let std = std_trees(&resolved, &checked).expect("std");
+        let st = &mut c::new_store();
+        let env = Env::of(st, 64, &std).with(st, &own);
+        let (p, _) = elaborate_program_with_origins(st, &env, &own).expect("deed read");
+        let mut p = p.after(c::prelude());
+        crate::from_typed::fill_holes(st, &mut p).expect("current deed");
+        c::check::check_program(st, &p).expect("the selected field matches");
+    }
+
+    #[test]
     fn permission_state_has_an_indexed_record_snapshot() {
         let text = r#"
 #[derive(!Discard)]

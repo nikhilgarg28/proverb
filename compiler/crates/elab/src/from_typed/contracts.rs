@@ -342,9 +342,18 @@ pub(super) fn select_record<'a, 'b>(
 ) -> Option<c::LArg> {
     let mut named = None;
     for (unnamed, name, ty) in candidates.rev() {
-        let conflict = |arg: &c::LArg| {
-            matches!(arg, c::LArg::Perm { k, mode: taken }
-            if k == name && (mode != c::Mode::Shr || *taken != c::Mode::Shr))
+        let conflict = |arg: &c::LArg| match arg {
+            c::LArg::Perm { k, mode: taken } => {
+                k == name && (mode != c::Mode::Shr || *taken != c::Mode::Shr)
+            }
+            c::LArg::Place {
+                p: c::Place::Field { p, .. },
+                exclusive,
+            } => {
+                matches!(&**p, c::Place::Loc { x } if x == name)
+                    && (mode != c::Mode::Shr || *exclusive)
+            }
+            _ => false,
         };
         if ty != wanted || reserved.clone().any(conflict) {
             continue;

@@ -2971,6 +2971,15 @@ impl Types<'_> {
         {
             return Ok(v);
         }
+        // Record state is already a logical value. In particular a
+        // charter stake in the public snapshot is the stake itself.
+        if let t::ExprKind::Field { base, .. } = &place.kind
+            && self.record_ty(base.ty)
+            && let t::Ty::Adt { path, .. } = self.d.ty(place.ty)
+            && self.env.logical_adts.contains_key(self.d.path_of(*path))
+        {
+            return self.snapshot(place, s);
+        }
         // a field of a model is the model's field: a logic fn's parameter
         // of a run-time struct type is that struct's model
         if let t::ExprKind::Field { base, field } = &place.kind

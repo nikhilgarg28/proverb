@@ -214,6 +214,8 @@ conversion. The caller cannot supply a representation witness.
   Preserve the exact type when a returned permission gets a name.
 - [x] Invoke erased permission steps in runtime functions and check
   their effect on later runtime calls. Verify the steps erase.
+- [x] Lend the primitive deed stored in a live permission record for
+  validation. Keep the loan on the parent until the call returns.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1366,3 +1368,20 @@ The preceding explicit-argument revision matched the Lean reference
 on 891 programs at each pointer width and 474 erased programs in
 each of the three specialization modes. Workspace Clippy passed
 again after the pointer cases.
+
+### 2026-12-14, borrowed deed fields
+
+A shared argument can read a primitive deed inside a live record.
+The checker instantiates the field's type at the parent's indices
+and saved state. Two shared arguments can borrow the same parent.
+Taking or exclusively borrowing that parent in the same call fails.
+A state field cannot serve as a deed. Neither can a field of an
+already consumed record. For this last new case I initially expected
+a call error. Lookup correctly rejects the absent local earlier.
+
+All 545 Lean behavior examples passed, including eight new cases.
+The 16 exported files matched the focused export. All 20 Rust Core
+tests and 24 selected driver and replay tests passed, including the
+whole-input diagnostic, shared validation, subsequent consumption and
+a rejected use after transfer. Workspace Clippy passed. The source
+test uses a small storage charter and does not read heap bytes.

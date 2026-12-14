@@ -1711,6 +1711,37 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::CheckCall,
                         "{name} is not a permission taken by that mode"
                     );
+                    // Read through the live parent in L. Reserve its
+                    // name, so no other argument can move or mutate it.
+                    if erased
+                        && !exclusive
+                        && let Place::Field { p: base, f } = p
+                        && let Place::Loc { x } = &**base
+                        && let Some(pv) = lookup(&s.perms, x.as_str())
+                    {
+                        let Some((ty, snap)) = k.deed_field(self.st, &pv.ty, pv.snap, f) else {
+                            fail!(Rule::CheckCall, "{x}.{f} is not a deed field")
+                        };
+                        let wanted = k.subst(self.st, &inst, &q.ty);
+                        need!(
+                            k.conv(self.st, &s.logic, &ty, &wanted),
+                            Rule::CheckCall,
+                            "the deed for {name} has another type"
+                        );
+                        need!(
+                            !s.pinned(x),
+                            Rule::CheckEnterPinned,
+                            "the permission {x} is pinned"
+                        );
+                        need!(
+                            !s.perm_held(x, true),
+                            Rule::CheckHold,
+                            "the permission {x} is held by &mut"
+                        );
+                        inst = inst.bind(name, snap);
+                        pu.push((x.clone(), Mode::Shr));
+                        continue;
+                    }
                     let (rp, t, c) = self.place(&s, p)?;
                     let Ty::Logical { ty: a } = t else {
                         fail!(Rule::CheckCall, "the place does not hold a permission")

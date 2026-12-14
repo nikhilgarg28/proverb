@@ -578,6 +578,43 @@ impl StepBody<'_, '_> {
         })
     }
 
+    /// A shared deed field stays inside its parent. Project the declared
+    /// type here to infer the step's indices. Core repeats the projection
+    /// from its own live snapshot and checks the parent loan.
+    fn permission_arg(&mut self, a: &t::Expr, mode: c::Mode) -> R<(c::LArg, c::LogicalTy)> {
+        if mode == c::Mode::Shr
+            && let t::ExprKind::Borrow {
+                place,
+                mode: t::Mode::Shr,
+            } = &a.kind
+            && let t::ExprKind::Field { base, field } = &place.kind
+        {
+            let (x, parent) = self.permission(base, c::Mode::Shr)?;
+            if let c::LogicalTy::Perm { name, indices } = parent
+                && let Some(record) = self.tys.env.records.get(&name)
+                && let Some(ty) = {
+                    let snap = c::terms::mk::var(self.st, &x);
+                    record.deed_field(self.st, &indices, snap, field)
+                }
+            {
+                let p = c::Place::Field {
+                    p: Box::new(c::Place::Loc { x }),
+                    f: field.clone(),
+                };
+                return Ok((
+                    c::LArg::Place {
+                        p,
+                        exclusive: false,
+                    },
+                    ty,
+                ));
+            }
+            return unsupported(a.node, "a field that does not hold a deed");
+        }
+        let (k, ty) = self.permission(a, mode)?;
+        Ok((c::LArg::Perm { k, mode }, ty))
+    }
+
     /// Pass state terms before the owned fields, in declaration order.
     /// The expected result type supplies the stable indices. Core checks
     /// each authority against the supplied state, and returns an equation
@@ -897,7 +934,7 @@ impl StepBody<'_, '_> {
                 Slot::Need(i) => {
                     let need = &step.sig.needs[*i];
                     if need.perm {
-                        let (k, ty) = self.permission(a, need.mode)?;
+                        let (arg, ty) = self.permission_arg(a, need.mode)?;
                         if let (
                             c::LogicalTy::Perm { indices: want, .. },
                             c::LogicalTy::Perm { indices: have, .. },
@@ -909,7 +946,7 @@ impl StepBody<'_, '_> {
                                 logic::first_order_match(&w, &h, &mut solved);
                             }
                         }
-                        largs[*i] = Some(c::LArg::Perm { k, mode: need.mode });
+                        largs[*i] = Some(arg);
                     } else {
                         let t = self.term(a)?;
                         largs[*i] = Some(c::LArg::Term {

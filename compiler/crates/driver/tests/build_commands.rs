@@ -10659,3 +10659,31 @@ fn partial_values_storage_erases_steps_among_runtime_statements() {
         text(&out)
     );
 }
+
+#[test]
+fn partial_values_storage_borrowed_deeds_keep_their_parent() {
+    let w = Workspace::new();
+    let source = format!(
+        "{}\n{}",
+        storage_charter(),
+        include_str!("../../elab/tests/borrowed-storage.prvb")
+    );
+    let check = |program: &str| {
+        w.write("stamp.prvb", program);
+        w.run(&["check", "stamp.prvb", "--chapter13"])
+    };
+    success(check(&source));
+    let moved = source.replace(
+        "    authority\n}",
+        "    let _late = Deed<Piece>::validate(&s.authority);\n    authority\n}",
+    );
+    let out = check(&moved);
+    let why = text(&out);
+    assert!(
+        !out.status.success()
+            && why.contains("P0310")
+            && why.contains("already been moved")
+            && !why.contains("P09"),
+        "{why}"
+    );
+}

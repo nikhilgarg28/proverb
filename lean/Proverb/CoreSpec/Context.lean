@@ -253,6 +253,9 @@ structure Logic (Tm LT : Type) where
   isAbort : LT → Bool
   /-- The type of a permission's snapshot. -/
   permSnap : LT → LT
+  /-- A shared borrow of a primitive deed field in a permission
+  record. Its type is indexed by the parent's current snapshot. -/
+  deedField : LT → Tm → String → Option (LT × Tm) := fun _ _ _ => none
   /-- The type a logical trait value has as a variable of `L`
   (`core.any.held`): a permission type for a logical trait value type,
   none for any other type. -/

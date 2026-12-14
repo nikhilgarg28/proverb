@@ -3374,6 +3374,25 @@ impl<'p> Kernel<'p> {
         self.program.records.iter().find(|r| r.name == name)
     }
 
+    /// A deed has no public state. The record supplies its asset and
+    /// stake, the permission environment supplies the current snapshot.
+    pub(super) fn deed_field(
+        &self,
+        st: &mut Store,
+        parent: &LogicalTy,
+        snap: Tm,
+        field: &str,
+    ) -> Option<(LogicalTy, Tm)> {
+        let LogicalTy::Perm { name, indices } = parent else {
+            return None;
+        };
+        if self.record("Deed").is_some() {
+            return None;
+        }
+        let ty = self.record(name)?.deed_field(st, indices, snap, field)?;
+        Some((ty, c(st, "PUnit.unit", &[1])))
+    }
+
     pub fn perm_snap(&self, st: &mut Store, a: &LogicalTy) -> LogicalTy {
         match a {
             LogicalTy::Perm { name, indices } => match self.record(name) {
@@ -4653,6 +4672,39 @@ impl<'p> Kernel<'p> {
 
     pub fn complete(&self, _t: &Ty) -> bool {
         true
+    }
+}
+
+impl PermRecord {
+    /// Substitute the record indices and its current state simultaneously.
+    /// Earlier proof and permission fields are unavailable under a borrow.
+    /// Never capture a caller's variable with the same name as such a field.
+    pub fn deed_field(
+        &self,
+        st: &mut Store,
+        indices: &[Tm],
+        snap: Tm,
+        field: &str,
+    ) -> Option<LogicalTy> {
+        let d = lookup(&self.fields, field)?;
+        if !matches!(d, LogicalTy::Perm { name, .. } if name == "Deed")
+            || indices.len() != self.indices.len()
+            || d.any_var(st, &|x| self.fields.iter().any(|(f, _)| x == f))
+        {
+            return None;
+        }
+        let mut subst: Vec<_> = self
+            .indices
+            .iter()
+            .zip(indices)
+            .map(|((x, _), &v)| (x.clone(), v))
+            .collect();
+        subst.extend(
+            self.values
+                .iter()
+                .map(|(x, _)| (x.clone(), mk::field(st, snap, x))),
+        );
+        Some(d.subst(st, &subst))
     }
 }
 

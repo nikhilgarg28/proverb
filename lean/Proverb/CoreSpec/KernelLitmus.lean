@@ -2656,7 +2656,52 @@ def receiptEquality (name : String) (stateful : Bool) (rhs expect : String) : Tr
   let body := retTrue [.term (apps (c "Eq.refl" [1]) [state, read "a"])]
   {name, expect, impls := [], sig, body, records := [r]}
 
+/-- A deed depends on both its record's index and current value.
+A successful shared read still permits a later owned open. -/
+def readDeedField (name expect : String) (field : String := "authority")
+    (assetName : String := "id") (old moved : Bool := false) : TraitCase :=
+  let r : PermRecord :=
+    { name := "Stamp", linear := true, indices := [("id", Deeds.asset U)]
+      values := [("value", boolTy)], fields := [("authority", deedOf (v "id") (v "value"))] }
+  let state := KTm.field (v "receipt") "value"
+  let sig : Sig :=
+    { generic := [("id", .ty (Deeds.asset U)), ("other", .ty (Deeds.asset U))]
+      needs := [{name := "receipt", ty := r.type [v "id"], perm := true}]
+      ret := .owned .bool, gives := [("out", deedOf (v "id") state)] }
+  let read (rest : S) := Stmt.erasedCall ["valid"]
+    (rule "validate" [v assetName, if old then no else state])
+    [.place (.field (.loc "receipt") field) false] rest
+  let unpack (rest : S) := Stmt.erasedCall ["d"]
+    {callee := .fn "Stamp::open", indices := [v "id"]} [k "receipt"] rest
+  let result := retTrue [k "d"]
+  let body := if moved then unpack (read result) else read (unpack result)
+  {name, expect, impls := [], sig, body, records := [r]}
+
+/-- The child and the parent are two uses of the same permission.
+Only two shared uses can coexist. -/
+def deedAndParent (name : String) (mode : Mode) (expect : String) : TraitCase :=
+  let loan : Sig :=
+    { erased := true, generic := [("x", .ty (Deeds.asset U))]
+      needs := [{name := "d", mode := .shr, ty := deedOf (v "x") star, perm := true},
+                {name := "r", mode, ty := boxTy, perm := true}]
+      ret := .owned (.tuple []) }
+  let sig : Sig :=
+    { generic := loan.generic, needs := [{name := "owner", ty := boxTy, perm := true}]
+      ret := .owned .bool }
+  let body := Stmt.erasedCall [] {callee := .fn "useBoth", indices := [v "x"]}
+    [.place (.field (.loc "owner") "d") false, .perm "owner" mode] (retTrue [])
+  { name, expect, impls := [], sig, body, fns := [("useBoth", loan)]
+    bodies := [("useBoth", retUnit [])] }
+
 def wrappedCases : List TraitCase := [
+  deedAndParent "a deed and its parent can both be read" .shr "ok",
+  deedAndParent "a deed loan blocks moving its parent" .val "core.check.call",
+  deedAndParent "a deed loan blocks exclusive access to its parent" .mut "core.check.call",
+  readDeedField "a borrowed deed leaves its parent available" "ok",
+  readDeedField "a deed field keeps its asset" "core.check.call" (assetName := "other"),
+  readDeedField "a deed field keeps its state" "core.check.call" (old := true),
+  readDeedField "a state field grants no deed" "core.check.call" (field := "value"),
+  readDeedField "an opened record cannot lend a deed" "core.ctx" (moved := true),
   receiptEquality "agreement of proof-only receipts" false "b" "ok",
   receiptEquality "agreement still checks a missing receipt" false "gone" "core.check.join",
   receiptEquality "agreement of a snapshot with itself" true "a" "ok",

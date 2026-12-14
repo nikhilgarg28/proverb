@@ -2445,6 +2445,18 @@ def logic (P : Program) : Logic KTm KTy where
     | .root _ => .snap (.scalar unitTy)
     | .held m => .ty m
     | _ => .none
+  deedField A t field := do
+    let .perm n is := A | none
+    let r ← P.records.find? (·.name == n)
+    let d ← r.fields.lookup field
+    let .perm "Deed" _ := d | none
+    guard (!(P.records.any (·.name == "Deed")) && is.toList.length == r.indices.length)
+    -- An earlier proof or owned field is not in scope on a shared
+    -- read. Never resolve a free field name against the caller.
+    guard (!d.anyVar (fun x => r.fields.any (·.1 == x)))
+    let σ := (r.indices.map Prod.fst).zip is.toList ++
+      r.values.map fun e => (e.1, KTm.field t e.1)
+    pure (d.subst σ, c "PUnit.unit" [1])
   subst σ A := A.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
   substTm σ t := t.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
   mentionsFinal A := A.anyVar isFinal

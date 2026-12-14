@@ -141,6 +141,15 @@ inductive LArgsOk (erased : Bool) : State Tm LT → Inst Tm LT → List (LArg Tm
           [(v, K.permSnap ((q.after.map (K.subst σ)).getD pv.ty))])
         ((σ.bind q.name pv.snap).bind (finalName q.name) (K.var v)) as qs S2 σ2 ws used pu →
       LArgsOk erased S σ (.perm k .mut :: as) (q :: qs) S2 σ2 ws used ((k, .mut) :: pu)
+  /-- Lending a deed does not open the record or introduce an owned
+  name. Charge the use against the entire parent in `PermsApart`. -/
+  | deedShr {S S2 σ σ2 k f pv A t q as qs ws used pu} :
+      erased = true → q.perm = true → q.mode = .shr → S.perms.lookup k = some pv →
+      K.deedField pv.ty pv.snap f = some (A, t) → K.conv S.logic [] A (K.subst σ q.ty) →
+      ¬ S.pinned k → ¬ S.permHeld k true →
+      LArgsOk erased S (σ.bind q.name t) as qs S2 σ2 ws used pu →
+      LArgsOk erased S σ (.place (.field (.loc k) f) false :: as) (q :: qs)
+        S2 σ2 ws used ((k, .shr) :: pu)
   | placeShr {S S2 σ σ2 p rp A t q as qs ws used pu} :
       q.perm = true → q.mode = .shr → PlaceOk K D S p rp (.logical A) (.whole t) →
       S.canRead K rp → K.conv S.logic [] A (K.subst σ q.ty) →

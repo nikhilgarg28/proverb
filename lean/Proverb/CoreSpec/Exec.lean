@@ -747,6 +747,19 @@ def largs (erased : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsP
     pure (S2, σ2, ws, used, (k, .mut) :: pu)
   | .place p ex :: as, q :: qs, σ => do
     need (q.perm && q.mode == modeOf ex) (err "core.check.call" s!"{q.name} is not a permission taken by that mode")
+    -- A shared deed field is a read through the live permission
+    -- variable. A snapshot alone grants no access to the field.
+    if erased && !ex then
+      if let .field (.loc k) f := p then
+        if let some pv := S.perms.lookup k then
+          let some (A, t) := K.deedField pv.ty pv.snap f |
+            throw (err "core.check.call" s!"{k}.{f} is not a deed field")
+          need (O.conv S.logic [] A (K.subst σ q.ty))
+            (err "core.check.call" s!"the deed for {q.name} has another type")
+          need (!pinned S k) (err "core.check.enter.pinned" s!"the permission {k} is pinned")
+          need (!permHeld S k true) (err "core.check.hold" s!"the permission {k} is held by &mut")
+          let (S2, σ2, ws, used, pu) ← largs erased S as qs (σ.bind q.name t)
+          return (S2, σ2, ws, used, (k, .shr) :: pu)
     let (rp, T, c) ← place K D O S p
     let .logical A := T | throw (err "core.check.call" "the place does not hold a permission")
     let .whole t := c | throw (err "core.check.call" "the place holding the permission is not whole")
