@@ -417,10 +417,29 @@ fn fact(
 
 /// [`facts`], for the `linear` procedure.
 pub(super) fn facts_in_scope(
-    st: &Store,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
     l: &[(String, c::LogicalTy)],
 ) -> Vec<(c::TmTree, c::TmTree)> {
-    facts(st, l)
+    let mut out = facts(st, l);
+    // A released view relates the two lengths at the final snapshot.
+    // Reconnect writes to the initial length using checked list lemmas.
+    for i in 0..out.len() {
+        let Some(("Eq", [1], sides)) = spine(&out[i].1) else {
+            continue;
+        };
+        let [ty, a, b] = sides[..] else { continue };
+        if *ty != konst("Nat") {
+            continue;
+        }
+        for mut len in [a.clone(), b.clone()] {
+            while let Some((old, h)) = super::arrays::slice_length(k, st, l, &len) {
+                out.push((h, c::tree::eq(konst("Nat"), len, old.clone())));
+                len = old;
+            }
+        }
+    }
+    out
 }
 
 /// [`order`] at its usual depth, for the `linear` procedure.
@@ -1272,13 +1291,20 @@ fn bounded_payload(
     let ("List.get", _, args) = spine(t)? else {
         return None;
     };
-    let [_, _, index, _] = args.as_slice() else {
+    let [_, _, index, in_bounds] = args.as_slice() else {
         return None;
     };
     for (x, ty) in l.iter().rev() {
-        let Some(id) = prop_id(ty).filter(|t| matches!(st.tm_view(*t), View::Pi { .. })) else {
+        let Some(id) = prop_id(ty) else { continue };
+        // A slice view carries its length equality and a pointwise
+        // equation. Use the bound on the actual read and transport it
+        // across that equality to read the second list.
+        if !matches!(st.tm_view(id), View::Pi { .. }) {
+            if let Some(proof) = slice_payload(k, st, l, goal, (t, index, in_bounds), x, id) {
+                return Some(proof);
+            }
             continue;
-        };
+        }
         let T::Pi { domain, body } = c::tree::tree(st, id) else {
             continue;
         };
@@ -1314,6 +1340,63 @@ fn bounded_payload(
         }
     }
     empty_index(k, st, l, goal, index)
+}
+
+fn slice_payload(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+    (read, index, bound): (&c::TmTree, &c::TmTree, &c::TmTree),
+    x: &str,
+    id: c::Tm,
+) -> Option<c::TmTree> {
+    use super::holes::instantiate;
+    use c::TmTree as T;
+    let (head, _) = mk::spine(st, id);
+    if mk::as_const(st, head) != Some("And") {
+        return None;
+    }
+    let conjunction = c::tree::tree(st, id);
+    let (_, _, args) = spine(&conjunction)?;
+    let [length, all] = args[..] else { return None };
+    let ("Eq", [1], sides) = spine(length)? else {
+        return None;
+    };
+    let [nat, n, m] = sides[..] else { return None };
+    let T::Pi { body, .. } = all else { return None };
+    let T::Pi { body, .. } = instantiate(body, index) else {
+        return None;
+    };
+    let T::Pi { body, .. } = instantiate(&body, bound) else {
+        return None;
+    };
+    let part = |name| apps(konst(name), [length.clone(), all.clone(), c::tree::var(x)]);
+    let h = forward(
+        nat,
+        n,
+        m,
+        &part("And.left"),
+        c::tree::nat_lt(index.clone(), c::tree::bound(1)),
+        bound.clone(),
+    );
+    let at = instantiate(&body, &h);
+    let ("Eq", [1], args) = spine(&at)? else {
+        return None;
+    };
+    let [ty, lhs, rhs] = args[..] else {
+        return None;
+    };
+    if !matches!(rhs, T::Variant { .. }) || !same(k, st, l, lhs, read) {
+        return None;
+    }
+    let target = instantiate(&abstract_term(goal, read, 0)?, rhs);
+    let p = reflexivity(k, st, l, &target)
+        .or_else(|| super::arrays::after_write(&target, &mut |g| solve_t(k, st, l, &g)))?;
+    let fact = apps(part("And.right"), [index.clone(), bound.clone(), h]);
+    let proof = transport(ty, read, rhs, &fact, abstract_term(goal, read, 1)?, p);
+    let wanted = prop(st, goal);
+    has_type(k, st, l, &proof, &wanted).then_some(proof)
 }
 
 /// Specialize a bounded universal fact about an array at the index we

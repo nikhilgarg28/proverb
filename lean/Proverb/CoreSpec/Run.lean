@@ -322,7 +322,8 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
   | .elem p o _ => do
     let b ← place P fr p
     let i ← asNat (← operand P fr o)
-    if let .parts bs (.array ..) := b then
+    if let .parts bs T := b then
+      unless T matches .array .. | .slice .. do stuck "an element of a tuple of places"
       let some item := bs[i]? | stuck "an element out of bounds"
       return item
     let .at l T len := b | stuck "an element of a tuple of places"
@@ -335,9 +336,16 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
     let s ← sizeM P U
     pure (.at ⟨l.block, l.off + i * s⟩ U none)
   | .range p lo hi _ => do
-    let .at l T len ← place P fr p | stuck "a range of a tuple of places"
+    let base ← place P fr p
     let a ← asNat (← operand P fr lo)
     let b ← asNat (← operand P fr hi)
+    if let .parts bs T := base then
+      let U ← match T with
+        | .array U _ | .slice U => pure U
+        | _ => stuck "a range of a tuple of places"
+      if a > b || b > bs.length then stuck "a range out of bounds"
+      return .parts ((bs.drop a).take (b-a)) (.slice U)
+    let .at l T len := base | stuck "a range of a tuple of places"
     let (U, n, slice) ← match T, len with
       | .array U (.lit n), _ => pure (U, n, CTy.slice U)
       | .slice U, some n => pure (U, n, CTy.slice U)
@@ -563,6 +571,7 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
   | .len p => do
     match ← place P fr p with
     | .at _ (.array _ (.lit n)) _ | .parts _ (.array _ (.lit n)) => pure [.int n]
+    | .parts bs (.slice _) => pure [.int bs.length]
     | .at _ _ (some n) => pure [.int n]
     | _ => stuck "the length of a value P that is not an array"
   | .replace p o => do
@@ -603,8 +612,14 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     let b ← place P fr p
     exec P { fr with names := (x, b) :: fr.names } s
   | .view x _ p ty _ _ s => do
-    let .at l a _ ← place P fr p | stuck "view of a split place"
-    let view ← viewAt P l a (close P fr ty)
+    let .at l a len ← place P fr p | stuck "view of a split place"
+    let b := close P fr ty
+    let view ← match a,b,len with
+      | .slice x, .slice y, some n => do
+        let .parts bs _ ← viewAt P l (.array x (.lit n)) (.array y (.lit n))
+          | stuck "expected elements of a slice"
+        pure (.parts bs b)
+      | _,_,_ => viewAt P l a b
     exec P { fr with names := (x, view) :: fr.names } s
   | .holdCall x f args _ _ _ s => do
     match ← call P fr f args with

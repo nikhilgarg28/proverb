@@ -498,16 +498,23 @@ mod tests {
         // let an exclusive borrower create a hole in a whole value.
         p.types
             .extend([6, 7, 3, 2, 5, 11, 10].map(|i| Type::Pointer(TypeId(i))));
-        for (from, to) in [(12, 13), (14, 15), (17, 18)] {
+        p.types.extend([1, 0, 4].map(|i| Type::Slice(TypeId(i))));
+        p.types
+            .extend([19, 20, 21].map(|i| Type::Pointer(TypeId(i))));
+        for (from, to) in [(12, 13), (14, 15), (17, 18), (22, 23)] {
             p.functions = vec![unary(from, to, Value::SlotArray(read(0)))];
             crate::verify(&p, 1).unwrap();
             p.functions = vec![unary(to, from, Value::SlotArray(read(0)))];
             assert!(crate::verify(&p, 1).is_err());
         }
-        for (from, to) in [(12, 15), (14, 16), (14, 13)] {
+        for (from, to) in [(12, 15), (14, 16), (14, 13), (22, 24), (12, 23), (22, 13)] {
             p.functions = vec![unary(from, to, Value::SlotArray(read(0)))];
             assert!(crate::verify(&p, 1).is_err());
         }
+        // Establish a valid record conversion before mutating its
+        // fields. The previous negative case must not be the failure.
+        p.functions = vec![unary(17, 18, Value::SlotArray(read(0)))];
+        crate::verify(&p, 1).unwrap();
         let original = p.structs.clone();
         p.structs[0].fields[1].ty = TypeId(6);
         p.structs[1].fields[1].ty = TypeId(7);

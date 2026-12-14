@@ -3425,6 +3425,19 @@ impl Types<'_> {
                 let h = self.hole(index.node, t_::nat_lt(i.clone(), n.clone()), "", s)?;
                 Ok(super::arrays::element(element, array, i, n, h))
             }
+            K::Index {
+                base,
+                index,
+                via: None,
+            } if let t::Ty::Slice(elem) = self.d.ty(base.ty) => {
+                let element = self.snapshot_type(e.node, *elem)?;
+                let slice = self.snapshot(base, s)?;
+                let xs = t_::slice_list(self.env.pointer_width, element.clone(), slice);
+                let i = self.term(index, s)?;
+                let n = t_::list_len(element.clone(), xs.clone());
+                let h = self.hole(index.node, t_::nat_lt(i.clone(), n), "", s)?;
+                Ok(t_::apps(t_::c("List.get", &[]), [element, xs, i, h]))
+            }
             // a borrowed place's content is its referent's
             K::Deref { base, via: None } => self.snapshot(base, s),
             _ => unsupported(e.node, "the model of this expression"),

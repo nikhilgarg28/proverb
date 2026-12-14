@@ -6875,6 +6875,108 @@ fn partial_values_full_views_restore_the_final_payload_and_same_storage() {
     let w = Workspace::new();
     for program in [
         r#"
+use std::partial::{Partible, Partial, get, get_mut, open, finish};
+#[derive(Partible)]
+pub struct Pair {pub x: u32, pub y: u32}
+fn loan<T: ?Discard + Partible>(x: T) -> T {
+    let mut s = open<Partial<T>, T>(x);
+    { let _b = &get<Partial<T>, T>(&s); }
+    { let _b = &mut get_mut<Partial<T>, T>(&mut s); }
+    finish<Partial<T>, T>(s)
+}
+fn main() -> u32 {
+    let p = loan(Pair { x: 7, y: 5 });
+    loan(p.x).wrapping_add(p.y)
+}
+"#,
+        r#"
+use std::partial::{Partible, Partial, get_mut, open, finish};
+#[derive(Partible)]
+pub struct Pair {pub x: u32, pub y: u32}
+fn change<T: Partible>(x: T, y: T) -> (z: T)
+    gives(@(z === y))
+{
+    let mut s = open<Partial<T>, T>(x);
+    get_mut<Partial<T>, T>(&mut s) = y;
+    finish<Partial<T>, T>(s)
+}
+fn main() -> u32 {
+    let p = change(Pair { x: 2, y: 4 }, Pair { x: 7, y: 5 });
+    change(1u32, p.x).wrapping_add(p.y)
+}
+"#,
+        r#"
+use std::partial::{Partible, Partial, Slot, get, get_mut, open, finish};
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+impl Partible for Ticket { type Partial = Slot<Ticket>; }
+fn loan<T: ?Discard + Partible>(x: T) -> T {
+    let mut s = open<Partial<T>, T>(x);
+    { let _b = &get<Partial<T>, T>(&s); }
+    { let _b = &mut get_mut<Partial<T>, T>(&mut s); }
+    finish<Partial<T>, T>(s)
+}
+fn main() -> u32 {
+    let Ticket { x } = loan(Ticket { x: 12 });
+    x
+}
+"#,
+        r#"
+use std::partial::{Slot, get_mut};
+fn change(s: &mut [Slot<u32>], i: usize) -> u32
+    needs(@(i < s.len()), @(forall |k: Nat| k < s.len() ==> matches!(s[k], Slot::Full(_))))
+    gives(@(final!(s).len() === s.len()),
+          @(forall |k: Nat| k < final!(s).len() ==> matches!(final!(s)[k], Slot::Full(_))),
+          @(final!(s)[i] === Slot::Full(12)))
+{
+    { let a = &mut get_mut<[Slot<u32>], [u32]>(&mut s); a[i] = 12; }
+    s[i].get()
+}
+fn main() -> u32 {
+    let mut s = [Slot::Full(4u32), Slot::Full(7u32), Slot::Full(9u32)];
+    change(&mut s[1..3], 1)
+}
+"#,
+        r#"
+use std::partial::{Slot, get, get_mut};
+pub fn touch(s: &mut [Slot<u32>]) -> u32
+    needs(@(s.len() > 0), @(forall |i: Nat| i < s.len() ==> matches!(s[i], Slot::Full(_))))
+    gives(@(forall |i: Nat| i < final!(s).len() ==> matches!(final!(s)[i], Slot::Full(_))))
+{
+    get_mut<[Slot<u32>], [u32]>(&mut s)[0] = 12;
+    get<[Slot<u32>], [u32]>(&s)[0]
+}
+fn main() -> u32 {
+    let mut s = [Slot::Full(6u32); 2];
+    touch(&mut s[0..2])
+}
+"#,
+        r#"
+use std::partial::{Slot, get};
+pub fn read(s: &[Slot<u32>]) -> u32
+    needs(@(s.len() > 0), @(forall |i: Nat| i < s.len() ==> matches!(s[i], Slot::Full(_))))
+{ get<[Slot<u32>], [u32]>(&s)[0] }
+fn main() -> u32 {
+    let s = [Slot::Full(12u32);2];
+    read(&s[0..2])
+}
+"#,
+        r#"
+use std::partial::{Slot, get};
+fn main() -> u32 {
+    let s: [Slot<u32>; 0] = [];
+    let a = &get<[Slot<u32>], [u32]>(&s[0..0]);
+    if a.len() == 0 { 12 } else { 0 }
+}
+"#,
+        r#"
+fn main() -> u32 {
+    let mut s = [3u32, 4, 6];
+    { let a = &mut s[1..3]; a[0] = 12; }
+    s[1]
+}
+"#,
+        r#"
 use std::partial::{Partible, Partial, get_mut};
 #[derive(Partible)]
 pub struct Packet { pub data: [u32; 2] }
@@ -7038,6 +7140,117 @@ fn main() -> u32 {
 fn partial_values_full_views_require_the_right_pair_mode_and_snapshot() {
     let w = Workspace::new();
     for (program, code, detail) in [
+        (
+            r#"
+use std::partial::{Partible, Partial, get};
+pub fn unknown<T: Partible>(s: &Partial<T>) {
+    let _b = &get<Partial<T>, T>(&s);
+}
+fn main() -> u32 { 12 }
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Partible, Partial, get_mut, open, finish};
+#[derive(Partible)]
+pub struct Pair {pub x: u32, pub y: u32}
+fn change<T: Partible>(x: T, y: T) -> (z: T)
+    gives(@(z === x))
+{
+    let mut s = open<Partial<T>, T>(x);
+    get_mut<Partial<T>, T>(&mut s) = y;
+    finish<Partial<T>, T>(s)
+}
+fn main() -> u32 {
+    let p = change(Pair { x: 2, y: 4 }, Pair { x: 7, y: 5 });
+    change(1u32, p.x).wrapping_add(p.y)
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get_mut};
+fn change(s: &mut [Slot<u32>], i: usize) -> u32
+    needs(@(i < s.len()), @(forall |k: Nat| k < s.len() ==> matches!(s[k], Slot::Full(_))))
+    gives(@(final!(s).len() === s.len()),
+          @(forall |k: Nat| k < final!(s).len() ==> matches!(final!(s)[k], Slot::Full(_))),
+          @(final!(s)[i] === Slot::Full(11)))
+{
+    { let a = &mut get_mut<[Slot<u32>], [u32]>(&mut s); a[i] = 12; }
+    s[i].get()
+}
+fn main() -> u32 {
+    let mut s = [Slot::Full(4u32), Slot::Full(7u32), Slot::Full(9u32)];
+    change(&mut s[1..3], 1)
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get};
+pub fn read(s: &[Slot<u32>], i: usize) -> u32
+    needs(@(forall |k: Nat| k < s.len() ==> matches!(s[k], Slot::Full(_))))
+{ get<[Slot<u32>], [u32]>(&s)[i] }
+fn main() -> u32 { 12 }
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get, get_mut};
+pub fn touch(s: &mut [Slot<u32>])
+{
+    { let _p = &get<[Slot<u32>], [u32]>(&s); }
+    { let _p = &mut get_mut<[Slot<u32>], [u32]>(&mut s); }
+}
+fn main() -> u32 { 12 }
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get};
+fn main() -> u32 {
+    let s = [Slot::Full(7u32), Slot::Empty, Slot::Full(1u32)];
+    get<[Slot<u32>], [u32]>(&s[1..3])[0]
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot,get_mut};
+pub fn read(s: &mut [Slot<u32>]) -> u32
+    needs(@(s.len() > 0), @(forall |i: Nat| i < s.len() ==> matches!(s[i], Slot::Full(_))))
+{
+    let _a = &mut get_mut<[Slot<u32>], [u32]>(&mut s);
+    s[0].get()
+}
+fn main() -> u32 { 12 }
+"#,
+            "P0307",
+            "held by &mut",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get};
+fn main() -> u32 {
+    let s = [Slot::Full(7u32),Slot::Full(12u32),Slot::Full(1u32)];
+    get<[Slot<u32>], [u64]>(&s[1..3])[0]
+}
+"#,
+            "P0225",
+            "these types do not form a checked view",
+        ),
         (
             r#"
 use std::partial::{Partible, Partial, get_mut};

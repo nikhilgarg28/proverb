@@ -2278,6 +2278,25 @@ def partOf : KTm → RProj KTm → KTm
 /-- `usize`'s largest value. -/
 def Program.usizeMax (P : Program) : Nat := 2 ^ P.usize - 1
 
+/-- Restore the contents of a borrowed range without changing the
+parent's extent. Walk the new elements in order, updating the list at
+successive indices. Each step reuses the ordinary element-write lemma
+for the parent's size proof. Clip at hi so no fact about an adjacent
+range depends on the contents of the new snapshot. -/
+def splice (E R L t lo hi xs : KTm) : KTm :=
+  let updates := apps (c "List.take") [E, apps (c "Nat.sub") [hi,lo], xs]
+  let T := seqTy E R
+  let F := KTm.pi (c "Nat") (.pi T T)
+  let base := KTm.lam (c "Nat") (.lam T (.bound 0))
+  -- Under x, tail, ih, index, parent.
+  let l := seqList E R (.bound 0)
+  let f := KTm.lam E (.bound 5)
+  let ys := apps (c "List.modify") [E,l,.bound 1,f]
+  let h := apps (c "List.modify_keeps") [E,L,l,.bound 1,f,seqProof E R (.bound 0)]
+  let next := apps (.bound 2) [.app (c "Nat.succ") (.bound 1),seqMk E R ys h]
+  let step := KTm.lam E (.lam (listTy E) (.lam F (.lam (c "Nat") (.lam T next))))
+  apps (c "List.rec" [1]) [E,.lam (listTy E) F,base,step,updates,lo,t]
+
 def logic (P : Program) : Logic KTm KTy where
   var := .var
   hasType L t A := accepted (check P L t A) = true
@@ -2334,6 +2353,12 @@ def logic (P : Program) : Logic KTm KTy where
         seqMk E R (apps (c "List.modify") [E, l, i, f])
           (apps (c "List.modify_keeps") [E, L, l, i, f, seqProof E R t])
       | none => .unrepresented "an element of a value that is not an array or a slice"
+    | T, t, .range lo hi, g =>
+      match seqParts P T with
+      | some (E, R, L, _) =>
+        let xs := seqList E (sliceRange P.usize E) (g (partOf t (.range lo hi)))
+        splice E R L t lo hi xs
+      | none => .unrepresented "a range of a value that is not an array or a slice"
     | _, t@(.variant (.enum name variants) v _), .payload w, g =>
       match variants.toList.lookup v with
       | some (.record _ fields) =>
@@ -2895,7 +2920,21 @@ def viewFields (P : Program) : Nat → Ty → Ty → KTm → KTm → Option (KTm
 
 def slotView (P : Program) (a b : Ty) (s v : KTm) : Option (KTy × KTy) := do
   if let some facts := slotArray P a b s v then return facts
-  guard (validLayout P a && validLayout P b && companionPair P 64 a b)
+  guard (validLayout P a && validLayout P b)
+  if let (.slice x, .slice y) := (a,b) then
+    guard (companionPair P 64 x y)
+    let K := logic P
+    let n := K.count a s
+    let m := K.count b v
+    -- Only the input bound exists at entry. The payload equation
+    -- relates two lists, so each read has its own bounds evidence.
+    let (tag,_) ← viewFields P 64 x y (K.elem a s (.bound 1) (.bound 0)) (c "Unit.unit")
+    let (hx,hy) := (K.elem a s (.bound 2) (.bound 1), K.elem b v (.bound 2) (.bound 0))
+    let (_,eqn) ← viewFields P 64 x y hx hy
+    let all := fun p => KTm.pi (c "Nat") (.pi (natLt (.bound 0) n) p)
+    return (.ty (all tag), .ty (andProp (eq (c "Nat") n m)
+      (all (.pi (natLt (.bound 1) m) eqn))))
+  guard (companionPair P 64 a b)
   let (tags,eqns) ← viewFields P 64 a b s v
   return (.ty tags, .ty eqns)
 
@@ -2925,7 +2964,7 @@ def decls (P : Program) : Decls KTm KTy where
   anyType T := anyTypeOk P T = true
   partible := partible P
   slotArray := slotArray P
-  slotView := slotView P
+  slotView a b s v := partible P a b s v <|> slotView P a b s v
   emptyArray L T t := emptyArray P L T t = true
   emptyConstruction T t := emptySnapshot P 64 T = some t
   droppable T := isDroppable P T = true

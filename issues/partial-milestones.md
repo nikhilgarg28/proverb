@@ -91,8 +91,13 @@ conversion. The caller cannot supply a representation witness.
 - [x] Use individual full element facts in a derived array field
   or a literal to prove a quantified loan for small concrete lengths.
   Keep unbounded and symbolic lengths on the quantified path.
-- [ ] Extend same-mode loans to slices. Preserve bounds, length and
-  payload identity on return.
+- [x] Borrow an abstract companion through a Partible bound. Preserve a
+  linear payload and prove that replacing it supersedes the old value.
+- [x] Extend same-mode loans to slices. Prove the final length, all full
+  tags and the exact updated payload for a dynamic index on a slice
+  parameter. Support reads of concrete subranges with a nonzero start.
+- [ ] Recover element facts in the parent after a mutable subrange loan.
+  Check both the updated element and its untouched neighbors.
 - [ ] Eliminate extra Cranelift stack traffic on projected reads and
   writes through full aggregate loans.
 
@@ -709,3 +714,21 @@ one element at a time, a four-element field and a standalone array
 literal each returned 12 on LLVM, Cranelift and C in release. Leaving
 one field element empty still failed with P0312. Before this change
 the complete two-element record also failed with P0312.
+
+### 2026-12-13, generic and slice loans
+
+For a generic companion the checked relation in the Partible bound
+provides both the entry proof and the payload at release. A slice
+loan additionally records equal lengths. Each payload equation has
+separate bounds evidence for the source and the loan. Writing through
+a subrange updates the parent snapshot at the original offset.
+
+The three focused driver tests pass. A linear ticket passed through
+shared and mutable generic loans on all three release backends. A
+slice parameter retained the new payload at a dynamic index. Claiming
+the old value or borrowing a range containing a hole failed with P0312.
+The executable model and compiler agree on all nine new Core cases.
+The placement sweep passed all 2,200 calls. The shared subrange read
+matches its direct control on LLVM. Cranelift adds 51 bytes with no
+additional call. Reads through the parent of a mutable slot subrange
+still need a proof relating its indices to the final slice.

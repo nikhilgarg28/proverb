@@ -61,6 +61,51 @@ fn array_list(t: &c::TmTree) -> Option<(c::TmTree, c::TmTree, c::TmTree)> {
     (rebuilt == *t).then(|| (e.clone(), n.clone(), x.clone()))
 }
 
+/// A checked length equation for a concrete subrange or for the
+/// previous snapshot of a slice after an element write.
+pub(super) fn slice_length(
+    kern: &k::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> Option<(c::TmTree, c::TmTree)> {
+    let (length, args) = spine(t);
+    let [m, xs] = args[..] else { return None };
+    if !is_const(length, "List.length") {
+        return None;
+    }
+    let (op, parts) = spine(projected(xs));
+    // A concrete subrange can use the same bounded proof search
+    // as an array literal. Require conversion, since an abstract
+    // underlying list need not compute to the suggested length.
+    if is_const(op, "List.drop")
+        && let [_, lo, prefix] = parts[..]
+        && let (take, args) = spine(prefix)
+        && is_const(take, "List.take")
+        && let [_, hi, _] = args[..]
+        && let (c::TmTree::Nat { n: lo }, c::TmTree::Nat { n: hi }) = (projected(lo), projected(hi))
+    {
+        let size = t_::nat(hi.parse::<u128>().ok()?.checked_sub(lo.parse().ok()?)?);
+        if super::search::same(kern, st, l, t, &size) {
+            let proof = t_::apps(t_::c("Eq.refl", &[1]), [t_::c("Nat", &[]), size.clone()]);
+            return Some((size, proof));
+        }
+    }
+    let [e, old, i, f] = parts[..] else {
+        return None;
+    };
+    if !is_const(op, "List.modify") || e != m {
+        return None;
+    }
+    Some((
+        t_::list_len(e.clone(), old.clone()),
+        t_::apps(
+            t_::c("List.length_modify", &[]),
+            [e.clone(), old.clone(), i.clone(), f.clone()],
+        ),
+    ))
+}
+
 /// `len(M, xs) = n` where `xs` is an array's list or its elements mapped
 /// to their models, with its proof: `(n, proof)`. Where `xs` maps a list
 /// that is no array's, `n` is that list's length. `len` is the prelude's
@@ -85,6 +130,13 @@ fn array_length(
     };
     if let Some((e, n, x)) = array_list(xs) {
         return (*m == e && is_length(st)).then(|| (n.clone(), snd(&e, &n, &x)));
+    }
+    // A slice keeps its length on an element write. Its snapshot
+    // only carries a size bound, so transport along the length lemma.
+    if is_const(head, "List.length")
+        && let Some(pair) = slice_length(kern, st, l, t)
+    {
+        return Some(pair);
     }
     // `map f (list of x)`
     let (rh, ra) = spine(xs);
@@ -277,6 +329,12 @@ pub(super) fn at_lengths<E>(
         Some(p) => p,
         None => prove(st, at_n),
     };
+    // For a concrete range this is conversion. Abstracting the
+    // length in an Eq.rec motive would detach a dependent List.get
+    // from the only bound under which it is well typed.
+    if is_const(spine(&h).0, "Eq.refl") {
+        return Some(p);
+    }
     Some(p.map(|p| transport(&t_::c("Nat", &[]), &len, &n, &h, body, p)))
 }
 
@@ -428,6 +486,7 @@ pub(super) fn after_write(
                 }
             }
             T::Model { t, .. } => target = t,
+            T::Variant { values, .. } if values.len() == 1 => target = &values[0],
             T::App { .. } => {
                 let (head, args) = spine(target);
                 if is_const(head, "PSigma.fst")

@@ -6972,6 +6972,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Kind::Adt(id, args), _) if self.cx.reader.std().is_lang(id, "slot") => {
                 self.tys.list(args) == [b]
             }
+            (Kind::Slice(x), Kind::Slice(y)) => self.view_pair(x, y, fuel),
             (Kind::Array(x, Some(n)), Kind::Array(y, Some(m))) => {
                 n == m && self.view_pair(x, y, fuel)
             }
@@ -7137,11 +7138,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let partial = self.projections_resolved(partial);
         let whole = self.projections_resolved(whole);
         let sigs = self.cx.sigs;
+        let abstract_pair = match self.kind(partial) {
+            Kind::Associated(owner, member, params) if matches!(self.kind(whole), Kind::Param(_)) => {
+                reader.std().is_lang(owner, "partible")
+                    && self.tys.list(params) == [whole]
+                    && sigs.traits.get(&owner).is_some_and(|tr|
+                        matches!(tr.associated.as_slice(), [a] if a.token == member && a.name == "Partial"))
+                    && self.available_method_bounds(whole).iter().any(|b|
+                        b.interface == owner && b.arguments.is_empty())
+            }
+            _ => false,
+        };
         if view {
             // Keep the standard accessor's parameter and result modes.
             // Only the checked pointwise relation may change their types.
             if let [arg] = args
-                && self.view_pair(partial, whole, 64)
+                && (abstract_pair || self.view_pair(partial, whole, 64))
             {
                 let f = &sigs.fns[leaf.0 as usize];
                 let [p] = f.params.as_slice() else {
@@ -7176,18 +7188,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // The dictionary fixes both types, even though neither layout
         // is known here. A name match or an unrelated bound is not enough.
         if let [arg] = args
-            && matches!(self.kind(whole), Kind::Param(_))
-            && let Kind::Associated(owner, member, params) = self.kind(partial)
-            && reader.std().is_lang(owner, "partible")
-            && self.tys.list(params) == [whole]
-            && sigs.traits.get(&owner).is_some_and(|tr|
-                matches!(tr.associated.as_slice(), [a] if a.token == member && a.name == "Partial"))
-            && self.available_method_bounds(whole).iter().any(|b|
-                b.interface==owner && b.arguments.is_empty())
+            && abstract_pair
         {
-            let (ty,result) = if opening { (whole,partial) } else { (partial,whole) };
-            self.check(*arg,Some(&Exp { ty, why:None }));
-            self.partial_conversions.insert(n.index(),opening);
+            let (ty, result) = if opening {
+                (whole, partial)
+            } else {
+                (partial, whole)
+            };
+            self.check(*arg, Some(&Exp { ty, why: None }));
+            self.partial_conversions.insert(n.index(), opening);
             return Some(result);
         }
         // A symbolic or large array cannot be expanded into a source

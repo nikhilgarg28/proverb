@@ -198,6 +198,28 @@ fn change() -> u32 {
 }
 ```
 
+The same functions work for an abstract `Partial<T>` opened from
+`T: Partible` and for slices. In the slice case a single quantified
+precondition covers the elements. After the loan ends, the caller can
+read the updated slot at the original index.
+
+```proverb
+use std::partial::{Slot, get_mut};
+
+fn change(s: &mut [Slot<u32>], i: usize) -> u32
+    needs(@(i < s.len()),
+          @(forall |k: Nat| k < s.len() ==> matches!(s[k], Slot::Full(_))))
+    gives(@(final!(s).len() === s.len()),
+          @(final!(s)[i] === Slot::Full(12)))
+{
+    {
+        let values = &mut get_mut<[Slot<u32>], [u32]>(&mut s);
+        values[i] = 12;
+    }
+    s[i].get()
+}
+```
+
 An individual full slot can still lend its payload when its siblings
 are empty. Borrowing the whole product requires every field to be
 visible and full. A mutable loan cannot turn a whole value into a

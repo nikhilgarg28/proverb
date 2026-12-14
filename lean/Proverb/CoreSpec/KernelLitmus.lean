@@ -2409,7 +2409,18 @@ def seqCases : List TraitCase :=
       (.call { callee := .fn "put" } [.mut (.elem (loc "a") (ixc i) (embed (numeralLe (i + 1) 3)))] [] ["h"] []) rest)
   let case (name : String) (sig : Sig) (body : S) (expect : String) : TraitCase :=
     { name, sig, body, expect }
-  [case "a slice's len is its list's length" (lenSig (listLen E8 sList))
+  let restore (i want : Nat) : S :=
+    let sub := Place.range (loc "a") (ixc 1) (ixc 3)
+      (apps (c "And.intro") [natLe (.nat 1) (.nat 3), natLe (.nat 3) (.nat 3),
+        embed (numeralLe 1 3), embed (numeralLe 3 3)])
+    let index := Place.elem (loc "b") (ixc 0) (embed (numeralLe 1 2))
+    withArray 3 lit (.hold "b" true sub [] (.var "old" u32
+      (.assign (loc "old") (.replace index (u32c 12))
+        (.release "b" [] (readAt i (refl E32 (intConst want 32 false)))))))
+  [case "a range write updates its parent" (u32Main 12) (restore 1 12) "ok",
+   case "a range write preserves its neighbor" (u32Main 1) (restore 0 1) "ok",
+   case "a range write invalidates the old payload" (u32Main 2) (restore 1 2) "core.check.join",
+   case "a slice's len is its list's length" (lenSig (listLen E8 sList))
      (lenBody (loc "s") (refl (c "Nat") (listLen E8 sList))) "ok",
    case "a slice's len said to be zero" (lenSig (.nat 0))
      (lenBody (loc "s") (refl (c "Nat") (.nat 0))) "core.check.join",
@@ -2495,9 +2506,12 @@ def slot (t : Ty) : Ty := .named "Slot" [t] []
 
 /-- `@(s === Full(..))` at a `Slot` of payload snapshot type `A`: its
 `cases` into `Bool` is `true` (`isVariant`). -/
-def slotIs (A : KTm) (s : KTm) (want : String) : KTy :=
-  let shape : Shape := .enum "Slot" (.ofList
-    [("Empty", positional "Slot::Empty" []), ("Full", positional "Slot::Full" [.scalar A])])
+def slotShape (A : KTm) (name : String) : Shape :=
+  .enum name (.ofList
+    [("Empty", positional (name ++ "::Empty") []), ("Full", positional (name ++ "::Full") [.scalar A])])
+
+def slotIs (A : KTm) (s : KTm) (want : String) (name := "Slot") : KTy :=
+  let shape := slotShape A name
   let arm (w : String) (fields : List KTm) : KTm :=
     fields.foldr (fun d body => .lam d body) (c (if w == want then "Bool.true" else "Bool.false"))
   .ty (eq (c "Bool") (.cases shape s (c "Bool") (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
@@ -2506,7 +2520,7 @@ def slotIs (A : KTm) (s : KTm) (want : String) : KTy :=
 /-- The same abstract function runs in the source interpreter and after
 both shared and specialized erasure. The second proof names an equation
 about the payload, which cannot establish fullness. -/
-def partibleRoundTrip (name h expect : String) : TraitCase :=
+def partibleRoundTrip (name h expect : String) (loan : Option Bool := none) : TraitCase :=
   let t : Ty := .param "T"
   let a : Ty := .assoc partibleTrait "Partial" [t] []
   let tr : TraitDecl :=
@@ -2519,8 +2533,15 @@ def partibleRoundTrip (name h expect : String) : TraitCase :=
   let sig : Sig :=
     { typeParams := [{name := "T", maybeLinear := true, bounds := [{trait := partibleTrait}]}]
       params := [("x", .val, t)], ret := .owned t }
+  let endProof := match loan with
+    | some true => "%7"
+    | some false => "%1"
+    | none => h
   let finish : S := .var "out" t (.assign (loc "out")
-    (.partible (.move (loc "staged")) t (some (v h))) (.ret (.move (loc "out")) []))
+    (.partible (.move (loc "staged")) t (some (v endProof))) (.ret (.move (loc "out")) []))
+  let finish : S := match loan with
+    | none => finish
+    | some ex => .view "b" ex (loc "staged") t (v h) [] (.release "b" [] finish)
   let convert : S := .var "staged" a (.assign (loc "staged")
     (.partible (.move (loc "x")) a none) finish)
   let call : S := .var "r" u32 (.assign (loc "r")
@@ -2560,6 +2581,26 @@ def recordView (name : String) (designated : Bool) (h expect : String) : TraitCa
     impls := if designated then [i] else []
     sig := {ret := .owned u32}, body }
 
+/-- A borrowed slice has a dynamic bound. Its caller supplies each
+tag at exactly that bound, even when the body only reads the length. -/
+def sliceView (name : String) (ex : Bool) (want expect : String) : TraitCase :=
+  let d := {slotDecl true with name := "std::partial::Slot"}
+  let t : Ty := .slice (.named d.name [u32] [])
+  let A := intTy 32 false
+  let E := Shape.asType (some (slotShape A d.name))
+  let xs := seqList E (sliceRange 64 E) (v "s")
+  let x := apps (c "List.get") [E, xs, .bound 1, .bound 0]
+  let tag := match slotIs A x want d.name with
+    | .ty t => t
+    | _ => c "False"
+  let full := KTm.pi (c "Nat") (.pi (natLt (.bound 0) (listLen E xs)) tag)
+  let body : S := .view "b" ex (loc "s") (.slice u32) (v "h") []
+    (.var "n" usz (.assign (loc "n") (.len (loc "b"))
+      (.release "b" [] (.ret (.copy (loc "n")) []))))
+  { name, expect, enums := [d], body
+    sig := { params := [("s", if ex then .mut else .shr, t)]
+             needs := [{name := "h", ty := .ty full}], ret := .owned usz } }
+
 def unionCases : List TraitCase :=
   let readSig (want : String) : Sig :=
     { params := [("s", .val, slot .bool)], needs := [{ name := "h", ty := slotIs boolTy (v "s") want }]
@@ -2596,7 +2637,13 @@ def unionCases : List TraitCase :=
       (.assign (loc "s") (.slotArray (.copy (loc "a")) slots none)
         (.view "b" ex (loc "s") a (v h) [] body)))
     case_ name (slotDecl true) { ret := .owned u32 } prog expect
-  [ recordView "record view restores the final field" true "%7" "ok",
+  [ partibleRoundTrip "abstract shared view keeps the payload" "%1" "ok" (some false),
+    partibleRoundTrip "abstract mutable view restores fullness" "%1" "ok" (some true),
+    partibleRoundTrip "abstract view requires fullness" "%2" "core.check.select" (some true),
+    sliceView "shared slice view reads its length" false "Full" "ok",
+    sliceView "mutable slice view restores its elements" true "Full" "ok",
+    sliceView "slice view rejects empty elements" true "Empty" "core.check.select",
+    recordView "record view restores the final field" true "%7" "ok",
     recordView "record view rejects a lookalike" false "%7" "core.check.select",
     recordView "record view rejects stale fullness" true "%1" "core.check.select",
     loan "mutable array view restores the changed payload" true "%1" false "ok",

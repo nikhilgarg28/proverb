@@ -351,7 +351,7 @@ impl<'a> Emit<'a> {
         }
         if self.final_path(list)
             && let Some(&ty) = self.body.exprs.get(&base.index())
-            && matches!(self.view.kind(ty), Kind::Array(..))
+            && matches!(self.view.kind(ty), Kind::Array(..) | Kind::Slice(_))
         {
             return Ok(Some(Box::new(t::Expr {
                 ty: self.ty(base, ty)?,
@@ -400,7 +400,7 @@ impl<'a> Emit<'a> {
         // Modeling the outer row first would lose the bounds and
         // variant information needed at the innermost subscript.
         let slots = self.body.exprs.get(&base.index()).is_some_and(|&ty| {
-            let Kind::Array(mut elem, _) = self.view.kind(ty) else {return false};
+            let (Kind::Array(mut elem, _) | Kind::Slice(mut elem)) = self.view.kind(ty) else {return false};
             while let Kind::Array(child, _) = self.view.kind(elem) {
                 elem = child;
             }
@@ -427,15 +427,18 @@ impl<'a> Emit<'a> {
         let saved = captured.is_some();
         if (saved || self.returning.is_some() || slots)
             && let Some(array) = captured.or(self.indexed_snapshot(base, &list)?)
-            && let t::Ty::Array {
-                elem: element,
-                ref len,
-            } = self.tys[array.ty.0 as usize]
-            && match (&index.kind, len) {
-                (t::ExprKind::Lit(t::Lit::Int(raw)), t::LenKey::Lit(n_elems)) => {
-                    raw.parse::<u128>().is_ok_and(|i| i < u128::from(*n_elems))
+            && let Some(element) = match &self.tys[array.ty.0 as usize] {
+                t::Ty::Slice(element) if slots => Some(*element),
+                t::Ty::Array { elem: element, len } => {
+                    let direct = match (&index.kind, len) {
+                        (t::ExprKind::Lit(t::Lit::Int(raw)), t::LenKey::Lit(n_elems)) => {
+                            raw.parse::<u128>().is_ok_and(|i| i < u128::from(*n_elems))
+                        }
+                        _ => saved || slots || matches!(len, t::LenKey::Param(_)),
+                    };
+                    direct.then_some(*element)
                 }
-                _ => saved || slots || matches!(len, t::LenKey::Param(_)),
+                _ => None,
             }
         {
             let node = t::NodeId(n.index());
@@ -516,9 +519,11 @@ impl<'a> Emit<'a> {
             }
             K::MethodCall if self.builtin_len(n).is_some() => {
                 let recv = self.builtin_len(n).expect("checked above");
-                t::ExprKind::Len {
-                    base: Box::new(self.term(recv)?),
-                }
+                let list = self.term(recv)?;
+                let base = self
+                    .indexed_snapshot(recv, &list)?
+                    .unwrap_or_else(|| Box::new(list));
+                t::ExprKind::Len { base }
             }
             K::CallExpr | K::MethodCall => {
                 let kind = self.logic_call(n)?;

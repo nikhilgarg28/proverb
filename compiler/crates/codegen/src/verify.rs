@@ -421,7 +421,11 @@ impl Verify<'_> {
                 if let (Type::Pointer(a), Type::Pointer(b)) =
                     (&self.p.types[source.0], &self.p.types[expected.0])
                 {
-                    if !self.companion_fields(*a, *b, 64) {
+                    let compatible = match (&self.p.types[a.0], &self.p.types[b.0]) {
+                        (Type::Slice(x), Type::Slice(y)) => self.companion_fields(*x, *y, 64),
+                        _ => self.companion_fields(*a, *b, 64),
+                    };
+                    if !compatible {
                         return Err("incompatible slot view".into());
                     }
                     return Ok(expected);

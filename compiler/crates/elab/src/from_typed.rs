@@ -7574,14 +7574,17 @@ impl<'a> Body<'a> {
                 })
             }
             K::Index { .. } => unsupported(e.node, "an overloaded index"),
-            // `a[lo..hi]` of a built-in array: the range place, its bound
-            // `lo <= hi && hi <= len` a hole (`elab.element`,
-            // `core.check.element`). A missing start is 0 and a missing end
-            // the array's length. A slice's length waits on the model of
-            // sequences, as for an element.
+            // A missing start is zero. Read the current length for
+            // an omitted end on a slice or a const-parameter array.
+            // Core checks lo <= hi <= len (`core.check.element`).
             K::IndexRange { base, start, end } => {
-                let t::Ty::Array { len, .. } = self.tys.d.ty(base.ty) else {
-                    return unsupported(e.node, "a range of a slice");
+                let length = match self.tys.d.ty(base.ty) {
+                    t::Ty::Array {
+                        len: t::LenKey::Lit(n),
+                        ..
+                    } => Some(*n),
+                    t::Ty::Array { .. } | t::Ty::Slice(_) => None,
+                    _ => return unsupported(e.node, "a range of this type"),
                 };
                 let width = self.tys.env.pointer_width;
                 let constant = |n: u64| c::Operand::Const {
@@ -7592,10 +7595,6 @@ impl<'a> Body<'a> {
                         size: true,
                     },
                 };
-                let length = match len {
-                    t::LenKey::Lit(n) => Some(*n),
-                    t::LenKey::Param(_) => None,
-                };
                 let p = self.place(base)?;
                 let lo = match start {
                     Some(start) => self.operand(start)?,
@@ -7605,10 +7604,14 @@ impl<'a> Body<'a> {
                     (Some(end), _) => self.operand(end)?,
                     (None, Some(n)) => constant(n),
                     (None, None) => {
-                        return unsupported(
-                            e.node,
-                            "a range to the end of an array of a const length",
-                        );
+                        let x = self.temp(c::Ty::Int {
+                            width,
+                            signed: false,
+                            size: true,
+                        });
+                        let dest = c::Place::Loc { x };
+                        self.write(dest.clone(), c::RVal::Len { p: p.clone() });
+                        c::Operand::Copy { p: dest }
                     }
                 };
                 let id = self.next_id;
@@ -8538,9 +8541,13 @@ impl<'a> Body<'a> {
             {
                 (self.place(scrutinee)?, true)
             }
-            K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
-                (self.place(scrutinee)?, false)
-            }
+            // A range is an unsized place. The hold captures its base
+            // and length when it starts, including for dynamic bounds.
+            K::Local(_)
+            | K::Field { .. }
+            | K::Deref { .. }
+            | K::Static(_)
+            | K::IndexRange { .. } => (self.place(scrutinee)?, false),
             // an element: its index is read once, where it is matched or
             // bound, so a later write to the index's local does not move a
             // binding by reference (`values.alias`)

@@ -1059,7 +1059,8 @@ elapsed execution time.
 ## Borrowing full storage
 
 [The loan cases](borrowed.prvb) add a shared record read, a record
-update and an array update to `placement.py`. Each has a whole-value
+update, an array update and a read of a nonzero-offset subrange to
+`placement.py`. Each has a whole-value
 control with the same borrow scope and arithmetic. The updates read the
 original storage after releasing the loan. An implementation that writes
 only to a temporary gets the wrong answer.
@@ -1072,6 +1073,7 @@ on Cranelift have an additional identical 32-byte entry adapter.
 | Read a pair | 9 / 9 | 99 / 84 |
 | Change a pair field | 9 / 9 | 137 / 117 |
 | Change an array element | 9 / 9 | 123 / 89 |
+| Read two elements of a slice | 9 / 9 | 187 / 136 |
 
 The script compares the two LLVM bodies byte for byte. On Cranelift it
 rejects any surviving call or growth beyond the recorded difference.

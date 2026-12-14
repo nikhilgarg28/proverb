@@ -732,6 +732,7 @@ def viewPair (slot : String) : Nat → Ty → Ty → B Bool
   | fuel+1, a, b => do
     if a == .adt slot [b] then return true
     match a,b with
+    | .slice x, .slice y => viewPair slot fuel x y
     | .array x (some n), .array y (some m) =>
       if n != m then return false
       viewPair slot fuel x y
@@ -3423,13 +3424,13 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               let left := readTy w sc a
               let right := readTy w sc b
               let evidence ← bounds
-              let abstractCall := if mode != .val then none else (w.lang.get? "partible").bind fun key =>
+              let abstractCall := (w.lang.get? "partible").bind fun key =>
                 partibleConversion key evidence opening left right
               let pair ← if mode == .val then pure (slotArrayConversion slot opening left right <|> abstractCall)
                 else do
                   let a ← projectionsResolved left
                   let b ← projectionsResolved right
-                  pure (if ← viewPair slot 64 a b then some (a,b) else none)
+                  pure (if ← viewPair slot 64 a b then some (a,b) else abstractCall)
               if let some (source, target) := pair then
                 for g in [a,b] do
                   for (code,pos) in typeErrors w (← read).fi g (some sc) do report code pos

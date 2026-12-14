@@ -4357,7 +4357,9 @@ impl<'a> Emit<'a> {
         if n.kind() != K::MethodCall || self.body.calls.contains_key(&n.index()) {
             return None;
         }
-        let recv = n.children().find(|c| is_expr(c.kind()))?;
+        let recv = n
+            .children()
+            .find(|c| is_expr(c.kind()) || c.kind() == K::FinalExpr)?;
         let name = n
             .children()
             .skip_while(|c| c.kind() != K::Dot)

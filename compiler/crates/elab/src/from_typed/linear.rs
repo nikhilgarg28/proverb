@@ -1715,7 +1715,7 @@ pub(super) fn prove(
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
 ) -> Result<c::TmTree, GaveUp> {
-    let mut candidates: Vec<Fact> = super::search::facts_in_scope(st, l)
+    let mut candidates: Vec<Fact> = super::search::facts_in_scope(k, st, l)
         .into_iter()
         .flat_map(|(h, p)| comparisons(&h, &p))
         .collect();

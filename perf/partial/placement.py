@@ -84,7 +84,7 @@ BOUND_CASES = ("projected", "wrapped", "primitive")
 
 # Maximum measured extra bytes in the Cranelift implementation, excluding
 # its identical entry adapter. LLVM must match the direct controls.
-VIEW_CASES = {"record_read": 15, "record_write": 20, "array_write": 34}
+VIEW_CASES = {"record_read": 15, "record_write": 20, "array_write": 34, "slice_read": 51}
 
 
 def check_views(obj, backend):
