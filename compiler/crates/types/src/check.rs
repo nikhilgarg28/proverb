@@ -3577,10 +3577,39 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.diags.extend(held);
         self.diags.sort_by_key(|(_, d)| d.primary.span.start);
         let body = self.cx.locals.then(|| {
+            let calls: FastMap<_, _> = calls
+                .into_iter()
+                .zip(call_impls)
+                .zip(call_contracts)
+                .map(|(((node, function, arguments), impls), contract)| {
+                    (
+                        node,
+                        BodyCall {
+                            function,
+                            arguments,
+                            contract,
+                            impls,
+                        },
+                    )
+                })
+                .collect();
             let exprs: Vec<(u32, Ty)> = std::mem::take(&mut self.exprs);
             let exprs = exprs
                 .into_iter()
-                .map(|(n, t)| (n, self.final_type(t)))
+                .map(|(n, t)| {
+                    let mut ty = self.final_type(t);
+                    if matches!(self.tys.kind(ty), Kind::Associated(..))
+                        && let Some(evidence) = calls.get(&n).and_then(|c| c.impls.as_deref())
+                    {
+                        ty = crate::projection::call_output(
+                            self.cx.sigs,
+                            &mut self.tys,
+                            ty,
+                            evidence,
+                        );
+                    }
+                    (n, ty)
+                })
                 .collect();
             let pats: Vec<(u32, Ty)> = std::mem::take(&mut self.pats);
             let pats = pats
@@ -3602,22 +3631,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     )
                 })
                 .collect();
-            let calls = calls
-                .into_iter()
-                .zip(call_impls)
-                .zip(call_contracts)
-                .map(|(((node, function, arguments), impls), contract)| {
-                    (
-                        node,
-                        BodyCall {
-                            function,
-                            arguments,
-                            contract,
-                            impls,
-                        },
-                    )
-                })
-                .collect();
+
             (exprs, pats, locals, calls)
         });
         let mut opened: Vec<BodyOpened> = std::mem::take(&mut self.opened)
