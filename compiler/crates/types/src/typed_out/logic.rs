@@ -1181,7 +1181,12 @@ impl<'a> Emit<'a> {
             lang.and_then(|id| self.sigs.fn_of_item.get(&id)) == Some(&c.function)
         });
         if (!sig.logic || sig.permission_step) && !unreachable {
-            return unsupported(n, "a call of a runtime function in logical code");
+            let mut error =
+                super::Unsupported::new(n.index(), "a call of a runtime function in logical code");
+            if sig.permission_step {
+                error.problem = Some(super::SourceProblem::PermissionStepAsTerm);
+            }
+            return Err(error);
         }
         let mut written: Vec<Node<'a>> = Vec::new();
         let mut params: Vec<crate::ty::Ty> = Vec::new();

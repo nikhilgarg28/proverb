@@ -841,7 +841,30 @@ const FUEL: u32 = 64;
 
 /// Why a program's logical declarations are not admitted: the definition
 /// that is not, when it is one (empty for the inductive types), and why.
-pub type Unadmitted = (String, String);
+#[derive(Clone, Debug)]
+pub struct Unadmitted {
+    pub decl: String,
+    pub why: String,
+    pub binding: Option<usize>,
+}
+
+fn admit_definition(
+    env: &mut CheckedLogicEnv,
+    d: &crate::proof_kernel::Definition,
+    checked: bool,
+) -> Result<(), Unadmitted> {
+    let mut binding = None;
+    let result = if checked {
+        env.admit_checked(d.clone())
+    } else {
+        env.admit_located(d.clone(), &mut binding)
+    };
+    result.map_err(|e| Unadmitted {
+        decl: d.name.clone(),
+        why: format!("`{}` is not admitted: {e}", d.name),
+        binding,
+    })
+}
 
 /// The kernel environment of a program's inductive types and definitions,
 /// in order; an error names the first declaration not admitted.
@@ -863,20 +886,16 @@ fn admit_after(
 ) -> Result<CheckedLogicEnv, Unadmitted> {
     let mut env =
         CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![]).map_err(|e| {
-            (
-                String::new(),
-                format!("the logical types are not admitted: {e}"),
-            )
+            Unadmitted {
+                decl: String::new(),
+                why: format!("the logical types are not admitted: {e}"),
+                binding: None,
+            }
         })?;
     env.reserve(program.reserved.iter());
     env.with_store(st, |env| {
         for (index, d) in program.definitions.iter().enumerate() {
-            let admitted = if index < prefix_len {
-                env.admit_checked(d.clone())
-            } else {
-                env.admit(d.clone())
-            };
-            admitted.map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name)))?;
+            admit_definition(env, d, index < prefix_len)?;
         }
         Ok::<(), Unadmitted>(())
     })?;
@@ -926,9 +945,7 @@ impl LibraryKernel {
         let mut env = self.env.fork();
         let admitted = env.with_store(st, |env| {
             for d in program.definitions.iter().skip(nd) {
-                let admitted = env.admit(d.clone());
-                admitted
-                    .map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name)))?;
+                admit_definition(env, d, false)?;
             }
             Ok::<(), Unadmitted>(())
         });
@@ -2895,7 +2912,7 @@ impl<'p> Kernel<'p> {
     ) -> Result<T, String> {
         match &mut *self.env.borrow_mut() {
             Ok(env) => env.with_store(st, f),
-            Err((_, why)) => Err(why.clone()),
+            Err(e) => Err(e.why.clone()),
         }
     }
 

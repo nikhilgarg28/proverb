@@ -55,11 +55,19 @@ fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::Typ
         own.push(tree.map_err(|why| Stop {
             stage: "typed trees",
             diagnostic: Some((
-                crate::from_typed::SourceError {
+                match why.problem {
+                    Some(typed_out::SourceProblem::PermissionStepAsTerm) => crate::from_typed::SourceError {
+                        file,
+                        code: crate::codes::CHARTER_STEP_TERM.0,
+                        message: crate::from_typed::SourceMessage::Plain("a permission step cannot be used as a logical term"),
+                        help: "Call the permission step as an action outside this proposition.".into(),
+                    },
+                    None => crate::from_typed::SourceError {
                     file,
                     code: 900,
                     message: crate::from_typed::SourceMessage::Unsupported(why.what.clone().into()),
                     help: "This construct has no Chapter 13 translation yet.".to_owned(),
+                },
                 },
                 proverb_typed::NodeId(why.node),
             )),
@@ -685,6 +693,22 @@ mod tests {
     }
 
     #[test]
+    fn logical_binding_failure_is_distinct_from_a_bad_return() {
+        let example =
+            include_str!("../../../../litmus/unfold-term/open-wrong-application.reject.prvb");
+        let second = example.replace("let k:", "let first = a; let k:");
+        for (text, index) in [(example, 0), (&second, 1)] {
+            let err = check_example(text).unwrap_err();
+            assert_eq!(err.cause, Some(c::error::Cause::LogicalBinding(index)));
+        }
+        let valid_let = example.replace("unfold!(small(b))", "unfold!(small(a))");
+        let err = check_example(&valid_let).unwrap_err();
+        assert_eq!(err.rule, c::error::Rule::SyntaxDecls);
+        assert_eq!(err.cause, None);
+        check_example(&valid_let.replace("@(b < 10)", "@(a < 10)")).unwrap();
+    }
+
+    #[test]
     fn values_precede_later_operand_effects() {
         let source = r#"
 struct Pair { second: u32, first: u32 }
@@ -838,12 +862,14 @@ trait Family {
         };
         rejected(src);
         rejected("trait Bad { logic fn law(n: Nat) -> @(n === n) { Self::law(n) } }");
-        rejected(r#"
+        rejected(
+            r#"
 trait Bad {
     logic fn first(n: Nat) -> @(n === n) { Self::second(n) }
     logic fn second(n: Nat) -> @(n === n) { Self::first(n) }
 }
-"#);
+"#,
+        );
         let overridden = r#"
 trait Family {
     logic fn pred(n: Nat) -> Prop;

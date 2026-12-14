@@ -1442,7 +1442,7 @@ impl Program {
     pub fn stored_library(self, st: &mut proverb_store::terms::Store) -> Result<Program, String> {
         let mut env = match kernel::admitted(st, &self) {
             Ok(env) => env,
-            Err((_, why)) => return Err(why),
+            Err(e) => return Err(e.why),
         };
         let mut out = self.without_body_terms(st);
         env.with_store(st, |env| {

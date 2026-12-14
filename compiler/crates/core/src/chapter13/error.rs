@@ -232,6 +232,7 @@ pub struct FieldIndex {
 pub enum Cause {
     UnavailableCopy,
     UnavailableMove,
+    MoveFromShared,
     PartlyMoved,
     InconsistentMove,
     IncompleteReturn,
@@ -241,6 +242,7 @@ pub enum Cause {
     DependentField,
     OverlappingResults,
     BindingType,
+    LogicalBinding(usize),
     PermissionType,
     FieldIndex(Box<FieldIndex>),
     /// A whole bounds obligation left to search, identified within its body.
