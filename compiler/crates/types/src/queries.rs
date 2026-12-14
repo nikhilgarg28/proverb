@@ -634,10 +634,31 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
             let node = self.reader.node(imp.file, imp.node);
-            if node.child(K::WhereClause).is_some()
-                || node
-                    .children()
-                    .any(|n| n.kind() == K::PathType && n.child(K::ValueArgs).is_some())
+            // Signature collection puts ordinary trait predicates from
+            // both spellings in imp.bounds. A class in a where clause
+            // has no corresponding TraitApplication, so it must not be
+            // silently dropped from the selection query.
+            if let Some(clause) = node.child(K::WhereClause) {
+                for pred in clause.children().filter(|p| p.kind() == K::WherePred) {
+                    let bounds = pred
+                        .child(K::Bounds)
+                        .ok_or("unrepresented where predicate")?;
+                    for bound in bounds.children().filter(|b| b.kind() == K::Bound) {
+                        self.written_bound(imp.file, bound.index())?;
+                        let def = bound
+                            .child(K::PathType)
+                            .and_then(last_segment)
+                            .and_then(|n| self.reader.def(imp.file, n.index()));
+                        if !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
+                        {
+                            return Err("unrepresented implementation class requirement".into());
+                        }
+                    }
+                }
+            }
+            if node
+                .children()
+                .any(|n| n.kind() == K::PathType && n.child(K::ValueArgs).is_some())
             {
                 return Err("unrepresented implementation requirements".into());
             }

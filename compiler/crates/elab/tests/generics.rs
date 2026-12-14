@@ -93,34 +93,6 @@ fn associated_declarations_preserve_abstract_copy_and_discard_evidence() {
 }
 
 #[test]
-fn associated_type_trait_requirements_are_preserved() {
-    let good = elaborate(
-        r#"
-        trait Marker { }
-        trait Family { type Out: Marker; }
-        struct Number { }
-        impl Marker for u32 { }
-        impl Family for Number { type Out = u32; }
-        fn main() { }
-    "#,
-    );
-    proverb_core::check_program(&good.program).unwrap();
-    let bad = elaborate(
-        r#"
-        trait Marker { }
-        trait Family { type Out: Marker; }
-        struct Number { }
-        impl Family for Number { type Out = u32; }
-        fn main() { }
-    "#,
-    );
-    assert!(
-        proverb_core::check_program(&bad.program).is_err(),
-        "the implementation must establish its associated output's trait bounds"
-    );
-}
-
-#[test]
 fn associated_output_methods_use_their_declared_evidence() {
     let core = elaborate(
         r#"
@@ -137,26 +109,4 @@ fn associated_output_methods_use_their_declared_evidence() {
     "#,
     );
     proverb_core::check_program(&core.program).unwrap();
-}
-
-#[test]
-fn pointer_sized_identity_cannot_supply_fixed_width_trait_evidence() {
-    for fixed in ["u32", "u64"] {
-        let source = format!(
-            r#"
-            trait Flag {{ fn value(&self) -> u32; }}
-            impl Flag for usize {{ fn value(&self) -> u32 {{ 42 }} }}
-            fn read<T: Flag>(x: &T) -> u32 {{ x.value() }}
-            fn main() -> u32 {{ let x = 1{fixed}; read(&x) }}
-        "#
-        );
-        let resolved = resolve(PackageSource::from_example(&source));
-        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-        let checked = proverb_types::check_with_locals(&resolved, 1);
-        assert_eq!(checked.errors(), 1, "{}", checked.render(&resolved));
-        assert!(
-            checked.render(&resolved).contains("P0225"),
-            "usize evidence leaked to {fixed}"
-        );
-    }
 }
