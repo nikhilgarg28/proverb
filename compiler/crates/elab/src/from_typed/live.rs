@@ -152,13 +152,22 @@ struct Snapshot {
     items: FxMap<[u8; 32], Box<Entry>>,
 }
 
-type Names = std::collections::BTreeSet<String>;
-pub(super) type Definitions = std::cell::RefCell<Names>;
+/// Read projections independently. In particular an ordinary runtime call
+/// binds results by count and need not inspect the callee's proof patterns.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Read {
+    Definition(String),
+    Gives(String),
+    Proofs(String),
+}
+
+type Dependencies = std::collections::BTreeSet<Read>;
+pub(super) type Reads = std::cell::RefCell<Dependencies>;
 
 struct Entry {
     input: t::TypedDecl,
     output: Elaborated,
-    definitions: Names,
+    dependencies: Dependencies,
 }
 
 impl Snapshot {
@@ -177,11 +186,13 @@ impl Snapshot {
             return Some(self);
         }
 
-        // Compare the complete environment after separating the two
-        // per-definition inputs. New fields automatically participate
+        // Compare the complete environment after separating the
+        // individually tracked inputs. New fields automatically participate
         // in this comparison. The old snapshot is consumed on failure.
         let defs = std::mem::replace(&mut self.env.logic_fns, env.logic_fns.clone());
         let source = std::mem::replace(&mut self.env.source_logic, env.source_logic.clone());
+        let gives = std::mem::replace(&mut self.env.gives, env.gives.clone());
+        let proofs = std::mem::replace(&mut self.env.fn_proofs, env.fn_proofs.clone());
         if self.env != *env {
             return None;
         }
@@ -195,9 +206,13 @@ impl Snapshot {
             return None;
         }
         self.items.retain(|_, entry| {
-            entry.definitions.iter().all(|name| {
-                defs.get(name) == env.logic_fns.get(name)
-                    && source.get(name) == env.source_logic.get(name)
+            entry.dependencies.iter().all(|read| match read {
+                Read::Definition(name) => {
+                    defs.get(name) == env.logic_fns.get(name)
+                        && source.get(name) == env.source_logic.get(name)
+                }
+                Read::Gives(name) => gives.get(name) == env.gives.get(name),
+                Read::Proofs(name) => proofs.get(name) == env.fn_proofs.get(name),
             })
         });
         Some(self)
@@ -295,15 +310,15 @@ pub(super) fn deliver(
     }
     let mut cursor = 0;
     let tracking = cache.is_some();
-    let mut advance = |fresh: Option<(Elaborated, Names)>, end: usize| -> R<()> {
-        if let Some((item, definitions)) = fresh {
+    let mut advance = |fresh: Option<(Elaborated, Dependencies)>, end: usize| -> R<()> {
+        if let Some((item, dependencies)) = fresh {
             if cache.is_some() {
                 next.insert(
                     key(cursor),
                     Box::new(Entry {
                         input: decls[cursor].clone(),
                         output: item.clone(),
-                        definitions,
+                        dependencies,
                     }),
                 );
             }
@@ -335,7 +350,7 @@ pub(super) fn deliver(
             (positions.len() == count).then_some(&locate),
             |j| {
                 let mut own = Store::over_sealed(shared.clone());
-                let reads = Definitions::default();
+                let reads = Reads::default();
                 // Only this job can take its inputs. Never wait on a producer.
                 let bindings = match slots.as_ref().map(|s| &s.slots[index(j)]) {
                     Some(Prepared::Fresh(cell)) => cell.lock().unwrap().take(),
@@ -351,7 +366,7 @@ pub(super) fn deliver(
                 .map(|item| (own, item, reads.into_inner()))
             },
             |j, result| {
-                let (own, mut item, definitions) = result?;
+                let (own, mut item, dependencies) = result?;
                 item.ids(&mut c::ids::Moved::new(&own, st));
                 drop(own);
                 let end = if j + 1 < count {
@@ -359,7 +374,7 @@ pub(super) fn deliver(
                 } else {
                     decls.len()
                 };
-                advance(Some((item, definitions)), end)
+                advance(Some((item, dependencies)), end)
             },
         )?;
     }

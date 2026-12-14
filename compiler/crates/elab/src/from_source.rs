@@ -736,6 +736,60 @@ mod tests {
     }
 
     #[test]
+    fn changed_contracts_refresh_only_readers_of_each_input() {
+        use crate::from_typed::FactSearch;
+        let mut cache = crate::from_typed::ElaborationCache::default();
+        let st = &mut c::new_store();
+        let mut checker = c::check::FillingSession::new(FactSearch, None);
+        for (post, bound, misses) in [
+            ("", 10, 4),
+            ("gives(@(r === n))", 10, 2),
+            // Same binder count, only the leaf needs new lowering.
+            ("gives(@(r === r))", 10, 1),
+            ("gives(@(r === r))", 10, 0),
+            ("", 10, 2),
+            // Wrong proof, repeat the invalid revision, then revert.
+            ("", 11, 2),
+            ("", 11, 0),
+            ("", 10, 2),
+        ] {
+            let text = format!(
+                "fn root(n: u32, h: @(n < 10)) -> u32 {{ caller(n, h) }}
+                 fn caller(n: u32, h: @(n < 10)) -> u32 {{ leaf(n, h) }}
+                 fn independent(n: u32) -> u32 {{ n }}
+                 fn leaf(n: u32, _h: @(n < {bound})) -> (r: u32) {post} {{ n }}"
+            );
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 3);
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).unwrap();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let ids = Some(checked.sigs.identities.as_ref());
+            let live = after_with_workers(
+                st,
+                &env,
+                &own,
+                c::prelude(),
+                3.into(),
+                ids,
+                Some((&mut cache).into()),
+            )
+            .unwrap();
+            let fresh =
+                after_with_workers(st, &env, &own, c::prelude(), 1.into(), ids, None).unwrap();
+            assert_eq!(live, fresh);
+            assert_eq!(cache.counts(), (4 - misses, misses), "{post}");
+            let (mut program, mut control) = (live.0, fresh.0);
+            let expected = c::check::check_and_fill(st, &mut control, &FactSearch, None, 1);
+            assert_eq!(expected.is_ok(), bound == 10, "{text}: {expected:?}");
+            let result = checker.check_and_fill(st, &mut program, 3);
+            assert_eq!(result.as_ref().err(), expected.as_ref().err(), "{text}");
+            assert_eq!(program, control);
+        }
+    }
+
+    #[test]
     fn logical_body_edits_refresh_only_the_definition_and_explicit_openers() {
         use crate::from_typed::FactSearch;
         let mut checker = c::check::FillingSession::new(FactSearch, None);
