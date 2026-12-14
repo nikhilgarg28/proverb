@@ -417,6 +417,7 @@ fn validate(f: &Function, data: &[u8]) -> Result<()> {
                 crate::orc::is_runtime_helper(import)
                     || import
                         .strip_prefix("jitter_call_")
+                        .or_else(|| import.strip_prefix("jitter_data_"))
                         .is_some_and(crate::valid_name),
                 "unexpected import {import}"
             );

@@ -225,7 +225,11 @@ fn receive(remote: &Remote) -> Result<Option<(u8, std::os::fd::OwnedFd)>> {
     }
 }
 
-fn image(session: Session, remote: Arc<Remote>, roots: Vec<String>) -> Result<()> {
+fn image(mut session: Session, remote: Arc<Remote>, roots: Vec<String>) -> Result<()> {
+    let globals: Vec<crate::Zeroed> = wire::recv(&mut *remote.socket.lock().unwrap())?;
+    if let Err(error) = session.define_data(&globals) {
+        return remote.done(Err(error), session.take_names());
+    }
     for symbol in roots {
         if let Err(e) = session.prelink(&symbol) {
             return remote.done(Err(e), session.take_names());
