@@ -90,3 +90,14 @@ fn generic_proof_exports_execute_with_dictionary_and_specialized_calls() {
 fn character_models_and_arm_proofs_erase_in_both_profiles() {
     assert_source_returns_42(include_str!("../../elab/tests/character-match-proofs.prvb"));
 }
+#[test]
+fn kept_generic_join_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-kept-joins.prvb"));
+}
+
+#[test]
+fn conditional_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-conditional-proofs.prvb"
+    ));
+}
