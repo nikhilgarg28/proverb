@@ -32,6 +32,7 @@ pub struct Test {
 pub struct ReportWrapper {
     declaration: u32,
     test_name: String,
+    report_start: u32,
     name: String,
     span: Span,
 }
@@ -119,13 +120,20 @@ pub fn add_report_wrappers(
                 None => ("extern ", ""),
             };
             let start = text.len() + suffix.len();
+            write!(
+                suffix,
+                "\npub {abi}fn {name}() -> ::std::test::NumericReport {needs} {{ ::std::test::__encode_report("
+            ).unwrap();
+            let report_start = (text.len() + suffix.len()) as u32;
             writeln!(
                 suffix,
-                "\npub {abi}fn {name}() -> ::std::test::NumericReport {needs} {{ ::std::test::__encode_report(::std::test::Termination::report(self::{test_name}())) }}"
-            ).unwrap();
+                "::std::test::Termination::report(self::{test_name}())) }}"
+            )
+            .unwrap();
             let end = text.len() + suffix.len();
             module_wrappers.push(ReportWrapper {
                 declaration: item.index(),
+                report_start,
                 test_name: test_name.into(),
                 name,
                 span: Span::new(start as u32, end as u32),
@@ -160,10 +168,21 @@ pub fn wrapper_failure(
     let file = &resolved.world.files[file];
     let mut failure = Failure::new(
         904,
-        format!(
-            "cannot register test `{}` with std::test::Termination",
-            wrapper.test_name
-        ),
+        // Only the synthesized report call requires Termination. The
+        // test itself can fail a generic requirement at a different span.
+        if start == wrapper.report_start
+            && diagnostic.code == proverb_types::codes::GENERIC_REQUIREMENT
+        {
+            format!(
+                "test result does not implement std::test::Termination for `{}`",
+                wrapper.test_name
+            )
+        } else {
+            format!(
+                "cannot register test `{}` with std::test::Termination",
+                wrapper.test_name
+            )
+        },
         format!(
             "Use an ordinary, non-generic test with no arguments and a concrete result implementing std::test::Termination. {}",
             diagnostic.message
@@ -273,10 +292,10 @@ pub fn discover(
                     item.node == node.index() && std::ptr::eq(world.file(item.file), file)
                 });
             let Some(id) = item else {
-                return Err(fail("#[test] requires a named module-level function"));
+                return Err(fail("a test must be a module-level function"));
             };
             let Some(id) = checked.sigs.fn_of_item.get(id) else {
-                return Err(fail("#[test] requires a named module-level function"));
+                return Err(fail("a test must be a module-level function"));
             };
             let signature = &checked.sigs.fns[id.0 as usize];
             let report = wrappers.iter().find(|w| w.declaration == node.index());
