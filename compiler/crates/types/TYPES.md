@@ -278,14 +278,20 @@ borrow.
 
 ## Accepted type and numeric checks
 
-Equality and ordering are available componentwise for tuples, arrays and
-slices, with no tuple arity cap. Option/Result comparisons require their
+Runtime equality and ordering check components for tuples of up to 12
+items, arrays and slices. Option/Result comparisons require their
 components' comparison support even for None or a payloadless variant.
-The library has explicit conditional implementations; their generic bodies
-are not yet verified through core. User aggregates still require explicit
-implementations, identified by the resolved standard comparison trait,
-not its local spelling. Boolean and same-type pointer ordering are admitted;
-this source availability check does not implement pointer address semantics.
+The library has explicit conditional implementations. User aggregates
+require implementations of the resolved standard comparison trait. A
+local declaration with the same name does not count. Source checking
+admits boolean and same-type pointer ordering. Pointer address semantics
+are outside this availability check.
+
+For an abstract type parameter, logical `==` and `!=` require comparison
+evidence even on an explicit `ModelOf<T>` or inside a chain. A standard
+`PartialEq` bound supplies that evidence, including through a supertrait.
+`===` and `!==` need no bound. This checks availability only. Elaboration
+still has to distinguish the relation from sameness on nonprimitive models.
 
 Every struct-literal field is explicit, including logical values, proofs
 and permissions. This stage checks presence, duplicates and visibility;
