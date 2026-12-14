@@ -37,7 +37,10 @@ pub fn compare(root: &Path) -> bool {
         Some(Constructor::Tuple(arity)) => json!({"tuple":{"arity":arity}}),
         // The reference needs only distinct identities within this sample.
         Some(primitive) => {
-            let id = receivers.iter().position(|r| *r == Some(primitive)).unwrap();
+            let id = receivers
+                .iter()
+                .position(|r| *r == Some(primitive))
+                .unwrap();
             json!({"primitive":{"id":id}})
         }
     };
