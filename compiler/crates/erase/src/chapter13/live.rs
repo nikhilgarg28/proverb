@@ -5,7 +5,7 @@ use crate::{Program, Result};
 use proverb_core::intern::FxMap;
 use proverb_store::terms::Store;
 use proverb_target::Target;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 /// A sequence of checks against the same live store. Consumers can pin
 /// an earlier revision's IR while later edits are being checked.
@@ -71,7 +71,7 @@ impl Snapshot {
         cx: &Cx<'_>,
         edits: &c::check::Changes,
         plan: c::check::BodySchedule<'_>,
-    ) -> Result<Option<(usize, usize)>> {
+    ) -> Result<Option<(usize, Vec<usize>)>> {
         let mut dirty: Vec<_> = edits
             .bodies
             .iter()
@@ -109,7 +109,7 @@ impl Snapshot {
                 .retarget(&slot.entry.body.slots, &body.slots, root)
         });
         let lowered = updates.len();
-        let mut linked = 0;
+        let mut linked = Vec::new();
         for (i, body) in updates {
             let slot = &mut self.slots[i];
             if stable {
@@ -123,7 +123,7 @@ impl Snapshot {
                     .relocations
                     .apply(&self.ir.types, body.function.clone())?;
                 Arc::make_mut(&mut self.ir).functions[i] = function;
-                linked += 1;
+                linked.push(i);
             }
             Arc::get_mut(&mut slot.entry)
                 .expect("private lowering")
@@ -142,6 +142,9 @@ impl Snapshot {
 pub struct Revision<'p> {
     checked: Checked13<'p>,
     ir: Arc<Program>,
+    // Only a successful local patch has a predecessor. A weak handle
+    // distinguishes allocation identity without keeping the old IR alive.
+    patch: Option<(Weak<Program>, Vec<usize>)>,
     pub retained_checks: usize,
     pub retained_instances: usize,
     pub lowered_instances: usize,
@@ -150,6 +153,14 @@ pub struct Revision<'p> {
 }
 
 impl<'p> Revision<'p> {
+    /// Sorted function slots written by a local patch, only relative to
+    /// the exact input allocation. Apart from those functions only scalar
+    /// initializers may differ. A full link never carries this evidence.
+    pub fn patched_functions_since(&self, previous: &Weak<Program>) -> Option<&[usize]> {
+        let (base, functions) = self.patch.as_ref()?;
+        base.ptr_eq(previous).then_some(functions)
+    }
+
     pub fn checked(&self) -> &Checked13<'p> {
         &self.checked
     }
@@ -283,6 +294,7 @@ impl<'p> PendingRevision<'_, 'p> {
         if let (Some(old), Some(delta)) = (last.as_mut(), edits)
             && delta.bodies.is_empty()
         {
+            let base = Arc::downgrade(&old.ir);
             old.refresh_scalars(checked.program, &delta.initializers)?;
             let revision = Revision {
                 checked,
@@ -291,6 +303,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 retained_instances: old.slots.len(),
                 lowered_instances: 0,
                 linked_instances: 0,
+                patch: Some((base, vec![])),
             };
             *publish = last;
             return Ok(revision);
@@ -309,6 +322,7 @@ impl<'p> PendingRevision<'_, 'p> {
         if let (Some(old), Some(delta)) = (last.as_mut(), edits)
             && !changed.iter().any(|name| old.by_name.contains_key(name))
         {
+            let base = Arc::downgrade(&old.ir);
             match old.patch(cx, delta, schedule) {
                 Ok(Some((lowered, linked))) => {
                     let revision = Revision {
@@ -317,7 +331,8 @@ impl<'p> PendingRevision<'_, 'p> {
                         retained_checks,
                         retained_instances: old.slots.len() - lowered,
                         lowered_instances: lowered,
-                        linked_instances: linked,
+                        linked_instances: linked.len(),
+                        patch: Some((base, linked)),
                     };
                     old.constraints = plan.cx.constraints;
                     *publish = last;
@@ -396,6 +411,7 @@ impl<'p> PendingRevision<'_, 'p> {
             retained_instances,
             lowered_instances,
             linked_instances,
+            patch: None,
         })
     }
 }
