@@ -1,7 +1,49 @@
 //! Projections whose implementation is known exactly.
 
-use crate::items::{ImplId, Sigs, TraitApplication};
+use crate::items::{ImplId, ImplSig, Sigs};
 use crate::ty::{Kind, List, Store, Ty};
+
+/// Resolve only by the complete head. The implementation being checked
+/// may be generic in its own parameter space. Other matches have to be
+/// monomorphic, unique and exact, without guessing a substitution.
+fn exact<'a>(
+    sigs: &'a Sigs,
+    own: Option<ImplId>,
+    id: proverb_resolve::ItemId,
+    receiver: Ty,
+    arguments: &[Ty],
+) -> Option<&'a ImplSig> {
+    let impls = sigs.impls.unrecorded();
+    let mut matches = sigs.impls_of_trait.get(&id)?.iter().filter_map(|&i| {
+        let imp = &impls[i.0 as usize];
+        ((imp.generics.is_empty() || own == Some(i))
+            && imp.self_ty == receiver
+            && imp.interface_args.as_deref() == Some(arguments))
+        .then_some(imp)
+    });
+    let found = matches.next()?;
+    matches.next().is_none().then_some(found)
+}
+
+/// A concrete runtime projection can be exported as its type. This lets
+/// ownership and drop elaboration see the same classes as typing. Keep
+/// dependent, abstract and nested projections for Core to resolve.
+pub(crate) fn concrete(
+    sigs: &Sigs,
+    id: proverb_resolve::ItemId,
+    member: u32,
+    parts: &[Ty],
+) -> Option<Ty> {
+    let (&receiver, arguments) = parts.split_first()?;
+    let tr = sigs.traits.get(&id)?;
+    let a = tr.associated.iter().find(|a| a.token == member)?;
+    if a.indexed || a.logical || !tr.ordinary_parameters() {
+        return None;
+    }
+    let imp = exact(sigs, None, id, receiver, arguments)?;
+    let value = imp.associated_value(&a.name)?;
+    (!crate::founded::names_associated(&sigs.interner, value)).then_some(value)
+}
 
 /// Each projection in `t` whose implementation is a single non-generic
 /// implementation, or `own`, the one being checked, replaced by the value
@@ -38,36 +80,15 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
             let Some((&receiver, arguments)) = parts.split_first() else {
                 return store.mk(Kind::Associated(id, member, l));
             };
-            let goal = TraitApplication {
-                interface: id,
-                receiver,
-                arguments: arguments.to_vec(),
-            };
-            let name = sigs
-                .traits
-                .get(&id)
-                .and_then(|tr| tr.associated.iter().find(|a| a.token == member))
-                .map(|a| a.name.as_str());
-            // only an implementation of the trait can meet the goal
-            let impls = sigs.impls.unrecorded();
-            let mut heads = sigs
-                .impls_of_trait
-                .get(&id)
-                .into_iter()
-                .flatten()
-                .map(|&i| (i.0 as usize, &impls[i.0 as usize]))
-                .filter(|(i, imp)| {
-                    (imp.generics.is_empty() || own == Some(ImplId(*i as u32)))
-                        && imp.application().as_ref() == Some(&goal)
-                });
-            let value = match (heads.next(), heads.next(), name) {
-                (Some((_, imp)), None, Some(name)) => imp
+            let value = exact(sigs, own, id, receiver, arguments).and_then(|imp| {
+                let a = sigs
+                    .traits
+                    .get(&id)?
                     .associated
                     .iter()
-                    .find(|a| a.name == name)
-                    .and_then(|a| a.value),
-                _ => None,
-            };
+                    .find(|a| a.token == member)?;
+                imp.associated_value(&a.name)
+            });
             let value = value.or_else(|| {
                 (Some(id) == sigs.model_trait && !replaced_model(sigs, store, receiver))
                     .then(|| structural_model(sigs, store, own, depth, member, receiver))

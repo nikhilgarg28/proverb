@@ -278,6 +278,9 @@ pub fn emit_impl(
     };
     let self_ty = e.ty(decl, imp.self_ty)?;
     let mut assoc_tys = Vec::new();
+    for (name, value) in &imp.inherited {
+        assoc_tys.push((name.clone(), e.ty(decl, *value)?));
+    }
     let mut assoc_values = Vec::new();
     for (k, a) in imp.associated.iter().enumerate() {
         let Some(value) = a.value else {
@@ -777,6 +780,9 @@ impl<'a> Emit<'a> {
             // arguments
             Kind::Associated(item, member, l) => {
                 let parts = self.view.list(l).to_vec();
+                if let Some(value) = crate::projection::concrete(self.sigs, item, member, &parts) {
+                    return self.ty_in(at, value, args);
+                }
                 let trait_file = self.resolved.world.item(item).file;
                 let file = self.resolved.world.file(trait_file);
                 let name = file.parsed.tree.node(member).text(&file.text).to_string();

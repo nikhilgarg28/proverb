@@ -372,9 +372,33 @@ pub struct ImplSig {
     pub equalities: Vec<Equality>,
     pub methods: Vec<FnId>,
     pub associated: Vec<AssociatedSig>,
+    /// Ordinary associated defaults in this implementation's parameter
+    /// space. Derived after merging files, never given fake syntax nodes.
+    #[serde(default)]
+    pub inherited: Vec<(String, Ty)>,
+}
+
+impl TraitSig {
+    /// Substitution of the receiver followed by the ordinary type
+    /// arguments covers every parameter, without logical index holes.
+    pub fn ordinary_parameters(&self) -> bool {
+        self.generics
+            .iter()
+            .all(|p| p.kind == GenericKind::Type && p.opaque_index.is_none())
+    }
 }
 
 impl ImplSig {
+    pub(crate) fn associated_value(&self, name: &str) -> Option<Ty> {
+        if let Some(own) = self.associated.iter().find(|a| a.name == name) {
+            return own.value;
+        }
+        self.inherited
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, t)| *t)
+    }
+
     pub(crate) fn application(&self) -> Option<TraitApplication> {
         let (Def::Item(interface), _) = self.interface.as_ref()? else {
             return None;
@@ -2877,6 +2901,37 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     if crate::specs::fold(&mut sigs, resolved) {
         index_impls(&mut sigs);
     }
+    // The trait and implementation can come from independent shards.
+    // Instantiate after folding module specs, before any body projection,
+    // query or export. A written definition always wins, even if malformed.
+    for imp in sigs
+        .impls
+        .iter_mut()
+        .filter(|i| i.file.0 >= sigs.done_files)
+    {
+        let Some((Def::Item(id), _)) = &imp.interface else {
+            continue;
+        };
+        let (Some(tr), Some(args)) = (sigs.traits.get(id), &imp.interface_args) else {
+            continue;
+        };
+        if !tr.ordinary_parameters() || args.len() != tr.generics.len() {
+            continue;
+        }
+        let mut head = Vec::new();
+        for a in &tr.associated {
+            let Some(value) = a.value else { continue };
+            if a.logical || a.indexed || imp.associated.iter().any(|own| own.name == a.name) {
+                continue;
+            }
+            if head.is_empty() {
+                head.push(imp.self_ty);
+                head.extend_from_slice(args);
+            }
+            imp.inherited
+                .push((a.name.clone(), sigs.interner.subst(value, &head)));
+        }
+    }
     let reader = Reader::new(resolved);
     let mut ids: Vec<_> = sigs.aliases.keys().copied().collect();
     ids.sort_by_key(|id| id.0);
@@ -3951,6 +4006,7 @@ fn implementation(
         equalities,
         methods: Vec::new(),
         associated,
+        inherited: Vec::new(),
     });
     let Some(list) = n.child(K::ItemList) else {
         return;
