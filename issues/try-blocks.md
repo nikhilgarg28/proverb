@@ -54,3 +54,20 @@ The owner accepted G6 A in the generic-core discussion. Cross-recorded the
 common associated-type class semantics, without accepting RFC 0002's Try
 protocol, carrier behavior or cleanup choices. No proposed rule or paper
 example was changed here; reconciliation remains pending.
+
+### 2026-12-13, syntax refresh
+
+The RFC text and paper examples were brought up to today's syntax
+(`trait`, `snap!(x)`, `#[derive(!Discard)]`). No rule or expected outcome
+changed. The owner asked to build try blocks and `?` together.
+
+### 2026-12-14, view returns Branch's snapshot
+
+The owner agreed to drop the separate `TryView` enum: `Try::view` returns
+the logical image of `Branch<Output, Residual>` itself, and the laws use
+Branch's constructors. The card named `ModelOf<Branch<..>>`; the text uses
+`Snap<Branch<Output, Residual>>`, since a structural model replaces each
+payload by its model and would weaken the laws from "the same snapshot of
+x" to "the same model of x" for a payload type with its own `Model`. The
+snapshot keeps the variant tag and the payload snapshots exactly, which is
+what TryView spelled out.

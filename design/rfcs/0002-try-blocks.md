@@ -127,26 +127,22 @@ pub enum Branch<T: ?Discard, R: ?Discard> {
     Continue(T),
     Break(R),
 }
-pub enum TryView<S: Logical, R: Logical>: Logical {
-    Continue(S),
-    Break(R),
-}
 
 pub trait Try {
     type Output: ?Discard;
     type Residual: ?Discard;
 
-    logic fn view(s: Snap<Self>) -> TryView<Snap<Output>, Snap<Residual>>;
+    logic fn view(s: Snap<Self>) -> Snap<Branch<Output, Residual>>;
 
     fn branch(self) -> (b: Branch<Output, Residual>)
         gives(@(match snap!(b) {
-            Branch::Continue(x) => view(snap!(self)) === TryView::Continue(x),
-            Branch::Break(r) => view(snap!(self)) === TryView::Break(r),
+            Branch::Continue(x) => view(snap!(self)) === Branch::Continue(x),
+            Branch::Break(r) => view(snap!(self)) === Branch::Break(r),
         }));
     fn from_output(x: Output) -> (r: Self)
-        gives(@(view(snap!(r)) === TryView::Continue(snap!(x))));
+        gives(@(view(snap!(r)) === Branch::Continue(snap!(x))));
     fn from_residual(x: Residual) -> (r: Self)
-        gives(@(view(snap!(r)) === TryView::Break(snap!(x))));
+        gives(@(view(snap!(r)) === Branch::Break(snap!(x))));
 }
 ```
 
@@ -161,7 +157,7 @@ The three postconditions are the protocol's **law obligations**. They are
 proved by checking each method body against its interface contract, under
 `gen.trait.contract`; they are not new axioms. The pure total `view`
 classifies a snapshot into exactly one branch. The disjointness and
-injectivity of TryView's constructors then establish these derived laws:
+injectivity of Branch's constructors on snapshots then establish these derived laws:
 
 1. On returning executions, branching a value built by `from_output(x)`
    continues with the same snapshot of x.
@@ -218,11 +214,11 @@ pub enum Stop { Cancelled, Failed(u32) }
 impl<T: ?Discard> Try for Attempt<T> {
     type Output = T;
     type Residual = Stop;
-    logic fn view(s: Snap<Self>) -> TryView<Snap<T>, Snap<Stop>> {
+    logic fn view(s: Snap<Self>) -> Snap<Branch<T, Stop>> {
         match s {
-            Attempt::Done(x) => TryView::Continue(x),
-            Attempt::Cancelled => TryView::Break(Stop::Cancelled),
-            Attempt::Failed(e) => TryView::Break(Stop::Failed(e)),
+            Attempt::Done(x) => Branch::Continue(x),
+            Attempt::Cancelled => Branch::Break(Stop::Cancelled),
+            Attempt::Failed(e) => Branch::Break(Stop::Failed(e)),
         }
     }
     fn branch(self) -> Branch<T, Stop> {
