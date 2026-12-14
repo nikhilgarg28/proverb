@@ -287,67 +287,137 @@ pub(crate) fn target(s: &Stmt) -> Option<&super::Target> {
     }
 }
 
-/// `erasedAcyclic`: repeatedly remove an erased function that calls no
-/// erased function still left; any left over call each other in a cycle.
-pub fn erased_acyclic<'a>(
-    traits: &'a crate::layered::LayeredVec<super::TraitDecl>,
-    impls: &'a crate::layered::LayeredVec<super::Impl>,
-    fns: &[(&'a str, &Stmt)],
-) -> Chk<()> {
-    let mut left: Vec<(&str, Vec<&str>)> = fns
-        .iter()
-        .map(|(name, body)| {
-            let mut cs = vec![];
-            statements(body, |s, _| {
-                if let Some(f) = target(s) {
-                    cs.push(&f.callee);
+/// Each call contributes one outstanding obligation to its caller.
+/// Parallel edges are counted in both directions. The order in which
+/// leaves are removed cannot change the surviving set.
+struct Calls {
+    remaining: Vec<usize>,
+    callers: Vec<Vec<usize>>,
+}
+
+impl Calls {
+    fn new(n: usize) -> Self {
+        Self {
+            remaining: vec![0; n],
+            callers: vec![Vec::new(); n],
+        }
+    }
+
+    fn add(&mut self, caller: usize, callee: usize) {
+        self.remaining[caller] += 1;
+        self.callers[callee].push(caller);
+    }
+
+    fn reduce(mut self) -> Vec<usize> {
+        let mut ready: Vec<_> = (0..self.remaining.len())
+            .filter(|&i| self.remaining[i] == 0)
+            .collect();
+        while let Some(done) = ready.pop() {
+            for &caller in &self.callers[done] {
+                self.remaining[caller] -= 1;
+                if self.remaining[caller] == 0 {
+                    ready.push(caller);
                 }
-            });
-            let calls = cs
-                .into_iter()
-                .flat_map(|c| -> Vec<&'a str> {
-                    match c {
-                        Callee::Fn { g } => fns.iter().filter(|e| e.0 == g).map(|e| e.0).collect(),
-                        // A member call stands for every implementation's
-                        // function and the trait's default.
-                        Callee::Member { r#trait, m, .. } => impls
-                            .iter()
-                            .filter(|i| &i.r#trait == r#trait)
-                            .filter_map(|i| lookup(&i.members, m.as_str()))
-                            .chain(
-                                traits
-                                    .iter()
-                                    .filter(|t| &t.name == r#trait)
-                                    .filter_map(|t| lookup(&t.defaults, m.as_str())),
-                            )
-                            .filter_map(|g| fns.iter().find(|e| e.0 == g).map(|e| e.0))
-                            .collect(),
-                    }
-                })
-                .collect();
-            (*name, calls)
-        })
-        .collect();
-    while !left.is_empty() {
-        let found = left
-            .iter()
-            .position(|e| e.1.iter().all(|g| !left.iter().any(|l| l.0 == *g)));
-        match found {
-            Some(i) => {
-                let name = left[i].0;
-                left.retain(|e| e.0 != name);
             }
-            None => {
-                let names: Vec<&str> = left.iter().map(|e| e.0).collect();
-                return Err(CoreError::new(
-                    Rule::FnEraseBody,
-                    format!(
-                        "the erased functions [{}] call each other in a cycle",
-                        names.join(", ")
-                    ),
-                ));
+        }
+        self.remaining
+    }
+}
+
+/// `erasedAcyclic` after declaration and body uniqueness checks. Report
+/// every surviving caller, including paths into a cycle, in input order.
+pub fn erased_acyclic(
+    traits: &crate::layered::LayeredVec<super::TraitDecl>,
+    impls: &crate::layered::LayeredVec<super::Impl>,
+    fns: &[(&str, &Stmt)],
+) -> Chk<()> {
+    use crate::intern::FxMap;
+
+    let slots: FxMap<_, _> = fns
+        .iter()
+        .enumerate()
+        .map(|(i, &(name, _))| (name, i))
+        .collect();
+    let mut calls = Calls::new(fns.len());
+    let mut members = FxMap::default();
+    for (caller, &(_, body)) in fns.iter().enumerate() {
+        statements(body, |s, _| {
+            let Some(f) = target(s) else { return };
+            match &f.callee {
+                Callee::Fn { g } => {
+                    if let Some(&callee) = slots.get(g.as_str()) {
+                        calls.add(caller, callee);
+                    }
+                }
+                Callee::Member { r#trait, m, .. } => {
+                    // Every implementation and the trait default are possible.
+                    // Resolve each distinct pair once, including misses.
+                    let targets = members
+                        .entry((r#trait.as_str(), m.as_str()))
+                        .or_insert_with(|| {
+                            impls
+                                .iter()
+                                .filter(|i| &i.r#trait == r#trait)
+                                .filter_map(|i| lookup(&i.members, m.as_str()))
+                                .chain(
+                                    traits
+                                        .iter()
+                                        .filter(|t| &t.name == r#trait)
+                                        .filter_map(|t| lookup(&t.defaults, m.as_str())),
+                                )
+                                .filter_map(|g| slots.get(g.as_str()).copied())
+                                .collect::<Vec<_>>()
+                        });
+                    for &callee in targets.iter() {
+                        calls.add(caller, callee);
+                    }
+                }
+            }
+        });
+    }
+    let remaining = calls.reduce();
+    let names: Vec<_> = fns
+        .iter()
+        .zip(remaining)
+        .filter_map(|(&(name, _), n)| (n != 0).then_some(name))
+        .collect();
+    if !names.is_empty() {
+        return Err(CoreError::new(
+            Rule::FnEraseBody,
+            format!(
+                "the erased functions [{}] call each other in a cycle",
+                names.join(", ")
+            ),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Calls;
+
+    #[test]
+    fn every_four_node_graph_matches_ordered_leaf_removal() {
+        for edges in 0..=u16::MAX {
+            let edge = |i: usize, j: usize| edges & (1 << (4 * i + j)) != 0;
+            let mut calls = Calls::new(4);
+            for i in 0..4 {
+                for j in 0..4 {
+                    if edge(i, j) {
+                        calls.add(i, j);
+                        calls.add(i, j);
+                    }
+                }
+            }
+            let mut left = [true; 4];
+            while let Some(i) = (0..4).find(|&i| left[i] && !(0..4).any(|j| left[j] && edge(i, j)))
+            {
+                left[i] = false;
+            }
+            for (n, expected) in calls.reduce().into_iter().zip(left) {
+                assert_eq!(n != 0, expected, "graph {edges:04x}");
             }
         }
     }
-    Ok(())
 }

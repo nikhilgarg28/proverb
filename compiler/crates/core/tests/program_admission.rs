@@ -348,6 +348,7 @@ fn replay_still_checks_cycles_introduced_by_an_ordinary_body() {
         assert_eq!(session.check(&mut st, &good, jobs).unwrap(), 0);
         let reused = session.check(&mut st, &good, jobs).unwrap();
         assert!(session.changes().unwrap().declarations_reused);
+        assert!(session.changes().unwrap().erased_graph_reused);
         assert_eq!(session.check(&mut st, &bad, jobs).unwrap_err(), eager);
         assert_eq!(session.check(&mut st, &good, jobs).unwrap(), reused);
     }
@@ -381,6 +382,7 @@ fn a_changed_initializer_requires_declaration_validation_before_publication() {
         if let Some(delta) = live.changes() {
             assert_eq!(delta.initializers, [current.statics.len() - 1]);
             assert!(!delta.declarations_reused);
+            assert!(delta.erased_graph_reused);
         }
         live.check(&mut st, &current, 1).unwrap();
         assert!(live.changes().unwrap().declarations_reused);
