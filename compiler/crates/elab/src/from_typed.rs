@@ -1899,6 +1899,7 @@ fn elaborate_program_over(
     // A trait member's declaration gives its trait the member's signature,
     // with the receiver `Self` and the trait's parameters left free.
     let mut member_sigs: BTreeMap<String, c::FnSig> = BTreeMap::new();
+    let mut trait_sources = Vec::new();
     // A member with a body: that body is the trait's default, a function
     // over `Self` and the trait's parameters (`core.check.trait`).
     let mut defaults: BTreeSet<String> = BTreeSet::new();
@@ -1985,9 +1986,10 @@ fn elaborate_program_over(
             Elaborated::Static(s) => p.statics.push(s),
             Elaborated::Struct(s) => p.structs.push(s),
             Elaborated::Enum(e) => p.enums.push(e),
-            Elaborated::Trait(t, i) => {
+            Elaborated::Trait(t, interface) => {
+                trait_sources.push(d);
                 p.traits.push(t);
-                p.inductives.extend(i);
+                p.inductives.extend(interface);
             }
             Elaborated::Impl(i) => p.impls.push(i),
             Elaborated::Definitions(ds) => p.definitions.extend(ds),
@@ -2005,15 +2007,14 @@ fn elaborate_program_over(
         fill_definitions(st, &mut p, pending, sigs, true, base, env.pow_fn.as_deref())?;
     }
     p.definitions = in_dependency_order(mem::take(p.definitions.make_mut())).into();
-    // In the order the trait declares them.
-    for d in decls {
+    // Each published trait has one source, in the same order. Language
+    // items bound to the prelude never enter this list. Member signatures
+    // may have arrived later, so join them now in declaration order.
+    for (t, d) in p.traits.iter_mut().zip(trait_sources) {
         let t::DeclKind::Trait(tr) = &d.kind else {
-            continue;
+            unreachable!("only a trait declaration elaborates to a trait");
         };
-        let name = d.path_of(d.path);
-        let Some(t) = p.traits.iter_mut().find(|t| t.name == name) else {
-            continue;
-        };
+        debug_assert_eq!(t.name, d.path_of(d.path));
         for (m, path) in &tr.members {
             let path = d.path_of(*path);
             if let Some(sig) = member_sigs.remove(path) {
