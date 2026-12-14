@@ -1438,9 +1438,10 @@ fn unfolding_uses_the_selected_implementation_in_either_order() {
 
 #[test]
 fn an_implementation_where_clause_constrains_default_method_selection() {
-    for header in [
-        "impl<T: Marker> Keep for W<T>",
-        "impl<T> Keep for W<T> where T: Marker",
+    for (header, missing) in [
+        ("impl<T: Marker> Keep for W<T>", "u32"),
+        ("impl<T> Keep for W<T> where T: Marker", "u32"),
+        ("impl<T: Ord> Keep for W<T>", "W<u8>"),
     ] {
         let source = format!(
             r#"
@@ -1450,7 +1451,7 @@ fn an_implementation_where_clause_constrains_default_method_selection() {
             {header} {{ }}
             impl Marker for u8 {{ }}
             fn good(w: &W<u8>) -> u32 {{ w.get() }}
-            fn bad(w: &W<u32>) -> u32 {{ w.get() }}
+            fn bad(w: &W<{missing}>) -> u32 {{ w.get() }}
         "#
         );
         let resolved = resolve(PackageSource::from_example(&source));
@@ -1459,7 +1460,7 @@ fn an_implementation_where_clause_constrains_default_method_selection() {
             let rendered = checked.render(&resolved);
             assert_eq!(checked.errors(), 1, "{source}\n{rendered}");
             assert!(
-                rendered.contains("P0225") && rendered.contains("W<u32>"),
+                rendered.contains("P0225") && rendered.contains(&format!("W<{missing}>")),
                 "{rendered}"
             );
         }
@@ -1485,5 +1486,45 @@ fn pointer_sized_identity_cannot_supply_fixed_width_trait_evidence() {
             checked.render(&resolved).contains("P0225"),
             "usize evidence leaked to {fixed}"
         );
+    }
+}
+
+#[test]
+fn malformed_class_requirements_are_rejected_at_declaration() {
+    for source in [
+        "trait Bad { type Out: Copy<u32>; }",
+        "trait Bad { type Out: Copy(7); }",
+        "trait Bad { type Out: ?Discard(7); }",
+        "trait Bad { type Out: ?Discard<u32>; }",
+        "trait Bad<T: Copy<u32>> { }",
+    ] {
+        let resolved = resolve(PackageSource::from_example(source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        for checked in [check(&resolved, 1), check_with_locals(&resolved, 2)] {
+            let rendered = checked.render(&resolved);
+            assert!(rendered.contains("P0201"), "{source}\n{rendered}");
+        }
+    }
+}
+
+#[test]
+fn a_trait_parameter_requirement_is_checked_on_unused_implementations() {
+    for header in ["Keep<T: Marker>", "Keep<T> where T: Marker", "Keep<T: Ord>"] {
+        let source = format!(
+            "trait Marker {{}} impl Marker for u8 {{}} struct W {{}}
+             trait {header} {{ fn get(&self) -> u32 {{ 42 }} }}
+             impl Keep<u8> for W {{}}
+             impl Keep<W> for W {{}}"
+        );
+        let resolved = resolve(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        for checked in [check(&resolved, 1), check_with_locals(&resolved, 2)] {
+            let rendered = checked.render(&resolved);
+            assert_eq!(checked.errors(), 1, "{source}\n{rendered}");
+            assert!(
+                rendered.contains("P0225") && rendered.contains("W:"),
+                "{rendered}"
+            );
+        }
     }
 }
