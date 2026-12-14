@@ -5249,19 +5249,6 @@ impl<'a> Body<'a> {
         }
         if self.seg.tail.is_none() {
             let o = match &tail {
-                // A body ending in what does not return, a call of a `!`
-                // function: that `!` value is its result
-                // (`core.check.return`).
-                Some(e)
-                    if matches!(e.kind, t::ExprKind::Call { .. })
-                        && self.ty(e)? == c::Ty::Never =>
-                {
-                    let x = self.temp(c::Ty::Never);
-                    let p = c::Place::Loc { x: x.clone() };
-                    self.expr_into(e, Dest::Place(p.clone(), e.node))?;
-                    self.seg.flow.whole.remove(&x);
-                    c::Operand::Move { p }
-                }
                 Some(e) if self.result_gives.is_some() && arms(e) => self.result_operand(e)?,
                 Some(e) => self.operand(e)?,
                 None => c::Operand::Const { c: c::Const::Unit },
@@ -7202,6 +7189,16 @@ impl<'a> Body<'a> {
                 if self.ended() {
                     return Ok(());
                 }
+                // Preserve the call and its arguments. Its result is
+                // never, even when the surrounding expression expects
+                // another type. No control path reaches the destination.
+                if self.tys.d.ty(e.ty) == &t::Ty::Never {
+                    let x = self.temp(c::Ty::Never);
+                    let p = c::Place::Loc { x };
+                    self.write(p.clone(), r);
+                    self.eliminate_never(p);
+                    return Ok(());
+                }
                 match dest {
                     Dest::Proof(_) => return unsupported(e.node, "a runtime value as evidence"),
                     Dest::Yield => return unsupported(e.node, "a value where a place is yielded"),
@@ -7999,6 +7996,19 @@ impl<'a> Body<'a> {
 
     /// A value that needs no statement of its own, or a temporary that
     /// holds it.
+    fn eliminate_never(&mut self, p: c::Place) {
+        let h = self.fresh("case");
+        self.end_with(
+            c::Stmt::CasePlace {
+                exclusive: false,
+                p,
+                h,
+                arms: vec![],
+            },
+            vec![],
+        );
+    }
+
     fn operand(&mut self, e: &t::Expr) -> R<c::Operand> {
         self.operand_before(e, false)
     }
@@ -8018,6 +8028,14 @@ impl<'a> Body<'a> {
             K::Lit(lit) => Ok(c::Operand::Const {
                 c: self.lit(e, lit)?,
             }),
+            // A read of never coerces by elimination, including a
+            // function's tail operand. Core checks the place and empty
+            // arm list. As for a diverging call, no one reads the unit.
+            K::Use { place, .. } if self.tys.d.ty(place.ty) == &t::Ty::Never => {
+                let p = self.place(place)?;
+                self.eliminate_never(p);
+                Ok(c::Operand::Const { c: c::Const::Unit })
+            }
             K::Use { mode, place } if self.holds_accessor(place) => self.read_held(e, *mode, place),
             K::Use { mode, place } if !later => {
                 let p = self.place(place)?;
@@ -9299,6 +9317,25 @@ impl<'a> Body<'a> {
     ) -> R<()> {
         let (place, by_value) = self.matched(scrutinee)?;
         if self.ended() {
+            return Ok(());
+        }
+        if arms.is_empty() {
+            let h = self.fresh("case");
+            let stmt = if by_value {
+                c::Stmt::Case {
+                    o: c::Operand::Move { p: place },
+                    h,
+                    arms: vec![],
+                }
+            } else {
+                c::Stmt::CasePlace {
+                    exclusive: false,
+                    p: place,
+                    h,
+                    arms: vec![],
+                }
+            };
+            self.end_with(stmt, vec![]);
             return Ok(());
         }
         let refs: Vec<ArmRef> = arms

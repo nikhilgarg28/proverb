@@ -2578,6 +2578,8 @@ partial def step : Stmt KTm KTy → LM Unit
     let _ ← liftM (bindLocal P v t)
     assign P (.loc v) (.call f [.shr (.loc x)] [] [] [])
     next rest
+  -- A checked empty case eliminates an uninhabited value (types.never).
+  | .case o _ [] => emit .abort
   | .case o _ arms => do
     let scrut ← match o with
       | .copy p | .move p => do
@@ -2636,6 +2638,8 @@ partial def step : Stmt KTm KTy → LM Unit
       let _ ← liftM (bindLocal P x u)
       assign P (.loc x) (.use (.move (.field (.payload p v) (toString i))))
     next rest
+  -- A checked empty case eliminates an uninhabited value (types.never).
+  | .casePlace _ p _ [] => emit .abort
   | .casePlace _ p _ arms => do
     let (path, t) ← match ← place P p with
       | .whole path t => pure (path, t)

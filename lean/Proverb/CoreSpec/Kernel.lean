@@ -2651,6 +2651,7 @@ def decls (P : Program) : Decls KTm KTy where
   destructible _ := True
   linear T := isLinearStruct P T
   variants
+    | .never => some []
     | .bool => some [("true", []), ("false", [])]
     | .named n ts _ => do
       let e ← P.enums.find? (fun e => e.name == n && !e.union)

@@ -114,6 +114,7 @@ def close (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Kernel.Ty :=
 
 /-- The variants of an enum type with their payloads. -/
 def variantsOf (P : Kernel.Program) : Kernel.Ty → Option (List (String × List Kernel.Ty))
+  | .never => some []
   | .named n ts _ => do
     let d ← P.enums.find? (·.name == n)
     d.variantsAt P (image P) ts
