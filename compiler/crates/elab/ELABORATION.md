@@ -319,7 +319,7 @@ remain unsupported by this source slice; the accepted totality rules are not
 replaced by that limitation.
 
 Chapter 13 preserves the named procedure on `prove!`, primitive operators
-and casts. The typed tree distinguishes a written proof term from a
+and casts, as well as element reads and writes. The typed tree distinguishes a written proof term from a
 procedure and an ordinary hole. The latter two can require facts that
 only exist after the operands have been evaluated. Elaboration uses
 disjoint ranges of its opaque hole IDs for ordinary search, computation

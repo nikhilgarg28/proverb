@@ -10,6 +10,32 @@ use crate::codes;
 use crate::ty::{Kind, Ty};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
 
+/// A built-in length has a name in logic, unlike an arbitrary method
+/// with this spelling. Both proof-slot checking and typed export use the
+/// resolved receiver type. Only the operand rule further restricts the
+/// receiver to a term that itself has a name in logic.
+pub(crate) fn builtin_len<'r>(
+    n: Node<'r>,
+    text: &str,
+    kind: impl FnOnce(Node<'r>) -> Option<Kind>,
+) -> Option<Node<'r>> {
+    if n.kind() != K::MethodCall {
+        return None;
+    }
+    let recv = first_expr(n)?;
+    let name = n
+        .children()
+        .skip_while(|c| c.kind() != K::Dot)
+        .find(|c| c.kind() == K::Ident)?;
+    let no_args = n
+        .child(K::Args)
+        .is_none_or(|a| a.children().all(|c| c.is_token()));
+    (name.text(text) == "len"
+        && no_args
+        && matches!(kind(recv)?, Kind::Array(..) | Kind::Slice(_) | Kind::Str))
+    .then_some(recv)
+}
+
 /// What an operation written before `by` owes.
 enum Owes {
     /// a proof, of the obligation of a primitive of the core
@@ -243,6 +269,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::PrefixExpr => exprs(n).iter().all(|e| self.named(*e)),
             K::ByExpr => first_expr(n).is_some_and(|e| self.named(e)),
+            K::MethodCall => builtin_len(n, self.text, |recv| {
+                self.operand_ty(recv).map(|ty| self.kind(ty))
+            })
+            .is_some_and(|recv| self.named(recv)),
             _ => false,
         }
     }

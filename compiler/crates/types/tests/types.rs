@@ -395,6 +395,26 @@ fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
 }
 
 #[test]
+fn only_a_builtin_length_of_a_named_operand_can_appear_in_a_proof_slot() {
+    for source in [
+        "struct S {} impl S { fn len(&self) -> usize { 2 } }
+         fn last(xs: S, h: @(1 <= 2)) -> usize { xs.len() - 1 by h }",
+        "fn values() -> [u32; 2] { [0, 1] }
+         fn last(h: @(1 <= 2)) -> usize { values().len() - 1 by h }",
+    ] {
+        let resolved = resolve(PackageSource::from_example(source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check(&resolved, 1);
+        assert_eq!(checked.errors(), 1, "{}", checked.render(&resolved));
+        assert!(
+            checked.render(&resolved).contains("P0324"),
+            "{}",
+            checked.render(&resolved)
+        );
+    }
+}
+
+#[test]
 fn reviewed_extern_type_examples_fail_for_one_reason() {
     for (source, why) in [
         (
