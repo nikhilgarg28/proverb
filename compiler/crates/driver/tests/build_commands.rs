@@ -6286,6 +6286,32 @@ fn main() -> u32 {
 }
 
 #[test]
+fn partial_values_linear_loop_checks_the_cursor_and_each_take() {
+    let w = Workspace::new();
+    let src = include_str!("../../../../perf/partial/linear-loop.prvb");
+    w.write("tickets.prvb", src);
+    success(w.run(&["check", "tickets.prvb", "--chapter13"]));
+    for (bad, site) in [
+        (
+            src.replace("while b.len < 2usize", "while b.len <= 2usize"),
+            "b.push(",
+        ),
+        (
+            src.replace("slots[1].take()", "slots[0].take()"),
+            "second } = slots[0].take()",
+        ),
+    ] {
+        w.write("tickets.prvb", bad);
+        let out = w.run(&["check", "tickets.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains(site),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_lengths_beyond_the_linear_fact_budget() {
     let w = Workspace::new();
     let mut program = quantified_filling(16);

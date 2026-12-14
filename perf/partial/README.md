@@ -749,3 +749,13 @@ separately at each position. A list of equal snapshots lets proof search
 apply `List.get_replicate` after the kernel checks conversion. This
 does not make a slot copyable. A nonempty second slot, early completion
 and an unconsumed ticket are all rejected.
+
+[linear-loop.prvb](linear-loop.prvb) builds the tickets directly in a
+loop. Its `push` writes through `self.data[i]`. The caller carries the
+cursor bound and both quantified facts. Use `j < len && j < 2` in the
+prefix throughout this example. The second conjunct makes the subscript
+bound explicit when the proof passes through a loop and a concrete
+payload type. The check currently fails at the loop update if all the
+prefixes omit it. The two release backends both returned 12, the
+ordered checksum of 1 and 2. The driver rejects extending the loop
+past capacity and attempting the first take twice.

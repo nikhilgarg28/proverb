@@ -81,6 +81,11 @@ conversion. The caller cannot supply a representation witness.
   and an unconsumed payload.
 - [x] Move a two-element builder with stored proofs through generic
   calls, preserving the payload order and consumption obligations.
+- [x] Check an in-place loop with linear tickets and an explicit
+  capacity bound in the prefix. Reject a push past capacity and a
+  second take from the same slot.
+- [ ] Infer the subscript bound from the cursor invariant when the
+  linear loop carries a prefix written with just `j < len`.
 - [ ] Support repairing individual proof fields after a dependent
   assignment. Recheck the enclosing value before its next whole use.
 - [ ] Check a single in-place Filling implementation with a quantified
@@ -294,3 +299,11 @@ A separate loop experiment with a concrete linear record and explicit
 caller-maintained facts still fails to reestablish the quantified full
 prefix after push. Keep this case separate from the straight-line calls
 and from the builder with stored proofs.
+
+### 2026-12-13, quantified linear loop
+
+The [in-place loop](../perf/partial/linear-loop.prvb) checks with the
+explicit bound `j < len && j < 2` throughout. Changing only the caller
+or only the postcondition was insufficient. Both native release builds
+returned 12. The tests exercise the two different mistakes of an extra
+iteration and a second take from an already empty slot.
