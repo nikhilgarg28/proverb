@@ -1646,6 +1646,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             k.conv(self.st, &s.logic, &pv.ty, &w)
                         },
                         Rule::CheckCall,
+                        Cause::PermissionType,
                         "the permission {p} has another type"
                     );
                     need!(
@@ -1680,6 +1681,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             k.conv(self.st, &s.logic, &pv.ty, &w)
                         },
                         Rule::CheckCall,
+                        Cause::PermissionType,
                         "the permission {p} has another type"
                     );
                     need!(
@@ -1718,6 +1720,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             k.conv(self.st, &s.logic, &pv.ty, &w)
                         },
                         Rule::CheckCall,
+                        Cause::PermissionType,
                         "the permission {p} has another type"
                     );
                     need!(
@@ -1942,6 +1945,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             k.conv(self.st, &s.logic, &pv.ty, &w)
                         },
                         Rule::CheckCall,
+                        Cause::PermissionType,
                         "the permission {p} has another type"
                     );
                     need!(

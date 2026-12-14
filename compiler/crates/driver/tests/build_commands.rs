@@ -2525,16 +2525,31 @@ fn a_charter_proof_erases_after_specialization() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"charter_proof\"\n");
-    w.write(
-        "src/main.prvb",
-        include_str!("../../elab/tests/charter-laws.prvb").replace(
-            "fn main() -> u32 { 42 }",
-            include_str!("../../elab/tests/deed-proof-runtime.prvb"),
-        ),
+    let source = include_str!("../../elab/tests/charter-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/deed-proof-runtime.prvb"),
     );
+    w.write("src/main.prvb", &source);
     for profile in ["dev", "release"] {
-        let result = w.run(&["run", "--backend", "cranelift", "--profile", profile]);
+        let result = w.run(&[
+            "run",
+            "--chapter13",
+            "--backend",
+            "cranelift",
+            "--profile",
+            profile,
+        ]);
         assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+    }
+    // Equal contents do not identify two distinct assets.
+    for (bad, message) in [
+        (source.replace("observe<R>(at,", "let (other, _unused) = Deed<R>::create(R::empty(), R::valid_empty());\n    observe<R>(other,"), "the permission does not have the required type"),
+        (source.replace("prove(R::valid(R::empty())) by valid", "prove(false) by valid"), "the term does not have the expected logical type"),
+    ] {
+        w.write("src/main.prvb", bad);
+        let out = w.run(&["check", "--chapter13"]);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(text(&out).contains("error[P0200]") && text(&out).contains(message), "{}", text(&out));
     }
 }
 
