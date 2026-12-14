@@ -1525,14 +1525,16 @@ fn elaborate_with_reads(
             if s.indices.iter().any(|i| !i.opaque) {
                 return unsupported(d.node, "a struct with indices");
             }
-            // A proof field's proposition reads its sibling fields: each
-            // a local of the declaration, after the indices, named as the
-            // field and standing for its snapshot (`core.check.unpack`).
+            // Indices and logical siblings denote their terms directly.
+            // Runtime siblings stand for snapshots in the declaration
+            // scope (core.check.unpack), including in permission indices.
             let names: Vec<String> = s.locals.iter().map(|l| l.name.clone()).collect();
-            let local = |i: usize| t::LocalId(i as u32);
-            let indices: Vec<t::LocalId> =
-                (0..s.indices.len().min(names.len())).map(local).collect();
-            let siblings: Vec<t::LocalId> = (indices.len()..names.len()).map(local).collect();
+            let (logical, modeled): (Vec<_>, Vec<_>) = (0..s.locals.len())
+                .map(|i| t::LocalId(i as u32))
+                .partition(|id| {
+                    let i = id.0 as usize;
+                    i < s.indices.len() || env.logical(d, s.locals[i].ty)
+                });
             let fields = s
                 .fields
                 .iter()
@@ -1540,7 +1542,7 @@ fn elaborate_with_reads(
                     if !matches!(tys.d.ty(f.ty), t::Ty::Proof(_)) && !tys.is_permission(f.ty) {
                         return Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?));
                     }
-                    let mut scope = logic::Scope::new(&indices, &siblings, &names);
+                    let mut scope = logic::Scope::new(&logical, &modeled, &names);
                     let (entry, _) = tys.entry_type(d.node, f.ty, &mut scope)?;
                     Ok((f.name.clone(), c::Ty::Logical { ty: entry.core(st) }))
                 })
