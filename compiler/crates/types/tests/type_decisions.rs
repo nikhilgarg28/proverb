@@ -246,8 +246,15 @@ fn comparison_derives() {
         fn maybe(a: Maybe, b: Maybe) -> bool { a == b }
         fn wrap(a: Wrap<u32>, b: Wrap<u32>) -> bool { a == b }
     "#;
-    let d = errors(source);
-    assert!(d.is_empty(), "{d}");
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check_for_target(&resolved, 1, true, Target::host());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let trees = proverb_types::typed_out::emit_all(&resolved, &checked);
+    assert!(!trees.is_empty());
+    for (_, tree) in trees {
+        tree.expect("the source declarations and generated impls must reach elaboration");
+    }
 }
 
 #[test]

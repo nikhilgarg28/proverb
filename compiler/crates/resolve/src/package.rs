@@ -297,6 +297,9 @@ pub struct File {
     pub parsed: Parsed,
     /// Index of the first generated declaration, if this file has comparison derives.
     pub comparison_start: Option<u32>,
+    /// Source Bound nodes whose entire derive request generated items,
+    /// in syntax order. A neighboring expansion does not cover a request.
+    pub expanded_derives: Box<[u32]>,
 }
 
 #[derive(Clone)]
@@ -778,6 +781,7 @@ impl World {
                     text,
                     parsed: parsed.pop().expect("one parse per file"),
                     comparison_start: None,
+                    expanded_derives: Box::default(),
                 });
                 world.declare(id);
             }

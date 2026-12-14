@@ -4650,8 +4650,8 @@ pub fn emit_perm(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDe
 /// Compiler classes are already checked on the type. The explicit
 /// structural model also requires no additional implementation
 /// (`gen.derive.model`). Every other trait request needs its own checked
-/// implementation (`gen.derive.impl`). Do not export an incomplete set of
-/// declarations while expansion of `derive impl` is unavailable.
+/// implementation (`gen.derive.impl`). Resolution records the exact
+/// source bounds it expanded. The generated impls go through normal checking.
 fn require_expanded_derives(
     resolved: &Resolved,
     sigs: &Sigs,
@@ -4672,7 +4672,7 @@ fn require_expanded_derives(
         };
         if let Some(Def::Item(id)) = reader.def(file, token.index())
             && resolved.world.item(id).kind == ItemKind::Interface
-            && (Some(id) != sigs.model_trait || bound.child(K::DeriveArgs).is_some())
+            && !reader.represented_derive(sigs, file, bound, id)
         {
             // An open type may have its derive on the spec in another file.
             let at = if file == resolved.world.item(item).file {
