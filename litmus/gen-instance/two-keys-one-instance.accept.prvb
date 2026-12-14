@@ -14,9 +14,11 @@ fn first<j: Lifetime, k: Lifetime>(a: Ref<j, u32>, b: Ref<k, u32>) -> Ref<j, u32
 fn main() -> u32 {
     let x = 4u32;
     let y = 5u32;
-    using a = x.lend();
-    using b = y.lend();
-    let r = first(a, b);
-    *r
+    using x.lend() as a {
+        using y.lend() as b {
+            let r = first(a, b);
+            *r
+        }
+    }
 }
 

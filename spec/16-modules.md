@@ -15,8 +15,7 @@ r[mod.names.collision]
 Two declarations or named imports with the same name in the same scope and
 namespace conflict, even if both are private or both select the same item.
 Distinct child modules may have same-named private declarations. Inactive
-configuration branches contribute no declarations or collisions. Glob candidates
-follow mod.use.glob rather than this named-binding collision rule.
+configuration branches contribute no declarations or collisions.
 
 r[mod.package]
 A package is the manifest and versioned distribution unit. It contains at
@@ -74,8 +73,6 @@ type, then a prelude binding. A child module does not inherit its parent's
 unqualified names or imports: use `super::name` or an explicit import.
 If the selected binding is unsuitable, lookup does not retry an outer one.
 Module declarations do not capture enclosing runtime locals.
-Within a scope, named bindings take priority over glob candidates; ambiguous
-glob candidates fail when that name is used, under mod.use.glob.
 
 r[mod.names.module]
 Module names and module aliases belong to the type namespace. A
@@ -183,8 +180,7 @@ may expose an item from a private module if the item itself permits the
 requested visibility. Re-exporting a private or crate-restricted item more
 widely is an error. Re-exports add paths to the same declaration identity;
 they do not clone a type, contract or implementation or grant field access.
-A named alias cycle with no underlying declaration is an error; glob cycles
-follow mod.use.glob.
+A named alias cycle with no underlying declaration is an error.
 
 ## Imports
 
@@ -208,26 +204,34 @@ For a trait this enables method lookup; repeated anonymous imports do not
 collide. A visibility modifier still checks the target's exportability, but
 an anonymous import supplies no named public path.
 An alias after the whole list, `use a::b::{X} as n;`, is an error.
-`use path::*;` and nested entries such as `use a::{X, b::*};` follow mod.use.glob.
+An enum is a path prefix for its variants: `use a::Color::{Red, Green};`
+imports two variants by name. Trait associated items and other type members
+are not imported. `use path::*;` and nested entries such as
+`use a::{X, b::*};` are errors under mod.use.glob.
 
 r[mod.use.glob]
-A final `*` imports the accessible contents of a module or the variants of an
-enum. It cannot be renamed, occur earlier in a path, or import a module into
-itself. Trait associated items and ordinary type members are not glob targets.
-Each namespace is independent. A declaration or named import in that scope
-shadows glob candidates regardless of source order; named-binding collisions
-still fail. Multiple glob paths to the same defining item are one candidate.
-Distinct candidates for a name are ambiguous only when that name is used,
-including downstream use through re-exports; unused ambiguity may be warned about.
-A glob imports only accessible bindings and grants no private access. A public
-glob re-exports each binding only as far as both its own visibility and the
-binding's existing visibility permit; it does not fail merely because some
-contents cannot be exported publicly. Named re-exports retain their stricter
-checks. Accessible anonymous trait imports propagate without gaining a name;
-trait method ambiguity remains a call-site check. Cyclic glob imports compute
-the bindings reachable from actual declarations, never inventing a binding from
-an empty cycle. The declaration index records candidate identities and visibility,
-including ambiguity, so this does not require inspecting function bodies.
+There is no glob import. A `*` in a use tree is an error wherever it is
+written: as the whole tree after a path, as an entry of a brace list, with
+or without a visibility modifier, and whatever the path names. Every name an
+import or a re-export binds is written in that import, as its last path
+segment, as `self` in a brace list, or as its alias.
+
+A module's contents are used by naming them, or by importing the module and
+qualifying. The prelude of mod.prelude is a fixed table of names, not a glob.
+
+```
+use app::shapes::{Circle, Square};
+use app::color::Color::{Red, Green};
+use app::math as m;                 // accept: then m::add(a, b)
+pub use crate::lexer::{Token, lex}; // accept: a re-export names its items
+```
+
+```
+use app::shapes::*;                 // reject: mod.use.glob
+pub use crate::lexer::*;            // reject: mod.use.glob
+use app::color::Color::*;           // reject: mod.use.glob
+use app::{math::*, shapes::Circle}; // reject: mod.use.glob
+```
 
 ```
 use app::math as m;
@@ -261,10 +265,10 @@ binding may shadow an implicit prelude binding.
 
 r[mod.prelude]
 A fixed set of standard names is usable in every file without an import.
-The table records the current compiler inventory. The proposed RFC 0006
-migration removes the ordinary model, snap and final bindings from this table;
-their bang replacements are syntax under builtin.syntax. Until that migration,
-the inventory remains checked against the existing compiler, not the proposal.
+The table records the current compiler inventory. The RFC 0006 migration
+removes the ordinary model, snap and final bindings from this table; their bang
+replacements are syntax under builtin.syntax. `model` is removed; `snap` and
+`final` remain until their uses move to the bang forms.
 
 | Names | Declared in |
 |---|---|
@@ -274,15 +278,17 @@ the inventory remains checked against the existing compiler, not the proposal.
 | `String` | `std::text` |
 | `Box` | `std::boxed` |
 | `Ptr`, `size_of`, `align_of` | `std::mem` |
-| `Copy`, `Discard`, `Drop`, `Logical` | `std::class` |
+| `Copy`, `Discard`, `Drop`, `Logical`, `Closed` | `std::marker` |
 | `PartialEq`, `Eq`, `PartialOrd`, `Ord` | `std::cmp` |
 | `Clone` | `std::clone` |
 | `Hash` | `std::hash` |
 | `Debug` | `std::fmt` |
 | `Iterator`, `Iterate`, `IterateMut`, `Consume` | `std::iter` |
 | `assert`, `unreachable` | `std::ops` |
-| `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `Model`, `model`, `snap`, `final` | `std::logical` |
+| `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `Model`, `snap`, `final` | `std::logical` |
 | `Lifetime` | `std::lifetime` |
+| `Abort`, `Heap`, `Globals` | `std::perm` |
+| `Any` | `std::any` |
 
 A declaration or import of the module, with one of these
 names hides it. Every other name of `std` is imported. Built-in bang forms
@@ -324,9 +330,16 @@ Duplicate inherent methods for a type remain an error. Members of distinct trait
 applications retain their application identity even in the type's own crate;
 same-named members of distinct traits or nonoverlapping applications do not
 conflict merely by name. At a given applicable receiver candidate, an accessible
-inherent method takes precedence over trait methods. Otherwise multiple applicable
-in-scope trait methods make the call ambiguous; select a trait application with
-`<S as Family<u32>>::make()` or an unambiguous trait-qualified call. A receiver
+inherent method takes precedence over trait methods. When every applicable
+candidate is a member of one trait at different trait arguments, the call is a
+call of that trait's member with the receiver type as `Self` and the trait's
+arguments found from the call's arguments, as `<u16 as Truncate<_>>::truncate(x)`
+would be: `u16::truncate(3u8)` selects `Truncate<u8>`. The call's arguments are
+checked as at any generic call, so an unsuffixed literal that nothing else fixes
+is an `i32` (`types.primitive`), and a call no implementation meets is rejected
+for its bound. Otherwise multiple applicable in-scope trait methods make the call
+ambiguous; select a trait application with `<S as Family<u32>>::make()` or an
+unambiguous trait-qualified call. A receiver
 passed as the first argument of either qualified form follows
 `values.modes.call-site`. For an `&self` method, write `Trait::method(&x, ..)`.
 Qualification does not repair duplicate inherent methods or overlapping impls.
@@ -413,12 +426,21 @@ r[mod.std.builtin]
 Some names of `std` are declared by the specification and not by its
 source: the primitive types of [types.primitive](02-types.md), in
 `std::prim`; `Ptr`, `size_of` and `align_of`, in `std::mem`; `Copy`,
-`Discard` and `Logical`, in `std::class`; and `Nat`,
+`Discard`, `Logical` and `Closed` ([gen.any.closed](23-trait-values.md)), in
+`std::marker`; and `Nat`,
 `Int`, `Seq`, `Set`, `Prop`, `Snap` and `Held`,
-in `std::logical`. For `mod.coherence` and `mod.method.own` that module is
+in `std::logical`; and the root permissions `Abort`, `Heap` and `Globals`
+([perm.root](18-proposed-fungible-contracts.md)), in `std::perm`, beside
+`Deed`, which are also in the prelude. For `mod.coherence` and `mod.method.own` that module is
 the one that declares them, and an `impl` block with no trait for one
 of the primitive types is written nowhere else. The names of the primitive
 types are usable in every file without an import, as the prelude's are.
+`Any`, the type former of trait values
+([gen.any.type](23-trait-values.md)), is declared by the specification in
+`std::any` and is in the prelude. Every path or import that reaches it
+there, such as `std::any::Any`, names the same declaration, and is "the
+prelude's `Any`" of `syntax.any.type` and `syntax.any.pattern`. No `impl`
+block names it ([gen.any.no-impl](23-trait-values.md)).
 
 r[mod.std.pending]
 In `std`, a function's body may be written `{ .. }`: the function is
@@ -430,7 +452,7 @@ written `{ .. }` is an error.
 r[mod.std.trusted]
 A function of `std` may be a trusted declaration: it has no body, and its
 contract is assumed. Every such declaration is one of the trusted rules of
-the trust model ([design/TRUST.md](../design/TRUST.md)): the token rules,
+the trust model ([design/TRUST.md](../design/TRUST.md)): the deed rules,
 the memory primitives and the lifetime rules. Outside `std`, only an
 imported C function may assume its whole contract ([trust.import.contract](11-trust-and-c.md)).
 RFC 0011 also permits a source function in any package to mark its checked

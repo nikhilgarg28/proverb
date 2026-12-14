@@ -26,20 +26,20 @@ A logic fn is one of two kinds, decided by its signature.
 - A logic fn with no permission in its parameters, results, `needs` or
   `gives` is *pure*. A call of it is a term of the logic: it may appear in
   propositions and types, and two calls with equal arguments are equal.
-- A logic fn with a permission anywhere in its signature is a *resource
+- A logic fn with a permission anywhere in its signature is a *permission
   step*. A call of it is not a term. It is an erased action that takes
   permissions from the caller and gives permissions back, and it may
   produce fresh logical values. It cannot appear in a proposition or a
   type. Two calls with equal arguments are two actions.
 
 r[logic.fn.step.results]
-A logical value returned by a resource step is bound to a new name where
+A logical value returned by a permission step is bound to a new name where
 the call stands. The name is not equal to the call, and nothing is known of
 it except what the step's `gives` block says.
 
 r[logic.fn.step.calls]
-A resource step may call pure logic fns and other resource steps. A pure
-logic fn may not call a resource step.
+A permission step may call pure logic fns and other permission steps. A pure
+logic fn may not call a permission step.
 
 r[logic.fn.lemma]
 There is no separate notion of lemma or law. A lemma is a logic fn whose
@@ -74,8 +74,9 @@ is `a`. No runtime integer width bounds these logical operations. An
 out-of-range `update` on a sequence leaves it unchanged.
 
 r[logic.runtime-arith]
-A runtime `+`, `-` or `*` either aborts or returns. When it returns, the
-model of its result is the mathematical result. So a fact about `n + 1` in
+A runtime `+`, `-`, `*` or `<<` either aborts or returns. When it returns,
+the model of its result is the mathematical result (`x * 2^n` for
+`x << n`). So a fact about `n + 1` in
 runtime code is a fact about the sum.
 
 ## Propositions and proofs
@@ -244,7 +245,7 @@ is a hole.
 
 ```
 self.free.push(idx);
-rewrite model(self.free) => free0.push(idx);                        // a known fact
+rewrite model!(self.free) => free0.push(idx);                        // a known fact
 rewrite free0.push(idx).len() => n + 1 using Seq::push_len(free0, idx);
 rewrite vals1.has(i) => vals0.has(i) && i !== idx using Map::remove_has(vals0, idx, i);
 ```
@@ -268,12 +269,137 @@ r[logic.hole]
 `_` in a position that expects a proof asks the checker to find one. It
 tries exactly three things, in order, and nothing else: a fact already known
 at that point, up to evaluation; the procedure `compute`; the procedure
-`linear`.
+`linear`. Before them, the goal's array lengths are replaced by the arrays' types'
+lengths ([logic.hole.length](#holes)).
+
+r[logic.hole.fact]
+A fact is known when it follows from the facts in scope by their logical
+form: a part of a `&&` fact; a side of a `||` goal; the conclusion of a
+`==>` fact whose premise is known; and a goal that holds in each case of a
+`||` fact, or in each value of a `bool` atom that a fact mentions, each
+case with the facts it decides (a `bool` equation and a `||` goal included).
+An equation between two values of an enum or struct model, after evaluation,
+is read by their constructors: between different constructors it is a
+contradiction, which proves any goal; between one constructor it gives each
+field's equation, and the fields' equations prove it. Each case is searched
+like the hole itself. Reading a fact this way never opens a definition.
+
+```proverb
+logic fn either(p: bool, q: bool, r: bool,
+                h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @(r) { _ }
+
+logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
+```
+
+r[logic.hole.length]
+Before the three things of `logic.hole`, the searcher replaces in the goal
+each length of an array's contents by the array's type's length, and
+searches for the goal so stated; if that fails, it searches for the goal
+as written. A length of an array's contents is `len(b)`, for `b` an
+expression of type `[T; N]` whose model is the array's list, where `len`
+is a logic fn whose application to that list is, after evaluation, the
+prelude's length of it (`std::logical::len` is one). The searcher builds
+the proof that the two lengths are one from the array's snapshot, which
+carries it, and the list's recursor; it assumes no lemma. Only the goal is
+rewritten: a fact about `len(b)` in scope is read as written.
+
+```proverb
+fn zeros(b: [u8; 4])
+    needs(@(forall |i: Nat| i < 4 ==> b[i] === 0))   // `b[i]` needs `i < len(b)`
+{}
+```
 
 r[logic.hole.linear]
-`linear` decides linear arithmetic over `Int` and `Nat` with the
-propositional connectives, treating every other subterm as an atom. Facts
-that contradict each other prove anything.
+`linear` proves a comparison from the comparisons in scope by linear
+arithmetic over `Nat` and `Int`. Its terms are numerals, atoms, sums, `-`,
+and products in which one side is a numeral. Every other subterm is an
+atom: a call such as `len(x)` or `pow2(n)`, `x * y` with neither side a
+numeral, `n % m`, `n / m`, a field read. Two atoms are the same atom when
+they are written the same once numerals are evaluated; an atom is never
+opened. On `Nat`, `a - b` is an atom whose cases are split
+([logic.hole.linear.split]).
+
+r[logic.hole.linear.goal]
+The goal is `a <= b`, `a < b`, `a >= b`, `a > b`, `a === b`, `!(a === b)`
+or `False`, over `Nat` or `Int`. `linear` assumes the goal's negation and
+refutes it; `a === b` is refuted as `a < b` and as `a > b`, and
+`!(a === b)` by assuming `a === b`.
+
+r[logic.hole.linear.facts]
+The facts considered are reached from the goal: each atom of the goal is
+reached; a fact in scope that is a comparison of the forms above and
+mentions a reached atom is taken, and its atoms are reached in turn, until
+nothing new is reached. A conjunction in scope is read as its parts, a
+comparison decided by its decider (`Nat.ble x y === true`) as the
+comparison, and a negated comparison as its opposite. No other connective
+is read. Each `Nat` atom also has the fact `0 <= x`. A power of two
+`pow2(e)` (the kernel prelude's, which the core states shifts with) whose
+exponent is a numeral is that numeral's power: as a factor it is a
+coefficient, so `x * pow2(4)` is `16 * x`, and as an atom it also has its
+value as facts: `pow2(8)` has `pow2(8) <= 256` and `256 <= pow2(8)`. The
+kernel checks each by computing the power. An atom `a / m` or `a % m`
+whose divisor `m` is a positive numeral, or such a power, has the facts
+`a % m < m` and `a === (a / m) * m + a % m` (the prelude's `Nat.mod_lt` and
+`Nat.div_mod_eq`), so a right shift by a constant count gives
+`r * 2^n <= x < (r + 1) * 2^n` (`ops.result-facts`). No other call is
+computed. At most 32 facts and
+32 atoms are considered; a problem past either limit is not proved.
+
+r[logic.hole.linear.split]
+Two forms split a problem into cases, each of which must be refuted: a fact
+`!(a === b)`, into `a < b` and `b < a`; and an atom `a - b` on `Nat`, into
+`b <= a && (a - b) + b === a` and `a < b && a - b === 0`. At most 3 splits
+are made, so at most 8 cases.
+
+r[logic.hole.linear.method]
+Each case is refuted over the integers, as the omega test does without its
+shadows. Equalities are solved first: an equality whose atom coefficients
+share a factor that does not divide its constant refutes the case; an
+equality with an atom of coefficient `1` or `-1` eliminates that atom by
+substitution everywhere; any other equality is two inequalities. The
+inequalities are then refuted by Fourier–Motzkin elimination: an atom is
+eliminated by combining each of its upper bounds with each of its lower
+bounds with positive multipliers. An inequality whose atom coefficients
+share a factor `k > 1` is divided by `k`, its constant rounded toward the
+bound (tightening), after each step. A case is refuted when
+an inequality between numerals is false. At most 256 inequalities are kept
+after each elimination; past that the case is not refuted. The procedure
+is complete for refutations over the rationals with tightening; a
+refutation that needs a case distinction on an atom's value (the omega
+test's shadows) is not found: `27 <= 11 * x + 13 * y <= 45` and
+`-10 <= 7 * x - 9 * y <= 4` have no solution in the integers, but
+`linear` does not show it.
+
+r[logic.hole.linear.certificate]
+The proof `linear` writes is a certificate that the kernel checks; the
+procedure itself is not trusted. Each fact is restated over `Nat` as
+`c0 * x0 + .. + a <= d0 * x0 + .. + b` with numeral coefficients by the
+prelude's normal-form lemmas; numeral multipliers combine the restated
+facts; a tightening gives the divided coefficients, which the kernel checks
+against the divided inequality; and the last inequality has every `ci` at
+least `di` and `a` greater than `b`, which the prelude lemma `Lin.farkas`
+refutes since every atom is at least `0`.
+
+r[logic.hole.linear.never]
+`linear` never opens a definition, applies a library lemma, instantiates a
+quantifier, multiplies two atoms, or reads `||`, `==>` or a quantified
+fact.
+
+r[logic.hole.linear.fail]
+When `linear` does not prove a goal, the error names the goal, lists the
+facts it considered, says why it stopped, and suggests stating the step
+with `by` or a named fact. The reason is one of these, the first that
+applies:
+- a cap was reached, naming it (facts, atoms, splits or rows) and its
+  value;
+- the goal or a fact has a product, quotient or remainder of non-numeral
+  terms, naming each such term `linear` read as an atom;
+- an elimination was inexact, so refuting the case would need the omega
+  test's integer case splits, which `linear` does not make;
+- otherwise the facts do not imply the goal: every elimination was exact,
+  so the remaining case has a solution.
+The caps are set well above what ordinary code needs; reaching one is a
+sign that the step should be split or stated.
 
 r[logic.hole.narrow]
 The list of procedures is closed. A hole never calls a lemma and never
@@ -283,10 +409,33 @@ r[logic.hole.store]
 A found proof is a term that calls no procedure. It may be stored so that a
 later build checks it without searching.
 
+r[logic.index.list]
+In logical code, `e[i]` for `e` whose model is a `List` (an array or a
+slice) is `std`'s `get(e, i)`, the logic fn with language item `list.get`,
+and owes its `needs`: `i < len(e)`.
+
 r[logic.unreachable]
 `fn unreachable(p: @False) -> !` is a library function whose body is the
 empty match on `p`. Its argument must be a checked proof, which may be a
 hole. It may be called from runtime code, where it compiles to nothing.
+
+r[logic.unreachable.logic]
+In logical code, a call `unreachable(p)` of the same function is a value of
+whatever type is expected where it stands: the empty match on `p`. Its
+argument may be a hole, which the facts in scope must fill with a proof of
+`False`, so the call marks a path that those facts rule out. When they do
+not prove `False`, the program is rejected as for any hole.
+
+```proverb
+pub logic fn get<T>(l: List<T>, i: Nat) -> T
+    needs(@(i < len(l)))
+{
+    match l {
+        List::Nil => unreachable(_),    // i < len(Nil), so i < 0
+        List::Cons(x, rest) => if i === 0 { x } else { get(rest, i - 1) },
+    }
+}
+```
 
 ## Capture and versions
 
@@ -341,18 +490,18 @@ A kept binding that a loop assigns must prove its template on the path into
 the loop and on every path back to the top. The body is checked assuming it
 at the top.
 
-r[logic.kept.token]
+r[logic.kept.deed]
 A permission may be kept the same way. A permission has no hole: it must be
 assigned explicitly, and its type may differ from the template only in
 indices that are proved equal ([perm.index-eq](08-permissions.md)).
 
 ```
 let mut cur = head;
-let mut toks: Chain<T>(cur) = chain;      // the type mentions cur
+let mut deeds: Chain<T>(cur) = chain;      // the type mentions cur
 loop {
     ..
     cur = node.next;
-    toks = rest;                          // checked against Chain<T>(cur) at the new cur
+    deeds = rest;                          // checked against Chain<T>(cur) at the new cur
 }
 ```
 

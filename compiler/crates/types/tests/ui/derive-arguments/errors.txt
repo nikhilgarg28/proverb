@@ -1,0 +1,27 @@
+error[P0240]: `Copy` takes no arguments
+ --> app/main.prvb:5:14
+  |
+5 | #[derive(Copy(derive(Copy)))]
+  |              ^^^^^^^^^^^^^^ arguments of a derive that takes none
+  |
+  = only a derive that generates a type, such as `Model`, takes arguments: `derive(..)`, the derives of the type it generates
+help: write `Copy` alone
+
+error[P0240]: `Model` takes `derive(..)`, not `make`
+ --> app/main.prvb:8:16
+  |
+8 | #[derive(Model(make(Copy)))]
+  |                ^^^^ not an argument of this derive
+  |
+  = `Model(derive(..))` names the derives of the type `Model` generates
+help: write `Model(derive(..))`
+
+error[P0240]: `Copy` takes no arguments
+  --> app/main.prvb:13:27
+   |
+13 | #[derive(Model(derive(Copy(derive(Copy)))))]
+   |                           ^^^^^^^^^^^^^^ arguments of a derive that takes none
+   |
+   = only a derive that generates a type, such as `Model`, takes arguments: `derive(..)`, the derives of the type it generates
+help: write `Copy` alone
+

@@ -6,43 +6,43 @@ hands the result to the core checker. It covers ordinary runtime programs,
 generic declarations and the typed logical-contract fragment described below.
 Unsupported source forms report a diagnostic; they do not become unchecked core.
 
-Primitive `Token<R>` helpers lower to typed Core resource contracts. Their
-ordinary resource type determines the witness and kernel model. Their
-location and contribution remain typed logical terms throughout lowering.
-A direct call between these helpers can move or share a named token. An
-owned token result can bind a local or flow directly into the caller's
+Primitive `Deed<R>` helpers lower to typed Core charter contracts. Their
+ordinary charter type determines the witness and kernel model. Their
+asset and stake remain typed logical terms throughout lowering.
+A direct call between these helpers can move or share a named deed. An
+owned deed result can bind a local or flow directly into the caller's
 return. A single logical result, including a proof, binds a fresh local
 at its call site or flows directly into a return. The local has the
 instantiated type from the signature. The call contributes no equality
 with the callee's implementation. Named result tuples may combine a
-location, value, proof and owned token. The token's indices and a later
+asset, value, proof and owned deed. The deed's indices and a later
 proof's type can refer to earlier logical results. Destructuring the
-tuple creates those bindings at the call site. `Token::create(value, valid)`
-checks `valid` against the selected `Resource` implementation and binds a
-fresh location together with its token. Resource helpers can also split,
-join and update owned tokens, and borrow tokens to prove the validity of
-one contribution or the join of two distinct contributions. The checker
-tracks the current contribution across calls, and checks the ledger before
+tuple creates those bindings at the call site. `Deed::create(value, valid)`
+checks `valid` against the selected `Charter` implementation and binds a
+fresh asset together with its deed. Deed helpers can also split,
+join and update owned deeds, and borrow deeds to prove the validity of
+one stake or the join of two distinct stakes. The checker
+tracks the current stake across calls, and checks the ledger before
 erasing these operations.
 
 Free runtime functions, inherent methods, and trait implementation
 methods can call these operations in statements and bindings inside
-blocks, branches, matches and loops. A method can use the Resource
+blocks, branches, matches and loops. A method can use the Charter
 evidence of its enclosing implementation. The logical inputs must be
 available at the call. Implicit proof search uses facts from the current
-source scope, and continuing paths must agree on live tokens.
+source scope, and continuing paths must agree on live deeds.
 The same function can capture runtime snapshots and prove ordinary typed
-obligations. A token action leaves the runtime model unchanged and the
-resource ledger still checks it at that point in control flow. A call to
-a resource action can read `snap!(x)` for a scalar local. The ownership
-checker validates the read and its type. Within the resource check, each
+obligations. A deed action leaves the runtime model unchanged and the
+deed ledger still checks it at that point in control flow. A call to
+a charter action can read `snap!(x)` for a scalar local. The ownership
+checker validates the read and its type. Within the charter check, each
 call observes the current version of the local and can reuse that
 observation inside the call. The action must be valid for every value of
-that snapshot type. A resource call can also use an immutable
+that snapshot type. A permission step call can also use an immutable
 `let saved = snap!(x)` binding. Its read stays at the binding, so later
 assignments to `x` preserve the value denoted by `saved`.
-Proof facts from the runtime certificate, resource-produced proofs in
-runtime certificates, trait defaults, and token ports on runtime
+Proof facts from the runtime certificate, charter-produced proofs in
+runtime certificates, trait defaults, and deed ports on runtime
 signatures remain outside this fragment.
 
 ## Input and output
@@ -276,7 +276,7 @@ The current generic logical slice accepts explicit `Logical + Copy` type
 parameters and explicit type arguments, such as `Nat` and `Prop`. Type and
 value arguments remain separate; a body is checked with its type parameters
 abstract. Higher-order parameters retain their domain and result identities.
-The `Copy` evidence keeps possibly linear resource permissions out of this
+The `Copy` evidence keeps possibly linear charter permissions out of this
 pure fragment. This is an implementation limit, not an additional language
 restriction. Logical carriers combined with trait evidence, generic parameter defaults,
 logical indices and inferred type arguments remain explicit gaps. Source universe-polymorphic declarations also
@@ -371,7 +371,7 @@ predicates and their supplied/default certificates are supported. Generic runtim
 implementations retain the public trait condition while separately applying the
 implementation's private certificate models and bounds. Value and shared receivers bind their
 entry model before the ordinary parameters, including calls through a trait bound.
-Unsupported conditional entries, mutable/resource contracts,
+Unsupported conditional entries, mutable/charter contracts,
 requirements and other unrepresented bodies report P0300. An unproved represented
 postcondition reports P0312 at its guarantee. Failed typed checking never falls
 back to legacy search. The remaining runtime contracts and proof statements
@@ -385,7 +385,7 @@ logical helper is required. Generic identity, struct reconstruction and enum
 reconstruction therefore use their actual model types at the guarantee. A wrong
 field value, tag or generic return value reports P0312. Automatic selection for
 contracts mentioning only calculated/projected aggregate values remains pending;
-the represented model, mutable/resource and requirement limits still apply.
+the represented model, mutable/charter and requirement limits still apply.
 
 Logical implication lowers to a checked function type. Proof search can eliminate
 conjunction facts, apply an implication to an established premise, and derive a
@@ -474,7 +474,7 @@ comparison resolves only generated projections to the selected opaque member;
 another logical declaration or another parameter still fails conformance.
 Unused model binders are removed only after checking their complete remaining
 predicate, or both certificate and derived obligation. Aggregate model values,
-mutable/resource receivers and indexed evidence still require further work.
+mutable/charter receivers and indexed evidence still require further work.
 Later-call equality transport uses the proof-site bridge described above.
 Typed source `loop` and `while` bodies use the actual core loop trace. Source
 checking selects explicit mutable proof templates, checks their stored witnesses

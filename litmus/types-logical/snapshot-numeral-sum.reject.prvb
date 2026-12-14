@@ -1,0 +1,7 @@
+//~ question: Is a sum of numerals a value of a bounded integer type?
+//~ spec: types.logical.snapshot.int
+//~ rfc: 0068
+
+fn f(n: u32) needs(@(n === 2)) {
+    prove!(snap!(n) === 1 + 1); //~ error[P0200]: expected
+}

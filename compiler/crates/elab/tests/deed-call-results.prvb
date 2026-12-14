@@ -1,0 +1,37 @@
+use std::perm::{Asset, Deed as Permission};
+
+logic fn relay<R: ?Discard + Charter>(
+    asset: Asset<R>, value: R, deed: &Permission<R>(asset, value), valid: @(R::valid(value))
+) -> @(R::valid(value)) {
+    let proof = read_proof<R>(asset, value, &deed, valid);
+    let n = read_value<R>(asset, value, &deed);
+    check_fixed<R>(asset, value, &deed, 7, seven());
+    let same_proof = read_proof<R>(asset, value, &deed, proof);
+    read_proof<R>(asset, value, &deed, same_proof)
+}
+
+logic fn seven() -> @(7 === 7) { _ }
+
+logic fn check_fixed<R: ?Discard + Charter>(
+    asset: Asset<R>, value: R, deed: &Permission<R>(asset, value), n: Nat, fixed: @(n === 7)
+) {}
+
+logic fn read_value<R: ?Discard + Charter>(
+    asset: Asset<R>, value: R, deed: &Permission<R>(asset, value)
+) -> Nat { 7 }
+
+logic fn read_proof<R: ?Discard + Charter>(
+    asset: Asset<R>, value: R, deed: &Permission<R>(asset, value), valid: @(R::valid(value))
+) -> @(R::valid(value)) { valid }
+
+logic fn concrete_proof(asset: Asset<Piece>, deed: &Permission<Piece>(asset, Piece::empty()))
+    -> @(Piece::valid(Piece::empty())) {
+    let proof = relay<Piece>(asset, Piece::empty(), &deed, concrete());
+    proof
+}
+
+logic fn plain_proof(asset: Asset<Piece>, deed: &Permission<Piece>(asset, Piece::empty()))
+    -> @(Piece::valid(Piece::empty())) {
+    let proof = concrete_proof(asset, &deed);
+    proof
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Is a `while` whose `break` gives a value, with no `else`, rejected, its condition-false exit giving `()`?",
+  "spec": [
+    "ops.loop.gives"
+  ],
+  "rfc": "0040",
+  "issue": "issues/loop-exits.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn find(v: &[u32], k: u32) -> usize {\n    let mut i = 0;\n    while i < v.len() {\n        if v[i] == k { break i; }\n        i = i + 1;\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected"
+  }
+}

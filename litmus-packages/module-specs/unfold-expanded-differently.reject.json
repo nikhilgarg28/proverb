@@ -1,0 +1,16 @@
+{
+  "rfc": "0051",
+  "entry": "app",
+  "spec": [
+    "mod.spec.restate"
+  ],
+  "question": "Is an implementation that writes out a different body than the spec's `unfold!` opens rejected?",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub logic fn small(n: Nat) -> Prop { n < 100 }\n    pub fn next(x: u32) -> (r: u32) needs(@(unfold!(small(x)))) gives(@(r === x + 1));\n}\nimpl mod m {\n    fn next(x: u32) -> (r: u32) needs(@(x <= 99)) gives(@(r === x + 1)) { x + 1 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the signature of `next` differs from the spec"
+  }
+}

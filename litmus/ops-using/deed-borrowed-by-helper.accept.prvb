@@ -1,0 +1,12 @@
+//~ question: May a helper borrow a scope's deed?
+//~ spec: core.check.enter.pinned
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn peek<k: Lifetime>(r: Ref<k, Set<u32>>) -> usize needs(&Alive(k)) { r.len() }
+
+fn ok(set: &Set<u32>) -> usize {
+    using set.lend() as r {
+        peek(r)
+    }
+}

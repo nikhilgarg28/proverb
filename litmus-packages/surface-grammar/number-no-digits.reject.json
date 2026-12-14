@@ -1,0 +1,17 @@
+{
+  "question": "Is a base prefix with no digits rejected?",
+  "spec": [
+    "syntax.lex.numbers"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() -> u32 { 0x }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a hexadecimal number needs at least one digit",
+    "stage": "syntax"
+  }
+}

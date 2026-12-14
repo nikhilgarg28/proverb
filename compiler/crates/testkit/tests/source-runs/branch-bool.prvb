@@ -1,0 +1,10 @@
+// Branches on a boolean returned by a call.
+fn yes() -> bool { true }
+
+fn pick(c: bool, a: u32, b: u32) -> u32 {
+    if c { a } else { b }
+}
+
+fn main() -> u32 {
+    pick(yes(), 4u32, 8u32)
+}

@@ -156,9 +156,14 @@ operation with these semantics on every target: where a target lacks an
 instruction that gives the exact result, or carries floats in registers
 that change them (x87), the operation is carried out by a routine
 (`ops.float.routines`). Proverb's own calling convention never passes a
-float through x87 registers. A float returned by a C function through x87
-registers may have had a signalling NaN quieted; a trusted contract of an
-`extern fn` cannot state the bits of a NaN it returns on such a target.
+float through x87 registers. On a target whose C convention returns
+floats in x87 registers (32-bit x86), a float crossing that return in
+either direction keeps its value but may have a signalling NaN quieted
+(its quiet bit set, every other bit kept): a trusted contract of an
+`extern fn` cannot state the bits of a NaN it returns, and the proved
+postcondition of an exported function or a callback holds of the value
+it returns, which its C caller receives with the same quieting. Floats
+passed as arguments there go through memory and keep every bit.
 
 r[ops.float.routines]
 A float operation that a target cannot carry out exactly in hardware is
@@ -262,7 +267,18 @@ lists is `if is_nan_bits(v) { n } else { v }`, where `v` is the
 definition applied to the operands' contents and `n` is a variable of
 that operation alone, below `2^w`, with the fact `is_nan_bits(n)`. A
 float to integer conversion has a proof parameter, its obligation of
-`ops.float.convert`. The core names no std definition.
+`ops.float.convert`. The core names no std definition. Each definition
+rounds once, from an exact description of the result: for `+`, `-`, `*`,
+`%` and `mul_add` the exact result is a dyadic value (an integer times a
+power of two); for `/` and `sqrt`, whose exact result need not be one,
+it is an integer quotient or integer square root carrying at least two
+bits beyond the precision, with a sticky bit saying whether a remainder
+is left, so that the exact result lies strictly between two consecutive
+such values when the sticky bit is set and never on a rounding boundary.
+The prelude proves each definition correctly rounded against a statement
+in integers: for `/`, by cross-multiplication, no representable value is
+nearer `a / b` than the result; for `sqrt`, `x` lies between the squares
+of the midpoints around the result.
 
 `core.check.prim`, revised: its sentence "A primitive operation's
 declaration has no `gives`: what it gives is this value" holds for float

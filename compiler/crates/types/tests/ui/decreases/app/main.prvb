@@ -1,0 +1,22 @@
+// `logic.fn.total`: a measure is logical code over the parameters, a `Nat`
+// or an `Int`, on a logic function
+#[decreases(w)]
+logic fn count(a: Int, w: Nat) -> Nat {
+    if w === 0 { 0 } else { count(a / 2, w - 1) }
+}
+
+#[decreases(b - a)]
+logic fn span(a: Int, b: Int) -> Nat {
+    if b <= a { 0 } else { 1 + span(a + 1, b) }
+}
+
+#[decreases(flag)]
+logic fn not_a_number(flag: bool, n: Nat) -> Nat { n }
+
+#[decreases(n)]
+fn run_time(n: u32) -> u32 { n }
+
+#[decreases(missing)]
+logic fn unknown_name(n: Nat) -> Nat { n }
+
+fn main() {}

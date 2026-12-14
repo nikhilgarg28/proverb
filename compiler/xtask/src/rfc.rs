@@ -27,6 +27,10 @@ pub struct Rfc {
     pub title: String,
     pub status: String,
     pub rules: BTreeMap<String, Vec<String>>,
+    /// `## Renamed rules`: each rule's previous identifier and its new one.
+    pub renames: Vec<(String, String)>,
+    /// `## Reworded rules`: rules whose text changes and whose meaning does not.
+    pub reworded: BTreeSet<String>,
 }
 
 fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
@@ -87,6 +91,66 @@ fn rows(path: &str, text: &str, report: &mut Report) -> BTreeMap<String, Vec<Str
         }
     }
     out
+}
+
+/// The rule IDs in the cells of each row of a section's table.
+fn id_rows(path: &str, text: &str, heading: &str, report: &mut Report) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    let mut section = false;
+    let mut fence = false;
+    for (i, line) in text.lines().enumerate() {
+        if line.starts_with("```") {
+            fence = !fence;
+        }
+        if fence {
+            continue;
+        }
+        if line.starts_with("## ") {
+            section = line.strip_prefix("## ") == Some(heading);
+        }
+        if !section || !line.starts_with('|') {
+            continue;
+        }
+        let cells: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
+        if !cells[0].starts_with('`') {
+            // the header and the rule under it
+            continue;
+        }
+        let ids: Vec<String> = cells
+            .iter()
+            .filter_map(|c| c.strip_prefix('`').and_then(|s| s.strip_suffix('`')))
+            .filter(|id| repo::valid_rule_id(id))
+            .map(str::to_string)
+            .collect();
+        if ids.len() != cells.len() {
+            report.error(
+                &format!("{path}:{}", i + 1),
+                format!("a `{heading}` row holds rule IDs in backticks"),
+            );
+            continue;
+        }
+        out.push(ids);
+    }
+    out
+}
+
+/// Rules that need no Rules row of their own: the frozen inventory, and a
+/// rule an RFC renamed from one of those.
+fn grandfathered<'a>(legacy: &BTreeSet<&'a str>, rfcs: &'a [Rfc]) -> BTreeSet<&'a str> {
+    let mut out = legacy.clone();
+    loop {
+        let before = out.len();
+        for r in rfcs.iter().filter(|r| live(r) || historical(r)) {
+            for (old, new) in &r.renames {
+                if out.contains(old.as_str()) {
+                    out.insert(new.as_str());
+                }
+            }
+        }
+        if out.len() == before {
+            return out;
+        }
+    }
 }
 
 pub fn read(root: &Path, report: &mut Report) -> Vec<Rfc> {
@@ -172,6 +236,20 @@ pub fn read(root: &Path, report: &mut Report) -> Vec<Rfc> {
             title: title.to_string(),
             status: status.to_string(),
             rules: rows(&path, &text, report),
+            renames: id_rows(&path, &text, "Renamed rules", report)
+                .into_iter()
+                .filter_map(|ids| match ids.as_slice() {
+                    [old, new] if old != new => Some((old.clone(), new.clone())),
+                    _ => {
+                        report.error(&path, "a `Renamed rules` row is the old ID and the new one");
+                        None
+                    }
+                })
+                .collect(),
+            reworded: id_rows(&path, &text, "Reworded rules", report)
+                .into_iter()
+                .flatten()
+                .collect(),
         });
     }
     for (path, own, target) in replacements {
@@ -469,6 +547,25 @@ fn check_with_acceptance(
         }
     }
     let ids: BTreeSet<_> = rules.iter().map(|r| r.id.as_str()).collect();
+    let legacy = grandfathered(&legacy, &rfcs);
+    for r in rfcs.iter().filter(|r| live(r)) {
+        for (old, new) in &r.renames {
+            if ids.contains(old.as_str()) {
+                report.error(
+                    &r.path,
+                    format!("renamed rule `{old}` is still in the specification"),
+                );
+            }
+            if !ids.contains(new.as_str()) {
+                report.error(&r.path, format!("Renamed rules names missing rule `{new}`"));
+            }
+        }
+        for id in &r.reworded {
+            if !ids.contains(id.as_str()) {
+                report.error(&r.path, format!("Reworded rules names missing rule `{id}`"));
+            }
+        }
+    }
     for rule in rules {
         if !legacy.contains(rule.id.as_str())
             && !rfcs
@@ -609,7 +706,13 @@ pub fn pr_check(
             (matches!(r.status.as_str(), "draft" | "proposed") || newly_accepted.contains(&r.path))
                 && changed.iter().any(|(_, p)| p == &r.path)
         })
-        .flat_map(|r| r.rules.keys().cloned())
+        .flat_map(|r| {
+            r.rules
+                .keys()
+                .chain(r.renames.iter().map(|(_, new)| new))
+                .chain(&r.reworded)
+                .cloned()
+        })
         .collect();
     for (_, path) in changed {
         let before = old(path);
@@ -763,7 +866,7 @@ mod tests {
             serde_json::Value::String(source.to_string())
         )
     }
-    const CHAINED: &str = "fn f(a: u32, b: u32, c: u32) -> bool { a < b < c }\n";
+    const CHAINED: &str = "fn f(a: u32, b: u32, c: u32) -> bool { a < b > c }\n";
     const FINE: &str = "fn f() {}\n";
 
     #[test]
@@ -781,7 +884,7 @@ mod tests {
             at,
             &case(
                 CHAINED,
-                r#"{"path":"app/main.prvb","contains":"comparison","stage":"syntax"}"#,
+                r#"{"path":"app/main.prvb","contains":"one chain","stage":"syntax"}"#,
             ),
         );
         assert_eq!(about(&f.check()), 0, "{:?}", f.check().errors);
@@ -804,7 +907,7 @@ mod tests {
             at,
             &case(
                 FINE,
-                r#"{"path":"app/main.prvb","contains":"comparison","stage":"syntax"}"#,
+                r#"{"path":"app/main.prvb","contains":"one chain","stage":"syntax"}"#,
             ),
         );
         assert!(
@@ -819,7 +922,7 @@ mod tests {
             at,
             &case(
                 CHAINED,
-                r#"{"path":"app/main.prvb","contains":"comparison"}"#,
+                r#"{"path":"app/main.prvb","contains":"one chain"}"#,
             ),
         );
         assert!(
@@ -900,6 +1003,72 @@ mod tests {
             &mut exp,
         );
         assert!(errors.is_empty());
+    }
+    #[test]
+    fn an_rfc_renames_and_rewords_grandfathered_rules() {
+        let f = complete();
+        f.put(BASELINE, "a.old\na.same\n");
+        f.put(
+            "spec/a.md",
+            "r[a.b]\nA rule.\n\nr[a.new]\nRenamed.\n\nr[a.same]\nNew words.\n",
+        );
+        // Without the RFC's tables the renamed rule has no authority.
+        assert!(
+            f.check()
+                .errors
+                .iter()
+                .any(|e| e.contains("`a.new` has no live RFC"))
+        );
+        let renaming = format!(
+            "{}\n## Renamed rules\n\n| Before | After |\n|---|---|\n| `a.old` | `a.new` |\n\n## Reworded rules\n\n| Rule |\n|---|\n| `a.same` |\n",
+            draft()
+        );
+        f.put("design/rfcs/0001-test.md", &renaming);
+        assert!(f.check().errors.is_empty(), "{:?}", f.check().errors);
+        let old = "r[a.b]\nA rule.\n\nr[a.old]\nRenamed.\n\nr[a.same]\nOld words.\n";
+        let run = |changed: &[(char, String)]| {
+            let (mut errors, mut exp) = (vec![], vec![]);
+            pr_check(
+                &f.0,
+                changed,
+                &|p| (p == "spec/a.md").then(|| old.to_string()),
+                &mut errors,
+                &mut exp,
+            );
+            errors
+        };
+        assert!(
+            run(&[
+                ('M', "spec/a.md".into()),
+                ('A', "design/rfcs/0001-test.md".into())
+            ])
+            .is_empty()
+        );
+        // The tables authorize only a pull request that changes the RFC.
+        let unclaimed = run(&[('M', "spec/a.md".into())]);
+        assert!(unclaimed.iter().any(|e| e.contains("`a.new`")));
+        assert!(unclaimed.iter().any(|e| e.contains("`a.same`")));
+        // The old identifier may not remain beside the new one.
+        f.put(
+            "spec/a.md",
+            "r[a.b]\nA rule.\n\nr[a.new]\nRenamed.\n\nr[a.old]\nKept.\n\nr[a.same]\nNew words.\n",
+        );
+        assert!(
+            f.check()
+                .errors
+                .iter()
+                .any(|e| e.contains("`a.old` is still in the specification"))
+        );
+        f.put(
+            "design/rfcs/0001-test.md",
+            &renaming.replace("| `a.same` |", "| `a.gone` |"),
+        );
+        assert!(
+            f.check()
+                .errors
+                .iter()
+                .any(|e| e.contains("missing rule `a.gone`"))
+        );
     }
     #[test]
     fn frozen_baseline_and_accepted_records_cannot_be_rewritten() {

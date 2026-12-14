@@ -1,0 +1,13 @@
+{
+  "question": "Is a generic type's structural model, its arguments' models, within the rule?",
+  "spec": [
+    "core.check.impl.founded.assoc"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::{Model, ModelOf};\nstruct Wrap<T> { v: T }\nlogic fn first<T>(w: ModelOf<Wrap<T>>) -> ModelOf<T> { w.v }\n"
+  }
+}

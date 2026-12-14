@@ -381,8 +381,8 @@ impl Context<'_> {
             return Err(self.denied(at, "an opening must name one logical declaration", None));
         }
         let target = target.unwrap();
-        let token = callee_name(target);
-        if token.is_some_and(|t| {
+        let deed = callee_name(target);
+        if deed.is_some_and(|t| {
             matches!(
                 resolved_at(self.resolved, self.file, t.index()),
                 Some(Def::Local(_))

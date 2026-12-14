@@ -1,0 +1,12 @@
+{
+  "question": "Does a loop that no `break` leaves give its function any result type?",
+  "spec": [
+    "core.check.absurd"
+  ],
+  "rfc": "0038",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn spin() -> u32 {\n    loop {}\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

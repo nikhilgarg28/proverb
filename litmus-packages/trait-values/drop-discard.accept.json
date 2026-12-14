@@ -1,0 +1,11 @@
+{
+  "question": "May a trait value whose bound leaves the hidden type Discard be dropped without being destructured?",
+  "spec": [
+    "gen.any.class"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\nfn discard(d: AnyShow) {}\n"
+  }
+}

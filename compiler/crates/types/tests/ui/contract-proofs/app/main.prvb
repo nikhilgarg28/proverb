@@ -1,0 +1,10 @@
+fn d(y: u32) -> u32 needs(@(y > 0)) { y }
+fn d2(y: u32) -> u32 needs(h: @(y > 0), k: @(y < 9)) { y }
+
+fn given(y: u32) -> u32 { d(y) # (prove!(y > 0)) }
+fn hole(y: u32) -> u32 { d(y) # (_) }
+fn local(y: u32) -> u32 { let p = prove!(y > 0); d(y) # (p) }
+fn named(y: u32) -> u32 { d2(y) # {k: _, h: prove!(y > 0)} }
+fn count(y: u32) -> u32 { d2(y) # (_) }
+fn not_proof(y: u32) -> u32 { d(y) # (y) }
+fn borrowed(y: u32) -> u32 { let p = prove!(y > 0); d(y) # (&p) }

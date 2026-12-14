@@ -73,7 +73,7 @@ impl OpenRecord {
     pub(super) fn continues(&self, stmt: &Stmt) -> bool {
         !self.destructured
             || match stmt {
-                Stmt::Skip | Stmt::TokenStep(_) | Stmt::Block(_) | Stmt::Var(..) => true,
+                Stmt::Skip | Stmt::DeedStep(_) | Stmt::Block(_) | Stmt::Var(..) => true,
                 Stmt::Assign(
                     Place::Loc(_),
                     crate::RVal::Use(
@@ -205,7 +205,7 @@ impl OpenRecord {
         stmt: &Stmt,
     ) -> Result<Option<Box<Self>>> {
         match stmt {
-            Stmt::Skip | Stmt::TokenStep(_) => {}
+            Stmt::Skip | Stmt::DeedStep(_) => {}
             Stmt::Var(x, ty) => {
                 d.declarations.model(&d.models, ty)?;
                 if locals.contains_key(x) {

@@ -1,0 +1,18 @@
+{
+  "question": "Is a `using` key rejected as the argument of a logical parameter bounded `Closed`?",
+  "spec": [
+    "gen.any.closed"
+  ],
+  "rfc": "0053",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Show { fn show(&self) -> u32; }\n\nstruct Keep<k: Lifetime> { r: Ref<k, Set<u32>>, n: u32 }\nimpl<k: Lifetime> Show for Keep<k> { fn show(&self) -> u32 { self.n } }\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\nfn wrap<k: Lifetime + Closed>(r: Ref<k, Set<u32>>) -> AnyShow {\n    AnyShow(Box::new(Keep { r, n: 0 }))\n}\n\nfn leak(v: &mut Vec<AnyShow>, set: &Set<u32>) {\n    using r = set.lend();\n    v.push(wrap(r));\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| -> Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "is not `Closed`"
+  }
+}

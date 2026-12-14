@@ -1,0 +1,26 @@
+error[P0200]: the function returns `Nat`, and its body ends without a value
+ --> app/main.prvb:1:47
+  |
+1 | logic fn discarded_result(n: Nat) -> Nat { n; }
+  |                                      --- the function returns `Nat`
+  |                                               ^ the block ends here
+help: remove the `;` to make the last expression the value
+  |
+1 | logic fn discarded_result(n: Nat) -> Nat { n }
+
+warning[W0002]: the parameter `value` is never used
+ --> app/main.prvb:2:43
+  |
+2 | logic fn wrong_generic<A: Logical + Copy>(value: A) -> A { 42 }
+  |                                           ^^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+2 | logic fn wrong_generic<A: Logical + Copy>(_value: A) -> A { 42 }
+
+error[P0200]: expected `A`, found `{integer}`
+ --> app/main.prvb:2:60
+  |
+2 | logic fn wrong_generic<A: Logical + Copy>(value: A) -> A { 42 }
+  |                                                        - the function returns `A`
+  |                                                            ^^ this is `{integer}`
+

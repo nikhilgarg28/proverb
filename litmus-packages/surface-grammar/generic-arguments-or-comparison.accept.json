@@ -1,0 +1,12 @@
+{
+  "question": "Is `id<u32>(a)` a call with type arguments and `a < b` a comparison?",
+  "spec": [
+    "syntax.expr.generic-args"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id<T>(x: T) -> T { x }\nfn f(a: u32, b: u32) -> bool {\n    let y = id<u32>(a);\n    a < b && y > b\n}\n"
+  }
+}

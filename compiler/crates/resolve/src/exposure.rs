@@ -11,6 +11,7 @@ pub(crate) enum Owner {
     ForeignMethod(FileId, u32),
 }
 
+#[derive(Clone)]
 pub(crate) struct SignatureUse {
     pub owner: Owner,
     pub target: ItemId,
@@ -19,6 +20,7 @@ pub(crate) struct SignatureUse {
     pub foreign: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct Implementation {
     pub owner: Owner,
     pub local_inputs: Vec<ItemId>,
@@ -27,14 +29,11 @@ pub(crate) struct Implementation {
 }
 
 fn library(world: &World, krate: PackageId) -> bool {
-    world
-        .crate_edges
-        .get(krate.0 as usize)
-        .is_some_and(|edge| edge.library)
+    world.edges(krate).is_some_and(|edge| edge.library)
 }
 
 pub(crate) fn report(world: &World, files: &mut [FileNames]) {
-    if world.crate_edges.is_empty() {
+    if !world.has_manifests() {
         return;
     }
     let mut by_owner = HashMap::<Owner, Vec<(FileId, SignatureUse)>>::new();
@@ -58,7 +57,7 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
     let mut surface = VecDeque::new();
     for (index, item) in world.items.iter().enumerate() {
         let krate = world.module(item.module).package;
-        if item.vis != Vis::Public || world.crate_edges.get(krate.0 as usize).is_none() {
+        if item.vis != Vis::Public || world.edges(krate).is_none() {
             continue;
         }
         let id = ItemId(index as u32);

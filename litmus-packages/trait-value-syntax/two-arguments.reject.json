@@ -1,0 +1,15 @@
+{
+  "question": "Is `Any` rejected with two arguments?",
+  "spec": [
+    "syntax.any.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Box<T> { t: T }\ntype Two = Any<|S: Show| -> Box<S>, |T: Show| -> Box<T>>;\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Any` is written `Any<|S: B| -> Body>`"
+  }
+}

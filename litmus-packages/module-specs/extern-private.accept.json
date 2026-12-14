@@ -1,0 +1,12 @@
+{
+  "question": "May an implementation hold a private extern function, which has no public symbol, without the spec declaring it?",
+  "spec": [
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub fn one() -> u32 { 1 }\n}\nimpl mod m {\n    extern fn on_event(code: i32) -> i32 { code }\n}\n"
+  }
+}

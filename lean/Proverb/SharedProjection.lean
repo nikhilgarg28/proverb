@@ -1,5 +1,5 @@
 import Proverb.Dyn
-import Proverb.LifetimeResource
+import Proverb.LifetimeCharter
 
 /-! Concrete storage model for the lifetime library's Project rule.
 A selector starts at the referent. Pattern and bounds evidence justify steps
@@ -141,8 +141,8 @@ def View.project (view : View key) (path : Path) {selected : Val}
   ⟨path.address view.address, selected, ready⟩
 
 /-- The original read rule supplies capture agreement and requires a live
-contribution at this key. The ledger records the contribution. Caller possession is checked separately. -/
-def View.Readable (view : View key) (world : Resource.World LifetimeResource.Piece)
+stake at this key. The ledger records the stake. Caller possession is checked separately. -/
+def View.Readable (view : View key) (world : Charter.World LifetimeCharter.Piece)
     (st : MState) : Prop :=
   (∃ rest, (world.ledger key).Perm (.live :: rest)) ∧
     readAddress st view.address = .ok view.captured
@@ -156,8 +156,8 @@ theorem View.read_cell {st : MState} (view : View key) (available : view.Readabl
     readCell st view.address = .ok view.captured := by
   simp [readCell, available.2, view.initialized, Bind.bind, Except.bind, pure, Except.pure]
 
-theorem View.death_blocks_read {past : LifetimeResource.History world}
-    (view : View key) (dead : LifetimeResource.Death key past) :
+theorem View.death_blocks_read {past : LifetimeCharter.History world}
+    (view : View key) (dead : LifetimeCharter.Death key past) :
     ¬ view.Readable world st := by
   rintro ⟨⟨rest, live⟩, _⟩
   exact dead.properties.2.2 (live.mem_iff.mpr (by simp))

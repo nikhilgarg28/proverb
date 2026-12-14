@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "pub struct S {}\npub struct Hidden {}\nimpl Hidden { pub logic fn id(n: Nat) -> Nat { n } }\nimpl S { pub logic fn p(n: Nat) -> Prop { Hidden::id(n) === Hidden::id(n) } }\nimpl S { logic fn law(n: Nat) -> @(Self::p(n)) { rewrite Self::p(n) => (Hidden::id(n) === Hidden::id(n)) using unfold!(Self::p(n)); _ } }\n"
+    "app/src/lib.prvb": "pub struct S {}\npub struct Hidden {}\nimpl Hidden { pub logic fn id(n: Nat) -> Nat { n } }\nimpl S { pub logic fn p(n: Nat) -> Prop { Hidden::id(n) === Hidden::id(n) } }\nimpl S { logic fn law(n: Nat) -> @(Self::p(n)) { rewrite Self::p(n) => (Hidden::id(n) === Hidden::id(n)) using prove!(Self::p(n) === unfold!(Self::p(n))); _ } }\n"
   }
 }

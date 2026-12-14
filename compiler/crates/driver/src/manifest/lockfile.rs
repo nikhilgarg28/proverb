@@ -134,7 +134,9 @@ impl Package {
                 !path.is_empty()
                     && !path.starts_with('/')
                     && !path.contains(['\\', ':'])
-                    && path.rsplit('/').next() == Some("Proverb.toml")
+                    // A single-file package records itself by file name.
+                    && (path.rsplit('/').next() == Some("Proverb.toml")
+                        || !path.contains('/') && path.ends_with(".prvb"))
                     && self.subdirectory.is_empty()
                     && self.checksum.is_none()
                     && self

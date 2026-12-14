@@ -1,0 +1,7 @@
+// A generic function at two type arguments.
+fn id<T>(x: T) -> T { x }
+
+fn main() -> u64 {
+    let a = id(true);
+    if a { id(40u64) } else { 1u64 }
+}

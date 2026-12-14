@@ -8,5 +8,5 @@ logic fn zero() -> @((!true) === false) { _ }
 logic fn one() -> @((!false) === true) { _ }
 logic fn distinct(a:Nat,b:Nat)->Prop { a !== b }
 fn relay(a:u32,b:u32) needs(@(distinct(a,b))) gives(@(!(a === b))) {
-    rewrite distinct(a,b) => (a !== b) using unfold!(distinct(a,b));
+    rewrite distinct(a,b) => (a !== b) using prove!(distinct(a,b) === unfold!(distinct(a,b)));
 }

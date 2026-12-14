@@ -1,0 +1,16 @@
+//~ question: Does passing a proof to a callee whose parameter was written with `unfold!` open anything for a caller that wrote none?
+//~ spec: logic.unfold.open, logic.unfold.signature
+//~ rfc: 0046
+
+struct S {}
+
+impl S {
+    logic fn p(n: Nat) -> Prop { n < 10 }
+    logic fn opened(n: Nat, k: @(unfold!(Self::p(n)))) -> @(n < 10) { k }
+}
+
+fn get(v: &[u32; 10], i: usize, h: @(S::p(i))) -> u32 {
+    let k = S::opened(i, h);             //~ error[P0200]: expected
+    v[i]
+}
+//~ if-run: a caller outside `S` would open `S::p` by routing its proof through `opened`

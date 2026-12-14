@@ -11,8 +11,9 @@ pub(super) fn arity(name: &str) -> Option<usize> {
         "Int.rec" | "Nat.rec" | "Bool.rec" | "False.elim" | "Eq" | "Eq.refl" | "PUnit"
         | "PUnit.unit" => 1,
         "Nat" | "Nat.zero" | "Nat.succ" | "Nat.pred" | "Nat.add" | "Nat.mul" | "Nat.sub"
-        | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro" | "False" | "And"
-        | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr" | "Or.elim" => 0,
+        | "Nat.beq" | "Nat.ble" | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro"
+        | "False" | "And" | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr"
+        | "Or.elim" => 0,
         _ => return None,
     })
 }
@@ -27,6 +28,7 @@ enum T {
     App(Box<T>, Box<T>),
     Pi(&'static str, Box<T>, Box<T>),
     Lam(&'static str, Box<T>, Box<T>),
+    Nat(u32),
 }
 fn v(n: &'static str) -> T {
     T::V(n)
@@ -66,6 +68,9 @@ fn close(t: &T, ctx: &mut Vec<&'static str>) -> Term {
             levels: levels.clone(),
         },
         T::Sort(level) => Term::Sort { level: *level },
+        T::Nat(n) => Term::Nat {
+            value: n.to_string(),
+        },
         T::App(f, a) => Term::App {
             r#fn: Box::new(close(f, ctx)),
             arg: Box::new(close(a, ctx)),
@@ -86,9 +91,9 @@ fn close(t: &T, ctx: &mut Vec<&'static str>) -> Term {
     }
 }
 
-type ResourceField = (&'static str, u32, u32, T);
+type CharterField = (&'static str, u32, u32, T);
 
-fn resource_fields() -> [ResourceField; 8] {
+fn charter_fields() -> [CharterField; 8] {
     let carrier = || v("R");
     let over_a = |body| pi("a", carrier(), body);
     let over_ab = |body| over_a(pi("b", carrier(), body));
@@ -129,7 +134,7 @@ fn resource_fields() -> [ResourceField; 8] {
     ]
 }
 
-fn resource_witness_type(fields: &[ResourceField]) -> T {
+fn charter_witness_type(fields: &[CharterField]) -> T {
     fields
         .iter()
         .rev()
@@ -141,37 +146,37 @@ fn resource_witness_type(fields: &[ResourceField]) -> T {
         })
 }
 
-/// The dependent witness family used when checking primitive resource rules.
+/// The dependent witness family used when checking primitive charter rules.
 /// The field order is part of the checked Core representation.
-pub(crate) fn resource_interface() -> Term {
-    let witness = resource_witness_type(&resource_fields());
+pub(crate) fn charter_interface() -> Term {
+    let witness = charter_witness_type(&charter_fields());
     close(&lam("R", T::Sort(1), witness), &mut Vec::new())
 }
 
-pub(crate) fn resource_join() -> Term {
-    let fields = resource_fields();
+pub(crate) fn charter_join() -> Term {
+    let fields = charter_fields();
     let join_type = &fields[0].3;
     let join_tail = lam(
         "join",
         join_type.clone(),
-        resource_witness_type(&fields[1..]),
+        charter_witness_type(&fields[1..]),
     );
     let join = apps(
         T::C("PSigma.fst", vec![1, 1]),
         [join_type.clone(), join_tail, v("witness")],
     );
-    let witness = lam("witness", resource_witness_type(&fields), join);
+    let witness = lam("witness", charter_witness_type(&fields), join);
     close(&lam("R", T::Sort(1), witness), &mut Vec::new())
 }
 
-pub(crate) fn resource_validity() -> Term {
-    let fields = resource_fields();
+pub(crate) fn charter_validity() -> Term {
+    let fields = charter_fields();
     let join_type = &fields[0].3;
     let valid_type = &fields[1].3;
     let join_tail = lam(
         "join",
         join_type.clone(),
-        resource_witness_type(&fields[1..]),
+        charter_witness_type(&fields[1..]),
     );
     let join = apps(
         T::C("PSigma.fst", vec![1, 1]),
@@ -184,7 +189,7 @@ pub(crate) fn resource_validity() -> Term {
     let valid_tail = lam(
         "valid",
         valid_type.clone(),
-        resource_witness_type(&fields[2..]),
+        charter_witness_type(&fields[2..]),
     );
     // The types of the law fields mention the witness's join operation.
     let valid_tail = app(lam("join", join_type.clone(), valid_tail), join);
@@ -193,7 +198,7 @@ pub(crate) fn resource_validity() -> Term {
         [valid_type.clone(), valid_tail, rest],
     );
     let result = lam("value", v("R"), app(valid, v("value")));
-    let witness = lam("witness", resource_witness_type(&fields), result);
+    let witness = lam("witness", charter_witness_type(&fields), result);
     close(&lam("R", T::Sort(1), witness), &mut Vec::new())
 }
 pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
@@ -226,6 +231,7 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
         "Nat.zero" => nat.clone(),
         "Nat.succ" | "Nat.pred" => arrow(nat.clone(), nat.clone()),
         "Nat.add" | "Nat.mul" | "Nat.sub" => arrow(nat.clone(), arrow(nat.clone(), nat.clone())),
+        "Nat.beq" | "Nat.ble" => arrow(nat.clone(), arrow(nat.clone(), bool_.clone())),
         "Bool.false" | "Bool.true" => bool_.clone(),
         "True.intro" => c("True"),
         "False.elim" => pi("C", T::Sort(u), arrow(c("False"), v("C"))),
@@ -399,4 +405,218 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
         _ => return Err(format!("unknown primitive {name}")),
     };
     Ok(close(&t, &mut vec![]))
+}
+
+/// The prelude's division and remainder on `Nat` (`Kernel.Integers` in the
+/// Lean model, owner's decision 2026-12-10): `Nat.modGo`, `Nat.divGo`,
+/// `Nat.mod` and `Nat.div`, by recursion on a fuel that doubles the divisor
+/// at each step. They are ordinary definitions that both kernels unfold
+/// alike; the kernel computes `Nat.div` and `Nat.mod` natively on two
+/// numerals only when an admitted definition is exactly one of these
+/// (`Admitted::native`), and its tests compare that with the unfolding.
+pub fn quotient_definitions() -> Vec<super::Definition> {
+    let nat = || c("Nat");
+    let fn2 = || arrow(nat(), arrow(nat(), nat()));
+    let bnat = |f: T, t: T, x: T| apps(cu("Bool.rec", 1), [lam("_", c("Bool"), nat()), f, t, x]);
+    let ble = |a: T, b: T| apps(c("Nat.ble"), [a, b]);
+    let twice = |m: T| apps(c("Nat.mul"), [T::Nat(2), m]);
+    let succ = |x: T| app(c("Nat.succ"), x);
+    let go = |zero: T, step: T| {
+        lam(
+            "fuel",
+            nat(),
+            apps(
+                cu("Nat.rec", 1),
+                [
+                    lam("_", nat(), fn2()),
+                    zero,
+                    lam(
+                        "_",
+                        nat(),
+                        lam("ih", fn2(), lam("n", nat(), lam("m", nat(), step))),
+                    ),
+                    v("fuel"),
+                ],
+            ),
+        )
+    };
+    let recurse = || apps(v("ih"), [v("n"), twice(v("m"))]);
+    let below = || ble(succ(v("n")), v("m"));
+    let mod_step = bnat(
+        app(
+            lam(
+                "r",
+                nat(),
+                bnat(
+                    v("r"),
+                    apps(c("Nat.sub"), [v("r"), v("m")]),
+                    ble(v("m"), v("r")),
+                ),
+            ),
+            recurse(),
+        ),
+        v("n"),
+        below(),
+    );
+    let div_step = bnat(
+        app(
+            lam(
+                "q",
+                nat(),
+                apps(
+                    c("Nat.add"),
+                    [
+                        apps(c("Nat.mul"), [v("q"), T::Nat(2)]),
+                        bnat(
+                            T::Nat(0),
+                            T::Nat(1),
+                            ble(
+                                v("m"),
+                                apps(
+                                    c("Nat.sub"),
+                                    [v("n"), apps(c("Nat.mul"), [v("q"), twice(v("m"))])],
+                                ),
+                            ),
+                        ),
+                    ],
+                ),
+            ),
+            recurse(),
+        ),
+        T::Nat(0),
+        below(),
+    );
+    let top = |go_name: &'static str, zero_divisor: T| {
+        lam(
+            "n",
+            nat(),
+            lam(
+                "m",
+                nat(),
+                bnat(
+                    apps(c(go_name), [succ(v("n")), v("n"), v("m")]),
+                    zero_divisor,
+                    apps(c("Nat.beq"), [v("m"), T::Nat(0)]),
+                ),
+            ),
+        )
+    };
+    // `Nat.bitwiseGo`'s step: `0` when `a + b = 0`, else
+    // `2 * ih (a / 2) (b / 2) + f (a % 2) (b % 2)`, the bit last, so that
+    // a stuck bit leaves the sum stuck without reducing the rest.
+    let bitwise_step = || {
+        let half = |x: &'static str| apps(c("Nat.div"), [v(x), T::Nat(2)]);
+        let low = |x: &'static str| apps(c("Nat.mod"), [v(x), T::Nat(2)]);
+        bnat(
+            apps(
+                c("Nat.add"),
+                [
+                    twice(apps(v("ih"), [half("a"), half("b")])),
+                    apps(v("f"), [low("a"), low("b")]),
+                ],
+            ),
+            T::Nat(0),
+            apps(
+                c("Nat.beq"),
+                [apps(c("Nat.add"), [v("a"), v("b")]), T::Nat(0)],
+            ),
+        )
+    };
+    // `Nat.land` and the rest: `Nat.bitwiseGo` of the bit function over `p`
+    // and `q`, on the fuel `a + b + 1`.
+    let bitwise = |bit: T| {
+        lam(
+            "a",
+            nat(),
+            lam(
+                "b",
+                nat(),
+                apps(
+                    c("Nat.bitwiseGo"),
+                    [
+                        lam("p", nat(), lam("q", nat(), bit)),
+                        succ(apps(c("Nat.add"), [v("a"), v("b")])),
+                        v("a"),
+                        v("b"),
+                    ],
+                ),
+            ),
+        )
+    };
+    let def = |name: &str, ty: T, value: T| super::Definition {
+        name: name.into(),
+        r#type: close(&ty, &mut vec![]),
+        value: close(&value, &mut vec![]),
+        opaque_body: false,
+    };
+    vec![
+        def(
+            "Nat.modGo",
+            arrow(nat(), fn2()),
+            go(lam("n", nat(), lam("_", nat(), v("n"))), mod_step),
+        ),
+        def(
+            "Nat.divGo",
+            arrow(nat(), fn2()),
+            go(lam("_", nat(), lam("_", nat(), T::Nat(0))), div_step),
+        ),
+        def("Nat.mod", fn2(), top("Nat.modGo", v("n"))),
+        def("Nat.div", fn2(), top("Nat.divGo", T::Nat(0))),
+        def(
+            "Nat.bitwiseGo",
+            arrow(fn2(), arrow(nat(), fn2())),
+            lam(
+                "f",
+                fn2(),
+                lam(
+                    "fuel",
+                    nat(),
+                    apps(
+                        cu("Nat.rec", 1),
+                        [
+                            lam("_", nat(), fn2()),
+                            lam("a", nat(), lam("b", nat(), T::Nat(0))),
+                            lam(
+                                "_",
+                                nat(),
+                                lam(
+                                    "ih",
+                                    fn2(),
+                                    lam("a", nat(), lam("b", nat(), bitwise_step())),
+                                ),
+                            ),
+                            v("fuel"),
+                        ],
+                    ),
+                ),
+            ),
+        ),
+        def(
+            "Nat.land",
+            fn2(),
+            bitwise(apps(c("Nat.mul"), [v("p"), v("q")])),
+        ),
+        def(
+            "Nat.lor",
+            fn2(),
+            bitwise(apps(
+                c("Nat.sub"),
+                [
+                    apps(c("Nat.add"), [v("p"), v("q")]),
+                    apps(c("Nat.mul"), [v("p"), v("q")]),
+                ],
+            )),
+        ),
+        def(
+            "Nat.xor",
+            fn2(),
+            bitwise(apps(
+                c("Nat.sub"),
+                [
+                    apps(c("Nat.add"), [v("p"), v("q")]),
+                    twice(apps(c("Nat.mul"), [v("p"), v("q")])),
+                ],
+            )),
+        ),
+    ]
 }

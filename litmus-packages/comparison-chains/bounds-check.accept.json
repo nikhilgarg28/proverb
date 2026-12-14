@@ -1,0 +1,12 @@
+{
+  "question": "Does `if 0 <= i < v.len()` make the index in bounds in its then branch?",
+  "spec": [
+    "ops.compare.chain"
+  ],
+  "rfc": "0035",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn get(v: &[u32], i: usize) -> u32 {\n    if 0 <= i < v.len() { v[i] } else { 0 }\n}\n"
+  }
+}

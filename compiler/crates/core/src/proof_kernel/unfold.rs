@@ -169,7 +169,9 @@ mod tests {
         let ty = eq(app(c("next", vec![]), n(4)), n(5));
         assert!(
             check(&Request {
+                inductives: vec![],
                 definitions: definitions.clone(),
+                reserved: vec![],
                 term: term.clone(),
                 r#type: ty.clone()
             })
@@ -181,7 +183,9 @@ mod tests {
         ] {
             assert!(
                 check(&Request {
+                    inductives: vec![],
                     definitions: definitions.clone(),
+                    reserved: vec![],
                     term,
                     r#type: ty
                 })
@@ -191,7 +195,9 @@ mod tests {
         let bad = definition(&d, 1, 0, 1).unwrap();
         assert!(
             check(&Request {
+                inductives: vec![],
                 definitions: bad,
+                reserved: vec![],
                 term: c("True.intro", vec![]),
                 r#type: c("True", vec![])
             })

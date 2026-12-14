@@ -1,9 +1,0 @@
-//~ question: Is this rejected: using token ended?
-//~ spec: ops.using.token
-
-use std::lifetime::{Alive};
-
-fn bad(set: &Set<u32>) {
-    using (k, r) = set.lend();
-    end(take Alive(k)); //~ error[P0316]: the exit at the end of the block has no token
-}

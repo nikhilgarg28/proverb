@@ -1,0 +1,13 @@
+{
+  "question": "May a trait require something of its model, as std's operator traits do?",
+  "spec": [
+    "core.check.trait.acyclic"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::ModelOf;\ntrait Total { logic fn le(a: Self, b: Self) -> Prop; }\nimpl Total for Nat { logic fn le(a: Nat, b: Nat) -> Prop { a <= b } }\ntrait Sorted where ModelOf<Self>: Total { fn least(&self) -> u32; }\nimpl Sorted for u32 { fn least(&self) -> u32 { 0 } }\n"
+  }
+}

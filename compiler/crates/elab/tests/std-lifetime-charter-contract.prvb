@@ -1,0 +1,32 @@
+use std::perm::Fungible;
+
+#[derive(!Discard)]
+perm CheckedAlive(key: Lifetime) {
+    live: Deed<State>(key.asset, State::Live),
+}
+
+impl<key: Lifetime> Fungible for CheckedAlive(key) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+logic fn issue_checked() -> (key: Lifetime) gives(held: CheckedAlive(key)) {
+    let (key, live) = new_live();
+    let alive: CheckedAlive(key) = CheckedAlive { live };
+    key
+}
+
+logic fn forward_death(key: Lifetime, death: @Dead(key)) -> @Dead(key) { death }
+
+logic fn end_checked<key: Lifetime>() -> @Dead(key)
+    needs(held: CheckedAlive(key))
+{
+    let CheckedAlive { live } = held;
+    let death = end_with_proof(key, live);
+    forward_death(key, death)
+}
+
+pub fn exercise_checked_lifetime(value: u32) -> u32 {
+    let key # {held: alive} = issue_checked();
+    let death = end_checked<key>() # {held: alive};
+    value
+}

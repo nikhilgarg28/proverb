@@ -1,0 +1,14 @@
+error[P0200]: expected `Heap`, found `u32`
+  --> app/main.prvb:16:58
+   |
+16 | fn mismatch(x: u32) -> u32 needs(&Abort) { let y: Heap = x; y }
+   |                                                   ---- annotated as `Heap`
+   |                                                          ^ this is `u32`
+
+error[P0200]: expected `u32`, found `Heap`
+  --> app/main.prvb:16:61
+   |
+16 | fn mismatch(x: u32) -> u32 needs(&Abort) { let y: Heap = x; y }
+   |                        --- the function returns `u32`
+   |                                                             ^ this is `Heap`
+

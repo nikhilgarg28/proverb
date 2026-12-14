@@ -1,0 +1,58 @@
+use std::perm::{Asset, Deed as Permission};
+
+logic fn seed<R: ?Discard + Charter>()
+    -> (at: Asset<R>, value: R, deed: Permission<R>(at, value)) {
+    let (at, deed) = Permission<R>::create(R::empty(), R::valid_empty());
+    (at, R::empty(), deed)
+}
+
+logic fn relay<R: ?Discard + Charter>(at: Asset<R>, v: R, deed: Permission<R>(at, v))
+    -> (at: Asset<R>, deed: Permission<R>(at, v)) {
+    (at, deed)
+}
+
+logic fn observe<R: ?Discard + Charter>(
+    at: Asset<R>, v: R, deed: &Permission<R>(at, v), proof: @(R::valid(v))
+) {}
+
+enum Choice { Left, Right }
+
+fn invoke<R: ?Discard + Charter>(value: u32, inspect: bool, choice: Choice) -> u32 {
+    let (place, hidden, original) = seed<R>();
+    {
+        let local_proof = Permission<R>::validate(&original);
+        let (local_at, local_deed) = Permission<R>::create(hidden, _);
+        observe<R>(local_at, hidden, &local_deed, local_proof);
+    }
+    if inspect {
+        let left = Permission<R>::validate(&original);
+        observe<R>(place, hidden, &original, left);
+    } else {
+        let right = Permission<R>::validate(&original);
+        observe<R>(place, hidden, &original, right);
+    }
+    match choice {
+        Choice::Left => {
+            let left = Permission<R>::validate(&original);
+            observe<R>(place, hidden, &original, left);
+        },
+        Choice::Right => {
+            let right = Permission<R>::validate(&original);
+            observe<R>(place, hidden, &original, right);
+        },
+    }
+    let mut repeat = true;
+    loop {
+        let loop_proof = Permission<R>::validate(&original);
+        observe<R>(place, hidden, &original, loop_proof);
+        if repeat { repeat = false; continue; }
+        break;
+    }
+    let after = Permission<R>::validate(&original);
+    observe<R>(place, hidden, &original, after);
+    value
+}
+
+fn main() -> u32 {
+    invoke<Piece>(42, true, Choice::Right)
+}

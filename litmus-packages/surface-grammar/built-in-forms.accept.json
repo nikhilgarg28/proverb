@@ -1,0 +1,12 @@
+{
+  "question": "Does each built-in form read with the arguments its table gives?",
+  "spec": [
+    "syntax.expr.builtin"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(a: u32, b: u32) {\n    assert!(a == a);\n    assert!(a == a, \"same\");\n    assert_eq!(a, a);\n    debug!(f\"{a}\");\n    let s = snap!(a);\n}\n"
+  }
+}

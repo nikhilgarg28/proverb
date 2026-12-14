@@ -1,0 +1,17 @@
+{
+  "question": "Is `_` alone rejected where a name is declared?",
+  "spec": [
+    "syntax.lex.names"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn _() {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected the name of the function, found `_`",
+    "stage": "syntax"
+  }
+}

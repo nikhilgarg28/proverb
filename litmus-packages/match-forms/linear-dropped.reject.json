@@ -1,0 +1,16 @@
+{
+  "question": "Is a by-value pattern that leaves a linear field under `..` rejected?",
+  "spec": [
+    "ops.pat.linear"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(!Discard)]\nstruct Ticket { id: u32 }\n#[derive(!Discard)]\nstruct Pair { a: Ticket, b: Ticket }\nfn f(p: Pair) -> Ticket {\n    let Pair { a, .. } = p;\n    a\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`b` is linear"
+  }
+}

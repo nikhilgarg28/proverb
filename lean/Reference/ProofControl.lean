@@ -6,7 +6,7 @@ import Proverb.ProofJoin
 Block child i, Ite/CaseE arm i, Loop body 0. A block end is phase="after" on
 the Block node, including an empty or singleton block. Ordered events sharing a
 boundary remain ordered when multiple raw wrapper nodes map to one Lean node.
-This validates model contexts, not the compiler's source-node location map. -/
+This validates model contexts, not the compiler's source-node asset map. -/
 namespace Reference.ProofControl
 open Lean Proverb Proverb.TypedPostcondition Proverb.ProofControl
 
@@ -64,7 +64,7 @@ private def boundary (mapping : Addresses) (j : Json) : Except String Boundary :
 
 private def event (mapping : Addresses) (j : Json) : Except String Event := do
   fields j ["boundary","event"]
-  let location ← boundary mapping (← j.getObjVal? "boundary")
+  let asset ← boundary mapping (← j.getObjVal? "boundary")
   let data ← j.getObjVal? "event"
   let name ← (← data.getObjVal? "kind").getStr?
   let number (name : String) := do (← data.getObjVal? name).getNat?
@@ -93,7 +93,7 @@ private def event (mapping : Addresses) (j : Json) : Except String Event := do
       fields data ["kind","id","model","left","right","proof"]
       pure (.rewrite (← number "id") (← term "model") (← term "left") (← term "right") (← term "proof"))
     | _ => throw s!"unsupported: source event kind {name}"
-  return {boundary := location,kind}
+  return {boundary := asset,kind}
 
 private def writeFact (f : VisibleFact) : Json :=
   let origin := match f.origin with
@@ -102,8 +102,8 @@ private def writeFact (f : VisibleFact) : Json :=
     | .anonymous id => Json.mkObj [("kind",.str "anonymous"),("id",toJson id)]
     | .joinValue site name => Json.mkObj [("kind",.str "joinValue"),("site",toJson site),("name",toJson name)]
     | .runtime binder => Json.mkObj [("kind",.str "runtime"),("category",.str (match binder with
-      | .entryRequirement => "requirement" | .callGuarantee _ => "call" | .resourceProof .. => "resource"
-      | .resourceSnapshotRange _ => "resourceRange"
+      | .entryRequirement => "requirement" | .callGuarantee _ => "call" | .charterProof .. => "charter"
+      | .charterSnapshotRange _ => "charterRange"
       | .comparisonFacts _ => "comparison" | .branchGuard _ _ => "guard" | .enumGuard _ _ => "enumGuard"
       | _ => "invalid"))]
   Json.mkObj [("origin",origin),("owner",toJson f.owner),("type",toJson f.type),("proof",toJson f.proof)]

@@ -1,0 +1,12 @@
+{
+  "question": "May `_` skip one value of a tuple head?",
+  "spec": [
+    "ops.using.head"
+  ],
+  "rfc": "0030",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn first(xs: &Vec<u32>, ys: &Vec<u32>) -> usize {\n    using (xs.lend(), ys.lend()) as (a, _) { a.len() }\n}\n"
+  }
+}

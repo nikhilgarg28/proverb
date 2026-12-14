@@ -1,0 +1,28 @@
+// The model of a value of a type parameter, `Self`'s included, is its
+// projection `<T as Model>::M`.
+trait Addable {
+    logic fn add_ok(a: Self, b: Self) -> Prop;
+    fn add(self, rhs: Self) -> Self needs(@(Self::add_ok(self, rhs)));
+}
+
+logic fn same<T>(a: T, b: T) -> Prop { a === b }
+
+fn keep<T: Copy>(x: T) -> (r: T) gives(@(same(r, x))) { x }
+
+// a call of a logic function in a run-time body is logical code
+logic fn le_refl(n: Nat) -> @(n <= n) { _ }
+fn uses_lemma(x: u32) -> u32 {
+    let h = le_refl(x);
+    x
+}
+
+// logical parameters: locals at their types; a call passes a hole for each
+logic fn weaken<p: Prop, q: Prop>(b: @p, h: @(p ==> q)) -> @q { _ }
+fn use_weaken(x: u32, b: @(x > 1)) -> u32 {
+    let w = weaken(b, prove!((x > 1) ==> (x > 0)));
+    x
+}
+
+// a field of `final!(x)` is a field of the term
+struct Span2 { start: u32, end: u32 }
+fn bump(s: &mut Span2) gives(@(final!(s).start === s.start)) { }

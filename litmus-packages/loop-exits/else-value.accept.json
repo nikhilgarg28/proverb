@@ -1,0 +1,13 @@
+{
+  "question": "Does a `while` with an `else` block yield a value, the `else` giving it at the condition-false exit as `break v` does at a `break`?",
+  "spec": [
+    "ops.loop.gives"
+  ],
+  "rfc": "0040",
+  "issue": "issues/loop-exits.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn find(v: &[u32], k: u32) -> usize {\n    let mut i = 0;\n    while i < v.len() {\n        if v[i] == k { break i; }\n        i = i + 1;\n    } else {\n        v.len()\n    }\n}\n"
+  }
+}

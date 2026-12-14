@@ -1,0 +1,29 @@
+//~ question: Is a restated contract that unfolds a different application than the trait's rejected?
+//~ spec: logic.unfold.signature, gen.trait.contract.restate
+//~ rfc: 0046
+
+use std::iter::Iterator;
+use std::logical::ModelOf;
+
+struct Countdown { n: usize }
+
+impl Iterator for Countdown {
+    type Item = usize;
+    type Needs = ();
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
+        if b.n === 0 { item === None && a === b }
+        else { item === Some(b.n) && a.n + 1 === b.n }
+    }
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop { true }
+    logic fn within_start(o: ModelOf<Self>) -> @(true) { _ }
+    logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<usize>>,
+        a: ModelOf<Self>, w: @(true), s: @(Self::step(b, item, a))) -> @(true) { _ }
+    fn next(&mut self) -> (item: Option<usize>)
+        needs(&())
+        gives(@(unfold!(Self::step(self, item, self))))   //~ error[P0200]: differs from the trait's declaration
+    {
+        if h: self.n == 0 { None }
+        else { let k = self.n; self.n = self.n - 1; Some(k) }
+    }
+}
+//~ if-run: callers would believe `next` leaves the countdown where it was

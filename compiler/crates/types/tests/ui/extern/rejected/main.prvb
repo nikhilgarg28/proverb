@@ -21,7 +21,7 @@ extern union Slot { A(u32), B(bool) }
 extern type BadAlias = (u32, bool);
 extern type OrdinaryAlias = Ordinary;
 extern type GenericAlias<T> = T;
-extern perm Token;
+extern perm Deed;
 extern prop Fact;
 #[derive(Copy)]
 extern struct Plain { value: u32 }

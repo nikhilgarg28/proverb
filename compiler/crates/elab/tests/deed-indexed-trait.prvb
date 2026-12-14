@@ -1,0 +1,43 @@
+use std::perm::{Asset, Deed};
+
+trait InspectAt<key: Asset<Piece>> {
+    logic fn observe(deed: &Deed<Piece>(key, Piece::empty()))
+        -> @(Piece::valid(Piece::empty()));
+
+    logic fn relay(deed: &Deed<Piece>(key, Piece::empty()))
+        -> @(Piece::valid(Piece::empty())) {
+        <Self as InspectAt<key>>::observe(&deed)
+    }
+}
+
+impl<asset: Asset<Piece>> InspectAt<asset> for bool {
+    logic fn observe(deed: &Deed<Piece>(asset, Piece::empty()))
+        -> @(Piece::valid(Piece::empty())) {
+        Deed<Piece>::validate(&deed)
+    }
+}
+
+impl<asset: Asset<Piece>> InspectAt<asset> for u32 {
+    logic fn observe(deed: &Deed<Piece>(asset, Piece::empty()))
+        -> @(Piece::valid(Piece::empty())) {
+        Deed<Piece>::validate(&deed)
+    }
+}
+
+logic fn inspect_through<key: Asset<Piece>, T: ?Discard + InspectAt<key>>(
+    deed: &Deed<Piece>(key, Piece::empty())
+) -> @(Piece::valid(Piece::empty())) {
+    <T as InspectAt<key>>::observe(&deed)
+}
+
+fn main() -> u32 {
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (other, peer) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let proof = <bool as InspectAt<key>>::observe(&deed);
+    let (fresh_key, fresh) = Deed<Piece>::create(Piece::empty(), proof);
+    let relayed = <bool as InspectAt<fresh_key>>::relay(&fresh);
+    let (last_key, last) = Deed<Piece>::create(Piece::empty(), relayed);
+    let checked = inspect_through<{last_key}, bool>(&last);
+    let (done_key, done) = Deed<Piece>::create(Piece::empty(), checked);
+    42
+}

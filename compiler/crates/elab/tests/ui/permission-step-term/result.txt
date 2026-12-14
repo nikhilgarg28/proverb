@@ -1,0 +1,8 @@
+error[P0230]: `observe` is a permission step
+ --> app/main.prvb:3:34
+  |
+3 | logic fn bad<k: Lifetime>() -> @(observe<k>() === ()) { _ }
+  |                                  ^^^^^^^^^^ a proposition requires a pure logical term
+help: call the permission step as an action outside this proposition
+
+the core checker accepts the program

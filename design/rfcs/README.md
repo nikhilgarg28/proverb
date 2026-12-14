@@ -81,8 +81,15 @@ implements the relevant stage. Never report them as compiler-tested.
 An explicit per-file `unparsed` reason in that format holds new RFC syntax
 until a parser build exists; checks and context report it as pending.
 
+An RFC that renames rules lists each old identifier beside its new one in
+a `## Renamed rules` table of two columns. The new identifier inherits the
+old one's standing, so a rule renamed from the legacy inventory needs no
+Rules row, and the old identifier may not remain in the specification. An
+RFC that changes a rule's words and not its meaning lists the rule in a
+`## Reworded rules` table of one column. Neither section is required.
+
 `pr-check` requires added and changed spec rules to be listed in an RFC
-changed in that PR, protects decided RFCs, and reports changes to package
+changed in that PR, in its Rules, Renamed rules or Reworded rules, protects decided RFCs, and reports changes to package
 example expectations. It preserves the existing design/build separation;
 `compiler/xtask/` remains tooling, not language implementation.
 An `expectation-change` label permits reported expectation changes in CI

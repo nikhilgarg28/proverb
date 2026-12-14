@@ -1,0 +1,13 @@
+{
+  "question": "Does `while h: let p = e` name the fact in the body?",
+  "spec": [
+    "ops.match.named.let"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn some(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) { 1 }\nfn f(m: Option<u32>) -> u32 {\n    let mut n = 0;\n    while h: let Some(_) = m {\n        n = some(m)#(h);\n        break;\n    }\n    n\n}\n"
+  }
+}

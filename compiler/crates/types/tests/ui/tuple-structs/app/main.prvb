@@ -1,0 +1,55 @@
+struct Pair(u16, bool);
+struct Nonzero<const N: usize>(u32, @(N > 0));
+struct Triple(u8, u8, u8);
+
+use app::units;
+
+fn short() -> Pair {
+    Pair(1u16)
+}
+
+fn too_few(p: Pair) -> u16 {
+    let Pair(a) = p;
+    a
+}
+
+fn too_many(t: Triple) -> u8 {
+    let Triple(a, b, .., c, d) = t;
+    a
+}
+
+fn private() -> units::Meters {
+    units::Meters(3u32)
+}
+
+fn not_a_function() -> Nonzero<4> {
+    let f = Nonzero;
+    f
+}
+
+fn ends(t: Triple) -> u8 {
+    let Triple(a, .., z) = t;
+    a + z
+}
+
+struct Wrap<T>(T);
+
+fn covered(w: Wrap<Option<u32>>) -> u32 {
+    match w {
+        Wrap(Some(n)) => n,
+        Wrap(None) => 0u32,
+    }
+}
+
+fn uncovered(w: Wrap<Option<u32>>) -> u32 {
+    match w {
+        Wrap(Some(n)) => n,
+    }
+}
+
+fn by_rest(t: Triple) -> u8 {
+    match t {
+        Triple(0u8, ..) => 1u8,
+        Triple(_, .., z) => z,
+    }
+}

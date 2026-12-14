@@ -1,0 +1,12 @@
+{
+  "question": "Does a file hold any of the declarations, with modules nested inline?",
+  "spec": [
+    "syntax.item"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use crate::shapes::Square;\nmod shapes {\n    pub struct Square { pub side: u32 }\n    pub enum Shape { Square(Square), Dot }\n}\nconst N: u32 = 4;\nstatic mut COUNT: u32 = 0;\ntype Side = u32;\ntrait Area { fn area(&self) -> u32; }\nimpl Area for Square { fn area(&self) -> u32 { self.side * self.side } }\nfn main() {}\n"
+  }
+}

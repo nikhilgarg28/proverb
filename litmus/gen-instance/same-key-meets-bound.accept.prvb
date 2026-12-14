@@ -19,7 +19,8 @@ fn both<k: Lifetime>(a: Ref<k, u32>, b: Ref<k, u32>) -> u32 {
 
 fn main() -> u32 {
     let x = 4u32;
-    using a = x.lend();
-    both(a, a)
+    using x.lend() as a {
+        both(a, a)
+    }
 }
 

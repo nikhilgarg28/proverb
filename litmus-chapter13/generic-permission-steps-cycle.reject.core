@@ -1,0 +1,29 @@
+impl Charter for bool {
+    witness := Charter.bool;
+}
+
+#[erased]
+erased fn make<R: Charter; s: R::model, h: Charter.interface.rec.{1} R::model (fun _: Charter.interface R::model => (_: R::model) -> Sort 0) (fun _: (_: R::model) -> (_: R::model) -> R::model => fun _: (_: R::model) -> Sort 0 => fun _: R::model => fun _: (_: R::model) -> (_: R::model) -> Eq.{1} R::model (#4 #1 #0) (#4 #0 #1) => fun _: (_: R::model) -> (_: R::model) -> (_: R::model) -> Eq.{1} R::model (#6 (#6 #2 #1) #0) (#6 #2 (#6 #1 #0)) => fun _: (_: R::model) -> Eq.{1} R::model (#5 #0 #3) #0 => fun _: (_: R::model) -> (_: R::model) -> (_: #6 (#7 #1 #0)) -> #7 #2 => fun _: #5 #4 => #6) R::Charter s>() -> (result: val (); at: Asset R::model, out: Deed(R::model, R::Charter, at, s)) {
+    var unit: ();
+    unit := Deed::create<; R::model, R::Charter, s>(; h) -> (asset, deed);
+    end unit;
+    return ((); asset, perm deed)
+}
+
+#[erased]
+erased fn relay<R: Charter; s: R::model, h: Charter.interface.rec.{1} R::model (fun _: Charter.interface R::model => (_: R::model) -> Sort 0) (fun _: (_: R::model) -> (_: R::model) -> R::model => fun _: (_: R::model) -> Sort 0 => fun _: R::model => fun _: (_: R::model) -> (_: R::model) -> Eq.{1} R::model (#4 #1 #0) (#4 #0 #1) => fun _: (_: R::model) -> (_: R::model) -> (_: R::model) -> Eq.{1} R::model (#6 (#6 #2 #1) #0) (#6 #2 (#6 #1 #0)) => fun _: (_: R::model) -> Eq.{1} R::model (#5 #0 #3) #0 => fun _: (_: R::model) -> (_: R::model) -> (_: #6 (#7 #1 #0)) -> #7 #2 => fun _: #5 #4 => #6) R::Charter s>() -> (result: val (); at: Asset R::model, out: Deed(R::model, R::Charter, at, s)) {
+    var unit: ();
+    unit := relay<R; s, h>() -> (asset, deed);
+    end unit;
+    return ((); asset, perm deed)
+}
+
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := relay<bool; Bool.true, Eq.refl.{1} Bool Bool.true>() -> (asset, deed);
+    end unit;
+    var unit: ();
+    unit := Deed::validate<; Bool, Charter.bool, asset, Bool.true>(; &deed) -> (valid);
+    end unit;
+    return (42u32)
+}

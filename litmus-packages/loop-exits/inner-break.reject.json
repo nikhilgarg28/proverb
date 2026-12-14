@@ -1,0 +1,17 @@
+{
+  "question": "Is a `break` of an inner loop not an exit of the outer loop, so the outer `gives` is proved only at its own exits?",
+  "spec": [
+    "ops.loop.gives"
+  ],
+  "rfc": "0040",
+  "issue": "issues/loop-exits.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u32, stop: u32) {\n    let mut i = 0;\n    while i < n gives(e: @(!(i < n))) {\n        loop { if i == stop { break; } }\n        if i == stop { break; }\n        i = i + 1;\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove `!(i < n)`"
+  }
+}

@@ -1,0 +1,11 @@
+//~ question: Does the name of a `static mut` form a handle?
+//~ spec: types.static.form
+//~ rfc: 0052
+
+static mut COUNT: u32 = 0;
+
+fn f() -> u32 {
+    let h: Static<u32> = COUNT; //~ error[P0200]: a `static mut` has no handle
+    *h.get()
+}
+//~ if-run: reads storage with no permission while another holder writes it

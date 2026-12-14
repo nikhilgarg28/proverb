@@ -1,0 +1,13 @@
+{
+  "question": "May a contract name an operand of `&&`?",
+  "spec": [
+    "logic.facts.flow.named"
+  ],
+  "rfc": "0042",
+  "issue": "issues/operand-facts.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn ratio(x: Nat, y: Nat) -> Nat needs(@(y > 0)) { x / y }\nfn g(x: u32, y: u32) -> u32 needs(@((h: y > 0) && ratio(x, y)#(h) < 10)) { 0 }\n"
+  }
+}

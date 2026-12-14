@@ -1,0 +1,12 @@
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := Deed::create<; PUnit.{1}, Charter.unit, PUnit.unit.{1}>(; Eq.refl.{1} PUnit.{1} PUnit.unit.{1}) -> (asset, deed);
+    end unit;
+    var answer: fn(u32) -> u32;
+    answer := fn forward;
+    return (42u32)
+}
+
+fn forward<; x: Asset PUnit.{1}>(number: u32; perm owned: Deed(PUnit.{1}, Charter.unit, x, PUnit.unit.{1})) -> (result: val u32; out: Deed(PUnit.{1}, Charter.unit, x, PUnit.unit.{1})) {
+    return (copy number; perm owned)
+}

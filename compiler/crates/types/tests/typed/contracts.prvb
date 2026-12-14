@@ -1,0 +1,13 @@
+use std::perm::{Abort};
+
+fn f(x: u32, h: @(x > 0)) -> (r: u32)
+    needs(@(x < 10), k: @(x != 3 && x + 1 <= 10), &Abort)
+    gives(@(r === x + 1), @(forall |n: Nat| n < x ==> n < r))
+{
+    x + 1
+}
+
+fn neg(a: i8, b: bool) -> i8 needs(@(b), @(a === -1)) { a }
+
+fn bump(x: u32) -> u32 needs(@(x < 10), &Abort) { x }
+fn caller() -> u32 needs(&Abort) { bump(3) }

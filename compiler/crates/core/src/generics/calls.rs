@@ -61,7 +61,7 @@ pub fn instantiate(
         env.well_formed(scope, t)?;
         if !env.program.generics.permissions.is_empty()
             && !template.logical
-            && !template.definition.resource_step
+            && !template.definition.permission_step
         {
             let ty = env.normalize(scope, t)?;
             env.check_runtime_type(&ty)?;
@@ -142,7 +142,7 @@ pub fn resolve(
                 .ok_or_else(|| format!("unknown trait member {name}"))?;
             if !env.program.generics.permissions.is_empty()
                 && !declared.logical
-                && !declared.definition.resource_step
+                && !declared.definition.permission_step
             {
                 for ty in std::iter::once(&app.receiver).chain(&app.types) {
                     let ty = env.normalize(scope, ty)?;
@@ -268,7 +268,7 @@ pub fn exact_signature(
     actual: &GenericFnDecl,
 ) -> Result<()> {
     let (e, a) = (&expected.definition, &actual.definition);
-    if e.resource_step != a.resource_step {
+    if e.permission_step != a.permission_step {
         return Err("member implementation changes the trait member's execution mode".into());
     }
     if expected.logical != actual.logical
@@ -362,8 +362,8 @@ mod tests {
         let scope = Scope::default();
         exact_signature(&mut env, &scope, &expected, &provided).unwrap();
         for (declared, implemented) in [(false, true), (true, false)] {
-            expected.definition.resource_step = declared;
-            provided.definition.resource_step = implemented;
+            expected.definition.permission_step = declared;
+            provided.definition.permission_step = implemented;
             assert_eq!(
                 exact_signature(&mut env, &scope, &expected, &provided).unwrap_err(),
                 "member implementation changes the trait member's execution mode",

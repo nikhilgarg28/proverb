@@ -1,0 +1,45 @@
+struct Wrapped { number: u32 }
+
+#[plain]
+struct Fields<; x, s> { permission: Deed(Bool, Charter.bool, x, s) }
+
+#[erased]
+erased fn make<; s: Bool, h: Eq.{1} Bool s s>() -> (result: val (); at: Asset Bool, out: Deed(Bool, Charter.bool, at, s)) {
+    var unit: ();
+    unit := Deed::create<; Bool, Charter.bool, s>(; h) -> (asset, deed);
+    end unit;
+    return ((); asset, perm deed)
+}
+
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := make<; Bool.true, Eq.refl.{1} Bool Bool.true>() -> (asset, first);
+    end unit;
+    var initial: Wrapped;
+    unpack initial;
+    initial.number := 42u32;
+    pack initial;
+    var initial fields: Fields<; asset, Bool.true>;
+    unpack initial fields;
+    put initial fields.permission := first;
+    pack initial fields;
+    unpack initial fields;
+    take passed := initial fields.permission;
+    var result: Wrapped;
+    result := forward<; asset, Bool.true>(move initial; perm passed) -> (result asset, returned);
+    var result fields: Fields<; result asset, Bool.false>;
+    unpack result fields;
+    put result fields.permission := returned;
+    pack result fields;
+    destruct result;
+    unpack result fields;
+    take recovered := result fields.permission;
+    var unit: ();
+    unit := Deed::validate<; Bool, Charter.bool, result asset, Bool.true>(; &recovered) -> (valid);
+    end unit;
+    return (copy result.number)
+}
+
+fn forward<; x: Asset Bool, s: Bool>(value: Wrapped; perm borrowed: Deed(Bool, Charter.bool, x, s)) -> (result: val Wrapped; r: Asset Bool, out: Deed(Bool, Charter.bool, r, s)) {
+    return (move value; x, perm borrowed)
+}

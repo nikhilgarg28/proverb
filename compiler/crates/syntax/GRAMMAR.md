@@ -32,8 +32,12 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   and an exponent make a float; a suffix names the type (`7u32`,
   `2.5f64`).
 - Strings: `"..."` with escapes `\n \r \t \\ \" \' \0 \xNN \u{..}`;
-  `r"..."` with none; `b"..."` of bytes; `f"..{e}.."` formatted. A string
-  ends on the line it starts on. Characters: `'x'`, `b'x'`.
+  `r"..."` with none; `b"..."` of bytes. A string ends on the line it
+  starts on. Characters: `'x'`, `b'x'`.
+- A formatting literal `f"..{place:format}.."` is several tokens: `f"`,
+  each run of text (escapes, `{{` and `}}` included), each hole as `{`,
+  the tokens of its place, the format from its `:` to before its `}` as
+  one token, and `}`, then the closing `"`. It too ends on its line.
 - `<`, `>`, `&` and `|` are always tokens of one character. Two that touch
   are read as one operator (`<<`, `>=`, `&&`, `||`, `<==>`) where an
   operator can stand.
@@ -56,18 +60,22 @@ function    = (`trusted` string)? (`logic` | `extern`)? `fn` name generics?
               `(` list(param) `)` (`->` result)? (where | needs | gives)*
               ( block | `;` )
 param       = `&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` type
+                                         -- `= ..` after it is an error: no default
 result      = type | `(` list(name `:` type) `)`
 needs       = `needs` `(` list(contract) `)`
 gives       = `gives` `(` list(contract) `)`
 contract    = `..` | (name `:`)? type (`if` expr)?
 
-generics    = `<` list( name (`:` bounds)? (`=` type)? | `const` name `:` type ) `>`
+generics    = `<` list( name (`:` bounds)? default? | `const` name `:` type default? ) `>`
+default     = `=` ( type | literal | `-` number | block )   -- gen.param.default
 bounds      = bound (`+` bound)*
 bound       = (`?` | `!`)? type
 where       = `where` type `:` bounds (`,` type `:` bounds)*
 
-struct      = `struct` name generics? (`(` list(param) `)`)? where?
+struct      = `struct` name generics? where?
               ( `{` list( `..` | attr* vis? name `:` type ) `}` | `;` )
+            | `struct` name generics? `(` list(attr* vis? type) `)` where? `;`   -- a tuple struct
+            -- `struct Name(index: T)`, an old permission record, is one error suggesting `perm`
 enum        = (`enum` | `union`) name generics? where?
               `{` list( name (`(` list(type) `)`)? ) `}`
 trait       = `trait` name generics? (`:` bounds)? where? `{` (item | `..`)* `}`
@@ -104,7 +112,7 @@ pattern     = pattern1 (`@` (name | `_`))?             -- also names the proof
 pattern1    = `_` | literal | `-` number | `mut`? name
             | `&` `mut`? pattern
             | `(` list(pattern) `)`
-            | path | path `(` list(pattern) `)`
+            | path | path `(` list(pattern | `..`) `)`          -- `..` at most once
             | path `{` list( `..` | name (`:` pattern)? ) `}`
 ```
 
@@ -171,9 +179,32 @@ atom        = literal | `_` | path
             | `using` pattern `=` expr block
             | `continue`
             | `prove` `!`? `(` expr `)` (`by` expr)?
-            | `assume` `!` `(` expr `)`
+            | `unfold` `!` `(` expr `)`
+            | name `!` `(` bang-args `)`                -- a built-in form
+            | format
+format      = `f"` ( text | `{` expr (`:` format-spec)? `}` )* `"`
+format-spec = ([fill] (`<` | `^` | `>`))? `+`? `#`? `0`? digits? (`.` digits)?
+              (`?` | `x` | `X` | `b` | `e`)?
 path        = (name | `self` | `Self`) generic-args? (`::` (name | `Self`) generic-args?)*
 ```
+
+The built-in forms of chapter 20 and what each takes between its
+parentheses:
+
+| Form | Arguments |
+|---|---|
+| `snap!`, `model!`, `final!` | one place |
+| `held!` | one value |
+| `assume!` | one proposition, or `_` |
+| `cfg!` | one configuration predicate |
+| `abort!` | none |
+| `debug!` | one formatting literal |
+| `assert!` | a condition, then optionally a message |
+| `assert_eq!` | two values, then optionally a message |
+
+Any other bare `name!(..)` is read as a form with any expressions as
+arguments, and name resolution reports that it does not exist. A built-in
+form after `::` is an error: a form is never qualified.
 
 A bare `compute` after `by` selects the computation procedure. A call
 such as `by compute(n)` and a parenthesized proof such as `by (compute)`

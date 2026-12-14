@@ -11,7 +11,30 @@ executable entry, and P0903 reports build tool or filesystem failures.
 P0904 reports invalid test declarations or selections. P0905 reports
 missing or stale dependency trust approvals.
 
+Warnings have codes of their own, `Wnnnn`, and pages beside the errors'
+(RFC 0050, W1). A warning rejects nothing: the build succeeds unless it is
+run with `--deny-warnings`. It is stored with the result it is about, so a
+build that reuses the result reports it again. No attribute silences one.
+
+## Source terms only
+
+A diagnostic uses only names the programmer wrote
+([design/diagnostics.md](../design/diagnostics.md)).
+[banned-words.txt](banned-words.txt) lists words of the compiler's own
+vocabulary: rule identifiers, the names of stages, core forms with no
+source spelling, and the sigils of names the compiler invents.
+`cargo xtask messages` (part of `cargo xtask check`) runs every rejected
+litmus program through the stages and reads the text of each diagnostic
+(message, labels, notes, help; not the program's own source) for them.
+[known-leaks.txt](known-leaks.txt) lists the leaks of today; the check
+fails on any other, and on a listed one that is gone, so the list only
+shrinks. `cargo xtask messages --record` rewrites it.
+
 ## A page
+
+A page for a diagnostic specific to Chapter 13 adds a line
+`- **Pipeline:** Chapter 13` after the title. The example runner then
+uses the same declaration checks, elaborator and growth rule as that path.
 
 ````markdown
 # P0207: an integer literal that is not a value of its type

@@ -1,12 +1,12 @@
 {
-  "question": "Is `Fungible` implemented for a permission with state, when `same` is proved from the token rules?",
+  "question": "Is `Fungible` implemented for a permission with state, when `same` is proved from the deed rules?",
   "spec": [
     "perm.fungible"
   ],
   "rfc": "0003",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::perm::{Fungible, Loc, Resource, Token, validate_two};\n\n// One value is cast at a location, and every piece of it says which.\n#[derive(Logical)]\nenum Vote { Blank, Cast(Nat), Clash }\n\nimpl Resource for Vote { .. }          // two different Casts join to Clash; valid means \"not Clash\"\n\nlogic fn cast_differs(m: Nat, n: Nat, ne: @(m !== n)) -> @(Cast(m) !== Cast(n)) { .. }\nlogic fn cast_agrees(m: Nat, n: Nat, v: @(valid(join(Cast(m), Cast(n))))) -> @(m === n) { .. }\n\n#[derive(Logical)]\nstruct Ballot(at: Loc<Vote>) {\n    choice: Nat,\n    tok: Token<Vote>(at, Cast(choice)),\n}\n\nimpl Fungible for Ballot(at) {\n    logic fn same(a: &Self, b: &Self) -> @(snap(a) === snap(b)) {\n        let one: @(a.choice === b.choice) = if a.choice === b.choice { _ } else {\n            // the choices differ, so these are two tokens and their join is valid\n            let two = validate_two(&a.tok, &b.tok, cast_differs(a.choice, b.choice, _));\n            cast_agrees(a.choice, b.choice, two)\n        };\n        rewrite a.choice => b.choice using one;\n        _\n    }\n}\n",
+    "app/main.prvb": "use std::perm::{Fungible, Asset, Charter, Deed, validate_two};\n\n// One value is cast at an asset, and every piece of it says which.\n#[derive(Logical)]\nenum Vote { Blank, Cast(Nat), Clash }\n\nimpl Charter for Vote { .. }          // two different Casts join to Clash; valid means \"not Clash\"\n\nlogic fn cast_differs(m: Nat, n: Nat, ne: @(m !== n)) -> @(Cast(m) !== Cast(n)) { .. }\nlogic fn cast_agrees(m: Nat, n: Nat, v: @(valid(join(Cast(m), Cast(n))))) -> @(m === n) { .. }\n\nperm Ballot(at: Asset<Vote>) {\n    choice: Nat,\n    deed: Deed<Vote>(at, Cast(choice)),\n}\n\nimpl Fungible for Ballot(at) {\n    logic fn same(a: &Self, b: &Self) -> @(snap(a) === snap(b)) {\n        let one: @(a.choice === b.choice) = if a.choice === b.choice { _ } else {\n            // the choices differ, so these are two deeds and their join is valid\n            let two = validate_two(&a.deed, &b.deed, cast_differs(a.choice, b.choice, _));\n            cast_agrees(a.choice, b.choice, two)\n        };\n        rewrite a.choice => b.choice using one;\n        _\n    }\n}\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   }
 }

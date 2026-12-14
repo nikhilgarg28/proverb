@@ -75,7 +75,7 @@ payload is moved into the destination constructor before cleanup; the result
 is retained for transfer. Normal completion similarly constructs the carrier
 from its tail before cleanup. Both leave exactly the crossed scopes,
 performing existing drops, Scope::exit calls and hold releases in reverse
-declaration order. Each exit must have its required token, each released
+declaration order. Each exit must have its required deed, each released
 borrowed place must be whole, and no local lifetime key may escape in either
 payload. Scopes surrounding the destination remain active.
 
@@ -85,4 +85,4 @@ rules. Outer linear values may remain live only in a compatible state on
 every reaching path; conditional outer moves acquire no new correlation
 with the result's tag. Branch-specific facts survive only through existing
 join/contract mechanisms. Linear obligations may instead be carried in a
-result payload, without duplicating them or transferring a pinned scope token.
+result payload, without duplicating them or transferring a pinned scope deed.

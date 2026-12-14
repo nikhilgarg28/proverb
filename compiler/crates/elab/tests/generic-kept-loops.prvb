@@ -2,13 +2,13 @@ use std::logical::ModelOf;
 logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }
 fn identity<T: ?Discard>(x: T) -> (r: T)
     gives(@(same<ModelOf<T>>(x, r))) {
-    rewrite same<ModelOf<T>>(x, x) => x === x using unfold!(same<ModelOf<T>>(x, x));
+    rewrite same<ModelOf<T>>(x, x) => x === x using prove!(same<ModelOf<T>>(x, x) === unfold!(same<ModelOf<T>>(x, x)));
     x
 }
 fn known(b: bool, n: u32) -> (r: bool)
     gives(@(same<ModelOf<bool>>(r, r) && same<Nat>(n, n))) {
-    rewrite same<ModelOf<bool>>(b, b) => b === b using unfold!(same<ModelOf<bool>>(b, b));
-    rewrite same<Nat>(n, n) => n === n using unfold!(same<Nat>(n, n));
+    rewrite same<ModelOf<bool>>(b, b) => b === b using prove!(same<ModelOf<bool>>(b, b) === unfold!(same<ModelOf<bool>>(b, b)));
+    rewrite same<Nat>(n, n) => n === n using prove!(same<Nat>(n, n) === unfold!(same<Nat>(n, n)));
     b
 }
 fn kept<T: ?Discard>(x: T, choice: bool) -> (r: T)

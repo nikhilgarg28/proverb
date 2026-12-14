@@ -14,6 +14,7 @@ fn relay<k: Lifetime>() -> (r: u32)
 
 fn main() -> u32 {
     let n: u32 = 0;
-    using (k, reference) = n.lend();
-    relay<k>()
+    using<k> n.lend() as reference {
+        relay<k>()
+    }
 }

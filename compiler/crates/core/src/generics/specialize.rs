@@ -11,7 +11,7 @@ type Result<T> = std::result::Result<T, String>;
 pub struct Specialized<'p> {
     original: &'p Program,
     program: Program,
-    resource_proofs: bool,
+    charter_proofs: bool,
 }
 impl<'p> Specialized<'p> {
     pub fn original(&self) -> &'p Program {
@@ -20,23 +20,23 @@ impl<'p> Specialized<'p> {
     pub fn program(&self) -> &Program {
         &self.program
     }
-    pub fn retains_resource_proofs(&self) -> bool {
-        self.resource_proofs
+    pub fn retains_charter_proofs(&self) -> bool {
+        self.charter_proofs
     }
     pub fn new(original: &'p Program) -> Result<Self> {
         crate::check_program(original)?;
-        let (program, resource_proofs) = Builder::new(original, true)?.run()?;
+        let (program, charter_proofs) = Builder::new(original, true)?.run()?;
         // An additional invariant check, not a source-to-core preservation
         // proof. The original generic body was independently checked above.
-        if resource_proofs {
-            crate::check::check_specialized_with_resource_proofs(&program)?;
+        if charter_proofs {
+            crate::check::check_specialized_with_charter_proofs(&program)?;
         } else {
             crate::check_program(&program)?;
         }
         Ok(Self {
             original,
             program,
-            resource_proofs,
+            charter_proofs,
         })
     }
 }
@@ -49,10 +49,10 @@ struct Builder<'p> {
     shapes: Vec<(Ty, String)>,
     pending: VecDeque<FnDecl>,
     recheck_bodies: bool,
-    resource_proofs: bool,
+    charter_proofs: bool,
 }
 /// Shared concrete-layout interning for both compilation strategies. This is
-/// a transformation utility, not a checking token; callers must check the
+/// a transformation utility, not a checking deed; callers must check the
 /// original program before erasing any of its obligations.
 pub struct LayoutBuilder<'p>(Builder<'p>);
 impl<'p> LayoutBuilder<'p> {
@@ -153,13 +153,13 @@ impl<'p> Builder<'p> {
             instances: vec![],
             shapes: vec![],
             recheck_bodies: bodies,
-            resource_proofs: false,
+            charter_proofs: false,
             pending: if bodies {
-                // Pure resource steps erase. Runtime calls still need their bodies.
+                // Pure permission steps erase. Runtime calls still need their bodies.
                 original
                     .fns
                     .iter()
-                    .filter(|f| !f.resource_step || f.token_contract.is_none())
+                    .filter(|f| !f.permission_step || f.deed_contract.is_none())
                     .cloned()
                     .collect()
             } else {
@@ -590,44 +590,44 @@ impl<'p> Builder<'p> {
             _ => r.clone(),
         })
     }
-    fn case_arms(&mut self, arms: &[Arm], token_returns: bool) -> Result<Vec<Arm>> {
+    fn case_arms(&mut self, arms: &[Arm], deed_returns: bool) -> Result<Vec<Arm>> {
         arms.iter()
             .map(|a| {
                 Ok(Arm {
-                    body: self.statement(&a.body, token_returns)?,
+                    body: self.statement(&a.body, deed_returns)?,
                     ..a.clone()
                 })
             })
             .collect::<Result<_>>()
     }
 
-    fn statement(&mut self, s: &Stmt, token_returns: bool) -> Result<Stmt> {
+    fn statement(&mut self, s: &Stmt, deed_returns: bool) -> Result<Stmt> {
         Ok(match s {
             Stmt::Block(ss) => Stmt::Block(
                 ss.iter()
-                    .map(|s| self.statement(s, token_returns))
+                    .map(|s| self.statement(s, deed_returns))
                     .collect::<Result<_>>()?,
             ),
             Stmt::Var(n, t) => Stmt::Var(n.clone(), self.ty(t)?),
             Stmt::Assign(p, r) => Stmt::Assign(p.clone(), self.rval(r)?),
             Stmt::Ite(o, a, b) => Stmt::Ite(
                 self.operand(o)?,
-                Box::new(self.statement(a, token_returns)?),
-                Box::new(self.statement(b, token_returns)?),
+                Box::new(self.statement(a, deed_returns)?),
+                Box::new(self.statement(b, deed_returns)?),
             ),
             Stmt::LogicalIf(..) => {
                 return Err("an erased logical condition has no runtime lowering".into());
             }
             Stmt::CaseE(o, arms) => {
-                Stmt::CaseE(self.operand(o)?, self.case_arms(arms, token_returns)?)
+                Stmt::CaseE(self.operand(o)?, self.case_arms(arms, deed_returns)?)
             }
             Stmt::CasePlace(mode, p, arms) => {
-                Stmt::CasePlace(*mode, p.clone(), self.case_arms(arms, token_returns)?)
+                Stmt::CasePlace(*mode, p.clone(), self.case_arms(arms, deed_returns)?)
             }
-            Stmt::Loop(n, b) => Stmt::Loop(n.clone(), Box::new(self.statement(b, token_returns)?)),
+            Stmt::Loop(n, b) => Stmt::Loop(n.clone(), Box::new(self.statement(b, deed_returns)?)),
             Stmt::Ret(o, gs) => Stmt::Ret(
                 self.operand(o)?,
-                if token_returns { vec![] } else { gs.clone() },
+                if deed_returns { vec![] } else { gs.clone() },
             ),
             Stmt::Assert(o) => Stmt::Assert(self.operand(o)?),
             Stmt::Store(n, o, k) => Stmt::Store(n.clone(), self.operand(o)?, k.clone()),
@@ -636,24 +636,24 @@ impl<'p> Builder<'p> {
             }
             // The premise and the observations it can refer to participate
             // in the recheck. The original body has already checked the ledger.
-            Stmt::TokenStep(step)
+            Stmt::DeedStep(step)
                 if step.exported_proof().is_some()
                     || step.required_proof().is_some()
                     || matches!(
                         step.as_ref(),
-                        TokenStep::CaptureSnapshot(..) | TokenStep::ExportValue(..)
+                        DeedStep::CaptureSnapshot(..) | DeedStep::ExportValue(..)
                     ) =>
             {
-                self.resource_proofs = true;
+                self.charter_proofs = true;
                 s.clone()
             }
-            Stmt::TokenStep(step) => match step.as_ref() {
-                TokenStep::RuntimeReturn(value, ..) => Stmt::Ret(self.operand(value)?, vec![]),
-                TokenStep::RuntimeCall(destination, name, args, ..) => Stmt::Assign(
+            Stmt::DeedStep(step) => match step.as_ref() {
+                DeedStep::RuntimeReturn(value, ..) => Stmt::Ret(self.operand(value)?, vec![]),
+                DeedStep::RuntimeCall(destination, name, args, ..) => Stmt::Assign(
                     destination.clone(),
                     RVal::Call(name.clone(), self.args(args)?, vec![], vec![]),
                 ),
-                TokenStep::RuntimeCallInstance(destination, target, args, ..) => Stmt::Assign(
+                DeedStep::RuntimeCallInstance(destination, target, args, ..) => Stmt::Assign(
                     destination.clone(),
                     RVal::Call(self.instance(target)?, self.args(args)?, vec![], vec![]),
                 ),
@@ -740,11 +740,11 @@ impl<'p> Builder<'p> {
             for (_, t) in &mut f.gives {
                 *t = self.ty(t)?;
             }
-            let token_returns = f.token_contract.take().is_some();
+            let deed_returns = f.deed_contract.take().is_some();
             f.body = f
                 .body
                 .as_ref()
-                .map(|s| self.statement(s, token_returns))
+                .map(|s| self.statement(s, deed_returns))
                 .transpose()?;
             self.out.fns.push(f);
         }
@@ -752,7 +752,7 @@ impl<'p> Builder<'p> {
         self.out
             .scopes
             .retain(|(begin, end)| functions.contains(begin) && functions.contains(end));
-        Ok((self.out, self.resource_proofs))
+        Ok((self.out, self.charter_proofs))
     }
 }
 
@@ -767,7 +767,7 @@ fn instantiate(
         && let Some(body) = &mut definition.body
     {
         let mut arguments = None;
-        instantiate_resource_proofs(body, &mut arguments, &|| {
+        instantiate_charter_proofs(body, &mut arguments, &|| {
             let scope = scope();
             let telescope = crate::logical_witness::Scope::new_in(
                 &program.generics.traits,
@@ -801,7 +801,7 @@ fn instantiate(
     Ok(definition)
 }
 
-fn instantiate_resource_proofs(
+fn instantiate_charter_proofs(
     body: &mut Stmt,
     args: &mut Option<Vec<crate::proof_kernel::Term>>,
     arguments: &impl Fn() -> Result<Vec<crate::proof_kernel::Term>>,
@@ -809,33 +809,33 @@ fn instantiate_resource_proofs(
     match body {
         Stmt::Block(code) => {
             for statement in code {
-                instantiate_resource_proofs(statement, args, arguments)?;
+                instantiate_charter_proofs(statement, args, arguments)?;
             }
         }
         Stmt::Ite(_, yes, no) => {
-            instantiate_resource_proofs(yes, args, arguments)?;
-            instantiate_resource_proofs(no, args, arguments)?;
+            instantiate_charter_proofs(yes, args, arguments)?;
+            instantiate_charter_proofs(no, args, arguments)?;
         }
         Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
             for arm in arms {
-                instantiate_resource_proofs(&mut arm.body, args, arguments)?;
+                instantiate_charter_proofs(&mut arm.body, args, arguments)?;
             }
         }
-        Stmt::Loop(_, body) => instantiate_resource_proofs(body, args, arguments)?,
-        Stmt::TokenStep(step) => {
+        Stmt::Loop(_, body) => instantiate_charter_proofs(body, args, arguments)?,
+        Stmt::DeedStep(step) => {
             let (input, output) = match step.as_mut() {
-                TokenStep::Create(_, _, input, _, _)
-                | TokenStep::Update(_, _, input, _)
-                | TokenStep::ValidateTwo(_, _, input, _) => (Some(input), None),
-                TokenStep::ValidateTwoProof(_, _, input, _, output) => (Some(input), Some(output)),
-                TokenStep::ValidateProof(_, _, output)
-                | TokenStep::ExportProof(_, _, output)
-                | TokenStep::ExportValue(_, _, output)
-                | TokenStep::ImportProof(_, _, output) => (None, Some(output)),
+                DeedStep::Create(_, _, input, _, _)
+                | DeedStep::Update(_, _, input, _)
+                | DeedStep::ValidateTwo(_, _, input, _) => (Some(input), None),
+                DeedStep::ValidateTwoProof(_, _, input, _, output) => (Some(input), Some(output)),
+                DeedStep::ValidateProof(_, _, output)
+                | DeedStep::ExportProof(_, _, output)
+                | DeedStep::ExportValue(_, _, output)
+                | DeedStep::ImportProof(_, _, output) => (None, Some(output)),
                 _ => (None, None),
             };
             let input = match input {
-                Some(crate::TokenInput::Required { proof, .. }) => Some(proof),
+                Some(crate::DeedInput::Required { proof, .. }) => Some(proof),
                 _ => None,
             };
             for predicate in input.into_iter().chain(output) {

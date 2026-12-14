@@ -1,0 +1,21 @@
+// The arguments of `Self::Name<..>` take the namespaces of the
+// associated type's own parameters, so a logical parameter of the
+// member is found where the associated type takes a proposition.
+pub trait Assure {
+    type Bound<p: Prop>;
+    fn fail<p: Prop>(b: Self::Bound<p>, h: @(!p));
+    logic fn weaken<p: Prop, q: Prop>(b: Self::Bound<p>, h: @(p ==> q)) -> Self::Bound<q>;
+}
+
+pub struct Checked {}
+
+impl Assure for Checked {
+    type Bound<p: Prop> = @p;
+    fn fail<p: Prop>(b: Self::Bound<p>, h: @(!p)) {}
+    logic fn weaken<p: Prop, q: Prop>(b: Self::Bound<p>, h: @(p ==> q)) -> Self::Bound<q> { _ }
+}
+
+pub trait Wrong {
+    type Bound<p: Prop>;
+    fn f(b: Self::Bound<r>);
+}

@@ -1,0 +1,11 @@
+//~ question: Do constant expressions form handles where `Static` is expected?
+//~ spec: types.static.form
+//~ rfc: 0052
+
+fn pick(i: usize) -> u32 needs(@(i < 3)) {
+    let table: Static<[u32]> = [10, 20, 30];
+    let pair: Static<(u8, bool)> = (1u8, true);
+    table.get()[i] + (pair.get().0 as u32)
+}
+
+//~ run: pick(2) => 31

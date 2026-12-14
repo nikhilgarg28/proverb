@@ -1,7 +1,8 @@
 # The surface grammar is the parser's, not the specification's
 
-- **Kind:** design
-- **Status:** open
+- **Kind:** decision
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0028 on 2026-12-09, recorded on PR #140
 
 ## Scope
 
@@ -41,3 +42,51 @@ Of the 99 code fences in `spec/`, 41 parse as files and 23 more parse inside a f
 - 1, in chapter 15, writes a quantifier as `forall j: Nat. body`. Everywhere else the specification and the litmus programs write `forall |j: Nat| body`, which is what the parser accepts. One of the two spellings is a slip.
 
 So no construct the examples use is missing from the parser, and the specification has one inconsistency of syntax to settle.
+
+### 2026-12-09, the owner's choices
+
+The owner took all eleven recommendations, numbered as in RFC 0028:
+lookahead for type arguments; no struct literal in a head except inside
+brackets; chapter 6's precedence, ranges not chaining; the contextual
+words stay names; strings on one line; attributes a closed set, including
+`attr(..)` (and `wrap(..)` if the macros RFC is accepted); `..` as a body
+only in `std`; `@true` and `@false` as proof types; `forall |j: Nat|` as
+the one quantifier spelling; Rust spellings keep their errors; `if` with
+braces, the `else` branch knowing the negation. RFC 0028 writes them as
+chapter 30. This issue closes when the RFC is accepted.
+
+### 2026-12-09, G1 from the review of RFC 0028
+
+The parser reads a match arm `h: pattern => ..`, and elaboration gives
+`h` a proof that the scrutinee equals the pattern
+(`compiler/crates/elab/tests/named-enum-arm.prvb`). No rule defines it.
+Options: (a) keep it and state its meaning in `ops.match.facts` when RFC
+0029 is built; (b) remove it. Recommended: (a).
+
+### 2026-12-09, G1 decided
+
+The owner decided named branches together with named `if` branches, now:
+a name proves only its own branch's test, and the negation in later
+branches of an if chain. RFC 0029 states it as `ops.match.named` (M11 on
+[match-forms](match-forms.md)); chapter 30 reads `name :` after `if` and
+before a match arm's pattern.
+
+### 2026-12-09, the attribute set
+
+The closed set as first written held every attribute the specification
+defines: `derive`, `cfg`, `cfg_attr`, `test`, `ignore`, `path`,
+`decreases`, `model` and `attr(..)`. The owner kept `path` and
+`decreases`, and changed the other three: `#[ignore]` becomes
+`#[test(ignore)]`; `#[cfg_attr(p, a)]` becomes `#[when(p, a)]` (first written as
+`#[cfg(p => a)]`; the owner then chose one word, so `cfg(p)` keeps one
+meaning);
+`#[model(derive(..))]` becomes `#[derive(Model(derive(..)))]`, by a
+general rule that a derive may take arguments and a derive that generates
+a type takes `derive(..)` for it (`gen.derive.args`). The old spellings
+are errors naming the new ones. RFC 0028 states the folds and revises
+`cfg.helpers`, `test.selection`, `gen.derive.model` and
+`gen.derive.model.relations`.
+
+### 2026-12-09, accepted
+
+The owner accepted RFC 0028 (2026-12-09, 08:09 UTC) with every decision recorded above.

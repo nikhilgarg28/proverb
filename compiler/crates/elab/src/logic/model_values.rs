@@ -295,10 +295,8 @@ impl Context<'_> {
 
     fn call_model_receiver(&self, call: Node<'_>) -> Option<Receiver> {
         let target = children(call).into_iter().find(|n| n.kind() != K::Args)?;
-        match capture_builtin(self.resolved, self.file, target) {
-            Some("model") => return self.model_value_receiver(model_argument(call).ok()?),
-            Some("final") => return self.model_value_receiver(final_operand(call).ok()?),
-            _ => {}
+        if capture_builtin(self.resolved, self.file, target) == Some("final") {
+            return self.model_value_receiver(final_operand(call).ok()?);
         }
         if target.kind() != K::PathExpr {
             return self.runtime_receiver(call);
@@ -355,9 +353,9 @@ impl Context<'_> {
                         .map(|r| (parameter.decl, r))
                 })
                 .collect();
-            // Callee token indices belong to a different source context. An
+            // Callee deed indices belong to a different source context. An
             // unbound callee parameter must never accidentally name a caller
-            // parameter with the same token number.
+            // parameter with the same deed number.
             fn substitute(
                 receiver: &Receiver,
                 bindings: &BTreeMap<u32, Receiver>,

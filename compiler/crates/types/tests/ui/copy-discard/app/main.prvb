@@ -1,0 +1,13 @@
+#[derive(Copy, !Discard)]
+struct Handle { id: u32 }
+
+#[derive(Copy)]
+struct Token { id: u32 }
+
+impl Drop for Token {
+    fn drop(&mut self) {}
+}
+
+fn keep<T: Copy + ?Discard>(x: T) -> T { x }
+
+fn fine<T: Copy>(x: T) -> T { x }

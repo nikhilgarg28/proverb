@@ -1,0 +1,17 @@
+{
+  "question": "Is `{` after a path in the head of `match` the body, not a struct literal?",
+  "spec": [
+    "syntax.expr.head"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct P { x: u32 }\nfn f() -> u32 {\n    match P { x: 1u32 } { _ => 0u32 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `=>` and the arm's value, found `}`",
+    "stage": "syntax"
+  }
+}

@@ -3,4 +3,5 @@
 
 const END: u32 = 255;
 fn f(x: u32) -> bool { match x { END => true, other => false } }
-
+//~ run: f(255) => true
+//~ run: f(3) => false

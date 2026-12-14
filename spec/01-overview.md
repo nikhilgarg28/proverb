@@ -34,7 +34,7 @@ A program manipulates three sorts of value.
 |---|---|---|---|
 | Data | Integers, structs, pointers, and so on | If its type is `Copy` | Yes |
 | Proofs | Evidence that a proposition holds | Always | No |
-| Permissions | The right to do something with a resource | Never | No |
+| Permissions | The right to do something with a charter | Never | No |
 
 Proofs and permissions are *logical*: they are checked and then erased.
 A runtime struct may hold logical fields; they occupy no space.
@@ -69,10 +69,10 @@ fn name<T>(x: T, y: &U, z: &mut V) -> (r: R)   // results may be named
 @(P)                                 // the type of proofs of proposition P
 a === b                              // logical equality
 _                                    // a hole: the checker finds the proof
-f(x) # (h, tok)                      // pass proofs or permissions explicitly
-let y # tok = f(x)                   // bind returned ones explicitly
-final(x)                             // the value a `&mut` parameter has on return
-snap(x)  model(x)                    // capture a place's snapshot or model
+f(x) # (h, deed)                      // pass proofs or permissions explicitly
+let y # deed = f(x)                   // bind returned ones explicitly
+final!(x)                            // the value a `&mut` parameter has on return
+snap!(x)  model!(x)                  // capture a place's snapshot or model
 ```
 
 The three modes are: unmarked (by value), `&` (read-only borrow), `&mut`

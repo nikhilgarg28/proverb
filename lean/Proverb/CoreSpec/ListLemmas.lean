@@ -1,0 +1,126 @@
+import Proverb.CoreSpec.NatLemmas
+
+/-!
+# The prelude's list operations and their length lemmas
+
+The contents of arrays and slices are lists (RFC 0031), and Core reads and
+writes them through these operations (`core.check.element`,
+`core.check.len`):
+
+* `List.get T l i h`, the element at `i`, given `h : i < List.length T l`;
+* `List.modify T l i f`, the list with the element `x` at `i` replaced by
+  `f x` (the list itself where `i` is past its end): a write through a
+  path that goes through an element (`core.check.call.part`);
+* `List.take T n l` and `List.drop T n l`, the first `n` elements and the
+  rest; the range `lo..hi` of `l` is `List.drop T lo (List.take T hi l)`;
+* `List.replicate T n v`, `n` copies of `v`.
+
+The lemmas carry a snapshot's length fact across them: a slice's snapshot
+holds the proof that its length fits `usize`, an array's that its length is
+its type's.
+
+Each is written over `PList`, a mirror of the prelude's `List` that the
+export writes as the prelude's own type, constructors and recursor
+(`Exported.listAliases`), and `length`, written as `List.length`. The
+definitions are terms of the recursors, so that they export over the
+vocabulary; the lemmas are proved with tactics and exported like
+`NatLemmas`.
+-/
+namespace Proverb.CoreSpec.ListLemmas
+open NatLemmas
+
+inductive PList (T : Type) : Type where
+  | Nil : PList T
+  | Cons : T → PList T → PList T
+
+/-- `List.length`, as the prelude defines it (`Lists.length`). -/
+noncomputable def length {T : Type} (l : PList T) : Nat :=
+  PList.rec (motive := fun _ => Nat) 0 (fun _ _ ih => ih + 1) l
+
+noncomputable def get {T : Type} (l : PList T) : (i : Nat) → i < length l → T :=
+  PList.rec (motive := fun l => (i : Nat) → i < length l → T)
+    (fun i h => False.elim (not_succ_le_zero' i h))
+    (fun x r ih i => Nat.rec (motive := fun i => i < length (PList.Cons x r) → T)
+      (fun _ => x) (fun j _ h => ih j (le_of_succ_le_succ' (Nat.succ j) (length r) h)) i)
+    l
+
+noncomputable def modify {T : Type} (l : PList T) (i : Nat) (f : T → T) : PList T :=
+  PList.rec (motive := fun _ => Nat → PList T) (fun _ => PList.Nil)
+    (fun x r ih i => Nat.rec (motive := fun _ => PList T) (PList.Cons (f x) r) (fun j _ => PList.Cons x (ih j)) i)
+    l i
+
+noncomputable def take {T : Type} (n : Nat) (l : PList T) : PList T :=
+  PList.rec (motive := fun _ => Nat → PList T) (fun _ => PList.Nil)
+    (fun x _ ih n => Nat.rec (motive := fun _ => PList T) PList.Nil (fun j _ => PList.Cons x (ih j)) n)
+    l n
+
+noncomputable def drop {T : Type} (n : Nat) (l : PList T) : PList T :=
+  Nat.rec (motive := fun _ => PList T → PList T) (fun l => l)
+    (fun _ ih l => PList.rec (motive := fun _ => PList T) PList.Nil (fun _ r _ => ih r) l)
+    n l
+
+noncomputable def replicate {T : Type} (n : Nat) (v : T) : PList T :=
+  Nat.rec (motive := fun _ => PList T) PList.Nil (fun _ r => PList.Cons v r) n
+
+/-- `length (modify l i f) = length l`. -/
+theorem length_modify {T : Type} (l : PList T) : (i : Nat) → (f : T → T) → length (modify l i f) = length l := by
+  induction l with
+  | Nil => intro _ _; exact Eq.refl _
+  | Cons x r ih =>
+    intro i f
+    cases i with
+    | zero => exact Eq.refl _
+    | succ j => exact congrArg (fun n => Nat.add n 1) (ih j f)
+
+/-- A fact of a list's length holds of the length of the list with one
+element replaced: a slice's `usize` range and an array's length. -/
+theorem modify_keeps (T : Type) (P : Nat → Prop) (l : PList T) (i : Nat) (f : T → T) (h : P (length l)) :
+    P (length (modify l i f)) :=
+  Eq.rec (motive := fun n _ => P n) h (length_modify l i f).symm
+
+/-- `length (replicate n v) = n`. -/
+theorem length_replicate (T : Type) (n : Nat) (v : T) : length (replicate n v) = n := by
+  induction n with
+  | zero => exact Eq.refl _
+  | succ k ih => exact congrArg (fun n => Nat.add n 1) ih
+
+theorem take_le {T : Type} (l : PList T) : (n : Nat) → Nat.le (length (take n l)) n := by
+  induction l with
+  | Nil => intro n; exact zero_le' n
+  | Cons x r ih =>
+    intro n
+    cases n with
+    | zero => exact Nat.le.refl
+    | succ j => exact succ_le_succ' _ _ (ih j)
+
+theorem drop_le {T : Type} (n : Nat) : (l : PList T) → Nat.le (length (drop n l)) (length l) := by
+  induction n with
+  | zero => intro l; exact Nat.le.refl
+  | succ k ih =>
+    intro l
+    cases l with
+    | Nil => exact Nat.le.refl
+    | Cons x r => exact Nat.le.step (ih r)
+
+/-- The range `lo..hi` of a list is at most `hi` long, so a range of an
+array or a slice fits `usize` when `hi` does. -/
+theorem range_le (T : Type) (lo hi : Nat) (l : PList T) :
+    Nat.le (length (drop lo (take hi l))) hi :=
+  le_trans _ _ _ (drop_le lo (take hi l)) (take_le l hi)
+
+/-- `i < n` and `length l = n` give `i < length l`: an index in an array's
+bounds is in its list's. -/
+theorem index_lt (T : Type) (l : PList T) (i n : Nat) (h : Nat.le (Nat.succ i) n) (e : length l = n) :
+    Nat.le (Nat.succ i) (length l) :=
+  Eq.rec (motive := fun m _ => Nat.le (Nat.succ i) m) h e.symm
+
+#export_definitions exported [
+  "List.get", get; "List.modify", modify; "List.take", take; "List.drop", drop; "List.replicate", replicate;
+  "List.length_modify", length_modify; "List.modify_keeps", modify_keeps; "List.length_replicate", length_replicate;
+  "List.take_le", take_le; "List.drop_le", drop_le; "List.range_le", range_le; "List.index_lt", index_lt]
+
+/-- The exported operations and lemmas, each after the library constants
+it uses. -/
+def definitions : List ProofKernel.Definition := Exported.parse exported
+
+end Proverb.CoreSpec.ListLemmas

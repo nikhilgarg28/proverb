@@ -8,8 +8,5 @@
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
     "app/main.prvb": "trait Source { type Item; fn get(&self) -> Item; }\nfn duplicate<S: Source<Item = u32>>(s: &S) -> (u32, u32) { let x = s.get(); (x, x) }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "associated equality bound syntax awaits parser support"
   }
 }

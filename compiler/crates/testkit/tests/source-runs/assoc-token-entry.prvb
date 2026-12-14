@@ -1,0 +1,8 @@
+//~ exit 0
+// A shared `needs` entry of an associated type (std's `&A::Token`) is a
+// logical value of the signature, not a permission type the core knows:
+// a caller passes its own entry of that type as that value.
+pub trait Tk { type Token; }
+fn inner<A: Tk>(x: u32) -> u32 needs(&A::Token) { x }
+fn outer<A: Tk>(x: u32) -> u32 needs(&A::Token) { inner<A>(x) }
+fn main() -> u32 { 0 }

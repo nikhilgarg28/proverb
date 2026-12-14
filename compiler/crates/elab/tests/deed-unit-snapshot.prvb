@@ -1,0 +1,23 @@
+use std::perm::{Asset, Deed};
+
+logic fn snapshots_agree<R: ?Discard + Charter, k: Asset<R>>(
+    a: &Deed<R>(k, R::empty()),
+    b: &Deed<R>(k, R::empty())
+) -> @(snap!(a) === ()) {
+    _
+}
+
+logic fn replay<R: ?Discard + Charter, k: Asset<R>>(
+    a: &Deed<R>(k, R::empty()),
+    b: &Deed<R>(k, R::empty()),
+    proof: @(snap!(a) === snap!(b))
+) -> @(snap!(a) === snap!(b)) {
+    proof
+}
+
+fn main() -> u32 {
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let equality = snapshots_agree<Piece, key>(&deed, &deed);
+    let checked = replay<Piece, key>(&deed, &deed, equality);
+    42
+}

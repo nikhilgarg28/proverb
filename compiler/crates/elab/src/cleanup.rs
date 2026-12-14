@@ -407,13 +407,13 @@ impl Cleanup<'_> {
         let value = c::Operand::Move(place);
         out.push(match statement {
             c::Stmt::Ret(_, names) => c::Stmt::Ret(value, names.clone()),
-            c::Stmt::TokenStep(step)
-                if let c::TokenStep::RuntimeReturn(_, logical, tokens) = step.as_ref() =>
+            c::Stmt::DeedStep(step)
+                if let c::DeedStep::RuntimeReturn(_, logical, deeds) = step.as_ref() =>
             {
-                c::Stmt::TokenStep(Box::new(c::TokenStep::RuntimeReturn(
+                c::Stmt::DeedStep(Box::new(c::DeedStep::RuntimeReturn(
                     value,
                     logical.clone(),
-                    tokens.clone(),
+                    deeds.clone(),
                 )))
             }
             _ => unreachable!("cleanup needs a value return"),
@@ -446,16 +446,16 @@ impl Cleanup<'_> {
                 self.assigned(place);
                 (s.clone(), true)
             }
-            c::Stmt::TokenStep(step)
-                if let c::TokenStep::RuntimeCall(place, _, args, ..)
-                | c::TokenStep::RuntimeCallInstance(place, _, args, ..) = step.as_ref() =>
+            c::Stmt::DeedStep(step)
+                if let c::DeedStep::RuntimeCall(place, _, args, ..)
+                | c::DeedStep::RuntimeCallInstance(place, _, args, ..) = step.as_ref() =>
             {
                 self.arguments(args);
                 self.assigned(place);
                 (s.clone(), true)
             }
-            c::Stmt::TokenStep(step)
-                if let c::TokenStep::RuntimeReturn(value, ..) = step.as_ref() =>
+            c::Stmt::DeedStep(step)
+                if let c::DeedStep::RuntimeReturn(value, ..) = step.as_ref() =>
             {
                 (self.returned(s, value, ret), false)
             }

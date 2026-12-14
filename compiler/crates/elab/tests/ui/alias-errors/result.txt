@@ -1,3 +1,12 @@
+warning[W0003]: `n` is never used
+  --> app/main.prvb:71:9
+   |
+71 |     let n = r.id;
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+71 |     let _n = r.id;
+
 error[P0307]: `p.x` is changed while `a`, an alias of `p.x`, lasts
   --> app/main.prvb:12:18
    |

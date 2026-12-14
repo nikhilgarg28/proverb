@@ -1,0 +1,9 @@
+//~ exit 4
+// `unreachable(_)` (the language item "unreachable") is Core's `absurd`:
+// on the path the `needs` rules out, the hole proves `False` from that
+// fact and the branch's (`core.check.absurd`, `logic.unreachable`).
+use std::ops::unreachable;
+fn pick(x: u32) -> u32 needs(@(x > 3)) {
+    if x > 3 { x } else { unreachable(_) }
+}
+fn main() -> u32 { pick(4) }

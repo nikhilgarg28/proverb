@@ -177,11 +177,11 @@ impl<'a> Lw<'a> {
             let name = self.fresh_name();
             self.bind_permission_call(value, None, name.clone())?;
             if self
-                .resource_permissions
+                .charter_permissions
                 .iter()
                 .any(|held| held.name == name && held.ty == *expected)
             {
-                self.remove_resource_permission(&name);
+                self.remove_charter_permission(&name);
                 return Ok(name);
             }
         }
@@ -191,7 +191,7 @@ impl<'a> Lw<'a> {
                 let place = self.place(value)?;
                 let name = self.fresh_name();
                 self.take_permission_field(place, actual, name.clone(), value.span())?;
-                self.remove_resource_permission(&name);
+                self.remove_charter_permission(&name);
                 return Ok(name);
             }
         }
@@ -206,7 +206,7 @@ impl<'a> Lw<'a> {
         let permission = declaration
             .and_then(|decl| self.names.get(&decl))
             .filter(|name| {
-                self.resource_permissions.iter().any(|held| {
+                self.charter_permissions.iter().any(|held| {
                     held.name == **name
                         && held.mode == proverb_core::Mode::Val
                         && held.ty == *expected
@@ -223,7 +223,7 @@ impl<'a> Lw<'a> {
                 "no owned permission with the field's lifetime is available here",
             )));
         };
-        self.remove_resource_permission(&name);
+        self.remove_charter_permission(&name);
         Ok(name)
     }
 }

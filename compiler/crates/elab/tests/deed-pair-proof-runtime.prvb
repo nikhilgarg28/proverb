@@ -1,0 +1,117 @@
+use std::perm::{Charter, Deed};
+use std::logical::{False, congr};
+
+#[derive(Logical, Copy)]
+pub enum Flag { Off, On }
+
+impl Charter for Flag {
+    logic fn join(a: Flag, b: Flag) -> Flag {
+        match a { Flag::Off => b, Flag::On => Flag::On }
+    }
+    logic fn valid(a: Flag) -> Prop { (0 === 0) }
+    logic fn empty() -> Flag { Flag::Off }
+    logic fn comm(a: Flag, b: Flag) -> @(Self::join(a, b) === Self::join(b, a)) {
+        match a {
+            first: Flag::Off => match b {
+                second: Flag::Off => {
+                    rewrite a => Flag::Off using first;
+                    rewrite b => Flag::Off using second;
+                    _
+                },
+                second: Flag::On => {
+                    rewrite a => Flag::Off using first;
+                    rewrite b => Flag::On using second;
+                    rewrite Self::join(Flag::Off, Flag::On) => Flag::On
+                        using prove!(Self::join(Flag::Off, Flag::On) === unfold!(Self::join(Flag::Off, Flag::On)));
+                    rewrite Self::join(Flag::On, Flag::Off) => Flag::On
+                        using prove!(Self::join(Flag::On, Flag::Off) === unfold!(Self::join(Flag::On, Flag::Off)));
+                    _
+                },
+            },
+            first: Flag::On => {
+                rewrite a => Flag::On using first;
+                rewrite Self::join(Flag::On, b) => Flag::On using prove!(Self::join(Flag::On, b) === unfold!(Self::join(Flag::On, b)));
+                match b {
+                    second: Flag::Off => {
+                        rewrite b => Flag::Off using second;
+                        rewrite Self::join(Flag::Off, Flag::On) => Flag::On
+                            using prove!(Self::join(Flag::Off, Flag::On) === unfold!(Self::join(Flag::Off, Flag::On)));
+                        _
+                    },
+                    second: Flag::On => {
+                        rewrite b => Flag::On using second;
+                        rewrite Self::join(Flag::On, Flag::On) => Flag::On
+                            using prove!(Self::join(Flag::On, Flag::On) === unfold!(Self::join(Flag::On, Flag::On)));
+                        _
+                    },
+                }
+            },
+        }
+    }
+    logic fn assoc(a: Flag, b: Flag, c: Flag)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        match a {
+            first: Flag::Off => {
+                rewrite a => Flag::Off using first;
+                rewrite Self::join(Flag::Off, b) => b using prove!(Self::join(Flag::Off, b) === unfold!(Self::join(Flag::Off, b)));
+                rewrite Self::join(Flag::Off, Self::join(b, c)) => Self::join(b, c)
+                    using prove!(Self::join(Flag::Off, Self::join(b, c)) === unfold!(Self::join(Flag::Off, Self::join(b, c))));
+                _
+            },
+            first: Flag::On => {
+                rewrite a => Flag::On using first;
+                rewrite Self::join(Flag::On, b) => Flag::On using prove!(Self::join(Flag::On, b) === unfold!(Self::join(Flag::On, b)));
+                rewrite Self::join(Flag::On, c) => Flag::On using prove!(Self::join(Flag::On, c) === unfold!(Self::join(Flag::On, c)));
+                rewrite Self::join(Flag::On, Self::join(b, c)) => Flag::On
+                    using prove!(Self::join(Flag::On, Self::join(b, c)) === unfold!(Self::join(Flag::On, Self::join(b, c))));
+                _
+            },
+        }
+    }
+    logic fn unit(a: Flag) -> @(Self::join(a, Self::empty()) === a) {
+        rewrite Self::empty() => Flag::Off using prove!(Self::empty() === unfold!(Self::empty()));
+        match a {
+            a_eq: Flag::Off => {
+                rewrite a => Flag::Off using a_eq;
+                rewrite Self::join(Flag::Off, Flag::Off) => Flag::Off using prove!(Self::join(Flag::Off, Flag::Off) === unfold!(Self::join(Flag::Off, Flag::Off)));
+                _
+            },
+            a_eq: Flag::On => {
+                rewrite a => Flag::On using a_eq;
+                rewrite Self::join(Flag::On, Flag::Off) => Flag::On using prove!(Self::join(Flag::On, Flag::Off) === unfold!(Self::join(Flag::On, Flag::Off)));
+                _
+            },
+        }
+    }
+    logic fn valid_part(a: Flag, b: Flag, v: @(Self::valid(Self::join(a, b)))) -> @(Self::valid(a)) {
+        rewrite Self::valid(a) => (0 === 0) using prove!(Self::valid(a) === unfold!(Self::valid(a)));
+        _
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        rewrite Self::valid(Self::empty()) => (0 === 0) using prove!(Self::valid(Self::empty()) === unfold!(Self::valid(Self::empty())));
+        _
+    }
+}
+impl Flag {
+    logic fn any_valid(flag: Flag) -> @(Self::valid(flag)) {
+        rewrite Self::valid(flag) => (0 === 0) using prove!(Self::valid(flag) === unfold!(Self::valid(flag)));
+        _
+    }
+}
+logic fn measure(flag: Flag) -> Nat { match flag { Flag::Off => 0, Flag::On => 1 } }
+logic fn distinct(same: @(Flag::Off === Flag::On)) -> @False {
+    let impossible = congr(same, |f: Flag| measure(f));
+    rewrite measure(Flag::Off) => 0 using prove!(measure(Flag::Off) === unfold!(measure(Flag::Off)));
+    rewrite measure(Flag::On) => 1 using prove!(measure(Flag::On) === unfold!(measure(Flag::On)));
+    _
+}
+fn main() -> u32 {
+    let (at, whole) = Deed<Flag>::create(
+        Flag::join(Flag::Off, Flag::On), Flag::any_valid(Flag::join(Flag::Off, Flag::On))
+    );
+    let (left, right) = Deed<Flag>::split(Flag::Off, Flag::On, whole);
+    let valid = Deed<Flag>::validate_two(&left, &right, distinct);
+    prove(Flag::valid(Flag::join(Flag::Off, Flag::On))) by valid;
+    let (again, new_deed) = Deed<Flag>::create(Flag::join(Flag::Off, Flag::On), valid);
+    42
+}

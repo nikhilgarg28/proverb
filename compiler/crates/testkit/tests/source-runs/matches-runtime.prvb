@@ -1,0 +1,22 @@
+// `matches!` at run time is a `bool` (`ops.matches`): alternatives, guards
+// and a place matched where it is. The old path has no `matches!`.
+//~ exit 42
+enum Shape { Dot(u32), Line(u32, u32), Empty }
+
+fn score(s: &Shape) -> u32 {
+    let mut n = 0;
+    if matches!(s, Shape::Dot(_) | Shape::Empty) { n = 10; }
+    if matches!(s, Shape::Line(a, b) if a < b) { n = 30; }
+    n
+}
+
+fn main() -> u32 {
+    let d = Shape::Dot(1);
+    let l = Shape::Line(1, 2);
+    let k = Shape::Line(3, 2);
+    let o: Option<u32> = Some(4);
+    let mut t = score(&d);
+    if matches!(o, Some(4)) { t = 42; }
+    if matches!(o, None) { t = 0; }
+    if score(&l) == 30 && score(&k) == 0 && score(&d) == 10 { t } else { 1 }
+}

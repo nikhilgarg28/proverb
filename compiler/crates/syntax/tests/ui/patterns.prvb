@@ -1,0 +1,28 @@
+// RFC 0029: the forms of patterns and conditions that the grammar rejects.
+fn or_link(m: Option<u32>, done: bool) -> u32 {
+    if let Some(x) = m || done { 1 } else { 0 }
+}
+fn bracketed(m: Option<u32>) -> u32 {
+    if (let Some(x) = m) { 1 } else { 0 }
+}
+fn not_in_condition(m: Option<u32>) -> bool {
+    let b = let Some(x) = m;
+    b
+}
+fn two_rests(t: (u32, u32, u32)) -> u32 {
+    let (a, .., b, ..) = t;
+    a
+}
+fn brace_before_else(c: bool, m: Option<u32>) -> u32 {
+    let Some(x) = if c { m } else { None } else { return 0; };
+    x
+}
+fn named_let(m: Option<u32>) -> u32 {
+    if h: let Some(x) = m { x } else { 0 }
+}
+fn no_alternative(n: u32) -> u32 {
+    match n { 0 | => 1, _ => 2 }
+}
+fn open_inclusive(n: u32) -> u32 {
+    match n { 3..= => 1, _ => 2 }
+}

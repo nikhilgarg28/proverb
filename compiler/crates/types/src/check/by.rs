@@ -1,0 +1,269 @@
+//! `e by p`: a proof slot on a primitive operation (`ops.by`, RFC 0036).
+//!
+//! The typer checks that the operation has an obligation (`ops.by.ops`,
+//! P0323), that `p` is a proof, and, for a proof term, that every operand
+//! has a name in logic (`ops.by.operands`, P0324). That `p` proves exactly
+//! the obligation (`ops.by.prop`) is the kernel's to check.
+
+use super::{Exp, Fcx, Reason, exprs, first_expr};
+use crate::codes;
+use crate::ty::{Kind, Ty};
+use proverb_syntax::{Diagnostic, Kind as K, Node};
+
+/// What an operation written before `by` owes.
+enum Owes {
+    /// a proof, of the obligation of a primitive of the core
+    Proof,
+    /// nothing: no proof can be given
+    Nothing,
+    /// the operation is a call of a library member, which states its
+    /// obligation in `needs`
+    Library,
+}
+
+impl<'c, 'r> Fcx<'c, 'r> {
+    /// `e by p`, checked against what is expected of `e`.
+    pub(super) fn by_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let parts = exprs(n);
+        let Some(&e) = parts.first() else {
+            return self.error_ty();
+        };
+        let was = std::mem::replace(&mut self.by_operands, true);
+        let t = self.check(e, exp);
+        self.by_operands = was;
+        let p = parts.get(1).copied();
+        let target = Self::through_parens(e);
+        let owes = self.owes(target);
+        match owes {
+            Owes::Proof => {}
+            Owes::Nothing | Owes::Library => {
+                let shown = self.text[target.span().start as usize..target.span().end as usize]
+                    .trim()
+                    .to_string();
+                let span = n.span();
+                let d = match owes {
+                    Owes::Library => Diagnostic::new(
+                        codes::NO_PROOF_SLOT,
+                        format!("`{shown}` is a call of a library member, which takes its proof in the call"),
+                        span,
+                        "`by` after it",
+                    )
+                    .note("`by` gives the proof of a built-in operation on built-in types")
+                    .help("write the method call and pass the proof with `#`, as `v.index(i) # (h)`"),
+                    _ => Diagnostic::new(
+                        codes::NO_PROOF_SLOT,
+                        format!("`{shown}` needs no proof"),
+                        span,
+                        "`by` after it",
+                    )
+                    .note("`by` gives the proof of an operation that has an obligation: integer arithmetic, a narrowing `as`, an index or range of an array or slice, `prove!`")
+                    .help("remove `by` and its proof"),
+                };
+                self.report(d);
+            }
+        }
+        if let Some(p) = p {
+            self.by_proof(p, target, matches!(owes, Owes::Proof));
+        }
+        t
+    }
+
+    fn through_parens(mut e: Node<'r>) -> Node<'r> {
+        while e.kind() == K::ParenExpr
+            && exprs(e).len() == 1
+            && let Some(inner) = first_expr(e)
+        {
+            e = inner;
+        }
+        e
+    }
+
+    /// The type checking found for an operand under `by`.
+    fn operand_ty(&self, n: Node<'r>) -> Option<Ty> {
+        self.by_types
+            .iter()
+            .rev()
+            .find(|(at, _)| *at == n.index())
+            .map(|(_, t)| *t)
+    }
+
+    fn int_operand(&self, n: Node<'r>) -> Option<bool> {
+        let t = self.operand_ty(n)?;
+        match self.kind(t) {
+            Kind::Int(i) => Some(i.signed()),
+            Kind::Var(v) if self.vars[v as usize].kind == super::VarKind::Int => Some(false),
+            _ => None,
+        }
+    }
+
+    /// `ops.by.ops`: whether the operation owes a proof.
+    fn owes(&self, target: Node<'r>) -> Owes {
+        if self.logic {
+            return match target.kind() {
+                K::ProveExpr => Owes::Proof,
+                _ => Owes::Nothing,
+            };
+        }
+        let operator = |n: Node<'r>| -> String {
+            let toks: Vec<Node<'r>> = n
+                .children()
+                .filter(|c| c.is_token() && !matches!(c.kind(), K::LParen | K::RParen))
+                .collect();
+            match (toks.first(), toks.last()) {
+                (Some(a), Some(b)) => {
+                    self.text[a.span().start as usize..b.span().end as usize].to_string()
+                }
+                _ => String::new(),
+            }
+        };
+        match target.kind() {
+            K::ProveExpr => Owes::Proof,
+            K::BinExpr | K::AssignExpr => {
+                let op = operator(target);
+                let op = op
+                    .strip_suffix('=')
+                    .filter(|_| target.kind() == K::AssignExpr && op != "=")
+                    .unwrap_or(&op);
+                let Some(&lhs) = exprs(target).first() else {
+                    return Owes::Nothing;
+                };
+                match (op, self.int_operand(lhs)) {
+                    ("+" | "-" | "*" | "/" | "%" | "<<", Some(_)) => Owes::Proof,
+                    ("+" | "-" | "*" | "/" | "%" | "<<" | ">>" | "&" | "|" | "^", None)
+                        if !self.builtin_scalar(lhs) =>
+                    {
+                        Owes::Library
+                    }
+                    _ => Owes::Nothing,
+                }
+            }
+            K::PrefixExpr if target.child(K::Minus).is_some() => {
+                let operand = first_expr(target);
+                match operand.and_then(|o| self.int_operand(o)) {
+                    // a negative literal is a value, not an operation
+                    Some(true) if operand.is_some_and(|o| o.kind() != K::Lit) => Owes::Proof,
+                    None if operand.is_some_and(|o| !self.builtin_scalar(o)) => Owes::Library,
+                    _ => Owes::Nothing,
+                }
+            }
+            K::CastExpr => {
+                let (Some(value), Some(to)) = (first_expr(target), self.operand_ty(target)) else {
+                    return Owes::Nothing;
+                };
+                match (self.operand_ty(value).map(|t| self.kind(t)), self.kind(to)) {
+                    (Some(Kind::Int(from)), Kind::Int(to)) if narrows(from, to) => Owes::Proof,
+                    _ => Owes::Nothing,
+                }
+            }
+            K::IndexExpr => {
+                let parts = exprs(target);
+                let (Some(&base), index) = (parts.first(), parts.get(1).copied()) else {
+                    return Owes::Nothing;
+                };
+                match self.operand_ty(base).map(|t| self.kind(t)) {
+                    Some(Kind::Array(..) | Kind::Slice(_)) => {
+                        // `v[..]` is the whole and owes nothing
+                        let whole =
+                            index.is_some_and(|i| i.kind() == K::RangeExpr && exprs(i).is_empty());
+                        if whole { Owes::Nothing } else { Owes::Proof }
+                    }
+                    Some(Kind::Unknown | Kind::Error) | None => Owes::Nothing,
+                    _ => Owes::Library,
+                }
+            }
+            _ => Owes::Nothing,
+        }
+    }
+
+    /// Whether an operand is of a built-in scalar type, on which an
+    /// operator is the built-in one (`ops.trait`).
+    fn builtin_scalar(&self, n: Node<'r>) -> bool {
+        matches!(
+            self.operand_ty(n).map(|t| self.kind(t)),
+            Some(
+                Kind::Int(_)
+                    | Kind::Float(_)
+                    | Kind::Bool
+                    | Kind::Char
+                    | Kind::Unknown
+                    | Kind::Error
+                    | Kind::Var(_)
+            ) | None
+        )
+    }
+
+    /// `p`: `_`, a procedure, or a proof term (checked as logical code).
+    fn by_proof(&mut self, p: Node<'r>, target: Node<'r>, owed: bool) {
+        match p.kind() {
+            K::Hole | K::ComputeProof => {}
+            _ => {
+                let proof = self.mk(Kind::Proof);
+                let exp = Exp {
+                    ty: proof,
+                    why: self.why(p.span(), Reason::Said("`by` gives a proof")),
+                };
+                self.logical(|s| {
+                    s.check(p, Some(&exp));
+                });
+                if owed && let Some(bad) = self.unnamed_operand(target) {
+                    let shown = self.text[bad.span().start as usize..bad.span().end as usize]
+                        .trim()
+                        .to_string();
+                    self.report(
+                        Diagnostic::new(
+                            codes::UNNAMED_OPERAND,
+                            format!("the proof is about `{shown}`, which has no name in logic"),
+                            bad.span(),
+                            "an operand the proposition cannot name",
+                        )
+                        .note("a proof given with `by` is of a proposition about the operands, and a call, a block or a dereference through `Deref` is not a value the logic can name")
+                        .help("bind it to a local first, `let x = ..;`, and use `x`; or write `by linear`"),
+                    );
+                }
+            }
+        }
+    }
+
+    /// `ops.by.operands`: the first operand of the operation that has no
+    /// name in logic.
+    fn unnamed_operand(&self, target: Node<'r>) -> Option<Node<'r>> {
+        let operands: Vec<Node<'r>> = match target.kind() {
+            K::ProveExpr => return None,
+            _ => exprs(target),
+        };
+        operands.into_iter().find(|o| !self.named(*o))
+    }
+
+    fn named(&self, n: Node<'r>) -> bool {
+        match n.kind() {
+            K::PathExpr | K::Lit => true,
+            K::ParenExpr | K::FieldExpr => exprs(n).iter().all(|e| self.named(*e)),
+            K::IndexExpr | K::BinExpr | K::CastExpr | K::RangeExpr => {
+                exprs(n).iter().all(|e| self.named(*e))
+            }
+            K::PrefixExpr => exprs(n).iter().all(|e| self.named(*e)),
+            K::ByExpr => first_expr(n).is_some_and(|e| self.named(e)),
+            _ => false,
+        }
+    }
+}
+
+/// Whether a conversion from `from` to `to` may fail (`ops.as.value`), on
+/// some target: `usize` and `isize` are 32 or 64 bits wide.
+fn narrows(from: crate::ty::IntTy, to: crate::ty::IntTy) -> bool {
+    use crate::ty::IntTy as I;
+    let widths = |t: I| match t {
+        I::I8 | I::U8 => (8, 8),
+        I::I16 | I::U16 => (16, 16),
+        I::I32 | I::U32 => (32, 32),
+        I::I64 | I::U64 => (64, 64),
+        I::I128 | I::U128 => (128, 128),
+        I::Isize | I::Usize => (32, 64),
+    };
+    let ((_, from_max), (to_min, _)) = (widths(from), widths(to));
+    match (from.signed(), to.signed()) {
+        (false, false) | (true, true) => to_min < from_max,
+        (false, true) => to_min <= from_max,
+        (true, false) => true,
+    }
+}

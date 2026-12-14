@@ -1,0 +1,16 @@
+{
+  "question": "Is a cycle of named re-exports with no declaration behind it still an error, now that it is the only kind of import cycle?",
+  "spec": [
+    "mod.vis.local"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "mod a { pub use crate::b::Thing; }\nmod b { pub use crate::a::Thing; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot resolve Thing"
+  }
+}

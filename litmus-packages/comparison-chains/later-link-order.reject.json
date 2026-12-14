@@ -1,0 +1,16 @@
+{
+  "question": "Is an operand checked knowing only the links before it, not those after?",
+  "spec": [
+    "ops.compare.chain.eval"
+  ],
+  "rfc": "0035",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(v: &[usize], i: usize) -> bool {\n    v[i] >= v.len() > i\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

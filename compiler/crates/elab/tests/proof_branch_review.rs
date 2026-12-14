@@ -3,10 +3,10 @@ use proverb_resolve::{PackageSource, resolve};
 const PRELUDE: &str = r#"
 logic fn known(n: Nat) -> Prop { n === n }
 fn learn(n: u32) -> () gives(@(known(n))) {
-    rewrite known(n) => (n === n) using unfold!(known(n));
+    rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n)));
 }
 fn learn_both(n: u32) -> () gives(@(known(n) && known(n))) {
-    rewrite known(n) => (n === n) using unfold!(known(n));
+    rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n)));
 }
 "#;
 

@@ -12,16 +12,19 @@ path = "src/main.rs"
 [dependencies]
 proverb-package = { path = "../package" }
 proverb-target = { path = "../target_config" }
+proverb-store = { path = "../store" }
 proverb-codegen = { path = "../codegen" }
 proverb-backend-cranelift = { path = "../backend_cranelift" }
 proverb-syntax = { path = "../syntax" }
 proverb-resolve = { path = "../resolve" }
 proverb-types = { path = "../types" }
 proverb-elab = { path = "../elab" }
+proverb-typed = { path = "../typed" }
 proverb-core = { path = "../core" }
+proverb-sysroot = { path = "../sysroot" }
 proverb-erase = { path = "../erase" }
 proverb-backend-c = { path = "../backend_c" }
-serde_json = "1"
+serde_json = { version = "1", features = ["unbounded_depth"] }
 serde = { version = "1", features = ["derive"] }
 blake3 = "1"
 toml = "1.2.3"

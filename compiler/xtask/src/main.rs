@@ -3,6 +3,10 @@
 mod backend_bench;
 mod bench;
 mod configuration_reference;
+mod lean_erase;
+mod messages;
+mod parse_reference;
+mod pipeline;
 mod proof_control;
 mod proof_kernel;
 mod proof_loop;
@@ -14,6 +18,7 @@ mod rfc;
 mod runtime;
 mod source_fact_scope;
 mod stdgen;
+mod term_store;
 mod unfolding;
 
 use repo::{Example, Outcome};
@@ -33,6 +38,7 @@ fn main() -> ExitCode {
         },
         Some("coverage") => coverage(&root, args.iter().any(|a| a == "--all")),
         Some("questions") => questions::write(&root),
+        Some("messages") => messages::check(&root, args.iter().any(|a| a == "--record")),
         Some("rfcs") => rfc::list(&root),
         Some("std") => stdgen::write(&root),
         Some("pr-check") => {
@@ -41,9 +47,15 @@ fn main() -> ExitCode {
                 &root,
                 &base,
                 args.iter().any(|a| a == "--allow-expectation-changes"),
+                args.iter().any(|a| a == "--allow-design-and-build"),
             )
         }
         Some("lean-compare") => match args.get(1) {
+            Some(stage) if stage == "erase" => lean_erase::compare(
+                &root,
+                flag(&args, "--only").as_deref(),
+                args.iter().any(|a| a == "--verbose"),
+            ),
             Some(stage) => reference::compare(
                 &root,
                 stage,
@@ -77,6 +89,15 @@ fn main() -> ExitCode {
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(2000),
         ),
+        Some("diff-store") => term_store::compare(
+            &root,
+            flag(&args, "--fuzz")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(2000),
+            flag(&args, "--damage")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(4000),
+        ),
         Some("diff-proof") => proof_kernel::compare(
             &root,
             flag(&args, "--fuzz")
@@ -89,6 +110,15 @@ fn main() -> ExitCode {
                 .unwrap_or(20000);
             diff_core(&root, fuzz)
         }
+        Some("diff-run") if args.iter().any(|a| a == "--core") => {
+            let corpus = args
+                .iter()
+                .position(|a| a == "--corpus")
+                .and_then(|i| args.get(i + 1))
+                .map(|d| root.join(d));
+            runtime::compare_core(&root, corpus.as_deref())
+        }
+        Some("pipeline") => pipeline::pipeline(&root),
         Some("diff-run") => runtime::compare(
             &root,
             flag(&args, "--fuzz")
@@ -140,12 +170,14 @@ fn usage() -> bool {
          \x20 check                     every repository check\n\
          \x20 context <rule-id>         a rule with its examples and issues; a prefix lists all under it\n\
          \x20 coverage [--all]          rules without examples; what happens to error marks\n\
+         \x20 messages [--record]       diagnostics use no word of diagnostics/banned-words.txt\n\
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 rfcs                      list numbered RFCs and their decision status\n\
          \x20 std                       write std/prim's integer files from int.template\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
+         \x20 diff-store [--fuzz <n>] [--damage <n>] stored kernel terms against Lean\n\
          \x20 diff-proof-plan [--fuzz <n>] runtime proof contexts against Lean\n\
          \x20 diff-proof-loop [--fuzz <n>] typed loop obligations against Lean\n\
          \x20 diff-proof-control [--fuzz <n>] scoped branch proof contexts against Lean\n\
@@ -211,7 +243,46 @@ fn fenced_examples<'a>(text: &'a str, prefix: &str) -> Vec<(&'a str, &'a str)> {
 }
 
 fn valid_code(code: &str) -> bool {
-    code.len() == 5 && code.starts_with('P') && code[1..].chars().all(|c| c.is_ascii_digit())
+    code.len() == 5
+        && (code.starts_with('P') || code.starts_with('W'))
+        && code[1..].chars().all(|c| c.is_ascii_digit())
+}
+
+/// Diagnostics documented for the chapter 13 path are exercised with
+/// its declaration checks and elaborator. An unrelated stop must fail
+/// even a positive example, so include the reason in that case.
+fn chapter13_diagnostics(
+    resolved: &proverb_resolve::Resolved,
+    checked: &proverb_types::Checked,
+) -> Vec<String> {
+    use proverb_core::chapter13 as c;
+    use proverb_elab::{from_source::chapter13_program, from_typed::FactSearch};
+    let errors = proverb_types::typed_out::declaration_errors(resolved, checked);
+    if !errors.is_empty() {
+        return errors
+            .into_iter()
+            .map(|(_, d)| d.code.to_string())
+            .collect();
+    }
+    let mut st = c::new_store();
+    let (p, _) = match chapter13_program(&mut st, resolved, checked, 64) {
+        Ok(output) => output,
+        Err(stop) => {
+            return vec![match stop.diagnostic {
+                Some((error, _)) => proverb_syntax::Code(error.code).to_string(),
+                None => stop.why,
+            }];
+        }
+    };
+    let p = p.after(c::prelude());
+    if proverb_core::generics::chapter13::growing_call(&p).is_some() {
+        return vec![proverb_elab::codes::GROWING_RECURSION.to_string()];
+    }
+    c::check::check_program_with(&mut st, &p, Some(&FactSearch))
+        .err()
+        .map(|e| e.to_string())
+        .into_iter()
+        .collect()
 }
 
 fn check(root: &Path) -> bool {
@@ -460,10 +531,13 @@ fn check(root: &Path) -> bool {
             }
             continue;
         }
+        // An internal code reports a compiler bug (P0906, RFC 0056): no
+        // program can show it.
         if !text.contains(&format!("proverb reject {page}"))
             && !text.contains(&format!("core reject {page}"))
             && !text.contains(&format!("cli reject {page}"))
             && !text.contains("- **Status:** retired")
+            && !text.contains("- **Status:** internal")
         {
             r.error(
                 &at,
@@ -495,6 +569,17 @@ fn check(root: &Path) -> bool {
                 r.error(&at, format!("core example expected {kind}, got {result:?}"));
             }
         }
+        let chapter13 = text
+            .lines()
+            .any(|line| line == "- **Pipeline:** Chapter 13");
+        if !chapter13
+            && proverb_types::codes::CHAPTER13_ONLY
+                .iter()
+                .chain(proverb_elab::codes::CHAPTER13_ONLY)
+                .any(|code| code.to_string() == *page)
+        {
+            r.error(&at, "this diagnostic requires Chapter 13 examples");
+        }
         for (kind, code) in page_examples(&text) {
             let codes_of = |diags: &[proverb_syntax::Diagnostic]| {
                 let mut found: Vec<String> = diags.iter().map(|d| d.code.to_string()).collect();
@@ -502,7 +587,16 @@ fn check(root: &Path) -> bool {
                 found.dedup();
                 found
             };
-            let syntax = codes_of(&proverb_syntax::parse(code).diags);
+            // configuration selection is part of reading a file: it reports
+            // the attributes that are not Proverb's (`syntax.attr`)
+            let syntax = {
+                use proverb_syntax::configuration::{Atom, Configuration, select};
+                let configuration = Configuration {
+                    declared: [Atom::Flag("test".into())].into(),
+                    enabled: Default::default(),
+                };
+                codes_of(&select(proverb_syntax::parse(code), code, &configuration).diags)
+            };
             let resolved =
                 proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(code));
             let checked = proverb_types::check_with_locals(&resolved, 1);
@@ -511,13 +605,17 @@ fn check(root: &Path) -> bool {
                 .iter()
                 .flat_map(|f| f.diags.iter().cloned())
                 .chain(checked.files.iter().flat_map(|f| f.diags.iter().cloned()))
+                // a warning changes nothing an example shows: the warning
+                // pages give theirs as `cli` examples
+                .filter(|d| !d.code.is_warning())
                 .collect();
             // These examples go through checking and elaboration when all
             // earlier stages accepted the source.
-            if ((300..400).contains(&number)
-                || proverb_elab::codes::ALL
-                    .iter()
-                    .any(|code| code.to_string() == *page))
+            if !chapter13
+                && ((300..400).contains(&number)
+                    || proverb_elab::codes::ALL
+                        .iter()
+                        .any(|code| code.to_string() == *page))
                 && all.is_empty()
             {
                 let elaborated = proverb_elab::elaborate(&resolved, &checked, 0);
@@ -528,7 +626,11 @@ fn check(root: &Path) -> bool {
                     all.push(d);
                 }
             }
-            let all = codes_of(&all);
+            let all = if chapter13 && all.is_empty() {
+                chapter13_diagnostics(&resolved, &checked)
+            } else {
+                codes_of(&all)
+            };
             match kind.strip_prefix("reject ") {
                 Some(want) if want != page => r.error(
                     &at,
@@ -556,6 +658,9 @@ fn check(root: &Path) -> bool {
         .chain(proverb_resolve::codes::ALL)
         .chain(proverb_types::codes::ALL)
         .chain(proverb_elab::codes::ALL)
+        .chain(proverb_types::codes::CHAPTER13_ONLY)
+        .chain(proverb_elab::codes::CHAPTER13_ONLY)
+        .chain([proverb_elab::from_typed::UNUSED_NEED].iter())
         .chain(
             [
                 proverb_syntax::Code(900),
@@ -577,7 +682,7 @@ fn check(root: &Path) -> bool {
     }
     for page in pages.iter().filter(|p| valid_code(p)) {
         let n: u16 = page[1..].parse().unwrap_or(u16::MAX);
-        let known = reported.iter().any(|c| c.0 == n);
+        let known = reported.iter().any(|c| c.to_string() == *page);
         let text =
             fs::read_to_string(root.join(format!("diagnostics/{page}.md"))).unwrap_or_default();
         let planned = text.contains("- **Status:** planned");
@@ -599,7 +704,7 @@ fn check(root: &Path) -> bool {
     for path in stdgen::stale(root) {
         r.error(
             &path,
-            "out of date with std/prim/int.template: run `cargo xtask std`",
+            "out of date with its template: run `cargo xtask std`",
         );
     }
 
@@ -663,7 +768,8 @@ fn check(root: &Path) -> bool {
         r.errors.len(),
         r.warnings.len()
     );
-    r.errors.is_empty()
+    let messages = messages::check(root, false);
+    r.errors.is_empty() && messages
 }
 
 fn context(root: &Path, id: &str) -> bool {
@@ -745,19 +851,23 @@ fn coverage(root: &Path, all: bool) -> bool {
     let rules = repo::rules(root);
     let examples = rfc::all_examples(root);
     let model = repo::model_status(root);
-    let count = |id: &str, o: Outcome| {
-        examples
-            .iter()
-            .filter(|e| e.outcome.as_ref() == Some(&o) && e.spec.iter().any(|s| s == id))
-            .count()
-    };
+    // Count decided examples by rule once. Multiple citations of a
+    // rule in one example still contribute a single outcome.
+    let mut sides = BTreeMap::new();
+    for example in &examples {
+        for id in &example.spec {
+            let (accepted, rejected) = sides.entry(id.as_str()).or_insert((false, false));
+            match example.outcome {
+                Some(Outcome::Accept) => *accepted = true,
+                Some(Outcome::Reject) => *rejected = true,
+                _ => {}
+            }
+        }
+    }
     let (mut both, mut accept_only, mut reject_only, mut none) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for rule in &rules {
-        match (
-            count(&rule.id, Outcome::Accept) > 0,
-            count(&rule.id, Outcome::Reject) > 0,
-        ) {
+        match sides.get(rule.id.as_str()).copied().unwrap_or_default() {
             (true, true) => both.push(&rule.id),
             (true, false) => accept_only.push(&rule.id),
             (false, true) => reject_only.push(&rule.id),
@@ -826,7 +936,7 @@ fn coverage(root: &Path, all: bool) -> bool {
         "  accepted examples with no `//~ run` line:    {}",
         accepts.iter().filter(|e| e.runs.is_empty()).count()
     );
-    println!("  run by a compiler: 0");
+    println!("  execution results are measured separately by `diff-run` on the pipeline corpus");
     if all {
         for (title, list) in [
             ("accepted example only", &accept_only),
@@ -869,7 +979,12 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-fn pr_check(root: &Path, base: &str, allow_expectation_changes: bool) -> bool {
+fn pr_check(
+    root: &Path,
+    base: &str,
+    allow_expectation_changes: bool,
+    allow_design_and_build: bool,
+) -> bool {
     let Some(merge_base) = git(root, &["merge-base", base, "HEAD"]) else {
         eprintln!("error: cannot find where this branch left `{base}`");
         return false;
@@ -892,7 +1007,8 @@ fn pr_check(root: &Path, base: &str, allow_expectation_changes: bool) -> bool {
     let mut errors = Vec::new();
     let mut expectation = Vec::new();
 
-    // A branch changes the design or builds, not both.
+    // A branch changes the design or builds, not both. A landing step, which
+    // replays already reviewed history onto main, may carry both.
     let design: Vec<&String> = changed
         .iter()
         .map(|(_, p)| p)
@@ -903,7 +1019,7 @@ fn pr_check(root: &Path, base: &str, allow_expectation_changes: bool) -> bool {
         .map(|(_, p)| p)
         .filter(|p| p.starts_with("compiler/crates/") || p.starts_with("lean/Proverb"))
         .collect();
-    if !design.is_empty() && !build.is_empty() {
+    if !design.is_empty() && !build.is_empty() && !allow_design_and_build {
         errors.push(format!(
             "this branch changes the design ({}, ...) and builds ({}, ...); split it",
             design[0], build[0]

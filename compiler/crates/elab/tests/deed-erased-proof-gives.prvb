@@ -1,0 +1,27 @@
+use std::perm::{Asset, Deed};
+
+logic fn carry<k: Asset<Piece>>()
+    needs(held: Deed<Piece>(k, Piece::empty()))
+    gives(valid: @(Piece::valid(Piece::empty())), returned: Deed<Piece>(k, Piece::empty()))
+{
+    let checked = Deed<Piece>::validate(&held);
+}
+
+logic fn replay<k: Asset<Piece>>() -> @(Piece::valid(Piece::empty()))
+    needs(held: &Deed<Piece>(k, Piece::empty()), valid: @(Piece::valid(Piece::empty())))
+{
+    valid
+}
+
+logic fn relay<k: Asset<Piece>>() -> @(Piece::valid(Piece::empty()))
+    needs(held: Deed<Piece>(k, Piece::empty()))
+{
+    let _ # {returned: owned} = carry<k>() # {held: held};
+    replay<k>() # {held: &owned}
+}
+
+fn main() -> u32 {
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let checked = relay<key>() # {held: deed};
+    42
+}

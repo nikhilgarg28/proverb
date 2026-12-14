@@ -1,0 +1,16 @@
+{
+  "question": "Is a parenthesized comparison an operand, not part of a chain?",
+  "spec": [
+    "ops.precedence.chain"
+  ],
+  "rfc": "0035",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(a: u32, b: u32, c: u32) -> bool {\n    (a < b) < c\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `bool`, found `u32`"
+  }
+}

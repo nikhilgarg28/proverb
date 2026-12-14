@@ -45,7 +45,7 @@ pub struct Jump {
 pub enum Step {
     Point(Arc<Point>),
     Intro(Binder),
-    ResourceRequirement(String, Term),
+    CharterRequirement(String, Term),
     Split(VecDeque<Step>, VecDeque<Step>),
     Loop {
         cutpoint: Box<Cutpoint>,
@@ -64,7 +64,7 @@ pub fn erase(steps: &VecDeque<Step>) -> Result<Term> {
         result = Some(match (step, result.take()) {
             (Step::Point(_), Some(goal)) => goal,
             (Step::Intro(b), Some(goal)) => pi(b.domain.clone(), goal),
-            (Step::ResourceRequirement(_, premise), Some(goal)) => {
+            (Step::CharterRequirement(_, premise), Some(goal)) => {
                 conjunction(premise.clone(), goal)
             }
             (Step::Goal(goal), None) => goal.clone(),
@@ -337,8 +337,8 @@ impl Engine<'_> {
                     pending = after.into();
                     continue;
                 }
-                Stmt::TokenStep(step) => {
-                    if let Some(runtime_call) = runtime_token_assignment(code) {
+                Stmt::DeedStep(step) => {
+                    if let Some(runtime_call) = runtime_deed_assignment(code) {
                         let Stmt::Assign(Place::Loc(name), call) = runtime_call else {
                             return Err(
                                 "proof loop trace: projected call destinations are not represented"
@@ -347,7 +347,7 @@ impl Engine<'_> {
                         };
                         break replay_call(state, &name, &call)?;
                     }
-                    let transition = d.token_transition(&state.locals, step)?;
+                    let transition = d.deed_transition(&state.locals, step)?;
                     if transition.unchanged() {
                         pending = after.into();
                         continue;
@@ -376,7 +376,7 @@ impl Engine<'_> {
                         report.goal = conjunction(goal.clone(), report.goal);
                         report
                             .steps
-                            .push_front(Step::ResourceRequirement(site.to_owned(), goal));
+                            .push_front(Step::CharterRequirement(site.to_owned(), goal));
                     }
                     report
                 }
@@ -918,13 +918,13 @@ pub fn derive(
     }
     let mut d = Derivation {
         function_params: &function.params,
-        token_returns: function.token_contract.is_some(),
+        deed_returns: function.deed_contract.is_some(),
         functions: &program.fns,
         generic_functions: &program.generics.functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
         models,
         evidence,
-        resource_snapshots: Models::new(),
+        charter_snapshots: Models::new(),
         declarations,
     };
     let range = entry_range_premise(Some(program), &d.models, &function.params, post)?;

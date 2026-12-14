@@ -1,0 +1,40 @@
+use std::logical::sym;
+use std::perm::{Fungible, Asset, Deed};
+
+#[derive(Logical, Copy)]
+struct Key { at: Asset<Piece> }
+
+#[derive(!Discard)]
+perm Right(key: Key) { owned: Deed<Piece>(key.at, Piece::empty()) }
+
+impl<key: Key> Fungible for Right(key) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+logic fn issue() -> (key: Key, owned: Deed<Piece>(key.at, Piece::empty())) {
+    let (at, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let key = Key { at };
+    let projection = prove(key.at === at);
+    prove(at === key.at) by sym(projection);
+    let retied: Deed<Piece>(key.at, Piece::empty()) = owned;
+    (key, retied)
+}
+
+logic fn inspect<key: Key>() -> @(Piece::valid(Piece::empty()))
+    needs(held: &Right(key)) {
+    Deed<Piece>::validate(&held.owned)
+}
+
+logic fn relay<key: Key>() needs(held: Right(key)) gives(returned: Right(key)) {
+    let checked = inspect<key>();
+}
+
+fn main() -> u32 {
+    let (key, owned) = issue();
+    let right: Right(key) = Right { owned };
+    let checked = inspect() # {held: &right};
+    let _ # {returned: preserved} = relay() # {held: right};
+    let Right { owned } = preserved;
+    let valid = Deed<Piece>::validate(&owned);
+    42
+}

@@ -1,0 +1,13 @@
+//~ question: Does the body of `for i in a..b` know `a <= i && i < b`, through `Range`'s `within` and `step`?
+//~ spec: gen.std.iter.within
+//~ rfc: 0041
+
+fn total(v: &[u32; 8]) -> u32 {
+    let mut s = 0u32;
+    for i in 0usize..8usize {
+        s = s.wrapping_add(v[i]);       // i < 8: within(0..8, it₀) and step(it₀, Some(i), it)
+    }
+    s
+}
+
+//~ run: total([1, 2, 3, 4, 5, 6, 7, 8]) => 36

@@ -49,7 +49,7 @@ when all the function's `needs` entries are unit. Core checks the call
 before the backends omit the zero-sized arguments from the ABI. An
 omitted unit borrow can coexist with a typed proof requirement on a
 direct runtime call. Explicit lists mixing unit and proof arguments,
-and unit entries in erased resource-call signatures, still need support.
+and unit entries in erased permission-step-call signatures, still need support.
 
 ## Types
 

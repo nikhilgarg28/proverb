@@ -1,0 +1,913 @@
+//! Place erased permission steps in the lowered runtime control flow.
+
+use super::*;
+use crate::lower::CharterSnapshot;
+use proverb_core::typed_postcondition::join;
+use proverb_syntax::Tree;
+use std::rc::Rc;
+
+/// Source certificates describe the runtime effects. The final ledger pass
+/// replaces each private marker with a checked charter action at that slot.
+pub(crate) fn mask_charter_markers(body: &mut Stmt, sites: &[CharterSite]) {
+    fn mask(body: &mut Stmt, names: &std::collections::BTreeSet<&str>) {
+        match body {
+            Stmt::Block(code) => code.iter_mut().for_each(|stmt| mask(stmt, names)),
+            Stmt::Ite(_, yes, no) => {
+                mask(yes, names);
+                mask(no, names);
+            }
+            Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
+                arms.iter_mut().for_each(|arm| mask(&mut arm.body, names));
+            }
+            Stmt::Loop(_, code) => mask(code, names),
+            Stmt::Var(name, Ty::Unit) if names.contains(name.as_str()) => *body = Stmt::Skip,
+            _ => {}
+        }
+    }
+    let names = sites.iter().map(|site| site.marker.as_str()).collect();
+    mask(body, &names);
+}
+
+/// Attach the source event to the actual primitive. Lowering may put scalar
+/// observations before it inside the original permission step call's statement slot.
+pub(super) fn attach_input_sites(body: &Stmt, sites: &mut crate::lower::ProofSites) {
+    use crate::lower::ProofEvent;
+    use proverb_core::typed_postcondition::control::{Boundary, Phase};
+    use std::cmp::Ordering;
+
+    fn visit(stmt: &Stmt, path: &mut Vec<usize>, events: &mut Vec<(Boundary, ProofEvent)>) {
+        let mut child = |index, stmt| {
+            path.push(index);
+            visit(stmt, path, events);
+            path.pop();
+        };
+        match stmt {
+            Stmt::Block(code) => {
+                for (index, stmt) in code.iter().enumerate() {
+                    child(index, stmt);
+                }
+            }
+            Stmt::Ite(_, yes, no) => {
+                child(0, yes);
+                child(1, no);
+            }
+            Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
+                for (index, arm) in arms.iter().enumerate() {
+                    child(index, &arm.body);
+                }
+            }
+            Stmt::Loop(_, body) => child(0, body),
+            Stmt::DeedStep(step) => {
+                if let Some((source, _)) = step.required_proof() {
+                    let node = source.parse().expect("source charter operand index");
+                    events.push((
+                        Boundary {
+                            path: path.clone(),
+                            phase: Phase::Before,
+                        },
+                        ProofEvent::CharterRequirement(node),
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn order(left: &Boundary, right: &Boundary) -> Ordering {
+        if left.path == right.path {
+            left.phase.cmp(&right.phase)
+        } else if right.path.starts_with(&left.path) {
+            match left.phase {
+                Phase::Before => Ordering::Less,
+                Phase::After => Ordering::Greater,
+            }
+        } else if left.path.starts_with(&right.path) {
+            order(right, left).reverse()
+        } else {
+            left.path.cmp(&right.path)
+        }
+    }
+
+    visit(body, &mut vec![], &mut sites.events);
+    // Keep the original order of source declarations at a shared boundary.
+    sites
+        .events
+        .sort_by(|(left, _), (right, _)| order(left, right));
+}
+
+pub(super) fn lower(
+    cx: &mut Context<'_>,
+    calls: &Calls<'_>,
+    tree: &Tree,
+    sites: &[CharterSite],
+    body: &mut Stmt,
+    bridges: &ProofBridges,
+    entry: Option<&Header>,
+) -> Result<usize> {
+    if let Some(entry) = entry {
+        cx.parameters.clone_from(&entry.parameters);
+        cx.witness_parameters.clone_from(&entry.witness_parameters);
+        cx.runtime_models.clone_from(&entry.runtime_models);
+        cx.model_values.clone_from(&entry.model_values);
+        cx.shared_record_values
+            .clone_from(&entry.shared_record_values);
+    }
+    let mut parameter_storage = Vec::new();
+    let mut records = record::Records::default();
+    if let Some(entry) = entry {
+        for p in &entry.record_parameters {
+            if p.layout.mode == Mode::Val {
+                parameter_storage.extend(p.layout.store(p.binding, cx.parameters.len()));
+            }
+            records.insert(p.binding, p.layout.clone());
+        }
+        for p in &entry.record_needs {
+            records.insert(p.binding, p.layout.clone());
+        }
+    }
+    let mut deeds = entry.map(|entry| entry.deeds.clone()).unwrap_or_default();
+    if entry.is_some_and(|entry| !entry.contract_gives.is_empty())
+        || sites
+            .iter()
+            .any(|site| implicit_deed_call(cx, calls, tree.node(site.source)))
+    {
+        deeds.start_tracking(entry);
+    }
+    let mut lowering = Body {
+        cx,
+        calls,
+        tree,
+        sites: sites
+            .iter()
+            .map(|site| (site.marker.as_str(), site))
+            .collect(),
+        lexical: vec![],
+        deeds,
+        loops: Vec::new(),
+        records,
+        field_loans: BTreeMap::new(),
+        entry,
+        bridges,
+        captures: BTreeMap::new(),
+        used_captures: BTreeSet::new(),
+    };
+    for statement in &parameter_storage {
+        lowering.track_live_deeds(statement);
+    }
+    lowering.visit(body)?;
+    if !lowering.sites.is_empty() {
+        return Err(lowering.lost_position());
+    }
+    if !bridges.is_empty() && sites.iter().any(|site| !site.snapshots.is_empty()) {
+        discard_unused_captures(body, &lowering.used_captures);
+    }
+    let prefix = parameter_storage.len();
+    if prefix != 0 {
+        parameter_storage.push(std::mem::replace(body, Stmt::Skip));
+        *body = Stmt::Block(parameter_storage);
+    }
+    Ok(prefix)
+}
+
+struct Body<'a, 'source> {
+    cx: &'a mut Context<'source>,
+    calls: &'a Calls<'a>,
+    tree: &'a Tree,
+    sites: BTreeMap<&'a str, &'a CharterSite>,
+    lexical: Vec<(u32, usize, usize)>,
+    deeds: Bindings,
+    loops: Vec<OwnedLoop>,
+    records: record::Records,
+    field_loans: BTreeMap<u32, String>,
+    entry: Option<&'a Header>,
+    bridges: &'a ProofBridges,
+    captures: BTreeMap<usize, String>,
+    used_captures: BTreeSet<String>,
+}
+
+struct OwnedLoop {
+    label: String,
+    entry: LiveDeeds,
+    exits: Option<LiveDeeds>,
+}
+
+fn discard_unused_captures(body: &mut Stmt, used: &BTreeSet<String>) {
+    match body {
+        Stmt::Block(code) => code
+            .iter_mut()
+            .for_each(|statement| discard_unused_captures(statement, used)),
+        Stmt::Ite(_, yes, no) => {
+            discard_unused_captures(yes, used);
+            discard_unused_captures(no, used);
+        }
+        Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
+            for arm in arms {
+                discard_unused_captures(&mut arm.body, used);
+            }
+        }
+        Stmt::Loop(_, code) => discard_unused_captures(code, used),
+        Stmt::DeedStep(step) => {
+            if let DeedStep::CaptureSnapshot(place, ty, name) = step.as_ref()
+                && !used.contains(name)
+            {
+                **step = DeedStep::Snapshot(place.clone(), ty.clone());
+            }
+        }
+        _ => {}
+    }
+}
+
+fn record_required_captures(action: &Stmt, used: &mut BTreeSet<String>) {
+    match action {
+        Stmt::Block(steps) => {
+            for step in steps {
+                record_required_captures(step, used);
+            }
+        }
+        Stmt::DeedStep(step) => {
+            if let Some((_, DeedProof::Captured { captures, .. })) = step.required_proof() {
+                used.extend(captures.iter().cloned());
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn proof_predicate(
+    parameters: &[(u32, Term)],
+    witnesses: usize,
+    captures: &BTreeMap<usize, String>,
+    domain: &Term,
+    source: Node<'_>,
+) -> Result<DeedProof> {
+    let depth = parameters.len();
+    let close_witnesses = |body| {
+        parameters[..witnesses]
+            .iter()
+            .rev()
+            .fold(body, |body, (_, ty)| lam(ty.clone(), body))
+    };
+    if let Ok(body) = join::lower(domain, depth - witnesses) {
+        return Ok(DeedProof::Closed(close_witnesses(body)));
+    }
+
+    let mut positions = BTreeSet::new();
+    let mut pending = free_parameters(domain, depth);
+    while let Some(position) = pending.pop_last() {
+        if captures.contains_key(&position) && positions.insert(position) {
+            pending.extend(free_parameters(&parameters[position].1, position));
+        }
+    }
+    let positions: Vec<_> = positions.into_iter().collect();
+    let project = |domain: &Term, depth: usize, positions: &[usize]| {
+        let mut images = vec![Term::Bound { index: 0 }; depth];
+        let count = witnesses + positions.len();
+        for (target, source) in (0..witnesses).chain(positions.iter().copied()).enumerate() {
+            images[source] = Term::Bound {
+                index: (count - target) as u32,
+            };
+        }
+        // A removed slot maps to the extra binder. Removing that binder
+        // rejects domains that still refer to an unshared ledger value.
+        join::substitute(&images, domain)
+            .and_then(|term| join::lower(&term, 1))
+            .map_err(|_| {
+                unsupported(
+                    source,
+                    "an exported logical result that depends on an unshared charter-local value",
+                )
+            })
+    };
+    let mut body = project(domain, depth, &positions)?;
+    for (index, &position) in positions.iter().enumerate().rev() {
+        body = lam(
+            project(&parameters[position].1, position, &positions[..index])?,
+            body,
+        );
+    }
+    Ok(DeedProof::Captured {
+        predicate: close_witnesses(body),
+        captures: positions
+            .iter()
+            .map(|position| captures[position].clone())
+            .collect(),
+    })
+}
+
+fn free_parameters(term: &Term, depth: usize) -> BTreeSet<usize> {
+    let mut positions = BTreeSet::new();
+    let mut pending = vec![(term, 0)];
+    while let Some((term, entered)) = pending.pop() {
+        match term {
+            Term::Bound { index } if *index >= entered => {
+                let free = (*index - entered) as usize;
+                if let Some(position) = depth.checked_sub(free + 1) {
+                    positions.insert(position);
+                }
+            }
+            Term::App { r#fn, arg } => {
+                pending.extend([(r#fn.as_ref(), entered), (arg.as_ref(), entered)])
+            }
+            Term::Lam { domain, body } | Term::Pi { domain, body } => {
+                pending.extend([(domain.as_ref(), entered), (body.as_ref(), entered + 1)])
+            }
+            Term::LetE {
+                r#type,
+                value,
+                body,
+            } => pending.extend([
+                (r#type.as_ref(), entered),
+                (value.as_ref(), entered),
+                (body.as_ref(), entered + 1),
+            ]),
+            _ => {}
+        }
+    }
+    positions
+}
+
+impl Body<'_, '_> {
+    fn function(&self) -> Node<'_> {
+        let signature = &self.cx.checked.sigs.fns[self.cx.function_id().0 as usize];
+        self.tree.node(signature.node)
+    }
+
+    fn track_live_deeds(&mut self, stmt: &Stmt) {
+        let scope = self.lexical.last().map(|(scope, _, _)| *scope);
+        self.deeds.track(self.calls, scope, stmt);
+    }
+
+    fn append_contract_outputs(
+        &mut self,
+        at: Node<'_>,
+        logical: &[Term],
+        names: &mut Vec<String>,
+    ) -> Result<()> {
+        if let Some(entry) = self.entry {
+            self.deeds.append_contract_outputs(
+                self.cx,
+                at,
+                entry,
+                entry.parameters.len(),
+                logical,
+                names,
+            )?;
+            self.records
+                .append_outputs(self.cx, at, entry, &self.deeds, logical, names)?;
+        }
+        Ok(())
+    }
+
+    fn lost_position(&self) -> Box<Diagnostic> {
+        Box::new(codes::core_rejected(
+            self.cx.scope().expect("runtime source function").name_span,
+            "deed call lost its source position",
+        ))
+    }
+
+    fn snapshot(&mut self, snapshot: &CharterSnapshot, binding: u32) -> Result<Stmt> {
+        let domain = proverb_core::runtime_model::scalar_snapshot(&snapshot.ty)
+            .map_err(|_| self.lost_position())?;
+        let place = snapshot.local.clone();
+        let ty = snapshot.ty.clone();
+        let position = self.cx.parameters.len();
+        self.cx.parameters.push((binding, domain));
+        let operation = if self.bridges.is_empty() {
+            DeedStep::Snapshot(place, ty)
+        } else {
+            let name = format!("$charter snapshot {}", snapshot.source);
+            self.captures.insert(position, name.clone());
+            if self.bridges.loop_snapshots.contains(&binding) {
+                self.used_captures.insert(name.clone());
+            }
+            DeedStep::CaptureSnapshot(place, ty, name)
+        };
+        Ok(Stmt::DeedStep(Box::new(operation)))
+    }
+
+    fn export_call_results(&mut self, start: usize, source: Node<'_>) -> Result<Vec<Stmt>> {
+        let mut exports = Vec::new();
+        let depth = self.cx.parameters.len();
+        let requested: BTreeSet<_> = (start..depth)
+            .filter(|&position| {
+                self.bridges
+                    .outputs
+                    .contains(&self.cx.parameters[position].0)
+            })
+            .collect();
+        let mut pending = requested.clone();
+        let mut dependencies = BTreeSet::new();
+        while let Some(position) = pending.pop_last() {
+            for dependency in free_parameters(&self.cx.parameters[position].1, position) {
+                if dependency >= start && dependencies.insert(dependency) {
+                    pending.insert(dependency);
+                }
+            }
+        }
+        for position in requested.union(&dependencies).copied() {
+            let (binding, domain) = &self.cx.parameters[position];
+            let binding = *binding;
+            let lifted = traits::shifted(domain, (depth - position) as u32, 0);
+            let is_proof = self.cx.check(lifted, Term::Sort { level: 0 });
+            let predicate = proof_predicate(
+                &self.cx.parameters[..position],
+                self.calls.witness_depth,
+                &self.captures,
+                &self.cx.parameters[position].1,
+                source,
+            )?;
+            if let DeedProof::Captured { captures, .. } = &predicate {
+                self.used_captures.extend(captures.iter().cloned());
+            }
+            let name = format!("$charter exported result {} {position}", source.index());
+            if binding != u32::MAX {
+                self.cx.charter_proof_sources.insert(name.clone(), binding);
+            }
+            let index = depth - position - 1;
+            let operation = if is_proof && !dependencies.contains(&position) {
+                DeedStep::ExportProof(
+                    name,
+                    Term::Bound {
+                        index: index as u32,
+                    },
+                    predicate,
+                )
+            } else {
+                self.captures.insert(position, name.clone());
+                DeedStep::ExportValue(name, index, predicate)
+            };
+            exports.push(Stmt::DeedStep(Box::new(operation)));
+        }
+        Ok(exports)
+    }
+
+    fn visit(&mut self, stmt: &mut Stmt) -> Result<bool> {
+        if self.sites.is_empty() && self.deeds.live.is_none() {
+            return Ok(true);
+        }
+        match stmt {
+            Stmt::Block(statements) => {
+                for stmt in statements {
+                    if !self.visit(stmt)? && self.deeds.live.is_some() {
+                        return Ok(false);
+                    }
+                }
+            }
+            Stmt::Ite(_, yes, no) => return self.visit_case([yes.as_mut(), no.as_mut()]),
+            Stmt::CaseE(_, arms) | Stmt::CasePlace(_, _, arms) => {
+                return self.visit_case(arms.iter_mut().map(|arm| &mut arm.body));
+            }
+            Stmt::Loop(label, body) => return self.visit_loop(label, body),
+            Stmt::Brk(label) => {
+                self.loop_edge(label, false)?;
+                return Ok(false);
+            }
+            Stmt::Cont(label) => {
+                self.loop_edge(label, true)?;
+                return Ok(false);
+            }
+            Stmt::ReturnPlace(..) | Stmt::Abort | Stmt::EliminateFalse => return Ok(false),
+            Stmt::DeedStep(step)
+                if matches!(
+                    step.as_ref(),
+                    DeedStep::Return(..) | DeedStep::RuntimeReturn(..)
+                ) =>
+            {
+                return Ok(false);
+            }
+            Stmt::DeedStep(_) => self.track_live_deeds(stmt),
+            Stmt::Ret(operand, names) => {
+                if let [marker] = names.as_slice()
+                    && let Some(site) = self.sites.remove(marker.as_str())
+                {
+                    let (Some(RuntimeDeedSite::Return), Some(entry)) = (&site.runtime, self.entry)
+                    else {
+                        return Err(self.lost_position());
+                    };
+                    self.lexical_at(&site.scopes);
+                    let value = self.tree.node(site.source);
+                    let (logical, mut deeds) = returned_values(
+                        self.cx,
+                        entry,
+                        &self.deeds,
+                        value,
+                        entry.parameters.len(),
+                    )?;
+                    if entry.record_result.is_some() {
+                        let mut transfer = record::return_transfer(
+                            self.cx,
+                            entry,
+                            &self.records,
+                            value,
+                            logical,
+                            deeds,
+                        )?;
+                        self.append_contract_outputs(
+                            value,
+                            &transfer.logical,
+                            &mut transfer.deeds,
+                        )?;
+                        transfer
+                            .steps
+                            .push(Stmt::DeedStep(Box::new(DeedStep::RuntimeReturn(
+                                operand.clone(),
+                                transfer.logical,
+                                transfer.deeds,
+                            ))));
+                        *stmt = Stmt::Block(transfer.steps);
+                        return Ok(false);
+                    }
+                    self.append_contract_outputs(value, &logical, &mut deeds)?;
+                    if logical.is_empty() {
+                        *names = deeds;
+                    } else {
+                        *stmt = Stmt::DeedStep(Box::new(DeedStep::RuntimeReturn(
+                            operand.clone(),
+                            logical,
+                            deeds,
+                        )));
+                    }
+                } else if self
+                    .entry
+                    .is_some_and(|entry| !entry.contract_gives.is_empty())
+                {
+                    let signature = &self.cx.checked.sigs.fns[self.cx.function_id().0 as usize];
+                    self.append_contract_outputs(self.tree.node(signature.node), &[], names)?;
+                }
+                return Ok(false);
+            }
+            Stmt::Var(name, Ty::Unit) => {
+                if let Some(site) = self.sites.remove(name.as_str()) {
+                    self.lexical_at(&site.scopes);
+                    match site.runtime {
+                        Some(RuntimeDeedSite::RecordConstruct(binding)) => {
+                            let (code, record) = record::construct(
+                                self.cx,
+                                self.calls.schemas,
+                                &self.deeds,
+                                self.tree.node(site.source),
+                                binding,
+                            )?;
+                            self.records.insert(binding, Rc::new(record));
+                            self.track_live_deeds(&code);
+                            *stmt = code;
+                            return Ok(true);
+                        }
+                        Some(RuntimeDeedSite::RecordDestruct(binding)) => {
+                            let source = self.tree.node(site.source);
+                            let record = self.records.owned(binding, source)?;
+                            let code = record::destruct(
+                                self.cx,
+                                &mut self.deeds,
+                                source,
+                                binding,
+                                record,
+                            )?;
+                            self.track_live_deeds(&code);
+                            *stmt = code;
+                            return Ok(true);
+                        }
+                        Some(RuntimeDeedSite::RecordMove {
+                            source,
+                            destination,
+                        }) => {
+                            let statement = self.tree.node(site.source);
+                            let record = self.records.owned(source, statement)?.clone();
+                            if let Some(annotation) = statement.child(K::PathType)
+                                && annotation.child(K::ValueArgs).is_some()
+                            {
+                                let (code, ascribed) = record::ascribe(
+                                    self.cx,
+                                    self.calls.schemas,
+                                    annotation,
+                                    statement,
+                                    &record,
+                                    source,
+                                    destination,
+                                )?;
+                                self.records.insert(destination, Rc::new(ascribed));
+                                self.track_live_deeds(&code);
+                                *stmt = code;
+                                return Ok(true);
+                            }
+                            self.records.insert(destination, record);
+                            *stmt = record::relocate(source, destination);
+                            self.track_live_deeds(stmt);
+                            return Ok(true);
+                        }
+                        Some(RuntimeDeedSite::RecordAlias {
+                            source,
+                            destination,
+                        }) => {
+                            self.records
+                                .alias(source, destination, self.tree.node(site.source))?;
+                            *stmt = Stmt::Skip;
+                            return Ok(true);
+                        }
+                        Some(RuntimeDeedSite::LogicalAlias(binding)) => {
+                            let statement = self.tree.node(site.source);
+                            let value = statement
+                                .children()
+                                .find(|node| node.kind() == K::PathExpr)
+                                .ok_or_else(|| self.lost_position())?;
+                            let term = self.cx.expr(value)?;
+                            self.cx
+                                .local_values
+                                .push((binding, term, self.cx.parameters.len()));
+                            *stmt = Stmt::Skip;
+                            return Ok(true);
+                        }
+                        Some(RuntimeDeedSite::DeedFieldAlias(binding)) => {
+                            let (deed, start) = record::field_alias(
+                                self.cx,
+                                &self.records,
+                                &self.deeds,
+                                self.tree.node(site.source),
+                                binding,
+                            )?;
+                            if start.is_some() {
+                                self.field_loans.insert(binding, deed.name.clone());
+                            }
+                            self.deeds.insert(binding, deed);
+                            *stmt = start.unwrap_or(Stmt::Skip);
+                            self.track_live_deeds(stmt);
+                            return Ok(true);
+                        }
+                        Some(RuntimeDeedSite::ReleaseDeedFieldAlias(binding)) => {
+                            *stmt = self
+                                .field_loans
+                                .get(&binding)
+                                .cloned()
+                                .map_or(Stmt::Skip, record::release_field_alias);
+                            self.track_live_deeds(stmt);
+                            return Ok(true);
+                        }
+                        _ => {}
+                    }
+                    if let Some(binding) = site.snapshot_binding {
+                        let [snapshot] = site.snapshots.as_slice() else {
+                            return Err(self.lost_position());
+                        };
+                        *stmt = self.snapshot(snapshot, binding)?;
+                        return Ok(true);
+                    }
+                    let mut steps = Vec::new();
+                    let mut places = BTreeMap::new();
+                    for snapshot in &site.snapshots {
+                        let position = match places.entry(snapshot.local.as_str()) {
+                            std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+                            std::collections::btree_map::Entry::Vacant(entry) => {
+                                let position = self.cx.parameters.len();
+                                steps.push(self.snapshot(snapshot, u32::MAX)?);
+                                *entry.insert(position)
+                            }
+                        };
+                        self.cx.charter_snapshots.push((snapshot.source, position));
+                    }
+                    let mut loans = record::Loans::default();
+                    let result_start = self.cx.parameters.len();
+                    let source = self.tree.node(site.source);
+                    let action = statement(
+                        self.cx,
+                        self.calls,
+                        &mut self.deeds,
+                        source,
+                        Some(&ProofInputs {
+                            requested: &self.bridges.inputs,
+                            captures: &self.captures,
+                        }),
+                        Some(StatementSite {
+                            kind: site.runtime.as_ref(),
+                            records: &mut self.records,
+                            loans: &mut loans,
+                        }),
+                    );
+                    self.cx.charter_snapshots.clear();
+                    let mut action = action?;
+                    if !self.bridges.inputs.is_empty() {
+                        record_required_captures(&action, &mut self.used_captures);
+                    }
+                    if !self.bridges.outputs.is_empty()
+                        && let Stmt::DeedStep(step) = &mut action
+                        && matches!(
+                            step.as_ref(),
+                            DeedStep::Validate(..) | DeedStep::ValidateTwo(..)
+                        )
+                        && let Some((binding, domain)) = self.cx.parameters.last()
+                        && self.bridges.outputs.contains(binding)
+                    {
+                        let predicate = proof_predicate(
+                            &self.cx.parameters[..self.cx.parameters.len() - 1],
+                            self.calls.witness_depth,
+                            &self.captures,
+                            domain,
+                            self.tree.node(site.source),
+                        )?;
+                        if let DeedProof::Captured { captures, .. } = &predicate {
+                            self.used_captures.extend(captures.iter().cloned());
+                        }
+                        let (name, operation) = match step.as_ref() {
+                            DeedStep::Validate(deed, name) => (
+                                name.clone(),
+                                DeedStep::ValidateProof(deed.clone(), name.clone(), predicate),
+                            ),
+                            DeedStep::ValidateTwo(first, second, distinct, name) => (
+                                name.clone(),
+                                DeedStep::ValidateTwoProof(
+                                    first.clone(),
+                                    second.clone(),
+                                    distinct.clone(),
+                                    name.clone(),
+                                    predicate,
+                                ),
+                            ),
+                            _ => unreachable!("a validation action"),
+                        };
+                        self.cx.charter_proof_sources.insert(name, *binding);
+                        **step = operation;
+                    } else if !self.bridges.outputs.is_empty() {
+                        let mut exports = self.export_call_results(result_start, source)?;
+                        if !exports.is_empty() {
+                            loans.append(&mut steps, action);
+                            steps.append(&mut exports);
+                            *stmt = Stmt::Block(steps);
+                            self.track_live_deeds(stmt);
+                            return Ok(true);
+                        }
+                    }
+                    *stmt = if steps.is_empty() && loans.is_empty() {
+                        action
+                    } else {
+                        loans.append(&mut steps, action);
+                        Stmt::Block(steps)
+                    };
+                    self.track_live_deeds(stmt);
+                }
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    fn visit_case<'a>(&mut self, branches: impl IntoIterator<Item = &'a mut Stmt>) -> Result<bool> {
+        let mut joined = None;
+        for branch in branches {
+            if let Some(after) = self.branch(branch)? {
+                if let Some(expected) = &joined
+                    && expected != &after
+                {
+                    return Err(Box::new(Diagnostic::new(
+                        proverb_types::codes::MISMATCH,
+                        "paths that merge must agree on which deeds are still held",
+                        self.function().span(),
+                        "the returned permission needs the same ownership on each path",
+                    )));
+                }
+                joined = Some(after);
+            }
+        }
+        if let Some(joined) = joined {
+            self.deeds.live = Some(joined);
+            Ok(true)
+        } else {
+            Ok(self.deeds.live.is_none())
+        }
+    }
+
+    fn visit_loop(&mut self, label: &str, body: &mut Stmt) -> Result<bool> {
+        let Some(entry) = &self.deeds.live else {
+            self.branch(body)?;
+            return Ok(true);
+        };
+        self.loops.push(OwnedLoop {
+            label: label.to_owned(),
+            entry: entry.clone(),
+            exits: None,
+        });
+        let backedge = self.branch(body)?;
+        let frame = self.loops.pop().expect("just visited this loop");
+        if backedge.is_some_and(|backedge| backedge != frame.entry) {
+            return Err(self.loop_ownership_error(true));
+        }
+        if let Some(exits) = frame.exits {
+            self.deeds.live = Some(exits);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn loop_edge(&mut self, label: &str, backedge: bool) -> Result<()> {
+        let Some(live) = &self.deeds.live else {
+            return Ok(());
+        };
+        let frame = self
+            .loops
+            .iter_mut()
+            .rfind(|frame| frame.label == label)
+            .expect("lowered loop transfer has an enclosing loop");
+        // Names introduced during an iteration do not cross its edges.
+        if backedge {
+            if frame.entry.keys().any(|deed| !live.contains_key(deed)) {
+                return Err(self.loop_ownership_error(true));
+            }
+        } else {
+            let surviving = frame
+                .entry
+                .iter()
+                .filter(|(deed, _)| live.contains_key(*deed));
+            if let Some(exits) = &frame.exits {
+                if !exits.iter().eq(surviving) {
+                    return Err(self.loop_ownership_error(false));
+                }
+            } else {
+                frame.exits = Some(
+                    surviving
+                        .map(|(name, scope)| (name.clone(), scope.clone()))
+                        .collect(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn loop_ownership_error(&self, backedge: bool) -> Box<Diagnostic> {
+        let message = if backedge {
+            "a loop iteration must preserve the deeds held at its start"
+        } else {
+            "exits from a loop must agree on which deeds are still held"
+        };
+        Box::new(Diagnostic::new(
+            proverb_types::codes::MISMATCH,
+            message,
+            self.function().span(),
+            "the deed must be available on every path that reaches the same point",
+        ))
+    }
+
+    fn branch(&mut self, body: &mut Stmt) -> Result<Option<LiveDeeds>> {
+        let depth = self.cx.parameters.len();
+        let values = self.cx.local_values.len();
+        let lexical = self.lexical.clone();
+        let facts = self.cx.visible_facts.clone();
+        let live = self.deeds.live.clone();
+        let nested = self.deeds.branch.is_some();
+        let unnamed = self.deeds.unnamed.len();
+        let changes = self.deeds.branch.get_or_insert_with(Vec::new).len();
+        let reaches_join = self.visit(body)?;
+        self.lexical = lexical;
+        self.cx.parameters.truncate(depth);
+        self.cx.local_values.truncate(values);
+        self.captures.split_off(&depth);
+        self.cx.visible_facts = facts;
+        self.deeds.unnamed.truncate(unnamed);
+        for (binding, previous) in self.deeds.branch.as_mut().unwrap().drain(changes..).rev() {
+            if let Some(deed) = previous {
+                self.deeds.deeds.insert(binding, deed);
+            } else {
+                self.deeds.deeds.remove(&binding);
+            }
+        }
+        if !nested {
+            self.deeds.branch = None;
+        }
+        let after = std::mem::replace(&mut self.deeds.live, live);
+        match (after, &self.deeds.live) {
+            (Some(mut after), Some(before)) if reaches_join => {
+                after.retain(|deed, _| before.contains_key(deed));
+                Ok(Some(after))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn lexical_at(&mut self, scopes: &[u32]) {
+        let shared = self
+            .lexical
+            .iter()
+            .zip(scopes)
+            .take_while(|((actual, _, _), expected)| actual == *expected)
+            .count();
+        if shared < self.lexical.len()
+            && let Some(live) = &mut self.deeds.live
+        {
+            live.retain(|_, binding| binding.scope.is_none_or(|scope| scopes.contains(&scope)));
+        }
+        let depth = self.cx.parameters.len();
+        if let Some(&(_, entry, values)) = self.lexical.get(shared) {
+            self.cx.local_values.truncate(values);
+            if entry < depth {
+                // Keep the binder slots needed by deed types. Only their
+                // visibility in source proof search ends with the block.
+                let hidden = (depth - entry) as u32;
+                let mut facts = self.cx.visible_proof_parameters();
+                facts.retain(|fact| matches!(fact, Term::Bound { index } if *index >= hidden));
+                self.cx.visible_facts = Some((depth, facts));
+            }
+        }
+        let values = self.cx.local_values.len();
+        self.lexical.truncate(shared);
+        self.lexical
+            .extend(scopes[shared..].iter().map(|scope| (*scope, depth, values)));
+    }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Is the condition's name out of scope after the loop, even one no `break` leaves?",
+  "spec": [
+    "ops.loop.named"
+  ],
+  "rfc": "0040",
+  "issue": "issues/loop-exits.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn done(i: u32, n: u32) needs(@(!(i < n))) {}\nfn f(n: u32) {\n    let mut i = 0;\n    while h: i < n {\n        i = i + 1;\n    }\n    done(i, n)#(h);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing named `h` is in scope"
+  }
+}

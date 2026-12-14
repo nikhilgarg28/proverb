@@ -1,0 +1,12 @@
+{
+  "question": "Does an arm with a range know the comparisons its ends state?",
+  "spec": [
+    "ops.pat.range"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn teen(n: u32) needs(@(13 <= n && n < 20)) {}\nfn f(age: u32) {\n    match age {\n        0..=12 => (),\n        13..20 => teen(age),\n        _ => (),\n    }\n}\n"
+  }
+}

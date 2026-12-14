@@ -1,0 +1,8 @@
+#[intrinsic(swap_bytes)]
+fn op(a0: i16) -> (result: val i16);
+
+fn main() -> (result: val i16) {
+    var r: i16;
+    r := op(258i16);
+    return (copy r)
+}

@@ -1,0 +1,14 @@
+use std::perm::{Asset, Deed as Permission};
+
+fn relay_deed(
+    number: u32, place: Asset<Piece>, stake: Piece, share: Permission<Piece>(place, stake)
+) -> (returned: Permission<Piece>(place, stake), answer: u32) {
+    (share, number)
+}
+
+fn main() -> u32 {
+    let (place, original) = Permission<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (carried, answer) = relay_deed(42, place, Piece::empty(), original);
+    let valid = Permission<Piece>::validate(&carried);
+    answer
+}

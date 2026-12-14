@@ -1,0 +1,16 @@
+{
+  "question": "Is `::<T>` rejected in a pattern whose path is not a trait value type?",
+  "spec": [
+    "syntax.any.pattern",
+    "gen.any.destructure"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "enum Opt<T> { Some(T), None }\n\nfn get(o: &Opt<u32>) -> u32 {\n    match o {\n        Opt::Some::<T>(x) => *x,\n        Opt::None => 0,\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`::<..>` names the hidden types of a trait value"
+  }
+}

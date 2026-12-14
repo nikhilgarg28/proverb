@@ -1,0 +1,5 @@
+//~ question: Is a numeral a value of the snapshot of a type parameter?
+//~ spec: types.logical.snapshot.int
+//~ rfc: 0068
+
+logic fn one<T>() -> Snap<T> { 1 } //~ error[P0200]: expected

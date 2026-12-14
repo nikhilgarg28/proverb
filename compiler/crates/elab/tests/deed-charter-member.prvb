@@ -1,0 +1,22 @@
+use std::perm::{Asset, Deed};
+
+trait CertifyDeed {
+    logic fn observe<R: ?Discard + Charter, key: Asset<R>>(
+        deed: &Deed<R>(key, R::empty())
+    ) -> @(R::valid(R::empty()));
+}
+
+impl CertifyDeed for bool {
+    logic fn observe<R: ?Discard + Charter, key: Asset<R>>(
+        deed: &Deed<R>(key, R::empty())
+    ) -> @(R::valid(R::empty())) {
+        Deed<R>::validate(&deed)
+    }
+}
+
+fn main() -> u32 {
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let proof = <bool as CertifyDeed>::observe<Piece, key>(&deed);
+    let (other, checked) = Deed<Piece>::create(Piece::empty(), proof);
+    42
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Is an unparenthesized `as` in the head read as the pattern, never as a cast?",
+  "spec": [
+    "ops.using.as"
+  ],
+  "rfc": "0030",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn bad(xs: &Vec<u32>) -> usize {\n    using xs.lend() as Vec<u32> { 0 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected a pattern after `as` in a using head"
+  }
+}

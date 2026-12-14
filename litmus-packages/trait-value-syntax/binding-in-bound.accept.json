@@ -1,0 +1,11 @@
+{
+  "question": "May a binder's bound fix an associated type?",
+  "spec": [
+    "syntax.any.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Handler { type Out; fn run(&self) -> u32; }\nstruct Box<T> { t: T }\ntype AnyHandler = Any<|S: Handler<Out = u32>| -> Box<S>>;\n"
+  }
+}

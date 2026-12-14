@@ -44,7 +44,7 @@ impl P<'_> {
         }
     }
 
-    fn anchored_type(&self) -> bool {
+    pub(crate) fn anchored_type(&self) -> bool {
         self.explicit_modules
             && ((self.at(ColonColon) && self.nth(1) == Ident)
                 || (self.at(SelfLower) && self.nth(1) == ColonColon))
@@ -80,6 +80,11 @@ impl P<'_> {
                 self.bump();
                 if self.at(LParen) {
                     self.paren_expr();
+                } else if self.at_any(&[True, False]) {
+                    // `@true` and `@false` (`syntax.type.proof`)
+                    let lit = self.open();
+                    self.bump();
+                    self.close(lit, Lit);
                 } else if self.at(Ident) || self.anchored_type() {
                     self.path_type();
                 } else {
@@ -131,18 +136,18 @@ impl P<'_> {
             }
             Pipe => {
                 // the type of a closure: `|x: A, B| -> C`
+                // an entry takes no attribute (`syntax.any.type`)
                 self.list_here(
                     Pipe,
                     "the closure's parameter types",
-                    P::at_type_element,
+                    P::at_type_start,
                     |p| {
                         let m = p.open();
-                        p.attributes();
                         if p.at(Ident) && p.nth(1) == Colon {
                             p.bump();
                             p.bump();
                         }
-                        p.ty();
+                        p.closure_entry();
                         p.close(m, Param);
                     },
                 );
@@ -156,11 +161,11 @@ impl P<'_> {
                 QualifiedType
             }
             ColonColon | SelfLower if self.anchored_type() => {
-                self.path_type_here();
+                self.path_type_here(true);
                 PathType
             }
             Ident | SelfUpper => {
-                self.path_type_here();
+                self.path_type_here(true);
                 PathType
             }
             _ => {
@@ -171,15 +176,53 @@ impl P<'_> {
         self.close(m, kind)
     }
 
+    /// What stands between a closure type's bars after an entry's name:
+    /// a type, or bounds (`syntax.any.type`). The parser does not know
+    /// whether the bars are the hidden types of a trait value, which take
+    /// bounds, or a closure's parameters, which take one type each; name
+    /// resolution does. One type alone keeps the tree it always had.
+    fn closure_entry(&mut self) {
+        // `?A` and `!A` begin bounds; any other `!` is the type `!`
+        if self.at(Question)
+            || (self.at(Bang) && matches!(self.nth(1), Ident | SelfUpper | ColonColon))
+        {
+            self.bounds();
+            return;
+        }
+        let start = self.pos;
+        // a hidden type's bound may fix associated types
+        self.bound_args = self.at_any(&[Ident, SelfUpper, ColonColon]);
+        let first = self.ty_no_arrow();
+        self.bound_args = false;
+        if self.pos == start {
+            return;
+        }
+        if self.at(Arrow) {
+            let m = self.open_before(first);
+            self.bump();
+            self.ty();
+            self.close(m, ArrowType);
+        } else if self.at(Plus) {
+            let b = self.open_before(first);
+            let b = self.close(b, Bound);
+            let m = self.open_before(b);
+            while self.eat(Plus) {
+                self.bound();
+            }
+            self.close(m, Bounds);
+        }
+    }
+
     fn path_type(&mut self) {
         let m = self.open();
-        self.path_type_here();
+        self.path_type_here(true);
         self.close(m, PathType);
     }
 
     /// `a::B<T>::C(t, u)`: a path, each part with its type arguments, then
-    /// the logical indices of a permission or dependent type.
-    fn path_type_here(&mut self) {
+    /// the logical indices of a permission or dependent type, if `values`.
+    pub(crate) fn path_type_here(&mut self, values: bool) {
+        let bindings = std::mem::take(&mut self.bound_args);
         if self.explicit_modules {
             self.eat(ColonColon);
         }
@@ -187,7 +230,7 @@ impl P<'_> {
             let seg = self.open();
             self.bump();
             if self.at(Lt) {
-                self.generic_args();
+                self.generic_args_with(bindings);
             }
             self.close(seg, PathSeg);
             if !(self.at(ColonColon) && matches!(self.nth(1), Ident | SelfUpper | Lt)) {
@@ -196,11 +239,11 @@ impl P<'_> {
             self.bump();
             if self.at(Lt) {
                 self.turbofish();
-                self.generic_args();
+                self.generic_args_with(bindings);
                 break;
             }
         }
-        if self.at(LParen) {
+        if values && self.at(LParen) {
             self.args(ValueArgs);
         }
     }
@@ -223,18 +266,68 @@ impl P<'_> {
 
     /// `<T, 4, "x">`
     pub(crate) fn generic_args(&mut self) {
+        self.generic_args_with(false);
+    }
+
+    /// Type arguments, then `N = U` fixing an associated type, which is
+    /// written only in a bound's trait (`syntax.generics`); elsewhere it is
+    /// read and reported.
+    pub(crate) fn generic_args_with(&mut self, bindings: bool) {
+        let mut bound = false;
         self.list(
             Gt,
             GenericArgs,
             "the type arguments",
-            |p| p.at_type_start() || p.at_any(&[Int, Str, Char, True, False, Minus, LBrace]),
-            |p| match p.nth(0) {
-                Int | Str | Char | True | False | Minus => p.literal(),
-                LBrace => {
-                    p.block();
+            P::at_generic_arg,
+            |p| {
+                if p.at(Ident) && p.nth(1) == Eq {
+                    bound = true;
+                    p.type_binding(bindings);
+                } else {
+                    if bound {
+                        p.binding_place(
+                            "the type arguments come before the associated types they fix",
+                            "after an associated type",
+                        );
+                    }
+                    p.generic_arg();
                 }
-                _ => p.ty(),
             },
         );
+    }
+
+    /// `N = U`: the associated type `N` of a bound's trait is `U`.
+    fn type_binding(&mut self, allowed: bool) {
+        let m = self.open();
+        if !allowed {
+            self.binding_place(
+                "an associated type is fixed only in a bound",
+                "not in a bound",
+            );
+        }
+        self.bump();
+        self.bump();
+        self.ty();
+        self.close(m, TypeBinding);
+    }
+
+    fn binding_place(&mut self, msg: &str, label: &str) {
+        self.report(|p| Diagnostic::new(codes::BINDING_PLACE, msg, p.tok(0).span(), label));
+    }
+
+    pub(crate) fn at_generic_arg(&self) -> bool {
+        self.at_type_start() || self.at_any(&[Int, Str, Char, True, False, Minus, LBrace])
+    }
+
+    /// One generic argument, or a generic parameter's default
+    /// (`gen.param.default`): a type, a literal or a block.
+    pub(crate) fn generic_arg(&mut self) {
+        match self.nth(0) {
+            Int | Str | Char | True | False | Minus => self.literal(),
+            LBrace => {
+                self.block();
+            }
+            _ => self.ty(),
+        }
     }
 }

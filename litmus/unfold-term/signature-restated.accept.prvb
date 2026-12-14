@@ -1,0 +1,38 @@
+//~ question: May a restated contract write `unfold!` of the implementation's own logic member instead of copying its body?
+//~ spec: logic.unfold.signature, gen.trait.contract.restate
+//~ rfc: 0046
+
+use std::iter::Iterator;
+use std::logical::ModelOf;
+
+struct Countdown { n: usize }
+
+impl Iterator for Countdown {
+    type Item = usize;
+    type Needs = ();
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
+        if b.n === 0 { item === None && a === b }
+        else { item === Some(b.n) && a.n + 1 === b.n }
+    }
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop { n.n <= o.n }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
+    logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<usize>>,
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
+    fn next(&mut self) -> (item: Option<usize>)
+        needs(&())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if h: self.n == 0 { None }
+        else { let k = self.n; self.n = self.n - 1; Some(k) }
+    }
+}
+
+fn first() -> usize {
+    let mut c = Countdown { n: 3 };
+    let x = c.next();
+    prove!(x === Some(3usize));          // from the restated `gives`, expanded at its declaration
+    match x { Some(v) => v, None => 9 }
+}
+
+//~ run: first() => 3

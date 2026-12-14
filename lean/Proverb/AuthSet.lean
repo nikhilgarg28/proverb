@@ -1,8 +1,8 @@
 /-
-The authoritative-set resource of examples/arena.prvb: one piece holds the
+The authoritative-set charter of examples/arena.prvb: one piece holds the
 full set of live keys, and other pieces each own some keys.
 
-All the laws of `Resource` are proved, including associativity, which the
+All the laws of `Charter` are proved, including associativity, which the
 example leaves unwritten, and the two updates the arena uses.
 -/
 import Proverb.Ledger
@@ -121,7 +121,7 @@ theorem valid_part (a b : AuthSet) (v : valid (join a b)) : valid a := by
             exact fun k hk => v k (Or.inl hk)
           · simp [join, glue, d, valid] at v
 
-noncomputable instance : Resource AuthSet where
+noncomputable instance : Charter AuthSet where
   join := join
   valid := valid
   empty := empty

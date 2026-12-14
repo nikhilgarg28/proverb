@@ -1,0 +1,51 @@
+struct WrappedCarrier<R: Charter> { value: u32 }
+
+#[plain]
+struct Fields<; x> { permission: Deed(PUnit.{1}, Charter.unit, x, PUnit.unit.{1}) }
+
+impl Charter for PUnit.{1} {
+    witness := Charter.unit;
+}
+
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := Deed::create<; PUnit.{1}, Charter.unit, PUnit.unit.{1}>(; Eq.refl.{1} PUnit.{1} PUnit.unit.{1}) -> (asset, deed);
+    end unit;
+    var input: WrappedCarrier<PUnit.{1}>;
+    unpack input;
+    input.value := 42u32;
+    pack input;
+    var fields: Fields<; asset>;
+    unpack fields;
+    put fields.permission := deed;
+    pack fields;
+    var output: u32;
+    join after[output -> merged]() = {
+        destruct input;
+        unpack fields;
+        take recovered := fields.permission;
+        var unit: ();
+        unit := Deed::validate<; PUnit.{1}, Charter.unit, asset, PUnit.unit.{1}>(; &recovered) -> (still valid);
+        end unit;
+        return (copy output)
+    } in
+    case true as which of {
+        true => {
+            hold loan = &fields.permission;
+            output := inspect<PUnit.{1}; asset, PUnit.unit.{1}>(&input; &loan);
+            release loan;
+            jump after()
+        }
+        false => {
+            output := 42u32;
+            jump after()
+        }
+    }
+}
+
+fn inspect<R: Charter; x: Asset R::model, s: R::model>(record: &WrappedCarrier<R>; perm owned: &Deed(R::model, R::Charter, x, s)) -> (result: val u32) {
+    var unit: ();
+    unit := Deed::validate<; R::model, R::Charter, x, s>(; &owned) -> (valid);
+    end unit;
+    return (copy record.value)
+}

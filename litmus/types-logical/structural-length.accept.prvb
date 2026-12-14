@@ -1,0 +1,12 @@
+//~ question: Is recursion on a variable bound by a match on the parameter structural?
+//~ spec: logic.fn.total.nested, logic.fn.total
+//~ rfc: 0031
+
+#[derive(Logical)]
+enum List<A: Logical> { Nil, Cons(A, List<A>) }
+
+logic fn len<A: Logical>(l: List<A>) -> Nat {
+    match l { List::Nil => 0, List::Cons(_, t) => 1 + len(t) }
+}
+
+fn main() {}

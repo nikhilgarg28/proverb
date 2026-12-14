@@ -1,0 +1,29 @@
+use std::perm::{Asset, Deed};
+
+#[derive(Logical, !Discard)]
+struct PackedRight<R: ?Discard + Charter> {
+    key: Asset<R>,
+    count: Nat,
+    check: @(count === 42),
+    deed: Deed<R>(key, R::empty()),
+}
+
+logic fn count_is_42() -> @(42 === 42) { _ }
+
+logic fn inspect<R: ?Discard + Charter>(view: &PackedRight<R>) -> @(view.count === 42) {
+    let valid = Deed<R>::validate(&view.deed);
+    view.check
+}
+
+logic fn relay<R: ?Discard + Charter>(view: &PackedRight<R>) -> @(view.count === 42) {
+    inspect<R>(&view)
+}
+
+fn main() -> u32 {
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let right: PackedRight<Piece> = PackedRight { key, count: 42, check: count_is_42(), deed };
+    let witnessed = relay<Piece>(&right);
+    let PackedRight { key, count, check, deed } = right;
+    let still_valid = Deed<Piece>::validate(&deed);
+    42
+}

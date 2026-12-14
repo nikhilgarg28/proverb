@@ -1,0 +1,18 @@
+use std::perm::Deed;
+logic fn stake<R: ?Discard + Charter>(at: Snap<u32>) -> R { R::empty() }
+logic fn valid_at<R: ?Discard + Charter>(at: Snap<u32>) -> @(R::valid(stake<R>(at))) {
+    rewrite stake<R>(at) => R::empty() using prove!(stake<R>(at) === unfold!(stake<R>(at)));
+    R::valid_empty()
+}
+
+fn worker<R: ?Discard + Charter>(entry: u32, replacement: u32) -> u32 {
+    let mut current = entry;
+    let frozen = snap!(current);
+    let (at, deed) = Deed<R>::create(stake<R>(frozen), valid_at<R>(frozen));
+    current = replacement;
+    let valid = Deed<R>::validate(&deed);
+    prove(R::valid(stake<R>(frozen))) by valid;
+    current
+}
+
+fn main() -> u32 { worker<Piece>(7, 42) }

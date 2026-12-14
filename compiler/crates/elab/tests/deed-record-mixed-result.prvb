@@ -1,0 +1,41 @@
+use std::perm::{Asset, Deed};
+
+#[derive(!Discard)]
+struct Wrapped<R: ?Discard + Charter> {
+    asset: Asset<R>,
+    owned: Deed<R>(asset, R::empty()),
+    value: u32,
+}
+
+fn make_wrapped<R: ?Discard + Charter>(value: u32) -> Wrapped<R> {
+    let (asset, owned) = Deed<R>::create(R::empty(), R::valid_empty());
+    let wrapped = Wrapped { asset, owned, value };
+    wrapped
+}
+
+fn unpack<R: ?Discard + Charter>(record: Wrapped<R>) -> u32 {
+    let Wrapped { asset, owned, value } = record;
+    let deed: Deed<R>(asset, R::empty()) = owned;
+    let valid = Deed<R>::validate(&deed);
+    value
+}
+
+fn bundle<R: ?Discard + Charter>(value: u32) -> (
+    origin: Asset<R>,
+    extra: Deed<R>(origin, R::empty()),
+    wrapped: Wrapped<R>,
+    valid: @(R::valid(R::empty())),
+) {
+    let wrapped = make_wrapped<R>(value);
+    let (origin, extra) = Deed<R>::create(R::empty(), R::valid_empty());
+    (origin, extra, wrapped, R::valid_empty())
+}
+
+fn main() -> u32 {
+    let (origin, extra, wrapped, valid) = bundle<Piece>(42);
+    let deed_at_origin: Deed<Piece>(origin, Piece::empty()) = extra;
+    let extra_valid = Deed<Piece>::validate(&deed_at_origin);
+    let (asset, deed) = Deed<Piece>::create(Piece::empty(), valid);
+    let proof = Deed<Piece>::validate(&deed);
+    unpack<Piece>(wrapped)
+}

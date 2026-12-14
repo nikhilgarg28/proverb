@@ -1,0 +1,15 @@
+{
+  "question": "Is wrapping a linear value into a trait value whose bound leaves the hidden type Discard rejected?",
+  "spec": [
+    "gen.any.construct"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\n#[derive(!Discard)]\nstruct Ticket { id: u32 }\nimpl Show for Ticket { fn show(&self) -> u32 { self.id } }\n\nfn lose(t: Ticket) -> AnyShow { AnyShow(Box::new(t)) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Ticket` is linear"
+  }
+}

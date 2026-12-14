@@ -1,0 +1,25 @@
+use std::perm::{Asset, Deed};
+
+#[derive(!Discard)]
+struct Wrapped {
+    asset: Asset<Piece>,
+    owned: Deed<Piece>(asset, Piece::empty()),
+    number: u32,
+}
+
+logic fn same_asset(at: Asset<Piece>) -> @(at === at) { _ }
+
+fn use_record(asset: Asset<Piece>, requested: Asset<Piece>, same: @(asset === requested),
+              owned: Deed<Piece>(asset, Piece::empty()), number: u32) -> u32 {
+    let wrapped = Wrapped { asset: requested, owned, number };
+    let Wrapped { asset: saved_asset, owned: saved, number } = wrapped;
+    let restored: Deed<Piece>(saved_asset, Piece::empty()) = saved;
+    let valid = Deed<Piece>::validate(&restored);
+    number
+}
+
+fn main() -> u32 {
+    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let result = use_record(asset, asset, same_asset(asset), owned, 42);
+    result
+}

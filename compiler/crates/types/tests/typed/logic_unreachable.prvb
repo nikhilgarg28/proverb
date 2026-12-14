@@ -1,0 +1,21 @@
+// logic.unreachable.logic: in logical code, `unreachable(p)` is a value of
+// the type expected where it stands; its proof is a hole for False.
+
+#[derive(Logical)]
+pub enum L<T> { Nil, Cons(T, L<T>) }
+
+pub logic fn ln<T>(l: L<T>) -> Nat {
+    match l {
+        L::Nil => 0,
+        L::Cons(_, rest) => ln(rest) + 1,
+    }
+}
+
+pub logic fn get<T>(l: L<T>, i: Nat) -> T
+    needs(@(i < ln(l)))
+{
+    match l {
+        L::Nil => unreachable(_),
+        L::Cons(x, rest) => if i === 0 { x } else { get(rest, i - 1) },
+    }
+}

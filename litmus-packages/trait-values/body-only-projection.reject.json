@@ -1,0 +1,15 @@
+{
+  "question": "Is a trait value type rejected when its hidden type occurs in the body only inside a projection?",
+  "spec": [
+    "gen.any.type"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Source { type Item; fn next(&mut self) -> Self::Item; }\n\nfn f(d: Any<|S: Source| -> Box<S::Item>>) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "occurs only inside a projection"
+  }
+}

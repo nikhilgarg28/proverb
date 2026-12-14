@@ -1,0 +1,12 @@
+{
+  "question": "Are names made of letters, digits and `_`, starting with a letter or `_`?",
+  "spec": [
+    "syntax.lex.names"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn _helper2(x_1: u32) -> u32 { x_1 }\n"
+  }
+}

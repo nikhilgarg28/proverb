@@ -6,11 +6,13 @@ mod git_resolution;
 mod lockfile;
 mod patches;
 mod resolution;
+mod script;
 mod sources;
 mod workspace;
 
 pub use features::{FeatureDemand, Features, Member};
 pub use resolution::Resolution;
+pub use script::{is_script, state_root};
 use workspace::Workspace;
 
 use crate::build_options::Options;
@@ -102,6 +104,18 @@ fn boolean(entry: &Table, name: &str, path: &Path) -> Result<bool> {
     })
 }
 
+/// The directory a package's commands write under: `target` beside its
+/// manifest, or for a single-file package, in its per-user cache directory.
+pub fn target_root(manifest: &Path) -> Result<PathBuf> {
+    if is_script(manifest) {
+        return Ok(state_root(manifest)?.join("target"));
+    }
+    Ok(manifest
+        .parent()
+        .expect("absolute manifest has a parent")
+        .join("target"))
+}
+
 /// Follow the exact explicit manifest or the first ancestor candidate.
 /// Errors reading the nearer manifest cannot select an outer package.
 fn discover(options: &Options) -> Result<Option<PathBuf>> {
@@ -109,10 +123,27 @@ fn discover(options: &Options) -> Result<Option<PathBuf>> {
         return Ok(None);
     }
     if let Some(path) = &options.manifest {
-        if path.file_name().and_then(|s| s.to_str()) != Some("Proverb.toml") {
-            return Err(bad(path, "--manifest-path must name Proverb.toml"));
+        if path.file_name().and_then(|s| s.to_str()) != Some("Proverb.toml") && !is_script(path) {
+            return Err(bad(
+                path,
+                "--manifest-path must name Proverb.toml or a single `.prvb` file",
+            ));
         }
         return Ok(Some(path.clone()));
+    }
+    // A `.prvb` path selects a single-file package (`pkg.script`).
+    let mut scripts = options
+        .paths
+        .iter()
+        .filter(|path| is_script(path) && !path.is_dir());
+    if let Some(script) = scripts.next() {
+        if options.paths.len() != 1 {
+            return Err(bad(
+                script,
+                "a command takes one single-file package and no other source path",
+            ));
+        }
+        return Ok(Some(script.clone()));
     }
     if options.paths.len() != 1 || !options.paths[0].is_dir() {
         return Ok(None);
@@ -347,6 +378,11 @@ fn build_cfg(
 }
 
 fn read(path: &Path) -> Result<(PathBuf, Table)> {
+    if is_script(path) {
+        let path = script::absolute(path)?;
+        let text = fs::read_to_string(&path).map_err(|e| Failure::io(&path, e))?;
+        return Ok((path.clone(), script::manifest(&text, &path)?));
+    }
     let path = path.canonicalize().map_err(|e| Failure::io(path, e))?;
     let text = fs::read_to_string(&path).map_err(|e| Failure::io(&path, e))?;
     Ok((path.clone(), parse(&text, &path)?))

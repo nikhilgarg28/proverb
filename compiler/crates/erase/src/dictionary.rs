@@ -1310,17 +1310,17 @@ impl Plan {
                     ),
                 ])
             }
-            c::Stmt::TokenStep(step) => {
+            c::Stmt::DeedStep(step) => {
                 let (destination, args, call) = match step.as_ref() {
-                    c::TokenStep::RuntimeReturn(value, ..) => {
+                    c::DeedStep::RuntimeReturn(value, ..) => {
                         return self.control(&c::Stmt::Ret(value.clone(), vec![]));
                     }
-                    c::TokenStep::RuntimeCall(destination, name, args, ..) => (
+                    c::DeedStep::RuntimeCall(destination, name, args, ..) => (
                         destination,
                         args,
                         c::RVal::Call(name.clone(), args.clone(), vec![], vec![]),
                     ),
-                    c::TokenStep::RuntimeCallInstance(destination, target, args, ..) => (
+                    c::DeedStep::RuntimeCallInstance(destination, target, args, ..) => (
                         destination,
                         args,
                         c::RVal::Instance(target.clone(), args.clone(), vec![], vec![]),
@@ -1361,12 +1361,9 @@ impl<'p> Builder<'p> {
         }
         let t = runtime::template(&mut self.env, target).map_err(err)?;
         let index_only = matches!(target, c::CallTarget::Function(_, types, _) if types.is_empty())
-            && t.definition
-                .token_contract
-                .as_ref()
-                .is_some_and(|contract| {
-                    !t.definition.resource_step && !contract.index_inputs.is_empty()
-                });
+            && t.definition.deed_contract.as_ref().is_some_and(|contract| {
+                !t.definition.permission_step && !contract.index_inputs.is_empty()
+            });
         if t.definition.intrinsic.is_some() || index_only {
             let mut f = t.substitution.signature(t.definition);
             f.name = self.layouts.fresh();
@@ -1516,20 +1513,16 @@ impl<'p> Builder<'p> {
             c::Stmt::Ret(o, gs) => c::Stmt::Ret(self.operand(o)?, gs.clone()),
             c::Stmt::Assert(o) => c::Stmt::Assert(self.operand(o)?),
             c::Stmt::Store(n, o, k) => c::Stmt::Store(n.clone(), self.operand(o)?, k.clone()),
-            c::Stmt::TokenStep(step) => match step.as_ref() {
-                c::TokenStep::RuntimeReturn(value, ..) => {
-                    c::Stmt::Ret(self.operand(value)?, vec![])
-                }
-                c::TokenStep::RuntimeCall(destination, name, args, ..) => c::Stmt::Assign(
+            c::Stmt::DeedStep(step) => match step.as_ref() {
+                c::DeedStep::RuntimeReturn(value, ..) => c::Stmt::Ret(self.operand(value)?, vec![]),
+                c::DeedStep::RuntimeCall(destination, name, args, ..) => c::Stmt::Assign(
                     destination.clone(),
                     c::RVal::Call(name.clone(), self.args(args)?, vec![], vec![]),
                 ),
-                c::TokenStep::RuntimeCallInstance(destination, target, args, ..) => {
-                    c::Stmt::Assign(
-                        destination.clone(),
-                        c::RVal::Call(self.instance(target)?, self.args(args)?, vec![], vec![]),
-                    )
-                }
+                c::DeedStep::RuntimeCallInstance(destination, target, args, ..) => c::Stmt::Assign(
+                    destination.clone(),
+                    c::RVal::Call(self.instance(target)?, self.args(args)?, vec![], vec![]),
+                ),
                 _ => s.clone(),
             },
             // Core has checked the instance already. An erased step does
@@ -1572,14 +1565,14 @@ impl<'p> Builder<'p> {
     }
     fn run(mut self, threads: usize) -> Result<Program> {
         let mut projection_helpers = FxMap::default();
-        // Checked token helpers have no runtime entry. Keep the remaining
+        // Checked deed helpers have no runtime entry. Keep the remaining
         // declarations in order and append instances outside that prefix.
         let roots = self
             .env
             .program
             .fns
             .iter()
-            .filter(|f| !f.resource_step || f.token_contract.is_none());
+            .filter(|f| !f.permission_step || f.deed_contract.is_none());
         self.functions.extend(roots.clone().cloned());
         for (index, f) in roots.enumerate() {
             let mut out = self.signature(f.clone())?;
@@ -1647,8 +1640,8 @@ impl<'p> Builder<'p> {
                 let helper = c::FnDecl {
                     trusted: None,
                     intrinsic: None,
-                    resource_step: false,
-                    token_contract: None,
+                    permission_step: false,
+                    deed_contract: None,
                     name: self.layouts.fresh(),
                     linkage: c::Linkage::Internal,
                     params,
@@ -1754,7 +1747,7 @@ impl Runtime<'_> {
         i
     }
     fn assign(f: &mut Function, local: LocalId, value: Value) -> StmtId {
-        Self::stmt(f, Stmt::Assign(Place::Local(local), value))
+        Self::stmt(f, Stmt::Assign(Place::local(local), value))
     }
     fn raw(&mut self) -> TypeId {
         let unit = self.intern(Type::Unit);
@@ -1843,11 +1836,11 @@ impl Runtime<'_> {
             Self::assign(
                 f,
                 ptr,
-                Value::PointerCast(Operand::Read(Place::Field(LocalId(0), i)), ptr_ty),
+                Value::PointerCast(Operand::Read(Place::local(LocalId(0)).field(i)), ptr_ty),
             ),
             Self::assign(f, value, Value::Load(ptr)),
         ];
-        Ok((ss, Operand::Read(Place::Local(value))))
+        Ok((ss, Operand::Read(Place::local(value))))
     }
     fn scalar_type(&mut self, ty: &c::Ty) -> Result<TypeId> {
         Ok(self.intern(match ty {
@@ -1889,7 +1882,7 @@ impl Runtime<'_> {
         ss.push(Self::assign(
             f,
             address,
-            Value::PointerCast(Operand::Read(Place::Field(LocalId(0), i)), ptr),
+            Value::PointerCast(Operand::Read(Place::local(LocalId(0)).field(i)), ptr),
         ));
         Ok((address, ty))
     }
@@ -1905,7 +1898,7 @@ impl Runtime<'_> {
                 let (address, ty) = self.slot_pointer(plan, f, n, ss)?;
                 let value = Self::local(f, "scalar value", ty);
                 ss.push(Self::assign(f, value, Value::Load(address)));
-                Operand::Read(Place::Local(value))
+                Operand::Read(Place::local(value))
             }
             c::Operand::Nat(n) => Operand::U32(
                 (*n).try_into()
@@ -1955,6 +1948,7 @@ impl Runtime<'_> {
                 };
                 Value::Prim(
                     op,
+                    super::lower::legacy_overflow(op),
                     self.scalar_operand(plan, f, a, &mut ss)?,
                     self.scalar_operand(plan, f, b, &mut ss)?,
                 )
@@ -1966,7 +1960,7 @@ impl Runtime<'_> {
         ss.push(Self::assign(f, result, value));
         ss.push(Self::stmt(
             f,
-            Stmt::Store(address, Operand::Read(Place::Local(result))),
+            Stmt::Store(address, Operand::Read(Place::local(result))),
         ));
         Ok(Self::stmt(f, Stmt::Block(ss)))
     }
@@ -1988,15 +1982,14 @@ impl Runtime<'_> {
                 destination,
                 source,
             } => Stmt::Assign(
-                Place::Field(LocalId(0), *destination),
-                Value::Use(Operand::Read(Place::Field(LocalId(0), *source))),
+                Place::local(LocalId(0)).field(*destination),
+                Value::Use(Operand::Read(Place::local(LocalId(0)).field(*source))),
             ),
             Control::RestoreSlot(home) => Stmt::Assign(
-                Place::Field(LocalId(0), plan.projection_slots[*home]),
-                Value::Use(Operand::Read(Place::Field(
-                    LocalId(0),
-                    plan.slots.len() + *home,
-                ))),
+                Place::local(LocalId(0)).field(plan.projection_slots[*home]),
+                Value::Use(Operand::Read(
+                    Place::local(LocalId(0)).field(plan.slots.len() + *home),
+                )),
             ),
             Control::Operation(i) => {
                 let unit = self.intern(Type::Unit);
@@ -2005,7 +1998,7 @@ impl Runtime<'_> {
                 let mut args = Vec::with_capacity(op.roots.len());
                 let mut code = Vec::new();
                 for (position, &root) in op.roots.iter().enumerate() {
-                    let field = Place::Field(LocalId(0), root);
+                    let field = Place::local(LocalId(0)).field(root);
                     let value = if op.outputs_address(position) {
                         let raw = self.raw();
                         let pointer = self.intern(Type::Pointer(raw));
@@ -2015,17 +2008,17 @@ impl Runtime<'_> {
                         code.push(Self::assign(
                             f,
                             erased,
-                            Value::PointerCast(Operand::Read(Place::Local(addr)), raw),
+                            Value::PointerCast(Operand::Read(Place::local(addr)), raw),
                         ));
-                        Operand::Read(Place::Local(erased))
+                        Operand::Read(Place::local(erased))
                     } else {
                         Operand::Read(field)
                     };
                     args.push(Arg::Value(value));
                 }
                 let call = Stmt::Assign(
-                    Place::Local(local),
-                    Value::CallPtr(Operand::Read(Place::Field(LocalId(1), *i)), args),
+                    Place::local(local),
+                    Value::CallPtr(Operand::Read(Place::local(LocalId(1)).field(*i)), args),
                 );
                 if code.is_empty() {
                     call
@@ -2059,13 +2052,14 @@ impl Runtime<'_> {
                         cond,
                         Value::Prim(
                             Op::Eq,
-                            tag,
+                            Overflow::Checked,
+                            tag.clone(),
                             Operand::U32(i.try_into().map_err(|_| err("too many enum branches"))?),
                         ),
                     );
                     let body = self.control(plan, f, arm, loops, next_loop)?;
                     let branch =
-                        Self::stmt(f, Stmt::If(Operand::Read(Place::Local(cond)), body, next));
+                        Self::stmt(f, Stmt::If(Operand::Read(Place::local(cond)), body, next));
                     next = Self::stmt(f, Stmt::Block(vec![compare, branch]));
                 }
                 ss.push(next);
@@ -2117,11 +2111,11 @@ impl Runtime<'_> {
             ss.push(Self::assign(
                 &mut f,
                 ptr,
-                Value::PointerCast(Operand::Read(Place::Local(input)), ty),
+                Value::PointerCast(Operand::Read(Place::local(input)), ty),
             ));
             args.push(match p.mode {
-                Mode::Shared => Arg::Shared(Place::Deref(ptr)),
-                Mode::Mutable => Arg::Mutable(Place::Deref(ptr)),
+                Mode::Shared => Arg::Shared(Place::local(ptr).deref()),
+                Mode::Mutable => Arg::Mutable(Place::local(ptr).deref()),
                 Mode::Value => unreachable!("operation roots are borrowed"),
             });
         }
@@ -2168,18 +2162,18 @@ impl Runtime<'_> {
             ss.push(Self::assign(
                 &mut f,
                 address,
-                Value::Address(Place::Local(LocalId(i))),
+                Value::Address(Place::local(LocalId(i))),
             ));
             let erased = Self::local(&mut f, "erased slot address", raw);
             ss.push(Self::assign(
                 &mut f,
                 erased,
-                Value::PointerCast(Operand::Read(Place::Local(address)), raw),
+                Value::PointerCast(Operand::Read(Place::local(address)), raw),
             ));
-            pointers.push(Operand::Read(Place::Local(erased)));
+            pointers.push(Operand::Read(Place::local(erased)));
         }
         for &slot in &plan.projection_slots {
-            pointers.push(pointers[slot]);
+            pointers.push(pointers[slot].clone());
         }
         let frame_ty = self.intern(Type::Struct(shared.frame));
         let frame = Self::local(&mut f, "frame", frame_ty);
@@ -2209,11 +2203,11 @@ impl Runtime<'_> {
                 vec![
                     if plan.projection_slots.is_empty() && plan.definition.ret_mode == c::Mode::Val
                     {
-                        Arg::Shared(Place::Local(frame))
+                        Arg::Shared(Place::local(frame))
                     } else {
-                        Arg::Mutable(Place::Local(frame))
+                        Arg::Mutable(Place::local(frame))
                     },
-                    Arg::Shared(Place::Local(dictionary)),
+                    Arg::Shared(Place::local(dictionary)),
                 ],
             ),
         ));
@@ -2223,7 +2217,10 @@ impl Runtime<'_> {
             ss.push(Self::assign(
                 &mut f,
                 typed,
-                Value::PointerCast(Operand::Read(Place::Field(frame, plan.result)), result_type),
+                Value::PointerCast(
+                    Operand::Read(Place::local(frame).field(plan.result)),
+                    result_type,
+                ),
             ));
             typed
         } else {
@@ -2231,7 +2228,7 @@ impl Runtime<'_> {
         };
         ss.push(Self::stmt(
             &mut f,
-            Stmt::Return(Operand::Read(Place::Local(returned))),
+            Stmt::Return(Operand::Read(Place::local(returned))),
         ));
         f.body = Some(Self::stmt(&mut f, Stmt::Block(ss)));
         self.program.functions[instance.function] = f;

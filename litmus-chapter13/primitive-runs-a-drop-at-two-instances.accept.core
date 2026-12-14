@@ -1,0 +1,16 @@
+#[intrinsic(drop)]
+fn drop<T>(x: T) -> (result: val ());
+
+fn ignore<T>(x: T) -> (result: val ()) {
+    var u: ();
+    u := drop<T>(move x);
+    return (())
+}
+
+fn main() -> (result: val i32) {
+    var u0: ();
+    u0 := ignore<i32>(5i32);
+    var u1: ();
+    u1 := ignore<u8>(7u8);
+    return (42i32)
+}

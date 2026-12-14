@@ -1,0 +1,12 @@
+{
+  "question": "Do references, arrays, slices, tuples, function, closure and logic-function types read?",
+  "spec": [
+    "syntax.type"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: &mut [u32; 4], s: &[u8], g: fn(u32) -> u32, t: (u32, bool), c: |u32| -> u32) {}\nlogic fn h(k: Nat -> Nat) -> Nat { k(0) }\n"
+  }
+}

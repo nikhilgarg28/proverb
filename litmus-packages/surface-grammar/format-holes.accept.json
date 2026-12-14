@@ -1,0 +1,12 @@
+{
+  "question": "Is each hole of a formatting literal a place with an optional format?",
+  "spec": [
+    "syntax.lex.format"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct P { x: u32 }\nfn f(p: P, n: u32) {\n    debug!(f\"x = {p.x:>4}, n = {n:#x}, braces {{}}\");\n}\n"
+  }
+}

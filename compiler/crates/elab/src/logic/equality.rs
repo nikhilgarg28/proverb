@@ -258,6 +258,13 @@ impl Context<'_> {
         let Some(proposition) = args.first() else {
             return Err(unsupported(expression, "this proof"));
         };
+        // `prove!(E === unfold!(E))` (`logic.unfold.application`): the
+        // checked definition equation of the opened call.
+        if args.len() == 1
+            && let Some(eq) = self.unfolding_equation(*proposition)?
+        {
+            return Ok(eq);
+        }
         let ty = self.proposition(*proposition)?;
         if args.get(1).is_some_and(|w| w.kind() == K::ComputeProof) {
             let source = one(*proposition)?;
@@ -280,6 +287,33 @@ impl Context<'_> {
                 proposition.span(),
             ))
         })
+    }
+    /// The definition equation of `E === unfold!(E)`, when `proposition`
+    /// is written so with the same call on both sides.
+    fn unfolding_equation(&mut self, proposition: Node<'_>) -> Result<Option<Term>> {
+        let mut p = proposition;
+        while matches!(p.kind(), K::ParenExpr | K::Block | K::ExprStmt) && children(p).len() == 1 {
+            p = children(p)[0];
+        }
+        let parts = children(p);
+        let [lhs, rhs] = parts.as_slice() else {
+            return Ok(None);
+        };
+        let op: String = p
+            .children()
+            .filter(|t| t.is_token())
+            .map(|t| t.text(self.text))
+            .collect();
+        if p.kind() != K::BinExpr || op != "===" || rhs.kind() != K::UnfoldExpr {
+            return Ok(None);
+        }
+        let call = one(*rhs)?;
+        if lhs.text(self.text).split_whitespace().collect::<String>()
+            != call.text(self.text).split_whitespace().collect::<String>()
+        {
+            return Ok(None);
+        }
+        Ok(Some(self.unfold(call)?))
     }
     pub(super) fn inferred_block(&mut self, block: Node<'_>) -> Result<Term> {
         let rewrites = self.rewrites.len();

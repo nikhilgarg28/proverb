@@ -1434,3 +1434,66 @@ The 5,000-trait-call Core control uses 0.20% fewer instructions than
 `4015b64f`, an ordinary scope check uses 0.014% fewer and the 800-helper
 source elaboration control uses 0.060% more. Wall samples are retained in
 `perf/log.jsonl`.
+
+### 2026-12-08, compiler foundations handoff after #109
+
+[#106](https://github.com/nikhilgarg28/proverb/pull/106) and
+[#50](https://github.com/nikhilgarg28/proverb/pull/50) landed the checked
+logical inputs and proof results for primitive `Token<R>` and the
+represented permission-transfer paths. The independent checkers preserve
+the selected Resource witness, carrier, location and contribution.
+[#109](https://github.com/nikhilgarg28/proverb/pull/109) landed structural
+models and field projections for lifetime-indexed runtime records. An ordinary
+runtime call can require `@Dead(key)` for its exact index. The scalar relay
+rejects the wrong proof and runs on C, Cranelift and LLVM in both profiles.
+The detailed checkout-independent record lives in
+[the lifetime task](std-lifetime-build.md).
+
+The first unfinished compiler change is in this branch. It lets lowering
+use the source declaration of a checked logical call result as a runtime
+record's index. Both the record type and the resource call refer to that
+binding. The focused source regression
+[`a_runtime_backing_uses_a_returned_logical_index`](../compiler/crates/elab/tests/logical.rs)
+builds a linear generic backing in the call's expected type and consumes it
+with the matching death proof. It uses the fixture
+[`std-lifetime-resource-contract.prvb`](../compiler/crates/elab/tests/std-lifetime-resource-contract.prvb)
+through the standard-source test loader. The positive Rust elaboration and
+Core check have passed. The backing case still needs its own negative
+tests, emitted-Core check in Lean, backend validation and performance
+measurement.
+
+1. Extend that source regression to return an indexed backing into a named
+   local and pass it onward. Reject another key's backing with correct proof
+   for the selected key, and reject another key's proof with the correct
+   backing. Check that an alias preserves the actual key and that a stale
+   or out-of-scope binder cannot be reused. Verify the emitted Core in Lean
+   and run the backend/profile matrix before making the build PR ready.
+2. Complete public `Lent` and reclaim with a real loan. Lend storage,
+   mutate it through `RefMut`, end the lifetime, and reclaim its latest
+   contents. Reject reclaim before End, wrong-key evidence, double reclaim,
+   and access after End. Migrate public `Alive` and the remaining lifetime
+   bindings to the checked resource representation and finish the general
+   permission transfers and Fungible checks those clients exercise.
+3. Resume generic `using`, `Scope`, `Lend` and `LendMut` under
+   [#102](https://github.com/nikhilgarg28/proverb/pull/102). Keep the pending
+   borrow-mode choices in the design stream. Exercise an ordinary scope with
+   observable cleanup and check the pinned token on every exit.
+4. Continue with accepted Try and cleanup, executable roots and allocator
+   integration, proved arithmetic and casts, and then the library backlog
+   above. The paused snapshot/model work stays on
+   [#98](https://github.com/nikhilgarg28/proverb/pull/98).
+
+From the repository root, the focused check is:
+
+```sh
+(cd lean && lake build proof-kernel)
+export PROVERB_PROOF_KERNEL="$PWD/lean/.lake/build/bin/proof-kernel"
+cd compiler
+cargo test -p proverb-elab --test logical a_runtime_backing_uses_a_returned_logical_index -- --exact
+```
+
+Use Cranelift during development and the full C, Cranelift and LLVM
+matrix in development and release before publishing a completed Core or
+lowering checkpoint. Record matched performance measurements. The last
+`#109` repository CI run failed. Check the new run separately from the
+passing local repository and PR guards.

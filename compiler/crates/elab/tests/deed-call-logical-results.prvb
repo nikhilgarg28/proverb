@@ -1,0 +1,19 @@
+use std::perm::{Asset, Deed};
+
+fn check_and_forward<R: ?Discard + Charter, T>(
+    number: T, unused: T, asset: Asset<R>, value: R, owned: Deed<R>(asset, value)
+) -> (kept: R, valid: @(R::valid(kept)), forwarded: Deed<R>(asset, kept), data: T) {
+    let valid = Deed<R>::validate(&owned);
+    (value, valid, owned, number)
+}
+
+fn worker<R: ?Discard + Charter>(number: u32) -> u32 {
+    let (asset, owned) = Deed<R>::create(R::empty(), R::valid_empty());
+    let (value, valid, forwarded, answer) = check_and_forward<R, u32>(number, 0, asset, R::empty(), owned);
+    let (other_asset, other_deed) = Deed<R>::create(value, valid);
+    let forwarded_valid = Deed<R>::validate(&forwarded);
+    let (third_asset, third_deed) = Deed<R>::create(value, forwarded_valid);
+    answer
+}
+
+fn main() -> u32 { worker<Piece>(42) }

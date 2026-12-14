@@ -10,14 +10,14 @@ struct Wrap<T> { value: T }
 impl Good for u32 {
     logic fn ok(n: Nat) -> Prop { n === n }
     logic fn law(n: Nat) -> @(Self::ok(n)) {
-        rewrite Self::ok(n) => (n === n) using unfold!(Self::ok(n));
+        rewrite Self::ok(n) => (n === n) using prove!(Self::ok(n) === unfold!(Self::ok(n)));
         _
     }
 }
 impl<T: Good> Good for Wrap<T> {
     logic fn ok(n: Nat) -> Prop { T::ok(n) }
     logic fn law(n: Nat) -> @(Self::ok(n)) {
-        rewrite Self::ok(n) => T::ok(n) using unfold!(Self::ok(n));
+        rewrite Self::ok(n) => T::ok(n) using prove!(Self::ok(n) === unfold!(Self::ok(n)));
         T::law(n)
     }
 }

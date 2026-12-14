@@ -3,5 +3,5 @@
 
 fn bad(x: f32) {
     let y = x + 0.0;
-    prove(snap(y) === snap(x)); //~ error[P0312]: nothing is known about float arithmetic
+    prove!(snap!(y) === snap!(x)); //~ error[P0312]: nothing is known about float arithmetic
 }

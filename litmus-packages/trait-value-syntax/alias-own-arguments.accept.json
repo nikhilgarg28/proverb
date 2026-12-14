@@ -1,0 +1,11 @@
+{
+  "question": "Does an alias with a parameter match with its own arguments written, naming no hidden type?",
+  "spec": [
+    "syntax.any.pattern"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype Node<a: AllocId> = Any<|S: Show| -> BoxIn<a, S>>;\n\nfn first<a: AllocId>(d: &Node<a>) -> u32 {\n    let Node<a>(b) = d;\n    b.show()\n}\n"
+  }
+}

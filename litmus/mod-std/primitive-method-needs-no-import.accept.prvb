@@ -2,3 +2,4 @@
 //~ spec: mod.std.builtin
 
 fn bump(n: u32) -> u32 { n.wrapping_add(1u32) }
+//~ run: bump(4294967295) => 0

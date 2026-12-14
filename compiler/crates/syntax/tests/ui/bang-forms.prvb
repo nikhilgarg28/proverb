@@ -1,0 +1,6 @@
+fn a(x: u32) { assert!(); }
+fn b(x: u32) { assert_eq!(x); }
+fn c(x: u32) { assert!(x == 1, "one", "two"); }
+fn d(x: u32) { debug!("plain"); }
+fn e(x: u32) { let s = std::snap!(x); }
+fn f() { held! x; }

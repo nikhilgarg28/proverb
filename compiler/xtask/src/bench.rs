@@ -291,8 +291,8 @@ fn generate(spec: &Spec) -> Program {
         prog.fns.push(FnDecl {
             trusted: None,
             intrinsic: None,
-            resource_step: false,
-            token_contract: None,
+            permission_step: false,
+            deed_contract: None,
             lresults: Vec::new(),
             ret_mode: proverb_core::Mode::Val,
             typed_postcondition: None,
@@ -411,6 +411,9 @@ pub fn one(args: &[String]) -> bool {
     }
     if which == "types" {
         return one_types(Path::new(file), threads, runs);
+    }
+    if which == "imports" {
+        return one_imports(Path::new(file), threads, runs);
     }
     if which == "elab" {
         return one_elab(Path::new(file), threads, runs);
@@ -621,6 +624,198 @@ fn one_resolve(dir: &Path, threads: usize, runs: usize) -> bool {
     true
 }
 
+/// A package of modules for name resolution of imports (RFC 0050): 50
+/// library modules of 40 public functions, and 50 user modules of 40
+/// functions making 5 calls each into them, 10,000 calls in all. `named`
+/// imports what each user module calls, `use crate::lib3::{l3f0, l3f7};`;
+/// otherwise each call is qualified, `crate::lib3::l3f7()`.
+fn imports_package(dir: &Path, named: bool) -> PathBuf {
+    const LIBS: usize = 50;
+    const FNS: usize = 40;
+    const USERS: usize = 50;
+    const CALLS: usize = 5;
+    let out = dir.join(if named {
+        "imports-named"
+    } else {
+        "imports-qualified"
+    });
+    let _ = fs::remove_dir_all(&out);
+    let src = out.join("src");
+    fs::create_dir_all(&src).expect("target/bench is writable");
+    fs::write(
+        out.join("Proverb.toml"),
+        "[package]\nname = \"imports\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("target/bench is writable");
+    let mut root = String::new();
+    for l in 0..LIBS {
+        root.push_str(&format!("mod lib{l};\n"));
+        let mut text = String::new();
+        for f in 0..FNS {
+            text.push_str(&format!("pub fn l{l}f{f}(x: u32) -> u32 {{ x }}\n"));
+        }
+        fs::write(src.join(format!("lib{l}.prvb")), text).expect("target/bench is writable");
+    }
+    for u in 0..USERS {
+        root.push_str(&format!("mod user{u};\n"));
+        let mut calls = Vec::new();
+        for g in 0..FNS {
+            let mut one = Vec::new();
+            for c in 0..CALLS {
+                let k = u * FNS * CALLS + g * CALLS + c;
+                one.push((k * 7 % LIBS, k * 13 % FNS));
+            }
+            calls.push(one);
+        }
+        let mut text = String::new();
+        if named {
+            let mut used: std::collections::BTreeMap<usize, std::collections::BTreeSet<usize>> =
+                std::collections::BTreeMap::new();
+            for &(l, f) in calls.iter().flatten() {
+                used.entry(l).or_default().insert(f);
+            }
+            for (l, fs) in &used {
+                let names: Vec<String> = fs.iter().map(|f| format!("l{l}f{f}")).collect();
+                text.push_str(&format!("use crate::lib{l}::{{{}}};\n", names.join(", ")));
+            }
+        }
+        for (g, one) in calls.iter().enumerate() {
+            let mut body = String::from("x");
+            for &(l, f) in one {
+                body = if named {
+                    format!("l{l}f{f}({body})")
+                } else {
+                    format!("crate::lib{l}::l{l}f{f}({body})")
+                };
+            }
+            text.push_str(&format!("pub fn g{g}(x: u32) -> u32 {{ {body} }}\n"));
+        }
+        fs::write(src.join(format!("user{u}.prvb")), text).expect("target/bench is writable");
+    }
+    fs::write(src.join("lib.prvb"), root).expect("target/bench is writable");
+    out
+}
+
+/// Name resolution's measured call on organized modules; see `measured`.
+#[inline(never)]
+fn measured_imports(
+    sources: Vec<proverb_resolve::PackageSource>,
+    parsed: Vec<proverb_syntax::Parsed>,
+    organization: Vec<Option<proverb_resolve::organization::ModuleInput>>,
+    threads: usize,
+) -> proverb_resolve::Resolved {
+    let edges = sources
+        .iter()
+        .filter(|s| !s.standard)
+        .map(|_| proverb_resolve::CrateEdges::default())
+        .collect();
+    proverb_resolve::resolve_organized(sources, parsed, organization, edges, threads)
+}
+
+/// One measurement of name resolution on the organized package in `dir`,
+/// with the standard library. Reading and parsing are not measured.
+fn one_imports(dir: &Path, threads: usize, runs: usize) -> bool {
+    let cfg = proverb_syntax::configuration::Configuration::default();
+    let read = || {
+        let own = proverb_resolve::organization::read_crate(
+            dir,
+            &dir.join("src/lib.prvb"),
+            "imports",
+            &cfg,
+        )?;
+        let std = proverb_resolve::organized_standard(proverb_target::Target::host());
+        let sources = vec![own.source, std.source];
+        let mut parsed = own.parsed;
+        parsed.extend(std.parsed);
+        let mut organization: Vec<_> = own.modules.into_iter().map(Some).collect();
+        organization.extend(std.modules.into_iter().map(Some));
+        Ok::<_, std::io::Error>((sources, parsed, organization))
+    };
+    let started = Instant::now();
+    let mut best = f64::MAX;
+    let mut errors = 0;
+    for _ in 0..runs {
+        let (sources, parsed, organization) = match read() {
+            Ok(input) => input,
+            Err(e) => {
+                eprintln!("error: {}: {e}", dir.display());
+                return false;
+            }
+        };
+        let t = Instant::now();
+        let resolved = measured_imports(sources, parsed, organization, threads);
+        best = best.min(t.elapsed().as_secs_f64());
+        errors = resolved.errors();
+        if started.elapsed().as_secs_f64() > 1.0 {
+            break;
+        }
+    }
+    let out = json!({
+        "parse_ms": 0.0,
+        "check_ms": best * 1e3,
+        "rss_kb": peak_rss_kb(),
+        "accepted": errors == 0,
+        "errors": errors,
+    });
+    println!("{out}");
+    true
+}
+
+/// Name resolution of named imports against qualified paths on the same
+/// calls (RFC 0050: within 1.5 times), printed and logged.
+fn bench_imports(dir: &Path, exe: &Path) -> Option<Vec<Value>> {
+    let mut entries = Vec::new();
+    let mut times = Vec::new();
+    for named in [false, true] {
+        let package = imports_package(dir, named);
+        let program = if named {
+            "imports-named"
+        } else {
+            "imports-qualified"
+        };
+        let out = Command::new(exe)
+            .arg("bench-one")
+            .arg(&package)
+            .args(["imports", "1"])
+            .output()
+            .ok()?;
+        let m: Value = serde_json::from_slice(&out.stdout).ok()?;
+        let ms = m["check_ms"].as_f64()?;
+        if m["errors"] != json!(0) {
+            eprintln!("error: {program} has {} errors", m["errors"]);
+            return None;
+        }
+        println!(
+            "{:<8} {:>7} {:>9} {:<10} {:>7} {:>10} {:>10.2} {:>12} {:>9.1}   ({program})",
+            "imports",
+            100,
+            10_000,
+            "resolve",
+            1,
+            "",
+            ms,
+            "",
+            m["rss_kb"].as_f64().unwrap_or(0.0) / 1024.0,
+        );
+        times.push(ms);
+        entries.push(json!({
+            "stage": "resolve",
+            "program": program,
+            "files": 101,
+            "calls": 10_000,
+            "threads": 1,
+            "check_ms": round(ms),
+            "rss_kb": m["rss_kb"],
+            "instructions": instructions(exe, dir, &package, "imports"),
+        }));
+    }
+    println!(
+        "named imports take {:.2} times as long as qualified paths",
+        times[1] / times[0]
+    );
+    Some(entries)
+}
+
 /// Type checking's measured call; see `measured`.
 #[inline(never)]
 fn measured_types(resolved: &proverb_resolve::Resolved, threads: usize) -> proverb_types::Checked {
@@ -791,13 +986,19 @@ fn bench_package(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
     Some(entries)
 }
 
-/// Source text for the parser: every litmus program, one after another,
-/// repeated until there are at least `bytes` of it. A file is a list of
-/// declarations, so the whole is one long file.
+/// Source text for the parser: every litmus program the parser accepts,
+/// one after another, repeated until there are at least `bytes` of it. A
+/// file is a list of declarations, so the whole is one long file. A program
+/// that expects a syntax error (`//~ error[P00..]`, the parser's codes) is
+/// left out: the measure is of the parser on programs it accepts.
 fn source(root: &Path, bytes: usize) -> String {
     let mut once = String::new();
     for path in crate::repo::files(&root.join("litmus"), "prvb") {
-        once.push_str(&fs::read_to_string(&path).unwrap_or_default());
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        if text.contains("//~ error[P00") {
+            continue;
+        }
+        once.push_str(&text);
         once.push('\n');
     }
     let mut text = String::with_capacity(bytes + once.len());
@@ -943,6 +1144,12 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
     }
     if only.is_none_or(|o| o == "package") {
         match bench_package(root, &dir, &exe) {
+            Some(entries) => results.extend(entries),
+            None => ok = false,
+        }
+    }
+    if only.is_none_or(|o| o == "imports") {
+        match bench_imports(&dir, &exe) {
             Some(entries) => results.extend(entries),
             None => ok = false,
         }

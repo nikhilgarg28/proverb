@@ -1,5 +1,5 @@
 {
-  "question": "Does cfg_attr select an attribute while cfg! yields a Boolean?",
+  "question": "Does `#[cfg_attr(p, attributes)]` select an attribute while cfg! yields a Boolean?",
   "spec": [
     "cfg.helpers",
     "builtin.syntax"

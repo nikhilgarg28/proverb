@@ -1,0 +1,19 @@
+# cargo-nextest (https://nexte.st): `cargo nextest run --workspace` runs the
+# tests of every test binary side by side, where `cargo test` runs the
+# binaries one after another, so one long test no longer holds up the rest.
+# `cargo test --workspace` still works and runs the same tests.
+
+[profile.default]
+# Report a test as slow after a minute (it keeps running): the slow ones
+# are where the loop loses time, and they show up in every run.
+slow-timeout = { period = "60s" }
+# Run everything and list every failure at the end.
+fail-fast = false
+final-status-level = "slow"
+
+[profile.ci]
+slow-timeout = { period = "60s" }
+fail-fast = false
+final-status-level = "slow"
+# CI logs show only failures and slow tests.
+status-level = "fail"

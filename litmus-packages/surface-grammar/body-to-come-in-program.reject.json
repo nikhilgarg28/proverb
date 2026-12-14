@@ -1,0 +1,16 @@
+{
+  "question": "Is a body written `{ .. }` rejected outside the standard library?",
+  "spec": [
+    "syntax.body-to-come"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() -> u32 { .. }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a body to come is written only in `std`"
+  }
+}

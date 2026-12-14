@@ -100,9 +100,10 @@ receiver.
 r[values.element.move]
 An element of a built-in array or slice is never moved out. It is copied if
 its type is `Copy`, borrowed, named by an alias, or exchanged by a function
-that takes it by `&mut`, as `replace` and `swap` do. `v[i] = e;` drops the
-old value and puts `e` in its place; that is an error if the old value is
-linear, as for a field ([values.open.assign](#open-and-whole)).
+that takes it by `&mut`, as `replace` and `swap` do. `v[i] = e;` puts `e`
+in its place and then drops the old value, since an element never lacks a
+value (proposed, RFC 0067); that is an error if the old value is linear, as
+for a field ([values.open.assign](#open-and-whole)).
 
 ```
 let a = names[0];                        // reject: values.element.move (String is not Copy)
@@ -167,8 +168,11 @@ except that an owned plain local with no outstanding borrow may be whole
 on one path and moved-out on another. Such a local is unavailable after
 the merge: a read, borrow or by-value use requires initialization on every
 reaching path. It may be ended or reinitialized under the ordinary
-assignment rules. Nonplain and borrowed places still require agreement.
-There are no run-time drop flags.
+assignment rules. An owned local that is not plain, with no outstanding
+borrow, may also be whole on some paths and moved-out on others: each
+path that has it whole drops it at its end, before the paths meet, and it
+is unavailable after the merge. Other nonplain places, and borrowed
+places, still require agreement. There are no run-time drop flags.
 
 r[values.open.enum]
 An enum place has no open state. A payload leaves an enum only through a
@@ -185,8 +189,11 @@ A `match` scrutinee has a mode. By value, the arm's bindings are moved out.
 With `&` or `&mut`, the arm's bindings are borrows that last for the arm.
 
 r[values.match.move]
-A by-value `match` on a place moves the scrutinee only in arms whose pattern
-binds something by value. In other arms the place is untouched.
+A by-value `match` on a place moves the scrutinee in arms whose pattern
+binds something by value. If its type is not plain and some arm moves it,
+every arm moves it, and an arm drops the part of the payload its pattern
+does not bind when the arm ends. Otherwise the place is untouched in arms
+that bind nothing by value.
 
 r[values.match.assign]
 In an arm of a `match &mut` whose pattern binds no names, the whole
@@ -302,7 +309,7 @@ access ends.
 ```
 fn first_mut(v: &mut Vec<u32>) -> (e: &mut u32)
     needs(@(v.len() > 0))
-    gives(@(e === v[0]), @(final(v) === v.update(0, final(e))))
+    gives(@(e === v[0]), @(final!(v) === v.update(0, final!(e))))
 {
     let e = &mut v[0];
     e

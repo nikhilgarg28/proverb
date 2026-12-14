@@ -1,7 +1,7 @@
 {
   "logical_definitions": [
     {
-      "name": "$source opaque type 11",
+      "name": "$source opaque type 9",
       "type": {
         "sort": {
           "level": 1
@@ -36,11 +36,11 @@
               "mode": "Shr",
               "ty": {
                 "Perm": [
-                  "Token",
+                  "Deed",
                   {
                     "App": [
                       {
-                        "Const": "std::lifetime::exclusive contribution"
+                        "Const": "std::lifetime::exclusive stake"
                       },
                       {
                         "Var": "k"
@@ -84,7 +84,7 @@
   "enums": [],
   "perms": [
     [
-      "Token",
+      "Deed",
       true
     ]
   ],

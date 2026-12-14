@@ -1,0 +1,29 @@
+// Slice patterns on arrays: prefix, suffix, nested literals and bindings.
+// The old path does not lower these patterns.
+//~ exit 42
+fn ends(a: [u32; 4]) -> u32 {
+    match a {
+        [0, ..] => 1,
+        [x, .., 9] => x,
+        [_, y, ..] => y,
+    }
+}
+
+fn first_flag(a: [bool; 3]) -> u32 {
+    let [f, _, _] = a;
+    if f { 1 } else { 2 }
+}
+
+fn shape(a: [u32; 2]) -> u32 {
+    if let [1..=5, b] = a { b } else { 0 }
+}
+
+fn main() -> u32 {
+    if ends([0, 1, 2, 3]) == 1 && ends([5, 1, 2, 9]) == 5 && ends([5, 7, 2, 3]) == 7
+        && first_flag([true, false, false]) == 1 && shape([3, 8]) == 8 && shape([6, 8]) == 0
+    {
+        42
+    } else {
+        0
+    }
+}

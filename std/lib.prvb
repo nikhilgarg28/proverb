@@ -4,14 +4,19 @@ pub mod logical;
 pub mod prim;
 #[path = "alloc/alloc.prvb"]
 pub mod alloc;
+#[path = "any/any.prvb"]
+pub mod any;
 #[path = "boxed/boxed.prvb"]
 pub mod boxed;
-#[path = "class/drop.prvb"]
-pub mod class;
+#[path = "marker/drop.prvb"]
+pub mod marker;
 #[path = "clone/clone.prvb"]
 pub mod clone;
 #[path = "cmp/cmp.prvb"]
 pub mod cmp;
+// `()` and tuples of 1 to 12 components compare (`gen.std.tuple-impl`).
+#[path = "tuple/tuple.prvb"]
+mod tuple;
 #[path = "fmt/fmt.prvb"]
 pub mod fmt;
 #[path = "hash/hash.prvb"]
@@ -25,6 +30,10 @@ pub mod lifetime;
 pub mod mem;
 #[path = "ops/ops.prvb"]
 pub mod ops;
+// In this layout `ops` is one file, so its ranges are a module of their
+// own; as a package, `std/ops/` is one module and `Range` is `std::ops::Range`.
+#[path = "ops/range.prvb"]
+pub mod range;
 #[path = "option/option.prvb"]
 pub mod option;
 #[path = "perm/perm.prvb"]

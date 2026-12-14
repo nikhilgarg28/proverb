@@ -1,0 +1,12 @@
+{
+  "question": "Is a trait with both bounds as supertraits accepted where naming one trait twice is not?",
+  "spec": [
+    "gen.any.type",
+    "core.any.type"
+  ],
+  "rfc": "0022",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Into<T> { fn into(self) -> T; }\ntrait IntoBoth: Into<u32> + Into<u64> {}\n\nfn keep(d: Any<|S: IntoBoth| -> Box<S>>) {}\n"
+  }
+}

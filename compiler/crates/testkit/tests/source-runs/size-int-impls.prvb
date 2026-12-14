@@ -1,0 +1,17 @@
+//~ exit 21
+// `isize` and `i64` are distinct types on a 64-bit target, so each may have
+// its own implementation of a trait (`core.syntax.types`).
+trait Tag {
+    fn tag(&self) -> u32;
+}
+impl Tag for i64 {
+    fn tag(&self) -> u32 { 1 }
+}
+impl Tag for isize {
+    fn tag(&self) -> u32 { 20 }
+}
+fn main() -> u32 {
+    let a: i64 = 5;
+    let b: isize = 5;
+    if a.tag() == 1 && b.tag() == 20 { 21 } else { 0 }
+}

@@ -1,0 +1,12 @@
+{
+  "question": "Is a `//` comment, at the end of a line or on its own, passed over like white space?",
+  "spec": [
+    "syntax.lex.tokens"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "// a line of its own\nfn f() -> u32 { 1u32 } // after a declaration\n"
+  }
+}

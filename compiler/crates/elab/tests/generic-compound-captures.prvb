@@ -2,12 +2,12 @@ use std::logical::ModelOf;
 logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }
 logic fn next(n: Nat) -> Nat { n + 1 }
 logic fn learned(n: Nat, version: Nat) -> @(next(n) === n + 1 && same<Nat>(version, version)) {
-    prove(next(n) === n + 1) by unfold!(next(n));
-    rewrite same<Nat>(version, version) => version === version using unfold!(same<Nat>(version, version));
+    prove(next(n) === n + 1) by prove!(next(n) === unfold!(next(n)));
+    rewrite same<Nat>(version, version) => version === version using prove!(same<Nat>(version, version) === unfold!(same<Nat>(version, version)));
     _
 }
 fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x, r))) {
-    rewrite same<ModelOf<T>>(x, x) => x === x using unfold!(same<ModelOf<T>>(x, x));
+    rewrite same<ModelOf<T>>(x, x) => x === x using prove!(same<ModelOf<T>>(x, x) === unfold!(same<ModelOf<T>>(x, x)));
     x
 }
 fn carry<T: ?Discard>(value: T, n: u32, branch: bool) -> (r: T)

@@ -1,0 +1,16 @@
+pub trait Assurance {
+    type Token: ?Discard;
+}
+pub struct Asserted {}
+impl Assurance for Asserted {
+    type Token = Abort;
+}
+
+fn guarded<A: Assurance>(x: u32) -> u32 needs(&A::Token) { x }
+fn caller(x: u32) -> u32 needs(&Abort) { guarded<Asserted>(x) }
+
+fn halve(n: u32) -> (q: u32, rem: u32)
+    gives(@(n === 2 * q + rem), @(rem < 2))
+{ (n / 2, n % 2) }
+
+fn mismatch(x: u32) -> u32 needs(&Abort) { let y: Heap = x; y }

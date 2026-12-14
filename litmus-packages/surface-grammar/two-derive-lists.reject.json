@@ -1,0 +1,17 @@
+{
+  "question": "Is a second `#[derive(..)]` list on one declaration rejected?",
+  "spec": [
+    "syntax.attr"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Copy)]\n#[derive(Clone)]\nstruct S {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a declaration has one `#[derive(..)]` list",
+    "stage": "syntax"
+  }
+}

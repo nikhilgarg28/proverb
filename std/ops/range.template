@@ -1,0 +1,57 @@
+// Ranges (`ops.range`, RFC 0041), and how each integer type steps
+// through one. `range.prvb` is made from this file by `cargo xtask std`:
+// the lines after `//#each` once for each integer type, with the
+// placeholders of `prim/int.template`.
+
+use std::option::Option;
+use std::iter::Iterator;
+use std::logical::ModelOf;
+
+// The integers from `start` up to, not including, `end`: what `a..b`
+// builds as an expression. `for i in a..b` steps it like any iterator
+// (`ops.for.iter`); `let mut r = a..b; for i in &mut r` steps `r` in place,
+// so the loop can state facts about `r` (`ops.for.place`).
+#[attr(Lang { item: "range" })]
+pub struct Range<T> {
+    pub start: T,
+    pub end: T,
+}
+//#each
+
+// A range of `{T}`s counts up by one (`ops.range`): a step takes `start`
+// and moves it on, until `start` reaches `end`; from where a loop starts
+// it, `start` only moves up and `end` stays. `next` and the laws restate
+// their signatures with `step` and `within` unfolded one layer
+// (`gen.trait.contract.restate`, `logic.unfold.signature`), so a loop
+// over a range knows `a <= i && i < b`.
+impl Iterator for Range<{T}> {
+    type Item = {T};
+    type Needs = ();
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<{T}>>, a: ModelOf<Self>) -> Prop {
+        if b.start < b.end {
+            item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
+        } else {
+            item === None && a === b
+        }
+    }
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
+        o.start <= n.start && n.end === o.end
+    }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
+    logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<{T}>>,
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
+    fn next(&mut self) -> (item: Option<{T}>)
+        needs(&())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if h: self.start < self.end {
+            let i = self.start;
+            // proved: `start < end <= MAX`, so `start + 1` fits
+            self.start = self.start + 1;
+            Some(i)
+        } else {
+            None
+        }
+    }
+}

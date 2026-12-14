@@ -6,7 +6,7 @@ r[mem.model]
 Memory is a set of allocation blocks. An address (`Addr`, opaque) is a block
 and a byte offset within it. A pointer never leaves its block by
 arithmetic. There are no casts between pointers and integers. `Addr::NULL`
-is an address that no pointer has. Allocation locations and cell identities
+is an address that no pointer has. Allocation assets and cell identities
 are distinct from their placement at observable target addresses. Distinct
 zero-sized cells, and old and new allocations after address reuse, may
 have equal runtime addresses without equal logical identities. Pointer
@@ -25,7 +25,7 @@ paths erase; they add no pointer word, payload byte or runtime counter.
 
 r[mem.cell.origin]
 A new logical storage region gets an opaque origin and its initial
-ownership together, from a library resource step built over Create. One
+ownership together, from a library permission step built over Create. One
 origin identifies the region; slots and paths identify its cells. Each
 creation is fresh over the entire execution, including repeated entries
 and regions whose permissions have all been consumed. The step may create
@@ -47,10 +47,10 @@ There is no address-of operator on a local. A local is lent as a pointer
 and a permission only through `with_cell`
 ([mem.lend](#lending-places-as-pointers)).
 
-## Tokens for memory
+## Deeds for memory
 
-r[mem.tokens]
-The memory module defines these permissions over one heap resource. The
+r[mem.deeds]
+The memory module defines these permissions over one heap charter. The
 stored value is state ([perm.state](08-permissions.md)).
 
 Each cell and range permission also carries the logical origin and slot
@@ -69,10 +69,10 @@ permissions do not apply to a pointer retaining a different view.
 | `UninitCells<T>(a, s)` | The cells from base `a` whose indices are in the set `s`, uninitialized | none |
 
 r[mem.frac]
-A fraction of 1 allows writing. Any fraction allows reading. A token splits
+A fraction of 1 allows writing. Any fraction allows reading. A deed splits
 into fractions that sum to it, and fractions for the same logical cell
 rejoin. Two fractions for that cell agree on its value. Equal physical
-addresses alone never permit rejoining or exchanging fractions. `halves` splits a token in two
+addresses alone never permit rejoining or exchanging fractions. `halves` splits a deed in two
 and `whole` rejoins two halves; both are library steps over Split and
 Join.
 
@@ -126,7 +126,7 @@ alignment proof and returns a typed region view plus authority for its
 `n` uninitialized logical cells. The returned view fixes the identity of
 the typed pointers used with those permissions. `as_bytes` consumes every
 cell's authority in that view and returns the corresponding byte view and
-byte range. These resource steps have no runtime effect; initialized
+byte range. These permission steps have no runtime effect; initialized
 memory cannot be retyped.
 
 For zero-sized `T`, `as_cells` creates a fresh logical region and its
@@ -147,7 +147,7 @@ turn equality of byte addresses into equality of distinct cell identities.
 
 r[mem.abandon]
 `abandon` gives up the value in a cell without reading it. It is a trusted
-resource step with no run-time effect: the cell becomes uninitialized, and
+permission step with no run-time effect: the cell becomes uninitialized, and
 what the stored value held is returned.
 
 ```
@@ -266,7 +266,7 @@ allocator may abort instead.
 ## Derived operations
 
 r[mem.derived]
-These are resource steps derived from Split and Join. They cost nothing at
+These are permission steps derived from Split and Join. They cost nothing at
 run time.
 
 ```
@@ -287,25 +287,25 @@ contract that is assumed.
 ```
 fn init<T: ?Discard>(p: Ptr<T>, x: T)
     needs(Uninit<T>(p.addr))
-    gives(filled: PointsTo<T>(p.addr, 1), @(filled.value === snap(x)))
+    gives(filled: PointsTo<T>(p.addr, 1), @(filled.value === snap!(x)))
 fn take<T: ?Discard>(p: Ptr<T>) -> (x: T)
     needs(cell: PointsTo<T>(p.addr, 1))
-    gives(Uninit<T>(p.addr), @(snap(x) === cell.value))
+    gives(Uninit<T>(p.addr), @(snap!(x) === cell.value))
 
 fn cell_ref<T: ?Discard>(p: Ptr<T>) -> (e: &T)
     needs(c: &PointsTo<T>(p.addr, f))
-    gives(@(snap(e) === c.value))
+    gives(@(snap!(e) === c.value))
 fn cell_mut<T: ?Discard>(p: Ptr<T>) -> (e: &mut T)
     needs(c: &mut PointsTo<T>(p.addr, 1))
-    gives(@(snap(e) === c.value), @(final(c).value === snap(final(e))))
+    gives(@(snap!(e) === c.value), @(final!(c).value === snap!(final!(e))))
 
 fn range_at<T: ?Discard>(p: Ptr<T>, i: usize) -> (e: &T)
     needs(r: &Range<T>(p.addr, lo, hi, f), @(lo <= i && i < hi))
-    gives(@(snap(e) === r.values[i - lo]))
+    gives(@(snap!(e) === r.values[i - lo]))
 fn range_at_mut<T: ?Discard>(p: Ptr<T>, i: usize) -> (e: &mut T)
     needs(r: &mut Range<T>(p.addr, lo, hi, 1), @(lo <= i && i < hi))
-    gives(@(snap(e) === r.values[i - lo]),
-          @(final(r).values === r.values.update(i - lo, snap(final(e)))))
+    gives(@(snap!(e) === r.values[i - lo]),
+          @(final!(r).values === r.values.update(i - lo, snap!(final!(e)))))
 fn range_slice, range_slice_mut             // the same, yielding &[T] and &mut [T]
 
 fn move_range<T: ?Discard>(src: Ptr<T>, dst: Ptr<T>, n: usize)
@@ -332,12 +332,12 @@ fn with_cell<T: ?Discard, R: ?Discard>(x: &mut T, f: |p: Ptr<T>, c: Cell<T>(p.ad
 ```
 
 r[mem.lend.slice]
-A corresponding `with_raw` lends a slice as a pointer and a range token.
+A corresponding `with_raw` lends a slice as a pointer and a range deed.
 
 ## Inline storage
 
 r[mem.inline]
-Memory tokens retain a cell's identity and address and cannot describe storage that moves
+Memory deeds retain a cell's identity and address and cannot describe storage that moves
 with its struct. Storage that is sometimes uninitialized and lives inside a
 struct is a union ([types.union](02-types.md)): `union Slot<T> { Empty,
 Full(T) }`. Its fill state is the logical tag, which moves with the value.
@@ -374,7 +374,7 @@ impl<a: AllocId, T: ?Discard> VecIn<a, T> {
     fn deinit<A: Allocator<a>>(self, alloc: &mut A) needs(@(self.len == 0))
 }
 impl<a: AllocId, T> VecIn<a, T> {
-    fn clear(&mut self) gives(@(final(self).len == 0))
+    fn clear(&mut self) gives(@(final!(self).len == 0))
 }
 ```
 
@@ -399,8 +399,8 @@ impl<T> Drop for Vec<T> {
 r[mem.containers.release]
 A value is returned to its allocator in one of two ways. Its `deinit` runs
 at run time and drops what the value contains. Where the allocator's `free`
-is itself a resource step, as a bump arena's is, the value may instead be
-*released*: its `Held` is taken apart by a resource step that returns each
+is itself a permission step, as a bump arena's is, the value may instead be
+*released*: its `Held` is taken apart by a permission step that returns each
 allocation, and no code runs. A type offers this by implementing
 `Dissolve`. An allocator accepts any value for `deinit`; only release needs
 `Dissolve`.
@@ -409,7 +409,7 @@ allocation, and no code runs. A type offers this by implementing
 trait Dissolve<a: AllocId> {
     logic fn blocks(h: Snap<Self>) -> Nat;                 // how many allocations the value owns
     logic fn dissolve(h: Held<Self>, book: &mut Book<a>)
-        gives(@(final(book).outstanding() + blocks(h) === book.outstanding()));
+        gives(@(final!(book).outstanding() + blocks(h) === book.outstanding()));
 }
 ```
 

@@ -1,0 +1,50 @@
+pub trait Same {
+    fn same(&self, other: &Self) -> bool;
+    // a default member calls another member of its trait on `Self`
+    fn differs(&self, other: &Self) -> bool { !self.same(&other) }
+}
+
+pub struct P { x: u32 }
+
+impl Same for P {
+    fn same(&self, other: &Self) -> bool { self.x == other.x }
+}
+
+pub trait Sum {
+    logic fn ok(a: Nat, b: Nat) -> Prop;
+    fn sum(self, b: u32) -> u32 gives(@(Self::ok(5, 6)));
+}
+
+impl Sum for P {
+    logic fn ok(a: Nat, b: Nat) -> Prop { a < b }
+    // a member's contract calls a logic member of its own implementation
+    fn sum(self, b: u32) -> u32 gives(@(Self::ok(5, 6))) { prove!(Self::ok(5, 6)); b }
+}
+
+impl P {
+    // a sibling inherent impl calls a member of the type's trait impl
+    fn twice(self) -> bool { self.same(&self) }
+}
+
+pub trait Join {
+    logic fn join(a: Self, b: Self) -> Self;
+    // a law of the trait: its signature calls a member on `Self`
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a));
+}
+
+pub enum E { A, B }
+
+impl Join for E {
+    logic fn join(a: E, b: E) -> E { a }
+    logic fn comm(a: E, b: E) -> @(Self::join(a, b) === Self::join(b, a)) { prove!(Self::join(a, b) === Self::join(b, a)) }
+}
+
+impl E {
+    // an inherent impl names a member of the type's trait impl
+    logic fn left(b: E) -> @(E::join(E::A, b) === E::A) { prove!(E::join(E::A, b) === E::A) }
+}
+
+pub trait Plus<Rhs = Self> {
+    logic fn plus_ok(a: Nat, b: Nat) -> Prop;
+    fn plus(self, rhs: Rhs) -> u32 gives(@(Self::plus_ok(5, 6)));
+}

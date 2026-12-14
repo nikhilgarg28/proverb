@@ -1,0 +1,13 @@
+{
+  "question": "Does an `else` block's tail pass the condition-false exit's proof, knowing the named condition?",
+  "spec": [
+    "ops.loop.gives"
+  ],
+  "rfc": "0040",
+  "issue": "issues/loop-exits.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u32, stop: u32) {\n    let mut i = 0;\n    let _ # (e) = while h: i < n gives(@(!(i < n) || i === stop)) {\n        if i == stop { break; }\n        i = i + 1;\n    } else { () # (prove!(!(i < n) || i === stop) by _) };\n}\n"
+  }
+}

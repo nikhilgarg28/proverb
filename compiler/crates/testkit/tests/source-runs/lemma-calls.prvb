@@ -1,0 +1,17 @@
+//~ exit 42
+// A lemma is a logic fn whose result is a proof. Its body may leave the
+// proof to the search (`_`), here after unfolding `good`; a call of it in
+// a run-time body is a fact of the rest of the block.
+logic fn good(n: Nat) -> Prop { n < 100 }
+
+logic fn good_42() -> @(good(42)) {
+    let h = prove!(good(42) === unfold!(good(42)));
+    _
+}
+
+fn needs_good(x: u32) -> u32 needs(@(good(x))) { x }
+
+fn main() -> u32 {
+    let g = good_42();
+    needs_good(42)
+}

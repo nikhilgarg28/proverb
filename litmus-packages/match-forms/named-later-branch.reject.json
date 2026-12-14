@@ -1,0 +1,16 @@
+{
+  "question": "Is the name of a later branch out of scope in an earlier one?",
+  "spec": [
+    "ops.match.named"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn pos(n: u32) -> u32 needs(h: @(n > 0)) { n }\nfn f(n: u32) -> u32 {\n    if h: n == 0 { pos(n)#(g) } else if g: n > 0 { 1 } else { 2 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`g` is not bound here"
+  }
+}

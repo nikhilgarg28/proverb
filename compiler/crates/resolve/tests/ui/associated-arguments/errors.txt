@@ -1,0 +1,6 @@
+error[P0100]: nothing named `r` is in scope
+  --> app/main.prvb:20:25
+   |
+20 |     fn f(b: Self::Bound<r>);
+   |                         ^ not found
+

@@ -2,6 +2,7 @@
 //~ spec: ops.using
 
 fn bad(set: &mut Set<u32>) {
-    using r = set.lend();
-    set.insert(3); //~ error[P0307]: set is held shared for the block
+    using set.lend() as r {
+        set.insert(3); //~ error[P0307]: set is held shared for the block
+    }
 }

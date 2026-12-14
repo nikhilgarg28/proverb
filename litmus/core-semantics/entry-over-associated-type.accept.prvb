@@ -1,0 +1,31 @@
+//~ question: Does a `needs` entry over an associated type become a permission or a value once the type is known?
+//~ spec: core.entry.held
+//~ rfc: 0071
+
+use std::perm::{Abort, Fungible};
+
+trait Guard {
+    type Token: ?Discard + Fungible;
+    fn check(x: u32) -> u32 needs(&Self::Token);
+}
+
+struct Loud {}
+impl Guard for Loud {
+    type Token = Abort;
+    fn check(x: u32) -> u32 needs(&Abort) { x }
+}
+
+struct Quiet {}
+impl Guard for Quiet {
+    type Token = ();
+    fn check(x: u32) -> u32 needs(&()) { x }
+}
+
+// generic code passes the entry on without knowing what it is
+fn through<G: Guard>(x: u32) -> u32 needs(&G::Token) { G::check(x) }
+
+fn loud() -> u32 needs(&Abort) { through<Loud>(1) }
+fn quiet() -> u32 { through<Quiet>(2) }
+//~ run: quiet() => 2
+
+fn main() {}

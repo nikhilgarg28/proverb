@@ -1,15 +1,24 @@
 //~ question: Is this accepted: union known variant?
-//~ spec: ops.union
+//~ spec: ops.union, core.check.select, core.syntax.terms, core.syntax.decls
 
 use std::mem::{replace};
 
 union Slot<T> { Empty, Full(T) }
 
+impl<T> Slot<T> {
+    logic fn is_full(self) -> bool {
+        match self {
+            Slot::Full(_) => true,
+            Slot::Empty => false,
+        }
+    }
+}
+
 fn take_full<T>(s: &mut Slot<T>) -> T
     needs(@(s.is_full()))
 {
-    match replace(&mut s, Empty) {
-        Full(x) => x,
-        Empty => unreachable(_),
+    match replace(&mut s, Slot::Empty) {
+        Slot::Full(x) => x,
+        Slot::Empty => unreachable(_),
     }
 }

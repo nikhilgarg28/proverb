@@ -66,8 +66,8 @@ in scope by exact type. If none or more than one matches, the call is
 rejected and the permission must be passed explicitly.
 
 r[fn.contract.explicit]
-`f(x) # (h, tok)` passes `needs` entries explicitly, in order.
-`f(x) # {own: tok}` passes them by name. `let y # tok = f(x);` binds `gives`
+`f(x) # (h, deed)` passes `needs` entries explicitly, in order.
+`f(x) # {own: deed}` passes them by name. `let y # deed = f(x);` binds `gives`
 entries; `let y # (a, b) = f(x);` binds several. Entries not bound by name
 enter the scope unnamed: proofs become known facts, and permissions become
 available for later calls to find.
@@ -78,13 +78,13 @@ each permission is found by exact type. An explicit proof is attached to the
 returned expression with `#`.
 
 r[fn.contract.final]
-In a `gives` block, `final(x)` names the value that the `&mut` parameter `x`
+In a `gives` block, `final!(x)` names the value that the `&mut` parameter `x`
 has when the function returns, and `x` alone names its value at entry.
 
 ```
 fn bump(n: &mut u32)
     needs(@(n < 100))
-    gives(@(final(n) === n + 1))
+    gives(@(final!(n) === n + 1))
 { n += 1; }
 ```
 
@@ -114,14 +114,14 @@ impl<T> Vec<T> {
     fn at_mut(&mut self, i: usize) -> (e: &mut T)
         needs(@(i < self.len()))
         gives(@(e === self[i]),
-              @(final(self) === self.update(i, final(e))))
+              @(final!(self) === self.update(i, final!(e))))
     { range_at_mut(self.buf, i) # (&mut self.init) }
 }
 ```
 
 r[fn.accessor.final]
 In the `gives` block of an accessor with result `-> (e: &mut T)`, `e` is the
-value in the yielded place when the caller receives it, and `final(e)` is
+value in the yielded place when the caller receives it, and `final!(e)` is
 the value the caller leaves there.
 
 r[fn.accessor.yield]

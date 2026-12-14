@@ -1,0 +1,20 @@
+#[plain]
+struct Record<; x, y> { left: Deed(Bool, Charter.bool, x, Bool.true), right: Deed(Bool, Charter.bool, y, Bool.true) }
+
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := Deed::create<; Bool, Charter.bool, Bool.true>(; Eq.refl.{1} Bool Bool.true) -> (first, left);
+    end unit;
+    var unit: ();
+    unit := Deed::create<; Bool, Charter.bool, Bool.true>(; Eq.refl.{1} Bool Bool.true) -> (second, right);
+    end unit;
+    var record: Record<; first, second>;
+    unpack record;
+    put record.left := left;
+    put record.right := right;
+    pack record;
+    hold exclusive left = &mut record.left;
+    unpack record;
+    release exclusive left;
+    return (42u32)
+}

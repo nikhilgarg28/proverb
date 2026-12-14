@@ -1,7 +1,7 @@
-//~ question: Do wrapping and overflowing right shifts reduce counts and sign-extend?
+//~ question: Do wrapping and overflowing right shifts sign-extend past the width without reducing counts?
 //~ spec: ops.int.shift-methods, ops.int.bits
-//~ rfc: 0005
+//~ rfc: 0033
 
-fn wrap() -> (r: i8) gives(@(r === -2)) { (-3i8).wrapping_shr(9u32) }
-fn overflow() -> (r: (i8, bool)) gives(@(r === (-2, true))) { (-3i8).overflowing_shr(9u32) }
+fn wrap() -> (r: i8) gives(@(r === -1)) { (-3i8).wrapping_shr(9u32) }
+fn overflow() -> (r: (i8, bool)) gives(@(r === (-1, false))) { (-3i8).overflowing_shr(9u32) }
 fn ordinary() -> (r: (i8, bool)) gives(@(r === (-2, false))) { (-3i8).overflowing_shr(1u32) }

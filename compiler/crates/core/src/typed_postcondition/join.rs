@@ -1308,9 +1308,9 @@ impl FlowState {
                         | Origin::CallGuarantee
                         | Origin::ComparisonResult(_)
                         | Origin::ComparisonFacts
-                        | Origin::ResourceProof(_)
-                        | Origin::ResourceValue(_)
-                        | Origin::ResourceSnapshotRange
+                        | Origin::CharterProof(_)
+                        | Origin::CharterValue(_)
+                        | Origin::CharterSnapshotRange
                 )
             };
             if !allowed {
@@ -1343,8 +1343,8 @@ impl FlowState {
                 Origin::CallGuarantee
                     | Origin::ComparisonFacts
                     | Origin::EnumGuard(_)
-                    | Origin::ResourceProof(_)
-                    | Origin::ResourceSnapshotRange
+                    | Origin::CharterProof(_)
+                    | Origin::CharterSnapshotRange
             ) && next
                 .iter()
                 .all(|p| p.source.facts.iter().any(|f| f.origin == fact_origin))

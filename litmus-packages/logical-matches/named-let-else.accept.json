@@ -1,0 +1,13 @@
+{
+  "question": "Does `h: let p = e else { .. };` name the fact for the rest of the block?",
+  "spec": [
+    "ops.match.named.let"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn get(m: Option<u32>, x: u32) -> u32 needs(@(m === Some(x))) { x }\nfn f(m: Option<u32>) -> u32 {\n    h: let Some(x) = m else { return 0; };\n    get(m, x)#(h)\n}\n"
+  }
+}

@@ -1,0 +1,37 @@
+// Propositions are checked as logical code (`logic.prop.forms`): numbers
+// meet at `Nat` or `Int`, comparisons and connectives are `Prop`, and a
+// runtime value stands for its model.
+fn positive(x: u32, small: @(x < 100 && x + 1 > 0)) -> (r: i64)
+    needs(h: @(forall |i: Nat| i + x >= x))
+    gives(@(r === -1 && r - 1 < 0))
+{
+    let k: @(x - 5 < 200) = prove!(x - 5 < 200);
+    -1
+}
+
+fn sum_bool(x: u32) needs(@(x + true > 0)) {}
+
+fn not_a_proposition(x: u32) needs(@(x + 1)) {}
+
+fn not_a_proof(x: u32) {
+    let k = prove!(x > 0) by 3;
+}
+
+// `ops.trait.logic`: bits of `Nat` and `Int`, `!` complements an `Int`
+fn bits(a: i32, b: u8) -> (r: i32)
+    gives(@(!a === -a - 1), @((b & 3) <= 3), @(b << 2 === b * 4), @(!(b > 2) || b > 2))
+{
+    a
+}
+fn no_complement(b: u8) gives(@(!b === 0)) {}
+
+// on a value whose model is not computed yet, the operator is not checked
+pub trait Sum2<Rhs> {
+    fn add(self, rhs: Rhs) -> (r: u32) gives(@(r === self + rhs));
+}
+pub trait Neg2 {
+    fn neg(self) -> (r: u32) gives(@(r === -self));
+}
+
+// `@true` and `@false` are `@(true)` and `@(false)` (`syntax.type.proof`)
+fn trivially(x: u32, t: @true) needs(f: @false) {}

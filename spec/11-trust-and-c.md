@@ -5,7 +5,7 @@
 r[trust.base]
 The trusted base of a Proverb program is: the kernel that checks proof terms;
 the compiler; the `Static` fact of literals and constants
-([text.static](15-text.md)) and `debug` ([text.debug](15-text.md)); the token rules ([perm.rules](08-permissions.md)); `acquire` and
+([text.static](15-text.md)) and `debug` ([text.debug](15-text.md)); the deed rules ([perm.rules](08-permissions.md)); `acquire` and
 `release` of a `static mut` ([static.mut](03-values-and-places.md)); the
 memory primitives ([mem.trusted](09-memory.md)); the lifetime rules
 ([life.rules](10-lifetimes.md)) if the program uses that library; and the
@@ -27,7 +27,7 @@ own body and cannot inherit the marker. Macro expansion checks authority
 at the expanded use site. The resulting ordinary
 proof captures the values in scope at this point and erases. The marker
 alone introduces no proof of a guarantee and changes no ownership,
-resource, initialization, totality or call-checking rule.
+charter, initialization, totality or call-checking rule.
 
 r[trust.assume.report]
 Core admission checks each assumption against its enclosing trusted body,
@@ -135,7 +135,7 @@ One C function may be given more than one trusted declaration, under
 different Proverb names, when different callers hold different permissions.
 
 r[trust.conditional]
-A resource that a function returns only in some cases is expressed in one
+A charter that a function returns only in some cases is expressed in one
 of two ways: as the payload of an enum in the result, or as a permission
 whose indices are computed from the result, as `got_len(r)` above. A `gives`
 block never contains a `match` over permissions.
@@ -162,7 +162,7 @@ r[trust.abi.definition]
 A defined `extern fn` has no generic parameters and no nonempty `needs`
 block. Its parameters are by value and contain no logical type, even
 nested in a private field. The body is checked without caller-supplied
-proofs or permissions; it may establish logical facts and resources itself
+proofs or permissions; it may establish logical facts and charters itself
 and call ordinary functions with contracts. Only pure propositions may
 occur in its `gives` block; permissions and other logical results may not
 cross this boundary. Neither contract block may contain an elision (`..`).

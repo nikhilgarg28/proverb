@@ -1,0 +1,18 @@
+// Named arms: `h: p =>` proves `s === p`; `h: p if g =>` proves `s === p && g`,
+// known where the guard has held (`ops.match.named`).
+// The old path does not lower named arms.
+//~ exit 42
+fn zero(n: u32) -> u32 needs(h: @(n === 0)) { 42 }
+fn small(c: u8, n: u32) -> u32 needs(h: @(c === 7 && n == 0)) { 2 }
+fn pick(n: u32, c: u8) -> u32 {
+    let a = match n {
+        h: 0 => zero(n)#(h),
+        _ => 0,
+    };
+    let b = match c {
+        g: 7 if n == 0 => small(c, n)#(g),
+        _ => 0,
+    };
+    if b == 2 { a } else { 0 }
+}
+fn main() -> u32 { pick(0, 7) }

@@ -43,7 +43,7 @@ pub(crate) struct State {
 
 pub(crate) struct P<'a> {
     pub(crate) text: &'a str,
-    toks: &'a [Tok],
+    pub(crate) toks: &'a [Tok],
     pub(crate) pos: usize,
     events: Vec<Event>,
     pub(crate) diags: Vec<Diagnostic>,
@@ -53,12 +53,84 @@ pub(crate) struct P<'a> {
     /// whether a `{` after a path opens a block and not a struct literal:
     /// in the head of `if`, `while`, `for`, `match` and `using`
     pub(crate) no_struct: bool,
+    /// whether an `as` ends the expression and is not a cast: in the head
+    /// of a `using` block, where it begins the pattern (`ops.using.as`)
+    pub(crate) no_cast: bool,
     pub(crate) explicit_modules: bool,
+    /// whether the path type about to be read is the trait of a bound,
+    /// whose type arguments may fix its associated types (`N = U`)
+    pub(crate) bound_args: bool,
+    /// whether the expression about to be read is a link of the condition
+    /// of an `if` or a `while`, where `let p = e` may stand
+    /// (`ops.match.if-let`)
+    pub(crate) link: bool,
+    /// whether the expression read last is a `let` link, or links joined
+    /// by `&&` one of which is
+    pub(crate) had_let: bool,
     /// how many times something has been found wrong, reported or not
     pub(crate) trouble: usize,
     /// where the literals start that the lexer found unclosed: what follows
     /// one on its line was meant to be inside it
-    unclosed: Vec<u32>,
+    pub(crate) unclosed: Vec<u32>,
+    /// Tables for reading `f<T>(x)` against `a < b`, by token, made at the
+    /// first `<` that needs them: most files need none.
+    pub(crate) generic: Option<GenericTables>,
+}
+
+/// What the scan for type arguments in expressions has learned.
+pub(crate) struct GenericTables {
+    /// for each opening bracket, the index of the token that closes it, so
+    /// that a scan can step over a group at once (`NO_PAIR` if unclosed)
+    pub(crate) pairs: Vec<u32>,
+    /// for each `<` scanned: `SCAN_UNKNOWN`, `SCAN_NONE` if type arguments
+    /// opened there cannot close, or the index of the `>` that would close
+    /// them plus `SCAN_AT`
+    pub(crate) scan: Vec<u32>,
+    /// for each `<`, whether a try of type arguments failed there: bit 0
+    /// when only `(` may follow them, bit 1 when `::` may too
+    pub(crate) failed: Vec<u8>,
+}
+
+pub(crate) const SCAN_UNKNOWN: u32 = 0;
+pub(crate) const SCAN_NONE: u32 = 1;
+pub(crate) const SCAN_AT: u32 = 2;
+
+impl GenericTables {
+    pub(crate) fn new(toks: &[Tok]) -> GenericTables {
+        GenericTables {
+            pairs: bracket_pairs(toks),
+            scan: vec![SCAN_UNKNOWN; toks.len()],
+            failed: vec![0; toks.len()],
+        }
+    }
+}
+
+pub(crate) const NO_PAIR: u32 = u32::MAX;
+
+/// For each opening bracket, the closing bracket that pairs with it.
+fn bracket_pairs(toks: &[Tok]) -> Vec<u32> {
+    let mut pairs = vec![NO_PAIR; toks.len()];
+    let mut open: Vec<usize> = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        match t.kind {
+            Kind::LParen | Kind::LBracket | Kind::LBrace => open.push(i),
+            Kind::RParen | Kind::RBracket | Kind::RBrace => {
+                let opener = match t.kind {
+                    Kind::RParen => Kind::LParen,
+                    Kind::RBracket => Kind::LBracket,
+                    _ => Kind::LBrace,
+                };
+                // a closer pairs with the nearest open bracket of its kind;
+                // the brackets left open inside it stay unpaired
+                if let Some(at) = open.iter().rposition(|&o| toks[o].kind == opener) {
+                    pairs[open[at]] = i as u32;
+                    open.truncate(at);
+                }
+            }
+            _ => {}
+        }
+    }
+    pairs
 }
 
 impl<'a> P<'a> {
@@ -70,6 +142,7 @@ impl<'a> P<'a> {
             .collect();
         P {
             unclosed,
+            generic: None,
             text,
             toks,
             pos: 0,
@@ -77,9 +150,27 @@ impl<'a> P<'a> {
             diags,
             last_error: usize::MAX,
             no_struct: false,
+            no_cast: false,
             explicit_modules: false,
+            bound_args: false,
+            link: false,
+            had_let: false,
             trouble: 0,
         }
+    }
+
+    /// Inside brackets of their own, a `{` after a path is a struct literal
+    /// and `as` is a cast again. What was in force before, for
+    /// `leave_brackets`.
+    pub(crate) fn enter_brackets(&mut self) -> (bool, bool) {
+        let before = (self.no_struct, self.no_cast);
+        self.no_struct = false;
+        self.no_cast = false;
+        before
+    }
+
+    pub(crate) fn leave_brackets(&mut self, before: (bool, bool)) {
+        (self.no_struct, self.no_cast) = before;
     }
 
     // Reading.

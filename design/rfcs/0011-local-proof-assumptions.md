@@ -115,7 +115,7 @@ through an unfinished witness to obtain a proof.
 |---|---|
 | Types and interfaces | The enclosing function keeps its checked signature. Calling it conveys only its declared contract. |
 | Contracts, logic and proofs | `assume!` checks a proposition, produces a first-class proof and can satisfy a local proof obligation. Merely marking a body trusted adds no facts. |
-| Ownership and permissions | A proof carries no permission, does not initialize a place and cannot duplicate a token. |
+| Ownership and permissions | A proof carries no permission, does not initialize a place and cannot duplicate a deed. |
 | Erasure and runtime behavior | Only the proof erases. The executable body undergoes ordinary checking and lowering. |
 | Modules, compilation and caching | Bind each assumption to its originating package and declaration. Preserve report entries when consuming cached artifacts or generating specialized instances. Package authorization belongs to the driver. |
 | C interoperability | Bodyless C imports and their declared contracts keep their existing checks. |

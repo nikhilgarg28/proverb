@@ -1,0 +1,16 @@
+{
+  "question": "Is a logical trait value rejected when its witness is a type parameter that is not `Closed`?",
+  "spec": [
+    "gen.any.held",
+    "gen.any.closed"
+  ],
+  "rfc": "0053",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\nlogic fn mk<C: Show>(h: Held<Box<C>>) -> Held<AnyShow> { Any(h) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`C` is not `Closed`"
+  }
+}

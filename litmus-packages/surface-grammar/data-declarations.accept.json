@@ -1,0 +1,12 @@
+{
+  "question": "Do structs, tuple structs, enums, unions, permissions and propositions read?",
+  "spec": [
+    "syntax.data"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct P<T> { pub x: T, y: u32 }\nstruct Pair(pub u16, u16);\nenum E { A(u32), B }\nunion U { A(u32), B(f32) }\nprop Even(n: Nat) {\n    Zero => {},\n}\n"
+  }
+}

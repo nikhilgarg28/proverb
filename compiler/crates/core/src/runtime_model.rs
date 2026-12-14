@@ -137,33 +137,78 @@ pub fn product_value(
     }
     Ok(result)
 }
-fn project_pair(name: &str, fields: &[Term], tail: &Term, value: Term) -> Result<Term> {
-    let (first, rest) = fields.split_first().ok_or("runtime model: unknown field")?;
-    let family = lam(
-        first.clone(),
-        shift(&product_type(rest, tail.clone())?, 1, 0)?,
-    );
-    Ok(apps(c(name, &[1, 1]), [first.clone(), family, value]))
+/// The family of each pair of the product `fields` then `tail`, field by
+/// field: entry `k` is `fun x: fields[k] => product of fields[k+1..]`, so
+/// that the product from `k` is `PSigma fields[k] family[k]`. Built once,
+/// from the last field, so a projection costs no rebuilt products.
+pub fn families(fields: &[Term], tail: &Term) -> Result<Vec<Term>> {
+    let mut out = Vec::with_capacity(fields.len());
+    let mut rest = tail.clone();
+    for field in fields.iter().rev() {
+        let family = lam(field.clone(), shift(&rest, 1, 0)?);
+        rest = apps(c("PSigma", &[1, 1]), [field.clone(), family.clone()]);
+        out.push(family);
+    }
+    out.reverse();
+    Ok(out)
 }
 
-pub(crate) fn suffix(fields: &[Term], tail: &Term, mut value: Term, count: usize) -> Result<Term> {
+/// [`product_value`] with the product's [`families`] built already.
+pub fn product_value_at(
+    fields: &[Term],
+    families: &[Term],
+    values: &[Term],
+    tail: Term,
+) -> Result<Term> {
+    if fields.len() != values.len() || families.len() != fields.len() {
+        return Err("runtime model: wrong constructor field arity".into());
+    }
+    let mut result = tail;
+    for ((field, family), value) in fields.iter().zip(families).zip(values).rev() {
+        result = apps(
+            c("PSigma.mk", &[1, 1]),
+            [field.clone(), family.clone(), value.clone(), result],
+        );
+    }
+    Ok(result)
+}
+
+pub(crate) fn suffix(fields: &[Term], tail: &Term, value: Term, count: usize) -> Result<Term> {
     if count > fields.len() {
         return Err("runtime model: unknown field suffix".into());
     }
+    let families = families(fields, tail)?;
+    Ok(snds(fields, &families, value, count))
+}
+
+/// `count` second projections of `value`, through the pairs of `fields`.
+fn snds(fields: &[Term], families: &[Term], mut value: Term, count: usize) -> Term {
     for i in 0..count {
-        value = project_pair("PSigma.snd", &fields[i..], tail, value)?;
+        value = apps(
+            c("PSigma.snd", &[1, 1]),
+            [fields[i].clone(), families[i].clone(), value],
+        );
     }
-    Ok(value)
+    value
 }
 
 pub fn project(fields: &[Term], tail: &Term, value: Term, index: usize) -> Result<Term> {
-    let rest = fields.get(index..).ok_or("runtime model: unknown field")?;
-    project_pair(
-        "PSigma.fst",
-        rest,
-        tail,
-        suffix(fields, tail, value, index)?,
-    )
+    if index >= fields.len() {
+        return Err("runtime model: unknown field".into());
+    }
+    project_at(fields, &families(fields, tail)?, value, index)
+}
+
+/// [`project`] with the product's [`families`] built already.
+pub fn project_at(fields: &[Term], families: &[Term], value: Term, index: usize) -> Result<Term> {
+    if index >= fields.len() || families.len() != fields.len() {
+        return Err("runtime model: unknown field".into());
+    }
+    let value = snds(fields, families, value, index);
+    Ok(apps(
+        c("PSigma.fst", &[1, 1]),
+        [fields[index].clone(), families[index].clone(), value],
+    ))
 }
 
 pub struct StructShape {
@@ -301,6 +346,97 @@ pub fn enum_payload_value(variants: &[Vec<Term>], index: usize, values: &[Term])
             value,
         ],
     ))
+}
+/// The arm applied to the components of `payload`, a value of the product
+/// of `fields`.
+fn apply_fields(fields: &[Term], arm: Term, payload: &Term) -> Result<Term> {
+    let mut out = arm;
+    for i in 0..fields.len() {
+        out = app(out, project(fields, &c("PUnit", &[1]), payload.clone(), i)?);
+    }
+    Ok(out)
+}
+/// Case analysis of the enum payload `value` into the type `result` (of
+/// `Type`): each arm, in variant order, a function of its variant's
+/// components to `result`. The tag is eliminated with `Bool.rec` at the
+/// motive `b => family b -> result` and applied to the payload, so the
+/// kernel reduces it on a value built by `enum_payload_value`.
+pub fn enum_cases(
+    variants: &[Vec<Term>],
+    result: &Term,
+    arms: &[Term],
+    value: Term,
+) -> Result<Term> {
+    match (variants.split_first(), arms.split_first()) {
+        (None, None) => Ok(apps(
+            c("False.elim", &[1]),
+            [
+                result.clone(),
+                apps(
+                    c("PSigma.fst", &[0, 1]),
+                    [
+                        c("False", &[]),
+                        lam(c("False", &[]), c("PUnit", &[1])),
+                        value,
+                    ],
+                ),
+            ],
+        )),
+        (Some((fields, rest)), Some((arm, arms))) => {
+            let first = product_type(fields, c("PUnit", &[1]))?;
+            let rest_ty = enum_payload_type(rest)?;
+            let family = enum_family(&first, &rest_ty)?;
+            let fst = apps(
+                c("PSigma.fst", &[1, 1]),
+                [c("Bool", &[]), family.clone(), value.clone()],
+            );
+            let snd = apps(
+                c("PSigma.snd", &[1, 1]),
+                [c("Bool", &[]), family.clone(), value],
+            );
+            let motive = lam(
+                c("Bool", &[]),
+                pi(
+                    app(shift(&family, 1, 0)?, Term::Bound { index: 0 }),
+                    shift(result, 2, 0)?,
+                ),
+            );
+            // Under the arm's binder the payload types, which may name
+            // outer binders, are shifted with everything else.
+            let under = |ts: &[Term]| {
+                ts.iter()
+                    .map(|t| shift(t, 1, 0))
+                    .collect::<Result<Vec<_>>>()
+            };
+            let on_first = lam(
+                first,
+                apply_fields(
+                    &under(fields)?,
+                    shift(arm, 1, 0)?,
+                    &Term::Bound { index: 0 },
+                )?,
+            );
+            let arms = arms
+                .iter()
+                .map(|a| shift(a, 1, 0))
+                .collect::<Result<Vec<_>>>()?;
+            let rest = rest.iter().map(|v| under(v)).collect::<Result<Vec<_>>>()?;
+            let on_rest = lam(
+                rest_ty,
+                enum_cases(
+                    &rest,
+                    &shift(result, 1, 0)?,
+                    &arms,
+                    Term::Bound { index: 0 },
+                )?,
+            );
+            Ok(apps(
+                c("Bool.rec", &[1]),
+                [motive, on_first, on_rest, fst, snd],
+            ))
+        }
+        _ => Err("enum cases: the arms and the variants differ in number".into()),
+    }
 }
 fn shape(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Ty>)> {
     match ty {

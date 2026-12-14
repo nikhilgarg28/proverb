@@ -1,0 +1,15 @@
+error[P0008]: an embedded manifest opens with a fence and `proverb`
+ --> frontmatter.prvb:2:1
+  |
+2 | ---toml
+  | ^^^^^^^ not `---proverb`
+help: write `---proverb` on the first line of the manifest
+
+error[P0008]: an embedded manifest comes first in the file
+ --> frontmatter.prvb:6:1
+  |
+6 | ---proverb
+  | ^^^^^^^^^^ a manifest fence here
+  |
+  = only blank lines and a `#!` line may come before it, and a file has one
+

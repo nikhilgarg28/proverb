@@ -1,0 +1,28 @@
+// Functions of the logic, logical closures, proofs by `match` and `rewrite`.
+#[derive(Logical)]
+enum S { A, B }
+
+logic fn cases(a: S, pr: S -> Prop, x: @(pr(S::A)), y: @(pr(S::B))) -> @(pr(a)) {
+    match a {
+        h: S::A => { rewrite a => S::A using h; x },
+        h: S::B => { rewrite a => S::B using h; y },
+    }
+}
+
+logic fn refl(a: S) -> @(a === a) {
+    cases(a, |c: S| c === c, prove!(S::A === S::A), prove!(S::B === S::B))
+}
+
+logic fn through(a: S, b: S, h: @(a === b)) -> @(b === a) {
+    rewrite a => b using h;
+    _
+}
+
+// a fact rewritten twice: the second rewrite sees it as the first left it
+logic fn chained(a: Nat, b: Nat, c: Nat, h1: @(a === b), h2: @(b === c), p: @(a === 0)) -> @(c === 0) {
+    rewrite a => b using h1;
+    rewrite b => c using h2;
+    p
+}
+
+fn main() -> u32 { 42 }

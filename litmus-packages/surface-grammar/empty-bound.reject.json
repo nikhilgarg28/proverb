@@ -1,0 +1,17 @@
+{
+  "question": "Is a `:` with no bound after it rejected?",
+  "spec": [
+    "syntax.generics"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f<T: >(x: T) {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected a type, found `>`",
+    "stage": "syntax"
+  }
+}

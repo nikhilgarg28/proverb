@@ -89,11 +89,11 @@ pub struct Sig {
     /// whether it implements `Scope::exit`
     pub is_exit: bool,
     pub intrinsic: Option<crate::Intrinsic>,
-    pub resource_call: ResourceCall,
+    pub permission_step_call: PermissionStepCall,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ResourceCall {
+pub enum PermissionStepCall {
     Ordinary,
     Legacy,
     Typed,
@@ -104,7 +104,7 @@ impl Sig {
     /// Whether the function has a contract or logical parameters, which a
     /// function pointer cannot carry.
     pub fn has_contract(&self) -> bool {
-        self.resource_call != ResourceCall::Ordinary
+        self.permission_step_call != PermissionStepCall::Ordinary
             || !self.needs.is_empty()
             || !self.needs_p.is_empty()
             || !self.gives.is_empty()
@@ -347,16 +347,16 @@ impl<'p> Decls<'p> {
                     .map(|(_, x)| names.intern(x));
                 Sig {
                     intrinsic: f.intrinsic,
-                    resource_call: if f.token_contract.is_some() {
-                        if f.resource_step {
-                            ResourceCall::Typed
+                    permission_step_call: if f.deed_contract.is_some() {
+                        if f.permission_step {
+                            PermissionStepCall::Typed
                         } else {
-                            ResourceCall::TypedRuntime
+                            PermissionStepCall::TypedRuntime
                         }
-                    } else if f.resource_step {
-                        ResourceCall::Legacy
+                    } else if f.permission_step {
+                        PermissionStepCall::Legacy
                     } else {
-                        ResourceCall::Ordinary
+                        PermissionStepCall::Ordinary
                     },
                     name: names.intern(&f.name),
                     perm_param: params.iter().any(|p| store.is_perm(p.ty.0)),

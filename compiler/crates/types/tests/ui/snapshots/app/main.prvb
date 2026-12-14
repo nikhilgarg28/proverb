@@ -1,0 +1,47 @@
+// `logic.capture`: `snap!(x)` is the snapshot of a place, a `Snap<T>`,
+// apart from its model; `False` is a proposition
+use std::logical::{False, ModelOf};
+
+struct P { x: u32 }
+
+logic fn same(a: &P, b: &P) -> Prop { snap!(a) === snap!(b) }
+
+logic fn keep(s: Snap<P>) -> Snap<P> { s }
+
+logic fn both() -> Prop { !False }
+
+logic fn not_a_model(a: &P) -> ModelOf<P> { snap!(a) }
+
+logic fn not_a_number() -> Nat { False }
+
+
+
+// a logical type, `bool` and a snapshot are their own snapshots
+logic fn natural(n: Nat) -> Nat { snap!(n) }
+logic fn flag(b: bool) -> Prop { snap!(b) === true }
+logic fn twice(x: Snap<u8>) -> Snap<Snap<u8>> { x }
+logic fn byte_is_not_nat(x: Snap<u8>) -> Nat { x }
+logic fn opaque<T: Copy>(x: Snap<T>) -> T { x }
+logic fn own<T: Logical + Copy>(x: Snap<T>) -> T { x }
+
+// a run-time enum's snapshot is matched as the enum, its parts at their
+// snapshots
+enum Command { Stop, Move(u8) }
+logic fn moved(s: Snap<Command>) -> Snap<u8> {
+    match s {
+        Command::Stop => moved(s),
+        Command::Move(by) => by,
+    }
+}
+
+// `Self` of a trait with `Logical` among its supertraits, and a parameter
+// bounded by such a trait, are their own snapshots
+trait Plain: Logical {}
+trait Same: Plain {
+    logic fn own(a: &Self) -> Self { snap!(a) }
+}
+trait Opaque {
+    logic fn not_own(a: &Self) -> Self { snap!(a) }
+}
+logic fn own_through<T: Same + Copy>(x: Snap<T>) -> T { x }
+fn main() {}

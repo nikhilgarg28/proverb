@@ -1,0 +1,15 @@
+use std::perm::{Asset, Deed};
+
+logic fn observe<R: ?Discard + Charter>(
+    at: Asset<R>, deed: &Deed<R>(at, R::empty()), proof: @(R::valid(R::empty()))
+) {}
+
+fn worker<R: ?Discard + Charter>() -> u32 {
+    let (at, deed) = Deed<R>::create(R::empty(), R::valid_empty());
+    let valid = Deed<R>::validate(&deed);
+    prove(R::valid(R::empty())) by valid;
+    observe<R>(at, &deed, valid);
+    42
+}
+
+fn main() -> u32 { worker<Piece>() }

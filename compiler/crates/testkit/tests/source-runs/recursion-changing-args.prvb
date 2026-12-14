@@ -1,0 +1,41 @@
+//~ exit 42
+// Structural recursion whose other arguments change at each call, and
+// whose `needs` mentions the matched parameter: the match's motive takes
+// the other parameters and the proofs, and a recursive call passes its
+// own (`logic.fn.total.nested`).
+#[derive(Logical)]
+enum L {
+    Nil,
+    Cons(Nat, L),
+}
+
+logic fn len(l: L) -> Nat {
+    match l {
+        L::Nil => 0,
+        L::Cons(_, rest) => len(rest) + 1,
+    }
+}
+
+// The accumulator changes at each call.
+logic fn sum(l: L, acc: Nat) -> Nat {
+    match l {
+        L::Nil => acc,
+        L::Cons(x, rest) => sum(rest, acc + x),
+    }
+}
+
+// A `needs` proof whose proposition mentions the matched parameter.
+logic fn past(l: L, i: Nat) -> Nat
+    needs(@(len(l) <= i))
+{
+    match l {
+        L::Nil => i,
+        L::Cons(_, rest) => past(rest, i + 1),
+    }
+}
+
+logic fn six() -> @(sum(L::Cons(1, L::Cons(2, L::Nil)), 3) === 6) {
+    prove!(sum(L::Cons(1, L::Cons(2, L::Nil)), 3) === 6)
+}
+
+fn main() -> u32 { 42 }

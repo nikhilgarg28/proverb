@@ -1,0 +1,16 @@
+//~ question: Are handles to two different statics equal exactly when the contents are?
+//~ spec: types.static
+//~ rfc: 0052
+
+static NORTH: [u8; 3] = [1, 2, 3];
+static ALSO_NORTH: [u8; 3] = [1, 2, 3];
+static SOUTH: [u8; 3] = [1, 2, 4];
+
+fn check() -> bool {
+    let a: Static<[u8]> = NORTH;
+    let b: Static<[u8]> = ALSO_NORTH;
+    let c: Static<[u8]> = SOUTH;
+    a == b && !(a == c)
+}
+
+//~ run: check() => true

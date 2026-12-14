@@ -3,7 +3,8 @@
 use proverb_syntax::{Code, Diagnostic, Span};
 
 pub const PERMISSION_NOT_IN_SCOPE: Code = Code(224);
-pub const RESOURCE_STEP_TERM: Code = Code(230);
+pub const CHARTER_STEP_TERM: Code = Code(230);
+pub const GROWING_RECURSION: Code = Code(237);
 pub const NOT_YET: Code = Code(300);
 pub const CORE_REJECTED: Code = Code(301);
 pub const ASSIGNED_TWICE: Code = Code(302);
@@ -15,16 +16,24 @@ pub const OVERLAPS_ALIAS: Code = Code(307);
 pub const MOVED_FROM_SHARED: Code = Code(308);
 pub const ALIAS_NOT_WHOLE: Code = Code(309);
 pub const USED_MOVED: Code = Code(310);
+pub const UNCONSUMED_LINEAR: Code = Code(311);
 pub const PROOF_NOT_FOUND: Code = Code(312);
+// P0319 is retired: type checking reports an opening its declaration may
+// not make as P0250 first. The old logical path still names it until it
+// is deleted.
 pub const UNFOLD_ACCESS: Code = Code(319);
 pub const DISCARD_REQUIRED: Code = Code(320);
 pub const UNDETERMINED_NEED: Code = Code(321);
 pub const PERMISSION_ON_ONE_PATH: Code = Code(322);
 
-/// Every code this crate reports.
+/// Only the Chapter 13 path emits these. Its diagnostic examples run
+/// in xtask and the CLI suite, outside the default pipeline UI tests.
+pub const CHAPTER13_ONLY: &[Code] = &[GROWING_RECURSION, UNCONSUMED_LINEAR];
+
+/// Every code emitted by this stage of the default pipeline.
 pub const ALL: &[Code] = &[
     PERMISSION_NOT_IN_SCOPE,
-    RESOURCE_STEP_TERM,
+    CHARTER_STEP_TERM,
     NOT_YET,
     CORE_REJECTED,
     ASSIGNED_TWICE,
@@ -37,7 +46,6 @@ pub const ALL: &[Code] = &[
     ALIAS_NOT_WHOLE,
     USED_MOVED,
     PROOF_NOT_FOUND,
-    UNFOLD_ACCESS,
     DISCARD_REQUIRED,
     UNDETERMINED_NEED,
     PERMISSION_ON_ONE_PATH,

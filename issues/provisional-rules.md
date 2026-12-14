@@ -86,3 +86,9 @@ Confirmed `values.modes.operators` as recorded in
 arithmetic takes operands by value with the ordinary `Copy`/move behavior.
 Removed this rule from the undecided list. No additional operator
 overloading or implicit cloning is introduced; implementation is deferred.
+
+### 2026-12-13, owner, RFC 0055
+
+Confirmed `logic.unreachable.logic` by accepting RFC 0055: in logical code,
+`unreachable(p)` is the empty match on `p` at the expected type. Removed
+this rule from the undecided list.

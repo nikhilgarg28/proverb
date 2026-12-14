@@ -1,0 +1,12 @@
+{
+  "question": "Do bindings, tuples, references, structs and variants read as patterns, and does `@` name the proof of a proposition's arm?",
+  "spec": [
+    "syntax.pattern"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct P { x: u32, y: u32 }\nfn f(p: (P, &u32), o: Option<u32>) -> u32 {\n    let (P { x, y: mut w }, &r) = p;\n    match o { Some(n) => n, None => x }\n}\nprop Among(x: Int, s: Seq<Int>) {\n    At(i: Nat) => { i < s.len() && s[i] === x },\n}\nlogic fn nonempty(x: Int, s: Seq<Int>, found: @Among(x, s)) -> @(s.len() > 0) {\n    let Among::At(i) @ here = found;\n    _\n}\n"
+  }
+}

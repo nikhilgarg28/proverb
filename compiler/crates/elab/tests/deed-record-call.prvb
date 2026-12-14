@@ -1,0 +1,43 @@
+use std::perm::{Asset, Deed};
+
+#[derive(!Discard)]
+struct Wrapped {
+    value: Piece,
+    asset: Asset<Piece>,
+    owned: Deed<Piece>(asset, value),
+    number: u32,
+}
+
+logic fn same_asset(at: Asset<Piece>) -> @(at === at) { _ }
+
+fn use_record(asset: Asset<Piece>, requested: Asset<Piece>, same: @(asset === requested),
+              owned: Deed<Piece>(asset, Piece::empty()), number: u32) -> u32 {
+    let wrapped = Wrapped { value: Piece::empty(), asset: requested, owned, number };
+    let forwarded = forward_record(wrapped);
+    let replaced = replace_record(forwarded, 42);
+    read_record(replaced)
+}
+
+fn read_record(record: Wrapped) -> u32 {
+    let Wrapped { value: saved_value, asset: saved_asset, owned: saved, number } = record;
+    let restored: Deed<Piece>(saved_asset, saved_value) = saved;
+    let valid = Deed<Piece>::validate(&restored);
+    number
+}
+
+fn forward_record(record: Wrapped) -> Wrapped { relay_record(record) }
+
+fn relay_record(record: Wrapped) -> Wrapped { record }
+
+fn replace_record(record: Wrapped, replacement: u32) -> Wrapped {
+    let Wrapped { value: old_value, asset: old_asset, owned: old_deed, number } = record;
+    let (fresh, new_deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let output = Wrapped { value: Piece::empty(), asset: fresh, owned: new_deed, number: replacement };
+    output
+}
+
+fn main() -> u32 {
+    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let result = use_record(asset, asset, same_asset(asset), owned, 12);
+    result
+}

@@ -1,0 +1,25 @@
+use std::perm::{Asset, Deed};
+
+trait ChangeRuntime {
+    fn change<R: ?Discard + Charter, key: Asset<R>>(
+        &mut self, input: u32, value: R, deed: &Deed<R>(key, value)
+    ) -> (output: u32, proof: @(R::valid(value)));
+}
+
+impl ChangeRuntime for bool {
+    fn change<R: ?Discard + Charter, key: Asset<R>>(
+        &mut self, input: u32, value: R, deed: &Deed<R>(key, value)
+    ) -> (output: u32, proof: @(R::valid(value))) {
+        self = false;
+        let valid = Deed<R>::validate(&deed);
+        (input, valid)
+    }
+}
+
+fn main() -> u32 {
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let mut receiver = true;
+    let (answer, proof) = receiver.change(42, Piece::empty(), &deed);
+    let (other, checked) = Deed<Piece>::create(Piece::empty(), proof);
+    if receiver { 0 } else { answer }
+}

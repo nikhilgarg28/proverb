@@ -1,0 +1,12 @@
+//~ exit 11
+// A `Nat` quotient written in a body gives its facts where it stands: the
+// remainder is below a positive divisor, and `a = (a / m) * m + a % m`.
+fn rest(x: u32, n: u32) -> u32 needs(@(0 < n)) {
+    prove!(x % n < n);
+    prove!(x === (x / n) * n + x % n);
+    x
+}
+
+fn main() -> u32 {
+    rest(11u32, 4u32)
+}

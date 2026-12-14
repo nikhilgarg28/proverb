@@ -1,0 +1,12 @@
+{
+  "question": "Is the negation of a condition known after an `if` whose branch returns?",
+  "spec": [
+    "logic.facts.flow"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u32, d: u32) -> u32 {\n    if d == 0 { return 0; }\n    n / d\n}\n"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Is a `matches!` with alternatives binding different names rejected?",
+  "spec": [
+    "logic.matches"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn odd(p: (Nat, Nat)) -> Prop { matches!(p, (0, y) | (x, 0) if y > 0) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`y` is not bound in every alternative"
+  }
+}

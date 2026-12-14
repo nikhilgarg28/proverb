@@ -1,0 +1,12 @@
+{
+  "question": "Is a name that resolves to a constant a constant pattern, not a binding?",
+  "spec": [
+    "ops.pat.const"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const LIMIT: u32 = 10;\nfn f(n: u32) -> u32 {\n    match n {\n        LIMIT => { prove!(n == 10); 1 }\n        _ => 0,\n    }\n}\n"
+  }
+}

@@ -153,3 +153,13 @@ check-then-set and callback refinements proposed to him; text updated.
 Owner 18:57Z agreed to the F15 refinements (check-then-set; exports and callbacks; extern callees trusted). Threads need no change: the control register is per thread.
 
 Owner re-review at 6f1977ad (19:04Z): fixed: F15 restores control settings only (sticky flags unspecified after a call; extern callees may change flags), trust row names the new boundary obligation; `Total<f32>`/`Total<f64>` Clone is an explicit bit copy (field-wise Clone unprovable); `trunc_from` named among obligations; testing compares NaN bits exactly for bit-preserving operations and checks foreign entry; summary names F15 and the 42 examples.
+
+Owner review at 50f61bc4 (12-14 02:00Z): fixed: x87 quieting in both
+directions (exported functions and callbacks returning to C on 32-bit
+x86; postconditions hold of the returned value, C receives it quieted);
+`/` and `sqrt` round from an integer quotient or square root with two
+extra bits and a sticky bit, proved correct against integer statements
+(cross-multiplication, squares of midpoints); differential tests never
+observe a nondeterministic NaN's bits or anything computed from them,
+and test each NaN-giving operation by `is_nan_bits` alone. Merged main
+(spec/README.md conflict).

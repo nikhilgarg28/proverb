@@ -2,20 +2,20 @@
 use crate::generics::{environment::Environment, environment::Scope, substitute::Substitution};
 use crate::syntax::*;
 
-pub const TOKEN: &str = "Token";
+pub const DEED: &str = "Deed";
 
-/// The private index of the Token contribution exposed by std as Alive(k).
+/// The private index of the Deed stake exposed by std as Alive(k).
 pub fn alive(key: Term) -> Ty {
     Ty::Perm(
-        TOKEN.into(),
+        DEED.into(),
         Term::App(
-            Box::new(Term::Const("std::lifetime::exclusive contribution".into())),
+            Box::new(Term::Const("std::lifetime::exclusive stake".into())),
             Box::new(key),
         ),
     )
 }
 
-/// The fact established when End consumes the contribution for this key.
+/// The fact established when End consumes the stake for this key.
 pub fn dead_lifetime(key: Term) -> Term {
     Term::App(
         Box::new(Term::Const("std::lifetime::Dead".into())),
@@ -162,13 +162,13 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
     let proves_exactly = |expected| f.gives_p.is_empty() || f.gives_p == [expected];
     let valid = match intrinsic {
         Intrinsic::ReadSharedRef | Intrinsic::BorrowSharedRef => {
-            let [token] = f.needs.as_slice() else {
+            let [deed] = f.needs.as_slice() else {
                 return Err(invalid());
             };
             let (key, pointee) = reference(program, &param.ty, false).ok_or_else(invalid)?;
             param.mode == Mode::Val
-                && token.mode == Mode::Shr
-                && token.ty == alive(key)
+                && deed.mode == Mode::Shr
+                && deed.ty == alive(key)
                 && f.ret == pointee
                 && f.gives.is_empty()
                 && f.lresults.is_empty()
@@ -189,13 +189,13 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
                 && f.gives_p.is_empty()
         }
         Intrinsic::BorrowMutableRef => {
-            let [token] = f.needs.as_slice() else {
+            let [deed] = f.needs.as_slice() else {
                 return Err(invalid());
             };
             let (key, pointee) = reference(program, &param.ty, true).ok_or_else(invalid)?;
             param.mode == Mode::Mut
-                && token.mode == Mode::Shr
-                && token.ty == alive(key)
+                && deed.mode == Mode::Shr
+                && deed.ty == alive(key)
                 && f.ret == pointee
                 && f.gives.is_empty()
                 && f.lresults.is_empty()
@@ -211,7 +211,7 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
             let [key] = f.lresults.as_slice() else {
                 return Err(invalid());
             };
-            let [(_, token)] = f.gives.as_slice() else {
+            let [(_, deed)] = f.gives.as_slice() else {
                 return Err(invalid());
             };
             let (reference_key, pointee) =
@@ -220,7 +220,7 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
                 && param.mode == Mode::Shr
                 && param.ty == pointee
                 && reference_key == Term::Var(key.clone())
-                && *token == alive(reference_key)
+                && *deed == alive(reference_key)
                 && f.lparams.is_empty()
                 && f.needs.is_empty()
                 && if mutable {
@@ -235,16 +235,16 @@ pub(crate) fn check(program: &Program, f: &FnDecl, scope: &Scope) -> Result<(), 
             } else {
                 Intrinsic::BeginSharedLifetime
             };
-            let [token] = f.needs.as_slice() else {
+            let [deed] = f.needs.as_slice() else {
                 return Err(invalid());
             };
-            let Ty::Perm(_, Term::App(_, key)) = &token.ty else {
+            let Ty::Perm(_, Term::App(_, key)) = &deed.ty else {
                 return Err(invalid());
             };
             paired(program, &f.name, false, start)
                 && param.mode == Mode::Shr
-                && token.mode == Mode::Val
-                && token.ty == alive(*key.clone())
+                && deed.mode == Mode::Val
+                && deed.ty == alive(*key.clone())
                 && f.ret == Ty::Unit
                 && f.gives.is_empty()
                 && f.lresults.is_empty()

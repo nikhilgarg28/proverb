@@ -1,0 +1,470 @@
+//! What a body's check consults (RFC 0056, What a computation records).
+//!
+//! While a body is checked, every read of a declaration table records a
+//! dependency into the body's scope. A read of one entry records that
+//! entry; a read of a whole table (iterating it, or asking its length)
+//! records `Dep::Whole`, which stands for the whole program, so a read not
+//! yet narrowed is never missed. Checking runs one body at a time on each
+//! thread, so the scope is the thread's.
+
+use crate::ty::FastMap;
+use crate::{FnId, ImplId};
+use proverb_resolve::{FileId, ItemId};
+use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::ops::{Index, IndexMut};
+
+/// A dependency of a body's check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Dep {
+    /// the whole program: a read not narrowed to one declaration
+    Whole,
+    /// the header of a function
+    Fn(FnId),
+    /// the header of a struct, enum, union, trait, alias, constant or static
+    Item(ItemId),
+    /// the head and header of an implementation
+    Impl(ImplId),
+    /// the implementations whose type has this head, and their headers
+    ImplsOf(ItemId),
+    /// the implementations of this trait, and their headers
+    ImplsOfTrait(ItemId),
+    /// the declarations of a file, their headers and the names in them
+    File(FileId),
+    /// the declaration that holds a node of a file: its header, or for a
+    /// node inside a function body, that function's text
+    At(FileId, u32),
+    /// what a file's module brings into scope: its trait imports, and
+    /// whether it is laid out as an organized package
+    Imports(FileId),
+    /// the standard library in use, and its language items
+    Std,
+    /// a set the checker derives from the whole program: 0 the traits that
+    /// require themselves, 1 the traits with invalid associated types, 2
+    /// the extern types and their layouts, 3 the implementations whose
+    /// receiver is not known, 4 whether any implementation has equality
+    /// bounds
+    Derived(u8),
+}
+
+impl Dep {
+    fn order(self) -> (u8, u32, u32) {
+        match self {
+            Dep::Whole => (0, 0, 0),
+            Dep::Fn(id) => (1, id.0, 0),
+            Dep::Item(id) => (2, id.0, 0),
+            Dep::Impl(id) => (3, id.0, 0),
+            Dep::ImplsOf(id) => (4, id.0, 0),
+            Dep::ImplsOfTrait(id) => (5, id.0, 0),
+            Dep::File(file) => (6, file.0, 0),
+            Dep::Std => (7, 0, 0),
+            Dep::Derived(set) => (8, u32::from(set), 0),
+            Dep::At(file, node) => (9, file.0, node),
+            Dep::Imports(file) => (10, file.0, 0),
+        }
+    }
+}
+
+impl Ord for Dep {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.order().cmp(&other.order())
+    }
+}
+
+impl PartialOrd for Dep {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+thread_local! {
+    static SCOPE: RefCell<Option<Vec<Dep>>> = const { RefCell::new(None) };
+}
+
+/// Record a dependency into the current scope, if there is one.
+#[track_caller]
+pub(crate) fn record(dep: Dep) {
+    let at = std::panic::Location::caller();
+    SCOPE.with(|scope| {
+        if let Some(deps) = scope.borrow_mut().as_mut() {
+            deps.push(dep);
+            if dep == Dep::Whole && wide_reads_wanted() {
+                *WIDE
+                    .lock()
+                    .unwrap()
+                    .entry(format!("{}:{}", at.file(), at.line()))
+                    .or_default() += 1;
+            }
+        }
+    });
+}
+
+/// With `PROVERB_WIDE_READS` set, where the reads of the whole program are
+/// made, for narrowing them (RFC 0056 step 2): printed by [`wide_reads`].
+fn wide_reads_wanted() -> bool {
+    static WANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WANTED.get_or_init(|| std::env::var_os("PROVERB_WIDE_READS").is_some())
+}
+
+static WIDE: std::sync::Mutex<std::collections::BTreeMap<String, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// The places that read the whole program, with how often.
+pub fn wide_reads() -> Vec<(String, usize)> {
+    let mut all: Vec<_> = WIDE.lock().unwrap().clone().into_iter().collect();
+    all.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+    all
+}
+
+/// Run `f` in a fresh scope, and return what it recorded, sorted and
+/// without repeats. A scope already open around this one is restored, and
+/// receives what `f` recorded too: a memo that runs inside a body is a
+/// part of that body's check.
+pub fn scoped<R>(f: impl FnOnce() -> R) -> (R, Vec<Dep>) {
+    let outer = SCOPE.with(|scope| scope.borrow_mut().replace(Vec::new()));
+    let result = f();
+    let mut deps = SCOPE
+        .with(|scope| std::mem::replace(&mut *scope.borrow_mut(), outer))
+        .unwrap_or_default();
+    deps.sort_unstable();
+    deps.dedup();
+    for &dep in &deps {
+        record(dep);
+    }
+    (result, deps)
+}
+
+/// Whether a set the checker derives from the whole program holds `id`,
+/// recorded as a read of the whole set (`Dep::Derived`): 0 is the traits
+/// that require themselves, 1 the traits with invalid associated types.
+pub(crate) fn derived(set: u8, members: &std::collections::HashSet<ItemId>, id: &ItemId) -> bool {
+    record(Dep::Derived(set));
+    members.contains(id)
+}
+
+/// How a table names the dependency of one of its entries.
+pub trait Keyed {
+    type Key: Copy;
+    fn dep(key: Self::Key) -> Dep;
+}
+
+#[derive(Clone)]
+pub struct FnKey;
+impl Keyed for FnKey {
+    type Key = usize;
+    fn dep(key: usize) -> Dep {
+        Dep::Fn(FnId(key as u32))
+    }
+}
+
+#[derive(Clone)]
+pub struct ImplKey;
+impl Keyed for ImplKey {
+    type Key = usize;
+    fn dep(key: usize) -> Dep {
+        Dep::Impl(ImplId(key as u32))
+    }
+}
+
+/// A table of declarations by number that records what is read of it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Table<T, K> {
+    entries: Vec<T>,
+    #[serde(skip)]
+    key: std::marker::PhantomData<fn(K)>,
+}
+
+impl<T, K> Default for Table<T, K> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            key: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<T, K: Keyed<Key = usize>> Table<T, K> {
+    pub fn get(&self, i: usize) -> Option<&T> {
+        record(K::dep(i));
+        self.entries.get(i)
+    }
+    /// Every entry: a read of the whole table.
+    #[track_caller]
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        record(Dep::Whole);
+        self.entries.iter()
+    }
+    #[track_caller]
+    pub fn len(&self) -> usize {
+        record(Dep::Whole);
+        self.entries.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn push(&mut self, entry: T) {
+        self.entries.push(entry);
+    }
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
+        self.entries.iter_mut()
+    }
+    pub fn get_mut(&mut self, i: usize) -> Option<&mut T> {
+        self.entries.get_mut(i)
+    }
+    /// The entries without recording: for the collection of signatures and
+    /// for later stages, which run outside any body's scope.
+    pub fn unrecorded(&self) -> &[T] {
+        &self.entries
+    }
+}
+
+impl<'a, T, K: Keyed<Key = usize>> IntoIterator for &'a Table<T, K> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    #[track_caller]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a, T, K> IntoIterator for &'a mut Table<T, K> {
+    type Item = &'a mut T;
+    type IntoIter = std::slice::IterMut<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter_mut()
+    }
+}
+
+impl<T, K> IntoIterator for Table<T, K> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
+    }
+}
+
+impl<T, K> Extend<T> for Table<T, K> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
+        self.entries.extend(iter);
+    }
+}
+
+impl<T, K> From<Vec<T>> for Table<T, K> {
+    fn from(entries: Vec<T>) -> Self {
+        Self {
+            entries,
+            key: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<T, K: Keyed<Key = usize>> Index<usize> for Table<T, K> {
+    type Output = T;
+    fn index(&self, i: usize) -> &T {
+        record(K::dep(i));
+        &self.entries[i]
+    }
+}
+
+impl<T, K: Keyed<Key = usize>> IndexMut<usize> for Table<T, K> {
+    fn index_mut(&mut self, i: usize) -> &mut T {
+        &mut self.entries[i]
+    }
+}
+
+/// How a map names the dependency of the entry at a key.
+pub trait MapKey {
+    type Key: Copy + Eq + std::hash::Hash;
+    fn dep(key: &Self::Key) -> Dep;
+}
+
+/// The header of the item.
+#[derive(Clone)]
+pub struct ItemKey;
+impl MapKey for ItemKey {
+    type Key = ItemId;
+    fn dep(key: &ItemId) -> Dep {
+        Dep::Item(*key)
+    }
+}
+
+/// The implementations whose type has this head.
+#[derive(Clone)]
+pub struct HeadKey;
+impl MapKey for HeadKey {
+    type Key = ItemId;
+    fn dep(key: &ItemId) -> Dep {
+        Dep::ImplsOf(*key)
+    }
+}
+
+/// The implementations of this trait.
+#[derive(Clone)]
+pub struct TraitImplsKey;
+impl MapKey for TraitImplsKey {
+    type Key = ItemId;
+    fn dep(key: &ItemId) -> Dep {
+        Dep::ImplsOfTrait(*key)
+    }
+}
+
+/// The file a source position is in.
+#[derive(Clone)]
+pub struct AtKey;
+impl MapKey for AtKey {
+    type Key = (FileId, u32);
+    fn dep(&(file, _): &(FileId, u32)) -> Dep {
+        Dep::File(file)
+    }
+}
+
+/// What the standard library declares: the methods of primitive types.
+#[derive(Clone)]
+pub struct StdKey;
+impl MapKey for StdKey {
+    type Key = crate::ty::Kind;
+    fn dep(_: &crate::ty::Kind) -> Dep {
+        Dep::Std
+    }
+}
+
+/// A map of declarations that records what is read of it. It is written
+/// in key order, so that equal maps have equal encodings whatever order
+/// they were filled in (`--verify-incremental` compares encodings).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(
+    transparent,
+    bound(deserialize = "D::Key: Deserialize<'de>, T: Deserialize<'de>")
+)]
+pub struct Map<D: MapKey, T> {
+    entries: FastMap<D::Key, T>,
+}
+
+impl<D: MapKey, T: Serialize> Serialize for Map<D, T>
+where
+    D::Key: Serialize + Ord,
+{
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut entries: Vec<_> = self.entries.iter().collect();
+        entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        serializer.collect_map(entries)
+    }
+}
+
+/// A set written in order, for the same reason as [`Map`].
+pub fn sorted_set<S: serde::Serializer, K: Serialize + Ord>(
+    set: &std::collections::HashSet<K>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let mut keys: Vec<_> = set.iter().collect();
+    keys.sort_unstable();
+    serializer.collect_seq(keys)
+}
+
+/// The declarations of items, by item.
+pub type ItemTable<T> = Map<ItemKey, T>;
+
+impl<D: MapKey, T> Default for Map<D, T> {
+    fn default() -> Self {
+        Self {
+            entries: FastMap::default(),
+        }
+    }
+}
+
+impl<D: MapKey, T> Map<D, T> {
+    pub fn get(&self, key: &D::Key) -> Option<&T> {
+        record(D::dep(key));
+        self.entries.get(key)
+    }
+    pub fn get_mut(&mut self, key: &D::Key) -> Option<&mut T> {
+        self.entries.get_mut(key)
+    }
+    pub fn contains_key(&self, key: &D::Key) -> bool {
+        record(D::dep(key));
+        self.entries.contains_key(key)
+    }
+    pub fn insert(&mut self, key: D::Key, entry: T) -> Option<T> {
+        self.entries.insert(key, entry)
+    }
+    pub fn entry(&mut self, key: D::Key) -> std::collections::hash_map::Entry<'_, D::Key, T> {
+        self.entries.entry(key)
+    }
+    pub fn remove(&mut self, key: &D::Key) -> Option<T> {
+        self.entries.remove(key)
+    }
+    /// Every entry: a read of the whole table.
+    #[track_caller]
+    pub fn iter(&self) -> std::collections::hash_map::Iter<'_, D::Key, T> {
+        record(Dep::Whole);
+        self.entries.iter()
+    }
+    #[track_caller]
+    pub fn keys(&self) -> std::collections::hash_map::Keys<'_, D::Key, T> {
+        record(Dep::Whole);
+        self.entries.keys()
+    }
+    #[track_caller]
+    pub fn values(&self) -> std::collections::hash_map::Values<'_, D::Key, T> {
+        record(Dep::Whole);
+        self.entries.values()
+    }
+    #[track_caller]
+    pub fn len(&self) -> usize {
+        record(Dep::Whole);
+        self.entries.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn values_mut(&mut self) -> std::collections::hash_map::ValuesMut<'_, D::Key, T> {
+        self.entries.values_mut()
+    }
+    pub fn iter_mut(&mut self) -> std::collections::hash_map::IterMut<'_, D::Key, T> {
+        self.entries.iter_mut()
+    }
+    /// The entries without recording (see [`Table::unrecorded`]).
+    pub fn unrecorded(&self) -> &FastMap<D::Key, T> {
+        &self.entries
+    }
+}
+
+impl<D: MapKey, T> Index<&D::Key> for Map<D, T> {
+    type Output = T;
+    fn index(&self, key: &D::Key) -> &T {
+        record(D::dep(key));
+        &self.entries[key]
+    }
+}
+
+impl<D: MapKey, T> FromIterator<(D::Key, T)> for Map<D, T> {
+    fn from_iter<I: IntoIterator<Item = (D::Key, T)>>(iter: I) -> Self {
+        Self {
+            entries: iter.into_iter().collect(),
+        }
+    }
+}
+
+impl<'a, D: MapKey, T> IntoIterator for &'a Map<D, T> {
+    type Item = (&'a D::Key, &'a T);
+    type IntoIter = std::collections::hash_map::Iter<'a, D::Key, T>;
+    #[track_caller]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<D: MapKey, T> IntoIterator for Map<D, T> {
+    type Item = (D::Key, T);
+    type IntoIter = std::collections::hash_map::IntoIter<D::Key, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
+    }
+}
+
+impl<D: MapKey, T> Extend<(D::Key, T)> for Map<D, T> {
+    fn extend<I: IntoIterator<Item = (D::Key, T)>>(&mut self, iter: I) {
+        self.entries.extend(iter);
+    }
+}

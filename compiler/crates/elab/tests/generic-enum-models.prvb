@@ -4,7 +4,7 @@ use std::logical::ModelOf;
 #[derive(Copy)] struct Wrap<T:Copy> { value:T }
 logic fn same<A:Logical + Copy>(a:A,b:A)->Prop { a === b }
 fn keep<T:?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
-    rewrite same<ModelOf<T>>(x,x) => x === x using unfold!(same<ModelOf<T>>(x,x));
+    rewrite same<ModelOf<T>>(x,x) => x === x using prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
     x
 }
 fn pass<T:Copy>(x:Maybe<T>)->(r:Maybe<T>) gives(@(same<ModelOf<Maybe<T>>>(x,r))) {

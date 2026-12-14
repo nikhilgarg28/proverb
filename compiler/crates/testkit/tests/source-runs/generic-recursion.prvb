@@ -1,0 +1,22 @@
+//~ exit 42
+// A generic logic fn calls itself at its own type parameter, structurally:
+// the recursor keeps the parameter fixed, so the call is the induction
+// hypothesis.
+#[derive(Logical)]
+pub enum Chain<T> {
+    End,
+    Link(T, Chain<T>),
+}
+
+logic fn length<T>(c: Chain<T>) -> Nat {
+    match c {
+        Chain::End => 0,
+        Chain::Link(_, rest) => length(rest) + 1,
+    }
+}
+
+logic fn two() -> @(length(Chain::Link(1, Chain::Link(2, Chain::End))) === 2) {
+    prove!(length(Chain::Link(1, Chain::Link(2, Chain::End))) === unfold!(length(Chain::Link(1, Chain::Link(2, Chain::End)))))
+}
+
+fn main() -> u32 { 42 }

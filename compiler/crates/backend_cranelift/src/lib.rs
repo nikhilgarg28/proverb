@@ -103,6 +103,8 @@ struct Shared<'a> {
     messages: &'a [(DataId, usize)],
     stderr: DataId,
     statics: &'a [Option<DataId>],
+    /// The slot stack's base and top, when the program uses it.
+    slot_stack: Option<(DataId, DataId)>,
     bindings: &'a BTreeMap<String, Binding>,
     target: cranelift_codegen::isa::TargetFrontendConfig,
 }
@@ -116,6 +118,12 @@ const MESSAGES: &[&str] = &[
     "proverb: invalid enum tag\n",
     "proverb: core function reached its end\n",
     "proverb: integer division overflow\n",
+    "proverb: integer division by zero\n",
+    "proverb: integer negation overflow\n",
+    "proverb: integer conversion overflow\n",
+    "proverb: integer shift overflow\n",
+    "proverb: negative shift count\n",
+    "proverb: slot stack overflow\n",
 ];
 
 pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Output> {
@@ -300,6 +308,16 @@ fn emit_impl(
         |id| prepared.emits(id) && part.as_ref().is_none_or(|p| p.functions.contains(&id));
     let mut referenced = BTreeSet::new();
     if let Some(part) = &part {
+        // A member table static refers to the functions it holds.
+        if part.defines_statics {
+            for s in &p.statics {
+                for o in &s.init {
+                    if let proverb_erase::Operand::Function(callee) = o {
+                        referenced.insert(*callee);
+                    }
+                }
+            }
+        }
         for &id in part.functions {
             proverb_codegen::references(&p.functions[id], |referenced_item| {
                 if let proverb_codegen::Reference::Function(callee) = referenced_item {
@@ -460,28 +478,85 @@ fn emit_impl(
             continue;
         }
         let mut bytes = vec![0u8; layout.size as usize];
-        let element = match p.types[s.ty.0] {
-            Type::Array(t, _) => t,
-            _ => s.ty,
+        let mut data = DataDescription::new();
+        // Where each operand goes, and its size: the elements of an array,
+        // the fields of a struct, or one constant.
+        let parts: Vec<(usize, TypeId)> = match p.types[s.ty.0] {
+            Type::Array(t, n) => (0..n as usize)
+                .map(|i| (i * layouts[t.0].size as usize, t))
+                .collect(),
+            Type::Struct(id) => p.structs[id]
+                .fields
+                .iter()
+                .zip(&layout.fields)
+                .map(|(f, off)| (*off as usize, f.ty))
+                .collect(),
+            _ => vec![(0, s.ty)],
         };
-        let stride = layouts[element.0].size as usize;
-        for (i, value) in s.init.iter().enumerate() {
+        for (value, &(at, ty)) in s.init.iter().zip(&parts) {
+            let size = layouts[ty.0].size as usize;
+            if let proverb_erase::Operand::Function(callee) = value {
+                let decl = functions[*callee]
+                    .as_ref()
+                    .ok_or("a static refers to a function that is not compiled")?;
+                let func = module.declare_func_in_data(decl.id, &mut data);
+                data.write_function_addr(at as u32, func);
+                continue;
+            }
             let bits = match value {
                 proverb_erase::Operand::U32(n) => u128::from(*n),
                 proverb_erase::Operand::Integer { value, .. } => value.bits(),
                 proverb_erase::Operand::Bool(b) => u128::from(*b),
                 proverb_erase::Operand::Char(n) => u128::from(*n),
                 proverb_erase::Operand::Unit => 0,
+                // A witness in a member table.
+                proverb_erase::Operand::SizeOf(t) => u128::from(layouts[t.0].size),
+                proverb_erase::Operand::AlignOf(t) => u128::from(layouts[t.0].align),
                 _ => return Err("unsupported native static initializer".into()),
             };
-            bytes[i * stride..(i + 1) * stride].copy_from_slice(&bits.to_le_bytes()[..stride]);
+            bytes[at..at + size].copy_from_slice(&bits.to_le_bytes()[..size]);
         }
-        let mut data = DataDescription::new();
         data.define(bytes.into_boxed_slice());
         data.set_align(u64::from(layout.align));
         module.define_data(id, &data).map_err(|e| e.to_string())?;
     }
+    // The slot stack (W5 of issues/witness-table-dictionaries.md): one region
+    // for the program until the language has threads, its top an offset.
+    let slot_stack = if p.uses_slot_stack() {
+        let mut ids = vec![];
+        for (name, bytes, align) in [
+            (
+                "pv_slot_base",
+                proverb_erase::SLOT_STACK_BYTES,
+                proverb_erase::SLOT_ALIGN,
+            ),
+            ("pv_slot_top", 8, 8),
+        ] {
+            let id = if part.is_some() {
+                let linkage = if defines_statics {
+                    NativeLinkage::Hidden
+                } else {
+                    NativeLinkage::Import
+                };
+                module.declare_data(name, linkage, true, false)
+            } else {
+                module.declare_anonymous_data(true, false)
+            }
+            .map_err(|e| e.to_string())?;
+            if defines_statics {
+                let mut data = DataDescription::new();
+                data.define_zeroinit(bytes as usize);
+                data.set_align(align);
+                module.define_data(id, &data).map_err(|e| e.to_string())?;
+            }
+            ids.push(id);
+        }
+        Some((ids[0], ids[1]))
+    } else {
+        None
+    };
     let shared = Shared {
+        slot_stack,
         p,
         type_ids: p
             .types

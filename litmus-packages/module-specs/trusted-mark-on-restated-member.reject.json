@@ -1,0 +1,16 @@
+{
+  "question": "Is a restated member of a declared impl marked trusted when the spec's member is not rejected?",
+  "spec": [
+    "mod.spec.restate"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub struct S {}\n    impl S { pub fn f() -> u32; }\n}\nimpl mod m {\n    impl S { trusted \"undeclared trust\" fn f() -> u32 { 0 } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the signature of `f` differs from the spec"
+  }
+}

@@ -1,0 +1,24 @@
+use std::perm::{Asset, Deed};
+
+#[derive(Logical, !Discard)]
+struct Right<R: ?Discard + Charter> {
+    asset: Asset<R>,
+    owned: Deed<R>(asset, R::empty()),
+}
+
+fn establish<R: ?Discard + Charter>() -> (data: u32, right: Right<R>) {
+    let (asset, owned) = Deed<R>::create(R::empty(), R::valid_empty());
+    let right = Right { asset, owned };
+    (42, right)
+}
+
+fn observe<R: ?Discard + Charter>(right: Right<R>) -> u32 {
+    let Right { asset, owned } = right;
+    let valid = Deed<R>::validate(&owned);
+    42
+}
+
+fn main() -> u32 {
+    let (data, right) = establish<Piece>();
+    observe<Piece>(right)
+}

@@ -1,0 +1,5 @@
+//~ question: Is a numeral outside a bounded integer type's range rejected?
+//~ spec: types.logical.snapshot.int
+//~ rfc: 0068
+
+logic fn over() -> Snap<i8> { -129 } //~ error[P0207]: is not a value of

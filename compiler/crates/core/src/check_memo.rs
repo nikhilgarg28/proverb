@@ -45,14 +45,14 @@ impl CheckMemo {
         discard_types: &[(String, bool)],
         shape_slots: &BTreeMap<String, Vec<String>>,
         sources: &BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
-        checked_token_steps: bool,
+        checked_deed_steps: bool,
     ) -> CheckPlan<'p> {
         let mut environment = blake3::Hasher::new();
         environment.update(&self.context);
-        // Preparation removes the Resource declarations. A receipt for the
+        // Preparation removes the Charter declarations. A receipt for the
         // resulting runtime body must still depend on ghost-step admission.
-        if checked_token_steps {
-            environment.update(b"checked token steps");
+        if checked_deed_steps {
+            environment.update(b"checked deed steps");
         }
         let Program {
             logical_definitions,
@@ -167,8 +167,8 @@ fn signature(f: &FnDecl) -> Revision {
         name,
         trusted,
         intrinsic,
-        resource_step,
-        token_contract,
+        permission_step,
+        deed_contract,
         linkage,
         params,
         lparams,
@@ -189,8 +189,8 @@ fn signature(f: &FnDecl) -> Revision {
             name,
             trusted,
             intrinsic,
-            resource_step,
-            token_contract.is_some(),
+            permission_step,
+            deed_contract.is_some(),
             linkage,
             params,
             lparams,

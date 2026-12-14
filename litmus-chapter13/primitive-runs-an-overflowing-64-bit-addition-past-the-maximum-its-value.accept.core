@@ -1,0 +1,8 @@
+#[intrinsic(add overflowing)]
+fn op(a0: i64, a1: i64) -> (result: val (i64, bool));
+
+fn main() -> (result: val i64) {
+    var r: (i64, bool);
+    r := op(9223372036854775807i64, 1i64);
+    return (copy r.0)
+}

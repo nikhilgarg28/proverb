@@ -1,0 +1,11 @@
+{
+  "question": "May a method taking another `Self` be called with two places of one destructured type?",
+  "spec": [
+    "gen.any.destructure.fresh"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Same { fn same(&self, other: &Self) -> bool; }\n\nfn reflexive(d: &Any<|S: Same| -> Box<S>>) -> bool {\n    let Any(b) = d;\n    b.same(&*b)\n}\n"
+  }
+}

@@ -1,0 +1,5 @@
+logic fn certify<S: CertifyDeed, R: ?Discard + Charter, key: Asset<R>>(
+    deed: &Deed<R>(key, R::empty())
+) -> @(R::valid(R::empty())) {
+    <S as CertifyDeed>::observe<R, key>(&deed)
+}

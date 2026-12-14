@@ -1,0 +1,10 @@
+// A struct's field types are logical code over its fields
+// (`types.struct.fields`).
+pub struct Small { n: u32, small: @(n < 100) }
+pub struct Flag { on: bool, set: @on }
+
+// the operands of `<` have one type
+pub struct Mixed { n: u32, wrong: @(n < true) }
+
+// a name after `@` is a proposition
+pub struct Count { n: u32, named: @n }

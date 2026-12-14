@@ -62,6 +62,30 @@ r[types.enum]
 An enum has variants with payloads. Its tag is stored at run time. Rust-like
 `match` takes it apart.
 
+r[types.decl.finite]
+A struct, enum or union holds its runtime fields and payloads inline, so
+none may hold a value of its own type except behind a pointer: following,
+from a declaration, the types its runtime fields and payloads hold inline
+never leads back to it. A struct or enum holds inline the arguments for
+the parameters that it holds inline; arrays, slices and tuples hold
+their parts inline; a pointer and a function type hold nothing inline;
+logical fields and logical types hold nothing. An associated type
+`<X as Tr<B..>>::N` holds inline every part of `X` and `B..`, and each
+type that an implementation of `Tr` defines `N` to be holds inline, or
+the trait's default for an implementation that takes it. The check runs
+once over the declarations, with no instantiation, so it rejects a type
+that might be finite at every use when some implementation defines an
+associated type that the type holds to hold the type itself.
+
+```
+enum Chain { End, Link(u32, Chain) }       // error: Chain holds Chain
+enum List { Nil, Cons(u32, Ptr<List>) }    // a pointer holds nothing inline
+
+trait Shape { type Out; }
+struct Holder<T: Shape> { out: T::Out }    // error: Holder holds Shape::Out,
+impl Shape for u8 { type Out = Holder<u8>; } // which holds Holder
+```
+
 r[types.union]
 A union is an enum whose tag is logical. In the logic it is the enum. At run
 time no tag is stored and the value occupies the space of its largest
@@ -92,7 +116,8 @@ implementation-defined unless a supported extern representation is specified.
 r[types.slice]
 `[T]` is a slice: a run of `T` of a length known at run time. It exists only
 behind a borrow, as `&[T]` or `&mut [T]`, and is never a value. A slice's
-length is the same in every version of it.
+length is the same in every version of it, and fits `usize`: a slice has at
+most `usize::MAX` elements, and its snapshot says so.
 
 r[types.ptr]
 `Ptr<T>` is a non-null pointer to a `T`. It is `Copy` and grants nothing: all
@@ -115,8 +140,12 @@ logical library types; snapshot types; and structs and enums declared
 r[types.logical.snapshot]
 `Snap<T>` is the snapshot type of the runtime type `T`: the logical image
 of a `T` with nothing left out. A struct, tuple or enum snapshots to its
-fields' snapshots, keeping variant tags and proof fields; an array or slice
-to a `Seq` of element snapshots; a logical type to itself. The snapshot of
+fields' snapshots, keeping variant tags and proof fields; a slice to a
+`List` of element snapshots with the proof that its length is below
+`2^W` for the target's pointer width `W`, and an array `[T; N]` to that
+list with the proof that its length is `N` ([core.check.bound](13-core.md): `List` is the
+twin Core's prelude declares and `std::logical` declares in source); a
+logical type to itself. The snapshot of
 a fixed-width integer is a bounded integer type: `Snap<u16>` is `Nat16`, the
 values 0 to 65535.
 
@@ -141,6 +170,24 @@ named logic functions:
 
 `==` on a bounded integer type is fixed to mean `===`. An aggregate
 snapshot has no `==`.
+
+An unsuffixed integer numeral, or the negation of one, may be a value of a
+bounded integer type. In logical code such a numeral has a numeric type
+that inference fixes from its uses, as an unsuffixed runtime literal has
+(`types.primitive`); a use as a bounded integer type gives it that type, in
+any position and on either side of `===` or `==`, and a numeral nothing
+fixes is a `Nat`, or an `Int` when negated (`types.logical`). Only the
+numeral itself qualifies, through parentheses: `1 + 1` is a `Nat`. Its value
+must be in the type's range, as `types.literal.range` checks a runtime
+literal, at the selected target's width for `Snap<usize>` and `Snap<isize>`
+(`types.target.proofs`); the negation of a numeral is not a value of an
+unsigned bounded type, as at run time. A numeral is not a value of
+`Snap<T>` for a type parameter `T`, nor a pattern for a bounded value. Its
+meaning is the bounded value of the numeral with the proof that it is in
+range, a comparison of numerals the kernel decides by evaluation. An
+equality between a bounded value and a numeral holds exactly when the
+value's mathematical value is that numeral, and proof search uses this
+fact (`logic.hole`). The numeral gives the type no operator.
 
 r[types.target.proofs]
 For target pointer width `W`, the snapshot of `usize` has mathematical
@@ -178,7 +225,7 @@ A type that does not implement `Model` has its *structural model*:
 | Type | Structural model |
 |---|---|
 | A struct, tuple or enum | A logical struct, tuple or enum with the same field and variant names, each field its type's model. Proof fields are left out |
-| An array or slice | `Seq` of the element type's model |
+| An array or slice | `List` of the element type's model, of length `N` for `[T; N]` |
 | A raw pointer | Its address and erased logical cell identity (`mem.cell.identity`) |
 | A permission, a function pointer | `Unit` |
 | A float, a union | Its snapshot |
@@ -197,7 +244,7 @@ written against the type then mean the declared model.
 
 r[types.logical.snapshot.perm]
 The snapshot of a permission is a description, not a permission. For
-`Token<R>(loc, v)` it is the unit value, since the type says everything. For
+`Deed<C>(asset, stake)` it is the unit value, since the type says everything. For
 a logical struct or enum that contains permissions, it is the same struct
 or enum with each permission replaced by its snapshot; its logical fields
 are kept. A snapshot can be duplicated freely and grants nothing.
@@ -216,7 +263,7 @@ the type could be, by taking it apart where its fields are visible. A
 grants nothing, the other grants and describes nothing.
 
 r[types.logical.opaque]
-`Lifetime`, `Loc<R>`, `CellId` and `Addr` are opaque logical types: they have equality
+`Lifetime`, `Asset<C>`, `CellId` and `Addr` are opaque logical types: they have equality
 and no other operation visible outside the file that defines them. A
 logical struct is opaque in the same way wherever none of its fields is
 visible.
@@ -229,7 +276,10 @@ it is used at most once by value, and may be dropped.
 
 r[types.class.copy]
 A type declared `Copy` may be used by value any number of times. All its
-fields must be `Copy` and none may be a permission.
+fields must be `Copy` and none may be a permission. A `Copy` type is `Discard` and
+does not implement `Drop`: declaring a type `Copy` and `!Discard`, or
+`Copy` with a `Drop` implementation, is an error, and so is a parameter
+bounded both `Copy` and `?Discard`.
 
 r[types.class.discard]
 `Discard` is the class of types whose values may go out of scope without
@@ -337,4 +387,4 @@ struct NodeId<g: GraphId> { v: u32, ok: @(v < g.n) }
 
 r[types.param.perm]
 A permission type takes value indices in parentheses: `Alive(k)`,
-`Token<R>(loc, v)`, `Range<T>(a, lo, hi, frac)`.
+`Deed<C>(asset, stake)`, `Range<T>(a, lo, hi, frac)`.

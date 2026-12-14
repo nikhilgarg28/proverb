@@ -30,7 +30,8 @@ fn read_through_std<k: Key>(r: Shared<k, u32>) -> u32
     needs(&Alive(k))
 { r.get() }
 fn from_a_place(n: u32) -> u32 {
-    using reference = n.lend();
-    let other = reference;
-    other.get()
+    using n.lend() as reference {
+        let other = reference;
+        other.get()
+    }
 }

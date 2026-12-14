@@ -7,3 +7,4 @@ description = "Source text to syntax tree, and the form every diagnostic takes"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+proverb-diag = { path = "../diag" }

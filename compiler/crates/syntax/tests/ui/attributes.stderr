@@ -1,0 +1,49 @@
+error[P0020]: unknown attribute `inline`
+ --> attributes.prvb:3:3
+  |
+3 | #[inline]
+  |   ^^^^^^ not an attribute of Proverb
+  |
+  = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases` and `attr`
+
+error[P0020]: unknown attribute `when`
+ --> attributes.prvb:9:3
+  |
+9 | #[when(test, derive(Copy))]
+  |   ^^^^ not an attribute of Proverb
+  |
+  = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases` and `attr`
+
+error[P0017]: `#[model]` is no longer an attribute
+  --> attributes.prvb:13:3
+   |
+13 | #[model(derive(PartialEquiv))]
+   |   ^^^^^ not written so
+   |
+   = the derives of a structural model are arguments of `Model`
+help: write `#[derive(Model(derive(..)))]`, with the derives of the model inside `Model`
+
+error[P0017]: `#[ignore]` is no longer an attribute
+  --> attributes.prvb:17:3
+   |
+17 | #[ignore]
+   |   ^^^^^^ not written so
+   |
+   = an ignored test is a `test` with `ignore` among its arguments
+help: write `#[test(ignore)]` in place of `#[test]` and `#[ignore]`, or `#[test(ignore = "reason")]` to give a reason
+
+error[P0018]: test takes no arguments but `ignore` or `ignore = "reason"`
+  --> attributes.prvb:21:1
+   |
+21 | #[test(skip)]
+   | ^^^^^^^^^^^^^ invalid configuration
+help: Use declared flags and values and check the predicate's spelling and arguments.
+
+error[P0020]: unknown attribute `inline`
+  --> attributes.prvb:24:19
+   |
+24 | #[cfg_attr(false, inline)]
+   |                   ^^^^^^ not an attribute of Proverb
+   |
+   = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases` and `attr`
+

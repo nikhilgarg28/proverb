@@ -1,0 +1,12 @@
+{
+  "question": "Is a logical trait value whose class is `Discard` (its body holds only `Discard` values) dropped unused, though it is still handled as a permission?",
+  "spec": [
+    "core.any.held",
+    "gen.any.class"
+  ],
+  "rfc": "0022",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nlogic fn forget(h: Any<|S: Show| -> Held<Ptr<S>>>) {}\n"
+  }
+}

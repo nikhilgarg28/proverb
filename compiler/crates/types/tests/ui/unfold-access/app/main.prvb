@@ -1,0 +1,56 @@
+// Who may open a body with `unfold!` (RFC 0046, `logic.unfold.lookup`,
+// `logic.unfold.helpers`, `logic.unfold.defaults`, `logic.unfold.generic`).
+
+use app::inner::triple;
+
+pub(pkg) logic fn double(n: Nat) -> Nat { n + n }
+
+// a free logic function, from its own module
+logic fn double_open(n: Nat) -> Nat { unfold!(double(n)) }
+
+// a free logic function of a module inside this one: only that module
+// and the modules inside it may open it
+logic fn tripled(n: Nat) -> Nat { unfold!(triple(n)) }
+
+struct S {}
+
+impl S {
+    logic fn size(n: Nat) -> Nat { n + 1 }
+    // a member of an implementation for the same type
+    logic fn size_open(n: Nat) -> Nat { unfold!(S::size(n)) }
+}
+
+// an implementation's member, from a free function
+logic fn size_outside(n: Nat) -> Nat { unfold!(S::size(n)) }
+
+trait Measure {
+    logic fn measure(n: Nat) -> Nat;
+    logic fn twice(n: Nat) -> Nat { n + n }
+    // a default has no implementation's context
+    logic fn from_default(n: Nat) -> Nat { unfold!(S::size(n)) }
+}
+
+impl Measure for S {
+    // the implementation supplies `measure`, and takes `twice`'s default
+    logic fn measure(n: Nat) -> Nat { n }
+}
+
+impl S {
+    // a member of the implementation of a trait for the same type
+    logic fn measure_open(n: Nat) -> Nat { unfold!(<S as Measure>::measure(n)) }
+}
+
+struct T {}
+
+impl T {
+    logic fn default_open(n: Nat) -> Nat { unfold!(<S as Measure>::twice(n)) }
+}
+
+// a call resolved through a bound names no implementation's body
+logic fn abstract_open<M: Measure>(n: Nat) -> Nat { unfold!(M::measure(n)) }
+
+// a run-time function has no logical body
+fn plain(n: u32) -> u32 { n }
+logic fn plain_open(n: Nat) -> Nat { unfold!(plain(1)) }
+
+fn main() -> u32 { 0 }

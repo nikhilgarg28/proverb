@@ -206,7 +206,7 @@ impl<'a> Lw<'a> {
             .filter(|(_, ended)| !ended)
             .map(|(state, _)| state)
             .collect();
-        self.opened = self.agree(last_token(value), reaching)?.unwrap_or(opened);
+        self.opened = self.agree(last_deed(value), reaching)?.unwrap_or(opened);
         let continues = !yes_ended || !no_ended;
         self.emit_conditional(condition, yes, no, continues, value.span())?;
         Ok(continues)

@@ -1,0 +1,22 @@
+error[P0100]: nothing named `missing` is in scope
+  --> app/main.prvb:19:13
+   |
+19 | #[decreases(missing)]
+   |             ^^^^^^^ not found
+
+error[P0200]: expected `Nat`, found `bool`
+  --> app/main.prvb:13:13
+   |
+13 | #[decreases(flag)]
+   |             ^^^^ this is `bool`
+   |             ---- a measure is a `Nat` or an `Int`
+
+error[P0213]: `#[decreases]` measures a logic function's recursion
+  --> app/main.prvb:16:13
+   |
+16 | #[decreases(n)]
+   |             ^ on a run-time function
+   |
+   = a measure is logical code, and only a logic function's recursion is checked to end by one
+help: remove the attribute, or make the function a `logic fn`
+

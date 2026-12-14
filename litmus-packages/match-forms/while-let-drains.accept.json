@@ -1,0 +1,12 @@
+{
+  "question": "Does `while let` loop while its place matches, and know afterwards that it does not?",
+  "spec": [
+    "ops.match.while-let"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(m: Option<u32>) -> u32 {\n    let mut c = m;\n    while let Some(_) = c { c = None; }\n    prove!(c === None);\n    0\n}\n"
+  }
+}

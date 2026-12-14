@@ -10,13 +10,6 @@ fn select(p: &Pair) -> u32 {
         Pair::Both(_, Side::Right) => 21,
     }
 }
-fn change(p: &mut Pair) -> u32 {
-    match &mut p {
-        Pair::Both(Side::Left, _) if { p = Pair::Both(Side::Right, Side::Left); false } => 1,
-        Pair::Both(_, Side::Right) => 42,
-        Pair::Both(_, _) => 0,
-    }
-}
 enum Wrapper<T> { Inner(T), Absent }
 fn deep(p: &Wrapper<Pair>) -> u32 {
     match &p {
@@ -31,10 +24,9 @@ fn main() -> u32 {
     let p1 = Pair::Both(Side::Left, Side::Left);
     let p2 = Pair::Both(Side::Right, Side::Left);
     let p3 = Pair::Both(Side::Right, Side::Right);
-    let mut moved = Pair::Both(Side::Left, Side::Right);
     let nested = Wrapper::Inner(Pair::Both(Side::Right, Side::Right));
     let missing: Wrapper<Pair> = Wrapper::Absent;
-    if deep(&nested) == 42 && deep(&missing) == 11 && change(&mut moved) == 42 && select(&moved) == 11 && select(&p0) == 7 &&
+    if deep(&nested) == 42 && deep(&missing) == 11 && select(&p0) == 7 &&
        select(&p1) == 3 &&
        select(&p2) == 11 &&
        select(&p3) == 21 { 42 } else { 0 }

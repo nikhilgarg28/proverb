@@ -1,0 +1,13 @@
+{
+  "question": "Does `for x # (st) in &mut it` name the `next` step proof in the body, and the end step in the `else` block?",
+  "spec": [
+    "ops.for.place"
+  ],
+  "rfc": "0040",
+  "issue": "issues/loop-exits.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: usize) {\n    let mut r = 0..n;\n    for i # (st) in &mut r {\n        let used = st;\n    } else {\n        let end = st;\n    }\n}\n"
+  }
+}

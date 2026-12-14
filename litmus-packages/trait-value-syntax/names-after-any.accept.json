@@ -1,0 +1,11 @@
+{
+  "question": "Does `Any::<S>(b)` name the hidden type in a pattern?",
+  "spec": [
+    "syntax.any.pattern"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Box<T> { t: T }\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\nfn twice(d: &AnyShow) -> u32 {\n    let Any::<S>(b) = d;\n    <S as Show>::show(&b.t) + b.t.show()\n}\n"
+  }
+}

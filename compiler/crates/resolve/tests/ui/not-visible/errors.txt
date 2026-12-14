@@ -2,7 +2,7 @@ error[P0102]: the function `secret` is visible only in its file
  --> app/b.prvb:1:17
   |
 1 | fn f() -> u32 { secret() + for_the_module() }
-  |                 ^^^^^^ used here, outside it
+  |                 ^^^^^^ `secret` is not visible here
  ::: app/a.prvb:1:4
   |
 1 | fn secret() -> u32 { 1 }
@@ -13,7 +13,7 @@ error[P0102]: the function `for_the_module` is visible only in its module
  --> app/inner/c.prvb:2:11
   |
 2 | use app::{for_the_module};
-  |           ^^^^^^^^^^^^^^ used here, outside it
+  |           ^^^^^^^^^^^^^^ `for_the_module` is not visible here
  ::: app/a.prvb:2:13
   |
 2 | pub(mod) fn for_the_module() -> u32 { 2 }
@@ -24,7 +24,7 @@ error[P0102]: the function `for_the_module` is visible only in its module
  --> app/inner/c.prvb:4:22
   |
 4 | fn f() -> u32 { app::for_the_module() + app::for_the_package() }
-  |                      ^^^^^^^^^^^^^^ used here, outside it
+  |                      ^^^^^^^^^^^^^^ `for_the_module` is not visible here
  ::: app/a.prvb:2:13
   |
 2 | pub(mod) fn for_the_module() -> u32 { 2 }
@@ -35,7 +35,7 @@ error[P0102]: the function `for_the_package` is visible only in its package
  --> other/d.prvb:3:22
   |
 3 | fn f() -> u32 { app::for_the_package() }
-  |                      ^^^^^^^^^^^^^^^ used here, outside it
+  |                      ^^^^^^^^^^^^^^^ `for_the_package` is not visible here
  ::: app/a.prvb:3:13
   |
 3 | pub(pkg) fn for_the_package() -> u32 { 3 }

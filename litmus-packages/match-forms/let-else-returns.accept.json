@@ -1,0 +1,12 @@
+{
+  "question": "Does `let .. else` bind for the rest of the block when its else block returns?",
+  "spec": [
+    "ops.match.let-else"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(m: Option<u32>) -> u32 {\n    let Some(x) = m else { return 0; };\n    x\n}\n"
+  }
+}

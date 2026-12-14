@@ -1,0 +1,25 @@
+//~ exit 42
+// A trait's logical member at a run-time type sees the type by its model:
+// `u32` is `Nat` here. Only the implementation may open its member's body
+// (`unfold!`); it states the opening as a lemma member whose restated
+// contract the concrete caller sees.
+use std::logical::ModelOf;
+
+pub trait Small {
+    logic fn small(a: ModelOf<Self>) -> Prop;
+    logic fn small_eq(a: ModelOf<Self>) -> @(Self::small(a) === Self::small(a));
+}
+
+impl Small for u32 {
+    logic fn small(a: Nat) -> Prop { a < 100 }
+    logic fn small_eq(a: Nat) -> @(Self::small(a) === unfold!(Self::small(a))) {
+        prove!(Self::small(a) === unfold!(Self::small(a)))
+    }
+}
+
+fn check(x: u32) -> u32 needs(@(<u32 as Small>::small(x))) { x }
+
+fn main() -> u32 {
+    let h = <u32 as Small>::small_eq(42);
+    check(42)
+}

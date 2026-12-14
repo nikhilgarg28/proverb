@@ -152,9 +152,26 @@ The semantics live in the core's prelude (F11). Its bit-level
 definitions, `Float.add_bits(e, p, a, b)` (the bits of the IEEE sum, one
 fixed NaN pattern when the value is a NaN), `Float.lt_bits`,
 `Float.is_nan_bits`, `Float.total_le_bits` and the rest, are built on one
-`Float.round`, the rounding of an exact dyadic value (an `Int` times a
-power of two) to the format. They are written in Lean, proved there
-against a relational statement of IEEE rounding, and exported like the
+`Float.round(neg, sig, exp, sticky)`, the rounding to the format of a
+value that lies in `[sig * 2^exp, (sig + 1) * 2^exp)`, exactly at its
+bottom when `sticky` is false and strictly inside when it is true. Sums,
+differences, products, `%` and `mul_add` have exact dyadic results (an
+`Int` times a power of two), so they pass `sticky = false`. Division and
+square root do not: `1 / 3` is not dyadic and `sqrt(2)` is irrational.
+For them the definition computes, from the operands' integer
+significands, an integer quotient or integer square root with at least
+`PREC + 2` bits, and sets `sticky` when a remainder is left (`r != 0`, or
+`s * s != m`). The exact result then lies strictly inside one step of that
+value, and with two bits beyond the precision no rounding boundary (a
+representable value or a midpoint) lies strictly inside a step, so
+rounding the pair gives the correctly rounded result; this is the guard
+and sticky bit argument of every hardware divider. The logic has no real
+numbers, so correctness is stated in integers: for `/`, by
+cross-multiplication, no representable value is nearer `a / b` than the
+result (`|r * b - a| <= |f * b - a|` for every representable `f`, ties to
+even); for `sqrt`, `x` lies between the squares of the midpoints on
+either side of the result (ties are impossible). They are written in
+Lean, proved there against these statements, and exported like the
 prelude's other definitions, so both kernels check them. The core states
 each primitive's result with them and names no std definition (the
 owner's direction of 2026-12-12, as with `pow2`). The prelude never
@@ -316,7 +333,14 @@ an exact instruction for some primitive:
 - Targets with no FPU (`thumbv6m`, `riscv32imac`, ...) have no float
   instruction at all, and LLVM calls `compiler-rt`/`libgcc` soft-float.
 - i686 returns floats from C functions in x87 registers, which quiet a
-  signalling NaN; i586 has no SSE and computes in x87's wider precision.
+  signalling NaN (`0x7f800001` comes back as `0x7fc00001`), in both
+  directions: from a C function Proverb calls, and from an exported
+  Proverb function or callback to its C caller. `ops.float.env` states
+  it: a trusted `extern` contract cannot state a returned NaN's bits, and
+  an exported function's proved postcondition holds of the value it
+  returns, which C receives with the same quieting. Arguments go through
+  memory and keep every bit. i586 has no SSE and computes in x87's wider
+  precision.
 
 Decision F14 (`ops.float.routines`): every such operation is carried out
 by a routine written in Proverb, in std, proved against the prelude's
@@ -434,11 +458,21 @@ more oracle that the integers never had, the hardware:
 - the same operands against the host's `f32`/`f64` instructions and a
   software reference (`rustc_apfloat`, a port of LLVM's `APFloat`);
 - the evaluator and `TreeRun.lean` against each other and the kernel;
-- programs compiled by the three backends, run, and compared bit for bit
-  on non-NaN results and by "is a NaN" on NaN results of the operations
-  of `ops.float.nan`; moves, copies, negation, `abs`, `copysign`,
-  `to_bits` and `from_bits` are compared bit for bit on NaNs too, payload
+- programs compiled by the three backends and run by the evaluator,
+  compared bit for bit. A NaN from an operation of `ops.float.nan` may
+  differ between two conforming runs, and so may anything computed from
+  it (`(0.0f32 / 0.0).to_bits()`, a branch on that integer), so the
+  generated programs observe such a NaN only through operations that
+  every choice gives alike (`is_nan`, comparisons, arithmetic that
+  gives a NaN again); the generator
+  tracks which values may hold such a NaN and never passes one to
+  `to_bits`, `copysign`'s sign, `total_cmp` or `Total`. A NaN with known
+  bits (from `from_bits`) is not tracked, and moves, copies, negation,
+  `abs`, `copysign` and `to_bits` of it are compared bit for bit, payload
   and sign included;
+- each operation of `ops.float.nan`, separately, on operands that give a
+  NaN: every backend's result must satisfy `is_nan_bits`, whatever its
+  payload;
 - entry from C with a changed rounding mode and flush-to-zero, checking
   that the Proverb result is the default-environment one and that the
   caller's control settings are back on return.

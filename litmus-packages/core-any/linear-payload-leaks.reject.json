@@ -1,0 +1,15 @@
+{
+  "question": "Is a linear payload whose type mentions the open's name rejected if the body exits without consuming it?",
+  "spec": [
+    "core.any.exit"
+  ],
+  "rfc": "0022",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Job { fn run(self) -> u32; }\n\nfn skip(d: Any<|S: Job + ?Discard| -> Box<S>>) -> u32 {\n    let Any(b) = d;\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`b` is linear"
+  }
+}

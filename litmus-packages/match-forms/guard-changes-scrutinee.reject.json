@@ -1,0 +1,16 @@
+{
+  "question": "Is a guard that changes the scrutinee rejected?",
+  "spec": [
+    "ops.match.order"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn reset(n: &mut u32) -> bool { n = 0u32; true }\nfn f(m: u32) -> u32 {\n    let mut n = m;\n    match n {\n        0 => 0,\n        _ if reset(&mut n) => 1,\n        _ => 10 / n,\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a guard cannot change `n`"
+  }
+}

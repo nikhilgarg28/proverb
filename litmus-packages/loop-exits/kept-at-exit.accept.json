@@ -1,0 +1,13 @@
+{
+  "question": "Is a kept binding's proof available at every exit, to prove the loop's `gives`?",
+  "spec": [
+    "ops.loop.gives"
+  ],
+  "rfc": "0040",
+  "issue": "issues/loop-exits.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u32) {\n    let mut i = 0;\n    let mut le: @(i <= n) = _;\n    while i < n gives(e: @(i === n)) {\n        i = i + 1;\n        le = _;\n    }\n}\n"
+  }
+}

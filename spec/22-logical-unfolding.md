@@ -3,6 +3,13 @@
 **Proposed by RFC 0008.** The owner authorized implementation in PR #59
 assuming this design will be accepted, and selected proof-producing expressions.
 This chapter states the design; it does not claim complete implementation.
+**RFC 0046 (accepted, not built)** revises `logic.unfold.application`,
+`logic.unfold.scope`, `logic.unfold.privacy` and
+`logic.unfold.dependencies`, and adds `logic.unfold.open` and
+`logic.unfold.signature`: `unfold!` names a body rather than proving an
+equation, replacing the proof-producing expression selected earlier.
+Sentences marked (U1) or (U2) follow its decided questions
+(`issues/unfold-term.md`).
 
 ## Context and access
 
@@ -57,6 +64,10 @@ this rule does not prescribe whether the language uses a private-by-default
 module rule or how visibility is spelled. Exporting
 a lemma about an opened definition requires its entire signature to satisfy
 ordinary visibility; clients may use the lemma without gaining body access.
+This includes a signature that writes `unfold!` (`logic.unfold.signature`):
+its expansion must satisfy ordinary visibility where the declaration is
+visible, and a body that names a private field or helper cannot be exported
+that way.
 
 r[logic.unfold.defaults]
 A trait default is checked once with Self abstract and has no implementation
@@ -78,41 +89,85 @@ and release builds admit exactly the same openings.
 ## Explicit operation
 
 r[logic.unfold.application]
-`unfold!(f(args))` is a built-in logical expression whose value is a proof of
-`f(args) === body(args)`, where `body(args)` is one instantiated outer layer of
-the selected definition. Its callee is a declaration path or a method that
-ordinary resolution selects as one named pure logical declaration, including
-import aliases; an indirect function-value call supplies no openable declaration.
+`unfold!(f(args))` is a built-in logical expression. Its type is `f`'s
+result type at `args`, and its value is one instantiated outer layer of the
+selected definition: the body with `args` substituted, in which calls stay
+calls. Its callee is a declaration path or a method that ordinary
+resolution selects as one named pure logical declaration, including import
+aliases; an indirect function-value call supplies no openable declaration.
 It first checks the call's ordinary argument types, bounds, needs and other
 declared obligations; context access discharges none of them. Full type and
 logical arguments and captured versions of value arguments are retained.
-The equation uses logical equality at the result type, including when that
-result type is Prop; it does not prove the returned proposition true. Obtaining
-it does not execute a runtime call or consume a permission. The `!` and
-parentheses are required built-in syntax, not an invocation of a user macro.
-There is no statement form with an implicit rewriting effect.
+When the result type is `Prop`, `unfold!(p(args))` is a proposition, not a
+proof of it; `@(unfold!(p(args)))` is the type of its proofs. It does not
+execute a runtime call or consume a permission, and is rejected in run-time
+positions. Within a logic fn's body, an `unfold!(h(..))` is part of that
+body: a later `unfold!` of the enclosing fn shows `h`'s body there, and
+opening the enclosing fn depends on `h`'s body as well. A body may not
+open its own fn, directly or through the bodies it opens
+(`logic.unfold.checked`). The `!` and parentheses are required built-in
+syntax, not an invocation of a user macro.
 
 r[logic.unfold.scope]
-An unfolding result is an ordinary proof value: it may be bound, passed,
-returned, reversed or composed through the existing equality lemmas. Obtaining
-or retaining it does not change logical comparison, open another application,
+Two logical terms are *equal up to written unfolding* when they are equal
+after each `unfold!(e)` written in them is replaced by `e`, in any number
+of positions. A goal `a === b` whose sides are equal up to written
+unfolding is proved by a hole (U1); in the chapter 13 core the proof is
+reflexivity, which the kernel checks by unfolding the definition. Written as a goal
+(`prove!(f(args) === unfold!(f(args)))`, a signature, or a `rewrite f(args)
+=> unfold!(f(args));` whose proof is a hole; `logic.rewrite.limits` applies
+to `u` after expansion) it gives an ordinary proof
+value: it may be bound, passed, returned, reversed with `sym` or composed
+through the existing equality lemmas, and leaves a block under the ordinary
+scope and signature rules without body-access authority. Obtaining or
+retaining it does not change logical comparison, open another application,
 or introduce an automatic equality-rewrite search. Ordinary proof-hole rules
-remain unchanged, including linear arithmetic's treatment of equal atoms under
-`logic.eq.use`. Explicit rewriting uses
-`rewrite t => u using e;` under `logic.rewrite`, including a direct
-`unfold!(f(args))` as `e`. That rewrite ends with its enclosing block; a proof
-value may leave the block under the ordinary scope and signature rules and
-remains usable without body-access authority. Reversing the equation with `sym`
-provides folding; there is no separate fold primitive. Ordinary beta, let and
-match reduction remains available, but calls introduced by the expanded body
-stay opaque until separately opened. An equation concerns its captured argument
-versions; relationships to other arguments or captures require ordinary
-explicit equality reasoning. No wildcard, recursive reveal or implicit source
-body opening is introduced by `compute`, `linear`, proof holes or conversion.
+remain unchanged, including linear arithmetic's treatment of equal atoms
+under `logic.eq.use`. Ordinary beta, let and match reduction remains
+available, but calls introduced by the expanded body stay opaque until
+separately opened. An equation concerns its captured argument versions.
+No wildcard, recursive reveal or implicit source body opening is introduced
+by `compute`, `linear`, proof holes or conversion: a goal is proved through
+a body only where `unfold!` names it.
+
+r[logic.unfold.open]
+A proof whose type is `P` is accepted where `Q` is expected when `P` and
+`Q` are equal up to written unfolding (`logic.unfold.scope`): opening
+replaces an application by its unfolding, folding the reverse (U2). Only
+an `unfold!` written in the current declaration's own source licenses this:
+in its body, or in its own signature while its body is checked. Each such
+`unfold!` passes the access rules where it is written. An expanded signature
+of another declaration carries no `unfold!` (`logic.unfold.signature`), so
+passing a proof to or from a callee opens nothing for the caller.
+The kernel checks the result: in the chapter 13 core the two types are
+definitionally equal, so it accepts the proof by conversion; where bodies
+are sealed, elaboration inserts a rewrite along the definition's
+equation. The access rule is enforced before the kernel, by type checking
+and elaboration. Neither the search nor any
+other conversion opens or folds an application that no written `unfold!`
+names.
+
+r[logic.unfold.signature]
+An `unfold!` may be written in a declaration's signature: parameter types
+(proof parameters included), `needs`, `gives`, a logic fn's result type,
+and an implementation member's restated signature
+(`gen.trait.contract.restate`). It is checked with the access rules in the
+declaration's own context, with the declaration's earlier parameters and
+`needs` in scope for the opened call's obligations, and expanded once there.
+A trait's own member signatures have no implementation context
+(`logic.unfold.defaults`), so they cannot open an implementation's member.
+The expanded signature, with no `unfold!` left in it, is the declaration's
+signature for every other use: callers, the restate comparison, other
+modules and other packages. A caller thereby sees the opened body without
+access to open it itself. Calls inside an expanded body stay calls unless
+the signature opens them with a nested `unfold!`. Declarations are checked
+in an order where each signature follows the bodies it opens and each body
+follows the signatures of the declarations it uses; a cycle in that order
+is an error at the `unfold!` that closes it.
 
 r[logic.unfold.checked]
 Only a supplied, already checked pure logical definition can be opened. Runtime
-functions, resource steps, bodyless trusted declarations and incomplete bodies
+functions, permission steps, bodyless trusted declarations and incomplete bodies
 cannot be opened. Definition typing, existing logical totality and all evidence
 dependencies are checked before its equation is available; neither a law nor a
 witness may assume itself through an opening, helper or dependency cycle. An
@@ -124,14 +179,18 @@ An explicit opening records a proof dependency on the exact supplied definition
 and its checked instantiated equation. Changes to that body invalidate proofs
 which used it, including in descendant contexts, and any subsequent
 body-dependent proofs. Calls using only unchanged declared signatures and laws
-do not acquire body dependencies. Ancestry exists only within one resolved
+do not acquire body dependencies. A signature that writes `unfold!`
+(`logic.unfold.signature`) is its expansion: the declaration depends on
+each opened body, its interface and fingerprint are those of the expanded
+signature, and a change to an opened body is a change to that signature
+for every user, in other packages too. Ancestry exists only within one resolved
 module tree, never across crates/compilation units or packages; no opening
 authorizes importing an external compilation unit's bodies for checking. Opening and its proof
 certificate erase, introducing no runtime storage, branch or dictionary slot.
 
 r[logic.unfold.diagnostic]
 An unauthorized opening is diagnosed at `unfold!`, with the named callee, the
-opening's context, the definition's owner/location and the failed requirement:
+opening's context, the definition's owner/asset and the failed requirement:
 ordinary visibility, mismatched receiver or module ancestry, abstract dispatch, inherited
 default, non-pure/non-logical body or unavailable checked definition. Where
 appropriate the diagnostic suggests using a declared lemma, supplying an

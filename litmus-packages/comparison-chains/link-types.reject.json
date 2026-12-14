@@ -1,0 +1,16 @@
+{
+  "question": "Is each link of a chain typed as the comparison it is alone?",
+  "spec": [
+    "ops.compare.chain"
+  ],
+  "rfc": "0035",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(a: u32, b: bool, c: u32) -> bool {\n    a < b < c\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `u32`, found `bool`"
+  }
+}

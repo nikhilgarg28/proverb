@@ -11,7 +11,7 @@ logic fn annotated(p:ModelOf<Pair>)->Nat { let q:ModelOf<Pair>=p; q.n }
 logic fn outer(p:ModelOf<Pair>)->ModelOf<Wrap<Pair>> -> Nat { |w:ModelOf<Wrap<Pair>>| w.value.n }
 logic fn logical_id<A:Logical + Copy>(a:A)->A { a }
 logic fn generic_called(p:ModelOf<Pair>)->Nat { logical_id<ModelOf<Pair>>(p).n }
-logic fn exact(p:ModelOf<Pair>)->@(number(p) === p.n) { unfold!(number(p)) }
+logic fn exact(p:ModelOf<Pair>)->@(number(p) === p.n) { prove!(number(p) === unfold!(number(p))) }
 struct Carrier<T> { value:T }
 trait View {
     logic fn view(p:ModelOf<Self>)->ModelOf<Self>;
@@ -28,14 +28,14 @@ logic fn field_subst(p:ModelOf<Pair>,q:ModelOf<Pair>,h:@(p === q))->@(p.n === q.
 }
 fn field(p:Pair)->(r:u32) gives(@(number(p) === r)) {
   let n=p.n;
-  rewrite number(p) => p.n using unfold!(number(p));
+  rewrite number(p) => p.n using prove!(number(p) === unfold!(number(p)));
   n
 }
 fn wrapped(w:Wrap<Pair>)->(r:u32) gives(@(nested(w) === r)) {
     let p=w.value;
     let n=field(p);
-    rewrite nested(w) => w.value.n using unfold!(nested(w));
-    rewrite number(p) => p.n using unfold!(number(p));
+    rewrite nested(w) => w.value.n using prove!(nested(w) === unfold!(nested(w)));
+    rewrite number(p) => p.n using prove!(number(p) === unfold!(number(p)));
     n
 }
 fn main()->u32 { wrapped(Wrap { value:Pair { n:42, other:9 } }) }

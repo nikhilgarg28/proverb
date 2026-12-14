@@ -206,13 +206,13 @@ def main : IO Unit := do
     .assign (.loc "answer") (.use (.nat 11)),
     .assign (.loc "copied") (.call "keep" [.val (.copy (.loc "answer"))] [] []),
     .ret (.copy (.loc "copied")) []])}
-  let location (index : Nat) : TypedPostcondition.Boundary := {
+  let asset (index : Nat) : TypedPostcondition.Boundary := {
     path := List.replicate index .seqRight ++ (if index < 5 then [.seqLeft] else []),phase := .before}
   let continuedEvents : List ProofControl.Event := [
     {boundary := {path := [],phase := .before},kind := .enter 0 1},
-    {boundary := location 3,kind := .proofSite 100},
-    {boundary := location 4,kind := .proofSite 101},
-    {boundary := location 5,kind := .proofSite 102}]
+    {boundary := asset 3,kind := .proofSite 100},
+    {boundary := asset 4,kind := .proofSite 101},
+    {boundary := asset 5,kind := .proofSite 102}]
   let .ok continuedRaw := ProofControl.derive env [keep] continued post continuedEvents [] [] {} [] true
     | throw (IO.userError "continued source control did not derive")
   let incoming (id : Nat) := continuedRaw.points.filter (·.id == id)
@@ -250,7 +250,7 @@ def main : IO Unit := do
   require "a persistent continuation cannot silently replace its preceding runtime context"
     (!(saved.advanceStraight env [] (incoming 102 |>.reverse)).isOk)
   let persistentEvents := continuedEvents.take 2 ++ [{
-    boundary := location 3
+    boundary := asset 3
     kind := ProofControl.EventKind.boundProof 700 beginning.point.source.facts[0]!.type
       beginning.point.source.facts[0]!.proof}] ++ continuedEvents.drop 2
   let .ok derivedFlow := derivePersistent env [keep] continued post persistentEvents
@@ -258,12 +258,12 @@ def main : IO Unit := do
   require "model control traversal keeps one source point per site and retains explicit proofs"
     (derivedFlow.points.length == 3 && derivedFlow.points[2]!.point.source.facts == called.joined.point.source.facts)
   let scopedEvents := continuedEvents.take 2 ++ [
-    {boundary := location 3,kind := .enter 1 2},
-    {boundary := location 3,kind := .boundProof 702 beginning.point.source.facts[0]!.type
+    {boundary := asset 3,kind := .enter 1 2},
+    {boundary := asset 3,kind := .boundProof 702 beginning.point.source.facts[0]!.type
       beginning.point.source.facts[0]!.proof},
-    {boundary := location 3,kind := .exportProof 1 703 beginning.point.source.facts[0]!.type
+    {boundary := asset 3,kind := .exportProof 1 703 beginning.point.source.facts[0]!.type
       beginning.point.source.facts[0]!.proof},
-    {boundary := location 3,kind := .leave 2}] ++ continuedEvents.drop 2
+    {boundary := asset 3,kind := .leave 2}] ++ continuedEvents.drop 2
   let .ok scopedFlow := derivePersistent env [keep] continued post scopedEvents
     | throw (IO.userError "persistent lexical source events did not derive")
   require "persistent lexical cleanup retains only the explicitly exported nested proof"

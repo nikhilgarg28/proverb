@@ -1,0 +1,10 @@
+//~ question: Does a fact about a field's model prove the snapshot field equal to a numeral?
+//~ spec: types.logical.snapshot.int
+//~ rfc: 0068
+
+struct Point { x: u32, y: u32 }
+
+fn f(p: &Point) needs(@(p.x === 1)) {
+    let before = snap!(p);
+    prove!(1 === before.x);
+}

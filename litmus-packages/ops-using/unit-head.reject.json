@@ -1,0 +1,16 @@
+{
+  "question": "Is the unit value rejected as a head?",
+  "spec": [
+    "gen.scope.tuple"
+  ],
+  "rfc": "0030",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn bad() {\n    using () { }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "() does not implement Scope"
+  }
+}

@@ -22,8 +22,8 @@ The issue records retain the examples and alternatives considered.
 
 - The independent Rust kernel is checked against Lean. Full proof-term
   support remains M5 work; choosing it does not implement it.
-- Resources prove that their empty contribution is valid. The ledger
-  invariant holds even at locations with no tokens.
+- Charters prove that their empty stake is valid. The ledger
+  invariant holds even at assets with no deeds.
 - Ownership is accounted for in checking and the extended semantics.
   Normal returns consume or transfer every linear obligation, including
   obligations without permissions. Runtime moves remain ordinary reads.
@@ -41,7 +41,7 @@ The issue records retain the examples and alternatives considered.
   does not turn an old proof into a proof about the new state.
 - Holds, scopes, explicit keys and dynamic lifetime freshness follow
   [core-contents](core-contents.md), including nested release ordering and
-  conservative token pinning.
+  conservative deed pinning.
 - Runtime integer constants carry their resolved width and signedness.
   Source checking diagnoses range errors; core checking independently
   validates the serialized constant.
@@ -67,8 +67,8 @@ types may cross a foreign interface.
 
 | Rule | Meaning |
 |---|---|
-| `perm.resource.empty` | Empty ownership is valid |
-| `perm.invariant` | Every location satisfies the ledger invariant |
+| `perm.charter.empty` | Empty ownership is valid |
+| `perm.invariant` | Every asset satisfies the ledger invariant |
 | `core.sound.statement` | Linear obligations are consumed or transferred on normal exit |
 | `core.ghost.linear` | Ownership accounting is ghost state |
 | `core.ctx.initialized` | Whole values have every required initialized component |

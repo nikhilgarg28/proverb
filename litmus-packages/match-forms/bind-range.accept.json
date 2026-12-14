@@ -1,0 +1,12 @@
+{
+  "question": "Does `n @ 13..=19` bind the tested value and know its range?",
+  "spec": [
+    "ops.pat.bind"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn teen(n: u32) needs(@(13 <= n && n <= 19)) {}\nfn f(age: u32) {\n    match age {\n        n @ 13..=19 => teen(n),\n        _ => (),\n    }\n}\n"
+  }
+}

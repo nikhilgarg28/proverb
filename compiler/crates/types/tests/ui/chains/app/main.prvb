@@ -1,0 +1,16 @@
+struct Point { x: u32 }
+
+fn within(lo: u32, x: u32, hi: u32) -> bool { lo <= x < hi }
+fn equal(a: u8, b: u8, c: u8) -> bool { a == b == c }
+fn mixed(a: u32, b: u8, c: u32) -> bool { a < b < c }
+fn points(a: Point, b: Point, c: Point) -> bool { a < b <= c }
+fn strict(a: u32, b: u32, c: u32) -> bool { a === b < c }
+fn result(a: u32, b: u32, c: u32) -> u32 { a < b < c }
+fn props(a: u32, b: u32, c: u32) -> bool needs(@(a < b <= c)) { true }
+fn logic_numbers(a: u32, n: u64) -> bool needs(@(0 <= a < n)) { true }
+logic fn between(lo: Nat, x: Int, hi: Nat) -> Prop { lo <= x < hi }
+fn literal(a: u32) -> bool { 1 < a < 300 }
+
+fn main() {
+    let _ = (within(1, 2, 3), equal(1, 1, 1));
+}

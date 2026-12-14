@@ -97,3 +97,180 @@ pub fn compare(root: &Path, count: usize, backend: &str) -> bool {
     );
     bad == 0 && n == count
 }
+
+/// `diff-run --core`: every accepted program of `litmus-chapter13/` with a
+/// `main`, run by the Lean model of chapter 13's run-time semantics
+/// (`core-run`) and compiled through chapter 13 erasure and the C backend
+/// (sanitized, optimized and not). The outcomes must agree. A program the
+/// model cannot run (it reaches a declaration with no body) is reported and
+/// skipped.
+/// `corpus`: a chapter 13 corpus directory, `litmus-chapter13/` by default.
+pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
+    use proverb_core::chapter13::{Fixture, Program};
+    let runner = root.join("lean/.lake/build/bin/core-run");
+    if !runner.is_file() {
+        eprintln!("error: this comparison requires `cd lean && lake build core-run`");
+        return false;
+    }
+    let corpus = corpus.map_or_else(|| root.join("litmus-chapter13"), Path::to_path_buf);
+    let output = match Command::new(&runner)
+        .arg(&corpus)
+        .arg(crate::lean_erase::COMPARE_THRESHOLD.to_string())
+        .output()
+    {
+        Ok(o) if o.status.success() => o,
+        Ok(o) => {
+            eprintln!(
+                "error: core-run failed: {}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+            return false;
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            return false;
+        }
+    };
+    let read = |path: &Path| -> Result<serde_json::Value, String> {
+        let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let mut st = proverb_core::chapter13::new_store();
+    let prelude: Program = match read(&corpus.join("prelude.json")).and_then(|v| {
+        proverb_core::chapter13::terms::with_store(&mut st, || serde_json::from_value(v))
+            .map_err(|e| e.to_string())
+    }) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return false;
+        }
+    };
+    let mut programs = std::collections::BTreeMap::new();
+    let mut expected = std::collections::BTreeMap::new();
+    for entry in fs::read_dir(&corpus).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if !path.to_string_lossy().ends_with(".accept.json") {
+            continue;
+        }
+        match read(&path).and_then(|v| {
+            proverb_core::chapter13::terms::with_store(&mut st, || {
+                serde_json::from_value::<Fixture>(v)
+            })
+            .map_err(|e| e.to_string())
+        }) {
+            Ok(f) => {
+                // The outcome a program must have, beside it, if any
+                // (`cargo xtask pipeline` writes one for each `run` line).
+                if let Ok(want) = fs::read_to_string(path.with_extension("expect")) {
+                    expected.insert(f.name.clone(), want.trim().to_string());
+                }
+                programs.insert(f.name.clone(), f.whole(&mut st, &prelude));
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return false;
+            }
+        }
+    }
+    let (mut ran, mut skipped, mut bad, mut through_shared) = (0, 0, 0, 0);
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let v: serde_json::Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("error: core-run printed {line:?}: {e}");
+                return false;
+            }
+        };
+        let (Some(name), Some(want)) = (v["name"].as_str(), v["outcome"].as_str()) else {
+            eprintln!("error: core-run printed {line:?}");
+            return false;
+        };
+        if want.starts_with("stuck") || want == "out of fuel" {
+            println!("skipped {name}: the model {want}");
+            skipped += 1;
+            continue;
+        }
+        if let Some(must) = expected.get(name)
+            && must != want
+        {
+            eprintln!("{name}: Lean {want}, but its run line wants {must}");
+            bad += 1;
+        }
+        // The Lean model's own erasure, run by the Lean IR interpreter.
+        for (key, what) in [
+            ("erased", ""),
+            ("erasedShared", " through shared bodies"),
+            ("erasedThreshold", " under the size threshold"),
+        ] {
+            let erased = v[key].as_str().unwrap_or("missing");
+            if erased != want {
+                eprintln!("{name}: Lean {want}, Lean's erased IR{what} {erased}");
+                bad += 1;
+            }
+        }
+        let Some(program) = programs.get(name) else {
+            eprintln!("error: core-run ran {name}, which the corpus does not hold");
+            return false;
+        };
+        use proverb_erase::chapter13 as ch13;
+        let mut erase = |policy| {
+            ch13::Checked13::new(&mut st, program)
+                .and_then(|c| ch13::erase_with(&c, proverb_target::Target::LITTLE_64, policy, 1))
+                .map_err(|e| e.to_string())
+        };
+        // Each policy whose program differs from those before it.
+        let mut policies: Vec<(&str, Result<proverb_erase::Program, String>)> = vec![];
+        for (policy, _, _, what) in crate::lean_erase::compared_policies() {
+            let ir = erase(policy);
+            let text = |r: &Result<proverb_erase::Program, String>| {
+                r.as_ref().ok().and_then(|p| serde_json::to_string(p).ok())
+            };
+            if policies
+                .iter()
+                .any(|(_, p)| text(p).is_some() && text(p) == text(&ir))
+            {
+                continue;
+            }
+            if policy == ch13::Specialization::AlwaysShare {
+                through_shared += 1;
+            }
+            policies.push((what, ir));
+        }
+        ran += 1;
+        type Run = fn(&proverb_erase::Program) -> Result<String, String>;
+        let backends: [(&str, Run); 6] = [
+            ("C (sanitized)", |ir| {
+                proverb_testkit::run_ir_c(ir, false, true)
+            }),
+            ("C (sanitized, optimized)", |ir| {
+                proverb_testkit::run_ir_c(ir, true, true)
+            }),
+            ("Cranelift", |ir| {
+                proverb_testkit::run_ir_native(ir, false, false)
+            }),
+            ("Cranelift (optimized)", |ir| {
+                proverb_testkit::run_ir_native(ir, true, false)
+            }),
+            ("LLVM O0", |ir| {
+                proverb_testkit::run_ir_native(ir, false, true)
+            }),
+            ("LLVM O3", |ir| {
+                proverb_testkit::run_ir_native(ir, true, true)
+            }),
+        ];
+        for (policy, got) in &policies {
+            for (label, run) in backends {
+                let got = got.as_ref().map_err(Clone::clone).and_then(run);
+                if got.as_deref() != Ok(want) {
+                    eprintln!("{name}: Lean {want}, {label}{policy} {got:?}");
+                    bad += 1;
+                }
+            }
+        }
+    }
+    println!(
+        "chapter 13 runtime: {ran} programs compared with the Lean run ({through_shared} also through shared generic bodies), {skipped} skipped, {bad} disagreements"
+    );
+    bad == 0 && ran > 0
+}

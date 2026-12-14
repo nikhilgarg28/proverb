@@ -1,0 +1,12 @@
+{
+  "question": "Do type and const generic parameters read with bounds, defaults and `where`?",
+  "spec": [
+    "syntax.generics"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Shape {}\nfn f<T: Shape + ?Sized, const N: usize = 4>(x: [u32; N]) where T: Shape {}\n"
+  }
+}

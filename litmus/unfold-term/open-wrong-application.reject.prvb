@@ -1,0 +1,11 @@
+//~ question: Does opening a fact need the same application, argument for argument?
+//~ spec: logic.unfold.open
+//~ rfc: 0046
+
+logic fn small(n: Nat) -> Prop { n < 10 }
+
+logic fn swap(a: Nat, b: Nat, h: @(small(a))) -> @(b < 10) {
+    let k: @(unfold!(small(b))) = h;     //~ error[P0200]: expected
+    k
+}
+//~ if-run: a fact about `a` would be read as one about `b`

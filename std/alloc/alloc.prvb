@@ -1,5 +1,10 @@
 // Allocation (`mem.alloc`).
 //
-// Still to be written here: `Allocator`, `AllocId`, `System`, `SYS`, `Block`,
+// Still to be written here: `Allocator`, `System`, `SYS`, `Block`,
 // `Raw` and `aligned_alloc`. Until then the compiler finds these names here
 // with no declaration (`issues/compiler-reads-std.md`).
+
+// An allocator's identity (`mem.alloc.id`): an opaque logical type, since
+// its field is visible only here (`types.logical.opaque`).
+#[derive(Logical, Copy)]
+pub struct AllocId { key: Nat }

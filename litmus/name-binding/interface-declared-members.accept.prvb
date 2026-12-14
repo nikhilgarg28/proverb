@@ -4,4 +4,4 @@
 trait I { fn get(&self) -> u32; }
 struct S {}
 impl I for S { fn get(&self) -> u32 { 1 } }
-
+//~ run: S {}.get() => 1

@@ -6,16 +6,11 @@ fn loop_scope<I: Iterator>(items: I) {
 }
 
 fn block_scope(place: u32) {
-    using (key, place) = { place.lend() } { place; key; }
-    place;
-}
-
-fn statement_scope(place: u32) {
-    using (key, place) = { place.lend() };
+    using<key> { place.lend() } as place { place; key; }
     place;
 }
 
 fn missing() {
     for element in { element } { element; }
-    using (key, reference) = { reference.lend() } { reference; }
+    using<key> { reference.lend() } as reference { reference; }
 }

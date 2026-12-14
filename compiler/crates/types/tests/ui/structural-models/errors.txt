@@ -1,0 +1,14 @@
+error[P0200]: expected `(Nat, Nat)`, found `(Nat, Int)`
+  --> app/main.prvb:23:59
+   |
+23 | logic fn wrong_pair(x: ModelOf<(u8, i8)>) -> (Nat, Nat) { x }
+   |                                              ---------- the function returns `(Nat, Nat)`
+   |                                                           ^ this is `(Nat, Int)`
+
+error[P0200]: expected `Prop`, found `Int`
+  --> app/main.prvb:25:55
+   |
+25 | logic fn wrong_wrapped(x: ModelOf<Wrapped>) -> Prop { x }
+   |                                                ---- the function returns `Prop`
+   |                                                       ^ this is `Int`
+

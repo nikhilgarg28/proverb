@@ -707,7 +707,7 @@ impl Traits {
                 .copied()
                 .filter(|id| {
                     let f = &checked.sigs.fns[id.0 as usize];
-                    f.logic && !f.resource_step
+                    f.logic && !f.permission_step
                 })
                 .collect();
             if methods.is_empty() && !tr.associated.iter().any(|a| a.logical) {
@@ -883,7 +883,7 @@ impl Traits {
 
         for (index, f) in checked.sigs.fns.iter().enumerate() {
             let fid = FnId(index as u32);
-            if !f.logic || f.resource_step || !names.fns.contains_key(&fid) {
+            if !f.logic || f.permission_step || !names.fns.contains_key(&fid) {
                 continue;
             }
             let file = resolved.world.file(f.file);
@@ -967,7 +967,7 @@ impl Traits {
             }
             if fungible
                 && imp.methods.iter().any(|id| {
-                    resource::concrete_fungible_law(
+                    charter::concrete_fungible_law(
                         resolved,
                         checked,
                         &checked.sigs.fns[id.0 as usize],
@@ -992,7 +992,7 @@ impl Traits {
                 && !fungible_unit
                 && !matches!(&receiver, Receiver::Item(id) | Receiver::Applied(id, _)
                 if checked.sigs.adts.get(id).is_some_and(|adt| adt.logical && adt.copy)
-                    && !names.token_records.contains(id))
+                    && !names.deed_records.contains(id))
             {
                 let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
                 diags.push((
@@ -1009,10 +1009,7 @@ impl Traits {
                 let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
                 diags.push((
                     imp.file,
-                    *unsupported(
-                        decl,
-                        "a resource carrier without a represented logical type",
-                    ),
+                    *unsupported(decl, "a charter carrier without a represented logical type"),
                 ));
                 continue;
             }
@@ -1255,11 +1252,11 @@ impl Traits {
         let last = segments
             .last()
             .ok_or_else(|| unsupported(n, "this logical witness receiver"))?;
-        let token = last
+        let deed = last
             .children()
             .find(|n| matches!(n.kind(), K::Ident | K::SelfUpper))
             .ok_or_else(|| unsupported(n, "this logical witness receiver"))?;
-        self.receiver_segment(cx, *last, token)
+        self.receiver_segment(cx, *last, deed)
     }
     pub(super) fn receiver_segment(
         &self,
@@ -1267,7 +1264,7 @@ impl Traits {
         segment: Node<'_>,
         token: Node<'_>,
     ) -> Result<Receiver> {
-        let root = self.receiver_token(cx, token)?;
+        let root = self.receiver_deed(cx, token)?;
         let Some(generics) = segment.child(K::GenericArgs) else {
             return Ok(root);
         };
@@ -1295,7 +1292,7 @@ impl Traits {
         }
         Ok(Receiver::Applied(id, args))
     }
-    pub fn receiver_token(&self, cx: &Context<'_>, token: Node<'_>) -> Result<Receiver> {
+    pub fn receiver_deed(&self, cx: &Context<'_>, token: Node<'_>) -> Result<Receiver> {
         match resolved_at(cx.resolved, cx.file, token.index()) {
             Some(Def::Local(l)) => Ok(Receiver::Local(l.decl)),
             Some(Def::SelfType) => {

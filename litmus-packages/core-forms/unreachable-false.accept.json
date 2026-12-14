@@ -1,0 +1,12 @@
+{
+  "question": "Does `unreachable(h)` end a path with a proof of `False`?",
+  "spec": [
+    "core.check.absurd"
+  ],
+  "rfc": "0038",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f(h: @False) -> u32 {\n    unreachable(h)\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

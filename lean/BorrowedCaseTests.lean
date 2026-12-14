@@ -90,17 +90,17 @@ example : ¬ Selects packet (.elem (.range items 1 2) 1) (.int 42) :=
 example : ¬ Selects packet (.range items 2 1) (.arr []) :=
   impossibleSelection _ _ (by intro h; contradiction)
 
-private def worldAt (k : Nat) : Resource.World LifetimeResource.Piece :=
+private def worldAt (k : Nat) : Charter.World LifetimeCharter.Piece :=
   { ledger := fun i => if i = k then [.live] else [], issued := [k] }
 
 example : projected.Readable (worldAt 5) state :=
   view.project_readable ⟨⟨[], by rfl⟩, by rfl⟩ valueSelected rfl
 
--- A live contribution elsewhere cannot authorize reading this projection.
+-- A live stake elsewhere cannot authorize reading this projection.
 example : ¬ projected.Readable (worldAt 6) state := by
   rintro ⟨⟨rest, live⟩, _⟩
-  have member := live.mem_iff.mpr (List.mem_cons_self (a := LifetimeResource.Piece.live) (l := rest))
-  change LifetimeResource.Piece.live ∈ ([] : List LifetimeResource.Piece) at member
+  have member := live.mem_iff.mpr (List.mem_cons_self (a := LifetimeCharter.Piece.live) (l := rest))
+  change LifetimeCharter.Piece.live ∈ ([] : List LifetimeCharter.Piece) at member
   cases member
 
 /-- Take the address from the Core call after its stack frame has gone away.

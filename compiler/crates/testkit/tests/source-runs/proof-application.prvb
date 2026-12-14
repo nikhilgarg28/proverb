@@ -1,0 +1,8 @@
+//~ exit 42
+// A proof of a universal statement applied to a term proves the statement
+// at it (`logic.forall`); the result's proposition is read from the proof's.
+logic fn direct(h: @(forall |n: Nat| n <= n + 1), m: Nat) -> @(m <= m + 1) {
+    h(m)
+}
+
+fn main() -> u32 { 42 }

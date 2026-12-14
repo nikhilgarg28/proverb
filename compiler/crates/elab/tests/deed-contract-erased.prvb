@@ -1,0 +1,29 @@
+use std::perm::{Asset, Deed};
+
+logic fn carry<R: ?Discard + Charter, k: Asset<R>>()
+    needs(held: Deed<R>(k, R::empty()))
+    gives(Deed<R>(k, R::empty()))
+{
+    let valid = Deed<R>::validate(&held);
+}
+
+logic fn forward<R: ?Discard + Charter, k: Asset<R>>()
+    needs(Deed<R>(k, R::empty()))
+    gives(Deed<R>(k, R::empty()))
+{
+    carry<R, k>();
+}
+
+fn observe<k: Asset<Piece>>(data: u32) -> u32
+    needs(held: &Deed<Piece>(k, Piece::empty()))
+{
+    let valid = Deed<Piece>::validate(&held);
+    data
+}
+
+fn main() -> u32 {
+    let (key, original) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    forward<Piece, key>();
+    let value = observe<key>(42);
+    value
+}

@@ -1,0 +1,42 @@
+use std::perm::{Asset, Deed};
+
+#[derive(!Discard)]
+struct Wrapped<T: ?Discard> {
+    stake: Piece,
+    asset: Asset<Piece>,
+    owned: Deed<Piece>(asset, stake),
+    value: T,
+}
+
+#[derive(!Discard)]
+struct Payload { answer: u32 }
+
+fn make_wrapped<T: ?Discard>(value: T) -> Wrapped<T> {
+    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let wrapped = Wrapped { stake: Piece::empty(), asset, owned, value };
+    wrapped
+}
+
+fn forward<I, T: ?Discard>(record: Wrapped<T>, unused: I) -> Wrapped<T> { relay<T>(record) }
+
+fn relay<T: ?Discard>(record: Wrapped<T>) -> Wrapped<T> { record }
+
+fn get_payload<T: ?Discard>(record: Wrapped<T>) -> T {
+    let Wrapped { stake, asset, owned, value } = record;
+    let restored: Deed<Piece>(asset, stake) = owned;
+    let valid = Deed<Piece>::validate(&restored);
+    value
+}
+
+fn main() -> u32 {
+    let data = Payload { answer: 42 };
+    let packed = make_wrapped<Payload>(data);
+    let moved = packed;
+    let forwarded = forward<bool, Payload>(moved, false);
+    let recovered = get_payload<Payload>(forwarded);
+    let Payload { answer } = recovered;
+    let wide = make_wrapped<u64>(13u64);
+    let wide = forward<bool, u64>(wide, false);
+    let checked = get_payload<u64>(wide);
+    if checked == 13u64 { answer } else { 0 }
+}
