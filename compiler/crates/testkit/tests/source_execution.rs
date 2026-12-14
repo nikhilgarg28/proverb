@@ -305,3 +305,37 @@ fn generic_while_conditions_execute_in_both_profiles() {
         "../../elab/tests/generic-while-conditions.prvb"
     ));
 }
+
+#[test]
+fn erased_member_calls_select_the_override_or_default() {
+    let laws = include_str!("../../elab/tests/charter-laws.prvb");
+    let member = include_str!("../../elab/tests/deed-charter-member.prvb");
+    let source = laws.replace("fn main() -> u32 { 42 }", member);
+    let (head, implementation) = source.split_once("impl CertifyDeed for bool {").unwrap();
+    let (body, main) = implementation.split_once("\n}\n").unwrap();
+    let (_, proof) = body.split_once("-> @(R::valid(R::empty()))").unwrap();
+    let default = head.replace(
+        "-> @(R::valid(R::empty()));",
+        &format!("-> @(R::valid(R::empty())){proof}"),
+    ) + "impl CertifyDeed for bool {}\n"
+        + main;
+    assert!(default.contains("impl CertifyDeed for bool {}"));
+    for program in [&source, &default] {
+        let generic = program
+            .replace(
+                "fn main() -> u32 {",
+                "fn certify<S: CertifyDeed>() -> u32 {",
+            )
+            .replace("<bool as CertifyDeed>", "<S as CertifyDeed>")
+            + "\nfn main() -> u32 { certify<bool>() }";
+        let relay = program.replace(
+            "<bool as CertifyDeed>::observe<Piece, key>(&deed)",
+            "certify<bool, Piece, key>(&deed)",
+        ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
+        for call in [program, &generic, &relay] {
+            source::compare_with(call, "returns 42", false, |ir| {
+                assert!(ir.functions.iter().all(|f| !f.name.contains("observe")));
+            });
+        }
+    }
+}

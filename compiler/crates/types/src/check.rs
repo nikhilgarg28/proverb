@@ -29,6 +29,21 @@ use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
 
+/// Own generic arguments, excluding arguments of the receiver or trait.
+pub(crate) fn written_call_args(n: Node<'_>) -> Option<Node<'_>> {
+    if n.kind() == K::MethodCall {
+        n.child(K::GenericArgs)
+    } else {
+        n.children().find(|n| is_expr(n.kind())).and_then(|callee| {
+            if callee.kind() == K::QualifiedExpr {
+                callee.child(K::GenericArgs)
+            } else {
+                last_args(callee)
+            }
+        })
+    }
+}
+
 /// The largest tuple std gives comparison impls (gen.std.tuple-impl).
 const MAX_COMPARABLE_TUPLE: usize = 12;
 
@@ -6134,17 +6149,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn call_types(&mut self, n: Node<'r>, f: &FnSig) -> Vec<Ty> {
-        let written = if n.kind() == K::MethodCall {
-            n.child(K::GenericArgs)
-        } else {
-            n.children().find(|n| is_expr(n.kind())).and_then(|callee| {
-                if callee.kind() == K::QualifiedExpr {
-                    callee.child(K::GenericArgs)
-                } else {
-                    last_args(callee)
-                }
-            })
-        };
+        let written = written_call_args(n);
         self.generic_arguments(n, f, written)
     }
 
@@ -6207,6 +6212,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     );
                     self.error_ty()
                 };
+            }
+        }
+        // A written logical argument is an input to checking. Use the
+        // same logical context as indices on types, after instantiating
+        // all the type parameters its expected type can mention.
+        for (i, given) in written
+            .children()
+            .filter(|g| !g.is_token())
+            .take(own)
+            .enumerate()
+        {
+            if given.kind() != K::Hole
+                && let Some(Some(ty)) = f.logical_tys.get(offset + i)
+            {
+                let ty = self.tys.subst(*ty, &arguments);
+                self.logical(|s| s.check(given, Some(&Exp { ty, why: None })));
             }
         }
         self.call_defaults(n, f, &mut arguments, Some(written_count));

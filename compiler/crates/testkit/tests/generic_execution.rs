@@ -56,14 +56,6 @@ fn typed_charter_members_erase_in_both_profiles() {
             .program
     });
 
-    let text = include_str!("../../elab/tests/charter-laws.prvb").replace(
-        "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/deed-charter-member.prvb"),
-    );
-    let relay = text.replace(
-        "<bool as CertifyDeed>::observe<Piece, key>(&deed)",
-        "certify<bool, Piece, key>(&deed)",
-    ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
     let indexed_owner = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/deed-indexed-owner.prvb"),
@@ -112,8 +104,6 @@ fn typed_charter_members_erase_in_both_profiles() {
         include_str!("../../elab/tests/deed-generic-permission-port.prvb"),
     );
     let sources = [
-        text,
-        relay,
         indexed_owner,
         indexed_trait,
         nominal_permission,

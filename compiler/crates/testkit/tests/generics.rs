@@ -564,3 +564,37 @@ fn an_accessor_reserves_its_permission_only_until_release() {
         "needs(Alive(k), Alive(k)) gives(Alive(k), Alive(k)) {\n            let",
     ));
 }
+
+#[test]
+fn an_explicit_asset_cannot_be_inferred_from_a_different_deed() {
+    let source = include_str!("../../elab/tests/charter-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/deed-charter-member.prvb"),
+    );
+    let two = source.replace(
+        "let proof =",
+        "let (unrelated, another) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let proof =",
+    );
+    for (right, wrong) in [("key", "unrelated"), ("{key}", "{unrelated}")] {
+        let call =
+            |key: &str| two.replace("::observe<Piece, key>", &format!("::observe<Piece, {key}>"));
+        accepted(&call(right));
+        let program = call(wrong);
+        let report = proverb_testkit::litmus::report(&program);
+        let error = report
+            .all()
+            .next()
+            .expect("different assets must not match");
+        assert_eq!(error.code, "P0200", "{}", error.rendered);
+        assert!(error.message.contains("permission"), "{}", error.rendered);
+        assert_eq!(
+            error.line,
+            program
+                .lines()
+                .position(|line| line.contains("let proof ="))
+                .map(|i| i + 1),
+            "{}",
+            error.rendered
+        );
+    }
+}
