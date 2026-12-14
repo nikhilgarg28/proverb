@@ -2425,8 +2425,8 @@ impl<'p> Kernel<'p> {
                 scalar(st, b)
             }
             Ty::Char => {
-                let n = c(st, "Nat", &[]);
-                scalar(st, n)
+                let ty = super::tree::id(st, &super::tree::char_ty());
+                scalar(st, ty)
             }
             Ty::Tuple { elems } if elems.is_empty() => {
                 let u = unit_ty(st);
@@ -2571,6 +2571,7 @@ impl<'p> Kernel<'p> {
 
     fn model_of_ty_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Option<Tm> {
         match t {
+            Ty::Char => Some(c(st, "Nat", &[])),
             Ty::Bool => Some(bool_ty(st)),
             Ty::Tuple { elems } if elems.is_empty() => Some(unit_ty(st)),
             Ty::Int { signed, .. } => Some(c(st, if *signed { "Int" } else { "Nat" }, &[])),
@@ -2718,6 +2719,13 @@ impl<'p> Kernel<'p> {
             mk::lam(st, domain, body)
         };
         match self.norm_ty(st, t) {
+            Ty::Char => {
+                use super::tree as tr;
+                return tr::id(
+                    st,
+                    &tr::lam(tr::char_ty(), tr::char_model(super::TmTree::Bound { i: 0 })),
+                );
+            }
             Ty::Array { elem, len } => {
                 let e = self.image(st, &elem);
                 let n = self.len_of(st, &len);
@@ -3303,8 +3311,10 @@ impl<'p> Kernel<'p> {
                 ..
             } => int_const(st, *value, *width, *signed),
             Const::Bool { value } => c(st, if *value { "Bool.true" } else { "Bool.false" }, &[]),
-            // a `char`'s snapshot is its scalar value (`core.syntax.types`)
-            Const::Char { scalar } => nat(st, u128::from(*scalar)),
+            // A scalar constant carries a closed proof of both bounds.
+            Const::Char { scalar } => {
+                super::tree::id(st, &super::tree::char_const(u128::from(*scalar)))
+            }
             Const::Unit => c(st, "PUnit.unit", &[1]),
             Const::Str { value } => {
                 // The snapshot is indexed by byte length, independent of

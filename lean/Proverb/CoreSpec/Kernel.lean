@@ -517,6 +517,25 @@ def notProp (p : KTm) : KTm := .pi p (c "False")
 
 def andProp (p q : KTm) : KTm := apps (c "And") [p, q]
 
+/-- A character snapshot carries the scalar invariant, including the
+surrogate exclusion. The logical model is the code point alone. -/
+def scalarProp (n : KTm) : KTm :=
+  andProp (natLe n (.nat 0x10FFFF))
+    (apps (c "Or") [natLe n (.nat 0xD7FF), natLe (.nat 0xE000) n])
+
+def charRange : KTm := .lam (c "Nat") (scalarProp (.bound 0))
+def charTy : KTm := apps (c "PSigma" [1, 0]) [c "Nat", charRange]
+def charModel (x : KTm) : KTm := apps (c "PSigma.fst" [1, 0]) [c "Nat", charRange, x]
+def charSnap (x h : KTm) : KTm := apps (c "PSigma.mk" [1, 0]) [c "Nat", charRange, x, h]
+
+def scalarProof (n : Nat) : KTm :=
+  let low := natLe (.nat n) (.nat 0xD7FF)
+  let high := natLe (.nat 0xE000) (.nat n)
+  let side := if n ≤ 0xD7FF then apps (c "Or.inl") [low, high, embed (numeralLe n 0xD7FF)]
+              else apps (c "Or.inr") [low, high, embed (numeralLe 0xE000 n)]
+  apps (c "And.intro") [natLe (.nat n) (.nat 0x10FFFF), apps (c "Or") [low, high],
+    embed (numeralLe n 0x10FFFF), side]
+
 /-- The `Int` numeral `n`. -/
 def intLit : Int → KTm
   | .ofNat n => .app (c "Int.ofNat") (.nat n)
@@ -624,6 +643,16 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KT
     let one := apps (c "Nat.ble.sound") [.nat 1, half, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
     snap w true value (apps (c "Int.wrap_fits") [half, lim, apps (c "Eq.refl" [1]) [c "Nat", lim], one, z])
   match i, ins, ret with
+  | .charFrom, [(a, .int 32 false false)], .char => do
+    let [pf] := proofs | none
+    some (charSnap (intModel 32 false a) (.var pf))
+  | .charCode, [(a, .char)], .int 32 false false =>
+    let x := charModel (.var a)
+    let valid := apps (c "PSigma.snd" [1, 0]) [c "Nat", charRange, .var a]
+    let upper := apps (c "And.left") [natLe x (.nat 0x10FFFF),
+      apps (c "Or") [natLe x (.nat 0xD7FF), natLe (.nat 0xE000) x], valid]
+    some (snap 32 false x (apps (c "Nat.le_trans")
+      [x, .nat 0x10FFFF, .nat (cap 32 false), upper, decided 0x10FFFF (cap 32 false)]))
   -- A conversion between integers (`ops.int.convert`) that cannot fail
   -- keeps the value: it fits the wider range as it fits its own
   -- (`Nat.le_trans` at the decided bounds). A proved narrowing keeps it too,
@@ -822,9 +851,8 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KT
         (.ofList [value, over])
   | _, _, _ =>
   match i, ins with
-  -- a `char`'s snapshot is its scalar value, a `Nat` (`core.syntax.types`)
   | .cmp op, [(a, .char), (b, .char)] =>
-    let (x, y) : KTm × KTm := (.var a, .var b)
+    let (x, y) := (charModel (.var a), charModel (.var b))
     some <| match op with
       | .eq => apps (c "Nat.beq") [x, y]
       | .ne => .app (c "Bool.not") (apps (c "Nat.beq") [x, y])
@@ -922,6 +950,7 @@ def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy))
   let pow2 (n : Nat) : KTm := .nat (2 ^ n)
   let pow2Of (n : KTm) : KTm := .app (c "pow2") n
   match i, ins, ret with
+  | .charFrom, [(a, .int 32 false false)], .char => some (scalarProp (intModel 32 false a))
   | .arith .shl .proved, [(a, .int w false _), (n, .int wn false _)], _ =>
     some <| natLt (apps (c "Nat.mul") [intModel w false a, pow2Of (intModel wn false n)]) (pow2 w)
   | .arith .shl .proved, [(a, .int w true _), (n, .int wn false _)], _ =>
@@ -1633,7 +1662,7 @@ bounds the nesting of structs; a recursive struct has no snapshot type
 here. -/
 def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .bool => some (.scalar boolTy)
-  | _, .char => some (.scalar (c "Nat"))
+  | _, .char => some (.scalar charTy)
   | _, .tuple [] => some (.scalar unitTy)
   | _, .int w s _ => some (.scalar (intTy w s))
   | _, .logical (.ty A) => some (.scalar A)
@@ -1689,6 +1718,7 @@ and a logical type are their own, a permission's is `()`, a struct or enum's is 
 its declaration names as its model at its type arguments' models. A type
 parameter's, and an associated type's of one, is its model variable. -/
 def modelOfTy (P : Program) : Nat → Ty → Option KTm
+  | _, .char => some (c "Nat")
   | _, .bool => some boolTy
   | _, .tuple [] => some unitTy
   | _, .int _ s _ => some (c (if s then "Int" else "Nat"))
@@ -1755,6 +1785,7 @@ def modelFnF (P : Program) : Nat → Ty → KTm
     | k + 1, some M => .lam (image P T) (listMap (image P U) M (modelFnF P k U) xs)
     | _, _ => .lam (image P T) xs
   match normTy P T with
+  | .char => .lam charTy (charModel (.bound 0))
   | .param a => .var (modelFnName a)
   | .assoc I N (.param a :: _) _ => .var (modelFnName (assocName a I N))
   | .array U n => seq U (arrayList (image P U) (lenTm n) (.bound 0))
@@ -2192,7 +2223,7 @@ def logic (P : Program) : Logic KTm KTy where
   const
     | .int v w s _ => intConst v w s
     | .bool b => c (if b then "Bool.true" else "Bool.false")
-    | .char n => .nat n
+    | .char n => charSnap (.nat n) (scalarProof n)
     | .unit => c "PUnit.unit" [1]
     | .str s =>
       let E := intTy 8 false

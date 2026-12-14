@@ -2831,8 +2831,10 @@ impl<'a> Emit<'a> {
             },
             // a call of a logic function in run-time code, a lemma's
             // included, is logical code: its value is a term or a proof
-            K::CallExpr | K::MethodCall if self.body.float_bits.contains_key(&n.index()) => {
-                let operand = self.node(self.body.float_bits[&n.index()]);
+            K::CallExpr | K::MethodCall
+                if self.body.conversion_operands.contains_key(&n.index()) =>
+            {
+                let operand = self.node(self.body.conversion_operands[&n.index()]);
                 t::ExprKind::Cast {
                     value: Box::new(self.value(operand)?),
                     proof: None,

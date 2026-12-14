@@ -393,11 +393,12 @@ inductive Intrinsic where
   /-- A float and the unsigned integer of its bits, in either direction
   (`ops.float.bits`). -/
   | floatBits
+  | charFrom | charCode
   deriving Repr, DecidableEq, Inhabited
 
 /-- The operation takes a proof that its result is exact. -/
 def Intrinsic.proved : Intrinsic → Bool
-  | .arith _ .proved | .neg .proved | .convert .proved => true
+  | .charFrom | .arith _ .proved | .neg .proved | .convert .proved => true
   | _ => false
 
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`

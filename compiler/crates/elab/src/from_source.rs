@@ -612,6 +612,36 @@ mod tests {
         }
     }
 
+    fn check_example(text: &str) -> Result<(), c::error::CoreError> {
+        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let own = own_trees(&resolved, &checked).expect("typed trees");
+        let st = &mut c::new_store();
+        let env = Env::empty(64).source(&own).with(st, &own);
+        let (p, _) = elaborate_program_with_origins(st, &env, &own).expect("source elaboration");
+        crate::from_typed::fill_holes(st, &mut p.after(c::prelude()))
+    }
+
+    #[test]
+    fn character_construction_requires_both_scalar_bounds() {
+        for (expression, valid) in [
+            ("0xD7FF", true),
+            ("0xD800", false),
+            ("0xDFFF", false),
+            ("0xE000", true),
+            ("0x10FFFF", true),
+            ("0x110000", false),
+            ("n", false),
+            ("c as u32", true),
+        ] {
+            let text = format!("fn make(c: char, n: u32) -> char {{ char::from({expression}) }}");
+            let result = check_example(&text);
+            assert_eq!(result.is_ok(), valid, "{text}: {result:?}");
+        }
+    }
+
     #[test]
     fn restated_contracts_transport_proofs_only_at_the_interface() {
         let text = r#"

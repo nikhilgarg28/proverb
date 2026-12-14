@@ -94,6 +94,52 @@ pub fn int_ty(width: u32, signed: bool) -> Tm {
     }
 }
 
+/// A character carries its scalar range, including the surrogate gap.
+/// Only its code point is visible in the model.
+pub fn scalar_prop(x: Tm) -> Tm {
+    and_prop(nat_le(x.clone(), nat(0x10FFFF)), scalar_side(x))
+}
+pub fn scalar_side(x: Tm) -> Tm {
+    apps(
+        c("Or", &[]),
+        [nat_le(x.clone(), nat(0xD7FF)), nat_le(nat(0xE000), x)],
+    )
+}
+pub fn char_range() -> Tm {
+    lam(c("Nat", &[]), scalar_prop(Tm::Bound { i: 0 }))
+}
+pub fn char_ty() -> Tm {
+    apps(c("PSigma", &[1, 0]), [c("Nat", &[]), char_range()])
+}
+pub fn char_model(x: Tm) -> Tm {
+    apps(c("PSigma.fst", &[1, 0]), [c("Nat", &[]), char_range(), x])
+}
+pub fn char_snap(x: Tm, h: Tm) -> Tm {
+    apps(c("PSigma.mk", &[1, 0]), [c("Nat", &[]), char_range(), x, h])
+}
+pub fn char_const(n: u128) -> Tm {
+    let bound = |a, b| embed(&super::kernel::numeral_le(a, b));
+    let (ctor, pf) = if n <= 0xD7FF {
+        ("Or.inl", bound(n, 0xD7FF))
+    } else {
+        ("Or.inr", bound(0xE000, n))
+    };
+    let side = apps(
+        c(ctor, &[]),
+        [nat_le(nat(n), nat(0xD7FF)), nat_le(nat(0xE000), nat(n)), pf],
+    );
+    let proof = apps(
+        c("And.intro", &[]),
+        [
+            nat_le(nat(n), nat(0x10FFFF)),
+            scalar_side(nat(n)),
+            bound(n, 0x10FFFF),
+            side,
+        ],
+    );
+    char_snap(nat(n), proof)
+}
+
 /// The snapshot of an integer constant. A value out of range gives a term the
 /// kernel rejects.
 pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
