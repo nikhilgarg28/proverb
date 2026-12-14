@@ -5374,11 +5374,15 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             .find(|s| s["stage"] == "priority-dispatch");
         if persistent && i != 3 {
             // Every request types or replays the selected test. The cold
-            // request also dispatches elaboration and proof checking.
-            let jobs = dispatch.unwrap()["jobs"].as_u64().unwrap();
+            // request also dispatches elaboration, proof checking and erasure.
+            let stage = dispatch.unwrap();
+            let jobs = stage["jobs"].as_u64().unwrap();
             assert!(jobs >= 1);
             if i == 0 {
-                assert_eq!(jobs, 3);
+                assert_eq!(stage["erasure"], 1);
+                assert_eq!(jobs, 4);
+            } else if i == 1 {
+                assert_eq!(stage["erasure"], 0);
             }
         } else {
             assert!(dispatch.is_none());

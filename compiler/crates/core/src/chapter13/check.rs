@@ -6110,6 +6110,14 @@ pub struct BodySchedule<'a> {
     pub identity: &'a dyn Fn(&str) -> Option<[u8; 32]>,
 }
 
+impl BodySchedule<'_> {
+    /// Route a declaration and its runtime instances together. This key
+    /// only schedules work. It never identifies an artifact for reuse.
+    pub fn key(&self, name: &str) -> [u8; 32] {
+        (self.identity)(name).unwrap_or_else(|| *blake3::hash(name.as_bytes()).as_bytes())
+    }
+}
+
 impl From<usize> for BodySchedule<'_> {
     fn from(threads: usize) -> Self {
         Self {
@@ -6807,10 +6815,7 @@ fn check_local(
         let shared = &shared;
         schedule.ordered_with(
             jobs.len(),
-            |i| {
-                let name = jobs[i].name;
-                (plan.identity)(name).unwrap_or_else(|| *blake3::hash(name.as_bytes()).as_bytes())
-            },
+            |i| plan.key(jobs[i].name),
             || {
                 // Fork the admitted logic once per worker. Its cached
                 // judgments and telescope never leave its own term store.

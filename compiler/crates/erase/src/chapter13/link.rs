@@ -43,7 +43,7 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) ->
 pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Result<Program> {
     link_with(
         cx,
-        threads,
+        threads.into(),
         |inst| lower_one(cx, policy, &inst).map(|l| (l, ())),
         |_, _| {},
     )
@@ -53,7 +53,7 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
 /// A live producer may retain a private copy before local slots are patched.
 pub(super) fn link_with<M: Send>(
     cx: &Cx<'_>,
-    threads: usize,
+    plan: c::check::BodySchedule<'_>,
     produce: impl Fn(Instance) -> Result<(Lowered, M)> + Sync,
     mut retain: impl FnMut(M, Relocations),
 ) -> Result<Program> {
@@ -85,10 +85,10 @@ pub(super) fn link_with<M: Send>(
     // omit logical indices and are not evidence of equal declarations.
     type TableSlots = FxMap<(RTy, Option<String>), Vec<(Table, usize)>>;
     let mut tables = TableSlots::default();
-    proverb_work::discover(
+    plan.schedule.discover(
         instances.into_iter(),
-        threads,
         shard,
+        |inst| plan.key(&inst.name),
         produce,
         |_, result, instances| {
             let (l, metadata) = result?;

@@ -90,15 +90,39 @@ fn dispatch<J: Send, T: Send, E, Init, Worker>(
     mut roots: impl ExactSizeIterator<Item = J>,
     threads: usize,
     route: impl Fn(&J) -> u8,
+    fork: impl FnMut() -> Init,
+    publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
+) -> Result<(), E>
+where
+    Init: FnOnce() -> Worker + Send,
+    Worker: FnMut(J) -> T,
+{
+    drain(
+        roots.len(),
+        threads,
+        |p| roots.next().or_else(|| p.added.pop_front()).unwrap(),
+        route,
+        fork,
+        publish,
+    )
+}
+
+// The coordinator can dispatch jobs in a different order from their
+// publication slots. Only the publisher can extend the input sequence.
+fn drain<Input, J: Send, T: Send, E, Init, Worker>(
+    count: usize,
+    threads: usize,
+    mut take: impl FnMut(&mut Pending<Input>) -> J,
+    route: impl Fn(&J) -> u8,
     mut fork: impl FnMut() -> Init,
-    mut publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
+    mut publish: impl FnMut(usize, T, &mut Pending<Input>) -> Result<(), E>,
 ) -> Result<(), E>
 where
     Init: FnOnce() -> Worker + Send,
     Worker: FnMut(J) -> T,
 {
     let mut pending = Pending {
-        total: roots.len(),
+        total: count,
         added: VecDeque::new(),
     };
     // A single entry can discover a wide fan-out. Run a serial prefix
@@ -108,7 +132,7 @@ where
     if start < pending.total && (limit == 1 || pending.total == 1) {
         let mut work = fork()();
         while start < pending.total && (limit == 1 || pending.total - start == 1) {
-            let job = roots.next().or_else(|| pending.added.pop_front()).unwrap();
+            let job = take(&mut pending);
             publish(start, work(job), &mut pending)?;
             start += 1;
         }
@@ -151,7 +175,7 @@ where
         let mut next = start;
         while start < pending.total {
             while next < pending.total && next - start < window {
-                let job = roots.next().or_else(|| pending.added.pop_front()).unwrap();
+                let job = take(&mut pending);
                 lanes[usize::from(route(&job)) % n].push_back((next, job));
                 next += 1;
             }
