@@ -79,7 +79,7 @@ impl Forward {
             return vec![];
         }
         let mut definitions = vec![0usize; f.locals.len()];
-        let mut aliases = vec![None; f.locals.len()];
+        let mut candidates = Vec::new();
         for param in &f.params {
             definitions[param.local.0] = if param.mode == Mode::Value { 1 } else { 2 };
         }
@@ -92,9 +92,8 @@ impl Forward {
                             .input(v)
                             .and_then(Operand::as_place)
                             .and_then(Place::as_local)
-                            && y.0 < x.0
                         {
-                            aliases[x.0] = Some(y);
+                            candidates.push((x.0, y.0));
                         }
                     } else {
                         return vec![];
@@ -113,9 +112,29 @@ impl Forward {
                 _ => return vec![],
             }
         }
-        for (x, source) in aliases.iter_mut().enumerate() {
-            if definitions[x] != 1 || source.is_some_and(|y| definitions[y.0] != 1) {
-                *source = None;
+        // A nested expression can allocate the outer result local
+        // before its input. Equal layout and immutable definitions
+        // make sharing symmetric. The backend allocates in local order,
+        // so use the earliest member of each connected component and
+        // compress paths as we follow them. Do not merge across a
+        // disallowed edge, even when its other endpoint is immutable.
+        fn root(parents: &mut [Option<LocalId>], mut i: usize) -> usize {
+            while let Some(LocalId(next)) = parents[i] {
+                if let Some(grandparent) = parents[next] {
+                    parents[i] = Some(grandparent);
+                }
+                i = next;
+            }
+            i
+        }
+        let mut aliases = vec![None; f.locals.len()];
+        for (x, y) in candidates {
+            if definitions[x] == 1 && definitions[y] == 1 {
+                let a = root(&mut aliases, x);
+                let b = root(&mut aliases, y);
+                if a != b {
+                    aliases[a.max(b)] = Some(LocalId(a.min(b)));
+                }
             }
         }
         aliases
@@ -539,6 +558,39 @@ mod tests {
         let proof = Forward::analyze(&p, &layouts);
         assert!(proof.input(&call(0, 0)).is_none());
         assert!(proof.input(&call(1, 0)).is_some());
+    }
+
+    #[test]
+    fn nested_identity_calls_can_allocate_the_result_first() {
+        let proof = Forward {
+            functions: vec![Some(true)],
+            ..Forward::default()
+        };
+        let mut f = unary(0, 0, call(0, 2));
+        f.locals.push(f.locals[0].clone());
+        f.locals.push(f.locals[0].clone());
+        // Execution order is 0 -> 3 -> 2 -> 1, opposite to the
+        // allocation order of the three temporaries.
+        f.statements = vec![
+            Stmt::Assign(Place::local(LocalId(3)), call(0, 0)),
+            Stmt::Assign(Place::local(LocalId(2)), call(0, 3)),
+            Stmt::Assign(Place::local(LocalId(1)), call(0, 2)),
+            Stmt::Return(read(1)),
+            Stmt::Block((0..4).map(StmtId).collect()),
+        ];
+        f.body = Some(StmtId(4));
+        assert_eq!(
+            proof.aliases(&f),
+            [None, Some(LocalId(0)), Some(LocalId(0)), Some(LocalId(0))]
+        );
+        f.statements
+            .push(Stmt::Assign(Place::local(LocalId(2)), Value::Use(read(1))));
+        assert_eq!(proof.aliases(&f), [None, None, None, Some(LocalId(0))]);
+        f.statements.push(Stmt::Assign(
+            Place::local(LocalId(2)),
+            Value::Address(Place::local(LocalId(3))),
+        ));
+        assert!(proof.aliases(&f).is_empty());
     }
 
     #[test]

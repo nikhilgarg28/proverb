@@ -76,7 +76,52 @@ def main : IO UInt32 := do
     viaDiscard "plain slot" (slot .bool) "ok",
     viaDiscard "possibly nonplain slot" (slot (.param "T")) "core.check.trait",
     viaDiscard "nested possibly nonplain slot" (.tuple [.bool, slot (.param "T")]) "core.check.trait"]
-  for t in discardCalls ++ traitCases do
+  -- Repetition builds independent empty values. An unknown union tag,
+  -- live payload or separate obligation cannot authorize a repetition.
+  let repeatCase := fun (name : String) (plain : Bool) (tag : String) (n : Nat) (expect : String) =>
+    let t : Ty := .param "T"
+    let params : List (String × Mode × Ty) :=
+      if tag == "unknown" then [("s", .val, slot t)] else
+      if tag == "Full" then [("x", .val, t)] else []
+    let sig : KernelLitmus.Sig :=
+      { typeParams := [{ name := "T", maybeLinear := true }], params, ret := .owned .bool }
+    let rest : S := .var "a" (.array (slot t) (.lit n))
+      (.assign (loc "a") (.repeated (.move (loc "s")) n) (.endE "a" (retBool true)))
+    let fields := if tag == "Full" then [Operand.move (loc "x")] else []
+    let body : S := if tag == "unknown" then rest else
+      .var "s" (slot t) (.assign (loc "s") (.variant (slot t) tag fields []) rest)
+    ({ name, enums := [slotDecl plain], sig, body, expect } : TraitCase)
+  let repetitions := [
+    repeatCase "empty slots at zero" true "Empty" 0 "ok",
+    repeatCase "one million empty slots" true "Empty" 1000000 "ok",
+    repeatCase "a live slot cannot be copied" true "Full" 2 "core.syntax.statements",
+    repeatCase "a live slot cannot disappear" true "Full" 0 "core.syntax.statements",
+    repeatCase "a live singleton cannot end" true "Full" 1 "core.check.end",
+    repeatCase "unknown tag" true "unknown" 10 "core.syntax.statements",
+    repeatCase "independent obligation" false "Empty" 10 "core.syntax.statements"]
+  -- A length proof for a different array, a strict prefix or the
+  -- other tag does not describe the slots being disposed of.
+  let atLength := fun (array : String) (n : Nat) (tag : String) (expect : String) =>
+    let item := slot (.param "T")
+    let ty : Ty := .array item (.lit 2048)
+    let scope : List (Proverb.CoreSpec.TyParam KTm KTy) :=
+      [{ name := "T", maybeLinear := true }]
+    let K := logic { P with enums := slotDecl true :: P.enums, scope }
+    let entry := K.elem ty (v array) (.bound 1) (.bound 0)
+    let goal := match K.isVariant item entry tag with
+      | .ty t => KTy.ty (.pi (c "Nat") (.pi (natLt (.bound 0) (.nat n)) t))
+      | _ => KTy.none
+    let sig : KernelLitmus.Sig :=
+      { typeParams := scope, params := [("a", .val, ty), ("b", .shr, ty)]
+        needs := [{ name := "empty", ty := goal }], ret := .owned .bool }
+    ({ name := s!"dispose by a quantified {tag} fact about {array} at {n}",
+       enums := [slotDecl true], sig, body := .endE "a" (retBool true), expect } : TraitCase)
+  let byProof := [
+    atLength "a" 2048 "Empty" "ok",
+    atLength "b" 2048 "Empty" "core.check.end",
+    atLength "a" 2047 "Empty" "core.check.end",
+    atLength "a" 2048 "Full" "core.check.end"]
+  for t in byProof ++ repetitions ++ discardCalls ++ traitCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)

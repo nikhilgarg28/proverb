@@ -293,12 +293,22 @@ fn read_manifest_sources(
     let mut parse_reused = 0;
     let mut parse_recomputed = 0;
     let mut trusted = Vec::with_capacity(graph.units.len());
-    for (index, selected) in graph.units.iter().enumerate() {
+    use proverb_resolve::organization::CompanionPaths;
+    let mut exports: Vec<CompanionPaths> = (0..graph.units.len())
+        .map(|_| CompanionPaths::default())
+        .collect();
+    let mut loaded = vec![None; graph.units.len()];
+    for index in graph.dependency_order() {
+        let selected = graph.units[index];
+        let mut paths = CompanionPaths::default();
+        for (alias, (dependency, _)) in &graph.edges[index].aliases {
+            paths.dependency(alias, &exports[dependency.0 as usize]);
+        }
         let dir = selected
             .manifest
             .parent()
             .expect("absolute manifest has a parent");
-        let mut crate_input = timings
+        let crate_input = timings
             .measure("load-modules", || {
                 let parse = |file: &Path, text: &str| {
                     let (parsed, hit) =
@@ -308,23 +318,30 @@ fn read_manifest_sources(
                     parsed
                 };
                 if crate::manifest::is_script(&selected.manifest) {
-                    proverb_resolve::organization::read_script_with_parser(
+                    proverb_resolve::organization::read_script_with_dependencies(
                         &selected.manifest,
                         &selected.name,
                         &selected.configuration,
+                        &mut paths,
                         parse,
                     )
                 } else {
-                    proverb_resolve::organization::read_crate_with_parser(
+                    proverb_resolve::organization::read_crate_with_dependencies(
                         dir,
                         &selected.root,
                         &selected.name,
                         &selected.configuration,
+                        &mut paths,
                         parse,
                     )
                 }
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
+        exports[index] = paths;
+        loaded[index] = Some(crate_input);
+    }
+    for (index, (selected, input)) in graph.units.iter().zip(loaded).enumerate() {
+        let mut crate_input = input.expect("every reachable crate was loaded");
         trusted.push(crate::dependency_trust::Declaration::first(&crate_input));
         if index == 0 && options.test_build {
             report_wrappers = crate::testing::add_report_wrappers(&mut crate_input)?;

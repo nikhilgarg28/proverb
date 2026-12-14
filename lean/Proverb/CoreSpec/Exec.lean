@@ -48,6 +48,8 @@ structure Oracle (Tm LT : Type) where
   plain : CTy Tm LT → Bool
   /-- `Decls.anyType`. -/
   anyType : CTy Tm LT → Bool := fun _ => true
+  emptyConstruction : CTy Tm LT → Tm → Bool := fun _ _ => false
+  emptyArray : List (String × LT) → CTy Tm LT → Tm → Bool := fun _ _ _ => false
   droppable : CTy Tm LT → Bool
   dependedOn : CTy Tm LT → String → Bool
   destructible : CTy Tm LT → Bool
@@ -1067,7 +1069,7 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm
     pure (.array U (.lit os.length), K.array U ts, S1)
   | .repeated o n => do
     let (T, t, S1) ← operand K D O S o
-    need (O.copy T || n == 1) (err "core.syntax.statements" "[o; n] copies a value that is not Copy")
+    need (O.copy T || n == 1 || O.emptyConstruction T t) (err "core.syntax.statements" "[o; n] copies a value that is not Copy")
     pure (.array T (.lit n), K.repeated T t n, S1)
   | .len p => do
     let (rp, T, c) ← place K D O S p
@@ -1274,10 +1276,12 @@ def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (
 /-! ## Statements -/
 
 /-- `Discardable`. -/
-def discardable (T : CTy Tm LT) (c : Content Tm LT) : Bool :=
+def discardable (L : List (String × LT)) (T : CTy Tm LT) (c : Content Tm LT) : Bool :=
   match c with
   | .moved => true
-  | .whole _ => O.plain T
+  | .whole t => O.plain T || (match T with
+    | .array _ _ => O.emptyConstruction T t || O.emptyArray L T t
+    | _ => false)
   | .anyOpen .val _ _ .moved => true
   | .anyOpen .. => false
   | .opened fs ob =>
@@ -1289,7 +1293,7 @@ def discardable (T : CTy Tm LT) (c : Content Tm LT) : Bool :=
           simp
           omega
         omega
-      discardable e.1.2.1 e.1.2.2)
+      discardable L e.1.2.1 e.1.2.2)
 termination_by sizeOf c
 
 /-- `DropSelf`. -/
@@ -1643,7 +1647,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (O.convTy S1.logic [] T R) (err "core.check.return" "the result has another type")
     need (S1.locals.all fun e => !e.2.content.hasAnyOpen)
       (err "core.any.exit" "a trait value is still open at a return; pack it first")
-    need (S1.locals.all fun e => e.2.access != .owned || discardable O e.2.ty e.2.content)
+    need (S1.locals.all fun e => e.2.access != .owned || discardable O S1.logic e.2.ty e.2.content)
       (err "core.check.return" "a local is neither moved-out nor plain")
     need (dropSelf O sig S1) (err "core.check.drop-def" "self is neither whole nor open with droppable fields")
     need S1.holds.isEmpty (err "core.check.hold.exit" "a hold is in force at a return")
@@ -1657,7 +1661,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       (err "core.check.hold.exit" "a hold is in force that the yielded places are not rooted in")
     need (S.locals.all fun e => e.2.access != .owned || !e.2.content.hasAnyOpen)
       (err "core.any.exit" "an owned trait value is still open at a return; pack it first")
-    need (S.locals.all fun e => e.2.access != .owned || discardable O e.2.ty e.2.content)
+    need (S.locals.all fun e => e.2.access != .owned || discardable O S.logic e.2.ty e.2.content)
       (err "core.check.return" "a local is neither moved-out nor plain")
     let fvs ← freshNames K S cs.length
     let S0 := S.addLogic ((fvs.zip cs).map fun e => (e.1, K.snap e.2.2))
@@ -1682,13 +1686,13 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .endE x s => do
     let some l := S.lookup x | throw (err "core.check.end" s!"no local {x}")
     need (l.access == .owned) (err "core.check.end" s!"{x} is not an owned local")
-    need (discardable O l.ty l.content) (err "core.check.end" s!"{x} is neither moved-out nor plain")
+    need (discardable O S.logic l.ty l.content) (err "core.check.end" s!"{x} is neither moved-out nor plain")
     need (S.held.all fun e => e.1.root != .loc x) (err "core.check.end" s!"a hold is in force on {x}")
     inRest <| checkStmt sig J (S.removeLocal x) s
   | .clear p s => do
     let (rp, T, c) ← place K D O S p
     need rp.clearable (err "core.check.clear" "the place is not a local or a field of one")
-    need (discardable O T c) (err "core.check.clear" "the place is neither moved-out nor plain")
+    need (discardable O S.logic T c) (err "core.check.clear" "the place is neither moved-out nor plain")
     need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")
     let S1 ← writes K D O S rp .moved
     inRest <| checkStmt sig J S1 s

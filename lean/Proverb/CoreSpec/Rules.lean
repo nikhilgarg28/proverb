@@ -420,9 +420,10 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       OperandsOk K D S os Ts ts S1 → (∀ T ∈ Ts, K.convTy S.logic [] T U) →
       RValOk S (.array U os) (.array U (.lit os.length)) (K.array U ts) S1
   /-- `[o; n]`: more than one copy needs a `Copy` operand, and no copy at
-  all would lose a value that is not. -/
+  all would lose a value that is not. A payload-free construction
+  can be reproduced independently, even at length zero. -/
   | repeated {S S1 o T t n} :
-      OperandOk K D S o T t S1 → (D.copy T ∨ n = 1) →
+      OperandOk K D S o T t S1 → (D.copy T ∨ n = 1 ∨ D.emptyConstruction T t) →
       RValOk S (.repeated o n) (.array T (.lit n)) (K.repeated T t n) S1
   /-- `core.check.len`. -/
   | len {S p rp T t} :
@@ -698,13 +699,15 @@ inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm L
 /-- `core.check.end`, `core.check.return`, `core.check.drop-def`: the
 content may be discarded with no action. It is moved-out, or of a plain
 type, or open with its enclosing obligation consumed and every field so. -/
-inductive Discardable : CTy Tm LT → Content Tm LT → Prop
-  | plain {T c} : D.plain T → Discardable T c
-  | moved {T} : Discardable T .moved
+inductive Discardable (L : List (String × LT)) : CTy Tm LT → Content Tm LT → Prop
+  | emptyArray {T n t} : (D.emptyConstruction (.array T n) t ∨ D.emptyArray L (.array T n) t) →
+      Discardable L (.array T n) (.whole t)
+  | plain {T c} : D.plain T → Discardable L T c
+  | moved {T} : Discardable L T .moved
   /-- `core.any.exit`: with owned access, an open trait value whose payload
   is moved out is moved-out. -/
-  | anyGone {T t U} : Discardable T (.anyOpen .val t U .moved)
-  | opened {T fs} : (∀ e ∈ fs, Discardable e.2.1 e.2.2) → Discardable T (.opened fs false)
+  | anyGone {T t U} : Discardable L T (.anyOpen .val t U .moved)
+  | opened {T fs} : (∀ e ∈ fs, Discardable L e.2.1 e.2.2) → Discardable L T (.opened fs false)
 
 /-- The parameters that must be whole at a return, each with the name of
 its final content. The `self` of a `Drop` implementation's `drop` is not
@@ -1016,7 +1019,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | ret {J S S1 S2 o T R t gives σ} :
       sig.ret = .owned R → OperandOk K D S o T t S1 → K.convTy S1.logic [] T R →
       ListedWhole S1 (mutParams sig) { terms := permFinals S1 } σ →
-      (∀ e ∈ S1.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
+      (∀ e ∈ S1.locals, e.2.access = .owned → Discardable D S1.logic e.2.ty e.2.content) →
       (∀ e ∈ S1.locals, e.2.content.hasAnyOpen = false) →
       DropSelf D sig S1 → S1.holds = [] →
       JumpArgsOk K S1 (σ.bind sig.result t) gives sig.gives S2 →
@@ -1033,7 +1036,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | retPlaces {J S S1 S2 S3 ps cs ts rps hs fvs gives σ} :
       sig.ret = .places cs → Yields K D sig S ps cs ts rps hs →
       (∀ h ∈ S.holds, h.name ∈ hs) →
-      (∀ e ∈ S.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
+      (∀ e ∈ S.locals, e.2.access = .owned → Discardable D S.logic e.2.ty e.2.content) →
       (∀ e ∈ S.locals, e.2.access = .owned → e.2.content.hasAnyOpen = false) →
       (∀ e ∈ S2.locals, e.2.content.hasAnyOpen = false) →
       fvs.length = cs.length → fvs.Nodup → (∀ v ∈ fvs, S.fresh v) →
@@ -1056,14 +1059,14 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | absurd {J S t} : K.hasType S.logic t K.falseProp → Checks J S (.absurd t)
   /-- `core.check.end`. -/
   | endE {J S x l s} :
-      S.lookup x = some l → l.access = .owned → Discardable D l.ty l.content →
+      S.lookup x = some l → l.access = .owned → Discardable D S.logic l.ty l.content →
       (∀ e ∈ S.held, e.1.root ≠ .loc x) →
       Checks J (S.removeLocal x) s →
       Checks J S (.endE x s)
   /-- `core.check.clear` (RFC 0032): a clearable, writable place whose
   content `end` would accept becomes moved-out. -/
   | clear {J S p rp T c S1 s} :
-      PlaceOk K D S p rp T c → rp.clearable = true → Discardable D T c →
+      PlaceOk K D S p rp T c → rp.clearable = true → Discardable D S.logic T c →
       S.canWrite K rp → Writes K D S rp .moved S1 → Checks J S1 s →
       Checks J S (.clear p s)
   /-- `core.check.hold`: `p` is whole, and apart from every hold in force by

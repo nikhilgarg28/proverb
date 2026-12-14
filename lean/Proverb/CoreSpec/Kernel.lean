@@ -2531,6 +2531,38 @@ def isDroppable (P : Program) : Ty → Bool
   | .param n => (P.scope.find? (·.name == n)).any (!·.maybeLinear)
   | t => isDiscardF P 64 t && !isPlain P t
 
+def emptyCase (P : Program) : Ty → Option String
+  | .named name args [] => do
+    let d ← P.enums.find? (·.name == name)
+    guard (d.union && d.plain && d.drop.isNone && args.length == d.typeParams.length)
+    let [(empty, []), (full, [_])] := d.variants | none
+    guard (empty != full)
+    pure empty
+  | _ => none
+
+/-- Check the quantified fact at the exact current snapshot. -/
+def emptyArray (P : Program) (L : List (String × KTy)) (T : Ty) (t : KTm) : Bool := Id.run do
+  let .array elem len := T | return false
+  let some empty := emptyCase P elem | return false
+  let entry := (logic P).elem T t (.bound 1) (.bound 0)
+  let .ty tag := (logic P).isVariant elem entry empty | return false
+  let goal := KTy.ty (.pi (c "Nat") (.pi (natLt (.bound 0) (lenTm len)) tag))
+  return L.any fun (_, a) => a == goal || accepted (convertible P L a goal)
+
+/-- Only the nullary case of a union without independent cleanup, and
+arrays of those exact constructions. Rebuilding the term is bounded by
+the type's depth and independent of the array's length. -/
+def emptySnapshot (P : Program) : Nat → Ty → Option KTm
+  | 0, _ => none
+  | depth + 1, .array elem (.lit n) => do
+    let t ← emptySnapshot P depth elem
+    pure ((logic P).repeated elem t n)
+  | _ + 1, t@(.named _ _ []) => do
+    let empty ← emptyCase P t
+    let some (.enum nm vs) := shapeOfTy P fuel t | none
+    pure (.variant (.enum nm vs) empty .nil)
+  | _, _ => none
+
 /-- A struct type declared `!Discard`. -/
 def isLinearStruct (P : Program) : Ty → Bool
   | .named nm _ _ => (P.structs.find? (·.name == nm)).any (·.linear)
@@ -2722,6 +2754,8 @@ def decls (P : Program) : Decls KTm KTy where
   copy T := isCopy P T = true
   plain T := isPlain P T = true
   anyType T := anyTypeOk P T = true
+  emptyArray L T t := emptyArray P L T t = true
+  emptyConstruction T t := emptySnapshot P 64 T = some t
   droppable T := isDroppable P T = true
   fields := fieldsOf P
   dependedOn T f := dependedOn P T f = true
@@ -2754,6 +2788,8 @@ def oracle (P : Program) : Oracle KTm KTy where
   copy := isCopy P
   plain := isPlain P
   anyType := anyTypeOk P
+  emptyArray := emptyArray P
+  emptyConstruction T t := emptySnapshot P 64 T == some t
   droppable := isDroppable P
   dependedOn := dependedOn P
   destructible _ := true

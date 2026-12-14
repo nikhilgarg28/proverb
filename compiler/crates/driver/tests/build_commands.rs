@@ -5520,6 +5520,97 @@ fn main() -> u32 {
 }
 
 #[test]
+fn partial_values_nested_public_dependency_companions() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    fs::create_dir_all(w.0.join("lib/src")).unwrap();
+    fs::create_dir_all(w.0.join("facade/src")).unwrap();
+    w.write("lib/Proverb.toml", "[package]\nname = \"shape\"\n");
+    let owner = r#"use std::partial::Partible;
+#[derive(Partible)]
+pub struct Pair<T: Copy> { pub x: T, pub y: T }
+"#;
+    w.write("lib/src/lib.prvb", owner);
+    let program = r#"
+use std::partial::{Partible, Partial, finish};
+#[derive(Partible)]
+struct Packet<T: Copy> { pair: owner::Pair<T>, z: u32 }
+fn main() -> u32 {
+    let mut p: Partial<Packet<u32>> = Packet::uninit();
+    p.pair.x.write(6);
+    p.pair.y.write(12);
+    p.z.write(1);
+    let a = p.finish();
+    let mut b = a.open();
+    let x = b.pair.x.take();
+    b.pair.x.write(x.wrapping_add(1));
+    let q = finish<Partial<Packet<u32>>, Packet<u32>>(b);
+    q.pair.x.wrapping_add(q.pair.y).wrapping_add(q.z)
+}
+"#;
+    w.write(
+        "Proverb.toml",
+        r#"[package]
+name = "packets"
+[dependencies]
+owner = { path = "lib" }
+"#,
+    );
+    w.write("src/main.prvb", program);
+    success(w.run(&[
+        "build",
+        "--chapter13",
+        "--profile",
+        "release",
+        "--backend",
+        "llvm",
+        "-o",
+        "packet",
+    ]));
+    assert_eq!(
+        Command::new(w.0.join("packet")).status().unwrap().code(),
+        Some(20)
+    );
+    w.write(
+        "facade/Proverb.toml",
+        r#"[package]
+name = "public_api"
+[dependencies]
+payload = { path = "../lib", public = true }
+"#,
+    );
+    w.write(
+        "facade/src/lib.prvb",
+        "pub use payload::Pair as Coordinates;\n",
+    );
+    w.write(
+        "Proverb.toml",
+        r#"[package]
+name = "packets"
+[dependencies]
+owner = { path = "facade" }
+"#,
+    );
+    let via = program.replace("owner::Pair", "owner::Coordinates");
+    w.write("src/main.prvb", &via);
+    success(w.run(&["check", "--chapter13"]));
+    w.write("src/main.prvb", via.replace("p.pair.y.write(12);", ""));
+    let out = w.run(&["check", "--chapter13"]);
+    let why = text(&out);
+    assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    // Publishing the type does not publish a private constructor. Also
+    // check that a cached expansion cannot outlive the changed owner.
+    w.write("src/main.prvb", &via);
+    w.write("lib/src/lib.prvb", owner.replace("pub y:", "y:"));
+    let out = w.run(&["check", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success() && (why.contains("P0204") || why.contains("P0225")),
+        "{why}"
+    );
+}
+
+#[test]
 fn partial_values_nested_public_child_companions() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -6154,6 +6245,110 @@ pub fn exchange(t: Z) -> Z {
         let out = w.run(&["check", "linear.prvb", "--chapter13"]);
         let why = text(&out);
         assert!(!out.status.success() && why.contains(error), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_large_empty_disposal_checks_the_exact_snapshot() {
+    let w = Workspace::new();
+    let all = r#"use std::partial::Slot;
+pub fn consume<T: ?Discard>(a: [Slot<T>; 2048], b: &[Slot<T>; 2048])
+    needs(@(forall |j: Nat| j < 2048 ==> matches!(a[j], Slot::Empty)))
+{}
+"#;
+    w.write("end.prvb", all);
+    success(w.run(&["check", "end.prvb", "--chapter13"]));
+    for bad in [
+        all.replace("a[j]", "b[j]"),
+        all.replace("j < 2048", "j < 2047"),
+        all.replace("Slot::Empty", "Slot::Full(_)"),
+        all.replace("b: &", "x: T, b: &")
+            .replace("{}", "{ let mut data = a; data[0].write(x); }"),
+    ] {
+        w.write("end.prvb", bad);
+        let out = w.run(&["check", "end.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success()
+                && why.contains("P0311")
+                && why.contains("still needs to be consumed"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_large_repeated_empty_slots_are_checked_as_a_whole() {
+    let w = Workspace::new();
+    let construction = r#"use std::partial::Slot;
+#[derive(!Discard)]
+pub struct Ticket { pub n: u32 }
+pub fn empty<T: ?Discard>() {
+    let _xs: [Slot<T>; 1000000] = [Slot::Empty; 1000000];
+    let _rows: [[Slot<T>; 2]; 2048] = [[Slot::Empty; 2]; 2048];
+}
+pub fn test() {
+    let mut a: [Slot<Ticket>; 2048] = [Slot::Empty; 2048];
+    a = [Slot::Empty; 2048];
+}
+fn main() -> u32 { test(); 42 }
+"#;
+    w.write("empty.prvb", construction);
+    success(w.run(&["check", "empty.prvb", "--chapter13"]));
+    for backend in ["cranelift", "llvm", "c"] {
+        success(w.run(&[
+            "build",
+            "empty.prvb",
+            "--chapter13",
+            "--backend",
+            backend,
+            "--profile",
+            "release",
+            "-o",
+            "empty",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("empty")).status().unwrap().code(),
+            Some(42)
+        );
+    }
+    for bad in [
+        construction.replace(
+            "    a = [Slot::Empty; 2048];",
+            "    a = [Slot::Full(Ticket { n: 1 }); 2048];",
+        ),
+        construction.replace(
+            "    a = [Slot::Empty; 2048];",
+            "    let x: Slot<Ticket> = Slot::Empty; a = [x; 2048];",
+        ),
+    ] {
+        w.write("empty.prvb", bad);
+        let out = w.run(&["check", "empty.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success()
+                && why.contains("P0225")
+                && why.contains("repeating this value requires Copy"),
+            "{why}"
+        );
+    }
+    for bad in [
+        construction.replace("    a =", "    a[2].write(Ticket { n: 1 });\n    a ="),
+        construction.replace(
+            "    a = [Slot::Empty; 2048];",
+            "    a[5].write(Ticket { n: 2 });",
+        ),
+        construction
+            .replace("    a = [Slot::Empty; 2048];", "")
+            .replace(
+                "pub fn test() {",
+                "pub fn unknown(a: [Slot<Ticket>; 2048]) {}\npub fn test() {",
+            ),
+    ] {
+        w.write("empty.prvb", bad);
+        let out = w.run(&["check", "empty.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0311"), "{why}");
     }
 }
 

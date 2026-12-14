@@ -2517,7 +2517,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             RVal::Repeated { o, n } => {
                 let (t, v, s1) = self.operand(s, o)?;
                 need!(
-                    k.copy(self.st, &t) || *n == 1,
+                    k.copy(self.st, &t) || *n == 1 || k.empty_construction(self.st, &t, v),
                     Rule::SyntaxStatements,
                     "[o; n] copies a value that is not Copy"
                 );
@@ -2937,16 +2937,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     // -- Statements -----------------------------------------------------------
 
     /// `Discardable`.
-    fn discardable(&mut self, t: &Ty, c: &Content) -> bool {
+    fn discardable(&mut self, s: &State, t: &Ty, c: &Content) -> bool {
         match c {
             Content::Moved => true,
-            Content::Whole(_) => self.k.plain(self.st, t),
+            Content::Whole(v) => {
+                self.k.plain(self.st, t) || self.k.empty_array(self.st, &s.logic, t, *v)
+            }
             // with owned access, an open trait value whose payload is moved
             // out is moved-out (`core.any.exit`)
             Content::AnyOpen(m, _, _, c) => *m == Mode::Val && **c == Content::Moved,
             Content::Opened(fs, ob) => {
                 self.k.plain(self.st, t)
-                    || (!*ob && fs.iter().all(|e| self.discardable(&e.1, &e.2)))
+                    || (!*ob && fs.iter().all(|e| self.discardable(s, &e.1, &e.2)))
             }
         }
     }
@@ -3004,7 +3006,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     fn locals_discardable(&mut self, s: &State) -> bool {
         s.locals
             .iter()
-            .all(|e| e.1.access != Access::Owned || self.discardable(&e.1.ty, &e.1.content))
+            .all(|e| e.1.access != Access::Owned || self.discardable(s, &e.1.ty, &e.1.content))
     }
 
     /// `Checks`.
@@ -4026,7 +4028,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "{x} is not an owned local"
                 );
                 need!(
-                    self.discardable(&l.ty, &l.content),
+                    self.discardable(&s, &l.ty, &l.content),
                     Rule::CheckEnd,
                     "{x} is neither moved-out nor plain"
                 );
@@ -4045,7 +4047,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the place is not a local or a field of one"
                 );
                 need!(
-                    self.discardable(&t, &c),
+                    self.discardable(&s, &t, &c),
                     Rule::CheckClear,
                     "the place is neither moved-out nor plain"
                 );

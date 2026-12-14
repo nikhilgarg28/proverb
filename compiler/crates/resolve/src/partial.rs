@@ -45,8 +45,34 @@ pub(super) type Products<'a> = BTreeMap<&'a str, Product<'a>>;
 // in place. The checked implementation validates the resulting types again.
 // Module path followed by the name in the declaring file. The table
 // belongs to one crate load, after configuration selection.
-pub(super) type Exports = BTreeMap<Vec<String>, Arc<[String]>>;
-type Children<'a, 'm> = Option<(&'m [String], &'a Exports)>;
+type Paths = BTreeMap<Vec<String>, Arc<[String]>>;
+
+/// Public leaf paths for checked companion generation. Each selected
+/// package has its own set. Dependency paths are not re-exported unless
+/// the package explicitly publishes a name for them.
+#[derive(Default)]
+pub struct CompanionPaths {
+    local: Paths,
+    external: Paths,
+}
+
+impl CompanionPaths {
+    pub fn dependency(&mut self, alias: &str, other: &Self) {
+        for (path, leaves) in &other.local {
+            let key = std::iter::once(alias.to_owned())
+                .chain(path.iter().cloned())
+                .collect();
+            self.external.insert(key, leaves.clone());
+        }
+    }
+
+    fn lookup(&self, module: &[String], path: &[String]) -> Option<&Arc<[String]>> {
+        let key: Vec<_> = module.iter().chain(path).cloned().collect();
+        self.local.get(&key).or_else(|| self.external.get(path))
+    }
+}
+
+type Children<'a, 'm> = Option<(&'m [String], &'a CompanionPaths)>;
 
 struct Names<'a, 'm> {
     children: Children<'a, 'm>,
@@ -112,12 +138,8 @@ impl<'a> Shape<'a> {
                 if relative.len() < 2 {
                     return Some(plain());
                 }
-                let key: Vec<_> = module
-                    .iter()
-                    .cloned()
-                    .chain(relative.iter().map(|x| x.to_string()))
-                    .collect();
-                let Some(leaves) = exports.get(&key) else {
+                let key: Vec<_> = relative.into_iter().map(str::to_owned).collect();
+                let Some(leaves) = exports.lookup(module, &key) else {
                     return Some(plain());
                 };
                 Some(Self::Child(spelling, leaves))
@@ -350,22 +372,24 @@ pub(super) fn companions(
     text: &str,
     module: &[String],
     publish: bool,
-    exports: &mut Exports,
+    exports: &mut CompanionPaths,
 ) -> Result<String, String> {
     if !parsed.diags.is_empty() {
         return Ok(String::new());
     }
-    if publish && !module.is_empty() && !exports.is_empty() && text.contains("use") {
+    if publish
+        && (!exports.local.is_empty() || !exports.external.is_empty())
+        && text.contains("use")
+    {
         // A facade need not have any derives of its own. Forward only the
         // public leaf paths of explicitly re-exported types. The generated
         // source never names a private module behind the facade.
         for (local, path) in crate::imports::explicit_paths(parsed.tree.root(), text, true) {
-            let mut from = module.to_vec();
-            from.extend(path.into_iter().map(str::to_owned));
-            if let Some(leaves) = exports.get(&from).cloned() {
+            let from: Vec<_> = path.into_iter().map(str::to_owned).collect();
+            if let Some(leaves) = exports.lookup(module, &from).cloned() {
                 let mut to = module.to_vec();
                 to.push(local.to_owned());
-                exports.insert(to, leaves);
+                exports.local.insert(to, leaves);
             }
         }
     }
@@ -379,7 +403,7 @@ pub(super) fn companions(
     for (name, p) in &products {
         generate(&products, name, p, &mut generated)
             .ok_or_else(|| format!("the Partible companion of {name} is recursive or too large"))?;
-        if publish && !module.is_empty() {
+        if publish {
             let mut fields = vec![];
             if Shape::Named(name.to_string(), name)
                 .leaves(&products, "", 0, &mut 1024, &mut fields, true)
@@ -391,7 +415,7 @@ pub(super) fn companions(
             }
         }
     }
-    exports.extend(visible);
+    exports.local.extend(visible);
     Ok(generated)
 }
 

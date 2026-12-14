@@ -1,4 +1,4 @@
-use std::partial::{Slot, Partible, finish, open};
+use std::partial::{Slot, Partible, Partial, finish, open};
 #[derive(Partible, Copy)]
 pub struct Pair { pub x: u32, pub y: u32 }
 pub extern fn record(x: u32, y: u32) -> u32 {
@@ -229,4 +229,42 @@ pub extern fn finish_only_rows(x: u32, y: u32) -> u32 {
 pub extern fn finish_only_rows_direct(x: u32, y: u32) -> u32 {
     let b = [Generic { head: x, tail: y }, Generic { head: y, tail: x }];
     b[0].head.wrapping_sub(b[1].head)
+}
+
+// Nested calls allocate the outer result before its argument. Keep
+// the same by-value consumer on both sides of each comparison.
+pub struct Opaque<T: Copy> { pub first: T, pub second: T }
+impl<T: Copy> Partible for Opaque<T> { type Partial = Slot<Opaque<T>>; }
+
+fn start<T: Partible<Partial = Slot<T>>>(x: T) -> (p: Slot<T>)
+    gives(@(matches!(p, Slot::Full(_))), @(p === Slot::Full(x)))
+{ open<Partial<T>, T>(x) }
+
+fn end<T: Partible<Partial = Slot<T>>>(p: Slot<T>) -> (x: T)
+    needs(@(matches!(p, Slot::Full(_))))
+    gives(@(p === Slot::Full(x)))
+{ finish<Partial<T>, T>(p) }
+
+fn result(x: Opaque<u32>) -> u32 { x.first.wrapping_sub(x.second) }
+fn read(p: Slot<Opaque<u32>>) -> u32
+    needs(@(matches!(p, Slot::Full(_))))
+{ result(p.finish()) }
+
+pub extern fn associated(x: u32, y: u32) -> u32 {
+    result(end(start(Opaque { first: x, second: y })))
+}
+pub extern fn associated_direct(x: u32, y: u32) -> u32 {
+    result(Opaque { first: x, second: y })
+}
+pub extern fn open_associated(x: u32, y: u32) -> u32 {
+    read(start(Opaque { first: x, second: y }))
+}
+pub extern fn open_associated_direct(x: u32, y: u32) -> u32 {
+    read(Slot::Full(Opaque { first: x, second: y }))
+}
+pub extern fn finish_associated(x: u32, y: u32) -> u32 {
+    result(end(Slot::Full(Opaque { first: x, second: y })))
+}
+pub extern fn finish_associated_direct(x: u32, y: u32) -> u32 {
+    result(Opaque { first: x, second: y })
 }

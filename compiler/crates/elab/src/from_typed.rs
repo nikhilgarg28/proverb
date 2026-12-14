@@ -5115,6 +5115,24 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    fn slot_leaf(&self, mut elem: &c::Ty) -> bool {
+        while let c::Ty::Array { elem: child, .. } = elem {
+            elem = child;
+        }
+        matches!(elem, c::Ty::Named { name, .. } if self.tys.env.slot_type.as_ref() == Some(name))
+    }
+
+    /// Repetition can introduce independent empty slots. This requires
+    /// a bare constructor, also in each nested array. A local of slot
+    /// type is still a value, even when its tag happens to be known.
+    fn empty_slot_literal(&self, ty: &c::Ty, mut value: &t::Expr) -> bool {
+        while let t::ExprKind::Repeat { value: child, .. } = &value.kind {
+            value = child;
+        }
+        self.slot_leaf(ty)
+            && matches!(&value.kind, t::ExprKind::Variant { fields, .. } if fields.is_empty())
+    }
+
     /// The drop of the whole value in `p` (`elab.table`): nothing for a
     /// plain type; `drop<T>` for a type parameter; the drops of the fields,
     /// after opening the place, for a struct or tuple.
@@ -5145,6 +5163,13 @@ impl<'a> Body<'a> {
         }
         match ty {
             c::Ty::Param { .. } => self.drop_call(p, ty),
+            // Avoid decomposing an array above the field budget. Core
+            // checks the whole snapshot at end, clear and return. Any
+            // remaining payload or opaque state still fails the check.
+            c::Ty::Array {
+                elem,
+                len: c::Len::Lit { n },
+            } if *n > 1024 && self.slot_leaf(elem) => Ok(()),
             c::Ty::Array {
                 len: c::Len::Lit { n: 0..=1024 },
                 ..
@@ -7821,21 +7846,26 @@ impl<'a> Body<'a> {
                     elems: self.operands(es)?,
                 }
             }
-            // Independent constructions, never a repeated move. Only a
-            // bare payload-free constructor can be evaluated this way.
+            // A repeated empty slot is one symbolic construction.
+            // Core requires the exact nullary variant and independently
+            // checks there is no obligation in it. Never copy a payload.
             K::Repeat { value, len }
-                if *len <= 1024
-                    && matches!(&value.kind, K::Variant {fields, ..} if fields.is_empty())
+                if *len != 1
                     && let elem = self.ty(value)?
                     && !self.copy(&elem)
-                    && matches!(&elem, c::Ty::Named { name, .. } if self.tys.env.slot_type.as_ref() == Some(name)) =>
+                    && !self.empty_slot_literal(&elem, value) =>
             {
-                c::RVal::Array {
-                    elem,
-                    elems: (0..*len)
-                        .map(|_| self.operand(value))
-                        .collect::<R<Vec<_>>>()?,
-                }
+                return Err(Unsupported {
+                    node: e.node,
+                    construct: "a repeated non-Copy value",
+                    diagnostic: Some(SourceError {
+                        file: self.tys.d.file,
+                        code: proverb_types::codes::GENERIC_REQUIREMENT.0,
+                        message: "repeating this value requires Copy",
+                        help: "Construct each element separately. An array of empty slots can use [Slot::Empty; n].".into(),
+                    }),
+                    internal: false,
+                });
             }
             K::Repeat { value, len } => c::RVal::Repeated {
                 o: self.operand(value)?,

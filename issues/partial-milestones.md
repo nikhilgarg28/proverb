@@ -34,8 +34,8 @@ conversion. The caller cannot supply a representation witness.
 - [x] Check arrays of generic products and tuples with distinct
   instantiations of the same product. Preserve a sibling field after
   a take and write at one index.
-- [ ] Check dependent generic uses and products nested across package
-  boundaries.
+- [x] Check nested generic products across package boundaries, including
+  a renamed public re-export and privacy after a dependency edit.
 - [x] Check associated equalities after substituting the call arguments.
   Require the selected implementation's bounds for both opaque leaves
   and designated generic products.
@@ -66,6 +66,8 @@ conversion. The caller cannot supply a representation witness.
 - [x] Check generic call classes even when there is no dictionary.
   Reject implicit Discard for an unknown union tag when the payload
   may require destruction or consumption.
+- [x] Check large repeated empty slot constructions and disposal using
+  a quantified fact about the current snapshot. Reject a stale proof.
 - [ ] Extend recursive empty disposal to arbitrary lengths and dependent
   generic representations. Retain all independent destruction and linear
   obligations.
@@ -374,3 +376,24 @@ it cannot supply a function that may drop any slot of that type with a
 Discard dictionary. A payload with a destructor can be passed directly
 to that function. Wrapping that payload in an untagged union prevents
 the same call, including through arrays and tuples.
+
+### 2026-12-14, package boundaries and array disposal
+
+A client can derive a companion for a record containing a public
+dependency's generic product. The driver test builds the direct version
+and checks it again through a renamed public re-export. Omitting the
+second write or making the second field private causes rejection.
+
+A million empty slots can be constructed and ended without a million
+moves. Both checkers also accept a bound of 2,048 with a proof of
+emptiness at every index. A different array, a bound of 2,047 or a
+proof of Full fails. The source test also changes the array after the
+proof. The original proof cannot justify ending the new value. This
+does not supply a Discard dictionary or prove arbitrary nested updates.
+
+[The release controls](../perf/partial/README.md#conversion-instructions)
+cover 19 pairs per backend. Specializing a generic opening, finishing
+or both under an associated equality matches the corresponding direct
+consumer on LLVM and Cranelift. A separate unused array of 2,048
+empty slots has no initialization loop on either backend. Cranelift
+still reserves stack space for that array. LLVM removes the allocation.

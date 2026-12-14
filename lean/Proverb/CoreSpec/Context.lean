@@ -396,6 +396,9 @@ structure Decls (Tm LT : Type) where
   names a trait at most once, its bounds in trait declaration order, and a
   run-time body holds no type binder inline (`gen.any.layout`). -/
   anyType : CTy Tm LT → Prop := fun _ => True
+  /-- An exact payload-free construction, with no independent cleanup. -/
+  emptyConstruction : CTy Tm LT → Tm → Prop := fun _ _ => False
+  emptyArray : List (String × LT) → CTy Tm LT → Tm → Prop := fun _ _ _ => False
   /-- `drop` exists for the type (`core.ctx.drop`). -/
   droppable : CTy Tm LT → Prop
   /-- The fields of a struct type. A field's type mentions a sibling by its

@@ -1,5 +1,6 @@
 //! Explicit module file discovery, before constructing the resolver world.
 
+pub use crate::partial::CompanionPaths;
 use crate::{PackageSource, Vis};
 use proverb_syntax::configuration::{Configuration, decode_string, select};
 use proverb_syntax::{Kind, Node, Parsed, Span, parse_module};
@@ -63,7 +64,7 @@ struct Loader<'a> {
     out: OrganizedCrate,
     ancestors: Vec<PathBuf>,
     definitions: BTreeSet<Vec<String>>,
-    companions: crate::partial::Exports,
+    companions: &'a mut CompanionPaths,
     /// the loaded blocks of each module with a spec, and the file each
     /// loaded from, if any
     blocks: BTreeMap<Vec<String>, Vec<(BlockKind, Option<PathBuf>)>>,
@@ -192,7 +193,7 @@ impl Loader<'_> {
             &text,
             &module.logical_path,
             module.block.is_none(),
-            &mut self.companions,
+            self.companions,
         )
         .map_err(invalid)?;
         if !extra.is_empty() {
@@ -525,6 +526,26 @@ pub fn read_crate_with_parser(
     root: &Path,
     name: &str,
     cfg: &Configuration,
+    parse: impl FnMut(&Path, &str) -> Parsed,
+) -> io::Result<OrganizedCrate> {
+    read_crate_with_dependencies(
+        package,
+        root,
+        name,
+        cfg,
+        &mut CompanionPaths::default(),
+        parse,
+    )
+}
+
+/// As `read_crate_with_parser`, including the public paths of
+/// selected dependencies when expanding structural companions.
+pub fn read_crate_with_dependencies(
+    package: &Path,
+    root: &Path,
+    name: &str,
+    cfg: &Configuration,
+    companions: &mut CompanionPaths,
     mut parse: impl FnMut(&Path, &str) -> Parsed,
 ) -> io::Result<OrganizedCrate> {
     load(
@@ -534,6 +555,7 @@ pub fn read_crate_with_parser(
         None,
         cfg,
         &mut parse,
+        companions,
         false,
     )
 }
@@ -544,6 +566,18 @@ pub fn read_script_with_parser(
     file: &Path,
     name: &str,
     cfg: &Configuration,
+    parse: impl FnMut(&Path, &str) -> Parsed,
+) -> io::Result<OrganizedCrate> {
+    read_script_with_dependencies(file, name, cfg, &mut CompanionPaths::default(), parse)
+}
+
+/// As `read_script_with_parser`, including the public paths of
+/// selected dependencies when expanding structural companions.
+pub fn read_script_with_dependencies(
+    file: &Path,
+    name: &str,
+    cfg: &Configuration,
+    companions: &mut CompanionPaths,
     mut parse: impl FnMut(&Path, &str) -> Parsed,
 ) -> io::Result<OrganizedCrate> {
     let file = file.canonicalize()?;
@@ -557,6 +591,7 @@ pub fn read_script_with_parser(
         None,
         cfg,
         &mut parse,
+        companions,
         true,
     )
 }
@@ -580,6 +615,7 @@ pub fn read_embedded_script(
         Some(embedded),
         cfg,
         &mut |_, text| parse_module(text),
+        &mut CompanionPaths::default(),
         true,
     )?;
     // read from memory, but not the library
@@ -605,10 +641,12 @@ pub(crate) fn read_embedded_standard(
         Some(embedded),
         cfg,
         &mut |_, text| parse_module(text),
+        &mut CompanionPaths::default(),
         false,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn load(
     package: PathBuf,
     root: &Path,
@@ -616,6 +654,7 @@ fn load(
     embedded: Option<BTreeMap<PathBuf, String>>,
     cfg: &Configuration,
     parse: &mut dyn FnMut(&Path, &str) -> Parsed,
+    companions: &mut CompanionPaths,
     single_file: bool,
 ) -> io::Result<OrganizedCrate> {
     let root = package.join(root);
@@ -635,7 +674,7 @@ fn load(
         embedded,
         ancestors: vec![],
         definitions: BTreeSet::new(),
-        companions: BTreeMap::new(),
+        companions,
         blocks: BTreeMap::new(),
         declaring: None,
         texts: BTreeMap::new(),

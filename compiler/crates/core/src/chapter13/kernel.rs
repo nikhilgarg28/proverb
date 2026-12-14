@@ -3588,6 +3588,102 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// Recognize a payload-free choice only after checking the
+    /// declaration for independent ownership or cleanup obligations.
+    fn empty_case(&self, elem: &Ty) -> Option<&str> {
+        let Ty::Named {
+            name,
+            args,
+            indices,
+        } = elem
+        else {
+            return None;
+        };
+        let d = self.program.enums.iter().find(|d| &d.name == name)?;
+        if !d.union
+            || !d.plain
+            || d.drop.is_some()
+            || !indices.is_empty()
+            || args.len() != d.type_params.len()
+        {
+            return None;
+        }
+        let [(empty, fields), (full, payload)] = d.variants.as_slice() else {
+            return None;
+        };
+        if !fields.is_empty() || empty == full || payload.len() != 1 {
+            return None;
+        }
+        Some(empty)
+    }
+
+    /// A fact about every index of this exact array snapshot can
+    /// discharge its conditional payloads. The proof lives in the
+    /// checked context. A mutation changes the snapshot in the goal.
+    pub(super) fn empty_array(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        ty: &Ty,
+        value: Tm,
+    ) -> bool {
+        let Ty::Array { elem, len } = ty else {
+            return false;
+        };
+        if self.empty_construction(st, ty, value) {
+            return true;
+        }
+        let Some(empty) = self.empty_case(elem) else {
+            return false;
+        };
+        let n = self.len_of(st, len);
+        let idx = mk::bound(st, 1);
+        let h = mk::bound(st, 0);
+        let entry = self.elem(st, ty, &value, &idx, h);
+        let LogicalTy::Ty { r#type: tag } = self.is_variant(st, elem, &entry, empty) else {
+            return false;
+        };
+        let j = mk::bound(st, 0);
+        let bound = nat_lt(st, j, n);
+        let body = mk::pi(st, bound, tag);
+        let domain = c(st, "Nat", &[]);
+        let goal = prop(mk::pi(st, domain, body));
+        l.iter()
+            .any(|(_, a)| a == &goal || self.conv(st, l, a, &goal))
+    }
+
+    /// The canonical snapshot of the payload-free case of an untagged
+    /// union with no independent obligation, or an array built entirely
+    /// of those cases. The shape, declaration and snapshot are checked
+    /// independently of the source language item. No layout or tag name
+    /// suffices, and a missing snapshot shape can never be evidence.
+    pub(super) fn empty_construction(&self, st: &mut Store, ty: &Ty, value: Tm) -> bool {
+        let mut elem = ty;
+        let mut arrays = Vec::new();
+        while let Ty::Array {
+            elem: child,
+            len: super::Len::Lit { n },
+        } = elem
+        {
+            if arrays.len() >= 63 {
+                return false;
+            }
+            arrays.push((child.as_ref(), *n));
+            elem = child;
+        }
+        let Some(empty) = self.empty_case(elem) else {
+            return false;
+        };
+        let Some(shape) = self.enum_shape_of(st, elem) else {
+            return false;
+        };
+        let mut expected = mk::variant(st, shape, empty, &[]);
+        for (child, n) in arrays.into_iter().rev() {
+            expected = self.repeated(st, child, &expected, n);
+        }
+        expected == value
+    }
+
     /// `[t; n]`, of the element type `u`.
     pub fn repeated(&self, st: &mut Store, u: &Ty, t: &Tm, n: u64) -> Tm {
         let e = self.image(st, u);

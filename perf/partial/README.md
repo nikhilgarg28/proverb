@@ -218,6 +218,9 @@ The three rows cases exercise a two-element array of `Generic<u32>`
 through type aliases. The opening control constructs the slots directly
 and calls the same consumer. The finishing and round-trip controls
 construct the two whole records and use the same subtraction.
+The three associated type cases pass an opaque pair through generic
+functions constrained by `T: Partible<Partial = Slot<T>>`. Each side
+passes its result by value to the same consumer.
 
 The script compares the exact bytes within each ELF symbol, excluding
 alignment between functions. For Cranelift it follows the export wrapper
@@ -225,7 +228,8 @@ and checks the implementation as well. The single consumer relocation
 must agree in both opening bodies. The 32-element array occupies
 128 bytes. Cranelift copies it once even in the direct control. For this
 case the script permits a single `memmove` relocation and compares its
-exact offset, kind and target. Other round trips and isolated finishes
+exact offset, kind and target. Each associated type case also checks
+the identical consumer relocation. Other round trips and isolated finishes
 must be free of relocations. Running this probe with the
 earlier driver from `661675bc` catches a remaining call in the Cranelift
 leaf case.
@@ -248,8 +252,19 @@ leaf case.
 | Generic record array round trip | 32 + 162 | 10 |
 | Open generic record array and pass to consumer | 32 + 158 | 10 |
 | Finish generic record array | 32 + 162 | 10 |
+| Associated type round trip | 32 + 79 | 10 |
+| Open through an associated type | 32 + 79 | 10 |
+| Finish through an associated type | 32 + 79 | 10 |
 
-The three new pairs had identical release instructions, including the
+At `e98af114` the Cranelift finish and round trip each used 89 bytes
+in the body against 79 in the direct version. The nested call allocated
+its result local before its input. Sharing storage for immutable
+single-definition locals in either order removes the extra stores.
+An address taken or a second write still prevents sharing. These
+examples exercise specialized code, with the associated type fixed.
+They do not measure a shared generic body.
+
+The three generic record array pairs had identical release instructions, including the
 consumer call on Cranelift. To time them on an available CPU, run
 
 ```sh

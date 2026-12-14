@@ -302,6 +302,17 @@ fn build_chapter13(
                 )
             } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckHold | proverb_core::chapter13::error::Rule::CheckApart) {
                 Failure::new(307, e.detail.clone(), "Use the alias, or end its block before accessing an overlapping place.")
+            } else if matches!(e.rule,
+                proverb_core::chapter13::error::Rule::CheckClear
+                | proverb_core::chapter13::error::Rule::CheckEnd
+                | proverb_core::chapter13::error::Rule::CheckReturn)
+                && e.detail.contains("neither moved-out nor plain")
+            {
+                Failure::new(
+                    proverb_elab::codes::UNCONSUMED_LINEAR.0,
+                    "a value still needs to be consumed or cleaned up",
+                    "Consume the remaining payloads before leaving the scope or overwriting this place.",
+                )
             } else if e.rule == proverb_core::chapter13::error::Rule::CheckTrait
                 && e.detail.contains("required Copy or Discard evidence")
             {

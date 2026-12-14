@@ -53,7 +53,12 @@ def inspect(obj):
                 bulk_copy = (name in ("thirty_two", "thirty_two_direct")
                              and len(more) == 1 and more[0][1] == "R_X86_64_GOTPCREL"
                              and re.fullmatch(r"memmove-0x0*4", more[0][2]))
-                if not more or bulk_copy or (name.startswith("open_only") and len(more) == 1):
+                # These controls call a shared payload consumer. The
+                # direct version must call the very same symbol at
+                # the same offset. Never ignore the relocation.
+                consumer = (name.startswith("open_only")
+                            or re.fullmatch(r"(open_|finish_)?associated(_direct)?", name))
+                if not more or bulk_copy or (consumer and len(more) == 1):
                     return (data, core), more
         raise ValueError(f"unexpected relocation or surviving call in {name}")
 
@@ -62,6 +67,7 @@ def inspect(obj):
         "prefix", "arithmetic_prefix", "generic", "vacant", "wider",
         "thirty_two", "open_only_pair", "finish_only_pair",
         "rows", "open_only_rows", "finish_only_rows",
+        "associated", "open_associated", "finish_associated",
     ):
         direct = implementation(name + "_direct")
         actual = implementation(name)
