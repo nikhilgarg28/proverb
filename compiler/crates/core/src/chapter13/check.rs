@@ -6391,8 +6391,8 @@ fn function_bodies<'a>(
 }
 
 /// Last successful check of fully elaborated Core in a live store. A
-/// session never imports verdicts from disk. The key includes all declarations
-/// (including generated trait-value logic), not just called signatures.
+/// session never imports verdicts from disk. Compare the declarations
+/// visible after admission, including generated logic and equations.
 #[derive(Default)]
 pub struct Session {
     previous: Option<Snapshot>,
@@ -6407,8 +6407,8 @@ pub struct Session {
 pub struct Changes {
     pub bodies: std::collections::HashSet<String>,
     pub initializers: bool,
-    /// Declaration checks were retained after validating the complete
-    /// environment and the presence of ordinary definitions.
+    /// Declaration checks were retained after admission and comparison
+    /// of the visible environment and the presence of ordinary definitions.
     pub declarations_reused: bool,
 }
 
@@ -6583,7 +6583,26 @@ impl Snapshot {
         // eraser sees only structural types, indices and the filled program.
         Some(EnvironmentChanges {
             statics: changed,
-            definitions: self.environment.definitions != p.definitions,
+            definitions: !self
+                .environment
+                .definitions
+                .same_by(&p.definitions, |old, new| {
+                    // Admission has checked the new value, even if opaque.
+                    // Inference reads the statement. Conversion and explicit
+                    // reduction can read the value only when transparent.
+                    // An exported unfolding equation is a separate row whose
+                    // statement must match even when its proof is opaque.
+                    let crate::proof_kernel::Definition {
+                        name,
+                        r#type,
+                        value,
+                        opaque_body,
+                    } = new;
+                    name == &old.name
+                        && r#type == &old.r#type
+                        && *opaque_body == old.opaque_body
+                        && (*opaque_body || value == &old.value)
+                }),
         })
     }
 }
