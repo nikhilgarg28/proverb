@@ -2,7 +2,7 @@
 //! goes through normal package resolution, diagnostics and launch checks.
 use super::{HarnessOptions, Options, Test, Timings, backend_error, publish_reports};
 use crate::pipeline::{self, Chapter13, Metadata, Result};
-use proverb_codegen::{Publication, VerifiedProgram};
+use proverb_codegen::{DirectPublication, Publication, VerifiedProgram};
 use proverb_core::chapter13::{self as core13, check::FillingSession};
 use proverb_elab::from_typed::FactSearch;
 use proverb_erase::chapter13::{LiveSession, Revision};
@@ -99,7 +99,7 @@ impl<'lib> Session<'lib> {
             frontend: Default::default(),
             library: self.library,
             live: LiveSession::with_search(FactSearch, self.library.kernel.as_deref()),
-            published: None,
+            published: Published::default(),
         };
         let state = self.targets.entry(options.into()).or_insert_with(make);
         // Worker forks seal a store layer. Bound lookup depth and avoid
@@ -120,10 +120,16 @@ pub(super) struct Target<'lib> {
     pub(super) frontend: crate::pipeline::FrontendSession,
     library: &'lib Library,
     live: LiveSession<FillingSession<'lib, FactSearch>>,
-    published: Option<Published>,
+    published: Published,
 }
 
+#[derive(Default)]
 struct Published {
+    direct: DirectPublication,
+    reports: Option<Reports>,
+}
+
+struct Reports {
     source: Weak<proverb_erase::Program>,
     bridges: Vec<(String, String)>,
     verified: VerifiedProgram,
@@ -285,11 +291,19 @@ impl Target<'_> {
 }
 
 fn publish(
-    previous: &mut Option<Published>,
+    published: &mut Published,
     revision: &Revision<'_>,
     tests: &[Test],
     threads: usize,
 ) -> Result<(Publication, bool)> {
+    if tests.is_empty() {
+        published.reports = None;
+        return published
+            .direct
+            .publish(revision, threads)
+            .map_err(backend_error);
+    }
+    let previous = &mut published.reports;
     // Publication changes linkage. Reuse only if both the immutable
     // linked input and the entire mapping of declared reports match.
     let source = Arc::downgrade(revision.ir());
@@ -318,7 +332,7 @@ fn publish(
         threads,
     )
     .map_err(backend_error)?;
-    *previous = Some(Published {
+    *previous = Some(Reports {
         source,
         bridges: tests
             .iter()
