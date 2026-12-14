@@ -242,6 +242,9 @@ conversion. The caller cannot supply a representation witness.
 - [x] Return slice descriptors by value and preserve target-width
   lengths. Test nonzero offsets and zero-sized elements at large
   indices on C, LLVM and Cranelift.
+- [x] Connect the ordered snapshot list to the borrowed slice at
+  each index. Check generic writes, reads and takes with exact
+  payloads and test the resulting code at a nonzero offset.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1774,3 +1777,31 @@ all three backends. The harness supplies the storage after checking
 the source clients. Separate negative tests reject the wrong identity,
 a shifted interval, a mutable loan of a half share, an unproved order
 of endpoints and stale evidence.
+
+### Exact observations through a borrowed range
+
+StorageRange now carries an ordered list of slot snapshots and a proof
+that its length spans the interval. Both accessors relate each index of
+the loan to that list. Release of the exclusive loan relates every
+index of the final list to the corresponding returned slot. A separate
+Lean proof establishes agreement for overlapping positive shares,
+including two loans of one deed and cells at zero stride.
+
+The source clients check a generic write, a shared read and a take at
+a runtime index. The entry and return equations use snapshots even
+when a payload's model omits data. The backend test exercises those
+clients in the middle of a guarded array, then separately checks the
+returned slice descriptor. The harness supplies storage after erasure.
+This still leaves a real allocator and the public ownership contracts
+to connect.
+
+The proof search specializes the matching list equation and transports
+evidence using equality elimination. Checking the source list before
+trying to prove its index bound reduced one local run of the three
+clients from 119 s to 6 s. These are focused development tests on a
+shared host. They include elaboration and the kernel recheck.
+Searching for proofs of deliberately false indexed postconditions
+remains slow. The regression tests also challenge the kernel directly
+by changing the contract under a fixed checked body. The sibling keeps
+its own valid bound. Core rejects the write itself. Substitution of a
+different payload fails when the result is checked.

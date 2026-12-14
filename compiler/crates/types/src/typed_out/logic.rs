@@ -1009,6 +1009,34 @@ impl<'a> Emit<'a> {
         if place.kind() == K::FinalExpr {
             return self.final_value(place);
         }
+        // Snapshot the indexed place itself. The index remains a
+        // logical Nat, even in snap!(final!(xs)[i]). Modeling the
+        // element first could discard data that is not in its Model.
+        if place.kind() == K::IndexExpr {
+            let mut parts = place.children().filter(|c| !c.is_token());
+            if let (Some(base), Some(index)) = (parts.next(), parts.next())
+                && index.kind() != K::RangeExpr
+                && let Some(&ty) = self.body.exprs.get(&base.index())
+                && matches!(self.view.kind(ty), Kind::Slice(_) | Kind::Array(..))
+            {
+                let mut parent = self.snapshot_place(base)?;
+                parent.ty = self.ty(base, ty)?;
+                let element = match &self.tys[parent.ty.0 as usize] {
+                    t::Ty::Slice(t) | t::Ty::Array { elem: t, .. } => *t,
+                    _ => return unsupported(base, "an unsupported indexed snapshot"),
+                };
+                return Ok(t::Expr {
+                    node: t::NodeId(place.index()),
+                    ty: element,
+                    role: t::Role::Runtime,
+                    kind: t::ExprKind::Index {
+                        base: Box::new(parent),
+                        index: Box::new(self.term(index)?),
+                        via: None,
+                    },
+                });
+            }
+        }
         let was = std::mem::replace(&mut self.logic, false);
         let inner = self.expr(place);
         self.logic = was;
@@ -1361,10 +1389,11 @@ impl<'a> Emit<'a> {
             // is all that is asked of it here; a type parameter is what
             // the call instantiates it with
             // a model, `ModelOf<T>`, is a logical value
-            let model = self.sigs.model_trait;
-            let logical = |k: Kind| match k {
-                Kind::Associated(id, ..) => Some(id) == model,
-                k => k.logical(),
+            // Declared logical types such as List can be read from
+            // final snapshots. Permission arguments still carry a mode.
+            let logical = |k: Kind| {
+                self.sigs.logical_value(k)
+                    && !matches!(k, Kind::Adt(id, _) if self.sigs.has_permission_indices(id))
             };
             let logical = match self.view.kind(p) {
                 Kind::Param(i) => instance

@@ -414,6 +414,51 @@ theorem region_cell (r : StorageRange (s.Snap t) n) (i : Fin n) :
   simp only [region, position_cell]
   rfl
 
+/-- A borrowed observation is visible in the ledger even when both
+arguments denote the same physical deed. This is membership, not a
+partition of the ledger into two pieces. -/
+private theorem visible {all : List (Stake s den)} {p : Stake s den}
+    {j : CellId} {o : Observation s} (member : p ∈ all)
+    (pos : 0 < p.units j o) : 0 < (sum all).units j o := by
+  induction all with
+  | nil => cases member
+  | cons a rest ih =>
+    rcases List.mem_cons.mp member with rfl | tail
+    · exact Nat.lt_of_lt_of_le pos (Nat.le_add_right _ _)
+    · exact Nat.lt_of_lt_of_le (ih tail) (Nat.le_add_left _ _)
+
+/-- The same identity observed in two borrowed regions has the same
+location, payload type and exact slot state, even if the regions start
+at different indices or the payloads have zero size. -/
+theorem borrowed_region_cell {led : Ledger (Stake s den)} (inv : Inv led)
+    (r : StorageRange (s.Snap t) n) {m : Nat} (q : StorageRange (s.Snap u) m)
+    (i : Fin n) (j : Fin m) (same : key (r.cell a i) = key (q.cell b j))
+    (hr : 0 < r.units) (hq : 0 < q.units)
+    (left : region t a r ∈ led s.asset) (right : region u b q ∈ led s.asset) :
+    observed t (r.cell a i) = observed u (q.cell b j) := by
+  apply (inv s.asset (key (r.cell a i))).2
+  · apply visible left
+    simpa [region, position_cell, one] using hr
+  · rw [same]
+    apply visible right
+    simpa [region, position_cell, one] using hq
+
+/-- The snapshot of a StorageRange is the ordered list with a length
+bound. Equality of backing addresses alone is insufficient. Fractions
+may differ. Two empty intervals also agree. -/
+theorem borrowed_region_same {led : Ledger (Stake s den)} (inv : Inv led)
+    (r q : StorageRange (s.Snap t) n)
+    (origin : r.base.origin = q.base.origin) (start : r.base.index = q.base.index)
+    (hr : 0 < r.units) (hq : 0 < q.units)
+    (left : region t a r ∈ led s.asset) (right : region t a q ∈ led s.asset) :
+    r.state = q.state := by
+  funext i
+  have common : key (r.cell a i) = key (q.cell a i) := by
+    simp [key, StorageRange.cell, origin, start]
+  have result := borrowed_region_cell inv r q i i common hr hq left right
+  simp [observed, StorageRange.cell] at result
+  exact result.2
+
 theorem zero_region (r : StorageRange (s.Snap t) 0) :
     region (den := den) t a r = empty := by
   have no (id : CellId) : position r.base 0 id = none := by

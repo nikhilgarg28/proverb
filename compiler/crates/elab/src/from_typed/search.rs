@@ -1268,6 +1268,113 @@ fn bound_proof(
     }
 }
 
+/// A slice loan relates an indexed slot to its saved observation.
+/// Specialize the exact equation at this index and use equality
+/// elimination to transport a tag test or a read of the restored slot.
+/// Neither direction follows from an equality of element models.
+fn snapshot_read(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    use c::TmTree as T;
+    let ("Eq", _, args) = spine(goal)? else {
+        return None;
+    };
+    let [_, left, _] = args.as_slice() else {
+        return None;
+    };
+    let read = match *left {
+        T::Cases { t, .. } => t.as_ref(),
+        value => value,
+    };
+    let (name, _, args) = spine(read)?;
+    let other = match name {
+        "List.get" => "std::logical::get",
+        "std::logical::get" => "List.get",
+        _ => return None,
+    };
+    let [_, list, index, _] = args.as_slice() else {
+        return None;
+    };
+    for (x, info) in l.iter().rev() {
+        let Some(id) = prop_id(info) else { continue };
+        let View::Pi { body, .. } = st.tm_view(id) else {
+            continue;
+        };
+        let View::Pi { body, .. } = st.tm_view(body) else {
+            continue;
+        };
+        let (head, parts) = mk::spine(st, body);
+        if mk::as_const(st, head) != Some("Eq") || parts.len() != 3 {
+            continue;
+        }
+        let head_of = |i: usize| mk::as_const(st, mk::spine(st, parts[i]).0);
+        let reverse = match (head_of(1), head_of(2)) {
+            (Some(a), Some(b)) if a == name && b == other => false,
+            (Some(a), Some(b)) if a == other && b == name => true,
+            _ => continue,
+        };
+        let T::Pi { domain, body } = c::tree::tree(st, id) else {
+            continue;
+        };
+        if *domain != konst("Nat") {
+            continue;
+        }
+        let T::Pi { domain, body } = super::holes::instantiate(&body, index) else {
+            continue;
+        };
+        if !numeric_bound(&domain) {
+            continue;
+        }
+        // Compare the list before searching for a bound. A mutable
+        // loan exposes two distinct lists, before and after release.
+        // An index valid for one need not be valid for the other.
+        let Some(("Eq", [1], sides)) = spine(&body) else {
+            continue;
+        };
+        let Some((_, _, args)) = spine(sides[if reverse { 2 } else { 1 }]) else {
+            continue;
+        };
+        let [_, source, _, _] = args.as_slice() else {
+            continue;
+        };
+        if source != list {
+            continue;
+        }
+        let Some(h) = fact_t(k, st, l, &domain).or_else(|| bound_proof(k, st, l, &domain)) else {
+            continue;
+        };
+        let conclusion = super::holes::instantiate(&body, &h);
+        let Some(("Eq", [1], sides)) = spine(&conclusion) else {
+            continue;
+        };
+        let [ty, lhs, rhs] = sides.as_slice() else {
+            continue;
+        };
+        let (from, to) = if reverse { (rhs, lhs) } else { (lhs, rhs) };
+        if !same(k, st, l, read, from) {
+            continue;
+        }
+        let target = super::holes::instantiate(&abstract_term(goal, read, 0)?, to);
+        let Some(proof) = fact_t(k, st, l, &target)
+            .or_else(|| super::arrays::after_write(&target, &mut |next| solve_t(k, st, l, &next)))
+            .or_else(|| derive_t(k, st, l, &target))
+        else {
+            continue;
+        };
+        let at = apps(c::tree::var(x), [(*index).clone(), h]);
+        let body = abstract_term(goal, read, 1)?;
+        return Some(if reverse {
+            forward(ty, to, read, &at, body, proof)
+        } else {
+            transport(ty, read, to, &at, body, proof)
+        });
+    }
+    None
+}
+
 /// Project an exact indexed snapshot fact into a source model equality.
 /// The kernel records the payload itself, even if its model is lossy.
 /// Use equality elimination in the forward direction only. No source
@@ -1635,7 +1742,9 @@ pub(super) fn solve(
         return Some(p);
     }
     if let Some(g) = &goal
-        && let Some(p) = bounded_read(k, st, l, g).or_else(|| bounded_payload(k, st, l, g))
+        && let Some(p) = bounded_read(k, st, l, g)
+            .or_else(|| bounded_payload(k, st, l, g))
+            .or_else(|| snapshot_read(k, st, l, g))
     {
         return Some(p);
     }

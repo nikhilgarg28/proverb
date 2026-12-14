@@ -1375,7 +1375,10 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
             .filter(|d| {
                 matches!(
                     d.path_of(d.path),
-                    "std::mem::HeapDeed"
+                    "std::logical::List"
+                        | "std::logical::len"
+                        | "std::logical::get"
+                        | "std::mem::HeapDeed"
                         | "std::mem::Storage"
                         | "std::mem::storage_mut"
                         | "std::mem::storage_ref"
@@ -1398,6 +1401,61 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
             })
             .cloned()
             .collect();
+        // The span proof in StorageRange entails lo <= hi. No
+        // separate bound is required when forwarding the same interval.
+        declarations.push(
+            std.iter()
+                .find(|d| d.path_of(d.path) == "std::mem::probe_region_order")
+                .unwrap()
+                .clone(),
+        );
+        let (p, _) = elaborate_program_with_origins(st, &env, &declarations).unwrap();
+        let mut p = p.after(c::prelude());
+        crate::from_typed::fill_holes(st, &mut p).expect("ordered span");
+        c::check::check_program(st, &p).expect("checked span");
+        declarations.pop();
+        // Keep the checked body and its proof terms fixed. A tag
+        // for the sibling cannot justify a write here, and returning
+        // a different payload cannot satisfy the same certificate.
+        let update = "std::mem::probe_region_update";
+        declarations.push(
+            std.iter()
+                .find(|d| d.path_of(d.path) == update)
+                .unwrap()
+                .clone(),
+        );
+        let (p, _) = elaborate_program_with_origins(st, &env, &declarations).unwrap();
+        let mut p = p.after(c::prelude());
+        crate::from_typed::fill_holes(st, &mut p).expect("indexed write");
+        c::check::check_program(st, &p).expect("checked update");
+        for (before, after) in [("i", "j"), ("v", "other")] {
+            let mut bad = p.clone();
+            let (_, sig) = bad.fns.find_mut(|(name, _)| name == update).unwrap();
+            let mut replace = vec![(before.to_owned(), c::terms::mk::var(st, after))];
+            let target = if before == "i" {
+                // Transport the bound as well, so the sibling tag
+                // remains a well-typed premise.
+                let [_, first, second, tag] = &mut sig.needs[..] else {
+                    panic!("unexpected write contract")
+                };
+                replace.push((first.name.clone(), c::terms::mk::var(st, &second.name)));
+                &mut tag.ty
+            } else {
+                &mut sig.gives.last_mut().unwrap().1
+            };
+            let changed = target.subst(st, &replace);
+            assert_ne!(changed, *target);
+            *target = changed;
+            let err = c::check::check_program(st, &bad).unwrap_err();
+            assert_eq!(err.decl, update, "{err:?}");
+            let (expected, site) = if before == "i" {
+                (Rule::CheckCall, 2)
+            } else {
+                (Rule::CheckJoin, 5)
+            };
+            assert_eq!((err.rule, err.path.as_slice()), (expected, &[site][..]));
+        }
+        declarations.pop();
         for (name, rule) in [
             ("half", Rule::CheckCall),
             ("switch", Rule::CheckCall),
@@ -1411,7 +1469,8 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
             ("region_shift", Rule::CheckCall),
             ("region_half", Rule::CheckCall),
             ("region_stale", Rule::ElabHole),
-            ("region_order", Rule::ElabHole),
+            ("region_reverse", Rule::CheckCall),
+            ("region_unproved", Rule::ElabHole),
         ] {
             let path = format!("std::mem::probe_{name}");
             declarations.push(
@@ -1423,7 +1482,9 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
             let (p, _) =
                 elaborate_program_with_origins(st, &env, &declarations).expect("elaboration");
             let mut p = p.after(c::prelude());
-            let err = crate::from_typed::fill_holes(st, &mut p).expect_err("bad storage use");
+            let Err(err) = crate::from_typed::fill_holes(st, &mut p) else {
+                panic!("{path} unexpectedly accepted")
+            };
             assert_eq!(err.decl, path, "{err:?}");
             assert_eq!(err.rule, rule, "{err:?}");
             declarations.pop();

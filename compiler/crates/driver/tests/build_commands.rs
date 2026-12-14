@@ -11529,23 +11529,68 @@ fn take_number(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1)) -> u32
 fn probe_shared<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize,
     s: &StorageRange<T>(p.addr, lo, hi, f)) -> (r: &[Slot<T>])
     needs(@(lo <= hi))
-    gives(@(lo + r.len() === hi), @(snap!(r) === s.state))
+    gives(@(lo + r.len() === hi), @(r.len() === len(s.state)),
+          @(forall |i: Nat| i < len(s.state) ==> snap!(r[i]) === s.state[i]))
 { storage_slice<T, f>(p, lo, hi, &s) }
 
 fn probe_exclusive<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize,
     s: &mut StorageRange<T>(p.addr, lo, hi, 1)) -> (r: &mut [Slot<T>])
     needs(@(lo <= hi))
-    gives(@(lo + r.len() === hi), @(snap!(r) === s.state),
-          @(final!(r).len() === r.len()), @(final!(s).state === snap!(final!(r))))
+    gives(@(lo + r.len() === hi), @(r.len() === len(s.state)),
+          @(forall |i: Nat| i < len(s.state) ==> snap!(r[i]) === s.state[i]),
+          @(final!(r).len() === r.len()), @(final!(r).len() === len(final!(s).state)),
+          @(forall |i: Nat| i < len(final!(s).state) ==> final!(s).state[i] === snap!(final!(r)[i])))
 { storage_slice_mut<T>(p, lo, hi, &mut s) }
 fn probe_offset(p: Ptr<u32>, s: &mut StorageRange<u32>(p.addr, 1, 2, 1)) -> (r: &mut [Slot<u32>])
-    gives(@(1 + r.len() === 2), @(snap!(r) === s.state),
-          @(final!(r).len() === r.len()), @(final!(s).state === snap!(final!(r))))
+    gives(@(1 + r.len() === 2), @(r.len() === len(s.state)),
+          @(forall |i: Nat| i < len(s.state) ==> snap!(r[i]) === s.state[i]),
+          @(final!(r).len() === r.len()), @(final!(r).len() === len(final!(s).state)),
+          @(forall |i: Nat| i < len(final!(s).state) ==> final!(s).state[i] === snap!(final!(r)[i])))
 { probe_exclusive<u32>(p, 1, 2, &mut s) }
 
 fn probe_load<f: Frac>(p: Ptr<u32>, s: &StorageRange<u32>(p.addr, 1, 2, f)) -> (r: &[Slot<u32>])
-    gives(@(1 + r.len() === 2), @(snap!(r) === s.state))
+    gives(@(1 + r.len() === 2), @(r.len() === len(s.state)),
+          @(forall |i: Nat| i < len(s.state) ==> snap!(r[i]) === s.state[i]))
 { probe_shared<u32, f>(p, 1, 2, &s) }
+
+fn probe_write<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &mut StorageRange<T>(p.addr, lo, hi, 1), i: usize, x: T)
+    needs(@(lo <= hi), @(i < len(s.state)), @(matches!(s.state[i], Slot::Empty)))
+    gives(@(i < len(final!(s).state)), @(final!(s).state[i] === Slot::Full(snap!(x))))
+{
+    let slots = &mut storage_slice_mut<T>(p, lo, hi, &mut s);
+    slots[i].write(x);
+}
+
+fn probe_take<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &mut StorageRange<T>(p.addr, lo, hi, 1), i: usize) -> (x: T)
+    needs(@(lo <= hi), @(i < len(s.state)), @(matches!(s.state[i], Slot::Full(_))))
+    gives(@(i < len(final!(s).state)), @(matches!(final!(s).state[i], Slot::Empty)),
+          @(s.state[i] === Slot::Full(snap!(x))))
+{
+    let slots = &mut storage_slice_mut<T>(p, lo, hi, &mut s);
+    slots[i].take()
+}
+
+fn probe_read<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &StorageRange<T>(p.addr, lo, hi, f), i: usize) -> (x: &T)
+    needs(@(lo <= hi), @(i < len(s.state)), @(matches!(s.state[i], Slot::Full(_))))
+    gives(@(s.state[i] === Slot::Full(snap!(x))))
+{
+    storage_slice<T, f>(p, lo, hi, &s)[i].get()
+}
+
+fn store_at(p: Ptr<u32>, s: &mut StorageRange<u32>(p.addr, 1, 2, 1), i: usize, x: u32)
+    needs(@(i < len(s.state)), @(matches!(s.state[i], Slot::Empty)))
+{ probe_write<u32>(p, 1, 2, &mut s, i, x); }
+
+fn load_at<f: Frac>(p: Ptr<u32>, s: &StorageRange<u32>(p.addr, 1, 2, f), i: usize) -> u32
+    needs(@(i < len(s.state)), @(matches!(s.state[i], Slot::Full(_))))
+{ probe_read<u32, f>(p, 1, 2, &s, i) }
+
+fn take_at(p: Ptr<u32>, s: &mut StorageRange<u32>(p.addr, 1, 2, 1), i: usize) -> u32
+    needs(@(i < len(s.state)), @(matches!(s.state[i], Slot::Full(_))))
+{ probe_take<u32>(p, 1, 2, &mut s, i) }
 
 fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p.addr, lo, hi, f)) -> usize
     needs(@(lo <= hi))
@@ -11567,7 +11612,10 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
         .filter(|d| {
             matches!(
                 d.path_of(d.path),
-                "std::mem::HeapDeed"
+                "std::logical::List"
+                    | "std::logical::len"
+                    | "std::logical::get"
+                    | "std::mem::HeapDeed"
                     | "std::mem::Frac"
                     | "std::mem::whole_share"
                     | "std::mem::Storage"
@@ -11581,6 +11629,12 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
                     | "std::mem::probe_offset"
                     | "std::mem::probe_load"
                     | "std::mem::probe_large"
+                    | "std::mem::probe_write"
+                    | "std::mem::probe_read"
+                    | "std::mem::probe_take"
+                    | "std::mem::store_at"
+                    | "std::mem::load_at"
+                    | "std::mem::take_at"
                     | "std::mem::storage_mut"
                     | "std::mem::write_slot"
                     | "std::mem::take_slot"
@@ -11623,6 +11677,7 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
         };
         let (store, load, take) = (id("store_number"), id("load_number"), id("take_number"));
         let edit = id("edit_number");
+        let (put, get, pop) = (id("store_at"), id("load_at"), id("take_at"));
         let (region, view, large) = (id("probe_offset"), id("probe_load"), id("probe_large"));
         let slice = ir.functions[region].result;
         assert_eq!(slice, ir.functions[view].result);
@@ -11665,6 +11720,8 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
             zero,
             zptr,
             word,
+            u,
+            u,
         ]
         .into_iter()
         .enumerate()
@@ -11700,6 +11757,17 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
             // A returned slice must still point into the middle cell
             // after the callee's frame is gone. It spans only [1,2).
             Stmt::Assign(l(7), Value::Address(elem(0))),
+            // First exercise only source-checked indexed clients.
+            // Taking the value empties the cell for the descriptor test.
+            Stmt::Assign(
+                l(3),
+                Value::Call(
+                    put,
+                    vec![base(), Arg::Value(size(0)), Arg::Value(Operand::Read(l(0)))],
+                ),
+            ),
+            Stmt::Assign(l(15), Value::Call(get, vec![base(), Arg::Value(size(0))])),
+            Stmt::Assign(l(16), Value::Call(pop, vec![base(), Arg::Value(size(0))])),
             Stmt::Assign(l(8), Value::Call(region, vec![base()])),
             Stmt::Assign(l(11), Value::Len(l(8), 64)),
             Stmt::Assign(at(8), Value::Enum(slot, 1, vec![Operand::Read(l(0))])),
@@ -11738,6 +11806,8 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
             (l(4), Operand::Read(l(0))),
             (l(10), Operand::Read(l(0))),
             (l(11), size(1)),
+            (l(15), Operand::Read(l(0))),
+            (l(16), Operand::Read(l(0))),
             (elem(1), Operand::Read(l(0))),
             (elem(0), Operand::U32(77)),
             (elem(2), Operand::U32(88)),

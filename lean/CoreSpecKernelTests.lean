@@ -321,7 +321,7 @@ def main : IO UInt32 := do
   -- Run and count exactly the same families, including permission records.
   let otherCases := staticCases ++ primCases ++ joinCases ++ dropCases ++ clearCases ++
     consumeCases ++ copyCases ++ dropDefCases ++ listCases ++ boundCases ++ seqCases ++
-    replaceCases ++ unionCases ++ wrappedCases
+    replaceCases ++ accessorCopyCases ++ unionCases ++ wrappedCases
   for t in otherCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
