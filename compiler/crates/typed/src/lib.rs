@@ -191,6 +191,10 @@ pub struct Give {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FnAttrs {
+    /// Generated definition of a structural model comparison. This is
+    /// provenance from derive expansion, never a source attribute.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub structural_comparison: bool,
     pub erased: bool,
     pub trusted: bool,
     pub c_abi: bool,

@@ -5157,6 +5157,12 @@ fn chapter13_derived_records_use_only_the_selected_component_contracts() {
     success(w.run(&args));
 
     for bad in [
+        // Even a handwritten copy of the derived definition is opaque.
+        "use std::logical::{ModelOf, PartialEquiv};
+         #[derive(Model, PartialEq)] struct Pair { x: u32, y: u32 }
+         impl PartialEquiv for ModelOf<Pair> {
+             logic fn equiv(a: Self, b: Self) -> Prop { a.x == b.x && a.y == b.y }
+         }",
         "use std::logical::{ModelOf, PartialEquiv};
          #[derive(Model, PartialEq)] struct R { x: u32, y: u32 }
          impl PartialEquiv for ModelOf<R> {

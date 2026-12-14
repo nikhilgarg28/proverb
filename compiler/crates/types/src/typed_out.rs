@@ -1049,6 +1049,13 @@ impl<'a> Emit<'a> {
             gives,
             decreases,
             attrs: t::FnAttrs {
+                structural_comparison: f.logic
+                    && self
+                        .resolved
+                        .world
+                        .file(self.file)
+                        .comparison_start
+                        .is_some_and(|start| decl.index() >= start),
                 lang: self.lang_item(decl),
                 trusted: decl.child(K::TrustedNote).is_some(),
                 // a logic fn with a permission in its signature is an
