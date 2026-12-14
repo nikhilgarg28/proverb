@@ -2,8 +2,7 @@
 //! (RFC 0004). Each program here means something else if the class is lost.
 use proverb_resolve::{PackageSource, resolve};
 
-#[path = "common/checked.rs"]
-mod checked;
+use proverb_testkit::checked;
 
 fn verdict(source: &str) -> Result<(), String> {
     checked::with_program(source, proverb_target::Target::host(), |_, _| ())

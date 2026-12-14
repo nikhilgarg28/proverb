@@ -1252,3 +1252,6 @@ pub fn render_failure(f: &Failure, options: &Options) {
         );
     }
 }
+
+#[cfg(test)]
+mod foreign_tests;
