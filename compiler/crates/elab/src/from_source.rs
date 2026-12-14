@@ -532,9 +532,44 @@ mod tests {
     }
 
     #[test]
-    fn named_computation_does_not_use_assumptions() {
+    fn named_procedures_do_not_fall_back_to_general_search() {
         for (text, valid) in [
             ("fn same(x: u32) { prove!(x == x) by compute; }", true),
+            (
+                "fn inc(x: u32) needs(@(x < 10)) { prove!(x + 1 <= 10) by linear; }",
+                true,
+            ),
+            (
+                "fn add(x: u32) -> u32 needs(@(x < 10)) { x + 1 by linear }",
+                true,
+            ),
+            (
+                "fn add(x: u32) -> u32 needs(@(x < 10)) { x + 1 by compute }",
+                false,
+            ),
+            ("fn constant() -> u32 { 1u32 + 2u32 by compute }", true),
+            ("fn low(x: u32, h: @(x < 256)) -> u8 { x as u8 by h }", true),
+            (
+                "fn low(x: u32, h: @(x < 256), bad: @(x < 257)) -> u8 { x as u8 by bad }",
+                false,
+            ),
+            (
+                "fn low(x: u32) -> u8 needs(@(x < 252)) { x as u8 by linear }",
+                true,
+            ),
+            (
+                "fn mid(lo: u32, hi: u32) -> u32 needs(@(lo <= hi)) { lo + (hi - lo) / 2 by linear }",
+                true,
+            ),
+            ("fn reflexive(b: bool) { prove!(b === b); }", true),
+            (
+                "fn reflexive(b: bool) { prove!(b === b) by linear; }",
+                false,
+            ),
+            (
+                "logic fn inc(n: Nat, h: @(n < 10)) -> @(n + 1 <= 10) { prove!(n + 1 <= 10) by linear }",
+                true,
+            ),
             ("fn le(x: u32) { prove!(x <= x) by compute; }", true),
             (
                 "fn pair(x: u32) { prove!(x == x && 2 < 3) by compute; }",
@@ -792,6 +827,35 @@ mod tests {
             } else {
                 assert_eq!(result.unwrap_err().decl, "example::implicit");
             }
+        }
+    }
+
+    #[test]
+    fn live_search_tracks_procedure_changes_on_the_same_obligation() {
+        use crate::from_typed::FactSearch;
+        let st = &mut c::new_store();
+        let mut live = c::check::FillingSession::new(FactSearch, None);
+        for (by, valid) in [
+            ("", true),
+            (" by linear", true),
+            (" by compute", false),
+            (" by linear", true),
+        ] {
+            let text = format!("fn add(x: u32) -> u32 needs(@(x < 10)) {{ x + 1{by} }}");
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(checked.errors(), 0, "{text}: {}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).unwrap();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let (p, _) = elaborate_program_with_origins(st, &env, &own).unwrap();
+            let mut candidate = p.after(c::prelude());
+            let mut clean = candidate.clone();
+            let fresh = c::check::check_and_fill(st, &mut clean, &FactSearch, None, 1);
+            assert_eq!(fresh.is_ok(), valid, "{text}: {fresh:?}");
+            let result = live.check_and_fill(st, &mut candidate, 2);
+            assert_eq!(result.as_ref().err(), fresh.as_ref().err(), "{text}");
+            assert_eq!(candidate, clean, "{text}");
         }
     }
 

@@ -630,6 +630,14 @@ impl<'a> Emit<'a> {
         })
     }
 
+    pub(super) fn procedure(&self, proc: Node<'a>) -> R<t::Procedure> {
+        match proc.text(self.text) {
+            "compute" => Ok(t::Procedure::Compute),
+            "linear" => Ok(t::Procedure::Linear),
+            _ => unsupported(proc, "a named proof procedure"),
+        }
+    }
+
     /// `prove!(P)` and `assume!(P)`: a proof of `P`, its type `@(P)`.
     /// The proof `prove!` stands for is found later, as for `_`, unless
     /// `by e` gives it.
@@ -639,12 +647,9 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a proof form with no proposition");
         };
         let by = parts.next().filter(|by| by.kind() != K::Hole);
-        let (compute, explicit) = match by {
-            Some(proc) if proc.kind() == K::ComputeProof => match proc.text(self.text) {
-                "compute" => (true, None),
-                _ => return unsupported(proc, "a named proof procedure"),
-            },
-            term => (false, term),
+        let (procedure, explicit) = match by {
+            Some(proc) if proc.kind() == K::ComputeProof => (Some(self.procedure(proc)?), None),
+            term => (None, term),
         };
         let was = std::mem::replace(&mut self.logic, true);
         let prop = self.prop(p);
@@ -665,7 +670,9 @@ impl<'a> Emit<'a> {
             return Ok(proof);
         }
         let kind = match n.kind() {
-            K::ProveExpr if compute => t::ExprKind::ByCompute(Box::new(prop)),
+            K::ProveExpr if let Some(proc) = procedure => {
+                t::ExprKind::ByProcedure(proc, Box::new(prop))
+            }
             K::ProveExpr => t::ExprKind::Prove(Box::new(prop)),
             _ => t::ExprKind::Assume(Box::new(prop)),
         };
