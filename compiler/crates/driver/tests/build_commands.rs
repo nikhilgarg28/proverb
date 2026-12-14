@@ -4772,6 +4772,35 @@ fn chapter13_pointer_width_proofs_are_target_independent() {
 }
 
 #[test]
+fn chapter13_named_alternatives_pass_the_arm_proof_to_the_shared_body() {
+    let w = Workspace::new();
+    let check = |last: u32| {
+        w.write(
+            "main.prvb",
+            format!(
+                "fn edge(n: u32) -> u32 needs(@(matches!(n, 0 | {last}))) {{ n }}
+                 fn f(n: u32) -> u32 {{
+                     match n {{
+                         h: 0 | 255 => edge(n)#(h),
+                         _ => 1,
+                     }}
+                 }}"
+            ),
+        );
+        w.run(&["check", "--chapter13", "--loose", "main.prvb"])
+    };
+    success(check(255));
+    let wrong = check(254);
+    assert!(
+        !wrong.status.success()
+            && text(&wrong).contains("P0200")
+            && text(&wrong).contains("expected logical type"),
+        "{}",
+        text(&wrong)
+    );
+}
+
+#[test]
 fn chapter13_linear_uses_asserted_and_returned_decisions() {
     let w = Workspace::new();
     let check = |condition: &str| {

@@ -1616,7 +1616,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         let err = CoreError::new(
                             Rule::CheckCall,
                             format!("the term for {name} does not check"),
-                        );
+                        )
+                        .because(Cause::BindingType);
                         return Err(proof_argument_error(fs, err));
                     }
                     inst = inst.bind(name, t);
