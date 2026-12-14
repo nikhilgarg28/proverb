@@ -16,6 +16,7 @@
 
 mod cleanup;
 pub mod codes;
+pub mod diagnostics;
 pub mod from_source;
 pub mod from_typed;
 mod logic;
