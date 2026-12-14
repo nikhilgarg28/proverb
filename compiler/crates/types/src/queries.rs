@@ -1894,13 +1894,29 @@ mod tests {
         ));
     }
     #[test]
+    fn conditional_candidate_requires_its_predicate_only_when_selected() {
+        let source = "trait Family { type Out; } impl Family for bool { type Out=u32; }
+            trait Required {} impl Family for char where char:Required { type Out=u64; }";
+        let project = |receiver: &str, evidence: &str| {
+            query(&format!(
+                "{source} {evidence} fn query() -> <{receiver} as Family>::Out;"
+            ))
+        };
+        assert_eq!(project("bool", ""), Ok(Kind::Int(IntTy::U32)));
+        assert!(project("char", "").is_err());
+        assert_eq!(
+            project("char", "impl Required for char {}"),
+            Ok(Kind::Int(IntTy::U64))
+        );
+    }
+
+    #[test]
     fn validation_precedes_resolution_even_for_unused_candidates() {
         let source = "trait Family { type Out; } impl Family for bool { type Out=u32; }";
         for invalid in [
             "impl Family for char { type Out=<char as Family>::Out; }",
             "perm Indexed(n: Nat) {} impl Family for char { type Out=Indexed(7); }",
             "struct Plain {} type Alias=Plain(7); impl Family for char { type Out=Alias; }",
-            "trait Missing {} impl Family for char where char:Missing { type Out=u32; }",
             "impl<T: Family> Family for (T,) { type Out=<((T,),) as Family>::Out; }",
         ] {
             // refused, or the projection of a trait with a definition
