@@ -303,6 +303,9 @@ pub struct Interface {
     /// parameters.
     pub assocs: Vec<String>,
     pub members: Vec<(String, c::TmTree)>,
+    /// Checked defaults, indexed by the interface field they implement.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    defaults: BTreeMap<String, String>,
     /// The members that are laws, whose values are proofs: their fields
     /// are eliminated into `Prop` (`core.check.trait`).
     pub laws: BTreeSet<String>,
@@ -792,32 +795,32 @@ impl Env {
         // for the calls that pass it.
         // An implementation's witness may hold those of the implementations
         // meeting its trait's `where` bounds: built in rounds.
-        let mut pending: Vec<_> = implementations
-            .into_iter()
-            .filter_map(|(d, i, tr)| {
-                let iface = env.interfaces.get(d.path_of(tr.r#trait))?;
-                Some((d, i, tr, iface))
-            })
-            .collect();
-        while !pending.is_empty() {
-            let mut found = vec![];
-            pending.retain(|&(d, i, tr, iface)| {
-                let path = d.path_of(d.path);
-                if env.witnesses.contains_key(path) {
-                    return false;
+        let mut pending = implementations;
+        let mut collect_witnesses = |env: &mut Env| {
+            while !pending.is_empty() {
+                let mut found = vec![];
+                pending.retain(|&(d, i, tr)| {
+                    let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) else {
+                        return false;
+                    };
+                    let path = d.path_of(d.path);
+                    if env.witnesses.contains_key(path) {
+                        return false;
+                    }
+                    let tys = Types::new(env, d);
+                    let Ok(w) = tys.witness(d.node, iface, i, tr) else {
+                        return true;
+                    };
+                    found.push((path.to_string(), w));
+                    false
+                });
+                if found.is_empty() {
+                    break;
                 }
-                let tys = Types::new(&env, d);
-                let Ok(w) = tys.witness(d.node, iface, i, tr) else {
-                    return true;
-                };
-                found.push((path.to_string(), w));
-                false
-            });
-            if found.is_empty() {
-                break;
+                env.witnesses.extend(found);
             }
-            env.witnesses.extend(found);
-        }
+        };
+        collect_witnesses(&mut env);
         // What a call of each permission step passes.
         for (d, f) in steps {
             let path = d.path_of(d.path).to_string();
@@ -933,6 +936,9 @@ impl Env {
         }
         env.adts.0.extend(adts.0);
         env.adts.1.extend(adts.1);
+        // Only unresolved witnesses can depend on the receiver's field
+        // shapes. Retry them with the newly available aggregate layouts.
+        collect_witnesses(&mut env);
         // A logic fn that does not lower keeps none, and its own
         // elaboration reports why. A logic fn is lowered after the logic
         // fns its declaration names, so a call meets the callee's
@@ -1532,10 +1538,7 @@ fn elaborate_with_reads(
             })))
         }
         // A trait's logical member is a field of its interface.
-        t::DeclKind::LogicFn(f) if env.members.contains_key(&name) => {
-            if f.body.is_some() {
-                return unsupported(d.node, "a logical member with a default body");
-            }
+        t::DeclKind::LogicFn(f) if env.members.contains_key(&name) && f.body.is_none() => {
             // A trait without an interface: its member says why, if it is
             // the one that does not lower.
             let m = &env.members[&name];
@@ -1890,6 +1893,8 @@ fn elaborate_with_reads(
     }
 }
 
+const RECEIVER_SNAPSHOT: &str = "$receiver_snapshot";
+
 /// A trait's interface (`core.check.trait`): a field per `where` bound
 /// whose trait has one (`gen.trait.where`), then one per logical member,
 /// over the models of `Self`, the trait's parameters, its associated types
@@ -1935,6 +1940,7 @@ fn build_interface(
         params,
         assocs,
         members: vec![],
+        defaults: BTreeMap::new(),
         laws: BTreeSet::new(),
         postconditions: BTreeMap::new(),
         wheres: vec![],
@@ -1987,6 +1993,9 @@ fn build_interface(
             if matches!(md.ty(f.ret), t::Ty::Proof(_)) {
                 iface.laws.insert(m.clone());
             }
+            if f.body.is_some() {
+                iface.defaults.insert(m.clone(), d.path_of(*p).to_string());
+            }
             iface.members.push((m.clone(), ty));
             // later members' types may call it through `Self`'s bound
             env.interfaces.insert(path.clone(), iface.clone());
@@ -1995,7 +2004,21 @@ fn build_interface(
     })();
     env.interfaces.remove(&path);
     match built {
-        Some(()) if !iface.members.is_empty() => Some(iface),
+        Some(()) if !iface.members.is_empty() => {
+            // The interface already binds Self's model. A member naming
+            // Snap<Self> also needs the receiver's actual snapshot type.
+            // Carry it as a private logical associated type, like the
+            // hidden outputs of where bounds, never as a runtime field.
+            if iface
+                .members
+                .iter()
+                .any(|(_, ty)| ty.any_var(&|x| x == "Self"))
+            {
+                iface.assocs.push(RECEIVER_SNAPSHOT.into());
+                iface.params.push("Self".into());
+            }
+            Some(iface)
+        }
         _ => None,
     }
 }

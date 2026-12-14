@@ -71,7 +71,7 @@ fn beta_head(t: c::TmTree) -> c::TmTree {
 }
 
 /// `t` and its arguments, when `t` is a constant applied to them.
-fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
+pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
     let mut args = vec![];
     let mut f = t;
     while let c::TmTree::App { f: g, a } = f {
