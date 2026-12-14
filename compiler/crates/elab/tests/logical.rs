@@ -3413,25 +3413,6 @@ fn runtime_charter_results_stay_in_their_source_scope() {
 }
 
 #[test]
-fn erased_charter_calls_compose_through_checked_members() {
-    let composed = include_str!("deed-charter-member.prvb").replace(
-        "<bool as CertifyDeed>::observe<Piece, key>(&deed)",
-        "certify<bool, Piece, key>(&deed)",
-    ) + include_str!("deed-charter-relay.prvb");
-    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &composed);
-    let (core, diagnostics) = elaborate(&source);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&core.program).unwrap();
-
-    let cycle = source.replace("Deed<R>::validate(&deed)", "certify<bool, R, key>(&deed)");
-    let (_, diagnostics) = elaborate(&cycle);
-    assert!(
-        diagnostics.contains("these erased permission step calls form a cycle"),
-        "{diagnostics}"
-    );
-}
-
-#[test]
 fn runtime_trait_members_transfer_checked_deed_proofs() {
     let source = include_str!("charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",

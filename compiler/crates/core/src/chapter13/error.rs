@@ -245,6 +245,8 @@ pub enum Cause {
     LogicalBinding(usize),
     JoinProof,
     PermissionType,
+    /// An erased function that can reach a cycle, possibly indirectly.
+    ErasedCycle(String),
     FieldIndex(Box<FieldIndex>),
     /// A whole bounds obligation left to search, identified within its body.
     MissingBounds(u32),
