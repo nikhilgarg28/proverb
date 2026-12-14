@@ -4,6 +4,7 @@ mod backend_bench;
 mod bench;
 mod chapter13_corpus;
 mod configuration_reference;
+mod core_input;
 mod lean_erase;
 mod messages;
 mod package_matrix;
@@ -561,15 +562,13 @@ fn check(root: &Path) -> bool {
         let number = page[1..].parse::<u16>().unwrap_or(u16::MAX);
         for (kind, code) in fenced_examples(&text, "```core ") {
             let result = (|| -> Result<(), &'static str> {
-                let p: proverb_core::Program = serde_json::from_str(code).map_err(|_| "P0900")?;
-                let checked = proverb_erase::Checked::new(&p).map_err(|e| {
-                    if e.kind == proverb_erase::ErrorKind::Rejected {
-                        "P0900"
-                    } else {
-                        "P0901"
-                    }
-                })?;
-                let ir = proverb_erase::erase(&checked, 1).map_err(|_| "P0901")?;
+                let p = core_input::PreludeProgram::parse(code).map_err(|_| "P0900")?;
+                let mut st = p.store();
+                let checked = proverb_erase::chapter13::Checked13::new(&mut st, &p.program)
+                    .map_err(|_| "P0900")?;
+                let ir =
+                    proverb_erase::chapter13::erase(&checked, proverb_target::Target::LITTLE_64, 1)
+                        .map_err(|_| "P0901")?;
                 proverb_backend_c::emit(&ir, &proverb_backend_c::Options::model_memory())
                     .map_err(|_| "P0901")?;
                 Ok(())
