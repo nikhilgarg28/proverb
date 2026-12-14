@@ -5175,6 +5175,34 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         .unwrap();
     let mut input = child.stdin.take().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut request = || {
+        writeln!(input, "run").unwrap();
+        let mut events = Vec::new();
+        let done = loop {
+            let line = lines
+                .next()
+                .unwrap_or_else(|| panic!("{}", fs::read_to_string(&log).unwrap()))
+                .unwrap();
+            let row: Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("{line}"));
+            if row["event"] == "revision-complete" {
+                break row;
+            }
+            events.push(row);
+        };
+        (events, done)
+    };
+    let counts = |stages: &[Value], name: &str| {
+        stages
+            .iter()
+            .filter(|s| s["stage"] == name)
+            .map(|s| {
+                (
+                    s["reused"].as_u64().unwrap(),
+                    s["recomputed"].as_u64().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
     let mut objects = 0;
     // A changed signature invalidates the proof in an uncalled function.
     // A repair by revert should see the last good judgments, even though
@@ -5202,34 +5230,11 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             #[test] fn report() -> Result<(),u32> {{ {result} }}"
             ),
         );
-        writeln!(input, "run").unwrap();
-        let mut events = Vec::new();
-        let done = loop {
-            let line = lines
-                .next()
-                .unwrap_or_else(|| panic!("{}", fs::read_to_string(&log).unwrap()))
-                .unwrap();
-            let row: Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("{line}"));
-            if row["event"] == "revision-complete" {
-                break row;
-            }
-            events.push(row);
-        };
+        let (events, done) = request();
         assert_eq!(done["revision"], i + 1);
         assert_eq!(done["success"], i == 6, "{events:?}");
         let stages = done["stages"].as_array().unwrap();
-        let counts = |name: &str| {
-            stages
-                .iter()
-                .filter(|s| s["stage"] == name)
-                .map(|s| {
-                    (
-                        s["reused"].as_u64().unwrap(),
-                        s["recomputed"].as_u64().unwrap(),
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
+        let counts = |name| counts(stages, name);
         // Raw elaboration is reusable independently of proof admission.
         // Only production reached elaboration for the rejected edit, so
         // reverting it rebuilds one raw declaration there and none in tests.
@@ -5310,6 +5315,54 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                 1 | 4 | 5 => assert_eq!(native, [(objects, 0)]),
                 2 => assert_eq!(native, [(objects - 1, 1)]),
                 _ => {}
+            }
+        }
+    }
+
+    // A separate data-only sequence. Changing a scalar may reuse every
+    // lowered function, but it must invalidate the published interface.
+    for (i, value) in ["37u32", "38u32", "true", "37u32", "42u32"]
+        .into_iter()
+        .enumerate()
+    {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "static DATA: u32 = {value};
+             fn read() -> u32 {{ DATA }}
+             fn caller() -> u32 {{ read() }}
+             #[test] fn report() -> Result<(), u32> {{
+                 if caller() == 42u32 {{ Ok(()) }} else {{ Err(caller()) }}
+             }}"
+            ),
+        );
+        let (events, done) = request();
+        let stages = done["stages"].as_array().unwrap();
+        assert_eq!(done["success"], value == "42u32", "{events:?}");
+        if value == "true" {
+            assert!(events.iter().any(|e| e["code"] == "P0200"), "{events:?}");
+            assert!(events.iter().all(|e| e.get("event").is_none()));
+            assert!(counts(stages, "erased-instance").is_empty());
+            continue;
+        }
+        if value != "42u32" {
+            let expected = if value == "38u32" { 38 } else { 37 };
+            assert!(events.iter().any(|e| e["code"] == expected), "{events:?}");
+        }
+        if i == 0 {
+            continue;
+        }
+        assert_eq!(counts(stages, "checked-body"), [(1, 1), (3, 1)]);
+        let erased = counts(stages, "erased-instance");
+        assert_eq!(erased.len(), 2);
+        assert!(erased.iter().all(|&(hits, work)| hits > 0 && work == 0));
+        assert_eq!(counts(stages, "verified-interface"), [(0, 1), (0, 1)]);
+        if jitter {
+            let native = counts(stages, "jitter-object");
+            assert_eq!(native.len(), 1, "{stages:?}");
+            assert!(native[0].0 > 0);
+            if i != 4 {
+                assert_eq!(native[0].1, u64::from(i == 1), "{native:?}");
             }
         }
     }
