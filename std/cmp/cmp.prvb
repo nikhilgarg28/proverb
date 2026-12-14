@@ -42,7 +42,7 @@ pub trait PartialOrd: PartialEq {
     }
 }
 
-pub trait Ord: Eq where ModelOf<Self>: PartialEquiv {
+pub trait Ord: Eq {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }));
 }

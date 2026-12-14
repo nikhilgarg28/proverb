@@ -37,7 +37,7 @@ impl<T: ?Discard> Option<T> {
 impl<T: ?Discard + PartialEq> PartialEquiv for ModelOf<Option<T>> {
     logic fn equiv(a: Self, b: Self) -> Prop {
         match a {
-            None => match b { None => !False, Some(_) => False },
+            None => match b { None => true === true, Some(_) => False },
             Some(x) => match b { None => False, Some(y) => x == y },
         }
     }

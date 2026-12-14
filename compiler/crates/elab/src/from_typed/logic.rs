@@ -1647,7 +1647,21 @@ impl Types<'_> {
         tr: &str,
         args: &[t::TyId],
     ) -> R<Option<WhereSource>> {
-        let scope = self.scope_bounds(node)?;
+        let mut scope = self.scope_bounds(node)?;
+        // Core brings the dictionaries of supertraits into the same scope.
+        // Reuse their witnesses instead of introducing independent ones.
+        let mut index = 0;
+        while index < scope.len() {
+            let (a, owner, _) = scope[index].clone();
+            index += 1;
+            if let Some(parents) = self.env.simple_supers.get(&owner) {
+                for parent in parents {
+                    if !scope.iter().any(|(x, i, _)| x == &a && i == parent) {
+                        scope.push((a.clone(), parent.clone(), vec![]));
+                    }
+                }
+            }
+        }
         if !scope.iter().any(|(_, i, _)| {
             self.env
                 .interfaces

@@ -818,6 +818,153 @@ fn opening(
     has_type(k, st, l, &proof, &a).then_some(proof)
 }
 
+/// Expose the component propositions of a tuple comparison to the
+/// existing conjunction rules. The kernel checks the proof at the
+/// original application, including the selected dictionaries.
+fn tuple_comparisons(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    term: &mut c::TmTree,
+) {
+    if let Some((name, _, _)) = spine(term)
+        && name.starts_with("std::tuple::")
+        && name.ends_with("::equiv")
+    {
+        let id = c::tree::id(st, term);
+        if let Some(body) = k.unfold_head(st, l, &id, name) {
+            *term = c::tree::tree(st, body);
+        }
+        return;
+    }
+    match term {
+        c::TmTree::App { f, a } => {
+            tuple_comparisons(k, st, l, f);
+            tuple_comparisons(k, st, l, a);
+        }
+        c::TmTree::Pi { domain, body } => {
+            tuple_comparisons(k, st, l, domain);
+            tuple_comparisons(k, st, l, body);
+        }
+        _ => {}
+    }
+}
+
+/// Combine component comparison contracts without searching the other
+/// fields again at every conjunction. A short circuit only needs the
+/// failed field, even if later fields have no comparison facts.
+fn comparison_iff(st: &Store, l: &[(String, c::LogicalTy)], goal: &c::TmTree) -> Option<c::TmTree> {
+    use c::TmTree as T;
+    let ("And", _, halves) = spine(goal)? else {
+        return None;
+    };
+    let [
+        T::Pi {
+            domain: test,
+            body: both,
+        },
+        T::Pi { domain, body },
+    ] = halves.as_slice()
+    else {
+        return None;
+    };
+    if domain != both || test != body || !matches!(spine(both), Some(("And", _, _))) {
+        return None;
+    }
+    let ("Eq", [1], args) = spine(test)? else {
+        return None;
+    };
+    let [ty, result, v] = args.as_slice() else {
+        return None;
+    };
+    if **ty != c::tree::bool_ty() || **v != bool_const(true) {
+        return None;
+    }
+    let known = facts(st, l);
+    let mut fields = vec![];
+    split_and(T::Bound { i: 0 }, both, &mut fields);
+    let mut yes = vec![];
+    let mut reverse = None;
+    let mut forward = None;
+    // Facts are newest first. Components are compared in field order.
+    let mut components = known.iter().rev().filter_map(|(h, f)| {
+        let T::Pi { domain, body } = f else {
+            return None;
+        };
+        let ("Eq", [1], args) = spine(domain)? else {
+            return None;
+        };
+        let [ty, b, v] = args.as_slice() else {
+            return None;
+        };
+        if **ty != c::tree::bool_ty() || **v != bool_const(true) {
+            return None;
+        }
+        let back = T::Pi {
+            domain: body.clone(),
+            body: domain.clone(),
+        };
+        let inv = known.iter().find(|(_, t)| t == &back)?.0.clone();
+        Some((h, inv, *b, domain))
+    });
+    for (part, _) in fields {
+        let (h, inv, b, premise) = components.next()?;
+        let backward = c::tree::app(inv, part);
+        if b == *result {
+            yes.push(c::tree::app(h.clone(), T::Bound { i: 0 }));
+            reverse = Some(backward);
+            break;
+        }
+        if let Some((value, _)) = known.iter().find(|(_, t)| t == &**premise) {
+            yes.push(c::tree::app(h.clone(), value.clone()));
+            continue;
+        }
+        let no = c::tree::eq(c::tree::bool_ty(), b.clone(), bool_const(false));
+        let (value, _) = known.iter().find(|(_, t)| *t == no)?;
+        let deny = |b, t, p| apps(konst("Bool.eq_false.ne"), [b, t, p]);
+        let absurd = |t, p| apps(c::tree::c("False.elim", &[0]), [t, p]);
+        let refl = decided_as(false);
+        forward = Some(absurd(
+            (**both).clone(),
+            deny(bool_const(false), refl, T::Bound { i: 0 }),
+        ));
+        reverse = Some(absurd(
+            (**test).clone(),
+            deny(b.clone(), value.clone(), backward),
+        ));
+        break;
+    }
+    fn join(t: &T, parts: &mut impl Iterator<Item = T>) -> Option<T> {
+        if let Some(("And", _, args)) = spine(t)
+            && let [p, q] = args.as_slice()
+        {
+            Some(apps(
+                konst("And.intro"),
+                [(*p).clone(), (*q).clone(), join(p, parts)?, join(q, parts)?],
+            ))
+        } else {
+            parts.next()
+        }
+    }
+    let a = forward.or_else(|| join(both, &mut yes.into_iter()))?;
+    let b = reverse?;
+    Some(apps(
+        konst("And.intro"),
+        [
+            halves[0].clone(),
+            halves[1].clone(),
+            T::Lam {
+                domain: test.clone(),
+                body: Box::new(a),
+            },
+            T::Lam {
+                domain: both.clone(),
+                body: Box::new(b),
+            },
+        ],
+    ))
+}
+
 /// A proof of `a` from the facts `l`: the steps, then once more with the
 /// facts one forward step adds. The forward step is taken where the facts
 /// grow (here, under an [`intro`], in a case of [`bool_split`]), never in
@@ -839,6 +986,8 @@ pub(super) fn solve(
         } else {
             read_through(&defs, &g)
         };
+        let mut g = g;
+        tuple_comparisons(k, st, l, &mut g);
         if has_record_field(&g) {
             record_fields(&g)
         } else {
@@ -853,6 +1002,12 @@ pub(super) fn solve(
         }
         _ => a,
     };
+    if let Some(g) = &goal
+        && let Some(p) = comparison_iff(st, l, g)
+        && has_type(k, st, l, &p, a)
+    {
+        return Some(p);
+    }
     // `rewrite t => u;` in force (`logic.rewrite.compare`): the goal and
     // the facts are compared with each `t` replaced by its `u`
     let eqs = rewrites(st, l);
@@ -1659,6 +1814,16 @@ pub(super) fn derive(
     let Some(goal) = &prop_of(st, a) else {
         return fact(k, st, l, a);
     };
+    // After a constructor rewrite an equivalence may reduce to a
+    // reflexive equality. Unfold once and let conversion check the proof.
+    if let Some((name, _, _)) = spine(goal)
+        && name.ends_with("::equiv")
+        && let id = c::tree::id(st, goal)
+        && let Some(body) = k.unfold_head(st, l, &id, name)
+        && let Some(proof) = reflexivity(k, st, l, &c::tree::tree(st, body))
+    {
+        return Some(proof);
+    }
     // A goal under a `let` is its body at the value.
     if let c::TmTree::LetE { value, body, .. } = goal {
         let goal = super::holes::instantiate(body, value);
@@ -3283,6 +3448,35 @@ fn not_both(
     let [p, q] = args.as_slice() else {
         return None;
     };
+    // A matched comparison may already refute one component. Project it
+    // directly instead of searching each earlier field in turn.
+    let known = facts(st, l);
+    for (g, f) in known.iter().rev() {
+        if !matches!(spine(f),Some((name,_,_)) if name.ends_with(".rec")) {
+            continue;
+        }
+        let Some((h, at)) = case_value_of(&known, g, f) else {
+            continue;
+        };
+        let Some(arm) = reduce_head(k, st, l, &at) else {
+            continue;
+        };
+        let Some(denied) = negation(&arm) else {
+            continue;
+        };
+        let mut parts = vec![];
+        split_and(c::TmTree::Bound { i: 0 }, domain, &mut parts);
+        let candidates: Vec<_> = parts.iter().map(|(_, ty)| ty).collect();
+        if let Some(i) = first_same(k, st, l, denied, &candidates) {
+            return Some(c::TmTree::Lam {
+                domain: domain.clone(),
+                body: Box::new(c::tree::app(
+                    super::holes::shift(&h, 1),
+                    parts.swap_remove(i).0,
+                )),
+            });
+        }
+    }
     let not = |t: &c::TmTree| c::TmTree::Pi {
         domain: Box::new(t.clone()),
         body: Box::new(konst("False")),
