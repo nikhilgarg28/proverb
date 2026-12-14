@@ -182,7 +182,7 @@ impl Lower<'_, '_> {
     }
     fn static_address(&mut self, id: usize) -> ir::Value {
         match self.shared.statics[id] {
-            Some(id) => self.data_address(id, true),
+            Some((id, colocated)) => self.data_address(id, colocated),
             None => self.b.ins().iconst(types::I64, 0),
         }
     }
