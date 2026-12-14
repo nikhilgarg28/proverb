@@ -227,6 +227,12 @@ pub enum Cause {
     DependentField,
     OverlappingResults,
     BindingType,
+    ArithmeticProof {
+        op: super::ArithOp,
+        width: u32,
+        signed: bool,
+        size: bool,
+    },
     TraitSignature,
 }
 
