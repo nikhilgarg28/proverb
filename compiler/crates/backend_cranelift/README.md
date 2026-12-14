@@ -77,9 +77,9 @@ Wide division and remainder call the compiler runtime routines supplied
 by the system C linker driver. Wide values do not extend defined extern
 signature eligibility.
 
-Cranelift and Jitter share the inline copy limit in
-`proverb_codegen::native_layout`. Through 16 bytes, copies and zeroing
+Through 16 bytes, copies and zeroing
 use exact-width unaligned accesses. Every load precedes the first store
 so that a copy works for overlapping places. This also covers odd sizes
 for which Cranelift's bulk helpers can emit a call to libc. Larger copies
-may use libc and remain outside the Jitter unit ABI.
+may use libc. AOT uses the system linker and Jitter resolves the same
+three memory functions in each image.
