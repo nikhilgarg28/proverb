@@ -43,7 +43,7 @@ fn every_accepted_program_erases_to_verified_ir() {
     let count = cases.len();
     assert!(count >= 50, "only {count} programs");
     let mut failures = vec![];
-    // Trait values are checked but not yet compiled (RFC 0022; erasure with
+    // Runtime trait values still need member tables (RFC 0022; erasure with
     // member tables is a later step of that build): erasure refuses each
     // such program by name, and this counts them so none is missed when it
     // lands.
@@ -66,7 +66,7 @@ fn every_accepted_program_erases_to_verified_ir() {
             Err(e) => failures.push(format!("{name}: {e}")),
         }
     }
-    assert_eq!(trait_values, 11, "trait value programs erasure refuses");
+    assert_eq!(trait_values, 10, "trait value programs erasure refuses");
     assert!(
         failures.is_empty(),
         "{} of {} fail:\n{}",
@@ -568,5 +568,41 @@ fn fixed_projections_use_the_same_shared_abi_as_their_bound_type() {
             proverb_erase::Type::Bool
         );
         assert_eq!(ir.types[body.result.0], proverb_erase::Type::Bool);
+    }
+}
+
+#[test]
+fn logical_trait_values_erase_without_a_payload_or_witness_table() {
+    use proverb_erase::chapter13::{Specialization, erase_with};
+    for (case, function) in [
+        (
+            "a-logical-trait-value-put-in-a-place-opened-and-its-payload-taken",
+            "reveal",
+        ),
+        (
+            "a-permission-hidden-in-a-logical-trait-value-by-a-step",
+            "hide",
+        ),
+    ] {
+        let mut st = c::new_store();
+        let file = corpus().join(format!("trait-values-{case}.accept.json"));
+        let fixture: Fixture = read(&mut st, &file);
+        let program = fixture.whole(&mut st, c::prelude());
+        let checked = Checked13::new(&mut st, &program).unwrap();
+        for policy in [
+            Specialization::AlwaysSpecialize,
+            Specialization::AlwaysShare,
+        ] {
+            let ir = erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1).unwrap();
+            proverb_codegen::verify(&ir, 1).unwrap();
+            let f = ir.functions.iter().find(|f| f.name == function).unwrap();
+            assert!(f.params.is_empty() && f.locals.is_empty());
+            assert!(
+                f.statements.iter().any(|s| matches!(
+                    s,
+                    proverb_erase::Stmt::Return(proverb_erase::Operand::Unit)
+                ))
+            );
+        }
     }
 }

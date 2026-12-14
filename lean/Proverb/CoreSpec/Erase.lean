@@ -128,7 +128,7 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .assoc .. => throw (unsupported "an associated type with no implementation")
   | .never => pure .never
   | .param _ => throw (unsupported "an unsubstituted type parameter")
-  | .logical _ => pure .erased
+  | .logical _ | .any _ _ (.logical _) => pure .erased
   -- Erasure with member tables (`core.any.dyn`, `gen.any.compile`) is a later slice.
   | .any .. => throw (unsupported "a trait value")
 
@@ -2598,7 +2598,10 @@ partial def step : Stmt KTm KTy → LM Unit
   -- Unreachable (its proof of `False`): it runs as an abort would, which
   -- no run reaches.
   | .absurd _ => emit .abort
-  | .openAny .. => throwE (unsupported "a trait value")
+  -- A logical trait value has no witness data at runtime. Its
+  -- continuation may still contain ordinary computations.
+  | .openAny _ ty _ _ body =>
+    if ty.isLogical then chain body else throwE (unsupported "a trait value")
   -- a step: nothing at run time
   | .anyHold _ _ _ _ _ rest => chain rest
 
