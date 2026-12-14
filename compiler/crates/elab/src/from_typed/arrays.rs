@@ -408,7 +408,26 @@ pub(super) fn after_write(
     // and transport within the original goal, retaining all projections.
     loop {
         match target {
-            T::Field { t, .. } | T::Model { t, .. } => target = t,
+            T::Field { t, f } => {
+                // An indexed field write updates one record in the list.
+                // After get_modify, a read of its sibling still refers to
+                // the old element. Follow that projection to locate the
+                // next get, retaining the entire goal for transport.
+                target = t;
+                while let T::SetField {
+                    t: base,
+                    f: changed,
+                    v,
+                } = target
+                {
+                    if changed == f {
+                        target = v;
+                        break;
+                    }
+                    target = base;
+                }
+            }
+            T::Model { t, .. } => target = t,
             T::App { .. } => {
                 let (head, args) = spine(target);
                 if is_const(head, "PSigma.fst")

@@ -41,7 +41,22 @@ def main : IO UInt32 := do
     (⟨s!"a write through field {f} of a whole value", sig, body, expect⟩ : KernelLitmus.Case)
   let snapshots := [projection "b" "ok", projection "c" "core.check.join",
     write "c" "ok", write "b" "core.check.call.part"]
-  for t in snapshots ++ cases ++ arithCases ++ elemCases do
+  -- An opened aggregate may be reused only after its remaining components
+  -- are discardable. Assignment still needs the explicit clear step.
+  let overwrite := fun (take clear : Bool) (expect : String) =>
+    let part : Ty := .param "T"
+    let pair : Ty := .tuple [part, .bool]
+    let sig : KernelLitmus.Sig :=
+      { typeParams := [{ name := "T" }]
+        params := [("p", .mut, pair), ("next", .val, pair)], ret := .owned part }
+    let store : S := .assign (loc "p") (.use (.move (loc "next"))) (.ret (.move (loc "old")) [])
+    let replace : S := if clear then .clear (loc "p") store else store
+    let body : S := .var "old" part (.unpack (loc "p")
+      (if take then .assign (loc "old") (.use (.move (.field (loc "p") "0"))) replace else replace))
+    (⟨s!"overwrite an open pair, transfer {take}, clear {clear}", sig, body, expect⟩ : KernelLitmus.Case)
+  let replacements := [overwrite true true "ok", overwrite false true "core.check.clear",
+    overwrite true false "core.check.assign"]
+  for t in replacements ++ snapshots ++ cases ++ arithCases ++ elemCases do
     let (got, rule) := match checkFn P t.sig t.body with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
@@ -170,7 +185,7 @@ def main : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 9
+  let total := replacements.length + filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 9
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.

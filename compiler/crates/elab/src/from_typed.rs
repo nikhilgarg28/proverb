@@ -5149,6 +5149,18 @@ impl<'a> Body<'a> {
                 len: c::Len::Lit { n: 0..=1024 },
                 ..
             } => {
+                // Destruct consumes an owned array. A field under &mut is exclusive but not owned. Move the entire old
+                // array into an owned temporary before decomposing it.
+                if !root(&p).is_some_and(|x| self.owned.contains_key(x)) {
+                    let x = self.temp(ty.clone());
+                    self.write(
+                        c::Place::Loc { x: x.clone() },
+                        c::RVal::Use {
+                            o: c::Operand::Move { p },
+                        },
+                    );
+                    return self.end(&x);
+                }
                 self.push(Frame::Destruct { p: p.clone() });
                 self.drop_open(p, ty, &Opened::new())
             }
@@ -5239,9 +5251,31 @@ impl<'a> Body<'a> {
         }
     }
 
+    fn incomplete_drop(&self) -> Unsupported {
+        Unsupported {
+            node: self.at,
+            construct: "dropping a value with a moved-out field",
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::USED_OPEN.0,
+                message: "a field is still moved out when the whole value must be dropped",
+                help: "Restore the field first, or move the whole value before taking its fields."
+                    .into(),
+            }),
+            internal: false,
+        }
+    }
+
     /// The drops of the fields of the open place `p` that are still
     /// initialized (`values.open.owned`), in declaration order.
     fn drop_open(&mut self, p: c::Place, ty: &c::Ty, open: &Opened) -> R<()> {
+        // A destructor takes the whole value. Only its own self has
+        // already entered that destructor (values.drop.fields-out).
+        if self.drop_impl(ty).is_some()
+            && !matches!(&p, c::Place::Loc { x } if self.drop_self.as_ref() == Some(x))
+        {
+            return Err(self.incomplete_drop());
+        }
         for (f, u) in self.fields_of(ty)? {
             let fp = c::Place::Field {
                 p: Box::new(p.clone()),
@@ -5253,6 +5287,21 @@ impl<'a> Body<'a> {
                 Some(Part::Open(inner)) => self.drop_open(fp, &u, inner)?,
             }
         }
+        Ok(())
+    }
+
+    // Ending the remaining fields of an aggregate leaves the parent
+    // open in Core. Only clear can turn it into a destination again.
+    // Core checks that no field or independent obligation survives.
+    fn end_for_assignment(&mut self, p: &c::Place, ty: &c::Ty, old: Option<Part>) -> R<()> {
+        match old {
+            Some(Part::Moved) => return Ok(()),
+            // Replacing the whole is a use of the old value. A
+            // missing field is not a proved-empty Slot.
+            Some(Part::Open(_)) => return Err(self.incomplete_drop()),
+            None => self.drop_value(p.clone(), ty)?,
+        }
+        self.push(Frame::Clear { p: p.clone() });
         Ok(())
     }
 
@@ -5343,12 +5392,7 @@ impl<'a> Body<'a> {
         }
         // The old value ends; a field moved out has none.
         let ty = self.ty(place)?;
-        match old {
-            None if self.plain(&ty) => self.push(Frame::Clear { p: p.clone() }),
-            None => self.drop_value(p.clone(), &ty)?,
-            Some(Part::Moved) => {}
-            Some(Part::Open(fields)) => self.drop_open(p.clone(), &ty, &fields)?,
-        }
+        self.end_for_assignment(&p, &ty, old)?;
         self.write_at(e.node, p, c::RVal::Use { o });
         // Close each place on the path whose fields are all whole again.
         for (depth, q) in prefixes.iter().enumerate().rev() {
@@ -6323,7 +6367,7 @@ impl<'a> Body<'a> {
             }
             K::Assign { place, value } => {
                 let p = self.place(place)?;
-                let initialized = match &p {
+                let x = match &p {
                     c::Place::Loc { x } => {
                         if let Some(written) = self.seg.flow.once.get_mut(x) {
                             if *written {
@@ -6341,11 +6385,11 @@ impl<'a> Body<'a> {
                             }
                             *written = true;
                         }
-                        self.seg.flow.whole.contains(x)
+                        x
                     }
                     _ => return self.assign_field(e, place, p, value, dest),
                 };
-                if !initialized {
+                if !self.seg.flow.whole.contains(x) && !self.seg.flow.open.contains_key(x) {
                     self.expr_into(value, Dest::Place(p, e.node))?;
                 } else {
                     // `elab.overwrite`: the new value first, then the old
@@ -6369,10 +6413,11 @@ impl<'a> Body<'a> {
                         };
                     }
                     let ty = self.ty(place)?;
-                    if self.plain(&ty) {
-                        self.push(Frame::Clear { p: p.clone() });
-                    } else {
-                        self.drop_value(p.clone(), &ty)?;
+                    // A move in the RHS can itself open the destination
+                    // or consume it entirely. Consult the state afterwards.
+                    let old = self.seg.flow.open.remove(x).map(Part::Open);
+                    if old.is_some() || self.seg.flow.whole.contains(x) {
+                        self.end_for_assignment(&p, &ty, old)?;
                     }
                     self.write_at(e.node, p, c::RVal::Use { o });
                 }

@@ -5,14 +5,17 @@
 //! A child module can supply the public paths of a derived companion.
 //! Qualified names still go through ordinary resolution. Private fields
 //! and companions without public constructors stay behind the boundary.
+use crate::partial_alias::{self, Written};
 use proverb_syntax::{Kind as K, Node, Parsed};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
+use std::sync::Arc;
 
 pub(super) struct Product<'a> {
     copy: bool,
     generics: &'a str,
     args: String,
+    pub(super) bounds: Vec<&'a str>,
     visibility: &'a str,
     fields: Vec<Field<'a>>,
 }
@@ -42,18 +45,19 @@ pub(super) type Products<'a> = BTreeMap<&'a str, Product<'a>>;
 // in place. The checked implementation validates the resulting types again.
 // Module path followed by the name in the declaring file. The table
 // belongs to one crate load, after configuration selection.
-pub(super) type Exports = BTreeMap<Vec<String>, Vec<String>>;
+pub(super) type Exports = BTreeMap<Vec<String>, Arc<[String]>>;
 type Children<'a, 'm> = Option<(&'m [String], &'a Exports)>;
 
 struct Names<'a, 'm> {
     children: Children<'a, 'm>,
     imports: &'m HashMap<&'a str, Vec<&'a str>>,
     generics: Option<Node<'a>>,
+    aliases: &'m partial_alias::Names<'a>,
 }
 
 enum Shape<'a> {
-    Named(&'a str, &'a str),
-    Child(&'a str, String, &'a [String]),
+    Named(String, &'a str),
+    Child(String, &'a [String]),
     Tuple(Vec<Shape<'a>>),
     Array(Box<Shape<'a>>, usize),
 }
@@ -67,7 +71,19 @@ enum Form {
 }
 
 impl<'a> Shape<'a> {
-    fn read(n: Node<'a>, text: &'a str, names: &Names<'a, '_>) -> Option<Self> {
+    fn read(
+        ty: Written<'a>,
+        text: &'a str,
+        names: &Names<'a, '_>,
+        budget: &mut usize,
+        depth: usize,
+    ) -> Option<Self> {
+        if depth > 32 {
+            return None;
+        }
+        *budget = budget.checked_sub(1)?;
+        let ty = names.aliases.expand(ty, text, budget, names.generics)?;
+        let n = ty.node;
         match n.kind() {
             K::PathType => {
                 let path: Vec<_> = n
@@ -76,21 +92,17 @@ impl<'a> Shape<'a> {
                     .filter_map(|s| s.child(K::Ident))
                     .collect();
                 let first = path.first()?.text(text);
-                let last = path.last()?;
-                let plain = Self::Named(
-                    n.text(text),
-                    if path.len() == 1 { first } else { n.text(text) },
-                );
-                let Some((module, exports)) = names.children else {
-                    return Some(plain);
-                };
-                // A type parameter can shadow a module-level import.
-                if names.generics.is_some_and(|g| {
-                    g.children()
-                        .any(|p| p.child(K::Ident).is_some_and(|id| id.text(text) == first))
-                }) {
-                    return Some(plain);
+
+                let spelling = ty.spelling(text, budget)?;
+                // A type parameter can shadow a local product or import.
+                if partial_alias::shadows(names.generics, first, text) {
+                    return Some(Self::Named(spelling, ""));
                 }
+                let plain =
+                    || Self::Named(spelling.clone(), if path.len() == 1 { first } else { "" });
+                let Some((module, exports)) = names.children else {
+                    return Some(plain());
+                };
                 let imported = names
                     .imports
                     .get(first)
@@ -98,7 +110,7 @@ impl<'a> Shape<'a> {
                 let mut relative = imported.cloned().unwrap_or_else(|| vec![first]);
                 relative.extend(path[1..].iter().map(|n| n.text(text)));
                 if relative.len() < 2 {
-                    return Some(plain);
+                    return Some(plain());
                 }
                 let key: Vec<_> = module
                     .iter()
@@ -106,24 +118,14 @@ impl<'a> Shape<'a> {
                     .chain(relative.iter().map(|x| x.to_string()))
                     .collect();
                 let Some(leaves) = exports.get(&key) else {
-                    return Some(plain);
+                    return Some(plain());
                 };
-                if imported.is_none() {
-                    let mut partial = n.text(text).to_owned();
-                    partial.insert_str((last.span().start - n.span().start) as usize, "Partial");
-                    return Some(Self::Child(n.text(text), partial, leaves));
-                }
-                // Keep the supplied type arguments exactly as written, and
-                // name the companion in the module of the imported product.
-                let (product, prefix) = relative.split_last()?;
-                let suffix = &n.text(text)[(last.span().end - n.span().start) as usize..];
-                let partial = format!("{}::Partial{product}{suffix}", prefix.join("::"));
-                Some(Self::Child(n.text(text), partial, leaves))
+                Some(Self::Child(spelling, leaves))
             }
             K::TupleType => Some(Self::Tuple(
                 n.children()
                     .filter(|c| !c.is_token())
-                    .map(|t| Self::read(t, text, names))
+                    .map(|t| Self::read(ty.child(t), text, names, budget, depth + 1))
                     .collect::<Option<_>>()?,
             )),
             K::ArrayType => {
@@ -136,7 +138,13 @@ impl<'a> Shape<'a> {
                     .parse()
                     .ok()?;
                 Some(Self::Array(
-                    Box::new(Self::read(element, text, names)?),
+                    Box::new(Self::read(
+                        ty.child(element),
+                        text,
+                        names,
+                        budget,
+                        depth + 1,
+                    )?),
                     len,
                 ))
             }
@@ -185,7 +193,7 @@ impl<'a> Shape<'a> {
                     out.push(path.to_string());
                 }
             }
-            Self::Child(_, _, leaves) => {
+            Self::Child(_, leaves) => {
                 *remaining = remaining.checked_sub(leaves.len())?;
                 out.extend(leaves.iter().map(|suffix| format!("{path}{suffix}")));
             }
@@ -205,8 +213,10 @@ impl<'a> Shape<'a> {
 
     fn render(&self, products: &Products<'_>, form: Form, place: &str) -> String {
         match self {
-            Self::Child(t, partial, _) => match form {
-                Form::Type => partial.clone(),
+            Self::Child(t, _) => match form {
+                // A re-export need only name the whole product. Select
+                // the companion by its checked associated type.
+                Form::Type => format!("std::partial::Partial<{t}>"),
                 Form::Empty => format!("{t}::uninit()"),
                 Form::Open => format!("{place}.open()"),
                 Form::Finish => format!("{place}.finish()"),
@@ -345,6 +355,20 @@ pub(super) fn companions(
     if !parsed.diags.is_empty() {
         return Ok(String::new());
     }
+    if publish && !module.is_empty() && !exports.is_empty() && text.contains("use") {
+        // A facade need not have any derives of its own. Forward only the
+        // public leaf paths of explicitly re-exported types. The generated
+        // source never names a private module behind the facade.
+        for (local, path) in crate::imports::explicit_paths(parsed.tree.root(), text, true) {
+            let mut from = module.to_vec();
+            from.extend(path.into_iter().map(str::to_owned));
+            if let Some(leaves) = exports.get(&from).cloned() {
+                let mut to = module.to_vec();
+                to.push(local.to_owned());
+                exports.insert(to, leaves);
+            }
+        }
+    }
     if !text.contains("Partible") && !text.contains("Slot") && !text.contains("Partial") {
         return Ok(String::new());
     }
@@ -357,13 +381,13 @@ pub(super) fn companions(
             .ok_or_else(|| format!("the Partible companion of {name} is recursive or too large"))?;
         if publish && !module.is_empty() {
             let mut fields = vec![];
-            if Shape::Named(name, name)
+            if Shape::Named(name.to_string(), name)
                 .leaves(&products, "", 0, &mut 1024, &mut fields, true)
                 .is_some()
             {
                 let mut key = module.to_vec();
                 key.push((*name).to_owned());
-                visible.push((key, fields));
+                visible.push((key, Arc::from(fields)));
             }
         }
     }
@@ -373,7 +397,7 @@ pub(super) fn companions(
 
 pub(super) fn paths(products: &Products<'_>, name: &str) -> Option<Vec<String>> {
     let mut paths = vec![];
-    Shape::Named(name, name).leaves(products, "", 0, &mut 1024, &mut paths, false)?;
+    Shape::Named(name.to_string(), name).leaves(products, "", 0, &mut 1024, &mut paths, false)?;
     Some(paths)
 }
 
@@ -390,11 +414,13 @@ fn products_in<'a>(
     if !text.contains("Partible") {
         return Ok(products);
     }
-    let imports = crate::imports::explicit_paths(root, text);
+    let aliases = partial_alias::Names::read(root, text);
+    let imports = crate::imports::explicit_paths(root, text, false);
     for item in root.children().filter(|i| derives_partible(*i, text)) {
         let names = Names {
             children,
             imports: &imports,
+            aliases: &aliases,
             generics: item.child(K::Generics),
         };
         let unsupported = || {
@@ -427,7 +453,8 @@ fn products_in<'a>(
                     .ok_or_else(unsupported)?;
                 Ok(Field {
                     name: n.child(K::Ident).ok_or_else(unsupported)?.text(text),
-                    ty: Shape::read(ty, text, &names).ok_or_else(unsupported)?,
+                    ty: Shape::read(Written::new(ty), text, &names, &mut 1024, 0)
+                        .ok_or_else(unsupported)?,
                     visibility: visibility(n, text),
                 })
             })
@@ -435,13 +462,16 @@ fn products_in<'a>(
         if fields.is_empty() {
             return Err(unsupported());
         }
+        let mut bounds = vec![];
         let (generics, args) = if let Some(g) = item.child(K::Generics) {
             let mut args = Vec::new();
             for param in g.children().filter(|n| !n.is_token()) {
                 if param.kind() != K::GenericParam {
                     return Err(unsupported());
                 }
-                args.push(param.child(K::Ident).ok_or_else(unsupported)?.text(text));
+                let id = param.child(K::Ident).ok_or_else(unsupported)?;
+                args.push(id.text(text));
+                bounds.push(&text[id.span().end as usize..param.span().end as usize]);
             }
             (g.text(text), format!("<{}>", args.join(", ")))
         } else {
@@ -452,6 +482,7 @@ fn products_in<'a>(
             Product {
                 generics,
                 args,
+                bounds,
                 copy: item
                     .children()
                     .filter(|b| b.kind() == K::Bounds)

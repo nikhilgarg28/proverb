@@ -298,12 +298,19 @@ fn visit_paths<'s>(
 /// Explicit relative paths written at this file root. Expansion can use
 /// these spellings to propose a public child companion. The generated
 /// paths and the original use item still undergo normal name resolution.
-pub(super) fn explicit_paths<'a>(root: Node<'a>, text: &'a str) -> HashMap<&'a str, Vec<&'a str>> {
+pub(super) fn explicit_paths<'a>(
+    root: Node<'a>,
+    text: &'a str,
+    public_only: bool,
+) -> HashMap<&'a str, Vec<&'a str>> {
     let mut paths = HashMap::new();
     for item in root
         .children()
         .filter(|n| n.kind() == Kind::UseItem && !n.has_error())
     {
+        if public_only && item.child(Kind::Vis).is_none_or(|v| v.text(text) != "pub") {
+            continue;
+        }
         let Some(tree) = item.child(Kind::UseTree) else {
             continue;
         };

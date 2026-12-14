@@ -3,16 +3,20 @@
 //! payloads are parameters or identifiers from local product declarations.
 //! Selection checks the resolved types independently, including Slot identity.
 use crate::partial::{self, Products};
+use crate::partial_alias::{Names, Written};
 use proverb_syntax::{Kind as K, Node, Parsed};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
-use std::rc::Rc;
 
 #[derive(Clone, Debug)]
 pub enum PartialPlan {
     Same,
     Slot(Option<String>),
-    Product(String, Vec<String>),
+    Product {
+        name: String,
+        bounds: Vec<String>,
+        leaves: Vec<String>,
+    },
     Tuple(Vec<Self>),
     Array(Box<Self>, usize),
 }
@@ -42,129 +46,10 @@ fn length(n: Node<'_>, text: &str) -> Option<usize> {
         .ok()
 }
 
-// Resolve local aliases only to choose an expansion. The types stage
-// independently checks the actual identities and arguments of both sides.
-struct Alias<'a> {
-    params: Vec<&'a str>,
-    body: Node<'a>,
-}
-
-struct Names<'a> {
-    records: BTreeSet<&'a str>,
-    aliases: BTreeMap<&'a str, Alias<'a>>,
-}
-
-// Substitute lazily. A nested alias binds its own parameters, while each
-// argument still refers to the environment at the use, even with shadowing.
-// A repeated parameter shares its argument rather than copying a type tree.
-#[derive(Clone)]
-struct Written<'a> {
-    node: Node<'a>,
-    bindings: Option<Rc<BTreeMap<&'a str, Self>>>,
-}
-
-impl<'a> Written<'a> {
-    fn new(node: Node<'a>) -> Self {
-        Self {
-            node,
-            bindings: None,
-        }
-    }
-
-    fn child(&self, node: Node<'a>) -> Self {
-        Self {
-            node,
-            bindings: self.bindings.clone(),
-        }
-    }
-
-    fn same_spelling(&self, other: &Self, text: &str) -> bool {
-        if self.node.text(text) != other.node.text(text) {
-            return false;
-        }
-        // The two occurrences of [T; 2] in Raw<Slot<U>> and Raw<U>
-        // have the same syntax but distinct bindings. Compare their
-        // elements after substitution instead.
-        (self.bindings.is_none() && other.bindings.is_none())
-            || (self.node.kind() == K::PathType
-                && self
-                    .node
-                    .children()
-                    .all(|s| s.child(K::GenericArgs).is_none()))
-    }
-}
-
-impl<'a> Names<'a> {
-    fn read(root: Node<'a>, text: &'a str) -> Self {
-        let aliases = root
-            .children()
-            .filter(|n| n.kind() == K::TypeItem)
-            .filter_map(|n| {
-                let name = n.child(K::Ident)?.text(text);
-                let body = n
-                    .children()
-                    .find(|c| matches!(c.kind(), K::ArrayType | K::TupleType | K::PathType))?;
-                let mut params = vec![];
-                if let Some(g) = n.child(K::Generics) {
-                    for param in g.children().filter(|n| !n.is_token()) {
-                        if param.kind() != K::GenericParam {
-                            return None;
-                        }
-                        params.push(param.child(K::Ident)?.text(text));
-                    }
-                }
-                Some((name, Alias { params, body }))
-            })
-            .collect();
-        Self {
-            records: local_records(root, text),
-            aliases,
-        }
-    }
-
-    fn expand(&self, mut t: Written<'a>, text: &'a str, budget: &mut usize) -> Option<Written<'a>> {
-        for _ in 0..=32 {
-            let node = t.node;
-            if node.kind() != K::PathType {
-                return Some(t);
-            }
-            if let Some(arg) = t.bindings.as_ref().and_then(|b| b.get(node.text(text))) {
-                t = arg.clone();
-                continue;
-            }
-            let seg = node.child(K::PathSeg)?;
-            if seg.span() != node.span() {
-                return Some(t);
-            }
-            let Some(alias) = self.aliases.get(seg.child(K::Ident)?.text(text)) else {
-                return Some(t);
-            };
-            *budget = budget.checked_sub(1 + alias.params.len())?;
-            let mut args = seg
-                .child(K::GenericArgs)
-                .into_iter()
-                .flat_map(|args| args.children())
-                .filter(|arg| !arg.is_token());
-            let mut bindings = BTreeMap::new();
-            for &param in &alias.params {
-                bindings.insert(param, t.child(args.next()?));
-            }
-            if args.next().is_some() {
-                return None;
-            }
-            t = Written {
-                node: alias.body,
-                bindings: (!bindings.is_empty()).then(|| Rc::new(bindings)),
-            };
-        }
-        None
-    }
-}
-
 // A local record has a concrete snapshot shape. Keep it in the
 // contract instead of asking a call site to reconstruct that shape from
 // the abstract model of a generic payload. The record remains opaque.
-fn local_records<'a>(root: Node<'a>, text: &'a str) -> BTreeSet<&'a str> {
+pub(super) fn local_records<'a>(root: Node<'a>, text: &'a str) -> BTreeSet<&'a str> {
     root.children()
         .filter(|n| n.kind() == K::StructItem)
         .filter(|n| {
@@ -195,10 +80,10 @@ impl PartialPlan {
             return None;
         }
         *budget = budget.checked_sub(1)?;
-        let b = names.expand(b, text, budget)?;
+        let b = names.expand(b, text, budget, None)?;
         let slot = || Self::Slot(names.records.get(b.node.text(text)).map(|t| (*t).into()));
         let a = if let Some(a) = a {
-            let a = names.expand(a, text, budget)?;
+            let a = names.expand(a, text, budget, None)?;
             if a.same_spelling(&b, text) {
                 return Some(Self::Same);
             }
@@ -264,11 +149,20 @@ impl PartialPlan {
                     n,
                 ))
             }
-            K::PathType if products.contains_key(b.node.text(text)) => {
-                let name = b.node.text(text);
-                Some(Self::Product(name.into(), partial::paths(products, name)?))
+            K::PathType => {
+                let seg = b.node.child(K::PathSeg)?;
+                let name = seg.child(K::Ident)?.text(text);
+                if seg.span() == b.node.span()
+                    && let Some(product) = products.get(name)
+                {
+                    return Some(Self::Product {
+                        name: name.into(),
+                        bounds: product.bounds.iter().map(|s| s.to_string()).collect(),
+                        leaves: partial::paths(products, name)?,
+                    });
+                }
+                a.is_none().then(slot)
             }
-            K::PathType if a.is_none() => Some(slot()),
             _ => None,
         }
     }
@@ -307,7 +201,7 @@ impl PartialPlan {
         match self {
             Self::Tuple(ts) => ts.iter().try_fold(1usize, |n, t| n.checked_add(t.cost()?)),
             Self::Array(t, n) => t.cost()?.checked_mul((*n).max(1))?.checked_add(1),
-            Self::Product(_, leaves) => Some(leaves.len() + 1),
+            Self::Product { leaves, .. } => Some(leaves.len() + 1),
             _ => Some(1),
         }
     }
@@ -329,9 +223,23 @@ impl PartialPlan {
                     (format!("std::partial::Slot<{v}>"), v)
                 }
             }
-            Self::Product(t, _) => {
+            Self::Product {
+                name: t, bounds, ..
+            } => {
                 write!(name, "p{}_{t}", t.len()).unwrap();
-                (format!("Partial{t}"), t.clone())
+                // Give every occurrence fresh parameters. A tuple can
+                // contain Pair<u8> and Pair<u32> in the same conversion.
+                let mut ty = t.clone();
+                if !bounds.is_empty() {
+                    let mut args = Vec::new();
+                    for bound in bounds {
+                        let v = format!("T{}", params.len());
+                        params.push(format!("{v}{bound}"));
+                        args.push(v);
+                    }
+                    write!(ty, "<{}>", args.join(", ")).unwrap();
+                }
+                (format!("Partial{ty}"), ty)
             }
             Self::Tuple(ts) => {
                 name.push('t');
@@ -348,13 +256,13 @@ impl PartialPlan {
     }
 
     fn expression(&self, path: &str, code: &mut Body) -> String {
-        code.uses_input |= matches!(self, Self::Same | Self::Slot(_) | Self::Product(..));
+        code.uses_input |= matches!(self, Self::Same | Self::Slot(_) | Self::Product { .. });
         match self {
             Self::Same => {
                 code.gives.push(format!("@(s{path} === w{path})"));
                 format!("{}{path}", if code.opening { "w" } else { "s" })
             }
-            Self::Product(_, leaves) => {
+            Self::Product { leaves, .. } => {
                 for suffix in leaves {
                     code.slot(&format!("{path}{suffix}"));
                 }

@@ -6961,12 +6961,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 out.push(whole);
                 true
             }
-            (Plan::Product(name, _), _, _) => {
-                self.designated_partial(partial, whole)
-                    .is_some_and(|(_, y)| {
-                        let product = &self.cx.sigs.adts[&y];
-                        product.file == self.file && &product.name == name
-                    })
+            (Plan::Product { name, bounds, .. }, _, Kind::Adt(_, args)) => {
+                let Some((_, y)) = self.designated_partial(partial, whole) else {
+                    return false;
+                };
+                let product = &self.cx.sigs.adts[&y];
+                let args = self.tys.list(args);
+                if product.file != self.file || &product.name != name || args.len() != bounds.len()
+                {
+                    return false;
+                }
+                out.extend_from_slice(args);
+                true
             }
             (Plan::Array(t, n), Kind::Array(a, Some(m)), Kind::Array(b, Some(k))) => {
                 m == k && m == *n as u64 && self.partial_arguments(t, a, b, out)
