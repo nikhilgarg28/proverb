@@ -788,8 +788,16 @@ impl Env {
                 _ => {}
             }
         }
+        // Drop checking needs the fields of runtime aggregates. Going
+        // through every declaration here also lowers and discards bodies
+        // before dispatch, even when a worker can reuse the whole result.
         let mut adts = (vec![], vec![]);
         for d in decls {
+            match &d.kind {
+                t::DeclKind::Struct(s) if !s.logical => {}
+                t::DeclKind::Enum(e) if !e.logical => {}
+                _ => continue,
+            }
             match elaborate(st, &env, d) {
                 Ok(Elaborated::Struct(s)) => {
                     let logical: Vec<(String, c::TmTree)> = s
