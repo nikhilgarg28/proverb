@@ -23,7 +23,8 @@ policies, storage engines and scheduling experiments are out of scope.
   keep libraries for different widths and byte orders distinct.
 - [x] Track source verdicts and diagnostic locations independently of the
   old compiler. The [positive gap list](../compiler/crates/driver/tests/chapter13_positive_gaps.txt)
-  records current failures. A listed rejection is work to do.
+  records current failures. Preserve the coverage demonstrated by the old
+  compiler. Leave features unsupported by both for later vertical slices.
 - [ ] Complete source parity for lending and the trust report, Charter
   steps, records with dependent permission fields and float bit conversion.
   Exercise both accepted and rejected programs, including ordinary calls
@@ -44,6 +45,22 @@ policies, storage engines and scheduling experiments are out of scope.
   former model after their coverage has moved, and their build dependencies.
   Keep decided inputs intact. Resolve [conflicting precedents](chapter13-migration-expectations.md)
   and [model derivation](partial-equiv-constructor-facts.md) separately.
+
+## Replacement baseline
+
+At 81091682, compare each filename in the single-file positive gap list
+with the old `compiler/crates/{resolve,types,elab}/tests/litmus.txt`
+snapshots at that revision. Of 84 programs, 20 failed resolution, five
+failed type checking, 58 had declarations left out by elaboration and
+one had an elaboration error. None reached a recorded Core acceptance.
+Keep running these programs and recording changes. A new failure in a
+previously passing program still blocks retirement.
+
+The old elaborator recorded 80 complete positive acceptances. The 69
+single-file cases belong in the CLI sweep. The other 11 use multiple
+files and require a package-aware check. These snapshots cover only
+litmus inputs. Check compiler-specific cases, execution, diagnostics and
+direct Core rejections separately before retiring their old consumers.
 
 ## Verification
 
@@ -300,3 +317,18 @@ combined revision before retiring those implementations.
   Next check the full release suites, marks and diagnostics against the
   shared reporting path. Abstract Copy and runtime member evidence for
   associated outputs still block removal of the remaining generic tests.
+
+- The three 826-program comparison tests passed (admission, printing and
+  JSON round trip). The conditional selection tests pass with and without
+  evidence. Declaration tests now distinguish malformed class arguments
+  from usable trait bounds. The latter check type selection only. An
+  inline bound on a trait parameter with a default method can still fail
+  the Core signature check where a where-clause spelling passes.
+- The 13 source programs assembled by
+  `typed_charter_members_erase_in_both_profiles` need migration as complete
+  programs. At 4d2608da all 13 failed the source check. The first two
+  lower permission steps with all type arguments converted to logical
+  parameters, but trait dispatch requires Self as a type parameter.
+  The others encounter indexed declarations, out-of-scope names or
+  unsupported permission types. These execution cases are separate
+  from the deferred litmus gaps.
