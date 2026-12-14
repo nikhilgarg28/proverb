@@ -8258,6 +8258,12 @@ impl<'a> Body<'a> {
         let mut written: Vec<(usize, c::LArg)> = Vec::new();
         for (at, ty) in requests {
             if let Some(t::Entry::Given(p)) = needs.get(*at) {
+                if let Some(loan) =
+                    contracts::field_loan(self.st, &self.tys, &self.seg.flow.records, p)?
+                {
+                    written.push((*at, loan.arg));
+                    continue;
+                }
                 let (x, mode) = contracts::written_record(p)?;
                 let reserved = out.iter().chain(written.iter().map(|(_, arg)| arg));
                 let arg = self.take_record(p.node, ty, mode, Some(x), reserved)?;
@@ -8464,6 +8470,12 @@ impl<'a> Body<'a> {
                     t: self.logic_id(a)?,
                 });
             } else if self.tys.record_ty(a.ty) {
+                if let Some(loan) =
+                    contracts::field_loan(self.st, &self.tys, &self.seg.flow.records, a)?
+                {
+                    largs.push(loan.arg);
+                    continue;
+                }
                 let (x, mode) = contracts::written_record(a)?;
                 let k = self
                     .seg

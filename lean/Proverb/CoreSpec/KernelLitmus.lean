@@ -2720,7 +2720,47 @@ def savedInner (name : String) (opening stale : Bool) (expect : String) : TraitC
         (retTrue [k "out"])
   {name, expect, impls := [], sig, body, records := [r]}
 
+/-- A borrowed permission record exposes its *own* saved state to
+the callee. The two children of the same type may disagree. -/
+def borrowInner (name expect : String) (field : String := "held")
+    (linked : Bool := true) (stale : Bool := false) (assetName : String := "x")
+    (runtime : Bool := false) : TraitCase :=
+  let ty := KTm.shapeTy (box.shape [v "x"])
+  let agree (a b : KTm) := KTy.ty (eq ty a b)
+  let r : PermRecord :=
+    { name := "Envelope", linear := true, indices := [("x", Deeds.asset U)]
+      values := [("saved", ty), ("old", ty)]
+      fields := [("held", boxTy), ("second", boxTy)] ++
+        if linked then [("same", agree (v "held") (v "saved"))] else [] }
+  let tag (t : KTm) := KTm.field t "tag"
+  let reports (t : KTm) := KTy.ty (eq boolTy (tag t) (tag t))
+  let loan : Sig :=
+    { erased := !runtime, generic := [("x", .ty (Deeds.asset U))]
+      needs := [{name := "b", mode := .shr, ty := boxTy, perm := true}]
+      ret := .owned (if runtime then .bool else .tuple []), gives := [("seen", reports (v "b"))] }
+  let saved := KTm.field (v "owner") (if stale then "old" else "saved")
+  let sig : Sig :=
+    { generic := loan.generic ++ [("other", .ty (Deeds.asset U))]
+      needs := [{name := "owner", ty := r.type [v "x"], mode := .shr, perm := true}]
+      ret := .owned .bool, gives := [("seen", reports saved)] }
+  let target : Target KTm KTy := {callee := .fn "read", indices := [v assetName]}
+  let args : List (LArg KTm KTy) := [.place (.field (.loc "owner") field) false]
+  let result := retTrue [.term (v "proof")]
+  let body := if runtime then Stmt.var "out" .bool
+      (.assign (loc "out") (.call target [] args ["proof"] []) result)
+    else Stmt.erasedCall ["proof"] target args result
+  let give : List (LArg KTm KTy) := [.term (refl boolTy (tag (v "b")))]
+  { name, expect, impls := [], sig, body, records := [r], fns := [("read", loan)]
+    bodies := [("read", if runtime then retTrue give else retUnit give)] }
+
 def wrappedCases : List TraitCase := [
+  borrowInner "a runtime call reads the owned child" "ok" (runtime := true),
+  borrowInner "a runtime call rejects a sibling equation" "core.check.call" (field := "second") (runtime := true),
+  borrowInner "a borrowed child exposes its saved snapshot" "ok",
+  borrowInner "a saved description without its equation cannot stand for a child" "core.check.call" (linked := false),
+  borrowInner "a sibling equation cannot authorize a child" "core.check.call" (field := "second"),
+  borrowInner "a shared child retains its asset" "core.check.call" (assetName := "other"),
+  borrowInner "a shared child cannot supply an unrelated snapshot" "core.check.join" (stale := true),
   savedInner "a wrapper records its owned child snapshot" false false "ok",
   savedInner "a wrapper cannot record a different child" false true "core.check.call",
   savedInner "an opened child retains its own snapshot" true false "ok",

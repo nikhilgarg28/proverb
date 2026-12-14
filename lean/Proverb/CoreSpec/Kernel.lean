@@ -1991,7 +1991,11 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
   | .field t f => do
     let .record _ fs ← shapeOf L bound t | throw s!"a field {f} of a value that is not a struct"
     let some s := fs.toList.lookup f | throw s!"no field {f}"
-    pure s
+    -- Substituting a borrowed child's saved snapshot for a parameter
+    -- leaves another projection. The logical field's declared type
+    -- supplies its inner shape, just as on a named logical variable.
+    let .scalar (.shapeTy inner) := s | return s
+    pure inner
   | .setField t _ _ => shapeOf L bound t
   -- An array projection carries its element type at this binder depth.
   -- The kernel still checks the application, including its bounds proof.
@@ -2445,18 +2449,29 @@ def logic (P : Program) : Logic KTm KTy where
     | .root _ => .snap (.scalar unitTy)
     | .held m => .ty m
     | _ => .none
-  deedField A t field := do
+  borrowedField A t field := do
     let .perm n is := A | none
     let r ← P.records.find? (·.name == n)
     let d ← r.fields.lookup field
-    let .perm "Deed" _ := d | none
-    guard (!(P.records.any (·.name == "Deed")) && is.toList.length == r.indices.length)
+    let .perm child js := d | none
+    guard (is.toList.length == r.indices.length)
     -- An earlier proof or owned field is not in scope on a shared
     -- read. Never resolve a free field name against the caller.
     guard (!d.anyVar (fun x => r.fields.any (·.1 == x)))
     let σ := (r.indices.map Prod.fst).zip is.toList ++
       r.values.map fun e => (e.1, KTm.field t e.1)
-    pure (d.subst σ, c "PUnit.unit" [1])
+    if child == "Deed" then
+      guard (!P.records.any (·.name == "Deed"))
+      return (d.subst σ, c "PUnit.unit" [1])
+    -- The child's saved state can stand for its current state exactly
+    -- when the parent also owns the equation. A similar-looking scalar
+    -- field or a proof about another child cannot witness this loan.
+    let inner ← P.records.find? (·.name == child)
+    guard (js.toList.length == inner.indices.length)
+    let shape := KTm.shapeTy (inner.shape js.toList)
+    let (saved, _) ← r.values.find? fun (x, ty) =>
+      ty == shape && r.fields.any (·.2 == .ty (eq shape (.var field) (.var x)))
+    pure (d.subst σ, KTm.field t saved)
   subst σ A := A.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
   substTm σ t := t.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
   mentionsFinal A := A.anyVar isFinal

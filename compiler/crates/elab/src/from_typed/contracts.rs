@@ -98,7 +98,7 @@ impl Body<'_> {
     /// A written permission is evidence for a direct logical parameter.
     /// Never infer from an omitted entry or invert an index expression.
     pub(super) fn solve_record_indices(
-        &self,
+        &mut self,
         req: &Requests,
         args: &[t::Expr],
         needs: &[t::Entry],
@@ -116,11 +116,8 @@ impl Body<'_> {
                 _ => None,
             });
         for (q, arg) in ordinary.chain(explicit) {
-            let (x, _) = written_record(arg)?;
-            let Some(have) = self.seg.flow.records.iter().find(|r| r.binding == Some(x)) else {
-                continue;
-            };
-            if let c::LogicalTy::Perm { name, indices } = &have.ty
+            let have = written_type(self.st, &self.tys, &self.seg.flow.records, arg)?;
+            if let Some(c::LogicalTy::Perm { name, indices }) = &have
                 && *name == q.name
             {
                 for (pattern, given) in q.indices.iter().zip(indices) {
@@ -309,6 +306,92 @@ impl Body<'_> {
         }
         Ok(())
     }
+}
+
+/// An explicit field loan carries the checked child's indices and
+/// state. The root stays live and is the name reserved for this call.
+pub(super) struct FieldLoan {
+    pub(super) arg: c::LArg,
+    pub(super) ty: c::LogicalTy,
+    pub(super) snapshot: c::Tm,
+}
+
+pub(super) fn moved_permission(file: u32, node: t::NodeId) -> Unsupported {
+    Unsupported {
+        node,
+        construct: "a moved permission",
+        diagnostic: Some(SourceError {
+            file,
+            code: crate::codes::USED_MOVED.0,
+            message: "this permission has already been moved",
+            help: "Use the permission returned by the earlier step, or borrow it if that step only inspects it.".into(),
+        }),
+        internal: false,
+    }
+}
+
+pub(super) fn field_loan(
+    st: &mut super::Store,
+    tys: &Types<'_>,
+    live: &[Live],
+    arg: &t::Expr,
+) -> R<Option<FieldLoan>> {
+    let t::ExprKind::Borrow {
+        place,
+        mode: t::Mode::Shr,
+    } = &arg.kind
+    else {
+        return Ok(None);
+    };
+    let t::ExprKind::Field { base, field } = &place.kind else {
+        return Ok(None);
+    };
+    let Some(binding) = logic::named_local(base) else {
+        return unsupported(arg.node, "a permission field without a local parent");
+    };
+    let parent = live
+        .iter()
+        .find(|r| r.binding == Some(binding))
+        .ok_or_else(|| moved_permission(tys.d.file, arg.node))?;
+    if let c::LogicalTy::Perm { name, indices } = &parent.ty
+        && let Some(record) = tys.env.records.get(name)
+        && let Some((ty, snapshot)) = {
+            let snap = c::terms::mk::var(st, &parent.name);
+            record.borrowed_field(st, indices, snap, field, |n| tys.env.records.get(n))
+        }
+    {
+        let p = c::Place::Field {
+            p: Box::new(c::Place::Loc {
+                x: parent.name.clone(),
+            }),
+            f: field.clone(),
+        };
+        return Ok(Some(FieldLoan {
+            arg: c::LArg::Place {
+                p,
+                exclusive: false,
+            },
+            ty,
+            snapshot,
+        }));
+    }
+    unsupported(arg.node, "a field without a borrowable permission")
+}
+
+pub(super) fn written_type(
+    st: &mut super::Store,
+    tys: &Types<'_>,
+    live: &[Live],
+    arg: &t::Expr,
+) -> R<Option<c::LogicalTy>> {
+    if let Some(loan) = field_loan(st, tys, live, arg)? {
+        return Ok(Some(loan.ty));
+    }
+    let (x, _) = written_record(arg)?;
+    Ok(live
+        .iter()
+        .find(|r| r.binding == Some(x))
+        .map(|r| r.ty.clone()))
 }
 
 /// The source has already checked the spelling of the argument mode.

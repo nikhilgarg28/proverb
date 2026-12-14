@@ -4997,22 +4997,8 @@ impl Types<'_> {
         } else {
             field.to_string()
         };
-        let value = self.snapshot(base, s)?;
-        if matches!(base.kind, t::ExprKind::Field { .. }) {
-            // A nested snapshot is itself a logical value. Give its
-            // projection a typed binder so Core checks the inner shape.
-            let (_, ty) = self.record_place_type(base, s)?;
-            return Ok(c::TmTree::LetE {
-                ty: Box::new(ty),
-                value: Box::new(value),
-                body: Box::new(c::TmTree::Field {
-                    t: Box::new(c::TmTree::Bound { i: 0 }),
-                    f,
-                }),
-            });
-        }
         Ok(c::TmTree::Field {
-            t: Box::new(value),
+            t: Box::new(self.snapshot(base, s)?),
             f,
         })
     }

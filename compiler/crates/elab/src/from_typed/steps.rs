@@ -576,51 +576,15 @@ impl StepBody<'_, '_> {
         } else {
             self.held(l).cloned()
         };
-        held.map(|r| (r.name, r.ty)).ok_or_else(|| super::Unsupported {
-            node: a.node,
-            construct: "a moved permission",
-            diagnostic: Some(super::SourceError {
-                file: self.tys.d.file,
-                code: crate::codes::USED_MOVED.0,
-                message: "this permission has already been moved",
-                help: "Use the permission returned by the earlier step, or borrow it if that step only inspects it.".into(),
-            }),
-            internal: false,
-        })
+        held.map(|r| (r.name, r.ty))
+            .ok_or_else(|| super::contracts::moved_permission(self.tys.d.file, a.node))
     }
 
-    /// A shared deed field stays inside its parent. Project the declared
-    /// type here to infer the step's indices. Core repeats the projection
-    /// from its own live snapshot and checks the parent loan.
     fn permission_arg(&mut self, a: &t::Expr, mode: c::Mode) -> R<(c::LArg, c::LogicalTy)> {
         if mode == c::Mode::Shr
-            && let t::ExprKind::Borrow {
-                place,
-                mode: t::Mode::Shr,
-            } = &a.kind
-            && let t::ExprKind::Field { base, field } = &place.kind
+            && let Some(loan) = super::contracts::field_loan(self.st, self.tys, &self.deeds, a)?
         {
-            let (x, parent) = self.permission(base, c::Mode::Shr)?;
-            if let c::LogicalTy::Perm { name, indices } = parent
-                && let Some(record) = self.tys.env.records.get(&name)
-                && let Some(ty) = {
-                    let snap = c::terms::mk::var(self.st, &x);
-                    record.deed_field(self.st, &indices, snap, field)
-                }
-            {
-                let p = c::Place::Field {
-                    p: Box::new(c::Place::Loc { x }),
-                    f: field.clone(),
-                };
-                return Ok((
-                    c::LArg::Place {
-                        p,
-                        exclusive: false,
-                    },
-                    ty,
-                ));
-            }
-            return unsupported(a.node, "a field that does not hold a deed");
+            return Ok((loan.arg, loan.ty));
         }
         let (k, ty) = self.permission(a, mode)?;
         Ok((c::LArg::Perm { k, mode }, ty))
@@ -1004,11 +968,8 @@ impl StepBody<'_, '_> {
             let t::Entry::Given(arg) = entry else {
                 continue;
             };
-            let (x, _) = super::contracts::written_record(arg)?;
-            if let Some(Live {
-                ty: c::LogicalTy::Perm { name, indices },
-                ..
-            }) = self.deeds.iter().find(|r| r.binding == Some(x))
+            let actual = super::contracts::written_type(self.st, self.tys, &self.deeds, arg)?;
+            if let Some(c::LogicalTy::Perm { name, indices }) = &actual
                 && let c::LogicalTy::Perm {
                     name: wanted,
                     indices: patterns,
@@ -1055,6 +1016,14 @@ impl StepBody<'_, '_> {
                     None
                 }
                 t::Entry::Given(p) if self.tys.record_ty(p.ty) => {
+                    if q.mode == c::Mode::Shr
+                        && let Some(loan) =
+                            super::contracts::field_loan(self.st, self.tys, &self.deeds, p)?
+                    {
+                        subst.push((q.name.clone(), c::tree::tree(self.st, loan.snapshot)));
+                        largs[at] = Some(loan.arg);
+                        continue;
+                    }
                     let (x, mode) = super::contracts::written_record(p)?;
                     if mode != q.mode {
                         return unsupported(node, "a record passed in another mode");

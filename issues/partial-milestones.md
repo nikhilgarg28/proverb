@@ -218,6 +218,10 @@ conversion. The caller cannot supply a representation witness.
   validation. Keep the loan on the parent until the call returns.
 - [x] Include nested permission state in the parent snapshot. Recover
   the exact equation when opening without duplicating the authority.
+- [x] Pass a shared child permission to checked runtime and erased
+  calls. Preserve the exact saved state through the return proof.
+- [x] Prove storage agreement for two possibly aliased borrows in
+  the heap model without assuming joint ownership of two fractions.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1407,3 +1411,28 @@ All 549 Lean behavior examples passed. The 20 Rust Core tests covered
 861 exported cases. All 15 source test groups and 24 selected driver
 and replay tests passed, including ordinary moves followed by conversion
 after repair. Workspace Clippy passed.
+
+### 2026-12-14, shared child permissions
+
+Both ordinary and erased calls can take a shared child of a live
+permission record. The checker finds the parent's proof tying that
+child to the saved snapshot. Neither a sibling's evidence nor a
+standalone description works. The parent stays reserved during the
+call. Only explicit field loans select these child permissions.
+
+Initially the checker lost the child's type when substituting a
+projection in a returned proof. Both kernels now recover the shape from
+the field's declared logical type. All seven focused Lean exports had
+the expected results. I stopped an earlier full run when the returned
+proof case revealed this gap. The previous snapshot revision passed
+549 behavior cases, 122 deed comparisons and 652 JSON round trips.
+The new Rust suite passed its 20 tests over 868 exported examples,
+16 source test groups, 25 driver and replay tests and workspace Clippy.
+
+The separate Lean heap model now proves that two shared permissions
+at a common cell and fraction describe the same typed state. A single
+exclusive deed can be read twice without counting it twice. Joining
+that deed with itself would violate validity. The HeapCharter target
+built successfully. The model proof uses classical reasoning and is
+not a proof term exported to the program checker. No assumption about
+a user's heap or charter has been added.

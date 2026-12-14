@@ -10023,6 +10023,42 @@ fn f(p: Ptr<u64>, r: &Receipt(p.addr)) -> u32 { read(p, &r) }
 }
 
 #[test]
+fn partial_values_storage_borrowed_child_carries_its_own_state() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("read.prvb", s);
+        w.run(&["check", "read.prvb", "--chapter13"])
+    };
+    let cell = include_str!("../../elab/tests/borrowed-slot.prvb");
+    let contract = include_str!("../../elab/tests/borrowed-wrapper.prvb");
+    for good in [contract, cell] {
+        let out = check(good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    let stale = cell.replace(
+        "matches!(w.storage.state, Slot::Empty)",
+        "matches!(w.storage.state, Slot::Full(_))",
+    );
+    let moved = cell.to_owned()
+        + r#"
+logic fn forward<T: ?Discard, id: CellId, addr: Addr>(w: Wrapper<T>(id, addr))
+    -> Wrapper<T>(id, addr) {
+    let transferred = w;
+    let _known = see(&w.storage);
+    transferred
+}
+"#;
+    for (bad, code) in [(stale, "P0312"), (moved, "P0310")] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{bad}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
 fn partial_values_storage_wrappers_keep_the_inner_permission() {
     let w = Workspace::new();
     let check = |s: &str| {

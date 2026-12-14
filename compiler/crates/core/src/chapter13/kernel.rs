@@ -3374,9 +3374,9 @@ impl<'p> Kernel<'p> {
         self.program.records.iter().find(|r| r.name == name)
     }
 
-    /// A deed has no public state. The record supplies its asset and
-    /// stake, the permission environment supplies the current snapshot.
-    pub(super) fn deed_field(
+    /// Determine a field's type and state from a live parent. Neither
+    /// the caller nor the callee gets to choose the saved snapshot.
+    pub(super) fn borrowed_field(
         &self,
         st: &mut Store,
         parent: &LogicalTy,
@@ -3386,11 +3386,8 @@ impl<'p> Kernel<'p> {
         let LogicalTy::Perm { name, indices } = parent else {
             return None;
         };
-        if self.record("Deed").is_some() {
-            return None;
-        }
-        let ty = self.record(name)?.deed_field(st, indices, snap, field)?;
-        Some((ty, c(st, "PUnit.unit", &[1])))
+        self.record(name)?
+            .borrowed_field(st, indices, snap, field, |n| self.record(n))
     }
 
     pub fn perm_snap(&self, st: &mut Store, a: &LogicalTy) -> LogicalTy {
@@ -4679,16 +4676,23 @@ impl PermRecord {
     /// Substitute the record indices and its current state simultaneously.
     /// Earlier proof and permission fields are unavailable under a borrow.
     /// Never capture a caller's variable with the same name as such a field.
-    pub fn deed_field(
+    pub fn borrowed_field<'a>(
         &self,
         st: &mut Store,
         indices: &[Tm],
         snap: Tm,
         field: &str,
-    ) -> Option<LogicalTy> {
+        record: impl Fn(&str) -> Option<&'a PermRecord>,
+    ) -> Option<(LogicalTy, Tm)> {
         let d = lookup(&self.fields, field)?;
-        if !matches!(d, LogicalTy::Perm { name, .. } if name == "Deed")
-            || indices.len() != self.indices.len()
+        let LogicalTy::Perm {
+            name: child,
+            indices: args,
+        } = d
+        else {
+            return None;
+        };
+        if indices.len() != self.indices.len()
             || d.any_var(st, &|x| self.fields.iter().any(|(f, _)| x == f))
         {
             return None;
@@ -4704,7 +4708,33 @@ impl PermRecord {
                 .iter()
                 .map(|(x, _)| (x.clone(), mk::field(st, snap, x))),
         );
-        Some(d.subst(st, &subst))
+        let ty = d.subst(st, &subst);
+        if child == "Deed" {
+            return record(child)
+                .is_none()
+                .then(|| (ty, c(st, "PUnit.unit", &[1])));
+        }
+        // A child record's snapshot must be linked to the owned child
+        // by an actual checked field of this parent. Inspect the original
+        // binders before substitution so a sibling cannot witness the loan.
+        let inner = record(child)?;
+        if inner.indices.len() != args.len() {
+            return None;
+        }
+        let shape = record_shape(st, inner, args);
+        let shape = mk::shape_ty(st, shape);
+        let held = mk::var(st, field);
+        let (saved, _) = self.values.iter().find(|(x, t)| {
+            if *t != shape {
+                return false;
+            }
+            let value = mk::var(st, x);
+            let link = LogicalTy::Ty {
+                r#type: eq(st, shape, held, value),
+            };
+            self.fields.iter().any(|(_, f)| f == &link)
+        })?;
+        Some((ty, mk::field(st, snap, saved)))
     }
 }
 
@@ -5181,9 +5211,15 @@ impl Lo<'_> {
                 let Some((_, fields)) = self.record(s) else {
                     return Err(format!("a field {f} of a value that is not a struct"));
                 };
-                lookup(&fields, f)
-                    .map(|s| (*s, k))
-                    .ok_or_else(|| format!("no field {f}"))
+                let &s = lookup(&fields, f).ok_or_else(|| format!("no field {f}"))?;
+                // A saved record snapshot is a logical value field.
+                // Retain its declared shape through call substitution.
+                if let ShapeView::Scalar { r#type } = self.st.shape_view(s)
+                    && let View::ShapeTy { s: inner } = self.st.tm_view(r#type)
+                {
+                    return Ok((inner, k));
+                }
+                Ok((s, k))
             }
             View::SetField { t, .. } => self.shape_of(bound, t),
             // List.get E xs i h returns an E. The element type is

@@ -1211,8 +1211,12 @@ fn relay() -> u32 needs(Seat(1), Seat(2)) gives(Seat(1), Seat(2)) {
             "{charter}\n{}",
             include_str!("../tests/borrowed-storage.prvb")
         );
+        check_borrowed_source(&source);
+    }
+
+    fn check_borrowed_source(source: &str) {
         let resolved =
-            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&source));
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
         let checked = proverb_types::check_with_locals(&resolved, 1);
         assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
         let own = own_trees(&resolved, &checked).expect("typed trees");
@@ -1239,10 +1243,30 @@ logic fn recover<id: Nat>(w: Wrapper(id)) -> (t: Ticket(id), same: @(snap!(t) ==
     let Wrapper { inner } = w;
     (inner, _)
 }
+logic fn inspect<id: Nat>(t: &Ticket(id)) -> @(t.state === t.state) { _ }
+logic fn borrow<id: Nat>(w: &Wrapper(id)) -> @(w.inner.state === w.inner.state) {
+    inspect(&w.inner)
+}
+logic fn read_first<id: Nat>(w: Wrapper(id)) -> Ticket(id) {
+    let _known = inspect(&w.inner);
+    let Wrapper { inner } = w;
+    inner
+}
+fn see<id: Nat>(t: &Ticket(id)) needs(@(t.state === id)) gives(@(t.state === id)) {}
+fn relay<id: Nat>(w: &Wrapper(id))
+    needs(@(w.inner.state === id)) gives(@(w.inner.state === id)) {
+    see(&w.inner);
+}
 fn observe<id: Nat>(w: &Wrapper(id))
     needs(@(w.inner.state === id)) gives(@(w.inner.state === id)) {}
 "#;
         check_record_call(program, true);
+    }
+
+    #[test]
+    fn nested_permission_arguments_are_checked_in_both_call_modes() {
+        check_record_call(include_str!("../tests/borrowed-wrapper.prvb"), true);
+        check_borrowed_source(include_str!("../tests/borrowed-slot.prvb"));
     }
 
     #[test]

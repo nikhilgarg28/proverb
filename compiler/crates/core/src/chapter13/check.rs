@@ -1713,13 +1713,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     );
                     // Read through the live parent in L. Reserve its
                     // name, so no other argument can move or mutate it.
-                    if erased
-                        && !exclusive
+                    if !exclusive
                         && let Place::Field { p: base, f } = p
                         && let Place::Loc { x } = &**base
                         && let Some(pv) = lookup(&s.perms, x.as_str())
                     {
-                        let Some((ty, snap)) = k.deed_field(self.st, &pv.ty, pv.snap, f) else {
+                        let Some((ty, snap)) = k.borrowed_field(self.st, &pv.ty, pv.snap, f) else {
                             fail!(Rule::CheckCall, "{x}.{f} is not a deed field")
                         };
                         let wanted = k.subst(self.st, &inst, &q.ty);
@@ -1729,7 +1728,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             "the deed for {name} has another type"
                         );
                         need!(
-                            !s.pinned(x),
+                            !erased || !s.pinned(x),
                             Rule::CheckEnterPinned,
                             "the permission {x} is pinned"
                         );

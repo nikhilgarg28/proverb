@@ -1,0 +1,18 @@
+use std::perm::Fungible;
+#[derive(!Discard)]
+perm Seat(index: Nat) { fixed: @(true) }
+impl<index: Nat> Fungible for Seat(index) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+#[derive(!Discard)]
+perm Holder(row: Nat) { inside: Seat(row) }
+fn inspect<index: Nat>() needs(s: &Seat(index)) {}
+fn runtime<row: Nat>(owner: &Holder(row)) {
+    inspect() # (&owner.inside);
+}
+logic fn view<index: Nat>(pass: Seat(0)) -> Seat(0) needs(s: &Seat(index)) {
+    pass
+}
+logic fn proof<row: Nat>(owner: &Holder(row), pass: Seat(0)) -> Seat(0) {
+    view(pass) # (&owner.inside)
+}

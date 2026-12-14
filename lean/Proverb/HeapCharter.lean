@@ -220,6 +220,50 @@ theorem split_whole (x : Cell (s.Snap t)) (h : whole.Describes (2*n) x) :
 
 end Frac
 
+/-- Shared arguments may alias, even at fraction one. Distinct observations
+imply distinct stakes, so only that branch needs Validate-two. The result
+says nothing about owning the sum of the two fractions. -/
+theorem borrowed_observation {led : Ledger (Stake s den)} (inv : Inv led)
+    (x : Cell (s.Snap t)) (y : Cell (s.Snap u)) (same : key x = key y)
+    (hx : 0 < x.units) (hy : 0 < y.units)
+    (first : deed t x ∈ led s.asset) (second : deed u y ∈ led s.asset) :
+    observed t x = observed u y := by
+  apply Classical.byContradiction
+  intro different
+  have apart : deed (den := den) t x ≠ deed u y := by
+    intro h
+    have atX := congrArg (fun a => a.units (key y) (observed t x)) h
+    simp [deed, one, same, Ne.symm different] at atX
+    exact (Nat.ne_of_gt hx) atX
+  have both := validate_two_borrowed inv first second apart
+  unfold deed at both
+  rw [same] at both
+  exact different (agreement hx hy both).1
+
+/-- At one logical identity and fraction the entire storage description
+agrees, including the tag and the exact payload. No equality or decidable
+comparison on the payload is required from the program. -/
+theorem borrowed_same {led : Ledger (Stake s den)} (inv : Inv led)
+    {f : Frac} (x y : Cell (s.Snap t)) (same : key x = key y)
+    (hx : f.Describes den x) (hy : f.Describes den y)
+    (first : deed t x ∈ led s.asset) (second : deed t y ∈ led s.asset) : x = y := by
+  have obs := borrowed_observation inv x y same hx.2.1 hy.2.1 first second
+  have units := Nat.eq_of_mul_eq_mul_left hx.1 (hx.2.2.2.trans hy.2.2.2.symm)
+  cases x
+  cases y
+  simp [key] at same
+  simp [observed] at obs
+  simp only at units
+  simp [same, units, obs]
+
+/-- A single exclusive deed can be inspected twice. Treating those two
+reads as separately owned shares would contradict validity. -/
+theorem exclusive_self_join_invalid (x : Cell (s.Snap t)) (ex : Exclusive den x) :
+    ¬valid (join (deed (den := den) t x) (deed t x)) := by
+  intro both
+  have pos : 0 < x.units := ex.1.symm ▸ ex.2
+  exact no_other_share ex (fractions_agree x x rfl pos pos both)
+
 theorem split_halves (x : Cell (s.Snap t)) (ex : Exclusive (2*n) x)
     (w : World (Stake s (2*n))) (rest : List (Stake s (2*n)))
     (owned : (w.ledger s.asset).Perm (deed t x :: rest)) :
