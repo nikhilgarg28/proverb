@@ -225,6 +225,17 @@ fn made(width: u32) -> Result<(Store, c::Program, proverb_elab::from_typed::Env)
             .ok_or_else(|| format!("no {width}-bit target"))?,
         ..proverb_target::Target::host()
     };
+    let (resolved, checked) = checked_source(target)?;
+    let mut st = c::new_store();
+    let (program, env) = proverb_elab::from_source::std_library(&mut st, &resolved, &checked)?;
+    // Only erasure reads a library body again.
+    let program = program.stored_library(&mut st)?;
+    Ok((st, program, env))
+}
+
+fn checked_source(
+    target: proverb_target::Target,
+) -> Result<(proverb_resolve::Resolved, proverb_types::Checked), String> {
     // The library as every build resolves it (its own module tree), beside
     // one package: only a world with a package beside the library names
     // the library's declarations for elaboration.
@@ -234,25 +245,22 @@ fn made(width: u32) -> Result<(Store, c::Program, proverb_elab::from_typed::Env)
         &Default::default(),
     )
     .map_err(|e| format!("the package beside the library: {e}"))?;
+    let prefix = prefix(target);
     let resolved = proverb_resolve::resolve_organized_beside(
-        &proverb_resolve::StdPrefix::organized(target, 0),
+        &prefix.resolved,
         vec![script.source],
         script.parsed,
         script.modules.into_iter().map(Some).collect(),
         vec![proverb_resolve::CrateEdges::default()],
         0,
     );
-    let checked = proverb_types::check_with_locals(&resolved, 1);
+    // Reuse the same signatures as a client. A cold sysroot must still
+    // type-check every library body before it can be stored.
+    let checked = proverb_types::check_with_prefix(&prefix.types, &resolved, 0, true, target);
     if resolved.errors() > 0 || checked.errors() > 0 {
         return Err("the standard library does not resolve and type check".into());
     }
-    // checked here, so stored without its proofs (only erasure reads a
-    // library body again)
-    let mut st = c::new_store();
-    let program = proverb_elab::from_source::std_library(&mut st, &resolved, &checked, width)?
-        .stored_library(&mut st)?;
-    let env = proverb_elab::from_source::std_env(&mut st, &resolved, &checked, width)?;
-    Ok((st, program, env))
+    Ok((resolved, checked))
 }
 
 impl Library {
@@ -346,6 +354,27 @@ fn decode(bytes: Bytes, width: u32) -> Option<Library> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn building_with_the_prefix_keeps_every_standard_library_body() {
+        for width in WIDTHS {
+            let target = proverb_target::Target {
+                pointer_width: proverb_target::PointerWidth::from_bits(width).unwrap(),
+                ..proverb_target::Target::host()
+            };
+            let (resolved, checked) = checked_source(target).unwrap();
+            assert_eq!(checked.sigs.target, target);
+            let whole = proverb_types::check_for_target(&resolved, 1, true, target);
+            assert_eq!(whole.errors(), 0, "{}", whole.render(&resolved));
+            let every = proverb_types::typed_out::emit_std_named(&resolved, &whole);
+            let prefix = proverb_types::typed_out::emit_std_named(&resolved, &checked);
+            assert!(!every.is_empty());
+            assert_eq!(every.len(), prefix.len());
+            for (expected, actual) in every.into_iter().zip(prefix) {
+                assert_eq!(expected, actual, "{}", expected.1);
+            }
+        }
+    }
 
     fn round_trip(library: &Library) {
         let bytes = library.write(64).unwrap();
