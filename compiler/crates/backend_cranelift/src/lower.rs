@@ -1231,7 +1231,15 @@ impl Lower<'_, '_> {
                 let dst = self.operand(dst).value;
                 let src = self.operand(src).value;
                 let n = self.operand(n).value;
+                // A zero-sized generic value can have a null address.
+                // libc memcpy requires valid pointers even for length zero.
+                let copy = self.b.create_block();
+                let done = self.b.create_block();
+                self.b.ins().brif(n, copy, &[], done, &[]);
+                self.b.switch_to_block(copy);
                 self.b.call_memcpy(self.shared.target, dst, src, n);
+                self.b.ins().jump(done, &[]);
+                self.b.switch_to_block(done);
             }
             Stmt::Block(ss) => {
                 for &s in ss {
