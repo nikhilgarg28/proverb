@@ -555,7 +555,6 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
         }
     }
     let mut options = Options::parse(Mode::Check, &build)?;
-    options.chapter13 = true;
     if flags.session || options.json {
         flags.json = true;
         options.json = true;
