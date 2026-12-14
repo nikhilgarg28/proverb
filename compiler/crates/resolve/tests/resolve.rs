@@ -452,3 +452,35 @@ fn resolving_beside_the_prefix_is_resolving_with_the_library() {
         }
     }
 }
+
+#[test]
+fn comparison_derives_do_not_depend_on_file_order() {
+    let files = "// file: a.prvb
+        #[model(derive(PartialEquiv, Equiv))]
+        struct Item<T> { value: T }
+// file: b.prvb
+        #[model(derive(PartialEquiv))]
+        struct Other { value: u32 }";
+    let collect = |swapped| {
+        let mut sources = PackageSource::from_example(files);
+        if swapped {
+            sources[0].files.reverse();
+        }
+        let resolved = resolve(sources);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let mut generated = resolved
+            .world
+            .files
+            .iter()
+            .filter(|file| file.comparison_start.is_some())
+            .map(|file| (&file.path, &file.text))
+            .collect::<Vec<_>>();
+        generated.sort();
+        assert_eq!(generated.len(), 2);
+        generated
+            .into_iter()
+            .map(|(_, text)| text.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(collect(false), collect(true));
+}
