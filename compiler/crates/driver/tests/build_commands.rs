@@ -4514,10 +4514,38 @@ fn test_build_json_includes_diagnostics_and_never_runs_a_guest() {
         assert!(
             events(&rejected).iter().any(|d| {
                 d["code"] == "P0018"
+                    && d["message"] == "a test must be a module-level function"
+                    && d["help"][0]["text"]
+                        .as_str()
+                        .is_some_and(|h| h.contains("#[test]"))
                     && d["file"]
                         .as_str()
                         .is_some_and(|f| f.ends_with("src/lib.prvb"))
             }),
+            "{}",
+            text(&rejected)
+        );
+        w.write(
+            "src/lib.prvb",
+            "struct Bad {} #[test] fn wrong() -> Bad { Bad {} }",
+        );
+        let rejected = w.run(&args);
+        assert_eq!(rejected.status.code(), Some(1), "{}", text(&rejected));
+        assert!(
+            events(&rejected).iter().any(|d| {
+                d["code"] == "P0904"
+                    && d["message"].as_str().is_some_and(|m| {
+                        m.contains("test result does not implement std::test::Termination")
+                    })
+            }),
+            "{}",
+            text(&rejected)
+        );
+        w.write("src/lib.prvb", "#[test] fn wrong(x: u32) {}");
+        let rejected = w.run(&args);
+        assert_eq!(rejected.status.code(), Some(1), "{}", text(&rejected));
+        assert!(
+            !text(&rejected).contains("test result does not implement"),
             "{}",
             text(&rejected)
         );
