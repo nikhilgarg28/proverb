@@ -31,3 +31,11 @@ the derive and needs compiler support for generating that implementation.
 The compiler now generates the requested model relation in
 `structural-written-eq`. Its separate `Structural` bound remains unresolved.
 The local `Opt` example still requests no model relation.
+
+### 2026-12-14, PR #242
+
+The driver test `chapter13_decided_examples_with_current_model_and_move_rules`
+checks P0225 on the original program and successful checking after adding
+only `#[model(derive(PartialEquiv))]` to a temporary copy of the enum.
+This is the smallest tested change to restore the example's intended
+coverage. The decision on editing the fixture remains open.
