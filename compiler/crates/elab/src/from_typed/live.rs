@@ -214,7 +214,7 @@ pub(super) fn deliver(
     replay: Option<Replay<'_>>,
     mut publish: impl FnMut(usize, Elaborated) -> R<()>,
 ) -> R<()> {
-    let key = |i: usize| {
+    let resolve = |i: usize| {
         let d = &decls[i];
         ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0))
             .unwrap_or_else(|| *blake3::hash(d.path_of(d.path).as_bytes()).as_bytes())
@@ -230,9 +230,10 @@ pub(super) fn deliver(
     let mut streamed = 0;
     let mut ready = Vec::with_capacity(if previous.is_some() { decls.len() } else { 0 });
     let mut missing = Vec::new();
-    // Validation already resolves every key on a warm pass. Record just
-    // the missing jobs, using their dense dispatch positions. A request
-    // for a retained declaration then misses without scanning the queue.
+    // Cache the forward keys while building the reverse mapping. Only
+    // missing jobs receive dispatch positions. The reducer reuses these
+    // keys for both retained and fresh entries.
+    let mut keys = Vec::new();
     let mut positions = FxMap::default();
     if let Some(old) = &mut previous {
         let mut slots = staged
@@ -242,7 +243,10 @@ pub(super) fn deliver(
         for (i, d) in decls.iter().enumerate() {
             // The key only locates a candidate. Equality includes all
             // types, paths, evidence, syntax node IDs and file identity.
-            let identity = key(i);
+            let identity = resolve(i);
+            if schedule.requests.is_some() {
+                keys.push(identity);
+            }
             let hit = old.items.remove(&identity).and_then(|mut entry| {
                 // A prepared result belongs to this exact source occurrence.
                 let prepared = slots
@@ -269,7 +273,16 @@ pub(super) fn deliver(
             }
             ready.push(hit);
         }
+    } else if schedule.requests.is_some() {
+        positions.reserve(decls.len());
+        keys.reserve(decls.len());
+        for i in 0..decls.len() {
+            let identity = resolve(i);
+            keys.push(identity);
+            positions.insert(identity, i);
+        }
     }
+    let key = |i: usize| keys.get(i).copied().unwrap_or_else(|| resolve(i));
     drop(staged);
     let count = if previous.is_some() {
         missing.len()
@@ -316,7 +329,7 @@ pub(super) fn deliver(
     if count != 0 {
         let shared = Arc::new(std::mem::take(st));
         *st = Store::over_sealed(shared.clone());
-        // Cold passes and duplicate keys retain the general picker.
+        // Duplicate identities retain the general multi-job picker.
         let locate = |identity: &[u8; 32]| positions.get(identity).copied();
         schedule.ordered_indexed(
             count,
