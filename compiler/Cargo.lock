@@ -1166,7 +1166,6 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "postcard",
- "proverb-core",
  "proverb-resolve",
  "proverb-syntax",
  "proverb-target",

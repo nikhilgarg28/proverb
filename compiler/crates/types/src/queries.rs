@@ -1,19 +1,16 @@
-//! Private generic queries over source identity. This is not elaboration or a
-//! checked executable core program. The query engine is shared with core, while
-//! the Lean frontend independently adapts its CST metadata to the Lean engine.
+//! Private generic queries over source identity. The source solver only
+//! consumes declaration metadata. Chapter 13 checks emitted evidence independently.
+mod declarations;
+mod environment;
+mod matching;
+mod model;
+mod substitute;
 use crate::items::{
     AdtKind, FnSig, Generic, GenericKind, ImplId, Reader, Sigs, TraitApplication, last_segment,
     std_name,
 };
 use crate::ty::{IntTy, Kind, Std, Store, Ty};
-use proverb_core::{
-    generics::{
-        declarations,
-        environment::{Environment, Evidence, Scope},
-        matching,
-    },
-    syntax as core,
-};
+use environment::{Environment, Evidence, Scope};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
 use proverb_syntax::Kind as K;
 
@@ -56,8 +53,8 @@ const ARROW: &str = "source arrow";
 /// The trait solver's name for `Alive(k)`, a permission with one index.
 const ALIVE: &str = "source permission Alive";
 /// A lending scope's key `k`, of the opaque logical type `id`, as an index.
-fn scope_term(scope: u32, id: ItemId) -> core::Term {
-    core::Term::Const(format!("source scope {scope} {}", id.0))
+fn scope_term(scope: u32, id: ItemId) -> model::Term {
+    model::Term::Scope(scope, id)
 }
 
 /// The atom a logical type is to the trait solver: a logical value is
@@ -149,7 +146,7 @@ impl Clone for CheckedPrograms {
 }
 
 /// Each trait of `impls` with the names of its implementations there.
-fn impls_by_trait(impls: &[core::ImplDecl]) -> Vec<(String, Vec<String>)> {
+fn impls_by_trait(impls: &[model::ImplDecl]) -> Vec<(String, Vec<String>)> {
     let mut out: Vec<(String, Vec<String>)> = vec![];
     for d in impls {
         let t = &d.application.name;
@@ -165,30 +162,25 @@ struct Builder<'a, 'r, S> {
     reader: &'a Reader<'r>,
     sigs: &'a Sigs,
     store: &'a S,
-    program: core::Program,
+    program: model::Declarations,
     impl_sources: Vec<ImplId>,
     pending: Vec<Dependency>,
     seen: Vec<Dependency>,
 }
 fn structure(
     name: String,
-    fields: Vec<(String, core::Ty)>,
+    fields: Vec<(String, model::Ty)>,
     copy: bool,
     linear: bool,
-) -> core::StructDecl {
-    core::StructDecl {
-        representation: core::StructRepresentation::Ordinary,
-        model_origin: None,
+) -> model::StructDecl {
+    model::StructDecl {
         name,
-        linkage: core::Linkage::Internal,
         fields,
         copy,
-        plain: !linear,
         linear,
-        invariants: vec![],
     }
 }
-fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<core::TypeParameter>> {
+fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParameter>> {
     let mut parameters = Vec::new();
     for (index, p) in ps.iter().enumerate() {
         if p.opaque_index.is_some() {
@@ -197,7 +189,7 @@ fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<core::TypeParamet
         if p.kind != GenericKind::Type {
             return Err("unrepresented logical or constant query parameter".into());
         }
-        parameters.push(core::TypeParameter {
+        parameters.push(model::TypeParameter {
             name: parameter(trait_scope, index as u32),
             copy: p.copy,
             discard: !p.maybe_linear,
@@ -212,18 +204,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             reader,
             sigs,
             store,
-            program: core::Program {
-                logical_definitions: Vec::new(),
-                generics: core::GenericDeclarations::default(),
-                target: None,
-                type_exports: vec![],
-                structs: vec![],
-                enums: vec![],
-                perms: vec![],
-                fns: vec![],
-                scopes: vec![],
-                statics: vec![],
-            },
+            program: model::Declarations::default(),
             impl_sources: vec![],
             pending: vec![],
             seen: vec![],
@@ -246,7 +227,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(Scope {
             parameters: parameters(&scope.generics, trait_scope)?,
             bounds,
-            ..Scope::default()
         })
     }
     /// Every type has a model (`logic.model`): a type parameter in scope
@@ -255,7 +235,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         &mut self,
         generics: &[Generic],
         trait_scope: bool,
-    ) -> Result<Vec<core::TraitApplication>> {
+    ) -> Result<Vec<model::TraitApplication>> {
         let Some(model) = self.sigs.model_trait else {
             return Ok(vec![]);
         };
@@ -265,9 +245,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 continue;
             }
             self.require(Dependency::Trait(model));
-            out.push(core::TraitApplication {
+            out.push(model::TraitApplication {
                 name: trait_name(model),
-                receiver: core::Ty::Param(parameter(trait_scope, index as u32)),
+                receiver: model::Ty::Param(parameter(trait_scope, index as u32)),
                 types: vec![],
                 indices: vec![],
             });
@@ -277,16 +257,16 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     /// A bound on a type parameter is met by its model too: a trait's
     /// logic members are read over each type's model (`logic.model`), so
     /// a logic function called at `<T as Model>::M` uses `T`'s bound.
-    fn model_images(&self, bounds: &[core::TraitApplication]) -> Vec<core::TraitApplication> {
+    fn model_images(&self, bounds: &[model::TraitApplication]) -> Vec<model::TraitApplication> {
         let Some(model) = self.sigs.model_trait else {
             return vec![];
         };
         let model_name = trait_name(model);
         bounds
             .iter()
-            .filter(|b| b.name != model_name && matches!(b.receiver, core::Ty::Param(_)))
-            .map(|b| core::TraitApplication {
-                receiver: core::Ty::Assoc(
+            .filter(|b| b.name != model_name && matches!(b.receiver, model::Ty::Param(_)))
+            .map(|b| model::TraitApplication {
+                receiver: model::Ty::Assoc(
                     model_name.clone(),
                     Box::new(b.receiver.clone()),
                     vec![],
@@ -301,16 +281,16 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     fn require(&mut self, d: Dependency) {
         self.pending.push(d);
     }
-    fn encode(&mut self, t: Ty, trait_scope: bool) -> Result<core::Ty> {
+    fn encode(&mut self, t: Ty, trait_scope: bool) -> Result<model::Ty> {
         Ok(match self.store.read_kind(t) {
             Kind::Int(i) => {
                 self.require(Dependency::Atom(i.name().into()));
-                core::Ty::Named(atom_name(i.name()))
+                model::Ty::Named(atom_name(i.name()))
             }
             Kind::Float(w) => {
                 let n = format!("f{w}");
                 self.require(Dependency::Atom(n.clone()));
-                core::Ty::Named(atom_name(&n))
+                model::Ty::Named(atom_name(&n))
             }
             Kind::Char | Kind::Never => {
                 let n = if self.store.read_kind(t) == Kind::Char {
@@ -319,30 +299,30 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     "!"
                 };
                 self.require(Dependency::Atom(n.into()));
-                core::Ty::Named(atom_name(n))
+                model::Ty::Named(atom_name(n))
             }
-            Kind::Bool => core::Ty::Bool,
+            Kind::Bool => model::Ty::Bool,
             Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof => {
                 let n = logical_atom(self.store.read_kind(t));
                 self.require(Dependency::Atom(n.into()));
-                core::Ty::Named(atom_name(n))
+                model::Ty::Named(atom_name(n))
             }
             Kind::Arrow(a, b) => {
                 self.require(Dependency::Arrow);
-                core::Ty::Apply(
+                model::Ty::Apply(
                     ARROW.into(),
                     vec![self.encode(a, trait_scope)?, self.encode(b, trait_scope)?],
                     vec![],
                 )
             }
-            Kind::Param(i) => core::Ty::Param(parameter(trait_scope, i)),
+            Kind::Param(i) => model::Ty::Param(parameter(trait_scope, i)),
             Kind::Tuple(l) => {
                 let n = self.store.read_len(l);
                 if n == 0 {
-                    core::Ty::Unit
+                    model::Ty::Unit
                 } else {
                     self.require(Dependency::Tuple(n));
-                    core::Ty::Apply(
+                    model::Ty::Apply(
                         format!("source tuple {n}"),
                         (0..n)
                             .map(|i| self.encode(self.store.read_at(l, i), trait_scope))
@@ -363,7 +343,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     let argument = self.store.read_at(l, i);
                     if let Some(opaque) = binder.opaque_index {
                         indices.push(match self.store.read_kind(argument) {
-                            Kind::Param(index) => core::Term::Var(parameter(trait_scope, index)),
+                            Kind::Param(index) => model::Term::Var(parameter(trait_scope, index)),
                             Kind::ScopedIndex(scope, actual) if opaque == actual => {
                                 scope_term(scope, actual)
                             }
@@ -373,7 +353,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         types.push(self.encode(argument, trait_scope)?);
                     }
                 }
-                core::Ty::Apply(data_name(id), types, indices)
+                model::Ty::Apply(data_name(id), types, indices)
             }
             Kind::Associated(id, member, l) => {
                 let tr = self
@@ -397,7 +377,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 }
                 let name = a.name.clone();
                 self.require(Dependency::Trait(id));
-                core::Ty::Assoc(
+                model::Ty::Assoc(
                     trait_name(id),
                     Box::new(self.encode(self.store.read_at(l, 0), trait_scope)?),
                     (1..self.store.read_len(l))
@@ -410,23 +390,23 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             }
             Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => {
                 self.require(Dependency::Root(s.name()));
-                core::Ty::Named(root_name(s.name()))
+                model::Ty::Named(root_name(s.name()))
             }
             // a permission with one index (`perm Alive(k: Lifetime)`)
             Kind::Std(Std::Alive, l) if self.store.read_len(l) == 1 => {
                 let key = match self.store.read_kind(self.store.read_at(l, 0)) {
-                    Kind::Param(index) => core::Term::Var(parameter(trait_scope, index)),
+                    Kind::Param(index) => model::Term::Var(parameter(trait_scope, index)),
                     Kind::ScopedIndex(scope, id) => scope_term(scope, id),
                     _ => return Err("unrepresented source logical index".into()),
                 };
                 self.require(Dependency::Alive);
-                core::Ty::Apply(ALIVE.into(), vec![], vec![key])
+                model::Ty::Apply(ALIVE.into(), vec![], vec![key])
             }
-            Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => core::Ty::Ptr(Box::new(
+            Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Box::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
             )),
-            Kind::Array(t, Some(n)) => core::Ty::Array(Box::new(self.encode(t, trait_scope)?), n),
-            Kind::Slice(t) => core::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
+            Kind::Array(t, Some(n)) => model::Ty::Array(Box::new(self.encode(t, trait_scope)?), n),
+            Kind::Slice(t) => model::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
             Kind::FnPtr(l, r, ext) => {
                 let n = self.store.read_len(l);
                 let mut params = Vec::with_capacity(n);
@@ -434,20 +414,24 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     let p = self.store.read_at(l, i);
                     params.push(match self.store.read_kind(p) {
                         Kind::Lent(p, m) if !ext => (
-                            if m { core::Mode::Mut } else { core::Mode::Shr },
+                            if m {
+                                model::Mode::Mut
+                            } else {
+                                model::Mode::Shr
+                            },
                             self.encode(p, trait_scope)?,
                         ),
                         Kind::Lent(..) => {
                             return Err("source query contains a lent extern parameter".into());
                         }
-                        _ => (core::Mode::Val, self.encode(p, trait_scope)?),
+                        _ => (model::Mode::Val, self.encode(p, trait_scope)?),
                     });
                 }
                 let ret = Box::new(self.encode(r, trait_scope)?);
                 if ext {
-                    core::Ty::ExternFn(params.into_iter().map(|(_, p)| p).collect(), ret)
+                    model::Ty::ExternFn(params.into_iter().map(|(_, p)| p).collect(), ret)
                 } else {
-                    core::Ty::FnPtr(params, ret)
+                    model::Ty::FnPtr(params, ret)
                 }
             }
             _ => return Err("source query contains an unresolved or unrepresented type".into()),
@@ -457,7 +441,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         &mut self,
         a: &TraitApplication,
         trait_scope: bool,
-    ) -> Result<core::TraitApplication> {
+    ) -> Result<model::TraitApplication> {
         self.require(Dependency::Trait(a.interface));
         // a bound written with logical arguments (`T: Tagged<a>`) holds them
         // in place: they are its indices
@@ -482,7 +466,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 types.push(self.encode(t, trait_scope)?);
             }
         }
-        Ok(core::TraitApplication {
+        Ok(model::TraitApplication {
             name: trait_name(a.interface),
             receiver: self.encode(a.receiver, trait_scope)?,
             types,
@@ -490,9 +474,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         })
     }
     /// An opaque logical index (`k: Lifetime`): a parameter or a scope's key.
-    fn index_term(&self, t: Ty, trait_scope: bool) -> Result<core::Term> {
+    fn index_term(&self, t: Ty, trait_scope: bool) -> Result<model::Term> {
         match self.store.read_kind(t) {
-            Kind::Param(index) => Ok(core::Term::Var(parameter(trait_scope, index))),
+            Kind::Param(index) => Ok(model::Term::Var(parameter(trait_scope, index))),
             Kind::ScopedIndex(scope, actual) => Ok(scope_term(scope, actual)),
             _ => Err("unrepresented source logical index".into()),
         }
@@ -501,7 +485,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         &mut self,
         bs: &[TraitApplication],
         trait_scope: bool,
-    ) -> Result<Vec<core::TraitApplication>> {
+    ) -> Result<Vec<model::TraitApplication>> {
         bs.iter()
             .map(|b| self.application(b, trait_scope))
             .collect()
@@ -620,7 +604,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             {
                 self.written_bound(t.file, b.index())?;
             }
-            associated.push(core::AssociatedDecl {
+            associated.push(model::AssociatedDecl {
                 name: a.name.clone(),
                 indices: vec![],
                 copy: a.copy,
@@ -628,18 +612,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 bounds: self.bounds(&a.bounds, true)?,
             });
         }
-        self.program.generics.traits.push(core::TraitDecl {
-            charter: false,
-            charter_asset: None,
-            logical_interface: None,
-            logical_models: vec![],
-            logical_self_snapshot: false,
+        self.program.traits.push(model::TraitDecl {
             name: trait_name(id),
             parameters: ps,
             indices: trait_indices,
             bounds,
             associated,
-            members: vec![],
         });
         // Every candidate is represented, including unused implementations.
         // Every type has a model (`types.logical.model`): `Model` is met
@@ -715,30 +693,27 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 {
                     return Err("unrepresented associated definition".into());
                 }
-                associated.push(core::AssociatedDefinition {
+                associated.push(model::AssociatedDefinition {
                     name: a.name.clone(),
                     indices: vec![],
                     value: self.encode(a.value.ok_or("missing associated definition")?, false)?,
                 });
             }
             for (name, value) in &imp.inherited {
-                associated.push(core::AssociatedDefinition {
+                associated.push(model::AssociatedDefinition {
                     name: name.clone(),
                     indices: vec![],
                     value: self.encode(*value, false)?,
                 });
             }
             self.impl_sources.push(*selected);
-            self.program.generics.impls.push(core::ImplDecl {
-                logical_witness: None,
+            self.program.impls.push(model::ImplDecl {
                 name: format!("source implementation {i}"),
                 parameters: ps,
                 indices,
                 application: app,
                 bounds,
-                equalities: vec![],
                 associated,
-                members: vec![],
             });
         }
         Ok(())
@@ -757,17 +732,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         {
             self.generic_bounds(a.file, &a.generics)?;
             let bounds = self.bounds(&a.bounds, false)?;
-            self.program
-                .generics
-                .permissions
-                .push(core::GenericPermissionDecl {
-                    name: data_name(id),
-                    parameters: parameters(&a.generics, false)?,
-                    indices: vec![],
-                    discard: false,
-                    bounds,
-                    layout: None,
-                });
+            self.program.permissions.push(model::GenericPermissionDecl {
+                name: data_name(id),
+                parameters: parameters(&a.generics, false)?,
+                indices: vec![],
+                discard: false,
+                bounds,
+            });
             return Ok(());
         }
         // a logical value field (`captured: ModelOf<T>`) holds nothing at
@@ -833,7 +804,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 fields.push((format!("{}:{i}", v.name), self.encode(*t, false)?));
             }
         }
-        self.program.generics.structs.push(core::GenericStructDecl {
+        self.program.structs.push(model::GenericStructDecl {
             parameters,
             indices: a
                 .generics
@@ -863,30 +834,24 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             Dependency::Data(id) => self.data_decl(id)?,
             Dependency::Atom(n) => {
                 self.program
-                    .structs
+                    .atoms
                     .push(structure(atom_name(&n), vec![], true, false))
             }
             Dependency::Root(n) => {
                 self.program
-                    .structs
+                    .atoms
                     .push(structure(root_name(n), vec![], false, true))
             }
-            Dependency::Alive => {
-                self.program
-                    .generics
-                    .permissions
-                    .push(core::GenericPermissionDecl {
-                        name: ALIVE.into(),
-                        parameters: vec![],
-                        indices: vec!["k".into()],
-                        discard: false,
-                        bounds: vec![],
-                        layout: None,
-                    })
-            }
-            Dependency::Arrow => self.program.generics.structs.push(core::GenericStructDecl {
+            Dependency::Alive => self.program.permissions.push(model::GenericPermissionDecl {
+                name: ALIVE.into(),
+                parameters: vec![],
+                indices: vec!["k".into()],
+                discard: false,
+                bounds: vec![],
+            }),
+            Dependency::Arrow => self.program.structs.push(model::GenericStructDecl {
                 parameters: (0..2)
-                    .map(|i| core::TypeParameter {
+                    .map(|i| model::TypeParameter {
                         name: parameter(false, i),
                         copy: false,
                         discard: false,
@@ -896,9 +861,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 bounds: vec![],
                 definition: structure(ARROW.into(), vec![], true, false),
             }),
-            Dependency::Tuple(n) => self.program.generics.structs.push(core::GenericStructDecl {
+            Dependency::Tuple(n) => self.program.structs.push(model::GenericStructDecl {
                 parameters: (0..n)
-                    .map(|i| core::TypeParameter {
+                    .map(|i| model::TypeParameter {
                         name: parameter(false, i as u32),
                         copy: false,
                         discard: false,
@@ -909,7 +874,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 definition: structure(
                     format!("source tuple {n}"),
                     (0..n)
-                        .map(|i| (i.to_string(), core::Ty::Param(parameter(false, i as u32))))
+                        .map(|i| (i.to_string(), model::Ty::Param(parameter(false, i as u32))))
                         .collect(),
                     true,
                     false,
@@ -950,18 +915,18 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         // what an earlier program checked of the same traits and
         // implementations holds here: the same verdicts, in the same order
         let parts = &self.sigs.checked_programs.1;
-        let traits = impls_by_trait(&self.program.generics.impls);
+        let traits = impls_by_trait(&self.program.impls);
         let coherent = parts
             .lock()
             .is_ok_and(|p| traits.iter().all(|t| p.coherent.contains(t)));
         if !coherent {
-            matching::check_coherence(&self.program.generics.impls)?;
+            matching::check_coherence(&self.program.impls)?;
             if let Ok(mut p) = parts.lock() {
                 p.coherent.extend(traits);
             }
         }
         let mut env = declarations::check_declarations(&self.program)?;
-        for d in &self.program.generics.impls {
+        for d in &self.program.impls {
             let known = parts
                 .lock()
                 .ok()
@@ -989,26 +954,18 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
 fn decode_index(
     store: &mut impl Store,
     sigs: &Sigs,
-    term: &core::Term,
+    term: &model::Term,
     trait_scope: bool,
 ) -> Result<Ty> {
     match term {
-        core::Term::Var(n) => decode(store, sigs, &core::Ty::Param(n.clone()), trait_scope),
-        core::Term::Const(c) => {
-            let (scope, id) = c
-                .strip_prefix("source scope ")
-                .and_then(|s| s.split_once(' '))
-                .and_then(|(scope, id)| Some((scope.parse().ok()?, id.parse().ok()?)))
-                .ok_or("unknown source logical index")?;
-            Ok(store.mk(Kind::ScopedIndex(scope, ItemId(id))))
-        }
-        _ => Err("unrepresented source logical index".into()),
+        model::Term::Var(n) => decode(store, sigs, &model::Ty::Param(n.clone()), trait_scope),
+        model::Term::Scope(scope, id) => Ok(store.mk(Kind::ScopedIndex(*scope, *id))),
     }
 }
 
-fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) -> Result<Ty> {
+fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool) -> Result<Ty> {
     let kind = match t {
-        core::Ty::Named(n) => {
+        model::Ty::Named(n) => {
             let name = n
                 .strip_prefix("source primitive ")
                 .ok_or("unknown source atom")?;
@@ -1028,9 +985,9 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
                 }
             }
         }
-        core::Ty::Bool => Kind::Bool,
-        core::Ty::Unit => Kind::Tuple(store.mk_list(&[])),
-        core::Ty::Param(n) => {
+        model::Ty::Bool => Kind::Bool,
+        model::Ty::Unit => Kind::Tuple(store.mk_list(&[])),
+        model::Ty::Param(n) => {
             if n == "Self" && trait_scope {
                 Kind::Param(0)
             } else {
@@ -1042,22 +999,22 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
                 Kind::Param(if trait_scope { i + 1 } else { i })
             }
         }
-        core::Ty::Array(t, n) => Kind::Array(decode(store, sigs, t, trait_scope)?, Some(*n)),
-        core::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
-        core::Ty::FnPtr(ps, r) => {
+        model::Ty::Array(t, n) => Kind::Array(decode(store, sigs, t, trait_scope)?, Some(*n)),
+        model::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
+        model::Ty::FnPtr(ps, r) => {
             let mut params = Vec::with_capacity(ps.len());
             for (m, p) in ps {
                 let p = decode(store, sigs, p, trait_scope)?;
                 params.push(match m {
-                    core::Mode::Val => p,
-                    core::Mode::Shr => store.mk(Kind::Lent(p, false)),
-                    core::Mode::Mut => store.mk(Kind::Lent(p, true)),
+                    model::Mode::Val => p,
+                    model::Mode::Shr => store.mk(Kind::Lent(p, false)),
+                    model::Mode::Mut => store.mk(Kind::Lent(p, true)),
                 });
             }
             let l = store.mk_list(&params);
             Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, false)
         }
-        core::Ty::ExternFn(ps, r) => {
+        model::Ty::ExternFn(ps, r) => {
             let params = ps
                 .iter()
                 .map(|p| decode(store, sigs, p, trait_scope))
@@ -1065,11 +1022,11 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
             let l = store.mk_list(&params);
             Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, true)
         }
-        core::Ty::Ptr(t) => {
+        model::Ty::Ptr(t) => {
             let t = decode(store, sigs, t, trait_scope)?;
             Kind::Std(Std::Ptr, store.mk_list(&[t]))
         }
-        core::Ty::Apply(n, args, indices) if indices.is_empty() => {
+        model::Ty::Apply(n, args, indices) if indices.is_empty() => {
             let ts = args
                 .iter()
                 .map(|t| decode(store, sigs, t, trait_scope))
@@ -1091,7 +1048,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
                 return Err("unknown source constructor".into());
             }
         }
-        core::Ty::Apply(n, args, indices) if n == ALIVE && args.is_empty() => {
+        model::Ty::Apply(n, args, indices) if n == ALIVE && args.is_empty() => {
             let [key] = &indices[..] else {
                 return Err("wrong source arity".into());
             };
@@ -1100,7 +1057,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
         }
         // a struct's logical indices go back where its declaration has
         // them, among its type arguments (`encode`)
-        core::Ty::Apply(n, args, indices) => {
+        model::Ty::Apply(n, args, indices) => {
             let id = ItemId(
                 n.strip_prefix("source data ")
                     .ok_or("unknown source constructor")?
@@ -1132,7 +1089,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
             }
             Kind::Adt(id, store.mk_list(&ts))
         }
-        core::Ty::Assoc(n, receiver, args, indices, member, own)
+        model::Ty::Assoc(n, receiver, args, indices, member, own)
             if indices.is_empty() && own.is_empty() =>
         {
             let id = ItemId(
@@ -1268,10 +1225,10 @@ pub(crate) fn iteration_item(
         env: &mut Environment<'_>,
         scope: &Scope,
         id: ItemId,
-        receiver: core::Ty,
+        receiver: model::Ty,
         member: &str,
-    ) -> Result<Option<core::Ty>> {
-        let goal = core::TraitApplication {
+    ) -> Result<Option<model::Ty>> {
+        let goal = model::TraitApplication {
             name: trait_name(id),
             receiver,
             types: vec![],
@@ -1280,7 +1237,7 @@ pub(crate) fn iteration_item(
         if env.evidence(scope, &goal).is_err() {
             return Ok(None);
         }
-        let member = core::Ty::Assoc(
+        let member = model::Ty::Assoc(
             goal.name,
             Box::new(goal.receiver),
             vec![],
@@ -1667,7 +1624,7 @@ pub(crate) enum Class {
 fn missing_class(
     env: &mut Environment<'_>,
     context: &Scope,
-    t: &core::Ty,
+    t: &model::Ty,
     copy: bool,
     discard: bool,
 ) -> Result<Option<Class>> {
@@ -1701,7 +1658,6 @@ pub(crate) fn associated_value_classes(
     let context = Scope {
         parameters: parameters(generics, false)?,
         bounds: b.bounds(assumed, false)?,
-        ..Scope::default()
     };
     let t = b.encode(ty, false)?;
     b.finish()?;
@@ -1730,7 +1686,6 @@ pub(crate) fn default_requirements(
     let context = Scope {
         parameters: parameters(generics, trait_scope)?,
         bounds: b.bounds(assumed, trait_scope)?,
-        ..Scope::default()
     };
     let t = b.encode(ty, trait_scope)?;
     let goals = b.bounds(goals, trait_scope)?;
@@ -1752,10 +1707,9 @@ pub(crate) fn default_requirements(
     Ok(None)
 }
 
-fn source_implementation<S>(builder: &Builder<'_, '_, S>, selected: &core::ImplDecl) -> ImplId {
+fn source_implementation<S>(builder: &Builder<'_, '_, S>, selected: &model::ImplDecl) -> ImplId {
     let index = builder
         .program
-        .generics
         .impls
         .iter()
         .position(|candidate| std::ptr::eq(candidate, selected))
@@ -1801,7 +1755,7 @@ pub fn implementation_dependencies(
         .position(|source| *source == id)
         .ok_or("unrepresented source implementation")?;
     let mut env = Environment::new(&builder.program);
-    declarations::check_implementation(&mut env, &builder.program.generics.impls[index])?;
+    declarations::check_implementation(&mut env, &builder.program.impls[index])?;
     Ok(source_implementations(&builder, &env))
 }
 
