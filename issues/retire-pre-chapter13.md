@@ -274,3 +274,29 @@ combined revision before retiring those implementations.
   All four diagnostic examples produced their expected emit-c results.
   The separate elaboration benchmark needs standard names at resolution.
   The historical benchmark data uses different workloads.
+- ea9bc1af fixed the separate elaboration benchmark by resolving its
+  standard names. Both benchmark tests passed. 9c03afa9 compares the
+  production unfolding policy to Lean. All 38,416 cases agreed. 4bc1788d
+  authorizes the selected implementation even when two implementations
+  share the same receiver constructor. Reversing source order preserves
+  both allowed and denied openings.
+- The release run through 5de48653 passed 143 driver integration tests,
+  three verdict sweeps, both runtime sweeps, 135 elaborator unit tests,
+  39 source execution groups and 34 type integration tests. That includes
+  both new loop tests. Partial move, join and unrestored argument examples
+  each check their own code and have a positive control.
+- 0dde77bf checks associated output bounds even on unused implementations.
+  The type suite passed 85 tests in debug. 476bbbba moved 16 generic tests
+  to Chapter 13, all passing against the earlier release libraries. For
+  the branch join, RFC 0074 requires dropping the value only on the path
+  that retained it. The test now inspects that drop and rejects a later use.
+- 5cb84e9a treats never as the empty type in the model and compiler.
+  The Lean build passed. The exporter was filtered to the four new cases,
+  two accepted and two rejected, with byte-identical shared prelude.
+  The Rust test checked the source and rejected both a forged unit return
+  and an empty match after adding a variant. Full corpus comparison pending.
+- b779c1e7 checks ordinary implementation where predicates during method
+  selection. The focused test passed with and without local type retention.
+  Next check the full release suites, marks and diagnostics against the
+  shared reporting path. Abstract Copy and runtime member evidence for
+  associated outputs still block removal of the remaining generic tests.
