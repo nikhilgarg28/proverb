@@ -45,10 +45,15 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) ->
     Ok(item)
 }
 
-pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Result<Program> {
+pub(crate) fn link(
+    cx: &Cx<'_>,
+    policy: Specialization,
+    threads: usize,
+    foreign: Option<&super::Foreign>,
+) -> Result<Program> {
     link_with(
         cx,
-        Roots::All,
+        Roots::All(foreign),
         threads.into(),
         |inst| lower_one(cx, policy, &inst).map(Lowered::into_parts),
         |slots| slots,
@@ -58,7 +63,7 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
 
 #[derive(Clone, Copy)]
 pub(super) enum Roots<'a> {
-    All,
+    All(Option<&'a super::Foreign>),
     One(&'a Instance),
 }
 
@@ -102,7 +107,7 @@ pub(super) fn link_with<M: Send>(
     // A rooted request shares one dense space for reachable definitions,
     // including tables, without gaps for unreferenced source statics.
     let mut data = match roots {
-        Roots::All => (0..cx.statics.len()).map(DataSlot::Source).collect(),
+        Roots::All(_) => (0..cx.statics.len()).map(DataSlot::Source).collect(),
         Roots::One(_) => Vec::new(),
     };
     let mut sources = FxMap::default();
@@ -164,7 +169,7 @@ pub(super) fn link_with<M: Send>(
                         .insert(types.program.functions.len(), symbol);
                 }
                 let source_slot = |id| match roots {
-                    Roots::All => id,
+                    Roots::All(_) => id,
                     Roots::One(_) => *sources.entry(id).or_insert_with(|| {
                         let slot = data.len();
                         data.push(DataSlot::Source(id));
@@ -198,6 +203,9 @@ pub(super) fn link_with<M: Send>(
             }
         }
         types.program.statics.push(item);
+    }
+    if let Roots::All(Some(foreign)) = roots {
+        types.publish(foreign)?;
     }
     Ok(types.program)
 }
@@ -308,6 +316,43 @@ impl<'a, 'p> Types<'a, 'p> {
         self.program.types.push(ty.clone());
         self.nodes.insert(ty, id);
         id
+    }
+
+    fn publish(&mut self, foreign: &super::Foreign) -> Result<()> {
+        let mut found = 0;
+        for f in &mut self.program.functions {
+            if let Some(name) = foreign.functions.get(&f.name) {
+                if f.linkage != crate::Linkage::C {
+                    return Err(unsupported(
+                        "an exported function without C calling convention",
+                    ));
+                }
+                f.linkage = crate::Linkage::Export(name.clone());
+                found += 1;
+            }
+        }
+        if found != foreign.functions.len() {
+            return Err(unsupported(
+                "an exported function without a runtime definition",
+            ));
+        }
+        for (name, export) in &foreign.structs {
+            let id = self.runtime(&RTy::Named {
+                name: name.clone(),
+                args: vec![],
+            })?;
+            let Type::Struct(s) = self.program.types[id.0] else {
+                return Err(unsupported("an extern layout without a runtime struct"));
+            };
+            self.program.structs[s].linkage = export
+                .clone()
+                .map_or(crate::Linkage::C, crate::Linkage::Export);
+        }
+        for (name, ty) in &foreign.aliases {
+            let id = self.runtime(&self.cx.rty(ty)?)?;
+            self.program.type_exports.push((name.clone(), Some(id)));
+        }
+        Ok(())
     }
 
     fn runtime(&mut self, t: &RTy) -> Result<TypeId> {

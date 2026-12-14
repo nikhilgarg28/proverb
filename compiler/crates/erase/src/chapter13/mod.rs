@@ -499,5 +499,16 @@ pub fn erase_with(
     Erasure::new(checked, target, policy)?.collect(threads)
 }
 
+/// Source publication is a link decision. Neither the kernel nor an
+/// independently lowered body needs the public name of a declaration.
+#[derive(Default)]
+pub struct Foreign {
+    /// Canonical names of C functions and their external spellings.
+    pub functions: std::collections::BTreeMap<String, String>,
+    /// C layouts, including ones reachable only through a header.
+    pub structs: Vec<(String, Option<String>)>,
+    pub aliases: Vec<(String, c::Ty)>,
+}
+
 #[cfg(test)]
 mod tests;

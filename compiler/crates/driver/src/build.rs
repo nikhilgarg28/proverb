@@ -449,7 +449,7 @@ fn build_chapter13(
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
 ) -> Result<Option<PathBuf>> {
-    use proverb_erase::chapter13::erase_with;
+    use proverb_erase::chapter13::Erasure;
     // The program follows the toolchain's checked standard library and the
     // prelude already.
     let Chapter13 {
@@ -496,14 +496,15 @@ fn build_chapter13(
             })?;
         executable = timings
             .measure("chapter13-erase", || {
-                entry.erase(options.target, policy, options.threads)
+                entry.erase_foreign(options.target, policy, options.threads, &source.foreign)
             })
             .map_err(unsupported)?;
         (executable.program(), Some(executable.entry()))
     } else {
         ordinary = timings
             .measure("chapter13-erase", || {
-                erase_with(&checked, options.target, policy, options.threads)
+                Erasure::new(&checked, options.target, policy)?
+                    .collect_foreign(options.threads, &source.foreign)
             })
             .map_err(unsupported)?;
         (&ordinary, None)
