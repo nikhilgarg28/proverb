@@ -49,6 +49,9 @@ pub(super) struct Scope<'s> {
     /// component of the result's snapshot.
     pub parts: Vec<(t::LocalId, c::TmTree)>,
     binders: Vec<Option<t::LocalId>>,
+    /// In an explicit primitive proof the positive pointer width is
+    /// abstracted over its predecessor. None selects the target width.
+    pub(super) width_predecessor: Option<c::TmTree>,
     /// `logic.match.refine`: in an arm of a `match` on a logical variable,
     /// the variable, the depth of `binders` there and the arm's
     /// constructor at that depth.
@@ -196,6 +199,7 @@ impl<'s> Scope<'s> {
             names,
             parts: vec![],
             binders: vec![],
+            width_predecessor: None,
             refined: vec![],
             this: None,
             recursive: false,
@@ -1543,7 +1547,10 @@ impl Types<'_> {
                     return unsupported(node, "an implementation without this logical member");
                 };
                 if args.is_empty() {
-                    return Ok((t_::c(f, &[]), self.env.logic_types.get(f).cloned()));
+                    return Ok((
+                        t_::c(f, &[]),
+                        self.env.logic_types.get(f).map(|ty| ty.concrete.clone()),
+                    ));
                 }
                 // a generic implementation's member at the implementation's
                 // type arguments and what meets its bounds
@@ -2640,7 +2647,7 @@ impl Types<'_> {
     /// The proposition of the proof `e`, whose term is `value`: its type's
     /// when the typer states it, else read from the lemma or proof it
     /// applies.
-    fn proof_type(&self, e: &t::Expr, value: &c::TmTree, s: &mut Scope) -> R<c::TmTree> {
+    pub(super) fn proof_type(&self, e: &t::Expr, value: &c::TmTree, s: &mut Scope) -> R<c::TmTree> {
         let t::Ty::Proof(p) = self.d.ty(e.ty) else {
             return unsupported(e.node, "a proof of this type");
         };
@@ -2651,7 +2658,11 @@ impl Types<'_> {
         }
         match &e.kind {
             t::ExprKind::Call { callee, .. } => self
-                .call_result(self.d.path_of(callee.item), value)
+                .call_result_at(
+                    self.d.path_of(callee.item),
+                    value,
+                    s.width_predecessor.is_some(),
+                )
                 .map_or_else(
                     || unsupported(e.node, "a lemma whose result is not known yet"),
                     Ok,
@@ -2680,6 +2691,10 @@ impl Types<'_> {
     }
 
     pub(super) fn call_result(&self, path: &str, value: &c::TmTree) -> Option<c::TmTree> {
+        self.call_result_at(path, value, false)
+    }
+
+    fn call_result_at(&self, path: &str, value: &c::TmTree, symbolic: bool) -> Option<c::TmTree> {
         let mut spine = vec![];
         let mut head = value;
         while let c::TmTree::App { f, a } = head {
@@ -2690,7 +2705,7 @@ impl Types<'_> {
             c::TmTree::Const { name, .. } if self.env.logic_types.contains_key(name) => name,
             _ => path,
         };
-        let mut ty = self.env.logic_types.get(path)?.clone();
+        let mut ty = self.env.logic_types.get(path)?.at(symbolic).clone();
         for a in spine.iter().rev() {
             let c::TmTree::Pi { body, .. } = ty else {
                 return None;
@@ -3673,13 +3688,34 @@ impl Types<'_> {
             }) => value.clone(),
             _ => t_::c(path, &[]),
         };
-        let ty = self.env.logic_types.get(path).cloned();
+        let ty = self
+            .env
+            .logic_types
+            .get(path)
+            .map(|ty| ty.at(s.width_predecessor.is_some()).clone());
         let (args, result) = self.logical_args(e, ty, &generic, callee, args, s)?;
         if needs.is_empty() {
             return Ok(Self::call_at(f, args, result));
         }
         if result.is_some() {
             return unsupported(e.node, "a logical argument its arguments do not determine");
+        }
+        // The symbolic width is positive. Supply the same nonnegativity
+        // evidence as the symbolic obligation, under the width binder.
+        if f == t_::c("Int.toNat", &[]) && matches!(needs, [t::Entry::Hole]) {
+            let (width, pred) = match &s.width_predecessor {
+                Some(e) => {
+                    let (width, _, _, pred) = super::predecessor(e.clone());
+                    (width, pred)
+                }
+                None => {
+                    let n = u128::from(self.env.pointer_width);
+                    (t_::nat(n), t_::nat(n - 1))
+                }
+            };
+            if args == [t_::nat_op("Int.subNatNat", width, t_::nat(1))] {
+                return Ok(pred);
+            }
         }
         let proofs = self.needs_at(e, path, &args, needs, s)?;
         Ok(t_::apps(f, args.into_iter().chain(proofs)))
@@ -3746,7 +3782,7 @@ impl Types<'_> {
                 "a call of a logic fn whose definition does not lower",
             );
         };
-        let mut ty = ty.clone();
+        let mut ty = ty.at(s.width_predecessor.is_some()).clone();
         for a in args {
             let c::TmTree::Pi { body, .. } = ty else {
                 return unsupported(e.node, "a call of a logic fn with this many arguments");
@@ -4477,8 +4513,20 @@ impl Types<'_> {
     }
 
     /// A logic fn's type alone, which its callers' proofs are read at.
-    pub(super) fn logic_fn_type(&self, f: &t::FnDecl, names: &[String]) -> R<c::TmTree> {
-        Ok(self.logic_fn_parts(f, names, false, None)?.ty)
+    pub(super) fn logic_fn_type(
+        &self,
+        f: &t::FnDecl,
+        names: &[String],
+    ) -> R<super::LogicSignature> {
+        let ty = self.logic_fn_parts(f, names, false, None)?.ty;
+        let (concrete, symbolic) =
+            if matches!(self.d.ty(f.ret), t::Ty::Proof(_)) && ty.any_var(&|x| x == super::PRED) {
+                let pred = t_::nat(u128::from(self.env.pointer_width - 1));
+                (ty.subst(&[(super::PRED.into(), pred)]), Some(Box::new(ty)))
+            } else {
+                (ty, None)
+            };
+        Ok(super::LogicSignature { concrete, symbolic })
     }
 
     /// A logic fn's type and value; for `member` (a trait's logical
@@ -4557,6 +4605,9 @@ impl Types<'_> {
         let ret = match self.d.ty(f.ret) {
             t::Ty::Proof(_) => {
                 let mut scope = new_scope();
+                if !with_body && member.is_none() {
+                    scope.width_predecessor = Some(t_::var(super::PRED));
+                }
                 match self.under_all(&locals, &mut scope, |s| {
                     let ty = self.entry_type(node, f.ret, s)?;
                     return_openings = std::mem::take(&mut s.openings);
@@ -4787,6 +4838,16 @@ impl Types<'_> {
             }
         }
         Ok(match op {
+            O::PointerWidth => {
+                if !args.is_empty() || result != Sort::Nat {
+                    return unsupported(node, "a malformed pointer width");
+                }
+                if let Some(e) = &s.width_predecessor {
+                    t_::app(t_::c("Nat.succ", &[]), e.clone())
+                } else {
+                    t_::nat(u128::from(self.env.pointer_width))
+                }
+            }
             O::Add | O::Mul => {
                 let (a, b) = two(s, result)?;
                 let name = match (op, result) {

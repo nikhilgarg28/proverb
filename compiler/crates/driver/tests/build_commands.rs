@@ -4679,6 +4679,85 @@ fn chapter13_wrong_arithmetic_proof_reports_the_obligation() {
 }
 
 #[test]
+fn chapter13_pointer_width_proofs_are_target_independent() {
+    let w = Workspace::new();
+    for bits in proverb_sysroot::WIDTHS {
+        let width = bits.to_string();
+        let width = width.as_str();
+        let check = |ty: &str, bits: &str| {
+            w.write(
+                "main.prvb",
+                format!(
+                    "use std::logical::pow2;
+                fn next(i: {ty}, h: @(i + 1 < pow2({bits}))) -> {ty} {{ i + 1 by h }}"
+                ),
+            );
+            w.run(&[
+                "check",
+                "--chapter13",
+                "--loose",
+                "--pointer-width",
+                width,
+                "main.prvb",
+            ])
+        };
+        success(check("usize", "usize::BITS"));
+        success(check("usize", "isize::BITS"));
+        success(check("usize", "usize::BITS + 0"));
+        w.write("main.prvb", "use std::logical::pow2;
+            logic fn same(i: Nat, h: @(i + 1 < pow2(usize::BITS))) -> @(i + 1 < pow2(usize::BITS)) { h }
+            fn next(i: usize, h: @(i + 1 < pow2(usize::BITS))) -> usize { i + 1 by same(i, h) }");
+        success(w.run(&[
+            "check",
+            "--chapter13",
+            "--loose",
+            "--pointer-width",
+            width,
+            "main.prvb",
+        ]));
+        let signed = |exp: &str| {
+            w.write("main.prvb", format!("use std::logical::pow2;
+              fn sum(a: isize, b: isize, h: @(-pow2({exp}) <= a + b && a + b < pow2({exp}))) -> isize {{
+                a + b by h
+              }}"));
+            w.run(&[
+                "check",
+                "--chapter13",
+                "--loose",
+                "--pointer-width",
+                width,
+                "main.prvb",
+            ])
+        };
+        success(signed("usize::BITS - 1"));
+        for exponent in [(bits - 1).to_string(), format!("{width} - 1")] {
+            let wrong = signed(&exponent);
+            assert!(
+                !wrong.status.success() && text(&wrong).contains("P0312"),
+                "{}",
+                text(&wrong)
+            );
+        }
+        let fixed = format!("u{width}");
+        success(check(&fixed, width));
+        let wrong = check(&fixed, "usize::BITS");
+        assert!(
+            !wrong.status.success() && text(&wrong).contains("P0312"),
+            "{}",
+            text(&wrong)
+        );
+        for bits in [width, &format!("{width} + 0")] {
+            let wrong = check("usize", bits);
+            let msg = text(&wrong);
+            assert!(
+                !wrong.status.success() && msg.contains("P0312") && msg.contains("usize::BITS"),
+                "{msg}"
+            );
+        }
+    }
+}
+
+#[test]
 fn chapter13_linear_uses_the_library_power_at_a_numeral() {
     let w = Workspace::new();
     let check = |bits| {

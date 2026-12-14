@@ -3838,3 +3838,72 @@ fn a_language_item_binds_a_primitive() {
         assert!(elab_program(&env(ds), ds).is_err(), "{item}");
     }
 }
+
+/// Exercise both target widths without depending on installed sysroots.
+#[test]
+fn explicit_usize_bounds_are_checked_before_specialization() {
+    let power = "std::logical::pow2";
+    for width in [32, 64] {
+        for symbolic in [true, false] {
+            let mut b = B::default();
+            let size = b.ty(t::Ty::Int(t::IntTy::Usize));
+            let nat = b.nat();
+            let prop = b.prop();
+            let a = b.local("a", size);
+            let x = b.model(a, nat);
+            let sum = b.op(nat, t::LogicOp::Add, vec![x.clone(), x]);
+            let bits = if symbolic {
+                b.op(nat, t::LogicOp::PointerWidth, vec![])
+            } else {
+                b.nat_lit(u64::from(width))
+            };
+            let item = b.path(power);
+            let limit = b.logic(
+                nat,
+                Role::Term,
+                K::Call {
+                    callee: t::Callee {
+                        item,
+                        types: vec![],
+                        logical: vec![],
+                        impls: vec![],
+                    },
+                    args: vec![bits],
+                    needs: vec![],
+                },
+            );
+            let bound = b.op(prop, t::LogicOp::Lt, vec![sum, limit]);
+            let ty = b.proof_of(bound);
+            let h = b.local("h", ty);
+            let proof = b.logic(ty, Role::Proof, K::Local(h));
+            let args = vec![b.copy(a), b.copy(a)];
+            let tail = b.e(
+                size,
+                K::Prim {
+                    op: t::PrimOp::Add,
+                    args,
+                    proof: Some(t::PrimProof::Term(Box::new(proof))),
+                },
+            );
+            let body = b.block(size, vec![], Some(tail));
+            let mut d = b.func("app::double", vec![(a, t::Mode::Val)], size, body);
+            fn_decl(&mut d).needs = vec![t::Need {
+                local: h,
+                mode: t::Mode::Val,
+                ty,
+                after: None,
+            }];
+            let decls = [logic_fn(power, Some("pow2")), d];
+            let env = st(|st| Env::of(st, width, &decls));
+            let result = elab_program(&env, &decls);
+            if symbolic {
+                let mut program = result.unwrap().after(c::prelude());
+                fill(&mut program).unwrap();
+                check(&program).unwrap();
+            } else {
+                let err = result.expect_err("a target literal must not suffice");
+                assert_eq!(err.diagnostic.unwrap().code, 312);
+            }
+        }
+    }
+}
