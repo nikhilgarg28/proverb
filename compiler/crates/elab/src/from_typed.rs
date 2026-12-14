@@ -3279,7 +3279,11 @@ impl Types<'_> {
             t::DeclKind::Struct(_) | t::DeclKind::Enum(_) => true,
             // a permission step is a logic fn: its type parameters are
             // logical types (`logic.fn.kinds`)
-            t::DeclKind::Fn(f) if f.attrs.erased => f.type_params.iter().any(|q| q.name == a),
+            t::DeclKind::Fn(f) if f.attrs.erased => f
+                .type_params
+                .iter()
+                .enumerate()
+                .any(|(i, q)| q.name == a && !self.step_type(i, q)),
             _ => false,
         }
     }
@@ -3572,6 +3576,76 @@ impl Types<'_> {
             .collect()
     }
 
+    /// A member call needs the same owner and indices whether the call
+    /// is erased or executed. Only a selected concrete override can
+    /// bypass the trait's member signature.
+    fn call_target(
+        &self,
+        node: t::NodeId,
+        callee: &t::Callee,
+        path: String,
+        types: Vec<c::Ty>,
+        indices: Vec<c::Tm>,
+    ) -> R<c::Target> {
+        Ok(match self.env.members.get(&path) {
+            Some(m) => {
+                if types.len() < m.trait_arity {
+                    return unsupported(node, "a trait member call without its trait's types");
+                }
+                let (args, own) = types.split_at(m.trait_arity);
+                if indices.len() < m.trait_indices {
+                    return unsupported(node, "a trait member call without its trait's indices");
+                }
+                let mut indices = indices;
+                let own_indices = indices.split_off(m.trait_indices);
+                // a call that selects a (non-generic) implementation calls
+                // its own fn, and so sees its signature as it wrote it
+                // (`gen.trait.contract.restate`)
+                if let Some(t::ImplRef::Impl { path, args, .. }) = callee.impls.first()
+                    && args.is_empty()
+                    && let Some(f) = self
+                        .env
+                        .impl_members
+                        .get(self.d.path_of(*path))
+                        .and_then(|ms| ms.get(&m.name))
+                {
+                    return Ok(c::Target {
+                        callee: c::Callee::Fn { g: f.clone() },
+                        types: own.to_vec(),
+                        indices: own_indices,
+                    });
+                }
+                c::Target {
+                    callee: c::Callee::Member {
+                        r#trait: m.r#trait.clone(),
+                        args: args.to_vec(),
+                        m: m.name.clone(),
+                        indices,
+                    },
+                    types: own.to_vec(),
+                    indices: own_indices,
+                }
+            }
+            None => c::Target {
+                callee: c::Callee::Fn { g: path },
+                types,
+                indices,
+            },
+        })
+    }
+
+    /// Owners and bounds used for member selection require Core types.
+    /// Other step parameters range over logical carriers, including
+    /// types with no runtime representation.
+    fn step_type(&self, i: usize, q: &t::TyParam) -> bool {
+        let owner = self.env.members.get(self.d.path_of(self.d.path));
+        owner.is_some_and(|m| i < m.trait_arity)
+            || q.bounds.iter().any(|b| {
+                let path = self.d.path_of(b.r#trait);
+                path != MODEL && !self.env.interfaces.contains_key(path)
+            })
+    }
+
     /// A permission step (`fn.erase`) as Core states its trusted rules:
     /// each type parameter's model and its bounds' witnesses, then the
     /// logical generics and the logical parameters, each a generic;
@@ -3597,14 +3671,22 @@ impl Types<'_> {
         // call's `generic_args` gives them
         let mut generic = vec![];
         let mut from = vec![];
-        for q in &f.type_params {
+        let mut type_slots = vec![];
+        let mut type_params = vec![];
+        for (i, q) in f.type_params.iter().enumerate() {
+            if self.step_type(i, q) {
+                type_slots.push(i);
+                type_params.extend(self.ty_params(st, node, std::slice::from_ref(q))?);
+                continue;
+            }
             generic.push((
                 self.model_var(&q.name),
                 logic::Entry::Ty(c::TmTree::Sort { u: 1 }),
             ));
-            from.push(Gen::Type(from.len()));
+            from.push(Gen::Type(i));
         }
-        for q in &f.type_params {
+        let mut slot = f.type_params.len();
+        for (i, q) in f.type_params.iter().enumerate() {
             for b in &q.bounds {
                 let tr = self.d.path_of(b.r#trait);
                 let Some(iface) = self.env.interfaces.get(tr) else {
@@ -3612,6 +3694,11 @@ impl Types<'_> {
                 };
                 if !b.args.is_empty() || !iface.assocs.is_empty() {
                     return unsupported(node, "a permission step with a bound of arguments");
+                }
+                let witness = slot;
+                slot += 1;
+                if type_slots.contains(&i) {
+                    continue;
                 }
                 generic.push((
                     c::kernel::dict_name(&q.name, &self.core_name(tr)),
@@ -3622,7 +3709,7 @@ impl Types<'_> {
                         }],
                     )),
                 ));
-                from.push(Gen::Type(from.len()));
+                from.push(Gen::Type(witness));
             }
         }
         let (proofs, values) = proof_params(self.d, f);
@@ -3781,10 +3868,11 @@ impl Types<'_> {
             .collect();
         Ok(steps::PermStep {
             callee,
+            type_slots,
             from,
             params,
             sig: c::FnSig {
-                type_params: vec![],
+                type_params,
                 generic: kept,
                 params: vec![],
                 needs,
@@ -8785,52 +8873,7 @@ impl<'a> Body<'a> {
             .iter()
             .map(|t| self.tys.ty(self.st, node, *t))
             .collect::<R<Vec<_>>>()?;
-        Ok(match self.tys.env.members.get(&path) {
-            Some(m) => {
-                if types.len() < m.trait_arity {
-                    return unsupported(node, "a trait member call without its trait's types");
-                }
-                let (args, own) = types.split_at(m.trait_arity);
-                if indices.len() < m.trait_indices {
-                    return unsupported(node, "a trait member call without its trait's indices");
-                }
-                let mut indices = indices;
-                let own_indices = indices.split_off(m.trait_indices);
-                // a call that selects a (non-generic) implementation calls
-                // its own fn, and so sees its signature as it wrote it
-                // (`gen.trait.contract.restate`)
-                if let Some(t::ImplRef::Impl { path, args, .. }) = callee.impls.first()
-                    && args.is_empty()
-                    && let Some(f) = self
-                        .tys
-                        .env
-                        .impl_members
-                        .get(self.tys.d.path_of(*path))
-                        .and_then(|ms| ms.get(&m.name))
-                {
-                    return Ok(c::Target {
-                        callee: c::Callee::Fn { g: f.clone() },
-                        types: own.to_vec(),
-                        indices: own_indices,
-                    });
-                }
-                c::Target {
-                    callee: c::Callee::Member {
-                        r#trait: m.r#trait.clone(),
-                        args: args.to_vec(),
-                        m: m.name.clone(),
-                        indices,
-                    },
-                    types: own.to_vec(),
-                    indices: own_indices,
-                }
-            }
-            None => c::Target {
-                callee: c::Callee::Fn { g: path },
-                types,
-                indices,
-            },
-        })
+        self.tys.call_target(node, callee, path, types, indices)
     }
 
     fn bounds_slot(&mut self, node: t::NodeId, proof: Option<&t::PrimProof>) -> R<c::Tm> {

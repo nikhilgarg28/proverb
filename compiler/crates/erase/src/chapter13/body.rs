@@ -610,6 +610,17 @@ impl Fx<'_, '_> {
 
     /// The call's value, or nothing for a call of an erased function.
     fn call(&mut self, f: &c::Target, args: &[CArg]) -> Result<Option<Value>> {
+        // An erased member has no table slot. Its declaration settles
+        // this even when the receiver is still abstract, before either
+        // ABI looks up an implementation.
+        if let Callee::Member { r#trait, m, .. } = &f.callee
+            && trait_decl(self.cx, r#trait)?
+                .members
+                .iter()
+                .any(|(name, sig)| name == m && sig.erased)
+        {
+            return Ok(None);
+        }
         if let Some(v) = self.call_shared(f, args, None)? {
             return Ok(Some(v));
         }

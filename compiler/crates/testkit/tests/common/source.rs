@@ -8,6 +8,15 @@ use proverb_testkit::checked;
 /// Check once. Exercise the two extreme representation choices on exactly
 /// the same proofs and types.
 pub fn compare(source: &str, expected: &str, portable_int128: bool) {
+    compare_with(source, expected, portable_int128, |_| ());
+}
+
+pub fn compare_with(
+    source: &str,
+    expected: &str,
+    portable_int128: bool,
+    inspect: impl Fn(&proverb_erase::Program),
+) {
     let target = Target::host();
     checked::with_program(source, target, |checked, main| {
         let p = checked.program();
@@ -20,6 +29,7 @@ pub fn compare(source: &str, expected: &str, portable_int128: bool) {
             Specialization::AlwaysSpecialize,
         ] {
             let mut ir = erase_with(&checked, target, policy, 1).unwrap();
+            inspect(&ir);
             // The C and native observation harnesses use the name main.
             // References in linked IR are dense IDs and remain unchanged.
             let entry = ir
