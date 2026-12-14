@@ -1403,3 +1403,35 @@ fn final_reads_require_a_postcondition_and_an_exclusive_borrow() {
         }
     }
 }
+
+#[test]
+fn unfolding_uses_the_selected_implementation_in_either_order() {
+    let default = "impl Value for Wrapper<u8> {}";
+    let explicit = "impl Value for Wrapper<u32> { logic fn value() -> Nat { 1 } }";
+    for (a, b) in [(default, explicit), (explicit, default)] {
+        for (ty, allowed) in [("u32", true), ("u8", false)] {
+            let code = format!(
+                "struct Wrapper<T> {{ value: T }}
+                trait Value {{ logic fn value() -> Nat {{ 0 }} }}
+                {a}
+                {b}
+                impl Wrapper<u32> {{
+                    logic fn opened() -> Nat {{ unfold!(<Wrapper<{ty}> as Value>::value()) }}
+                }}"
+            );
+            let resolved = resolve(PackageSource::from_example(&code));
+            assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+            for checked in [check(&resolved, 1), check_with_locals(&resolved, 2)] {
+                assert_eq!(
+                    checked.errors(),
+                    usize::from(!allowed),
+                    "{}",
+                    checked.render(&resolved)
+                );
+                if !allowed {
+                    assert!(checked.render(&resolved).contains("P0250"));
+                }
+            }
+        }
+    }
+}
