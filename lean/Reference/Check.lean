@@ -75,6 +75,9 @@ structure BSt where
   value -/
   loops : List (Option Nat) := []
   broke : List Bool := []
+  /-- the carriers of the try blocks around, innermost first: where a `?`
+  goes (`ops.try.control`) -/
+  tryTargets : List Ty := []
   /-- the `gives` block of each loop around, innermost first (`ops.loop.gives`) -/
   loopGives : List (Option Nat) := []
   /-- the tails `v # (p)` of loops' `else` blocks about to be checked, with
@@ -1996,9 +1999,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       report "P0211" n
       let _ ← expr parts[0]! none
       return .error
-  | "TryExpr" =>
-    let _ ← expr parts[0]! none
-    return .unknown
+  | "TryExpr" => tryExpr n exp
+  | "TryBlockExpr" => tryBlock n exp
   | "RangeExpr" =>
     -- `a..b` is std's `Range { start: a, end: b }`, its ends of one type (`ops.range`)
     match (← read).w.lang.get? "range", parts.toList, f.has n "DotDotEq" with
@@ -2667,6 +2669,89 @@ private partial def iterationItem (head : Nat) (receiver : Ty) : B Ty := do
     if let some item := result then return item
   report "P0225" head
   return .error
+
+/-- The output and residual of a carrier type: its `Output` and `Residual`
+under the designated `std::ops::Try` (`ops.try.trait`); `none` where the
+type does not implement it. -/
+private partial def tryParts (carrier : Ty) : B (Except String (Option (Ty × Ty))) := do
+  let cx ← read
+  let some key := cx.w.lang.get? "try" | return .error "missing standard Try"
+  let carrier ← zonk carrier
+  let .ok (some out) := Queries.protocolMember cx.w (← scope) (← bounds) key "Output" carrier
+    | return .ok none
+  let .ok (some res) := Queries.protocolMember cx.w (← scope) (← bounds) key "Residual" carrier
+    | return .ok none
+  return .ok (some (out, res))
+
+/-- Whether nothing more is to be said of a type: not known here, or an
+error already reported. -/
+private partial def unsaid (t : Ty) : B Bool := do
+  match ← shallow t with
+  | .unknown | .error => return true
+  | _ => return false
+
+/-- `e?`: the operand's output, its residual passed to the innermost try
+block's carrier or else the function's result, which must take the same
+residual (`ops.try`, `ops.try.residual`, `ops.try.control`). -/
+partial def tryExpr (n : Nat) (exp : Option Ty) : B Ty := do
+  let f ← file
+  let operand := (f.nodes n)[0]!
+  let t ← expr operand none
+  settleNumbers t
+  let t ← zonk t
+  if ← unsaid t then return .unknown
+  let .ok parts ← tryParts t | return .unknown
+  let some (out, res) := parts | do
+    report "P0225" operand
+    return .error
+  -- what `branch` returns, `Branch<Output, Residual>`, kept by the `?`
+  let w := (← read).w
+  if let (some q, some key) := (f.child n "Question", w.lang.get? "try") then
+    if let some i := ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == "branch") then
+      if let .adt k _ := w.fns[i]!.ret then record q (.adt k [out, res])
+  let dest ← match (← get).tryTargets with
+    | d :: _ => pure d
+    | [] => pure (← read).sig.ret
+  unless ← unsaid dest do
+    match ← tryParts dest with
+    | .ok none => report "P0225" n
+    | .ok (some (_, destRes)) =>
+      unless ← unify res destRes do report "P0200" n
+    | .error _ => pure ()
+  expect n out exp
+  return out
+
+/-- `try { body }`: of the carrier type expected of it, whose output the
+body gives; its `?`s go to it (`ops.try.block`, `ops.try.target`). -/
+partial def tryBlock (n : Nat) (exp : Option Ty) : B Ty := do
+  let f ← file
+  let body := (f.nodes n).find? (fun c => f.kind c == "Block")
+  let checkBody (target : Ty) (out : Option Ty) : B Unit := do
+    modify fun s => { s with tryTargets := target :: s.tryTargets }
+    if let some b := body then discard <| expr b out
+    modify fun s => { s with tryTargets := s.tryTargets.tail }
+  let carrier ← match exp with
+    | some e => do
+      let e ← zonk e
+      match ← shallow e with
+      | .var _ => pure none
+      | _ => pure (some e)
+    | none => pure none
+  let some carrier := carrier | do
+    report "P0287" n
+    checkBody .error none
+    return .error
+  if ← unsaid carrier then
+    checkBody carrier none
+    return carrier
+  match ← tryParts carrier with
+  | .ok (some (out, _)) =>
+    checkBody carrier (some out)
+  | .ok none =>
+    report "P0225" n
+    checkBody .error none
+  | .error _ => checkBody .unknown none
+  return carrier
 
 partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
@@ -4961,7 +5046,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0287", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool

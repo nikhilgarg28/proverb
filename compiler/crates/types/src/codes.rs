@@ -68,6 +68,8 @@ pub const SPEC_INCOMPLETE: Code = Code(253);
 /// A trait value type written against `gen.any.type` or
 /// `gen.any.layout`
 pub const TRAIT_VALUE_TYPE: Code = Code(254);
+/// A try block whose carrier type nothing says (`ops.try.target`).
+pub const TRY_CARRIER: Code = Code(287);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -133,4 +135,5 @@ pub const ALL: &[Code] = &[
     UNUSED_LOCAL,
     BINDING_NAMED_AS_VARIANT,
     TRAIT_VALUE_TYPE,
+    TRY_CARRIER,
 ];

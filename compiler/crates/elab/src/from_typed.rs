@@ -4110,6 +4110,10 @@ struct ScopeExit {
 /// its exit.
 struct LoopCx {
     label: Option<String>,
+    /// A try block's, which only its own `?`s leave by its label: an
+    /// unlabeled `break` or `continue` is of the loop around it
+    /// (`ops.try.control`).
+    try_block: bool,
     l: String,
     dest: Dest,
     depth: usize,
@@ -6469,6 +6473,17 @@ impl<'a> Body<'a> {
                 },
                 dest,
             ),
+            // a try block: a loop its body leaves once, at its end or at a
+            // `?` that fails (`ops.try.block`, `ops.try.control`)
+            K::TryBlock { label, body } => self.loop_(&Some(label.clone()), dest, &[], |fx, i| {
+                fx.loops[i].try_block = true;
+                let into = fx.loops[i].dest.clone();
+                fx.block(body, into)?;
+                if fx.ended() {
+                    return Ok(());
+                }
+                fx.exit_loop(i, &[], body.node)
+            }),
             K::Loop { label, body, gives } => self.loop_(label, dest, gives, |fx, i| {
                 fx.block(body, Dest::Discard)?;
                 fx.continue_(i)
@@ -6762,10 +6777,10 @@ impl<'a> Body<'a> {
     }
 
     fn loop_of(&self, node: t::NodeId, label: &Option<String>) -> R<usize> {
-        let found = self
-            .loops
-            .iter()
-            .rposition(|cx| label.is_none() || cx.label == *label);
+        let found = self.loops.iter().rposition(|cx| match label {
+            None => !cx.try_block,
+            Some(_) => cx.label == *label,
+        });
         match found {
             Some(i) => Ok(i),
             None => unsupported(node, "a `break` or `continue` outside a loop"),
@@ -7127,6 +7142,7 @@ impl<'a> Body<'a> {
             self.names = names.clone();
             self.loops.push(LoopCx {
                 label: label.clone(),
+                try_block: false,
                 l: l.clone(),
                 dest: dest.clone(),
                 depth: base.scope.len(),

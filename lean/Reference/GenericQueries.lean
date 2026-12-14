@@ -48,6 +48,7 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
     require (.tuple ts.length)
     return .apply (tupleName ts.length) (← ts.mapM (encode traitScope)) []
   | .array t (some n) => return .array (← encode traitScope t) n
+  | .str => return .str
   | .slice t => return .slice (← encode traitScope t)
   | .ptr t => return .ptr (← encode traitScope t)
   | .fnPtr ps r false =>
@@ -382,6 +383,7 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
         | .mut => Ty.lent t true
     return .fnPtr params (← decode traitScope r) false
   | .externFn ps r => return .fnPtr (← ps.mapM (decode traitScope)) (← decode traitScope r) true
+  | .str => return .str
   | .slice u => return .slice (← decode traitScope u)
   | .array u n => return .array (← decode traitScope u) (some n)
   | .apply n args [] =>

@@ -1,0 +1,12 @@
+//~ question: Does `?` in a try block go to the block, and its tail get wrapped?
+//~ spec: ops.try.block, ops.try.target, ops.try.standard
+
+fn first(a: Option<u32>, b: Option<u32>) -> Option<u32> {
+    let both: Option<u32> = try {
+        let x = a?;
+        let y = b?;
+        if x < y { x } else { y }
+    };
+    both
+}
+

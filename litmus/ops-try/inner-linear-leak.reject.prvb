@@ -1,0 +1,19 @@
+//~ question: Is a linear value made inside a try block rejected when a `?` leaves the block past it?
+//~ spec: ops.try.linear
+
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+
+fn redeem(t: Ticket) -> u32 {
+    let Ticket { id } = t;
+    id
+}
+
+fn f(step: Option<u32>) -> Option<u32> {
+    let r: Option<u32> = try {
+        let t = Ticket { id: 1u32 };
+        let n = step?; //~ error[P0311]: would leave t unconsumed
+        redeem(t) + n
+    };
+    r
+}

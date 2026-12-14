@@ -79,6 +79,26 @@ ops-for/for-lend-holds.reject.prvb:4 P0300 [word: core] the compiler cannot tran
 ops-for/for-lend-holds.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 ops-int/as-narrowing-fact.reject.prvb:4 P0300 [word: core] the compiler cannot translate this operation in a proposition to the core yet
 ops-int/as-narrowing-fact.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate this operation in a proposition to the core yet
+ops-try/inner-linear-leak.reject.prvb:13 P0300 [word: core] the compiler cannot translate this expression to the core yet
+ops-try/inner-linear-leak.reject.prvb:13 P0300 [word: elaboration] the compiler cannot translate this expression to the core yet
+ops-try/inner-linear-leak.reject.prvb:std P0300 [word: core] the compiler cannot translate this logical witness receiver to the core yet
+ops-try/inner-linear-leak.reject.prvb:std P0300 [word: core] the compiler cannot translate this runtime model type outside its represented model context to the core yet
+ops-try/inner-linear-leak.reject.prvb:std P0300 [word: core] the compiler cannot translate this runtime result snapshot to the core yet
+ops-try/inner-linear-leak.reject.prvb:std P0300 [word: core] the compiler cannot translate this runtime snapshot type to the core yet
+ops-try/inner-linear-leak.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this logical witness receiver to the core yet
+ops-try/inner-linear-leak.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this runtime model type outside its represented model context to the core yet
+ops-try/inner-linear-leak.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this runtime result snapshot to the core yet
+ops-try/inner-linear-leak.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this runtime snapshot type to the core yet
+ops-try/try-past-linear.reject.prvb:13 P0300 [word: core] the compiler cannot translate this expression to the core yet
+ops-try/try-past-linear.reject.prvb:13 P0300 [word: elaboration] the compiler cannot translate this expression to the core yet
+ops-try/try-past-linear.reject.prvb:std P0300 [word: core] the compiler cannot translate this logical witness receiver to the core yet
+ops-try/try-past-linear.reject.prvb:std P0300 [word: core] the compiler cannot translate this runtime model type outside its represented model context to the core yet
+ops-try/try-past-linear.reject.prvb:std P0300 [word: core] the compiler cannot translate this runtime result snapshot to the core yet
+ops-try/try-past-linear.reject.prvb:std P0300 [word: core] the compiler cannot translate this runtime snapshot type to the core yet
+ops-try/try-past-linear.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this logical witness receiver to the core yet
+ops-try/try-past-linear.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this runtime model type outside its represented model context to the core yet
+ops-try/try-past-linear.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this runtime result snapshot to the core yet
+ops-try/try-past-linear.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this runtime snapshot type to the core yet
 ops-using/deed-hidden-in-struct.reject.prvb:6 P0300 [word: core] the compiler cannot translate a field of a type the core cannot hold yet to the core yet
 ops-using/deed-hidden-in-struct.reject.prvb:6 P0300 [word: core] the compiler cannot translate an Alive field outside a runtime struct declared `!Discard` to the core yet
 ops-using/deed-hidden-in-struct.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a field of a type the core cannot hold yet to the core yet
@@ -87,8 +107,6 @@ ops-using/deed-hidden-in-struct.reject.prvb:8 P0300 [word: core] the compiler ca
 ops-using/deed-hidden-in-struct.reject.prvb:8 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 ops-using/deed-to-helper.reject.prvb:8 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 ops-using/deed-to-helper.reject.prvb:8 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
-ops-using/using-enter-called.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
-ops-using/using-enter-called.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 ops-using/using-key-escapes.reject.prvb:4 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 ops-using/using-key-escapes.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 ops-using/using-place-held.reject.prvb:4 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet

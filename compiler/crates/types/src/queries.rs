@@ -437,6 +437,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             )),
             Kind::Array(t, Some(n)) => core::Ty::Array(Box::new(self.encode(t, trait_scope)?), n),
             Kind::Slice(t) => core::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
+            Kind::Str => core::Ty::Str,
             Kind::FnPtr(l, r, ext) => {
                 let n = self.store.read_len(l);
                 let mut params = Vec::with_capacity(n);
@@ -1143,6 +1144,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
         }
         core::Ty::Array(t, n) => Kind::Array(decode(store, sigs, t, trait_scope)?, Some(*n)),
         core::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
+        core::Ty::Str => Kind::Str,
         core::Ty::FnPtr(ps, r) => {
             let mut params = Vec::with_capacity(ps.len());
             for (m, p) in ps {
@@ -1340,6 +1342,56 @@ pub(crate) fn comparison_arguments(
         .map(Some)
 }
 
+/// The `Output` and `Residual` of a carrier type under the designated
+/// `std::ops::Try` (`ops.try.trait`); `None` where it does not implement it.
+pub(crate) fn try_parts(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut impl Store,
+    scope: &FnSig,
+    carrier: Ty,
+) -> Result<Option<(Ty, Ty)>> {
+    let world = &reader.resolved().world;
+    let id = world
+        .lang_item("try")
+        .filter(|id| sigs.traits.contains_key(id))
+        .ok_or("missing standard Try")?;
+    if crate::record::derived(1, &sigs.invalid_associated_traits, &id) {
+        return Err("invalid Try trait".into());
+    }
+    let trait_scope = scope.trait_owner.is_some();
+    let mut builder = Builder::new(reader, sigs, &*store);
+    let receiver = builder.encode(carrier, trait_scope)?;
+    let context = builder.function_scope(scope, &scope.bounds)?;
+    builder.require(Dependency::Trait(id));
+    builder.finish()?;
+    let mut env = Environment::new(&builder.program);
+    let goal = core::TraitApplication {
+        name: trait_name(id),
+        receiver,
+        types: vec![],
+        indices: vec![],
+    };
+    if env.evidence(&context, &goal).is_err() {
+        return Ok(None);
+    }
+    let mut part = |member: &str| -> Result<Ty> {
+        let projection = core::Ty::Assoc(
+            goal.name.clone(),
+            Box::new(goal.receiver.clone()),
+            vec![],
+            vec![],
+            member.into(),
+            vec![],
+        );
+        let ty = env.normalize(&context, &projection)?;
+        decode(store, sigs, &ty, trait_scope)
+    };
+    let output = part("Output")?;
+    let residual = part("Residual")?;
+    Ok(Some((output, residual)))
+}
+
 /// Only missing evidence permits trying the owning iteration protocol. The
 /// conversion and its iterator reuse the same checked declaration environment.
 pub(crate) fn iteration_item(
@@ -1439,8 +1491,8 @@ pub(crate) fn scope_entry(
     receiver: Ty,
     using: u32,
 ) -> Result<Option<ScopeEntry>> {
-    let world = &reader.resolved().world;
-    let id = world
+    let id = reader
+        .std()
         .lang_item("scope")
         .ok_or("missing standard scope protocol")?;
     if !sigs.traits.contains_key(&id) {

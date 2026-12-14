@@ -1,7 +1,8 @@
 {
   "question": "Is try reserved rather than available as an ordinary function name?",
   "spec": [
-    "ops.try.block"
+    "ops.try.block",
+    "syntax.lex.names"
   ],
   "rfc": "0002",
   "entry": "app",
@@ -10,6 +11,7 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "try is a reserved keyword"
+    "contains": "found `try`",
+    "stage": "syntax"
   }
 }

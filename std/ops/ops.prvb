@@ -371,3 +371,26 @@ pub trait IndexMut<I>: Index<I> {
 
 // `Range<T>` and its `Iterator` for each integer type (`ops.range`) are in
 // range.prvb, which `cargo xtask std` makes from range.template.
+
+// Where a `?` goes on: on with the value, or out with the rest
+// (`ops.try.trait`).
+pub enum Branch<T: ?Discard, R: ?Discard> {
+    Continue(T),
+    Break(R),
+}
+
+// A carrier that `?` takes apart and a try block builds (`ops.try.trait`).
+// `view` says which way a value goes; the three members are checked
+// against it (`ops.try.laws`).
+#[attr(Lang { item: "try" })]
+pub trait Try {
+    type Output: ?Discard;
+    type Residual: ?Discard;
+    logic fn view(s: ModelOf<Self>) -> ModelOf<Branch<Self::Output, Self::Residual>>;
+    fn branch(self) -> (b: Branch<Self::Output, Self::Residual>)
+        gives(@(Self::view(self) === b));
+    fn from_output(x: Self::Output) -> (r: Self)
+        gives(@(Self::view(r) === Branch::Continue(x)));
+    fn from_residual(x: Self::Residual) -> (r: Self)
+        gives(@(Self::view(r) === Branch::Break(x)));
+}

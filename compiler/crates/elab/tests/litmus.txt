@@ -163,6 +163,13 @@ ops-proved/chained-adds.accept.prvb: core accepts
 ops-proved/index-by-test.accept.prvb: core accepts
 ops-split/divide-without-fact.reject.prvb: core rejects
 ops-split/index-without-fact.reject.prvb: core rejects
+ops-try/inner-block-target.accept.prvb: 7 left out
+ops-try/inner-linear-leak.reject.prvb: 6 left out
+ops-try/loop-exits-in-block.accept.prvb: 6 left out
+ops-try/outer-linear.accept.prvb: 6 left out
+ops-try/question-in-fn.accept.prvb: 6 left out
+ops-try/try-block-option.accept.prvb: 6 left out
+ops-try/try-past-linear.reject.prvb: 6 left out
 ops-union/union-known-variant.accept.prvb: 3 left out
 ops-using/deed-hidden-in-struct.reject.prvb: 3 left out
 ops-using/deed-to-helper.reject.prvb: 1 left out
