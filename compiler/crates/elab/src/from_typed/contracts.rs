@@ -130,6 +130,16 @@ impl Body<'_> {
         Ok(())
     }
 
+    pub(super) fn known_integer(&self, arg: &t::Expr) -> Option<c::Integer> {
+        match &arg.kind {
+            t::ExprKind::Lit(t::Lit::Int(digits)) => digits.parse().ok(),
+            _ => self
+                .integer_literals
+                .get(&logic::named_local(arg)?)
+                .copied(),
+        }
+    }
+
     pub(super) fn instantiate_requests(
         &mut self,
         callee: &t::Callee,
@@ -178,11 +188,8 @@ impl Body<'_> {
         }
         for (name, arg) in req.params.iter().zip(args) {
             if used(name) {
-                let value = match (&arg.kind, self.tys.d.ty(arg.ty)) {
-                    (t::ExprKind::Lit(t::Lit::Int(digits)), t::Ty::Int(i)) => {
-                        let Ok(value) = digits.parse::<c::Integer>() else {
-                            return unsupported(arg.node, "an integer literal beyond 128 bits");
-                        };
+                let value = match (self.tys.d.ty(arg.ty), self.known_integer(arg)) {
+                    (t::Ty::Int(i), Some(value)) => {
                         let (width, signed) = self.tys.int(*i);
                         c::tree::int_const(value, width, signed)
                     }

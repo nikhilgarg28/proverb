@@ -3787,7 +3787,10 @@ impl Types<'_> {
             return self.term(body, s);
         };
         let l = &self.binder_local(body.node, *x)?;
-        let domain = self.logical_type(l.node, l.ty)?;
+        let domain = match self.d.ty(l.ty) {
+            t::Ty::Proof(prop) => self.term(self.d.term(*prop), s)?,
+            _ => self.logical_type(l.node, l.ty)?,
+        };
         let body = s.under(Some(*x), |s| self.forall(rest, body, s))?;
         Ok(pi(domain, body))
     }

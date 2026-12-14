@@ -5016,7 +5016,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .filter(|c| c.kind() == K::ClosureParam)
                     {
                         let ty = match p.children().find(|c| crate::items::is_type_node(c.kind())) {
-                            Some(t) => s.lower(t),
+                            Some(t) => {
+                                if t.kind() == K::ProofType {
+                                    s.proposition(t);
+                                }
+                                s.lower(t)
+                            }
                             None => s.fresh(VarKind::Any),
                         };
                         if let Some(pat) = p.children().find(|c| is_pattern(c.kind())) {

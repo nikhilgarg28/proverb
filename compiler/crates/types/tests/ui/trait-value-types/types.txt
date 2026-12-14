@@ -245,6 +245,68 @@ std/logical/mod.prvb:
   307:17 right: @(..)
   310:20 x: A
   310:23 rest: List<A>
+  316:24 xs: List<T>
+  316:37 i: Nat
+  316:45 bound: @(..)
+  318:22 i: Nat
+  318:30 p: @(..)
+  322:27 head: A
+  322:36 tail: List<A>
+  322:51 j: Nat
+  322:59 ok: @(..)
+  323:5 pos: @(..)
+  323:24 smaller: @(..)
+  328:30 head: A
+  328:39 tail: List<A>
+  328:54 i: Nat
+  328:62 j: Nat
+  328:70 eq: @(..)
+  329:18 ok: @(..)
+  330:17 pos: @(..)
+  331:17 smaller: @(..)
+  334:6 ok: @(..)
+  334:10 pos: @(..)
+  334:15 smaller: @(..)
+  337:31 head: A
+  337:40 tail: List<A>
+  337:55 i: Nat
+  337:63 positive: @(..)
+  338:18 ok: @(..)
+  339:17 pos: @(..)
+  340:17 smaller: @(..)
+  342:9 h: @(..)
+  346:27 head: A
+  346:36 tail: List<A>
+  346:51 ok: @(..)
+  349:28 head: A
+  349:37 tail: List<A>
+  349:52 i: Nat
+  349:60 eq: @(..)
+  350:18 ok: @(..)
+  353:6 ok: @(..)
+  358:28 f: A -> B
+  358:39 xs: List<A>
+  358:52 i: Nat
+  358:60 p: @(..)
+  358:79 q: @(..)
+  363:17 z: @(..)
+  366:20 x: A
+  366:23 rest: List<A>
+  367:17 step: @(..)
+  368:17 one: @(..)
+  369:17 two: @(..)
+  371:21 zero: @(..)
+  372:21 first: @(..)
+  373:21 second: @(..)
+  376:21 pos: @(..)
+  377:21 positive: @(..)
+  378:21 bound: @(..)
+  379:21 nonnegative: @(..)
+  380:21 small: @(..)
+  381:21 other: @(..)
+  382:21 rec: @(..)
+  385:21 first: @(..)
+  386:21 second: @(..)
 std/mem/mem.prvb:
   35:29 dest: T, held by `&mut`
   35:43 value: T
@@ -678,6 +740,73 @@ std/mem/mem.prvb:
   814:19 _stored: @(..)
   815:10 out: LiveStake<C, T>
   815:15 _same: @(..)
+  821:38 n: Nat
+  821:46 i: Nat
+  821:54 bound: @(..)
+  823:9 same: @(..)
+  824:9 size: @(..)
+  824:25 _i: Nat
+  825:9 length: @(..)
+  826:9 limit: @(..)
+  827:14 _i: Nat
+  830:35 values: List<Snap<T>>
+  830:58 i: Nat
+  830:66 bound: @(..)
+  831:5 in_range: @(..)
+  833:14 x: Snap<T>
+  836:38 xs: List<Snap<Slot<T>>>
+  836:63 n: Nat
+  836:71 i: Nat
+  837:5 empty: @(..)
+  838:18 bound: @(..)
+  841:6 bound: @(..)
+  844:41 xs: List<Snap<Slot<T>>>
+  844:66 values: List<Snap<T>>
+  844:89 i: Nat
+  845:5 full: @(..)
+  845:42 in_values: @(..)
+  846:18 bound: @(..)
+  849:6 bound: @(..)
+  852:37 xs: List<Snap<Slot<T>>>
+  852:62 i: Nat
+  852:70 bound: @(..)
+  853:5 empty: @(..)
+  858:37 p: Ptr<T>
+  858:48 lo: usize
+  858:59 hi: usize
+  858:70 i: usize
+  858:80 v: T
+  859:5 s: StorageRange<T>, held by `&mut`
+  860:11 bound: @(..)
+  860:39 clear: @(..)
+  862:9 empty: @(..)
+  863:9 exact: @(..)
+  864:9 tag: @(..)
+  868:36 xs: List<Snap<Slot<T>>>
+  868:61 values: List<Snap<T>>
+  869:5 i: Nat
+  869:13 bound: @(..)
+  869:36 in_values: @(..)
+  870:5 full: @(..)
+  884:39 p: Ptr<T>
+  884:50 lo: usize
+  884:61 hi: usize
+  884:72 i: usize
+  885:5 s: StorageRange<T>, held by `&`
+  885:49 r: T
+  891:44 p: Ptr<T>
+  891:55 lo: usize
+  891:66 hi: usize
+  891:77 i: usize
+  892:5 s: Range<T>, held by `&`
+  892:42 r: T
+  893:11 in_values: @(..)
+  895:9 size: @(..)
+  896:9 n: @(..)
+  897:9 bound: @(..)
+  898:9 full: @(..)
+  899:9 exact: @(..)
+  900:9 tag: @(..)
 std/ops/ops.prvb:
   9:20 p: @(..)
   18:15 c: bool

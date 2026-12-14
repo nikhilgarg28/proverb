@@ -105,6 +105,19 @@ pub(super) fn agreement(
     has_type(k, st, l, &proof, &wanted).then_some(proof)
 }
 
+// The same index can carry a different proof of its bound at the
+// call and at return. Keep the element type, list and index identical.
+// The final kernel check validates proof irrelevance at that bound.
+fn indexed(t: &T) -> Option<[&T; 3]> {
+    let ("std::logical::get" | "List.get", [], args) = spine(t)? else {
+        return None;
+    };
+    let [ty, list, index, _] = args[..] else {
+        return None;
+    };
+    Some([ty, list, index])
+}
+
 /// Recover the payload of a one-field variant. If two equalities state
 /// u = C(x) and u = C(y), project the same field on both sides. The
 /// other cases can return x since both endpoints reduce at C.
@@ -118,7 +131,8 @@ pub(super) fn payload(
         return None;
     };
     let [ty, x, y] = args[..] else { return None };
-    if !matches!(x, T::Field { .. }) && !matches!(y, T::Field { .. }) {
+    let projection = |t: &T| matches!(t, T::Field { .. }) || indexed(t).is_some();
+    if !projection(x) && !projection(y) {
         return None;
     }
     // One equation is usually a projection of a permission and
@@ -134,7 +148,10 @@ pub(super) fn payload(
                 let [et, source, v @ T::Variant { s, v: tag, values }] = parts[..] else {
                     return None;
                 };
-                (values.as_slice() == std::slice::from_ref(value))
+                let [stored] = values.as_slice() else {
+                    return None;
+                };
+                (stored == value || indexed(value).is_some_and(|at| indexed(stored) == Some(at)))
                     .then_some((h, et, source, v, s, tag))
             })
             .collect::<Vec<_>>()

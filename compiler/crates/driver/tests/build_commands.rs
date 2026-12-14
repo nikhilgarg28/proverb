@@ -10910,6 +10910,47 @@ logic fn recover<T: ?Discard, id: CellId, addr: Addr>(
 }
 
 #[test]
+fn partial_values_storage_rewrite_keeps_the_bound_on_the_same_index() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("bounds.prvb", s);
+        w.run(&["check", "bounds.prvb", "--chapter13"])
+    };
+    let src = r#"use std::logical::{List, get_at, len};
+logic fn head<T>(x: T, xs: List<T>, h: @(0 < len(List::Cons(x, xs))))
+    -> @(get_at(List::Cons(x, xs), 0, h) === x) { _ }
+
+logic fn first<T>(x: T, xs: List<T>, i: Nat, h: @(i === 0))
+    -> @(forall |p: @(i < len(List::Cons(x, xs)))| get_at(List::Cons(x, xs), i, p) === x) {
+    rewrite i => 0 using h;
+    |p: @(i < len(List::Cons(x, xs)))| { _ }
+}
+"#;
+    for good in [
+        src.to_owned(),
+        src.replace(
+            "|p: @(i < len(List::Cons(x, xs)))| { _ }",
+            "|p| head(x, xs, p)",
+        ),
+    ] {
+        let out = check(&good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    let wrong = src.replace("i === 0", "i === 1");
+    for bad in [
+        wrong.replace("rewrite i => 0 using h", "rewrite i => 0"),
+        wrong.replace("i => 0", "i => 1"),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{bad}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
 fn partial_values_storage_proofs_retain_the_goal_in_both_if_branches() {
     let w = Workspace::new();
     let check = |s: &str| {
@@ -10960,6 +11001,10 @@ fn relay(p: Ptr<u32>)
 "#;
     for good in [
         src.to_owned(),
+        src.replace(
+            "carry<u32>(p, 1, 3);",
+            "let start: usize = 1; let x = start; let y: usize = 3; carry<u32>(p, x, y);",
+        ),
         src.replace("1, 3", "1, 1"),
         src.replace(
             "relay(p: Ptr<u32>)",
@@ -10971,6 +11016,10 @@ fn relay(p: Ptr<u32>)
         assert!(out.status.success(), "{good}\n{}", text(&out));
     }
     for bad in [
+        src.replace(
+            "carry<u32>(p, 1, 3);",
+            "let x: usize = 2; let y: usize = 4; carry<u32>(p, x, y);",
+        ),
         src.replace("carry<u32>(p, 1, 3)", "carry<u32>(p, 2, 4)"),
         src.replace("carry<u32>(p, 1, 3)", "carry<u32>(p, 1, 4)"),
         src.replace("relay(p:", "relay(q: Ptr<u32>, p:")
@@ -11738,13 +11787,15 @@ fn probe_read<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize,
     storage_slice<T, f>(p, lo, hi, &s)[i].get()
 }
 
+// The actual callers start from the descriptions of the entire
+// interval. Neither caller supplies a pointwise slot tag.
 fn store_at(p: Ptr<u32>, s: &mut StorageRange<u32>(p.addr, 1, 2, 1), i: usize, x: u32)
-    needs(@(i < len(s.state)), @(matches!(s.state[i], Slot::Empty)))
-{ probe_write<u32>(p, 1, 2, &mut s, i, x); }
+    needs(@(i < len(s.state)), @(s.state === empty_slots<u32>(len(s.state))))
+{ write_empty_slot_at<u32>(p, 1, 2, i, x, &mut s); }
 
-fn load_at<f: Frac>(p: Ptr<u32>, s: &StorageRange<u32>(p.addr, 1, 2, f), i: usize) -> u32
-    needs(@(i < len(s.state)), @(matches!(s.state[i], Slot::Full(_))))
-{ probe_read<u32, f>(p, 1, 2, &s, i) }
+fn load_at<f: Frac>(p: Ptr<u32>, s: &Range<u32>(p.addr, 1, 2, f), i: usize) -> u32
+    needs(@(i < len(s.values)))
+{ read_live_slot_at<u32, f>(p, 1, 2, i, &s) }
 
 fn take_at(p: Ptr<u32>, s: &mut StorageRange<u32>(p.addr, 1, 2, 1), i: usize) -> u32
     needs(@(i < len(s.state)), @(matches!(s.state[i], Slot::Full(_))))
@@ -11777,6 +11828,31 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
                         | "std::mem::Uninit"
                         | "std::logical::map_list"
                         | "std::mem::UninitRange"
+                        | "std::logical::len_map"
+                        | "std::logical::len_cons"
+                        | "std::logical::map_cons"
+                        | "std::logical::to_nat"
+                        | "std::logical::get_at"
+                        | "std::logical::get_map"
+                        | "std::logical::predecessor"
+                        | "std::logical::get_cons_succ"
+                        | "std::logical::get_cons_at_succ"
+                        | "std::logical::get_cons_positive"
+                        | "std::logical::get_cons_zero"
+                        | "std::logical::get_cons_first"
+                        | "std::mem::Range"
+                        | "std::mem::snap_full"
+                        | "std::mem::occupied"
+                        | "std::mem::full_length"
+                        | "std::mem::occupied_at"
+                        | "std::mem::empty_slots_at"
+                        | "std::mem::empty_state_at"
+                        | "std::mem::occupied_state_at"
+                        | "std::mem::empty_slot_at"
+                        | "std::mem::full_slot_at"
+                        | "std::mem::write_empty_slot_at"
+                        | "std::mem::read_slot_at"
+                        | "std::mem::read_live_slot_at"
                         | "std::mem::empty_slots"
                         | "std::mem::snap_empty"
                         | "std::mem::countdown"
@@ -11856,6 +11932,24 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
         let edit = id("edit_number");
         let cycle = id("cycle_number");
         let (put, get, pop) = (id("store_at"), id("load_at"), id("take_at"));
+        // Only a pointer, index and (for write) payload cross the ABI.
+        // A mapped list or bound proof must not survive specialization.
+        for (func, count) in [(put, 3), (get, 2), (pop, 2)] {
+            assert_eq!(
+                ir.functions[func].params.len(),
+                count,
+                "{}",
+                ir.functions[func].name
+            );
+        }
+        for name in [
+            "std::logical::get_map",
+            "std::logical::map_list",
+            "std::mem::empty_slots",
+            "std::mem::occupied",
+        ] {
+            assert!(ir.functions.iter().all(|f| f.name != name), "{name}");
+        }
         let (region, view, large) = (id("probe_offset"), id("probe_load"), id("probe_large"));
         let slice = ir.functions[region].result;
         assert_eq!(slice, ir.functions[view].result);

@@ -252,8 +252,11 @@ conversion. The caller cannot supply a representation witness.
 - [x] Require the exact ordered list of empty slots for
   `UninitRange`, check its agreement, and reject a wrong length,
   shifted interval, different origin and fractional ownership.
-- [ ] Use the empty-range proof for a write at a dynamic index.
-  Check lookup through local bindings as well as literal endpoints.
+- [x] Use the empty-range proof for a write at a dynamic index and
+  the private full-range description for an exact shared read.
+  Check lookup through immutable local literals as well as direct endpoints.
+- [ ] Expose the agreed representation of range contents after
+  [T7](logical-twins.md). Check full slice and exclusive restoration.
 - [ ] Connect the [heap agreement proof](heap-deed-agreement.md)
   to implicit live permissions after the owner decision.
 - [ ] Connect these steps to source permissions and checked storage
@@ -1861,3 +1864,44 @@ The six focused driver tests passed, including the guarded runtime
 and reserve tests. The independent negative probes now use one
 library check and require exactly the expected error for every probe.
 The focused storage test took 13.90 s in a local development build.
+
+### Moving the index proof into the library
+
+An empty interval now admits a checked write at a variable index.
+The caller supplies a bound and the canonical empty-list equation.
+The library proves that the selected slot is empty. A private full
+record admits a shared read given the index bound, with the exact
+snapshot at that index as the result. T7 on the public type of
+`Range.values` remains open.
+
+The library proves the lookup rule for a mapped list by induction.
+In the nonempty case it separates the head from positive indices.
+It quantifies over the evidence that an index fits, so that rewriting
+the index changes the proposition of the bound as well. The kernel
+checks the resulting dependent functions. No additional axioms are
+needed for the map or the selection of one element. Constructor
+projection allows different proofs at the same list and index.
+Changing the index fails, as does supplying emptiness from another
+range.
+
+The harness now uses the derived read and write. It checks that no
+map or repetition function survives erasure, that the accessors have
+just the pointer and index plus the payload for a write, and that a
+take returns the value written. The input and output guards and the
+slice descriptor checks are unchanged. It passes with specialization
+and with sharing on C, LLVM and Cranelift, in both development and
+release builds. The test supplies the allocation in erased code.
+
+The driver accepts forwarding an immutable copy of a literal endpoint
+and rejects a shifted interval with P0224. A proof of the first element
+accepts a rewritten zero index. Replacing the equality or claiming that
+the next element must equal the first fails with P0312. Two explicit
+ill-typed applications of a lemma inside closures also failed, but
+reported the generic P0900. A source diagnostic for that case remains
+open.
+
+The placement suite passed 3,200 runtime calls in this revision.
+The separate release forwarding check compared 48 bodies with direct
+controls across LLVM and Cranelift. All 48 matched byte for byte.
+These are controls for structural conversion and erasure. They do
+not measure the performance of an allocator or a complete vector.

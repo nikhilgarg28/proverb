@@ -1382,6 +1382,31 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
                             | "std::mem::Uninit"
                             | "std::logical::map_list"
                             | "std::mem::UninitRange"
+                            | "std::logical::len_map"
+                            | "std::logical::len_cons"
+                            | "std::logical::map_cons"
+                            | "std::logical::to_nat"
+                            | "std::logical::get_at"
+                            | "std::logical::get_map"
+                            | "std::logical::predecessor"
+                            | "std::logical::get_cons_succ"
+                            | "std::logical::get_cons_at_succ"
+                            | "std::logical::get_cons_positive"
+                            | "std::logical::get_cons_zero"
+                            | "std::logical::get_cons_first"
+                            | "std::mem::Range"
+                            | "std::mem::snap_full"
+                            | "std::mem::occupied"
+                            | "std::mem::full_length"
+                            | "std::mem::occupied_at"
+                            | "std::mem::empty_slots_at"
+                            | "std::mem::empty_state_at"
+                            | "std::mem::occupied_state_at"
+                            | "std::mem::empty_slot_at"
+                            | "std::mem::full_slot_at"
+                            | "std::mem::write_empty_slot_at"
+                            | "std::mem::read_slot_at"
+                            | "std::mem::read_live_slot_at"
                             | "std::mem::empty_slots"
                             | "std::mem::snap_empty"
                             | "std::mem::countdown"
@@ -1503,6 +1528,8 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
             ("wrong_interval", Rule::CheckCall),
             ("half_range", Rule::CheckCall),
             ("unknown_range", Rule::ElabHole),
+            ("wrong_observation", Rule::ElabHole),
+            ("unrelated_empty", Rule::ElabHole),
         ];
         let base = declarations.len();
         for (name, _) in expected {

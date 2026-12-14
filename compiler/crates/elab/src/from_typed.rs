@@ -4625,6 +4625,9 @@ struct Body<'a> {
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
     /// names the place it was bound from, as `p` itself would.
     aliases: BTreeMap<t::LocalId, c::Place>,
+    /// Value of each immutable integer literal binding, for permission
+    /// lookup. A local id belongs to one declaration, even under shadowing.
+    integer_literals: BTreeMap<t::LocalId, c::Integer>,
     /// Temporaries an alias's place reads (a frozen index): they live to
     /// the end of the block, as the alias does, not to the end of the
     /// statement.
@@ -4948,6 +4951,7 @@ impl<'a> Body<'a> {
             drop_self,
             next_id: 0,
             aliases: BTreeMap::new(),
+            integer_literals: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
             gives: f.gives.len(),
@@ -6708,6 +6712,12 @@ impl<'a> Body<'a> {
                 let ty = self.tys.ty(self.st, pat.node, pat.ty)?;
                 self.declare(x.clone(), ty);
                 if let Some(e) = init {
+                    if !self.locals[local.0 as usize].mutable
+                        && matches!(self.tys.d.ty(pat.ty), t::Ty::Int(_))
+                        && let Some(n) = self.known_integer(e)
+                    {
+                        self.integer_literals.insert(*local, n);
+                    }
                     self.expr_into(e, Dest::Place(c::Place::Loc { x }, pat.node))?;
                 } else if !self.locals[local.0 as usize].mutable {
                     self.seg.flow.once.insert(x, false);

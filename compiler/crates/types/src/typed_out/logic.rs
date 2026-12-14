@@ -1660,7 +1660,12 @@ impl<'a> Emit<'a> {
             let Some(local) = self.body.locals.get(&name.index()).copied() else {
                 return unsupported(name, "a binding this stage did not type");
             };
-            let ty = self.ty(name, local.ty)?;
+            // A quantified proof binds its proposition, which can
+            // depend on the preceding binders of the same quantifier.
+            let ty = match p.child(K::ProofType) {
+                Some(prop) => self.proof_ty(prop)?,
+                None => self.ty(name, local.ty)?,
+            };
             binders.push(self.declare(name, name.text(self.text), ty, false));
         }
         let Some(body) = n

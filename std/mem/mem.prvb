@@ -14,7 +14,7 @@
 use std::alloc::AllocId;
 use std::perm::{Asset, Charter, Deed, Fungible};
 use std::partial::Slot;
-use std::logical::{List, len, append, len_append, map_list, len_map, map_append};
+use std::logical::{List, len, append, len_append, map_list, len_map, map_append, get_at, get_map};
 
 // Logical observations of a pointer. Equality of addresses is
 // insufficient to identify a cell, for instance at stride zero.
@@ -814,4 +814,89 @@ logic fn finish_slot_cell<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, i
     let (updated, _stored) = exchange_cell_stake(slots, cell, storage, next, _);
     let (out, _same) = mark_live_stake(cell, updated, value, _);
     (out, _, _)
+}
+
+// Open the two canonical list descriptions at a runtime index. The
+// map lemmas and index proofs have no runtime representation.
+logic fn empty_slots_at<T: ?Discard>(n: Nat, i: Nat, bound: @(i < len(empty_slots<T>(n))))
+    -> @(get_at(empty_slots<T>(n), i, bound) === snap_empty<T>()) {
+    let same = prove!(empty_slots<T>(n) === unfold!(empty_slots<T>(n)));
+    let size = len_map(|_i: Nat| snap_empty<T>(), countdown(n));
+    let length = prove(len(empty_slots<T>(n)) === len(countdown(n)));
+    let limit = prove(i < len(countdown(n)));
+    get_map(|_i: Nat| snap_empty<T>(), countdown(n), i, limit, bound)
+}
+
+logic fn occupied_at<T: ?Discard>(values: List<Snap<T>>, i: Nat, bound: @(i < len(values)),
+    in_range: @(i < len(occupied<T>(values))))
+    -> @(get_at(occupied<T>(values), i, in_range) === Slot::Full(get_at(values, i, bound))) {
+    get_map(|x: Snap<T>| snap_full<T>(x), values, i, bound, in_range)
+}
+
+logic fn empty_state_at<T: ?Discard>(xs: List<Snap<Slot<T>>>, n: Nat, i: Nat,
+    empty: @(xs === empty_slots<T>(n)))
+    -> @(forall |bound: @(i < len(xs))|
+        get_at(xs, i, bound) === snap_empty<T>()) {
+    rewrite xs => empty_slots<T>(n) using empty;
+    |bound| empty_slots_at<T>(n, i, bound)
+}
+
+logic fn occupied_state_at<T: ?Discard>(xs: List<Snap<Slot<T>>>, values: List<Snap<T>>, i: Nat,
+    full: @(xs === occupied<T>(values)), in_values: @(i < len(values)))
+    -> @(forall |bound: @(i < len(xs))|
+        get_at(xs, i, bound) === Slot::Full(get_at(values, i, in_values))) {
+    rewrite xs => occupied<T>(values) using full;
+    |bound| occupied_at<T>(values, i, in_values, bound)
+}
+
+logic fn empty_slot_at<T: ?Discard>(xs: List<Snap<Slot<T>>>, i: Nat, bound: @(i < len(xs)),
+    empty: @(xs === empty_slots<T>(len(xs))))
+    -> @(get_at(xs, i, bound) === Slot::Empty) {
+    empty_state_at<T>(xs, len(xs), i, empty)(bound)
+}
+
+fn write_empty_slot_at<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize, i: usize, v: T,
+    s: &mut StorageRange<T>(p.addr, lo, hi, 1))
+    needs(bound: @(i < len(s.state)), clear: @(s.state === empty_slots<T>(len(s.state))))
+    gives(@(i < len(final!(s).state)), @(final!(s).state[i] === Slot::Full(snap!(v)))) {
+    let empty = empty_slot_at<T>(s.state, i, bound, clear);
+    let exact = prove!(s.state[i] === Slot::Empty);
+    let tag = prove!(matches!(s.state[i], Slot::Empty));
+    storage_slice_mut<T>(p, lo, hi, &mut s)[i].write(v);
+}
+
+logic fn full_slot_at<T: ?Discard>(xs: List<Snap<Slot<T>>>, values: List<Snap<T>>,
+    i: Nat, bound: @(i < len(xs)), in_values: @(i < len(values)),
+    full: @(xs === occupied<T>(values)))
+    -> @(get_at(xs, i, bound) === Slot::Full(get_at(values, i, in_values))) {
+    occupied_state_at<T>(xs, values, i, full, in_values)(bound)
+}
+
+// This internal record keeps the payload list private while T7
+// (the public type of range contents) is open.
+#[derive(!Discard)]
+perm Range<T: ?Discard>(origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac) {
+    values: List<Snap<T>>,
+    storage: StorageRange<T>(origin, base, lo, hi, f),
+    full: @(storage.state === occupied<T>(values))
+}
+
+fn read_slot_at<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize, i: usize,
+    s: &StorageRange<T>(p.addr, lo, hi, f)) -> (r: &T)
+    needs(@(i < len(s.state)), @(matches!(s.state[i], Slot::Full(_))))
+    gives(@(s.state[i] === Slot::Full(snap!(r)))) {
+    storage_slice<T, f>(p, lo, hi, &s)[i].get()
+}
+
+fn read_live_slot_at<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize, i: usize,
+    s: &Range<T>(p.addr, lo, hi, f)) -> (r: &T)
+    needs(in_values: @(i < len(s.values)))
+    gives(@(snap!(r) === s.values[i])) {
+    let size = full_length<T>(s.values);
+    let n = prove!(len(s.storage.state) === len(s.values));
+    let bound = prove!(i < len(s.storage.state));
+    let full = full_slot_at<T>(s.storage.state, s.values, i, bound, in_values, s.full);
+    let exact = prove!(s.storage.state[i] === Slot::Full(s.values[i]));
+    let tag = prove!(matches!(s.storage.state[i], Slot::Full(_)));
+    read_slot_at<T, f>(p, lo, hi, i, &s.storage)
 }
