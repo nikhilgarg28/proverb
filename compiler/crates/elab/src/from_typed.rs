@@ -416,6 +416,21 @@ struct DeclarationIndex<'a> {
     functions: Vec<(&'a t::TypedDecl, &'a t::FnDecl)>,
 }
 
+/// Logic functions, permission steps and implementation witnesses all
+/// pass the same named bounds and fixed associated types.
+fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> {
+    params
+        .iter()
+        .map(|q| {
+            let bounds = q.bounds.iter().map(|b| {
+                let fixed = b.bindings.iter().map(|(n, _)| n.clone());
+                (d.path_of(b.r#trait).to_string(), fixed.collect())
+            });
+            (q.name.clone(), bounds.collect())
+        })
+        .collect()
+}
+
 impl Env {
     /// The view of a set of declarations, its terms in `st`.
     pub fn of(st: &mut Store, pointer_width: u32, decls: &[t::TypedDecl]) -> Env {
@@ -499,21 +514,18 @@ impl Env {
     pub fn with(self, st: &mut Store, decls: &[t::TypedDecl]) -> Env {
         let mut env = self;
         let mut inputs = DeclarationIndex::default();
+        // Preserve declaration order within each dependent pass. Ordinary
+        // runtime functions without proof parameters leave no work here
+        // after their header has been recorded.
+        let mut aggregates = Vec::new();
+        let mut implementations = Vec::new();
+        let mut traits = Vec::new();
+        let mut steps = Vec::new();
+        let mut contracts = Vec::new();
         for d in decls {
             let path = d.path_of(d.path);
-            match &d.kind {
-                t::DeclKind::Struct(s) if !s.logical => {
-                    inputs.structs.insert(path, &s.type_params);
-                }
-                t::DeclKind::LogicFn(f) => {
-                    inputs.logic.insert(path, inputs.functions.len());
-                    inputs.functions.push((d, f));
-                }
-                _ => {}
-            }
-            let path = path.to_string();
             if let Some(core) = d.lang.as_deref().and_then(bound_name) {
-                env.bound.insert(path.clone(), core);
+                env.bound.insert(path.to_string(), core);
             }
             // a language item the tree names with no tree of its own
             // (`Deed`)
@@ -522,67 +534,49 @@ impl Env {
                     env.bound.insert(d.path_of(*p).to_string(), core);
                 }
             }
-            if let t::DeclKind::Fn(f) = &d.kind
-                && f.attrs.lang.as_deref() == Some(ABORT)
-            {
-                env.abort_fns.insert(path.clone());
-            }
-            if let t::DeclKind::Fn(f) = &d.kind
-                && f.ret_mode != t::Mode::Val
-            {
-                env.accessors.insert(path.clone());
-                if !f.ret_places.is_empty() {
-                    env.tuple_accessors.insert(path.clone());
-                }
-            }
-            if let t::DeclKind::Fn(f) = &d.kind
-                && f.attrs.lang.as_deref() == Some(UNREACHABLE)
-            {
-                env.unreachable_fns.insert(path.clone());
-            }
-            // a permission step's type parameters and bounds, which a call
-            // passes as a logic fn's
-            if let t::DeclKind::Fn(f) = &d.kind
-                && f.attrs.erased
-            {
-                let generics = f
-                    .type_params
-                    .iter()
-                    .map(|q| {
-                        let bounds = q.bounds.iter().map(|b| {
-                            let fixed = b.bindings.iter().map(|(n, _)| n.clone());
-                            (d.path_of(b.r#trait).to_string(), fixed.collect())
-                        });
-                        (q.name.clone(), bounds.collect())
-                    })
-                    .collect();
-                env.logic_generics.insert(path.clone(), generics);
-            }
             match &d.kind {
-                t::DeclKind::Fn(f) if !f.gives.is_empty() => {
-                    env.gives.insert(path, f.gives.len());
+                t::DeclKind::Fn(f) => {
+                    if f.attrs.lang.as_deref() == Some(ABORT) {
+                        env.abort_fns.insert(path.to_string());
+                    }
+                    if f.attrs.lang.as_deref() == Some(UNREACHABLE) {
+                        env.unreachable_fns.insert(path.to_string());
+                    }
+                    if f.ret_mode != t::Mode::Val {
+                        env.accessors.insert(path.to_string());
+                        if !f.ret_places.is_empty() {
+                            env.tuple_accessors.insert(path.to_string());
+                        }
+                    }
+                    if !f.gives.is_empty() {
+                        env.gives.insert(path.to_string(), f.gives.len());
+                    }
+                    if f.attrs.erased {
+                        steps.push((d, f));
+                        env.logic_generics
+                            .insert(path.to_string(), logic_generics(d, &f.type_params));
+                    } else if f.params.iter().any(|p| t::is_evidence(&d.tys, p.ty)) {
+                        contracts.push((d, f));
+                    }
                 }
                 t::DeclKind::LogicFn(f) => {
+                    inputs.logic.insert(path, inputs.functions.len());
+                    inputs.functions.push((d, f));
+                    let path = path.to_string();
                     if f.attrs.lang.as_deref() == Some(POW) {
                         env.pow_fn = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("list.get") {
                         env.list_get = Some(path.clone());
                     }
-                    let generics = f
-                        .type_params
-                        .iter()
-                        .map(|q| {
-                            let bounds = q.bounds.iter().map(|b| {
-                                let fixed = b.bindings.iter().map(|(n, _)| n.clone());
-                                (d.path_of(b.r#trait).to_string(), fixed.collect())
-                            });
-                            (q.name.clone(), bounds.collect())
-                        })
-                        .collect();
+                    let generics = logic_generics(d, &f.type_params);
                     env.logic_generics.insert(path.clone(), generics);
                     env.logic_decls.insert(path);
                 }
                 t::DeclKind::Impl(i) => {
+                    if let Some(tr) = &i.r#trait {
+                        implementations.push((d, i, tr));
+                    }
+                    let path = path.to_string();
                     let members = i
                         .members
                         .iter()
@@ -591,50 +585,46 @@ impl Env {
                     // a generic implementation's parameters and bounds,
                     // which its witness is open over (`core.check.trait`)
                     if !i.type_params.is_empty() {
-                        let generics = i
-                            .type_params
-                            .iter()
-                            .map(|q| {
-                                let bounds = q.bounds.iter().map(|b| {
-                                    let fixed = b.bindings.iter().map(|(n, _)| n.clone());
-                                    (d.path_of(b.r#trait).to_string(), fixed.collect())
-                                });
-                                (q.name.clone(), bounds.collect())
-                            })
-                            .collect();
+                        let generics = logic_generics(d, &i.type_params);
                         env.logic_generics.insert(path.clone(), generics);
                     }
                     env.impl_members.insert(path, members);
                 }
                 t::DeclKind::Perm(_) => {
-                    env.perms.insert(path);
+                    env.perms.insert(path.to_string());
                 }
                 t::DeclKind::Trait(tr) => {
-                    env.trait_assocs.insert(path, tr.assocs.clone());
+                    traits.push((d, tr));
+                    env.trait_assocs.insert(path.to_string(), tr.assocs.clone());
                 }
-                t::DeclKind::Struct(s) if s.logical => {
-                    env.logical_adts
-                        .insert(path.clone(), LogicalAdt::of(&path, &s.type_params));
-                }
-                t::DeclKind::Enum(e) if e.logical => {
-                    // a type bound to Core's own is Core's inductive
-                    let name = env
-                        .bound
-                        .get(&path)
-                        .cloned()
-                        .unwrap_or_else(|| path.clone());
-                    env.logical_adts
-                        .insert(path.clone(), LogicalAdt::of(&name, &e.type_params));
-                }
-                t::DeclKind::Struct(s) if s.indices.iter().all(|i| i.opaque) => {
-                    let name = format!("{path}.model");
-                    env.models
-                        .insert(path, LogicalAdt::of(&name, &s.type_params));
+                t::DeclKind::Struct(s) => {
+                    aggregates.push(d);
+                    if s.logical {
+                        env.logical_adts
+                            .insert(path.to_string(), LogicalAdt::of(path, &s.type_params));
+                    } else {
+                        inputs.structs.insert(path, &s.type_params);
+                        if s.indices.iter().all(|i| i.opaque) {
+                            env.models.insert(
+                                path.to_string(),
+                                LogicalAdt::of(&format!("{path}.model"), &s.type_params),
+                            );
+                        }
+                    }
                 }
                 t::DeclKind::Enum(e) => {
-                    let name = format!("{path}.model");
-                    env.models
-                        .insert(path, LogicalAdt::of(&name, &e.type_params));
+                    aggregates.push(d);
+                    if e.logical {
+                        // A type bound to Core's own is Core's inductive.
+                        let name = env.bound.get(path).map_or(path, String::as_str);
+                        env.logical_adts
+                            .insert(path.to_string(), LogicalAdt::of(name, &e.type_params));
+                    } else {
+                        env.models.insert(
+                            path.to_string(),
+                            LogicalAdt::of(&format!("{path}.model"), &e.type_params),
+                        );
+                    }
                 }
                 _ => {}
             }
@@ -643,7 +633,7 @@ impl Env {
         // first; a declaration whose fields do not lower keeps none, and
         // its own elaboration reports why.
         let mut ctors = vec![];
-        for d in decls {
+        for &d in &aggregates {
             let tys = Types::new(&env, d);
             if let Some(Ok(cs)) = tys.logical_ctors() {
                 ctors.push((d.path_of(d.path).to_string(), cs));
@@ -656,11 +646,7 @@ impl Env {
         }
         // A struct's own model, from its `Model` implementation, replaces
         // its structural one (`types.logical.model.replace`).
-        for d in decls {
-            let t::DeclKind::Impl(i) = &d.kind else {
-                continue;
-            };
-            let Some(tr) = &i.r#trait else { continue };
+        for &(d, i, tr) in &implementations {
             if d.path_of(tr.r#trait) != MODEL {
                 continue;
             }
@@ -671,34 +657,32 @@ impl Env {
                 env.own_models.insert(target, own);
             }
         }
-        env.declare_models(decls);
+        env.declare_models(&aggregates);
         // Each trait member, by its path: its type parameters start with
         // the trait's.
-        for d in decls {
-            if let t::DeclKind::Trait(tr) = &d.kind {
-                let parents: Vec<_> = tr
-                    .supertraits
-                    .iter()
-                    .filter(|b| {
-                        b.args.is_empty() && b.indices.is_empty() && d.path_of(b.r#trait) != MODEL
-                    })
-                    .map(|b| d.path_of(b.r#trait).to_string())
-                    .collect();
-                if !parents.is_empty() {
-                    env.simple_supers
-                        .insert(d.path_of(d.path).to_string(), parents);
-                }
-                for (name, m) in &tr.members {
-                    env.members.insert(
-                        d.path_of(*m).to_string(),
-                        Member {
-                            r#trait: d.path_of(d.path).to_string(),
-                            name: name.clone(),
-                            trait_arity: 1 + tr.type_params.len(),
-                            trait_indices: tr.indices.len(),
-                        },
-                    );
-                }
+        for &(d, tr) in &traits {
+            let parents: Vec<_> = tr
+                .supertraits
+                .iter()
+                .filter(|b| {
+                    b.args.is_empty() && b.indices.is_empty() && d.path_of(b.r#trait) != MODEL
+                })
+                .map(|b| d.path_of(b.r#trait).to_string())
+                .collect();
+            if !parents.is_empty() {
+                env.simple_supers
+                    .insert(d.path_of(d.path).to_string(), parents);
+            }
+            for (name, m) in &tr.members {
+                env.members.insert(
+                    d.path_of(*m).to_string(),
+                    Member {
+                        r#trait: d.path_of(d.path).to_string(),
+                        name: name.clone(),
+                        trait_arity: 1 + tr.type_params.len(),
+                        trait_indices: tr.indices.len(),
+                    },
+                );
             }
         }
         // A trait's logical members, from their declarations; a trait one
@@ -706,13 +690,6 @@ impl Env {
         // reports why.
         // A trait is built after the traits of its `where` bounds, whose
         // interfaces its own names (`gen.trait.where`).
-        let traits: Vec<_> = decls
-            .iter()
-            .filter_map(|d| match &d.kind {
-                t::DeclKind::Trait(tr) => Some((d, tr)),
-                _ => None,
-            })
-            .collect();
         for (d, _) in order::rounds(
             &traits,
             |(d, _)| d.path_of(d.path),
@@ -732,13 +709,9 @@ impl Env {
         // for the calls that pass it.
         // An implementation's witness may hold those of the implementations
         // meeting its trait's `where` bounds: built in rounds.
-        let mut pending: Vec<_> = decls
-            .iter()
-            .filter_map(|d| {
-                let t::DeclKind::Impl(i) = &d.kind else {
-                    return None;
-                };
-                let tr = i.r#trait.as_ref()?;
+        let mut pending: Vec<_> = implementations
+            .into_iter()
+            .filter_map(|(d, i, tr)| {
                 let iface = env.interfaces.get(d.path_of(tr.r#trait))?;
                 Some((d, i, tr, iface))
             })
@@ -763,13 +736,7 @@ impl Env {
             env.witnesses.extend(found);
         }
         // What a call of each permission step passes.
-        for d in decls {
-            let t::DeclKind::Fn(f) = &d.kind else {
-                continue;
-            };
-            if !f.attrs.erased {
-                continue;
-            }
+        for (d, f) in steps {
             let path = d.path_of(d.path).to_string();
             let callee = f
                 .attrs
@@ -784,16 +751,9 @@ impl Env {
         }
         // Proof parameters for generic inference and folding written arguments.
         let mut fn_proofs = BTreeMap::new();
-        for d in decls {
-            let t::DeclKind::Fn(f) = &d.kind else {
-                continue;
-            };
-            // Erased calls use the step's explicit slot map above.
-            // Ordinary callers need just the generic binders and proof
-            // patterns. Leave the signature and all its holes to the owner.
-            if f.attrs.erased || !f.params.iter().any(|p| t::is_evidence(&d.tys, p.ty)) {
-                continue;
-            }
+        for (d, f) in contracts {
+            // Only callers need these patterns. Leave the signature and
+            // all its holes to the declaration's own elaboration.
             let names = local_names(f);
             let (proofs, runtime) = proof_params(d, f);
             let logical = contract_locals(d, f);
@@ -816,7 +776,7 @@ impl Env {
             }
         }
         env.fn_proofs.extend(fn_proofs);
-        for d in decls {
+        for &d in &aggregates {
             let path = d.path_of(d.path).to_string();
             match &d.kind {
                 t::DeclKind::Struct(s) => {
@@ -851,7 +811,7 @@ impl Env {
         // through every declaration here also lowers and discards bodies
         // before dispatch, even when a worker can reuse the whole result.
         let mut adts = (vec![], vec![]);
-        for d in decls {
+        for &d in &aggregates {
             match &d.kind {
                 t::DeclKind::Struct(s) if !s.logical => {}
                 t::DeclKind::Enum(e) if !e.logical => {}
