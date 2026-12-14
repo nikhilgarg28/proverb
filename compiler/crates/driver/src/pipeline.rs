@@ -1160,6 +1160,22 @@ pub fn load_in(
         // Separate the runner namespace even if both pipelines read identical source.
         let frontend_key =
             frontend_key.map(|key| blake3::derive_key("proverb chapter13 runner v1", &key));
+        // Use the same source partition for native object reuse as for
+        // diagnostics. Generated functions without origins stay together.
+        let locations = origins
+            .iter()
+            .filter_map(|origin| {
+                let file = origin.file as usize;
+                let declaration = origin.decl.0;
+                let decl = resolved.world.files[file].parsed.tree.node(declaration);
+                Some(Location {
+                    name: origin.name.clone(),
+                    file,
+                    span: decl.child(proverb_syntax::Kind::Ident)?.span(),
+                    declaration,
+                })
+            })
+            .collect();
         return Ok(Loaded {
             core: Core::Chapter13(Box::new(Chapter13 {
                 store: terms.take().unwrap(),
@@ -1175,7 +1191,7 @@ pub fn load_in(
             })),
             metadata: Metadata {
                 files: source_files(resolved),
-                locations: vec![],
+                locations,
                 tests,
                 inputs,
                 cache,
