@@ -4750,6 +4750,38 @@ fn chapter13_test_bridges_are_checked_before_selection() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_rechecks_inherited_associated_types_after_a_trait_edit() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    w.write(
+        "src/lib.prvb",
+        "mod values; use values::Value;
+         struct S {} impl Value<u32> for S {}
+         fn read(x: <S as Value<u32>>::Output) -> u32 { x }",
+    );
+    let run = |default: &str, directory: &str| {
+        w.write(
+            "src/values.prvb",
+            format!("pub(crate) trait Value<A> {{ type Output = {default}; }}"),
+        );
+        w.command(&["check", "--chapter13", "--timings", "--verify-incremental"])
+            .env("PROVERB_KV_DIR", w.0.join(directory))
+            .output()
+            .unwrap()
+    };
+    success(run("A", "live"));
+    assert_reuse(&success(run("A", "live")), "typed-body", 1, 0);
+    for directory in ["live", "cold"] {
+        let out = run("bool", directory);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(text(&out).contains("P0200"), "{}", text(&out));
+    }
+    assert_reuse(&success(run("A", "live")), "typed-body", 1, 0);
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_kv_replays_typed_bodies_across_processes() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

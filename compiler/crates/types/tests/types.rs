@@ -1188,3 +1188,61 @@ fn required_members_are_checked_even_in_an_unused_implementation() {
     );
     assert!(wrong.is_empty(), "{rendered}");
 }
+
+#[test]
+fn inherited_associated_types_use_the_selected_head_and_respect_overrides() {
+    use proverb_typed::{DeclKind, IntTy, Ty};
+    let (std, types) = prefix();
+    let target = proverb_target::Target::host();
+    let source = "// file: interface.prvb
+        pub(mod) trait Value<A> { type Output = A; type Owner = Self; }
+        // file: impl.prvb
+        struct S {}
+        impl Value<u32> for S {}
+        impl Value<bool> for S { type Output = u64; }
+        fn read(x: <S as Value<u32>>::Output) -> u32 { x }
+        fn other(x: <S as Value<bool>>::Output) -> u64 { x }";
+    let sources = PackageSource::from_example(source);
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    for workers in [1, 4] {
+        let (checked, _) = proverb_types::check_for_export(types, &resolved, workers, target, None);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let mut outputs = Vec::new();
+        for (_, tree) in proverb_types::typed_out::into_trees(&resolved, checked) {
+            let tree = tree.unwrap();
+            let DeclKind::Impl(imp) = &tree.kind else {
+                continue;
+            };
+            assert_eq!(imp.assoc_tys.len(), 2);
+            let value = |name| {
+                let (_, ty) = imp.assoc_tys.iter().find(|(n, _)| n == name).unwrap();
+                &tree.tys[ty.0 as usize]
+            };
+            assert_eq!(value("Owner"), &tree.tys[imp.self_ty.0 as usize]);
+            outputs.push(value("Output").clone());
+        }
+        assert_eq!(outputs, [Ty::Int(IntTy::U32), Ty::Int(IntTy::U64)]);
+    }
+}
+
+#[test]
+fn inherited_associated_types_still_require_the_declared_classes() {
+    let (std, types) = prefix();
+    let sources = PackageSource::from_example(
+        "trait Family { type Out: Copy = Self; } struct MoveOnly {} impl Family for MoveOnly {}",
+    );
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let batch = proverb_types::check_beside_prefix(
+        types,
+        &resolved,
+        1,
+        true,
+        proverb_target::Target::host(),
+    );
+    let report = batch.render(&resolved);
+    assert!(report.contains("is not `Copy`"), "{report}");
+}

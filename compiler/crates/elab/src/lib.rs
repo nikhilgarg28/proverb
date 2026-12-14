@@ -1601,7 +1601,7 @@ fn run(
         for a in tr.associated.iter().filter(|a| !a.logical) {
             let source = resolved.world.file(tr.file).parsed.tree.node(a.node);
             if a.indexed
-                || a.value.is_some()
+                || (a.value.is_some() && !tr.ordinary_parameters())
                 || pending_bounds(resolved, tr.file, source, true, &[], false).is_some()
             {
                 diags.push((
@@ -1867,6 +1867,24 @@ fn run(
                 name: a.name.clone(),
                 indices: vec![],
                 value: value.unwrap(),
+            });
+        }
+        for (name, ty) in &d.inherited {
+            let Some(value) = lw.core_ty(*ty) else {
+                diags.push((
+                    d.file,
+                    codes::not_yet(
+                        decl.span(),
+                        "declared here",
+                        "an unsupported associated type default",
+                    ),
+                ));
+                continue 'implementations;
+            };
+            associated.push(proverb_core::AssociatedDefinition {
+                name: name.clone(),
+                indices: vec![],
+                value,
             });
         }
         program.generics.impls.push(proverb_core::ImplDecl {

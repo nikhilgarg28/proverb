@@ -103,7 +103,7 @@ fn measure_all(store: &impl Store, generics: &[Generic], ts: &[Ty]) -> Measure {
 }
 
 /// Whether a type names an associated type.
-fn names_associated(store: &impl Store, t: Ty) -> bool {
+pub(crate) fn names_associated(store: &impl Store, t: Ty) -> bool {
     let list = |l| (0..store.len(l)).any(|i| names_associated(store, store.at(l, i)));
     match store.kind(t) {
         Kind::Associated(..) => true,
