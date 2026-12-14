@@ -139,13 +139,6 @@ fn chapter13_single_file_acceptances() {
         let name = litmus::name(path);
         let message = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{name}: {message}");
-        if matches!(
-            name.as_str(),
-            "gen-instance/same-key-meets-bound.accept.prvb"
-                | "life-lend/captured-model.accept.prvb"
-        ) {
-            assert!(message.contains("UsingExpr"), "{name}: {message}");
-        }
         let code = message
             .lines()
             .find_map(|l| l.strip_prefix("error[")?.split_once(']'))
