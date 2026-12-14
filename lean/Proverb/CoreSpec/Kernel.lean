@@ -2788,19 +2788,31 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
     return false
   -- `lead`: an implementation's indices, in scope
   let mut L : List (String × KTy) := lead
+  -- Compare in the implementation's context. Each entry binds only
+  -- subsequent entries. Renaming must be simultaneous even for a swap.
+  let mut rename : List (String × KTm) := []
   for (g, h) in sig.generic.zip other.generic do
-    unless conv L g.2 h.2 do return false
+    unless conv L g.2 (h.2.subst rename) do return false
     L := L ++ [g]
-  L := L ++ sig.params.map fun q => (q.1, K.snap q.2.2)
+    rename := (h.1, .var g.1) :: rename
+  for (q, r) in sig.params.zip other.params do
+    L := L ++ [(q.1, K.snap q.2.2)]
+    rename := (r.1, .var q.1) :: rename
   for (n, m) in sig.needs.zip other.needs do
-    unless n.mode == m.mode && n.perm == m.perm && conv L n.ty m.ty do return false
+    unless n.mode == m.mode && n.perm == m.perm && conv L n.ty (m.ty.subst rename) do return false
     L := L ++ [entry n.name n.ty]
+    rename := (m.name, .var n.name) :: rename
   if let .owned T := sig.ret then
     L := L ++ [(sig.result, K.snap T)]
-  L := L ++ (sig.params.filter (·.2.1 == .mut)).map fun q => (finalName q.1, K.snap q.2.2)
+    rename := (other.result, .var sig.result) :: rename
+  for (q, r) in sig.params.zip other.params do
+    if q.2.1 == .mut then
+      L := L ++ [(finalName q.1, K.snap q.2.2)]
+      rename := (finalName r.1, .var (finalName q.1)) :: rename
   for (g, h) in sig.gives.zip other.gives do
-    unless conv L g.2 h.2 do return false
+    unless conv L g.2 (h.2.subst rename) do return false
     L := L ++ [entry g.1 g.2]
+    rename := (h.1, .var g.1) :: rename
   return true
 
 /-! ## Termination by form (RFC 0044) and finite types (RFC 0045) -/

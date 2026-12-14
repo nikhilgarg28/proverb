@@ -4829,34 +4829,56 @@ fn entries_convert(
     }
     // the implementation's indices are in scope
     let mut l: Vec<(String, LogicalTy)> = lead.to_vec();
+    // Compare in the implementation's context. Align each binder only
+    // after its domain. Substitution is simultaneous, including for swaps.
+    let mut rename = vec![];
+    let bind = |st: &mut Store, names: &mut Vec<(String, Tm)>, from: &str, to: &str| {
+        if from != to {
+            names.push((from.to_owned(), super::terms::mk::var(st, to)));
+        }
+    };
     for (g, h) in sig.generic.iter().zip(&other.generic) {
-        if !k.conv(st, &l, &g.1, &h.1) {
+        let expected = h.1.subst(st, &rename);
+        if !k.conv(st, &l, &g.1, &expected) {
             return false;
         }
         l.push(g.clone());
+        bind(st, &mut rename, &h.0, &g.0);
     }
-    for (x, (_, t)) in &sig.params {
+    for ((x, (_, t)), (y, _)) in sig.params.iter().zip(&other.params) {
+        bind(st, &mut rename, y, x);
         l.push((x.clone(), k.snap(st, t)));
     }
     for (n, m) in sig.needs.iter().zip(&other.needs) {
-        if n.mode != m.mode || n.perm != m.perm || !k.conv(st, &l, &n.ty, &m.ty) {
+        let expected = m.ty.subst(st, &rename);
+        if n.mode != m.mode || n.perm != m.perm || !k.conv(st, &l, &n.ty, &expected) {
             return false;
         }
         l.push(entry(st, &n.name, &n.ty));
+        bind(st, &mut rename, &m.name, &n.name);
     }
     if let FnResult::Owned { ty } = &sig.ret {
+        bind(st, &mut rename, &other.result, &sig.result);
         l.push((sig.result.clone(), k.snap(st, ty)));
     }
-    for (x, (m, t)) in &sig.params {
+    for ((x, (m, t)), (y, _)) in sig.params.iter().zip(&other.params) {
         if *m == Mode::Mut {
+            bind(
+                st,
+                &mut rename,
+                &super::kernel::final_name(y),
+                &super::kernel::final_name(x),
+            );
             l.push((super::kernel::final_name(x), k.snap(st, t)));
         }
     }
     for (g, h) in sig.gives.iter().zip(&other.gives) {
-        if !k.conv(st, &l, &g.1, &h.1) {
+        let expected = h.1.subst(st, &rename);
+        if !k.conv(st, &l, &g.1, &expected) {
             return false;
         }
         l.push(entry(st, &g.0, &g.1));
+        bind(st, &mut rename, &h.0, &g.0);
     }
     true
 }

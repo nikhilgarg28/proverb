@@ -448,6 +448,23 @@ def wrapImpl (ps : List TyParam := [{ name := "T", bounds := ["Flag"] }]) (ty : 
 def wrapGetSig (ps : List TyParam := [{ name := "T", bounds := ["Flag"] }]) : Sig :=
   { typeParams := ps, params := [("x", .shr, wrapOf (.param "T"))], ret := .owned .bool }
 
+/-- A permutation of the parameter names cannot change which argument
+the trait promises to return. Both candidate bodies meet their own contracts. -/
+def binderCases : List TraitCase :=
+  let signature (x y r selected : String) : Sig :=
+    { params := [(x, .val, .bool), (y, .val, .bool)], ret := .owned .bool, result := r
+      gives := [("h", .ty (eq boolTy (v r) (v selected)))] }
+  let choose : TraitDecl :=
+    { name := "Choose", interface := .lam (.sort 1) boolTy
+      members := [("first", signature "a" "b" "result" "a")] }
+  let example_ (r selected expect : String) : TraitCase :=
+    { name := s!"parameter permutation returns {selected}", traits := [choose]
+      impls := [{ ty := pair, trait := "Choose", witness := star, members := [("first", "pick")] }]
+      fns := [("pick", signature "b" "a" r selected)]
+      bodies := [("pick", .ret (.copy (loc selected)) [.term (refl boolTy (v selected))])]
+      sig := { ret := .owned .bool }, body := retBool true, expect }
+  [example_ "value" "b" "ok", example_ "result" "a" "core.check.trait"]
+
 /-- Generic implementations (`core.syntax.decls`, `core.check.trait`): an
 implementation's parameters are matched against the receiver, its bounds
 hold there, and its functions take its parameters first. -/
@@ -954,7 +971,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ genericImplCases ++ shapeLiftCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases ++ heldCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases ++ heldCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
