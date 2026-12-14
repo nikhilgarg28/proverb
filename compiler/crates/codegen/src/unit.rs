@@ -32,6 +32,9 @@ pub struct UnitPlan {
 pub struct UnitRequest {
     source: Arc<Program>,
     root: usize,
+    // Integer operands encode width and sign inline. A comparison of two
+    // literals can require a type absent from all locals and signatures.
+    literal_types: Box<[Type]>,
     local: OnceLock<Option<Box<UnitPlan>>>,
 }
 
@@ -51,10 +54,11 @@ impl UnitRequest {
             for ty in std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty)) {
                 eligible_type(ty, p, &mut layouts)?;
             }
-            eligible_body(root, p, &mut layouts)?;
+            let literal_types = eligible_body(root, p, &mut layouts)?;
             requests.push(Self {
                 source: verified.0.clone(),
                 root,
+                literal_types,
                 local: OnceLock::new(),
             });
         }
@@ -87,7 +91,14 @@ fn eligible_type(
         return Some(());
     }
     match p.types[t.0] {
-        Type::Unit | Type::Bool | Type::U32 | Type::Char => {}
+        Type::Unit
+        | Type::Bool
+        | Type::U32
+        | Type::Char
+        | Type::Integer {
+            bits: 8 | 16 | 32 | 64,
+            ..
+        } => {}
         Type::Struct(i) => {
             for field in &p.structs[i].fields {
                 eligible_type(field.ty, p, layouts)?;
@@ -109,7 +120,8 @@ fn eligible_body(
     root: usize,
     p: &Program,
     layouts: &mut [Option<native_layout::Layout>],
-) -> Option<()> {
+) -> Option<Box<[Type]>> {
+    let mut literals = Vec::new();
     // Only by-value reads can use a private copy. Storage identity would
     // matter for address operations. Shared or mutable arguments, case
     // places and destinations below still require locals.
@@ -123,6 +135,18 @@ fn eligible_body(
             data.init.iter().all(literal).then_some(())
         }
         Operand::Read(_) => Some(()),
+        Operand::Integer { bits, signed, .. } if literal(o) => {
+            if *bits != 32 || *signed {
+                let t = Type::Integer {
+                    bits: *bits,
+                    signed: *signed,
+                };
+                if !literals.contains(&t) {
+                    literals.push(t);
+                }
+            }
+            Some(())
+        }
         _ => literal(o).then_some(()),
     };
     let source = &p.functions[root];
@@ -146,16 +170,9 @@ fn eligible_body(
                     Value::Use(o) | Value::Not(o) => operand(o)?,
                     Value::Prim(op, overflow, a, b)
                         if op.is_comparison()
+                            || matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor)
                             || (matches!(overflow, Overflow::Wrapping | Overflow::Proved)
-                                && matches!(
-                                    op,
-                                    Op::Add
-                                        | Op::Sub
-                                        | Op::Mul
-                                        | Op::BitAnd
-                                        | Op::BitOr
-                                        | Op::BitXor
-                                )) =>
+                                && matches!(op, Op::Add | Op::Sub | Op::Mul)) =>
                     {
                         operand(a)?;
                         operand(b)?;
@@ -179,7 +196,7 @@ fn eligible_body(
             _ => return None,
         }
     }
-    Some(())
+    Some(literals.into_boxed_slice())
 }
 
 impl UnitPlan {
@@ -207,6 +224,7 @@ impl UnitPlan {
             functions: HashMap::from([(root, 0)]),
             statics: HashMap::new(),
         };
+        cx.output.types.extend_from_slice(&request.literal_types);
         cx.signature(&mut f)?;
         let mut relocations = Vec::new();
         for (offset, stmt) in source.statements.iter().enumerate() {
@@ -351,7 +369,14 @@ fn local(p: &Place) -> Option<()> {
 fn literal(o: &Operand) -> bool {
     matches!(
         o,
-        Operand::Unit | Operand::Bool(_) | Operand::U32(_) | Operand::Char(_)
+        Operand::Unit
+            | Operand::Bool(_)
+            | Operand::U32(_)
+            | Operand::Char(_)
+            | Operand::Integer {
+                bits: 8 | 16 | 32 | 64,
+                ..
+            }
     )
 }
 
@@ -425,6 +450,13 @@ impl Localize<'_> {
             Type::Bool => 1,
             Type::U32 => 2,
             Type::Char => 3,
+            Type::Integer { .. } => {
+                let types = &mut self.output.types;
+                types.iter().position(|t| t == original).unwrap_or_else(|| {
+                    types.push(original.clone());
+                    types.len() - 1
+                })
+            }
             Type::Struct(_) | Type::Enum(_) => self.output.types.len(),
             _ => return None,
         };
@@ -516,6 +548,62 @@ mod tests {
         let mut selected = UnitRequest::selected(&program, &prepared).unwrap();
         assert_eq!(selected.len(), 2);
         (selected.pop().unwrap(), selected.pop().unwrap())
+    }
+
+    #[test]
+    fn literal_only_comparisons_keep_their_operand_type() {
+        for bits in [8, 16, 32, 64, 128] {
+            let int = Type::Integer { bits, signed: true };
+            let literal = |i| Operand::Integer {
+                bits,
+                signed: true,
+                value: IntegerValue::Signed(i),
+            };
+            let dst = Place::local(LocalId(0));
+            let f = Function {
+                name: "compare".into(),
+                linkage: Linkage::Internal,
+                params: vec![],
+                result: TypeId(0),
+                locals: vec![Local {
+                    name: "answer".into(),
+                    ty: TypeId(0),
+                }],
+                body: Some(StmtId(2)),
+                statements: vec![
+                    Stmt::Assign(
+                        dst.clone(),
+                        Value::Prim(Op::Lt, Overflow::Checked, literal(-1), literal(0)),
+                    ),
+                    Stmt::Return(Operand::Read(dst)),
+                    Stmt::Block(vec![StmtId(0), StmtId(1)]),
+                ],
+            };
+            let program = VerifiedProgram::new(
+                Program {
+                    types: vec![Type::Bool, Type::Unit, Type::U32, int.clone()],
+                    functions: vec![f],
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+            let opts = Options::default();
+            let input = Prepared::for_roots(program.interface(), &opts, &[0]).unwrap();
+            let requests = UnitRequest::selected(&program, &input);
+            if bits == 128 {
+                assert!(requests.is_none());
+                continue;
+            }
+            let requests = requests.unwrap();
+            let plan = requests[0].plan().unwrap();
+            let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
+            assert_eq!(
+                unit.program().types.iter().filter(|t| **t == int).count(),
+                1
+            );
+            VerifiedProgram::new(unit.0, 1).unwrap();
+        }
     }
 
     fn data_plan(shift: bool, value: u32) -> UnitRequest {

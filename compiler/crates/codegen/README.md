@@ -62,6 +62,10 @@ request pins the verified revision. Only first demand builds a local
 `UnitPlan` with root signature, locals, imported signatures, types and
 relocations. Instructions remain in the original arena until requested.
 
+A packed unit retains integer widths through 64 bits, including types
+used only by literals. For example, a comparison of two `i16` constants
+can return a Boolean without any `i16` local, argument or result.
+
 A unit can read immutable scalar data or a small record of literals by
 value. Its header includes only the data it reads, in first-use order,
 with local type IDs. The initializer participates in the reader's key.

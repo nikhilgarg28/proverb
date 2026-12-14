@@ -284,8 +284,9 @@ proverb test --jitter --release --timings
 `--jitter` selects Chapter 13 and Cranelift. Release keeps its specialization
 policy and requests optimized code. An existing matching executable takes
 precedence. Otherwise the driver checks the selected closure before it
-creates an image. Direct calls, unit, boolean, character, u32 and small
-struct and enum values are supported for a subset of operations. Jitter
+creates an image. Direct calls, unit, boolean, character, signed and unsigned
+integers through 64 bits, and small struct and enum values are supported
+for a subset of operations. Jitter
 can read immutable scalar statics by value. A target with a runtime
 binding, borrowed static, witness table, indirect call, slot stack, explicit
 abort, assertion or other unsupported instruction uses AOT. So does
