@@ -3594,6 +3594,31 @@ impl Types<'_> {
     ) -> R<c::TmTree> {
         let path = self.d.path_of(callee.item);
         let goal = s.goal.take();
+        // Indexing a runtime place in logic reads the model of its
+        // element snapshot. Keep logical lists (including logic fn
+        // binders) and calls with written evidence on the normal path.
+        if self.env.list_get.as_deref() == Some(path)
+            && let [list, index] = args
+            && let t::ExprKind::Model(place) = &list.kind
+            && !self.rooted_in_binder(place, s)
+            && matches!(needs, [t::Entry::Hole])
+            && let Some((elem, len)) = match self.d.ty(place.ty) {
+                t::Ty::Array { elem, len } => Some((*elem, Some(len_tm(len)))),
+                t::Ty::Slice(elem) => Some((*elem, None)),
+                _ => None,
+            }
+        {
+            let base = self.snapshot(place, s)?;
+            let read = super::Element {
+                snapshot: self.snapshot_type(e.node, elem)?,
+                len,
+                i: self.term(index, s)?,
+            };
+            let value = read.read(self.env.pointer_width, base, |bound| {
+                self.hole(e.node, bound, path, s)
+            })?;
+            return self.model_of(e.node, elem, value);
+        }
         // `unreachable(p)` in logic is the empty match on `p` at the type
         // expected where it stands (`logic.unreachable.logic`).
         if self.env.unreachable_fns.contains(path) {
