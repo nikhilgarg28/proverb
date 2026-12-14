@@ -859,6 +859,35 @@ mod tests {
     }
 
     #[test]
+    fn compound_assignment_checks_its_procedure_separately_from_the_rhs() {
+        use crate::from_typed::FactSearch;
+        for (rhs, outer, valid) in [
+            ("linear", "linear", true),
+            ("compute", "linear", false),
+            ("linear", "compute", false),
+        ] {
+            let text = format!(
+                "fn bump(n: u32) -> u32 needs(@(n < 10)) {{
+                let mut x = n;
+                x += (n + 1 by {rhs}) by {outer};
+                x
+            }}"
+            );
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).unwrap();
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let (p, _) = elaborate_program_with_origins(st, &env, &own).unwrap();
+            let result =
+                c::check::check_and_fill(st, &mut p.after(c::prelude()), &FactSearch, None, 1);
+            assert_eq!(result.is_ok(), valid, "{text}: {result:?}");
+        }
+    }
+
+    #[test]
     fn live_search_tracks_procedure_changes_on_the_same_obligation() {
         use crate::from_typed::FactSearch;
         let st = &mut c::new_store();

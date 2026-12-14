@@ -2755,6 +2755,7 @@ impl<'a> Emit<'a> {
             return Ok(target);
         }
         let (t::ExprKind::Prim { proof, .. }
+        | t::ExprKind::CompoundAssign { proof, .. }
         | t::ExprKind::Cast { proof, .. }
         | t::ExprKind::Index {
             proof, via: None, ..
@@ -3650,6 +3651,15 @@ impl<'a> Emit<'a> {
         rhs: t::Expr,
         lhs_ty: Ty,
     ) -> R<t::ExprKind> {
+        let op = self.primitive_operator(at, op, lhs_ty)?;
+        Ok(t::ExprKind::Prim {
+            op,
+            args: vec![lhs, rhs],
+            proof: None,
+        })
+    }
+
+    fn primitive_operator(&self, at: Node<'a>, op: &str, lhs_ty: Ty) -> R<t::PrimOp> {
         let Some(op) = prim_op(op) else {
             return unsupported(at, format!("the operator `{op}`"));
         };
@@ -3659,11 +3669,7 @@ impl<'a> Emit<'a> {
         ) {
             return unsupported(at, "an operator on a type that is not primitive");
         }
-        Ok(t::ExprKind::Prim {
-            op,
-            args: vec![lhs, rhs],
-            proof: None,
-        })
+        Ok(op)
     }
 
     fn binary(&mut self, n: Node<'a>) -> R<t::ExprKind> {
@@ -4079,24 +4085,23 @@ impl<'a> Emit<'a> {
             );
         }
         let op = self.operator_token(n).unwrap_or("=");
-        let target = self.expr(place)?;
-        let value = match compound_operator(op) {
-            None => self.value(value)?,
-            Some(binary) => {
-                let place_ty = match self.body.exprs.get(&place.index()) {
-                    Some(&ty) => ty,
-                    None => return unsupported(place, "a place this stage did not type"),
-                };
-                let current = self.value(place)?;
-                let rhs = self.value(value)?;
-                let ty = current.ty;
-                let kind = self.operator_call(n, binary, current, rhs, place_ty)?;
-                self.node_expr(n, ty, kind)
-            }
-        };
+        let target = Box::new(self.expr(place)?);
+        let rhs = Box::new(self.value(value)?);
+        if let Some(binary) = compound_operator(op) {
+            let Some(&ty) = self.body.exprs.get(&place.index()) else {
+                return unsupported(place, "a place this stage did not type");
+            };
+            let op = self.primitive_operator(n, binary, ty)?;
+            return Ok(t::ExprKind::CompoundAssign {
+                place: target,
+                op,
+                rhs,
+                proof: None,
+            });
+        }
         Ok(t::ExprKind::Assign {
-            place: Box::new(target),
-            value: Box::new(value),
+            place: target,
+            value: rhs,
         })
     }
 

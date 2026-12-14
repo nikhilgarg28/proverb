@@ -4468,6 +4468,32 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
     }
 }
 
+/// Visit the element steps of a place from its root outwards.
+fn element_steps(p: &mut c::Place, visit: &mut impl FnMut(&mut c::Operand, &mut c::Tm)) {
+    match p {
+        c::Place::Elem { p, index, proof } => {
+            element_steps(p, visit);
+            visit(index, proof);
+        }
+        c::Place::Field { p, .. } | c::Place::Payload { p, .. } => element_steps(p, visit),
+        _ => {}
+    }
+}
+
+fn immutable_assignment(node: t::NodeId, file: u32) -> Unsupported {
+    Unsupported {
+        node,
+        construct: "a second assignment to an immutable local",
+        diagnostic: Some(SourceError {
+            file,
+            code: 302,
+            message: SourceMessage::Plain("an immutable local may already have been assigned"),
+            help: "Assign it once on each path, or declare it with `let mut`.".into(),
+        }),
+        internal: false,
+    }
+}
+
 /// The hold of an accessor call (`hold_call`).
 fn is_hold(x: &str) -> bool {
     x.starts_with(HELD)
@@ -5069,30 +5095,41 @@ impl<'a> Body<'a> {
         }
     }
 
-    /// `p` with a new hole for the bound of each element step: a place
-    /// bound by reference is used again where other facts hold.
-    fn fresh_bounds(&mut self, p: c::Place) -> c::Place {
-        match p {
-            c::Place::Elem { p, index, .. } => {
-                let p = self.fresh_bounds(*p);
-                let id = self.next_id;
-                self.next_id += 1;
-                c::Place::Elem {
-                    p: Box::new(p),
-                    index,
-                    proof: self.id(&c::TmTree::Hole { id }),
-                }
+    /// An alias's next use has its own bound obligations, in a new context.
+    fn fresh_bounds(&mut self, mut p: c::Place) -> c::Place {
+        element_steps(&mut p, &mut |_, proof| {
+            let id = self.next_id;
+            self.next_id += 1;
+            *proof = self.id(&c::TmTree::Hole { id });
+        });
+        p
+    }
+
+    /// Freeze each index before evaluating the RHS. The read and write
+    /// use the same index values and explicit proofs, but distinct holes
+    /// so the kernel checks the bounds in each context.
+    fn compound_places(&mut self, mut read: c::Place) -> (c::Place, c::Place) {
+        element_steps(&mut read, &mut |index, _| {
+            if !matches!(index, c::Operand::Const { .. }) {
+                let x = self.temp(c::Ty::Int {
+                    width: self.tys.env.pointer_width,
+                    signed: false,
+                    size: true,
+                });
+                let slot = c::Place::Loc { x };
+                let o = mem::replace(index, c::Operand::Copy { p: slot.clone() });
+                self.write(slot, c::RVal::Use { o });
             }
-            c::Place::Field { p, f } => c::Place::Field {
-                p: Box::new(self.fresh_bounds(*p)),
-                f,
-            },
-            c::Place::Payload { p, variant } => c::Place::Payload {
-                p: Box::new(self.fresh_bounds(*p)),
-                variant,
-            },
-            p => p,
-        }
+        });
+        let mut write = read.clone();
+        element_steps(&mut write, &mut |_, proof| {
+            if let c::TmTree::Hole { id } = c::tree::tree(self.st, *proof) {
+                let id = holes::request(self.next_id, holes::procedure(id));
+                self.next_id += 1;
+                *proof = self.id(&c::TmTree::Hole { id });
+            }
+        });
+        (read, write)
     }
 
     /// Record what logic reads an element place `p` of `e` as, where an
@@ -6461,6 +6498,51 @@ impl<'a> Body<'a> {
                 pat,
                 guard,
             } => self.matches_(e, scrutinee, pat, guard.as_deref(), dest),
+            K::CompoundAssign {
+                place,
+                op,
+                rhs,
+                proof,
+            } => {
+                let ty = self.ty(place)?;
+                let inputs = [ty.clone(), self.ty(rhs)?];
+                let Some(prim) = prim_sig(self.st, *op, &inputs, &ty) else {
+                    return unsupported(e.node, "this compound operation on these operands");
+                };
+                let depth = self.holds.len();
+                let p = self.place(place)?;
+                if let c::Place::Loc { x } = &p
+                    && self.seg.flow.once.contains_key(x)
+                {
+                    return Err(immutable_assignment(place.node, self.tys.d.file));
+                }
+                let (read, p) = self.compound_places(p);
+                // Snapshot before the RHS, which may mutate the source.
+                let old = c::Place::Loc {
+                    x: self.temp(ty.clone()),
+                };
+                self.write(
+                    old.clone(),
+                    c::RVal::Use {
+                        o: c::Operand::Copy { p: read },
+                    },
+                );
+                let rhs = self.operand(rhs)?;
+                if self.ended() {
+                    return Ok(());
+                }
+                let args = vec![c::Operand::Copy { p: old }, rhs];
+                let call = self.primitive(prim, args, proof.as_ref())?;
+                let result = c::Place::Loc { x: self.temp(ty) };
+                self.write_at(e.node, result.clone(), call);
+                self.replace_operand(e, place, p, c::Operand::Copy { p: result }, Dest::Discard)?;
+                while self.holds.len() > depth {
+                    let h = self.holds.pop().expect("a hold above the depth");
+                    self.push(Frame::Release { x: h });
+                }
+                self.unit_into(dest);
+                Ok(())
+            }
             K::Assign { place, value } if self.holds_accessor(place) => {
                 self.assign_through_accessor(e, place, value, dest)
             }
@@ -6470,17 +6552,7 @@ impl<'a> Body<'a> {
                     c::Place::Loc { x } => {
                         if let Some(written) = self.seg.flow.once.get_mut(x) {
                             if *written {
-                                return Err(Unsupported {
-                                    node: place.node,
-                                    construct: "a second assignment to an immutable local",
-                                    diagnostic: Some(SourceError {
-                                        file: self.tys.d.file,
-                                        code: 302,
-                                        message: SourceMessage::Plain("an immutable local may already have been assigned"),
-                                        help: "Assign it once on each path, or declare it with `let mut`.".into(),
-                                    }),
-                                    internal: false,
-                                });
+                                return Err(immutable_assignment(place.node, self.tys.d.file));
                             }
                             *written = true;
                         }
@@ -7607,13 +7679,19 @@ impl<'a> Body<'a> {
         args: &[t::Expr],
         proof: Option<&t::PrimProof>,
     ) -> R<c::RVal> {
+        let operands = self.operands(args)?;
+        self.primitive((g, sig), operands, proof)
+    }
+
+    fn primitive(
+        &mut self,
+        (g, sig): (String, c::FnSig),
+        operands: Vec<c::Operand>,
+        proof: Option<&t::PrimProof>,
+    ) -> R<c::RVal> {
         let proved = !sig.needs.is_empty();
         self.prims.insert(g.clone(), sig);
-        let args = self
-            .operands(args)?
-            .into_iter()
-            .map(|o| c::Arg::Val { o })
-            .collect();
+        let args = operands.into_iter().map(|o| c::Arg::Val { o }).collect();
         // `(e by p)` passes `p`; with no `by` the proof is a hole.
         let largs = if proved {
             let t = self.proof_slot(proof)?;
