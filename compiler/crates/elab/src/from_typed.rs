@@ -9020,6 +9020,9 @@ impl<'a> Body<'a> {
             K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
                 (self.place(scrutinee)?, false)
             }
+            // A slice borrow is a place. Hold evaluates both endpoints
+            // when it creates the slice, before either local can change.
+            K::IndexRange { .. } => (self.place(scrutinee)?, false),
             // an element: its index is read once, where it is matched or
             // bound, so a later write to the index's local does not move a
             // binding by reference (`values.alias`)
