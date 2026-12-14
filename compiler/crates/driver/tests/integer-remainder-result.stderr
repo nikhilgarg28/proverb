@@ -1,0 +1,6 @@
+error[P0312]: no fact in scope proves what this needs
+ --> main.prvb:2:5
+  |
+2 |     -7i8 % 3i8
+  |     ^^^^^^^^^^ here
+help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
