@@ -135,9 +135,12 @@ member table forces specialization. A body edit refreshes only the edited
 declarations' constraints. When an edge changes, propagate requirements
 again from the current roots so that cycles can lose their last reason to
 specialize. Fully specialized builds skip that analysis. Changing the
-declaration environment, store ancestry, target, policy or forced set
-prevents reuse of local instances. The threshold decision depends on the
-instance's own definition.
+declaration environment, store ancestry, target or profile prevents reuse
+of local instances. Within one profile a change in forced specialization
+invalidates only definitions entering or leaving the forced set, including
+dependent callers. If any have live instances, rediscover their imports
+and keep unrelated local bodies. Otherwise ordinary patching still works.
+The threshold decision depends on the instance's own definition.
 
 For a compatible edit, an index maps each changed definition to its
 previous instances, including adapters and shared bodies. Lower them on

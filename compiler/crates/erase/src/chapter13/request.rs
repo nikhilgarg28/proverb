@@ -3,6 +3,7 @@
 //! validating the definition, target, specialization and other inputs.
 use super::{Checked13, Cx, Instance, Kind, Specialization, Table, body, c, link, unsupported};
 use crate::{Function, Program, Result};
+use std::collections::HashSet;
 
 /// Shared immutable environment for a checked revision. Building this
 /// index computes specialization constraints, but lowers no instances.
@@ -42,14 +43,14 @@ impl<'p> Erasure<'p> {
     }
 
     /// Live checking supplies changes only under an unchanged declaration
-    /// environment. The flag invalidates old instances if their calling
-    /// policy might have changed.
+    /// environment. Return names whose sharing constraints changed,
+    /// including unedited callers that depend on a shared callee.
     pub(super) fn prepare(
         checked: &Checked13<'p>,
         target: proverb_target::Target,
         policy: Specialization,
         prior: Option<(body::Constraints, &c::check::Changes)>,
-    ) -> Result<(Self, bool)> {
+    ) -> Result<(Self, HashSet<String>)> {
         if checked
             .program
             .pointer_width
@@ -60,23 +61,15 @@ impl<'p> Erasure<'p> {
             ));
         }
         let mut cx = Cx::new(checked.st, checked.program, target)?;
-        let changed = if policy == Specialization::AlwaysSpecialize {
-            false
-        } else {
-            let (constraints, changed) = match prior {
-                Some((mut graph, edits)) => {
-                    let changed = graph.update(&cx, edits.bodies.iter().map(String::as_str));
-                    (graph, changed)
-                }
-                None => {
-                    let mut graph = body::Constraints::default();
-                    graph.update(&cx, cx.fns.keys().copied());
-                    (graph, false)
-                }
+        let mut changed = HashSet::new();
+        if policy != Specialization::AlwaysSpecialize {
+            cx.constraints = if let Some((mut graph, edits)) = prior {
+                changed = graph.update(&cx, edits.bodies.iter().map(String::as_str));
+                graph
+            } else {
+                body::Constraints::new(&cx)
             };
-            cx.constraints = constraints;
-            changed
-        };
+        }
         Ok((Self { cx, policy }, changed))
     }
 

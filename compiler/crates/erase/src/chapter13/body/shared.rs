@@ -2637,8 +2637,30 @@ impl Constraints {
         self.forced.contains(name)
     }
 
-    /// Returns whether the resulting policy changed for any definition.
-    pub(crate) fn update<'a>(&mut self, cx: &Cx<'_>, names: impl Iterator<Item = &'a str>) -> bool {
+    pub(crate) fn new(cx: &Cx<'_>) -> Self {
+        let mut graph = Self::default();
+        graph.refresh(cx, cx.fns.keys().copied());
+        graph
+    }
+
+    /// A transition affects the instance itself and dynamic callers, but
+    /// closed calls still use the same concrete interface in both profiles.
+    pub(crate) fn update<'a>(
+        &mut self,
+        cx: &Cx<'_>,
+        names: impl Iterator<Item = &'a str>,
+    ) -> HashSet<String> {
+        let Some(before) = self.refresh(cx, names) else {
+            return HashSet::new();
+        };
+        before.symmetric_difference(&self.forced).cloned().collect()
+    }
+
+    fn refresh<'a>(
+        &mut self,
+        cx: &Cx<'_>,
+        names: impl Iterator<Item = &'a str>,
+    ) -> Option<HashSet<String>> {
         let mut changed = false;
         for name in names {
             let next = requirement(cx, name);
@@ -2652,14 +2674,10 @@ impl Constraints {
             }
         }
         if !changed {
-            return false;
+            return None;
         }
         let forced = self.propagate();
-        if self.forced == forced {
-            return false;
-        }
-        self.forced = forced;
-        true
+        Some(std::mem::replace(&mut self.forced, forced))
     }
 
     fn propagate(&self) -> HashSet<String> {
