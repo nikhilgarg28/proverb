@@ -5349,7 +5349,7 @@ impl<'a> Body<'a> {
         largs.extend(self.entries(e.node, needs)?);
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
         let binds = (0..gives).map(|_| self.fresh("given")).collect();
-        let args = self.args(args)?;
+        let args = self.args(&args)?;
         let x = self.fresh(&HELD[1..]);
         if self
             .tys
@@ -7964,18 +7964,26 @@ impl<'a> Body<'a> {
     /// A value that needs no statement of its own, or a temporary that
     /// holds it.
     fn operand(&mut self, e: &t::Expr) -> R<c::Operand> {
+        self.operand_before(e, false)
+    }
+
+    /// A Core copy or move reads its place only when the enclosing
+    /// instruction runs. Materialize it now if a later operand may emit
+    /// statements first. Literals and values already in temporaries need
+    /// no extra instruction.
+    fn operand_before(&mut self, e: &t::Expr, later: bool) -> R<c::Operand> {
         use t::ExprKind as K;
         match &e.kind {
             // `v # (p)` returning `v`: the entries go to the return
             K::Giving { value, entries } => {
                 self.giving = Some(entries.clone());
-                self.operand(value)
+                self.operand_before(value, later)
             }
             K::Lit(lit) => Ok(c::Operand::Const {
                 c: self.lit(e, lit)?,
             }),
             K::Use { mode, place } if self.holds_accessor(place) => self.read_held(e, *mode, place),
-            K::Use { mode, place } => {
+            K::Use { mode, place } if !later => {
                 let p = self.place(place)?;
                 Ok(match mode {
                     t::UseMode::Copy => c::Operand::Copy { p },
@@ -8089,7 +8097,11 @@ impl<'a> Body<'a> {
     }
 
     fn operands(&mut self, es: &[t::Expr]) -> R<Vec<c::Operand>> {
-        es.iter().map(|e| self.operand(e)).collect()
+        let last = es.iter().rposition(may_emit).unwrap_or(0);
+        es.iter()
+            .enumerate()
+            .map(|(i, e)| self.operand_before(e, i < last))
+            .collect()
     }
 
     fn lit(&mut self, e: &t::Expr, lit: &t::Lit) -> R<c::Const> {
@@ -8896,9 +8908,11 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn args<'e>(&mut self, es: impl IntoIterator<Item = &'e t::Expr>) -> R<Vec<c::Arg>> {
+    fn args<E: std::borrow::Borrow<t::Expr>>(&mut self, es: &[E]) -> R<Vec<c::Arg>> {
+        let last = es.iter().rposition(|e| may_emit(e.borrow())).unwrap_or(0);
         let mut args = vec![];
-        for e in es {
+        for (i, e) in es.iter().enumerate() {
+            let e = e.borrow();
             args.push(match &e.kind {
                 t::ExprKind::Borrow { mode, place } => {
                     let p = self.place(place)?;
@@ -8932,7 +8946,7 @@ impl<'a> Body<'a> {
                     }
                 }
                 _ => c::Arg::Val {
-                    o: self.operand(e)?,
+                    o: self.operand_before(e, i < last)?,
                 },
             });
         }
@@ -8976,24 +8990,32 @@ impl<'a> Body<'a> {
                 let Some(decl) = self.tys.env.structs.get(name) else {
                     return unsupported(e.node, "a struct of this type");
                 };
-                // Run-time fields are operands, logical ones terms, each
-                // in declaration order (`core.syntax.rvalues`).
-                let mut ordered = vec![];
+                // Evaluate in source order. Core takes the resulting
+                // operands in declaration order (core.syntax.rvalues).
+                let last = fields.iter().rposition(|(_, e)| may_emit(e)).unwrap_or(0);
+                let mut runtime = vec![];
                 let mut logical = vec![];
-                for (f, is_logical) in &decl.fields {
-                    let Some((_, v)) = fields.iter().find(|(g, _)| g == f) else {
-                        return unsupported(e.node, "a struct with a field left out");
+                if fields.len() != decl.fields.len() {
+                    return unsupported(e.node, "a struct with a field left out");
+                }
+                for (i, (f, v)) in fields.iter().enumerate() {
+                    let Some((index, (_, is_logical))) =
+                        decl.fields.iter().enumerate().find(|(_, (g, _))| g == f)
+                    else {
+                        return unsupported(e.node, "an unknown field");
                     };
                     if *is_logical {
-                        logical.push((f.clone(), self.logic_id(v)?));
+                        logical.push((index, (f.clone(), self.logic_id(v)?)));
                     } else {
-                        ordered.push((f.clone(), self.operand(v)?));
+                        runtime.push((index, (f.clone(), self.operand_before(v, i < last)?)));
                     }
                 }
+                runtime.sort_unstable_by_key(|(index, _)| *index);
+                logical.sort_unstable_by_key(|(index, _)| *index);
                 c::RVal::Struct {
                     ty,
-                    fields: ordered,
-                    logical,
+                    fields: runtime.into_iter().map(|(_, field)| field).collect(),
+                    logical: logical.into_iter().map(|(_, field)| field).collect(),
                 }
             }
             K::Variant { variant, fields } => c::RVal::Variant {
@@ -9042,7 +9064,7 @@ impl<'a> Body<'a> {
                 // for what follows the call.
                 let gives = self.tys.gives_count(&target);
                 let binds = (0..gives).map(|_| self.fresh("given")).collect();
-                let args = self.args(args)?;
+                let args = self.args(&args)?;
                 let apart = (0..apart_pairs(&args, &largs))
                     .map(|_| {
                         let id = self.next_id;
@@ -9074,7 +9096,7 @@ impl<'a> Body<'a> {
                 self.prim_call(prim, std::slice::from_ref(&**value), proof.as_ref())?
             }
             K::CallPtr { f, args } => c::RVal::CallPtr {
-                o: self.operand(f)?,
+                o: self.operand_before(f, args.iter().any(may_emit))?,
                 args: self.args(args)?,
             },
             K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
@@ -11383,6 +11405,17 @@ fn short_circuit<'e>(
         return Some((first, then.clone(), Some(nested(inner_els))));
     }
     None
+}
+
+/// Only skip a capture if the suffix consists of immediate operands.
+/// In particular, an index expression or an accessor may call a function.
+fn may_emit(e: &t::Expr) -> bool {
+    use t::ExprKind as K;
+    match &e.kind {
+        K::Lit(_) | K::FnItem(_) => false,
+        K::Use { place, .. } | K::Borrow { place, .. } => !matches!(place.kind, K::Local(_)),
+        _ => true,
+    }
 }
 
 fn plain_block(b: &t::Block) -> bool {
