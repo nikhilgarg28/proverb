@@ -6454,6 +6454,7 @@ fn function_bodies<'a>(
 pub struct Session {
     previous: Option<Snapshot>,
     changed: Option<Changes>,
+    admission_reused: bool,
     reused: usize,
 }
 
@@ -6487,6 +6488,7 @@ impl EnvironmentChanges {
 struct Snapshot {
     lineage: Vec<proverb_store::terms::Layer>,
     environment: Program,
+    admission: crate::proof_kernel::CheckedLogicEnv,
     // Body presence matters to primitive signatures and logical results
     // even when all declaration rows are identical.
     defined: Vec<bool>,
@@ -6537,20 +6539,30 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         Ok(self.session.reused)
     }
 
+    pub fn admission_reused(&self) -> bool {
+        self.session.admission_reused()
+    }
+
     pub fn changes(&self) -> Option<&Changes> {
         self.session.changes()
     }
 }
 
 impl Session {
+    /// Whether the last successful check reused the exact admitted logic.
+    /// This survives a change of runtime interface that invalidates bodies.
+    pub fn admission_reused(&self) -> bool {
+        self.admission_reused
+    }
+
     /// Changes since the last successful check. None requires full
     /// invalidation, including on an interface or store ancestry change.
     pub fn changes(&self) -> Option<&Changes> {
         self.changed.as_ref()
     }
 
-    /// Recheck the namespace, kernel admission and erased-call graph on
-    /// every revision. Only a successful check replaces the snapshot. This entry has
+    /// Recheck the namespace and validate the inputs to retained judgments
+    /// on every revision. Only a successful check replaces the snapshot. This entry has
     /// neither an external library prefix nor a proof-search callback.
     pub fn check<'a>(
         &mut self,
@@ -6564,7 +6576,13 @@ impl Session {
 }
 
 impl Snapshot {
-    fn capture(st: &Store, p: &Program, prefix: usize, defined: Vec<bool>) -> Self {
+    fn capture(
+        st: &Store,
+        p: &Program,
+        prefix: usize,
+        defined: Vec<bool>,
+        admission: crate::proof_kernel::CheckedLogicEnv,
+    ) -> Self {
         let mut environment = p.clone();
         let bodies = std::mem::take(&mut environment.bodies)
             .into_suffix(prefix)
@@ -6572,36 +6590,43 @@ impl Snapshot {
         Self {
             lineage: st.lineage(),
             environment,
+            admission,
             defined,
             reads: Dependencies::default(),
             bodies,
             solutions: Default::default(),
         }
     }
-    fn environment_changes(&self, st: &Store, p: &Program) -> Option<EnvironmentChanges> {
+
+    /// Common prerequisites for both admission and body reuse. The
+    /// library prefix is separately verified and fixed by FillingSession.
+    fn same_base(&self, st: &Store, p: &Program) -> bool {
         // Store layers only grow. Equal numeric IDs in sibling layers
         // cannot stand for one another.
-        let lineage = st.lineage();
-        if self.lineage.len() > lineage.len()
-            || self
-                .lineage
-                .iter()
-                .zip(lineage)
-                .any(|(a, b)| a.serial != b.serial)
-        {
-            return None;
-        }
+        st.lineage()
+            .iter()
+            .map(|l| l.serial)
+            .take(self.lineage.len())
+            .eq(self.lineage.iter().map(|l| l.serial))
+            && self.environment.inductives == p.inductives
+            && self.environment.reserved == p.reserved
+    }
+
+    fn environment_changes(
+        &self,
+        p: &Program,
+        admission_reused: bool,
+    ) -> Option<EnvironmentChanges> {
         // Compare borrowed declarations. The exhaustive pattern makes
         // adding a Program field without deciding its role a build error.
         macro_rules! same_environment {
             ($($field:ident),+ $(,)?) => {{
-                let Program { bodies: _, statics: _, definitions: _, $($field),+ } = p;
+                let Program { bodies: _, statics: _, definitions: _, inductives: _, reserved: _, $($field),+ } = p;
                 true $(&& $field == &self.environment.$field)+
             }};
         }
         if !same_environment!(
             pointer_width,
-            inductives,
             structs,
             enums,
             traits,
@@ -6612,7 +6637,6 @@ impl Snapshot {
             trusted,
             erased_fns,
             bound,
-            reserved,
         ) || p.statics.len() != self.environment.statics.len()
         {
             return None;
@@ -6646,26 +6670,27 @@ impl Snapshot {
         // eraser sees only structural types, indices and the filled program.
         Some(EnvironmentChanges {
             initializers,
-            definitions: !self
-                .environment
-                .definitions
-                .same_by(&p.definitions, |old, new| {
-                    // Admission has checked the new value, even if opaque.
-                    // Inference reads the statement. Conversion and explicit
-                    // reduction can read the value only when transparent.
-                    // An exported unfolding equation is a separate row whose
-                    // statement must match even when its proof is opaque.
-                    let crate::proof_kernel::Definition {
-                        name,
-                        r#type,
-                        value,
-                        opaque_body,
-                    } = new;
-                    name == &old.name
-                        && r#type == &old.r#type
-                        && *opaque_body == old.opaque_body
-                        && (*opaque_body || value == &old.value)
-                }),
+            definitions: !admission_reused
+                && !self
+                    .environment
+                    .definitions
+                    .same_by(&p.definitions, |old, new| {
+                        // Admission must check the new value, even if opaque.
+                        // Inference reads the statement. Conversion and explicit
+                        // reduction can read the value only when transparent.
+                        // An exported unfolding equation is a separate row whose
+                        // statement must match even when its proof is opaque.
+                        let crate::proof_kernel::Definition {
+                            name,
+                            r#type,
+                            value,
+                            opaque_body,
+                        } = new;
+                        name == &old.name
+                            && r#type == &old.r#type
+                            && *opaque_body == old.opaque_body
+                            && (*opaque_body || value == &old.value)
+                    }),
         })
     }
 }
@@ -6795,15 +6820,27 @@ fn check_program_bodies(
     } = function_bodies(st, p, base)?;
     // `core.any.kernel`: the constants of the trait value types it writes
     let p = &*super::any::with_any_types(st, p);
-    let k = Kernel::new_over(st, p, library);
+    // Match only after generating the trait-value declarations: a
+    // body edit can change that set without changing a written signature.
+    let old = session
+        .as_deref()
+        .and_then(|s| s.previous.as_ref())
+        .filter(|old| old.same_base(st, p));
+    // Admission reads even opaque proof values. Do not substitute the
+    // weaker client visibility comparison in environment_changes here.
+    let retained = old
+        .filter(|old| old.environment.definitions == p.definitions)
+        .map(|old| &old.admission);
+    let admission_reused = retained.is_some();
+    let k = Kernel::new_over(st, p, library, retained);
     if let Some((decl, why)) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
     }
-    // Match only after generating the trait-value declarations: a
-    // body edit can change that set without changing a written signature.
-    let changes = session.as_deref().and_then(|s| {
-        let old = s.previous.as_ref()?;
-        let delta = old.environment_changes(st, p)?;
+    // Capture before declaration and body checks populate local caches.
+    // Publish only if every remaining check succeeds.
+    let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());
+    let changes = old.and_then(|old| {
+        let delta = old.environment_changes(p, admission_reused)?;
         // Matching covers traits, implementations, signatures and the
         // entire erased_fns table. The bitmap also detects removals.
         let same_set = old.defined == defined;
@@ -6888,7 +6925,8 @@ fn check_program_bodies(
         if let Some((old, delta)) = previous {
             old.defined = defined;
             let mut edits = std::collections::HashSet::new();
-            if delta.definitions {
+            if let Some(logic) = admission {
+                old.admission = logic;
                 old.environment.definitions = p.definitions.clone();
             }
             if !delta.initializers.is_empty() {
@@ -6908,7 +6946,7 @@ fn check_program_bodies(
                     }
                 }
             }
-            if !delta.unchanged() || !changed.is_empty() {
+            if !admission_reused || !delta.initializers.is_empty() || !changed.is_empty() {
                 old.lineage = st.lineage();
                 for (name, body) in changed {
                     edits.insert(name.to_owned());
@@ -6944,7 +6982,19 @@ fn check_program_bodies(
             });
         } else {
             session.changed = None;
-            session.previous = Some(Snapshot::capture(st, p, prefix, defined));
+            session.previous = Some(Snapshot::capture(
+                st,
+                p,
+                prefix,
+                defined,
+                admission.unwrap_or_else(|| {
+                    session
+                        .previous
+                        .take()
+                        .expect("retained admission")
+                        .admission
+                }),
+            ));
         }
         let snapshot = session.previous.as_mut().unwrap();
         snapshot.reads.extend(reads);
@@ -6953,6 +7003,7 @@ fn check_program_bodies(
                 .solutions
                 .insert(slot.name(p).to_owned(), terms.clone());
         }
+        session.admission_reused = admission_reused;
         session.reused = reused;
         fills.append(&mut replay);
         return Ok(fills);

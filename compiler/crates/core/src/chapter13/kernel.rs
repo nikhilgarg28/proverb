@@ -1950,11 +1950,17 @@ impl<'p> Kernel<'p> {
     }
 
     /// The caller verified the library prefix before deriving any types.
+    /// A live session may also supply a successful admission after matching
+    /// the store lineage, inductives, reserved names and all definition values.
     pub(super) fn new_over(
         st: &mut Store,
         program: &'p Program,
         library: Option<&LibraryKernel>,
+        retained: Option<&CheckedLogicEnv>,
     ) -> Kernel<'p> {
+        if let Some(logic) = retained {
+            return Self::from_admission(program, Ok(logic.fork()));
+        }
         let env = match library {
             Some(l) => l.extended(st, program),
             None => admit(st, program),
@@ -2013,17 +2019,22 @@ impl<'p> Kernel<'p> {
         self.declarations.immutable.get(name).copied()
     }
 
+    /// Keep the admitted declarations, with a fresh telescope. No
+    /// function or initializer index is carried across programs.
+    pub(super) fn fork_logic(&self) -> CheckedLogicEnv {
+        self.env
+            .borrow()
+            .as_ref()
+            .expect("admission checked before dispatch")
+            .fork()
+    }
+
     /// Fork only after global checks. Construct the non-Send telescope
     /// and scoped views on the worker that owns them.
     pub(super) fn worker(&self) -> impl FnOnce() -> Self + Send + use<'p> {
         let program = self.program;
         let declarations = self.declarations.clone();
-        let logic = self
-            .env
-            .borrow()
-            .as_ref()
-            .expect("admission checked before dispatch")
-            .fork();
+        let logic = self.fork_logic();
         move || Kernel {
             program,
             declarations,
