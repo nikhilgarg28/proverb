@@ -211,7 +211,7 @@ impl Target<'_> {
             admitted.retained_checks,
             bodies - admitted.retained_checks,
         );
-        crate::build::chapter13_warnings(source, loaded, options, admitted.checked())?;
+        crate::build::finish_chapter13_check(source, loaded, options, admitted.checked())?;
         validate(admitted.checked().program())?;
         // Compare the complete linked program before publication. The
         // reference independently discovers, lowers and links every instance.
