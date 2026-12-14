@@ -12,9 +12,14 @@ pub struct Proved {}
 impl Assure for Proved {
     logic fn bound(p: Prop) -> Prop { p }
     logic fn weaken<p: Prop, q: Prop>(b: @(Self::bound(p)), h: @(p ==> q)) -> @(Self::bound(q)) {
+        rewrite Self::bound(p) => p using prove!(Self::bound(p) === unfold!(Self::bound(p)));
+        rewrite Self::bound(q) => q using prove!(Self::bound(q) === unfold!(Self::bound(q)));
         h(b)
     }
-    fn fail<p: Prop>(b: @(Self::bound(p)), h: @(!p)) -> ! { match h(b) {} }
+    fn fail<p: Prop>(b: @(Self::bound(p)), h: @(!p)) -> ! {
+        rewrite Self::bound(p) => p using prove!(Self::bound(p) === unfold!(Self::bound(p)));
+        match h(prove!(p)) {}
+    }
 }
 logic fn widen<A: Assure, p: Prop>(b: @(A::bound(p))) -> @(A::bound(p || false)) {
     A::weaken(b, prove!(p ==> (p || false)))
