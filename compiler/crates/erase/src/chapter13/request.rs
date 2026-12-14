@@ -266,6 +266,7 @@ mod tests {
     fn generated_symbols_do_not_alias_source_or_display_names() {
         let shared = InstanceKey::Shared("f".into());
         assert_ne!(shared, InstanceKey::root("f<shared>"));
+        assert_ne!(shared.symbol(), InstanceKey::root("f<shared>").symbol());
         assert_ne!(
             InstanceKey::RecordDrop(None),
             InstanceKey::root("$drop.none")

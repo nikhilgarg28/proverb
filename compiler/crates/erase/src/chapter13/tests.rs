@@ -139,7 +139,9 @@ fn a_request_can_follow_a_generic_edge_without_collecting_the_program() {
     let f = linked
         .functions
         .iter()
-        .find(|f| f.name == single.function().name)
+        .enumerate()
+        .find(|(id, _)| linked.function_symbol(*id) == callee.identity().symbol())
+        .map(|(_, f)| f)
         .unwrap();
     assert_eq!(f.statements.len(), single.function().statements.len());
     assert_eq!(f.body, single.function().body);
@@ -195,7 +197,12 @@ fn data_imports_can_be_requested_before_linking() {
                 match value {
                     Operand::Function(i) => {
                         let function = imports[*i].lower().unwrap();
-                        targets.push((item.name.clone(), offset, function.function().name.clone()));
+                        targets.push((
+                            item.name.clone(),
+                            offset,
+                            function.function().name.clone(),
+                            imports[*i].identity().symbol(),
+                        ));
                     }
                     Operand::SizeOf(t) | Operand::AlignOf(t) => assert!(t.0 < local.types().len()),
                     _ => {}
@@ -209,12 +216,13 @@ fn data_imports_can_be_requested_before_linking() {
     assert!(records > 0);
     let linked = plan.collect(3).unwrap();
     assert_eq!(linked, plan.collect(1).unwrap());
-    for (name, offset, target) in targets {
+    for (name, offset, target, symbol) in targets {
         let item = linked.statics.iter().find(|s| s.name == name).unwrap();
         let Operand::Function(i) = item.init[offset] else {
             panic!("missing function address")
         };
         assert_eq!(linked.functions[i].name, target);
+        assert_eq!(linked.function_symbol(i), symbol);
     }
 }
 
