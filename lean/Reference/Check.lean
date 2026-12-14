@@ -2874,15 +2874,19 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
     let _ ← expr r (some .bool)
     expect n .bool exp
     return .bool
+  -- on a value of a generic type, its operator trait's member (`ops.trait`)
+  let a ← expr l none
+  if let some t ← boundedOperator n op false a #[r] then
+    expect n t exp
+    return t
+  expect l a exp
   if ["<<", ">>"].contains op then
-    let a ← expr l exp
     shiftCount r
     if !(← numeric a false false) then
       report "P0206" n
       return .error
     return a
   -- arithmetic and bits: both operands of one type
-  let a ← expr l exp
   let _ ← expr r (some a)
   let logical := match ← shallow a with | .nat | .logicInt => true | _ => false
   if logical then
@@ -2898,6 +2902,39 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
     report "P0206" n
     return .error
   return a
+
+/-- An operator on a value of a type parameter or an associated type: a
+call of its operator trait's member (`ops.trait`), found through the bounds
+in scope as a method is, with the left operand, of type `a`, as the
+receiver and `others` as the arguments. `none` where `a` is of another
+type. -/
+partial def boundedOperator (n : Nat) (op : String) (pre : Bool) (a : Ty) (others : Array Nat) :
+    B (Option Ty) := do
+  let w := (← read).w
+  let some (iface, name) := operatorMember op pre | return none
+  let a ← resolvedType a
+  let abstract := match ← shallow a with
+    | .param _ | .assoc .. => true
+    | _ => false
+  if !abstract then return none
+  let candidates := (← boundMembers a name).filter fun (_, b) => isOpsTrait w b.key iface
+  if candidates.size != 1 then
+    report "P0206" n
+    for e in others do
+      let t ← expr e none
+      let _ ← unify t .unknown
+    return some .error
+  let (i, bound) := candidates[0]!
+  let sig := w.fns[i]!
+  let vs ← genericArguments n sig none
+  for (v, t) in vs.toList.zip (bound.receiver :: bound.arguments.toList) do
+    let _ ← unify v t
+  if let some (.mut, _) := sig.receiver then changeable ((← file).nodes n)[0]! n
+  for (e, p) in others.toList.zip sig.params.toList do
+    let _ ← expr e (some (p.ty.subst vs))
+  if !sig.generics.isEmpty then
+    modify fun st => {st with requirements := st.requirements.push (n, sig, vs)}
+  return some (sig.ret.subst vs)
 
 /-- Whether an operator on integers is defined on a type: and on `bool`
 for the bit operators, and on floats for arithmetic (`ops.int.bits`). -/
@@ -3038,7 +3075,13 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
     | _ => return .unknown
   | "-" =>
     -- a negative number is one literal
-    let t ← if f.kind inner == "Lit" then literal inner exp true else expr inner exp
+    let t ← if f.kind inner == "Lit" then literal inner exp true else expr inner none
+    -- on a value of a generic type, its operator trait's member (`ops.trait`)
+    if f.kind inner != "Lit" then
+      if let some r ← boundedOperator n "-" true t #[] then
+        expect n r exp
+        return r
+      expect inner t exp
     match ← shallow t with
     -- a negated numeral may be a bounded integer (`types.logical.snapshot.int`)
     | .int _ | .var _ | .snap (.int _) =>
@@ -3049,7 +3092,11 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
       report "P0206" n
       return .error
   | "!" =>
-    let t ← expr inner exp
+    let t ← expr inner none
+    if let some r ← boundedOperator n "!" true t #[] then
+      expect n r exp
+      return r
+    expect inner t exp
     match ← shallow t with
     | .int _ | .bool | .var _ | .unknown | .error | .param _ => return t
     | _ =>
@@ -3219,6 +3266,12 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
     return unit
   changeable place n
   let a ← expr place none
+  -- on a value of a generic type, its `OpAssign` trait's member
+  -- (`ops.trait.assign`)
+  if op != "=" then
+    if let some _ ← boundedOperator n op false a #[parts[1]!] then
+      expect n unit exp
+      return unit
   if op == "<<=" || op == ">>=" then
     shiftCount parts[1]!
   else
