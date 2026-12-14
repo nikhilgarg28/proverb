@@ -4655,6 +4655,36 @@ fn chapter13_constructor_facts_require_sameness_across_edits() {
 }
 
 #[test]
+fn chapter13_linear_uses_the_library_power_at_a_numeral() {
+    let w = Workspace::new();
+    let check = |bits| {
+        w.write(
+            "main.prvb",
+            format!(
+                "use std::logical::pow2;
+             fn seven() -> (r: u32) gives(@(r === 7)) {{ 7 }}
+             fn inc() -> u32 {{
+                 let s = seven();
+                 let h = prove!(s + 1 < pow2({bits})) by linear;
+                 s + 1 by h
+             }}
+             fn total(a: u32, b: u32, c: u32, h: @(a + b + c < pow2(32))) -> u32 {{
+                 a + b + c by h
+             }}"
+            ),
+        );
+        w.run(&["check", "--chapter13", "--loose", "main.prvb"])
+    };
+    success(check(32));
+    let wrong = check(3);
+    assert!(
+        !wrong.status.success() && text(&wrong).contains("P0312"),
+        "{}",
+        text(&wrong)
+    );
+}
+
+#[test]
 fn chapter13_compound_assignment_evaluates_the_place_once() {
     let w = Workspace::new();
     w.write(
