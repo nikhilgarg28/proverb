@@ -109,7 +109,7 @@ pub(super) fn link_with<M: Send>(
     plan.schedule.discover(
         instances.into_iter(),
         shard,
-        |inst| plan.key(&inst.name),
+        |inst| inst.key.scheduling_key(plan),
         produce,
         |_, result, instances| {
             let (l, metadata) = result?;
