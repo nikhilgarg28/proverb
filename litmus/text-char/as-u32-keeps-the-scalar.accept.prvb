@@ -1,0 +1,9 @@
+//~ question: Is `c as u32` the char's scalar value, so a contract can say so?
+//~ spec: types.logical.snapshot, types.logical.model, core.syntax.types, core.check.prim
+//~ rfc: 0078
+
+fn code(c: char) -> (r: u32)
+    gives(@(r === c))
+{
+    c as u32
+}

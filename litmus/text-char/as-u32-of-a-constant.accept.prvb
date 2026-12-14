@@ -1,9 +1,0 @@
-//~ question: Is `'A' as u32` known to be 65?
-//~ spec: core.check.prim
-//~ rfc: 0078
-
-fn a() -> (r: u32)
-    gives(@(r === 65))
-{
-    'A' as u32
-}
