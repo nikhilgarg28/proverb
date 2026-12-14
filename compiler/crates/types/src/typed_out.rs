@@ -1822,7 +1822,7 @@ impl<'a> Emit<'a> {
         let init = match init {
             // `let p = &e`: `e`'s place, which `p` binds in `&` mode
             // (`values.alias`, `ops.pat.modes`)
-            Some(e) if e.kind() == K::RefExpr => Some(self.scrutinee(e, false)?),
+            Some(e) if e.kind() == K::RefExpr => Some(self.borrowed_place(e)?),
             Some(e) => Some(self.value(e)?),
             None => None,
         };
@@ -3543,7 +3543,9 @@ impl<'a> Emit<'a> {
         let kind = match &e.kind {
             t::ExprKind::Lit(t::Lit::Char(c)) => t::ExprKind::Lit(t::Lit::Int(c.to_string())),
             t::ExprKind::Lit(l) => t::ExprKind::Lit(l.clone()),
-            t::ExprKind::Use { place, .. } => t::ExprKind::Model(place.clone()),
+            t::ExprKind::Use { place, .. } | t::ExprKind::Borrow { place, .. } => {
+                t::ExprKind::Model(place.clone())
+            }
             t::ExprKind::Local(_) | t::ExprKind::Field { .. } => {
                 t::ExprKind::Model(Box::new(e.clone()))
             }
@@ -4677,24 +4679,43 @@ impl<'a> Emit<'a> {
         })
     }
 
-    /// What a `match` or a `let` link takes apart: `&e` and `&mut e` as the
-    /// place `e`, a place where it is unless a pattern `moves` a part out,
-    /// else the value.
+    fn borrowed_place(&mut self, scrut: Node<'a>) -> R<t::Expr> {
+        let inner = scrut
+            .children()
+            .find(|c| !c.is_token())
+            .ok_or_else(|| Unsupported {
+                node: scrut.index(),
+                what: "a borrow of nothing".into(),
+            })?;
+        // the places an accessor call yields, which a pattern names
+        // (`values.alias.tuple`)
+        if !self.place_expr(inner) && !self.accessor_call(inner) {
+            return unsupported(scrut, "a borrow of a value that is not a place");
+        }
+        self.expr(inner)
+    }
+
+    /// Keep the requested access even when no arm binds a name. The pattern
+    /// modes alone cannot distinguish a shared test from an exclusive one.
     fn scrutinee(&mut self, scrut: Node<'a>, moves: bool) -> R<t::Expr> {
         if scrut.kind() == K::RefExpr {
-            let inner = scrut
-                .children()
-                .find(|c| !c.is_token())
-                .ok_or_else(|| Unsupported {
-                    node: scrut.index(),
-                    what: "a borrow of nothing".into(),
-                })?;
-            // the places an accessor call yields, which a pattern names
-            // (`values.alias.tuple`)
-            if !self.place_expr(inner) && !self.accessor_call(inner) {
-                return unsupported(scrut, "a borrow of a value that is not a place");
+            let place = self.borrowed_place(scrut)?;
+            if self.logic {
+                return Ok(place);
             }
-            self.expr(inner)
+            let mode = if scrut.child(K::Mut).is_some() {
+                t::Mode::Mut
+            } else {
+                t::Mode::Shr
+            };
+            Ok(self.node_expr(
+                scrut,
+                place.ty,
+                t::ExprKind::Borrow {
+                    mode,
+                    place: Box::new(place),
+                },
+            ))
         } else if self.place_expr(scrut) && !moves {
             self.expr(scrut)
         } else {

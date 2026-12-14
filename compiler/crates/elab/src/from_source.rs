@@ -643,6 +643,25 @@ mod tests {
     }
 
     #[test]
+    fn a_borrowed_match_checks_access_even_without_pattern_bindings() {
+        let src = "fn f(mut n: u32) -> u32 {
+            let alias = &n;
+            match &mut n { 7 => alias, _ => 0 }
+        }";
+        assert_eq!(
+            check_example(src).unwrap_err().rule,
+            c::error::Rule::CheckApart
+        );
+        check_example(&src.replace("&mut n", "&n")).unwrap();
+        check_example(
+            "fn f(n: &mut u32) -> u32 {
+            match &mut n { 7 => { n = 42; n }, _ => 0 }
+        }",
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn restated_contracts_transport_proofs_only_at_the_interface() {
         let text = r#"
 struct ResultValue { value: usize }
