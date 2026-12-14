@@ -1829,9 +1829,30 @@ pub struct FnOrigins {
     /// What the body may leave unused (RFC 0050 U2).
     pub unwritten: Vec<Unwritten>,
     computations: Option<ComputationSites>,
+    proof_result: Option<t::NodeId>,
 }
 
 impl FnOrigins {
+    /// A proof-valued definition is admitted as a whole. Report a
+    /// demonstrably failed computation first. Otherwise point at the
+    /// submitted proof without guessing which premise was missing.
+    pub fn rejected_proof(&self) -> Option<(SourceError, t::NodeId)> {
+        self.failed_computation().or_else(|| {
+            Some((
+                SourceError {
+                    file: self.file,
+                    code: 312,
+                    message: SourceMessage::Plain(
+                        "this proof could not be checked against the declared result",
+                    ),
+                    help: "Check that the proof establishes the proposition in the return type."
+                        .into(),
+                },
+                self.proof_result?,
+            ))
+        })
+    }
+
     /// Logical definitions have no statement path. On admission failure,
     /// replay just their closed computation sites in the prelude. Check
     /// the goal is a proposition there before blaming its certificate.
@@ -1960,19 +1981,27 @@ fn elaborate_program_over(
                 return Ok(());
             }
             defaults.insert(path);
-        } else if matches!(d.kind, t::DeclKind::LogicFn(_))
+        } else if let t::DeclKind::LogicFn(f) = &d.kind
             && let Some(def) = env.logic_fns.get(&path)
-            && def.computations.is_some()
         {
-            origins.push(FnOrigins {
-                identity: ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0)),
-                name: path,
-                file: d.file,
-                decl: d.node,
-                origins: Origins::default(),
-                computations: def.computations.clone(),
-                unwritten: vec![],
-            });
+            let proof_result = f
+                .body
+                .as_ref()
+                .and_then(|body| body.tail.as_deref())
+                .filter(|_| matches!(d.ty(f.ret), t::Ty::Proof(_)))
+                .map(|tail| tail.node);
+            if def.computations.is_some() || proof_result.is_some() {
+                origins.push(FnOrigins {
+                    identity: ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0)),
+                    name: path,
+                    file: d.file,
+                    decl: d.node,
+                    origins: Origins::default(),
+                    computations: def.computations.clone(),
+                    proof_result,
+                    unwritten: vec![],
+                });
+            }
         }
         match elaborated {
             Elaborated::Fn(f) => {
@@ -2000,6 +2029,7 @@ fn elaborate_program_over(
                     decl: d.node,
                     origins: o,
                     computations: None,
+                    proof_result: None,
                     unwritten,
                 });
                 if let Some(b) = body {

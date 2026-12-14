@@ -517,6 +517,12 @@ mod tests {
             assert_eq!(error.rule, c::error::Rule::SyntaxDecls);
             let origin = origins.iter().find(|f| f.name == error.decl).unwrap();
             assert_eq!(origin.failed_computation().is_some(), blame);
+            let (diagnostic, _) = origin.rejected_proof().expect("a rejected proof result");
+            assert_eq!(diagnostic.code, 312);
+            assert_eq!(
+                diagnostic.message.render("goal").contains("by compute"),
+                blame
+            );
         }
     }
 
