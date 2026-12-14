@@ -214,6 +214,33 @@ fn foreign_interface(
     use proverb_core::chapter13::Ty;
     use proverb_resolve::{ItemId, ItemKind, Vis};
     use proverb_types::{IntTy, Kind, typed_out::item_path};
+    // Trust authorizes the dependency edge. It cannot give an imported
+    // declaration a runtime implementation. Keep unused imports available
+    // to the trust inventory, but reject references before checking or
+    // publishing any artifacts, including in a warm process.
+    if resolved
+        .files
+        .iter()
+        .any(|file| !file.trusted_c_imports.is_empty())
+    {
+        for use_ in resolved.files.iter().flat_map(|file| &file.uses) {
+            let proverb_resolve::Def::Item(id) = use_.def else {
+                continue;
+            };
+            let item = resolved.world.item(id);
+            let file = item.file.0 as usize;
+            if resolved.files[file].trusted_c_imports.contains(&item.node) {
+                let d = Diagnostic::new(
+                    proverb_elab::codes::NOT_YET,
+                    "the compiler cannot translate a trusted C import without a validated runtime binding yet",
+                    item.name_span,
+                    "trusted declaration",
+                );
+                report_source(resolved, file, &d, json);
+                return Err(Failure::reported());
+            }
+        }
+    }
     let mut out = proverb_erase::chapter13::Foreign::default();
     let kind = |ty| sigs.interner.global_kind(ty);
     for (n, item) in resolved.world.items.iter().enumerate() {
