@@ -44,10 +44,39 @@ struct Coverage {
     units: usize,
 }
 
+// Packed units intentionally omit initializer bytes. Compare those
+// separately, resolving local slots before comparing the two link orders.
+#[derive(PartialEq)]
+enum Word {
+    Function([u8; 32]),
+    Size(u32),
+    Align(u32),
+    Literal(proverb_erase::Operand),
+}
+
+#[derive(PartialEq)]
+struct Definition {
+    size: u32,
+    align: u32,
+    fields: Vec<u32>,
+    words: Vec<Word>,
+}
+
+#[derive(PartialEq)]
+enum Selection {
+    NoEntry,
+    Missing(String),
+    Aot,
+    Native {
+        packed: Vec<Vec<u8>>,
+        data: std::collections::BTreeMap<String, Definition>,
+    },
+}
+
 /// Exercise the publication boundary on the same accepted programs as
 /// batch erasure. Ineligible closures stay on the AOT path. Once a closure
 /// qualifies, every selected body must materialize, even on an untaken path.
-fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<Vec<Vec<u8>>, String> {
+fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<Selection, String> {
     use proverb_codegen::{Options, PreparationError, Prepared, UnitRequest, VerifiedProgram};
 
     let verified = VerifiedProgram::new(ir, 1)?;
@@ -58,19 +87,43 @@ fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<Vec
         .iter()
         .position(|f| f.name == "main" && f.params.is_empty() && f.body.is_some())
     else {
-        return Ok(Vec::new());
+        return Ok(Selection::NoEntry);
     };
     let options = Options::model_memory();
     let input = match Prepared::for_roots(interface, &options, &[main]) {
         Ok(input) => input,
-        Err(PreparationError::MissingBinding(_)) => {
+        Err(PreparationError::MissingBinding(name)) => {
             totals.unbound += 1;
-            return Ok(Vec::new());
+            return Ok(Selection::Missing(name));
         }
         Err(e) => return Err(e.to_string()),
     };
-    let Some(requests) = UnitRequest::selected(&verified, &input) else {
-        return Ok(Vec::new());
+    let mut data = std::collections::BTreeMap::new();
+    let selected = UnitRequest::selected_with_data(&verified, &input, |name, d| {
+        use proverb_erase::Operand;
+        let layout = d.layout(d.item().ty).expect("qualified layout");
+        let words = d
+            .item()
+            .init
+            .iter()
+            .map(|word| match word {
+                Operand::Function(id) => Word::Function(d.program().function_symbol(*id)),
+                Operand::SizeOf(t) => Word::Size(d.layout(*t).unwrap().size),
+                Operand::AlignOf(t) => Word::Align(d.layout(*t).unwrap().align),
+                other => Word::Literal(other.clone()),
+            })
+            .collect();
+        let def = Definition {
+            size: layout.size,
+            align: layout.align,
+            fields: layout.fields.clone(),
+            words,
+        };
+        assert!(data.insert(name, def).is_none());
+        Some(())
+    });
+    let Some(requests) = selected else {
+        return Ok(Selection::Aot);
     };
     assert_eq!(requests.len(), input.emitted_functions().count());
     let mut packed = Vec::new();
@@ -94,7 +147,7 @@ fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<Vec
     totals.eligible += 1;
     totals.units += requests.len();
     packed.sort_unstable();
-    Ok(packed)
+    Ok(Selection::Native { packed, data })
 }
 
 #[test]
@@ -120,13 +173,19 @@ fn every_accepted_program_erases_to_verified_ir() {
                     let projected = root.collect(2).map_err(|e| e.to_string())?;
                     let demand = verify_units(projected, &mut Coverage::default())?;
                     if eager != demand {
-                        return Err(format!(
-                            "packed units differ ({} eager, {} demand)",
-                            eager.len(),
-                            demand.len()
-                        ));
+                        let why = match (&eager, &demand) {
+                            (
+                                Selection::Native { packed: a, .. },
+                                Selection::Native { packed: b, .. },
+                            ) if a == b => "initializer layout, content or import differs",
+                            (Selection::Native { .. }, Selection::Native { .. }) => {
+                                "packed units differ"
+                            }
+                            _ => "entry, binding or eligibility differs",
+                        };
+                        return Err(why.into());
                     }
-                } else if !eager.is_empty() {
+                } else if eager != Selection::NoEntry {
                     return Err("missing main request".into());
                 }
                 Ok(())
@@ -146,7 +205,7 @@ fn every_accepted_program_erases_to_verified_ir() {
     );
     // Lower bounds keep a narrower eligibility check from silently
     // passing by qualifying fewer closures. New cases may add coverage.
-    for (totals, (closures, units)) in coverage.iter().zip([(226, 328), (195, 204), (210, 256)]) {
+    for (totals, (closures, units)) in coverage.iter().zip([(302, 443), (302, 545), (302, 489)]) {
         assert!(
             totals.eligible >= closures && totals.units >= units && totals.units >= totals.eligible,
             "{totals:?}"
