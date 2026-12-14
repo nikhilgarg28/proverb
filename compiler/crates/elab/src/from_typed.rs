@@ -4608,6 +4608,31 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
         })
 }
 
+/// Explicit arguments reserve their places before any implicit choice.
+/// Keep the original slot so Core always receives declaration order.
+fn ordered_entries(entries: &[t::Entry]) -> impl Iterator<Item = (usize, &t::Entry)> {
+    let explicit = |e: &&t::Entry| {
+        matches!(
+            e,
+            t::Entry::Perm {
+                explicit: Some(_),
+                ..
+            }
+        )
+    };
+    let all = || entries.iter().enumerate();
+    all()
+        .filter(move |(_, e)| explicit(e))
+        .chain(all().filter(move |(_, e)| !explicit(e)))
+}
+
+struct PermissionRequest<'a> {
+    ty: t::TyId,
+    requested: t::Mode,
+    exact: Option<&'a c::LogicalTy>,
+    explicit: Option<t::LocalId>,
+}
+
 impl Types<'_> {
     fn permission_inputs(&self, f: &t::FnDecl, sig: &c::FnSig) -> Vec<PermissionInput> {
         f.needs
@@ -4688,15 +4713,19 @@ impl Types<'_> {
     /// Among exact matches, prefer the newest unnamed permission,
     /// then the newest named one (fn.contract.find.choice). Earlier
     /// arguments can share a borrow but reserve every exclusive use.
-    fn permission_input(
+    fn permission_input<'b>(
         &self,
         perms: &mut Vec<PermissionInput>,
         node: t::NodeId,
-        ty: t::TyId,
-        requested: t::Mode,
-        exact: Option<&c::LogicalTy>,
-        used: &[c::LArg],
+        request: PermissionRequest<'_>,
+        used: impl Iterator<Item = &'b c::LArg> + Clone,
     ) -> R<String> {
+        let PermissionRequest {
+            ty,
+            requested,
+            exact,
+            explicit,
+        } = request;
         let found = perms
             .iter()
             .filter(|p| {
@@ -4706,11 +4735,12 @@ impl Types<'_> {
                     t::Mode::Val => p.mode == t::Mode::Val,
                 };
                 allowed
+                    && explicit.is_none_or(|l| l == p.local)
                     && match (&p.core, exact) {
                         (Some(have), Some(want)) => have == want,
                         _ => self.same_ty(p.ty, ty),
                     }
-                    && !used.iter().any(|a| {
+                    && !used.clone().any(|a| {
                         matches!(a,
                             c::LArg::Perm { k, mode } if k == &p.name
                                 && !(requested == t::Mode::Shr && *mode == c::Mode::Shr)
@@ -8968,9 +8998,9 @@ impl<'a> Body<'a> {
     /// `needs`: a written proof is its term; a permission is the caller's
     /// own entry of that exact type (`fn.contract.find`).
     fn entries(&mut self, node: t::NodeId, needs: &[t::Entry]) -> R<Vec<c::LArg>> {
-        let mut out = vec![];
-        for q in needs {
-            out.push(match q {
+        let mut out = vec![None; needs.len()];
+        for (slot, q) in ordered_entries(needs) {
+            out[slot] = Some(match q {
                 t::Entry::Given(p) => c::LArg::Term {
                     t: self.logic_id(p)?,
                 },
@@ -8982,9 +9012,7 @@ impl<'a> Body<'a> {
                     }
                 }
                 // the unit permission holds nothing: its value
-                t::Entry::Perm { ty, .. }
-                    if matches!(self.tys.d.ty(*ty), t::Ty::Tuple(parts) if parts.is_empty()) =>
-                {
+                t::Entry::Perm { ty, .. } if matches!(self.tys.d.ty(*ty), t::Ty::Tuple(parts) if parts.is_empty()) => {
                     c::LArg::Term {
                         t: c::tree::id(self.st, &c::tree::c("PUnit.unit", &[1])),
                     }
@@ -8998,21 +9026,52 @@ impl<'a> Body<'a> {
                 t::Entry::Perm {
                     ty,
                     mode: t::Mode::Shr,
+                    explicit,
                 } if !self.tys.perm_ty(*ty) && !self.tys.held_ty(*ty) => {
-                    let x = self.tys.permission_input(&mut self.seg.flow.perms, node, *ty, t::Mode::Shr, None, &out)?;
+                    let x = self.tys.permission_input(
+                        &mut self.seg.flow.perms,
+                        node,
+                        PermissionRequest {
+                            ty: *ty,
+                            requested: t::Mode::Shr,
+                            exact: None,
+                            explicit: *explicit,
+                        },
+                        out.iter().flatten(),
+                    )?;
                     c::LArg::Term {
                         t: c::tree::id(self.st, &c::TmTree::Var { x }),
                     }
                 }
-                t::Entry::Perm { ty, mode: m } => {
+                t::Entry::Perm {
+                    ty,
+                    mode: m,
+                    explicit,
+                } => {
                     let mut scope = logic::Scope::new(&self.contract, &[], &self.names);
                     let exact = self.tys.entry_type(node, *ty, &mut scope)?.0.core(self.st);
-                    let x = self.tys.permission_input(&mut self.seg.flow.perms, node, *ty, *m, Some(&exact), &out)?;
-                    c::LArg::Perm { k: x, mode: mode(*m) }
+                    let x = self.tys.permission_input(
+                        &mut self.seg.flow.perms,
+                        node,
+                        PermissionRequest {
+                            ty: *ty,
+                            requested: *m,
+                            exact: Some(&exact),
+                            explicit: *explicit,
+                        },
+                        out.iter().flatten(),
+                    )?;
+                    c::LArg::Perm {
+                        k: x,
+                        mode: mode(*m),
+                    }
                 }
             });
         }
-        Ok(out)
+        Ok(out
+            .into_iter()
+            .map(|a| a.expect("each contract slot visited"))
+            .collect())
     }
 
     /// A proof as a fact of the rest of the block: `prove!(P)` alone is a
@@ -9117,6 +9176,7 @@ impl<'a> Body<'a> {
             {
                 *entry = t::Entry::Perm {
                     ty: give.ty,
+                    explicit: None,
                     mode: t::Mode::Val,
                 };
             }
@@ -9338,12 +9398,30 @@ impl<'a> Body<'a> {
                         .unwrap_or(value);
                     largs.push(c::LArg::Term { t: self.id(&value) });
                 }
-                largs.extend(self.entries(e.node, needs)?);
-                // A name for each fact the callee gives, which joins `L`
-                // for what follows the call.
-                let gives = self.tys.gives_count(&target);
-                let binds = (0..gives).map(|_| self.fresh("given")).collect();
+                // Evaluate arguments before choosing implicit permissions.
+                // A nested call may consume or produce one.
                 let args = self.args(&args)?;
+                largs.extend(self.entries(e.node, needs)?);
+                let gives = self.tys.gives_count(&target);
+                let mut binds: Vec<_> = (0..gives).map(|_| self.fresh("given")).collect();
+                for (slot, g) in &callee.permissions {
+                    let Some(name) = binds.get_mut(*slot) else {
+                        return unsupported(e.node, "a permission outside the callee's outputs");
+                    };
+                    let mut scope = logic::Scope::new(&self.contract, &[], &self.names);
+                    let (entry, perm) = self.tys.entry_type(e.node, g.ty, &mut scope)?;
+                    if perm {
+                        *name = self.local(g.local);
+                        let mut held = PermissionInput::owned(
+                            g.local,
+                            name.clone(),
+                            g.ty,
+                            entry.core(self.st),
+                        );
+                        held.unnamed = self.locals[g.local.0 as usize].name == "_";
+                        self.seg.flow.perms.push(held);
+                    }
+                }
                 let apart = (0..apart_pairs(&args, &largs))
                     .map(|_| {
                         let id = self.next_id;

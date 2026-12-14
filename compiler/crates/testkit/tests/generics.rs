@@ -489,3 +489,55 @@ fn a_permission_moved_through_a_step_keeps_its_index() {
         ["P0224"]
     );
 }
+
+#[test]
+fn steps_and_runtime_calls_transfer_named_and_unnamed_permissions() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+
+        logic fn relay<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {}
+        logic fn observe_mut<k: Lifetime>() needs(&mut Alive(k)) {}
+
+        logic fn forward<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {
+            let _ # returned = relay<k>() # (own);
+            observe_mut<k>() # (&mut returned);
+            relay<k>();
+        }
+
+        fn from_runtime<k: Lifetime>(value: u32) -> u32 needs(Alive(k)) gives(Alive(k)) {
+            forward<k>();
+            value
+        }
+
+        fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+            let result # returned = from_runtime<k>(value) # (own);
+            observe_mut<k>() # (&mut returned);
+            result
+        }
+
+        fn main() -> u32 { 42 }
+    "#;
+    accepted(source);
+    let unnamed = source
+        .replace("let _ # returned = relay<k>() # (own);", "relay<k>();")
+        .replace("observe_mut<k>() # (&mut returned);", "observe_mut<k>();");
+    accepted(&unnamed);
+    let stale = source.replace("&mut returned", "&mut own");
+    let report = proverb_testkit::litmus::report(&stale);
+    assert!(report.all().any(|d| d.code == "P0224"));
+}
+
+#[test]
+fn explicit_permissions_are_reserved_before_implicit_lookup() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        fn pair<k: Lifetime>() needs(left: Alive(k), right: Alive(k)) {}
+        fn both<k: Lifetime>() needs(first: Alive(k), last: Alive(k)) {
+            pair<k>() # {right: last};
+        }
+    "#;
+    accepted(source);
+    let duplicate = source.replace("{right: last}", "(last, last)");
+    let report = proverb_testkit::litmus::report(&duplicate);
+    assert!(report.all().any(|d| d.code == "P0224"));
+}

@@ -704,6 +704,7 @@ type EncodedCall = (
     Vec<Ty>,
     Option<Vec<crate::check::CallImpl>>,
     Vec<Ty>,
+    Vec<(usize, u32)>,
 );
 
 /// The declarations a stored result names, by identity (RFC 0056). In the
@@ -908,6 +909,10 @@ pub(crate) fn encode_body(
                 call.arguments.iter().copied().map(&mut ty).collect(),
                 impls,
                 call.contract.iter().copied().map(&mut ty).collect(),
+                call.output_names
+                    .iter()
+                    .map(|&(i, n)| Some((i, node(n)?)))
+                    .collect::<Option<_>>()?,
             ))
         })
         .collect::<Option<_>>()?;
@@ -964,18 +969,27 @@ pub(crate) fn encode_body(
     })?;
     let calls: Vec<EncodedCall> = calls
         .into_iter()
-        .map(|(node, function, arguments, impls, contract)| {
-            let impls = match impls {
-                Some(impls) => Some(
-                    impls
-                        .iter()
-                        .map(|c| c.map_names(&mut |id| item(id), &mut |id| impl_name(id)))
-                        .collect::<Option<Vec<_>>>()?,
-                ),
-                None => None,
-            };
-            Some((node, fn_name(function)?, arguments, impls, contract))
-        })
+        .map(
+            |(node, function, arguments, impls, contract, output_names)| {
+                let impls = match impls {
+                    Some(impls) => Some(
+                        impls
+                            .iter()
+                            .map(|c| c.map_names(&mut |id| item(id), &mut |id| impl_name(id)))
+                            .collect::<Option<Vec<_>>>()?,
+                    ),
+                    None => None,
+                };
+                Some((
+                    node,
+                    fn_name(function)?,
+                    arguments,
+                    impls,
+                    contract,
+                    output_names,
+                ))
+            },
+        )
         .collect::<Option<_>>()?;
     let implementations = body
         .implementations
@@ -1116,37 +1130,43 @@ pub(crate) fn decode_body(
         .collect::<Option<_>>()?;
     let calls: FastMap<u32, BodyCall> = calls
         .into_iter()
-        .map(|(index, function, arguments, impls, contract)| {
-            let function = fn_of(function)?;
-            let impls = match impls {
-                Some(impls) => Some(
-                    impls
-                        .iter()
-                        .map(|c| c.map_names(&mut |id| item(id), &mut |id| impl_of(id)))
-                        .collect::<Option<Vec<_>>>()?,
-                ),
-                None => None,
-            };
-            let arguments = arguments.into_iter().map(&mut ty).collect::<Option<_>>()?;
-            let impls = match impls {
-                Some(impls) => Some(
-                    impls
-                        .iter()
-                        .map(|c| c.map_types(&mut ty))
-                        .collect::<Option<Vec<_>>>()?,
-                ),
-                None => None,
-            };
-            Some((
-                node(index)?,
-                BodyCall {
-                    function,
-                    arguments,
-                    contract: contract.into_iter().map(&mut ty).collect::<Option<_>>()?,
-                    impls,
-                },
-            ))
-        })
+        .map(
+            |(index, function, arguments, impls, contract, output_names)| {
+                let function = fn_of(function)?;
+                let impls = match impls {
+                    Some(impls) => Some(
+                        impls
+                            .iter()
+                            .map(|c| c.map_names(&mut |id| item(id), &mut |id| impl_of(id)))
+                            .collect::<Option<Vec<_>>>()?,
+                    ),
+                    None => None,
+                };
+                let arguments = arguments.into_iter().map(&mut ty).collect::<Option<_>>()?;
+                let impls = match impls {
+                    Some(impls) => Some(
+                        impls
+                            .iter()
+                            .map(|c| c.map_types(&mut ty))
+                            .collect::<Option<Vec<_>>>()?,
+                    ),
+                    None => None,
+                };
+                Some((
+                    node(index)?,
+                    BodyCall {
+                        function,
+                        arguments,
+                        contract: contract.into_iter().map(&mut ty).collect::<Option<_>>()?,
+                        output_names: output_names
+                            .into_iter()
+                            .map(|(i, n)| Some((i, node(n)?)))
+                            .collect::<Option<_>>()?,
+                        impls,
+                    },
+                ))
+            },
+        )
         .collect::<Option<_>>()?;
     let start = decl.span().start;
     let call_input_indices = call_input_indices

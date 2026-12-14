@@ -279,6 +279,15 @@ pub struct FnSig {
     pub restates: Option<FnId>,
 }
 
+impl FnSig {
+    /// The non-proof entries in `gives`, with their slot in the
+    /// instantiated contract. Entry.position includes preceding proofs.
+    pub(crate) fn permission_outputs(&self) -> impl Iterator<Item = (usize, &RecordEntry)> {
+        let inputs = self.needs.iter().filter(|q| q.permission.is_some()).count();
+        self.contract_tys.iter().enumerate().skip(inputs)
+    }
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct UnitNeed {
     pub position: usize,
