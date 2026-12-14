@@ -3713,6 +3713,35 @@ enable = ["dep:codec"]
 }
 
 #[test]
+fn local_type_dumps_still_check_the_chapter13_program() {
+    let w = Workspace::new();
+    for manifest in [false, true] {
+        let (file, input) = if manifest {
+            fs::create_dir(w.0.join("src")).unwrap();
+            w.write("Proverb.toml", "[package]\nname = \"typed\"\n");
+            ("src/lib.prvb", ".")
+        } else {
+            ("sample.prvb", "sample.prvb")
+        };
+        for (condition, valid) in [("true", true), ("false", false)] {
+            w.write(
+                file,
+                format!("fn read(x: u32) -> u32 {{ let copied = x; prove!({condition}) by compute; copied }}"),
+            );
+            let plain = w.run(&["check", "--chapter13", input]);
+            let explicit = w.run(&["check", "--types", "--chapter13", input]);
+            assert!(String::from_utf8_lossy(&explicit.stdout).contains("copied: u32"));
+            for output in [plain, explicit] {
+                assert_eq!(output.status.success(), valid, "{}", text(&output));
+                if !valid {
+                    assert!(text(&output).contains("P0312"), "{}", text(&output));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn package_developer_commands_use_the_same_module_tree_as_build() {
     let w = Workspace::new();
     fs::create_dir_all(w.0.join("src/helpers")).unwrap();

@@ -366,10 +366,8 @@ impl Options {
             result.paths.push(".".into());
             result.default_source_path = true;
         }
-        if result.chapter13 && (result.core || result.types) {
-            return Err(
-                "--chapter13 compiles source and cannot be combined with --core or --types".into(),
-            );
+        if result.chapter13 && result.core {
+            return Err("--chapter13 compiles source and cannot be combined with --core".into());
         }
         if result.core && result.target_given {
             return Err("core input already carries target assumptions; select the target when compiling source".into());
