@@ -1438,7 +1438,18 @@ def primCases : List TraitCase :=
     valued "a wrapping conversion of -1 from i16 to u8 keeps the low bits" (.convert .wrapping)
       [(-1, .int 16 true false)] u8 none 255 "ok",
     valued "a wrapping conversion of -1 from i8 to u8" (.convert .wrapping) [(-1, i8)] u8 none 255 "ok",
+    valued "a wrapping conversion of a positive i16 to u8 keeps the low bits" (.convert .wrapping)
+      [(300, .int 16 true false)] u8 none 44 "ok",
+    valued "a wrapping conversion of -300 from i16 to u16" (.convert .wrapping)
+      [(-300, .int 16 true false)] (.int 16 false false) none 65236 "ok",
+    valued "a wrapping conversion of -300 from i16 to u16 is not the source value" (.convert .wrapping)
+      [(-300, .int 16 true false)] (.int 16 false false) none 300 "core.check.call",
     valued "a wrapping conversion from u8 to i8 reads the sign bit" (.convert .wrapping) [(200, u8)] i8 none (-56) "ok",
+    valued "a wrapping conversion of 128 from u8 to i8 is the minimum" (.convert .wrapping) [(128, u8)] i8 none (-128) "ok",
+    valued "a wrapping conversion from u16 to i8 keeps the low bits" (.convert .wrapping)
+      [(300, .int 16 false false)] i8 none 44 "ok",
+    valued "a wrapping conversion from u16 to i8 is not the source value" (.convert .wrapping)
+      [(300, .int 16 false false)] i8 none 300 "core.check.call",
     valued "a wrapping conversion from i16 to i8 wraps" (.convert .wrapping) [(-129, .int 16 true false)] i8
       none 127 "ok",
     valued "a wrapping conversion from i16 to i8 is not the source value" (.convert .wrapping)

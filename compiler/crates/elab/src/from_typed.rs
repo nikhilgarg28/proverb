@@ -2459,12 +2459,10 @@ fn prim_sig(
 fn convert_sig(st: &mut Store, from: &c::Ty, to: &c::Ty) -> Option<(String, c::FnSig)> {
     let mode = |mode| c::Intrinsic::Convert { mode };
     let from = std::slice::from_ref(from);
-    let (name, sig) = match intrinsic_sig(st, "convert.proved", mode(c::OpMode::Proved), from, to) {
-        Some(x) => x,
-        None => intrinsic_sig(st, "convert", mode(c::OpMode::Wrapping), from, to)?,
-    };
-    // Named by the destination too: `$convert.u32.to.u8`.
-    Some((format!("{name}.to.{}", c::print::ty(st, to)), sig))
+    match intrinsic_sig(st, "convert.proved", mode(c::OpMode::Proved), from, to) {
+        Some(x) => Some(x),
+        None => intrinsic_sig(st, "convert", mode(c::OpMode::Wrapping), from, to),
+    }
 }
 
 /// The intrinsic an operator on primitive operands is, and the key its
@@ -2523,6 +2521,16 @@ fn intrinsic_sig(
     for u in ins {
         name.push('.');
         name.push_str(&c::print::ty(st, u));
+    }
+    // A conversion is named by its destination too (`$convert.u32.to.u8`):
+    // two conversions from one type are different functions.
+    if let c::Intrinsic::Convert { .. } = i {
+        let to = match ret {
+            c::Ty::Tuple { elems } if !elems.is_empty() => &elems[0],
+            _ => ret,
+        };
+        name.push_str(".to.");
+        name.push_str(&c::print::ty(st, to));
     }
     let params: Vec<(String, (c::Mode, c::Ty))> = ins
         .iter()
@@ -3352,13 +3360,18 @@ fn intrinsic_body(
         .as_deref()
         .and_then(|item| item.strip_prefix("intrinsic."))
         .and_then(|k| k.rsplit_once('.'))
-        .map(|(k, _)| k)
+        // `convert.<mode>.<from>.<to>` is keyed as `convert.<mode>`: the
+        // name adds the operand types
+        .map(|(k, _)| match k.split('.').collect::<Vec<_>>().as_slice() {
+            ["convert", mode, _] => format!("convert.{mode}"),
+            _ => k.to_string(),
+        })
         .expect("an intrinsic's language item");
     let ins: Vec<c::Ty> = sig.params.iter().map(|p| p.1.1.clone()).collect();
     let c::FnResult::Owned { ty: ret } = &sig.ret else {
         return unsupported(node, "a primitive operation that returns a place");
     };
-    let Some((g, prim)) = intrinsic_sig(st, key, i, &ins, ret) else {
+    let Some((g, prim)) = intrinsic_sig(st, &key, i, &ins, ret) else {
         return unsupported(node, "a primitive operation of this signature");
     };
     if prim.needs.len() != sig.needs.len() {
@@ -3426,6 +3439,10 @@ fn intrinsic_of_lang_item(item: &str) -> Option<(c::Intrinsic, t::IntTy)> {
         _ => None,
     };
     let (i, ty) = match parts.as_slice() {
+        // a conversion names its result type too, `convert.wrapping.i8.u16`
+        // from `i8` to `u16`, so that each pair has its own item; it is at
+        // its operand's type, as every other primitive is
+        ["convert", m, ty, _] => (I::Convert { mode: mode(m)? }, *ty),
         [op, m, ty] => {
             let mode = mode(m)?;
             let i = match *op {

@@ -250,8 +250,8 @@ type-numeric/statement-result.accept.prvb: core accepts
 type-numeric/target-proof.accept.prvb: 1 left out
 type-numeric/target-proof.reject.prvb: 1 left out
 type-numeric/target-type-identity.accept.prvb: 2 left out
-type-numeric/truncate.accept.prvb: 3 left out
-type-numeric/truncate.reject.prvb: 1 left out
+type-numeric/truncate.accept.prvb: 8 left out
+type-numeric/truncate.reject.prvb: P0200
 type-numeric/tuple-accessor.accept.prvb: 2 left out
 type-numeric/tuple-accessor.reject.prvb: 1 left out
 type-numeric/tuple-arity.accept.prvb: 6 left out

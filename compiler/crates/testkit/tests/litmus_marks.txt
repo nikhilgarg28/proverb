@@ -182,7 +182,7 @@ type-numeric/statement-linear.reject.prvb:8 P0311: core rejects
 type-numeric/statement-result.reject.prvb:6 P0200: reported
 type-numeric/target-proof.reject.prvb:6 P0312: not yet: this path in a proposition
 type-numeric/target-type-identity.reject.prvb:5 P0200: reported
-type-numeric/truncate.reject.prvb:5 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+type-numeric/truncate.reject.prvb:5 P0312: wrong: reports P0200
 type-numeric/tuple-accessor.reject.prvb:7 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 type-numeric/tuple-arity.reject.prvb:6 P0206: reported
 type-numeric/unsigned-negation.reject.prvb:5 P0206: reported
