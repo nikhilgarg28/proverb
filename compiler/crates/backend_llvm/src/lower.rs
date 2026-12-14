@@ -639,7 +639,8 @@ impl Lower<'_> {
             Value::Convert(mode, o, to) => {
                 let x = self.operand(o);
                 let shape = |t: &Type| match *t {
-                    Type::U32 => (32, false),
+                    // A `char` converts as the `u32` of its scalar value.
+                    Type::U32 | Type::Char => (32, false),
                     Type::Integer { bits, signed } => (bits, signed),
                     _ => unreachable!("verified conversion"),
                 };

@@ -1,0 +1,4 @@
+//~ exit 0
+// `c as u32` (`text.char`): a char's scalar value, up to 0x10FFFF.
+fn code(c: char) -> u32 { c as u32 }
+fn main() -> u32 { let a = code('A'); let b = code('\u{10FFFF}'); if a == 65 && b == 1114111 { 0 } else { 1 } }

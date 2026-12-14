@@ -363,6 +363,7 @@ partial def prim (i : Intrinsic) (R : Kernel.Ty) (ins : List Kernel.Ty) (operand
     | .arith .xor _, .bool, [[.bool a], [.bool b]] => pure (.bool (a != b))
     | .neg mode, .int w s _, [[.int a]] => pure (Prim.neg (mode.mode flag) w s a)
     | .convert mode, .int w s _, [[.int a]] => pure (Prim.convert (mode.mode flag) w s a)
+    | .convert mode, .int w s _, [[.char a]] => pure (Prim.convert (mode.mode flag) w s a)
     | _, _, _ => stuck "a primitive operation on operands of another type"
   let value ← ofPrim (← one false)
   if overflowing then pure (value ++ (← ofPrim (← one true))) else pure value

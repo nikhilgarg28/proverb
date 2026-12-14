@@ -226,7 +226,7 @@ impl Emit<'_> {
             }
             Value::Convert(mode, o, to) => {
                 let tag = |t: TypeId| {
-                    let (bits, signed) = integer_tag(&self.p.types[t.0]).unwrap();
+                    let (bits, signed) = conversion_tag(&self.p.types[t.0]).unwrap();
                     format!("{}{bits}", if signed { "i" } else { "u" })
                 };
                 format!(

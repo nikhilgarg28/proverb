@@ -338,6 +338,13 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
     sameScalar r a && (a.intOf?.isSome || a matches .bool) && sig.needs.isEmpty
   | .neg m, [a], .owned r =>
     result m a r && (a.intOf?.map (·.2)) == some true && sig.needs.length == proofs m
+  -- `c as T` (`text.char`): a `char` converts to an integer type that
+  -- holds every scalar value, and never fails.
+  | .convert m, [.char], .owned r =>
+    m == .wrapping && sig.needs.isEmpty &&
+      (match r.intOf? with
+       | some (w, s) => 0x10FFFF <= 2 ^ (if s then w - 1 else w) - 1
+       | none => false)
   | .convert m, [a], .owned r =>
     let v := if m == .overflowing then (match r with | .tuple [v, .bool] => v | _ => .bool) else r
     a.intOf?.isSome && v.intOf?.isSome && (m != .overflowing || r matches .tuple [_, .bool]) &&
