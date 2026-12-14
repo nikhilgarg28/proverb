@@ -4820,28 +4820,12 @@ fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
 
 pub type Export = (u32, Result<t::TypedDecl, Unsupported>);
 
-/// Take the trees from this revision and release its per-expression
-/// typing state before elaboration. Non-functions still read the whole
-/// header environment. Both paths publish the same declaration order.
+/// Take the ordered trees without visiting the declarations again.
 pub fn into_trees(resolved: &Resolved, mut checked: crate::Checked) -> Vec<Export> {
-    let Some(functions) = checked.exported.take() else {
-        return emit_all(resolved, &checked);
-    };
-    with_functions(resolved, &checked, functions)
-}
-
-fn with_functions(
-    resolved: &Resolved,
-    checked: &crate::Checked,
-    functions: Vec<Export>,
-) -> Vec<Export> {
-    let mut trees: Vec<_> =
-        non_functions(resolved, checked, |file| !resolved.world.beside_std(file))
-            .into_iter()
-            .map(|(file, _, tree)| (file, tree))
-            .collect();
-    trees.extend(functions);
-    trees
+    checked
+        .exported
+        .take()
+        .unwrap_or_else(|| emit_all(resolved, &checked))
 }
 
 /// The typed trees of every declaration of the packages that are not the
@@ -4849,8 +4833,8 @@ fn with_functions(
 /// blocks, then functions, in the order of the signatures. Each is a tree
 /// or why there is none.
 pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t::TypedDecl>)> {
-    if let Some(functions) = &checked.exported {
-        return with_functions(resolved, checked, functions.clone());
+    if let Some(trees) = &checked.exported {
+        return trees.clone();
     }
     emit_where(resolved, checked, |file| !resolved.world.beside_std(file))
         .into_iter()
@@ -4916,93 +4900,123 @@ fn emit_static(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDecl> 
     ))
 }
 
+/// A declaration whose tree can be completed without any function
+/// body. Variant order is the publication order shared with batch export.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Header {
+    Adt(ItemId),
+    Static(ItemId),
+    Trait(ItemId),
+    Impl(usize),
+    Prop(ItemId),
+    Perm(ItemId),
+}
+
+impl Header {
+    pub(super) fn source(self, resolved: &Resolved, sigs: &Sigs) -> (FileId, u32) {
+        match self {
+            Self::Impl(i) => (sigs.impls[i].file, sigs.impls[i].node),
+            Self::Adt(id)
+            | Self::Static(id)
+            | Self::Trait(id)
+            | Self::Prop(id)
+            | Self::Perm(id) => {
+                let item = resolved.world.item(id);
+                (item.file, item.node)
+            }
+        }
+    }
+
+    fn label(self, resolved: &Resolved, sigs: &Sigs) -> String {
+        match self {
+            Self::Adt(id) => format!("type {}", item_path(resolved, id)),
+            Self::Static(id) => format!("static {}", item_path(resolved, id)),
+            Self::Trait(id) => format!("trait {}", item_path(resolved, id)),
+            Self::Impl(i) => format!(
+                "impl {}",
+                impl_path(resolved, sigs, crate::items::ImplId(i as u32))
+            ),
+            Self::Prop(id) => format!("prop {}", item_path(resolved, id)),
+            Self::Perm(id) => format!("perm {}", item_path(resolved, id)),
+        }
+    }
+
+    pub(super) fn emit(
+        self,
+        resolved: &Resolved,
+        sigs: &Sigs,
+        fields: Option<&Body>,
+        associated: &[Option<Body>],
+    ) -> R<t::TypedDecl> {
+        match self {
+            Self::Adt(id) => emit_adt(resolved, sigs, fields, id),
+            Self::Static(id) => emit_static(resolved, sigs, id),
+            Self::Trait(id) => emit_trait(resolved, sigs, id),
+            Self::Impl(i) => emit_impl(resolved, sigs, associated, crate::items::ImplId(i as u32)),
+            Self::Prop(id) => emit_prop(resolved, sigs, id),
+            Self::Perm(id) => emit_perm(resolved, sigs, id),
+        }
+    }
+}
+
+pub(super) fn headers(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    start: crate::DeclStart,
+    wanted: impl Fn(FileId) -> bool,
+) -> Vec<Header> {
+    let world = &resolved.world;
+    let mut out = Vec::new();
+    for (i, imp) in sigs.impls.iter().enumerate().skip(start.impls) {
+        if wanted(imp.file) {
+            out.push(Header::Impl(i));
+        }
+    }
+    for (i, item) in world.items.iter().enumerate().skip(start.items) {
+        if !wanted(item.file) {
+            continue;
+        }
+        let id = ItemId(i as u32);
+        match item.kind {
+            ItemKind::Struct | ItemKind::Enum | ItemKind::Union if sigs.adts.get(&id).is_some() => {
+                out.push(Header::Adt(id))
+            }
+            ItemKind::Interface if sigs.traits.get(&id).is_some() => out.push(Header::Trait(id)),
+            ItemKind::Static if sigs.values.get(&id).is_some() => out.push(Header::Static(id)),
+            ItemKind::Prop => out.push(Header::Prop(id)),
+            // Only opaque permissions. The prelude supplies std's Deed.
+            ItemKind::Perm if sigs.props.get(&id).is_some() => out.push(Header::Perm(id)),
+            _ => {}
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
 fn non_functions(
     resolved: &Resolved,
     checked: &crate::Checked,
     wanted: impl Fn(FileId) -> bool,
 ) -> Vec<(u32, String, R<t::TypedDecl>)> {
-    let world = &resolved.world;
     let sigs = &checked.sigs;
-    let mut out = Vec::new();
-    let mut adts: Vec<ItemId> = sigs.adts.keys().copied().collect();
-    adts.sort_by_key(|id| id.0);
-    for id in adts {
-        let item = world.item(id);
-        if wanted(item.file) {
-            out.push((
-                item.file.0,
-                format!("type {}", item_path(resolved, id)),
-                emit_adt(resolved, sigs, checked.structs.get(&id), id),
-            ));
-        }
-    }
-    let mut statics: Vec<_> = sigs
-        .values
-        .keys()
-        .copied()
-        .filter(|&id| world.item(id).kind == ItemKind::Static && wanted(world.item(id).file))
-        .collect();
-    statics.sort_by_key(|id| id.0);
-    for id in statics {
-        out.push((
-            world.item(id).file.0,
-            format!("static {}", item_path(resolved, id)),
-            emit_static(resolved, sigs, id),
-        ));
-    }
-    let mut traits: Vec<ItemId> = sigs.traits.keys().copied().collect();
-    traits.sort_by_key(|id| id.0);
-    for id in traits {
-        let item = world.item(id);
-        if wanted(item.file) {
-            out.push((
-                item.file.0,
-                format!("trait {}", item_path(resolved, id)),
-                emit_trait(resolved, sigs, id),
-            ));
-        }
-    }
-    for (i, imp) in sigs.impls.iter().enumerate() {
-        if wanted(imp.file) {
-            let id = crate::items::ImplId(i as u32);
-            out.push((
-                imp.file.0,
-                format!("impl {}", impl_path(resolved, sigs, id)),
-                emit_impl(resolved, sigs, &checked.associated[i], id),
-            ));
-        }
-    }
-    let mut props: Vec<ItemId> = (0..world.items.len() as u32)
-        .map(ItemId)
-        .filter(|&id| world.item(id).kind == ItemKind::Prop && wanted(world.item(id).file))
-        .collect();
-    props.sort_by_key(|id| id.0);
-    for id in props {
-        out.push((
-            world.item(id).file.0,
-            format!("prop {}", item_path(resolved, id)),
-            emit_prop(resolved, sigs, id),
-        ));
-    }
-    let mut perms: Vec<ItemId> = (0..world.items.len() as u32)
-        .map(ItemId)
-        // an opaque permission of the program; std's `Deed` is Core's own
-        // (`core.check.bound`)
-        .filter(|&id| {
-            world.item(id).kind == ItemKind::Perm
-                && wanted(world.item(id).file)
-                && sigs.props.get(&id).is_some()
+    headers(resolved, sigs, crate::DeclStart::default(), wanted)
+        .into_iter()
+        .map(|header| {
+            let fields = match header {
+                Header::Adt(id) => checked.structs.get(&id),
+                _ => None,
+            };
+            let associated = match header {
+                Header::Impl(i) => checked.associated.get(i).map_or(&[][..], Vec::as_slice),
+                _ => &[],
+            };
+            (
+                header.source(resolved, sigs).0.0,
+                header.label(resolved, sigs),
+                header.emit(resolved, sigs, fields, associated),
+            )
         })
-        .collect();
-    perms.sort_by_key(|id| id.0);
-    for id in perms {
-        out.push((
-            world.item(id).file.0,
-            format!("perm {}", item_path(resolved, id)),
-            emit_perm(resolved, sigs, id),
-        ));
-    }
-    out
+        .collect()
 }
 
 pub(super) fn function(
