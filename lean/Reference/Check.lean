@@ -2791,7 +2791,7 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
     return .bool
   if ["<<", ">>"].contains op then
     let a ← expr l exp
-    let _ ← expr r (some (.int "u32"))
+    shiftCount r
     if !(← numeric a false false) then
       report "P0206" n
       return .error
@@ -2813,6 +2813,15 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
     report "P0206" n
     return .error
   return a
+
+/-- A written unsigned count retains its own width. Only an unconstrained
+count defaults to u32. A signed count still fails the expectation
+(`ops.int.bits`). -/
+partial def shiftCount (n : Nat) : B Unit := do
+  let count ← expr n none
+  if let .int name ← shallow count then
+    if name.startsWith "u" then return ()
+  expect n count (some (.int "u32"))
 
 /-- Whether an operator on integers is defined on a type: and on `bool`
 for the bit operators, and on floats for arithmetic (`ops.int.bits`). -/
@@ -3137,7 +3146,7 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
   changeable place n
   let a ← expr place none
   if op == "<<=" || op == ">>=" then
-    let _ ← expr parts[1]! (some (.int "u32"))
+    shiftCount parts[1]!
   else
     let _ ← expr parts[1]! (some a)
   expect n unit exp
@@ -5546,7 +5555,13 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       let sig := w.fns[id]!
       let source := w.files[sig.file]!
       if source.pkg != declared.pkg || source.src.dirs != declared.src.dirs then continue
-      if seen.contains sig.name then
+      -- Logical data types already declare their size functions and
+      -- one equation per constructor (types.logical.size).
+      let reserved := hasClass w adt.file adt.node "Logical" &&
+        (sig.name == "size_by" || (sig.name == "size" && adt.generics.isEmpty) ||
+         (adt.kind == "StructItem" && sig.name == "size_eq_" ++ adt.name) ||
+         adt.variants.any (fun v => sig.name == "size_eq_" ++ v.1))
+      if reserved || seen.contains sig.name then
         let tok := (source.src.child sig.node "Ident").getD sig.node
         out := out.modify sig.file fun r => {r with errors := r.errors.push ("P0219",source.src.line tok)}
       else seen := sig.name :: seen
