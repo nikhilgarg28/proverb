@@ -23,6 +23,9 @@ use super::*;
 use std::collections::HashSet;
 use std::rc::Rc;
 
+mod constraints;
+pub(crate) use constraints::Constraints;
+
 /// Choose the shared ABI in the callee's declaration scope. Both
 /// callers and definitions must see the same fixed projections before
 /// deciding which arguments and results travel by address.
@@ -2621,88 +2624,4 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         }
     }
     (!calls.is_empty()).then_some(Requirement::Calls(calls))
-}
-
-/// Only names cross revisions. Reuse requires the same declaration
-/// environment as live checking. A changed edge can *remove* a constraint,
-/// including the last reason for a recursive component to specialize.
-#[derive(Default)]
-pub(crate) struct Constraints {
-    requirements: FxMap<String, Requirement>,
-    forced: HashSet<String>,
-}
-
-impl Constraints {
-    pub(crate) fn contains(&self, name: &str) -> bool {
-        self.forced.contains(name)
-    }
-
-    pub(crate) fn new(cx: &Cx<'_>) -> Self {
-        let mut graph = Self::default();
-        graph.refresh(cx, cx.fns.keys().copied());
-        graph
-    }
-
-    /// A transition affects the instance itself and dynamic callers, but
-    /// closed calls still use the same concrete interface in both profiles.
-    pub(crate) fn update<'a>(
-        &mut self,
-        cx: &Cx<'_>,
-        names: impl Iterator<Item = &'a str>,
-    ) -> HashSet<String> {
-        let Some(before) = self.refresh(cx, names) else {
-            return HashSet::new();
-        };
-        before.symmetric_difference(&self.forced).cloned().collect()
-    }
-
-    fn refresh<'a>(
-        &mut self,
-        cx: &Cx<'_>,
-        names: impl Iterator<Item = &'a str>,
-    ) -> Option<HashSet<String>> {
-        let mut changed = false;
-        for name in names {
-            let next = requirement(cx, name);
-            if self.requirements.get(name) != next.as_ref() {
-                changed = true;
-                if let Some(value) = next {
-                    self.requirements.insert(name.to_owned(), value);
-                } else {
-                    self.requirements.remove(name);
-                }
-            }
-        }
-        if !changed {
-            return None;
-        }
-        let forced = self.propagate();
-        Some(std::mem::replace(&mut self.forced, forced))
-    }
-
-    fn propagate(&self) -> HashSet<String> {
-        let mut callers = FxMap::<&str, Vec<&str>>::default();
-        let mut work = Vec::new();
-        for (name, requirement) in &self.requirements {
-            match requirement {
-                Requirement::Concrete => work.push(name.as_str()),
-                Requirement::Calls(callees) => {
-                    for callee in callees {
-                        callers.entry(callee).or_default().push(name);
-                    }
-                }
-            }
-        }
-        let mut forced = HashSet::new();
-        while let Some(name) = work.pop() {
-            if forced.contains(name) {
-                continue;
-            }
-            forced.insert(name.to_owned());
-            if let Some(parents) = callers.get(name) {
-                work.extend_from_slice(parents);
-            }
-        }
-        forced
-    }
 }
