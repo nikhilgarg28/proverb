@@ -2693,6 +2693,9 @@ impl<'a> Emit<'a> {
             K::StructExpr => self.struct_expr(n)?,
             // `a..b` is std's `Range { start: a, end: b }` (`ops.range`)
             K::RangeExpr => {
+                if n.child(K::DotDotEq).is_some() {
+                    return unsupported(n, "an inclusive range as a value");
+                }
                 let (Some(start), Some(end)) = range_ends(n)? else {
                     return unsupported(n, "a range with a missing end as a value");
                 };
@@ -4270,10 +4273,9 @@ impl<'a> Emit<'a> {
         })
     }
 
-    /// `recv.m(args)`: a call with the receiver first, borrowed or read as
-    /// the method's `self` asks.
-    /// `v[a..b]` on a built-in array or slice: the range place
-    /// (`elab.element`). A range with `..=` is not written out yet.
+    /// Built-in ranges are half-open in Core. Lower an inclusive upper
+    /// endpoint to checked usize addition. This evaluates the endpoint
+    /// once and keeps the overflow obligation before the range proof.
     fn index_range(&mut self, n: Node<'a>, base: Node<'a>, range: Node<'a>) -> R<t::ExprKind> {
         let base_ty = self.body.exprs.get(&base.index()).copied();
         if !base_ty.is_some_and(|t| matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_))) {
@@ -4283,10 +4285,29 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a range of a value that is not a place");
         }
         let (start, end) = range_ends(range)?;
+        let base = Box::new(self.expr(base)?);
+        let start = start.map(|e| self.value(e).map(Box::new)).transpose()?;
+        let mut end = end.map(|e| self.value(e)).transpose()?;
+        if range.child(K::DotDotEq).is_some() {
+            let Some(last) = end else {
+                return unsupported(range, "an inclusive range without an end");
+            };
+            let ty = last.ty;
+            let one = self.node_expr(range, ty, t::ExprKind::Lit(t::Lit::Int("1".into())));
+            end = Some(self.node_expr(
+                range,
+                ty,
+                t::ExprKind::Prim {
+                    op: t::PrimOp::Add,
+                    args: vec![last, one],
+                    proof: None,
+                },
+            ));
+        }
         Ok(t::ExprKind::IndexRange {
-            base: Box::new(self.expr(base)?),
-            start: start.map(|e| self.value(e).map(Box::new)).transpose()?,
-            end: end.map(|e| self.value(e).map(Box::new)).transpose()?,
+            base,
+            start,
+            end: end.map(Box::new),
             proof: None,
         })
     }
@@ -4569,13 +4590,9 @@ impl<'a> Emit<'a> {
     }
 }
 
-/// The written ends of a range `a..b`, `..b`, `a..` or `..`; `..=` is
-/// not written out yet.
+/// The written ends on either side of the range operator.
 fn range_ends<'a>(range: Node<'a>) -> R<(Option<Node<'a>>, Option<Node<'a>>)> {
-    if range.child(K::DotDotEq).is_some() {
-        return unsupported(range, "a range with `..=` as an index");
-    }
-    let Some(dots) = range.child(K::DotDot) else {
+    let Some(dots) = range.child(K::DotDot).or_else(|| range.child(K::DotDotEq)) else {
         return unsupported(range, "a range with no `..`");
     };
     let mut start = None;
