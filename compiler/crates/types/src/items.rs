@@ -433,7 +433,7 @@ pub struct Sigs {
     /// constants and statics
     pub values: crate::record::ItemTable<Ty>,
     /// the parameter types of declared propositions (`logic.prop.decl`)
-    /// and of opaque permissions, `perm Alive(k: Lifetime);`
+    /// and the stable indices of opaque and record permissions.
     #[serde(default)]
     pub props: crate::record::ItemTable<Vec<Ty>>,
     /// the impls whose type is an ADT of the program, by the ADT
@@ -482,6 +482,12 @@ impl Sigs {
     /// Whether the passes over every declaration have been through `file`.
     pub(crate) fn done(&self, file: FileId) -> bool {
         file.0 < self.done_files
+    }
+
+    /// A permission record has both a struct head and an index
+    /// signature. An opaque permission only has the latter.
+    pub(crate) fn has_permission_indices(&self, id: ItemId) -> bool {
+        self.props.contains_key(&id) && self.adts.contains_key(&id)
     }
 
     /// An erased record whose nominal head can be used by type queries.
@@ -2038,6 +2044,26 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let args = self.interner.mk_list(&args);
             return self.mk(Kind::Std(Std::Deed, args));
         }
+        if n.child(K::ValueArgs).is_none()
+            && let Some(Def::Item(id)) = def
+            && self.reader.item(id).kind == ItemKind::Struct
+        {
+            let item = self.reader.item(id);
+            let declaration = self.reader.node(item.file, item.node);
+            if proverb_resolve::package::is_perm_record(declaration)
+                && let Some(params) = declaration.child(K::Params)
+            {
+                let required = params.children().filter(|p| p.kind() == K::Param).count();
+                if required != 0 {
+                    return self.error(Diagnostic::new(
+                        codes::WRONG_COUNT,
+                        format!("missing logical indices for `{}`", item.name),
+                        n.span(),
+                        format!("expected {required}, found 0"),
+                    ));
+                }
+            }
+        }
         if let Some(arguments) = n.child(K::ValueArgs) {
             let Some(Def::Item(id)) = def else {
                 return self.unknown();
@@ -3484,14 +3510,16 @@ fn collect_file(
         sigs.values.insert(id, ty);
     }
 
-    // declared propositions and opaque permissions (a `perm` with no
-    // fields): their parameters' types
+    // Value indices of propositions, opaque permissions and permission records.
     for &id in items {
         let item = world.item(id);
         let decl = reader.node(item.file, item.node);
         let opaque_perm =
             item.kind == ItemKind::Perm && !decl.children().any(|c| c.kind() == K::LBrace);
-        if item.kind != ItemKind::Prop && !opaque_perm {
+        if item.kind != ItemKind::Prop
+            && !opaque_perm
+            && !proverb_resolve::package::is_perm_record(decl)
+        {
             continue;
         }
         let Some(params) = prop_parameters(decl) else {

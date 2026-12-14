@@ -9685,3 +9685,96 @@ fn update(src: [Slot<u32>; 2], n: u32) -> (dst: [Slot<u32>; 2])
         }
     }
 }
+
+#[test]
+fn partial_values_storage_record_distinguishes_snapshot_identity_and_borrow_mode() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::Slot;
+#[derive(!Discard)]
+perm Storage(id: Nat, addr: Nat) { value: Snap<Slot<u32>> }
+fn inspect(s: &Storage(1, 0)) -> u32
+    needs(@(matches!(s.value, Slot::Full(_))))
+{ 12 }
+fn relay(s: &Storage(1, 0)) -> u32
+    needs(@(matches!(s.value, Slot::Full(_))))
+{ inspect(&s) }
+fn preserve(t: &mut Storage(2, 0))
+    gives(@(final!(t).value === t.value))
+{}
+fn twice(t: &mut Storage(2, 0))
+    gives(@(final!(t).value === t.value))
+{ preserve(&mut t); preserve(&mut t); }
+"#;
+    let check = |source: &str| {
+        w.write("storage.prvb", source);
+        w.run(&["check", "storage.prvb", "--chapter13"])
+    };
+    let good = check(source);
+    assert!(good.status.success(), "{}", text(&good));
+    for (bad, error) in [
+        (
+            source.replace("relay(s: &Storage(1", "relay(s: &Storage(2"),
+            "P0224",
+        ),
+        (
+            source.replace("relay(s: &Storage(1, 0", "relay(s: &Storage(1, 1"),
+            "P0224",
+        ),
+        (source.replacen("Slot::Full(_)", "Slot::Empty", 1), "P0312"),
+        (
+            source.replace("relay(s: &Storage", "relay(s: Storage"),
+            "P0311",
+        ),
+        (
+            source.replace("relay(s: &Storage(1, 0)", "relay(s: &Storage"),
+            "P0201",
+        ),
+        (
+            source.replace("relay(s: &Storage(1", "relay(s: &Storage(true"),
+            "P0200",
+        ),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains(error),
+            "{error} for {bad}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_state_can_index_an_owned_deed() {
+    let w = Workspace::new();
+    let charter = include_str!("../../elab/tests/charter-laws.prvb")
+        .split("logic fn empty_is_valid")
+        .next()
+        .unwrap()
+        .replace(
+            "use std::perm::Charter;",
+            "use std::perm::{Asset, Charter, Deed};",
+        )
+        .replace("Piece::Empty => _", "Piece::Empty => { _ }");
+    let source = format!(
+        r#"{charter}
+#[derive(!Discard)]
+perm Stamp(a: Asset<Piece>) {{ state: Piece, authority: Deed<Piece>(a, state) }}
+fn inspect<a: Asset<Piece>>(s: &Stamp(a))
+    needs(@(s.state === Piece::Empty))
+    gives(@(s.state === Piece::Empty))
+{{}}
+"#
+    );
+    let check = |source: &str| {
+        w.write("stamp.prvb", source);
+        w.run(&["check", "stamp.prvb", "--chapter13"])
+    };
+    let good = check(&source);
+    assert!(good.status.success(), "{}", text(&good));
+    let bad = check(&source.replace("(a, state)", "(a, a)"));
+    assert!(
+        !bad.status.success() && text(&bad).contains("P0200"),
+        "{}",
+        text(&bad)
+    );
+}

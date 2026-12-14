@@ -79,6 +79,8 @@ pub struct Env {
     pub structs: LayeredMap<String, StructFields>,
     /// Permission types, by path: values of these types are logical.
     pub perms: LayeredSet<String>,
+    /// Arity of the stable value indices of stateful permission records.
+    pub record_indices: LayeredMap<String, usize>,
     /// Each enum's variants in declaration order, with the number of
     /// runtime fields of each.
     pub enums: LayeredMap<String, Vec<(String, usize)>>,
@@ -204,6 +206,7 @@ impl Env {
         self.members.freeze();
         self.structs.freeze();
         self.perms.freeze();
+        self.record_indices.freeze();
         self.enums.freeze();
         self.drop_fns.freeze();
         self.logical_adts.freeze();
@@ -400,6 +403,7 @@ impl Env {
             members: LayeredMap::new(),
             structs: LayeredMap::new(),
             perms: LayeredSet::new(),
+            record_indices: LayeredMap::new(),
             enums: LayeredMap::new(),
             adts: (LayeredVec::new(), LayeredVec::new()),
             drop_fns: LayeredSet::new(),
@@ -544,7 +548,10 @@ impl Env {
                     }
                     env.impl_members.insert(path, members);
                 }
-                t::DeclKind::Perm(_) => {
+                t::DeclKind::Perm(p) => {
+                    if !p.fields.is_empty() {
+                        env.record_indices.insert(path.clone(), p.indices.len());
+                    }
                     env.perms.insert(path);
                 }
                 t::DeclKind::Trait(tr) => {
@@ -1070,6 +1077,8 @@ pub enum Elaborated {
     /// An opaque permission type, with whether it is linear
     /// (`perm.linear`).
     Perm(String, bool),
+    /// A permission with a state snapshot and possibly owned deeds.
+    Record(c::PermRecord),
     /// A declaration Core has nothing for: an inherent `impl` block, whose
     /// members are ordinary functions.
     Nothing,
@@ -1088,6 +1097,7 @@ impl Elaborated {
                 f.prims.values_mut().for_each(|s| s.ids(m));
             }
             Elaborated::Struct(s) => s.ids(m),
+            Elaborated::Record(r) => r.ids(m),
             Elaborated::Enum(e) => e.ids(m),
             Elaborated::Trait(t, _) => t.ids(m),
             Elaborated::Impl(i) => i.ids(m),
@@ -1592,6 +1602,46 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
         t::DeclKind::Perm(p) if p.fields.is_empty() && p.type_params.is_empty() => {
             Ok(Elaborated::Perm(name, p.linear))
         }
+        t::DeclKind::Perm(p) if p.type_params.is_empty() => {
+            // A permission's shape contains its state. Its owned fields
+            // are transferred by the generated steps, never by projection.
+            let names: Vec<_> = p
+                .indices
+                .iter()
+                .map(|i| i.name.clone())
+                .chain(p.fields.iter().map(|f| f.name.clone()))
+                .collect();
+            let logical: Vec<_> = (0..names.len() as u32).map(t::LocalId).collect();
+            let mut scope = logic::Scope::new(&logical, &[], &names);
+            let indices = p
+                .indices
+                .iter()
+                .map(|i| {
+                    Ok((
+                        i.name.clone(),
+                        c::tree::id(st, &tys.logical_type(d.node, i.ty)?),
+                    ))
+                })
+                .collect::<R<_>>()?;
+            let mut fields = Vec::new();
+            let mut values = Vec::new();
+            for f in &p.fields {
+                match tys.entry_type(d.node, f.ty, &mut scope)? {
+                    (logic::Entry::Ty(t), false) if !matches!(d.ty(f.ty), t::Ty::Proof(_)) => {
+                        values.push((f.name.clone(), c::tree::id(st, &t)))
+                    }
+                    (ty, true) => fields.push((f.name.clone(), ty.core(st))),
+                    _ => return unsupported(d.node, "a dependent proof in permission state"),
+                }
+            }
+            Ok(Elaborated::Record(c::PermRecord {
+                name,
+                indices,
+                values,
+                fields,
+                linear: p.linear,
+            }))
+        }
         t::DeclKind::Prop { params } => {
             let domains = params
                 .iter()
@@ -1895,6 +1945,7 @@ fn elaborate_program_over(
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Bound(b) => p.bound.extend(b),
             Elaborated::Perm(name, linear) => p.perms.push((name, linear)),
+            Elaborated::Record(r) => p.records.push(r),
             Elaborated::Nothing => {}
         }
     }
@@ -2476,6 +2527,7 @@ pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(Strin
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Bound(b) => p.bound.extend(b),
             Elaborated::Perm(name, linear) => p.perms.push((name, linear)),
+            Elaborated::Record(r) => p.records.push(r),
             Elaborated::Fn(f) if !f.sig_holes.is_empty() => {
                 sigs.push(PendingSig {
                     name: f.name.clone(),
@@ -3255,6 +3307,29 @@ impl Types<'_> {
         })
     }
 
+    fn record_ty(&self, ty: t::TyId) -> bool {
+        matches!(self.d.ty(ty), t::Ty::Adt {path,..} if self.env.record_indices.contains_key(self.d.path_of(*path)))
+    }
+
+    /// Explicit record arguments are erased and checked in the permission
+    /// context, in source order with the proof parameters.
+    fn runtime_params<'f>(&self, f: &'f t::FnDecl) -> (Vec<&'f t::Param>, Vec<&'f t::Param>) {
+        f.params
+            .iter()
+            .partition(|p| matches!(self.d.ty(p.ty), t::Ty::Proof(_)) || self.record_ty(p.ty))
+    }
+
+    fn runtime_contract(&self, f: &t::FnDecl) -> Vec<t::LocalId> {
+        let mut logical = contract_locals(self.d, f);
+        logical.extend(
+            f.params
+                .iter()
+                .filter(|p| self.record_ty(p.ty))
+                .map(|p| p.local),
+        );
+        logical
+    }
+
     fn sig(
         &self,
         st: &mut Store,
@@ -3310,7 +3385,17 @@ impl Types<'_> {
         };
         // A proof parameter is a `needs` entry of Core's signature, before
         // the declared ones: proofs are erased (`types.proof`).
-        let (proofs, runtime) = proof_params(self.d, f);
+        let (proofs, runtime) = self.runtime_params(f);
+        // RFC 0003 requires a proof of Fungible for implicit entries.
+        // Until such a witness is available, accept only explicit records.
+        if f.needs.iter().any(|q| self.record_ty(q.ty))
+            || f.gives.iter().any(|q| self.record_ty(q.ty))
+        {
+            return unsupported(
+                node,
+                "a permission record in a contract without checked Fungible evidence",
+            );
+        }
         let params = runtime
             .iter()
             .map(|p| {
@@ -3320,7 +3405,7 @@ impl Types<'_> {
                 ))
             })
             .collect::<R<Vec<_>>>()?;
-        let logical = contract_locals(self.d, f);
+        let logical = self.runtime_contract(f);
         let mut modeled: Vec<t::LocalId> = runtime.iter().map(|p| p.local).collect();
         let result = match f.result {
             Some(l) => {
@@ -4459,7 +4544,7 @@ impl<'a> Body<'a> {
         {
             return unsupported(at, "a function that gives a permission");
         }
-        let runtime = proof_params(tys.d, f).1;
+        let runtime = tys.runtime_params(f).1;
         let params: Vec<String> = runtime
             .iter()
             .map(|p| names[p.local.0 as usize].clone())
@@ -4497,7 +4582,7 @@ impl<'a> Body<'a> {
             doomed: BTreeMap::new(),
             match_depths: Vec::new(),
             prims: BTreeMap::new(),
-            contract: contract_locals(tys.d, f),
+            contract: tys.runtime_contract(f),
             perms: f
                 .needs
                 .iter()
@@ -4772,15 +4857,7 @@ impl<'a> Body<'a> {
         }
         let indices = self.call_indices(e.node, callee, args)?;
         let f = self.target_at(e.node, callee, indices)?;
-        let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
-            .iter()
-            .partition(|a| matches!(self.tys.d.ty(a.ty), t::Ty::Proof(_)));
-        let mut largs = vec![];
-        for a in proofs {
-            largs.push(c::LArg::Term {
-                t: self.logic_id(a)?,
-            });
-        }
+        let (mut largs, args) = self.explicit_arguments(args)?;
         largs.extend(self.entries(e.node, needs)?);
         let path = self.tys.path(callee.item);
         let gives = self.tys.env.gives.get(&path).copied().unwrap_or(0);
@@ -8032,6 +8109,36 @@ impl<'a> Body<'a> {
         }
     }
 
+    fn explicit_arguments<'e>(
+        &mut self,
+        args: &'e [t::Expr],
+    ) -> R<(Vec<c::LArg>, Vec<&'e t::Expr>)> {
+        let mut largs = vec![];
+        let mut runtime = vec![];
+        for a in args {
+            if matches!(self.tys.d.ty(a.ty), t::Ty::Proof(_)) {
+                largs.push(c::LArg::Term {
+                    t: self.logic_id(a)?,
+                });
+            } else if self.tys.record_ty(a.ty) {
+                let (m, place) = match &a.kind {
+                    t::ExprKind::Borrow { mode, place } => (*mode, &**place),
+                    _ => (t::Mode::Val, a),
+                };
+                let Some(x) = logic::named_local(place) else {
+                    return unsupported(a.node, "a permission argument that is not a local");
+                };
+                largs.push(c::LArg::Perm {
+                    k: self.names[x.0 as usize].clone(),
+                    mode: mode(m),
+                });
+            } else {
+                runtime.push(a);
+            }
+        }
+        Ok((largs, runtime))
+    }
+
     fn args<'e>(&mut self, es: impl IntoIterator<Item = &'e t::Expr>) -> R<Vec<c::Arg>> {
         let mut args = vec![];
         for e in es {
@@ -8220,15 +8327,7 @@ impl<'a> Body<'a> {
                 let indices = self.call_indices(e.node, callee, args)?;
                 let f = self.target_at(e.node, callee, indices)?;
                 // proof arguments first, as the callee's `needs` entries
-                let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
-                    .iter()
-                    .partition(|a| matches!(self.tys.d.ty(a.ty), t::Ty::Proof(_)));
-                let mut largs = vec![];
-                for a in proofs {
-                    largs.push(c::LArg::Term {
-                        t: self.logic_id(a)?,
-                    });
-                }
+                let (mut largs, args) = self.explicit_arguments(args)?;
                 largs.extend(self.entries(e.node, needs)?);
                 // A name for each fact the callee gives, which joins `L`
                 // for what follows the call.

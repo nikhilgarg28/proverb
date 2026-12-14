@@ -175,6 +175,12 @@ conversion. The caller cannot supply a representation witness.
 - [x] Prove the heap charter laws and prove that splitting and joining
   halves, writing, taking, opening and finishing a single cell are
   permitted ledger steps. Require matching observations across shares.
+- [x] Check explicit parameters of concrete indexed permission records.
+  Keep a slot snapshot in state and a deed in a separate owned field.
+  Preserve the final state through a mutable call. Reject mismatched
+  indices and missing authority.
+- [ ] Instantiate storage records without conflating the identities
+  of payload types with equal snapshot representations.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -901,3 +907,33 @@ A separate three-sample run had the opposite sign on that program.
 The variation does not establish a compile-time improvement. The
 type checker, elaborator and driver used unoptimized development
 settings. These times include loading the checked library.
+
+### 2026-12-14, explicit permission records
+
+All 97 Partial driver tests passed on the preceding construction and
+fullness revision. The separate Lean kernel executable still supplied
+the old equation to one abstract finish. The fixture now supplies
+the checked predicate on the selected projection, with the same
+positive and negative outcomes.
+
+Concrete records now elaborate to the existing Core permission record.
+The public state and the owned deed occupy different lists. The tests
+use explicit arguments in accordance with RFC 0003. Implicit use
+would require a checked Fungible implementation. These tests check
+permission parameters and their contracts. They do not allocate or
+dereference memory, nor do they create a heap deed.
+
+A parameter containing a slot snapshot can establish its tag for a
+reader. The same address with a different identity fails with P0224,
+as does the same identity at another address. No fact about one
+parameter proves the state of a second. Two exclusive calls preserve
+the final snapshot. Ending an unconsumed linear record fails with
+P0311. A second program checks a deed indexed by its sibling state
+and rejects a stake of the wrong type. Both driver tests and four
+replay tests passed. The recorded type and elaboration suites passed.
+One more accepted declaration reaches the typed tree.
+
+On CPU 4, five alternating warm development checks had median process
+CPU times of 1.32 and 1.27 seconds on a range write, before and after.
+The ticket and record program measured 2.21 and 1.79 seconds. The
+overlapping ranges and other concurrent tests preclude a speed claim.

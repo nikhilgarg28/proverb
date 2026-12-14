@@ -276,8 +276,9 @@ def main : IO UInt32 := do
     let b : Ty := .param "T"
     let a : Ty := .assoc partibleTrait "Partial" [b] []
     let p := assocName "T" partibleTrait "Partial"
-    let fin := KTm.app (v (p ++ "::fin")) (v src)
-    let full := KTy.ty (eq (v p) (.app (v (p ++ "::opened")) fin) (v src))
+    -- The caller supplies the predicate of the chosen companion at
+    -- precisely the snapshot being moved, as in a T::full contract.
+    let full := KTy.ty (.app (v (p ++ "::full")) (v src))
     let (fromTy, toTy) := if opening then (b,a) else (a,b)
     let sig : KernelLitmus.Sig :=
       { typeParams := scope, params := [("x", .val, fromTy), ("y", .shr, a)]

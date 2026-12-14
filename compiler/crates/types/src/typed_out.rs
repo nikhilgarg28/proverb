@@ -2301,8 +2301,12 @@ impl<'a> Emit<'a> {
 
     /// The variant a variant pattern names, and how many values it holds.
     fn variant_of(&mut self, p: Node<'a>, ty: Ty) -> R<(String, usize)> {
+        let underlying = match self.view.kind(ty) {
+            Kind::Std(Std::Snap, l) if self.logic => self.view.list(l)[0],
+            _ => ty,
+        };
         let (Some(Def::Variant(id, v)), Kind::Adt(of, _)) =
-            (self.variant_def(p), self.view.kind(ty))
+            (self.variant_def(p), self.view.kind(underlying))
         else {
             return unsupported(p, "a pattern of a variant this stage did not find");
         };
@@ -4817,7 +4821,25 @@ pub fn emit_adt(
     let path = e.path(item_path(resolved, item));
     // its opaque indices (`types.logical.opaque`): locals first, which the
     // field types may name
-    let indices = e.opaque_indices(decl, &adt.generics)?;
+    let mut indices = e.opaque_indices(decl, &adt.generics)?;
+    let record = proverb_resolve::package::is_perm_record(decl);
+    if record {
+        let (Some(names), Some(tys)) = (crate::items::prop_parameters(decl), sigs.props.get(&item))
+        else {
+            return unsupported(decl, "a generic permission record");
+        };
+        for ((token, _), &ty) in names.into_iter().zip(tys) {
+            let name = token.text(e.text).to_owned();
+            let ty = e.ty(token, ty)?;
+            e.declare(token, &name, ty, false);
+            indices.push(t::LogicalParam {
+                name,
+                ty,
+                default: None,
+                opaque: false,
+            });
+        }
+    }
     // each parameter with the bounds whose receiver it is (`Asset<C:
     // Charter>`); a bound on another type has no place in a type's tree
     let (type_params, wheres) = e.type_params(decl, &adt.generics, &adt.bounds, false)?;
@@ -4848,7 +4870,7 @@ pub fn emit_adt(
             for (i, f) in adt.fields.iter().enumerate() {
                 let written = named.get(i).map(|&(_, ty)| ty);
                 let value = sigs.logical_value(e.view.kind(f.ty));
-                if f.logical && !f.proof && !value {
+                if f.logical && !f.proof && !value && !record {
                     let at = written.unwrap_or(decl);
                     return unsupported(at, "a permission field");
                 }
@@ -4871,6 +4893,18 @@ pub fn emit_adt(
                 }
             }
             let fields = out;
+            if record {
+                if fields.is_empty() || adt.copy {
+                    return unsupported(decl, "an empty or Copy permission record");
+                }
+                let kind = t::DeclKind::Perm(t::PermDecl {
+                    type_params,
+                    indices,
+                    fields,
+                    linear: adt.not_discard,
+                });
+                return Ok(e.finish(path, it.file, it.node, kind));
+            }
             let locals = std::mem::take(&mut e.locals);
             t::DeclKind::Struct(t::StructDecl {
                 type_params,

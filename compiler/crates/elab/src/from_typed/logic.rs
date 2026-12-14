@@ -1134,6 +1134,20 @@ impl Types<'_> {
         guard: Option<&t::Expr>,
         s: &mut Scope,
     ) -> R<c::TmTree> {
+        // A stored snapshot already contains the tag. It cannot authorize
+        // a payload read or be converted to a runtime value.
+        if guard.is_none()
+            && let t::Ty::Snap(inner) = self.d.ty(scrutinee.ty)
+            && pat.ty == scrutinee.ty
+            && let t::PatKind::Variant {
+                variant, fields, ..
+            } = &pat.kind
+            && fields.iter().all(|p| matches!(p.kind, t::PatKind::Wild))
+            && let shape @ c::ShapeTree::Enum { .. } =
+                self.snapshot_shape(scrutinee.node, *inner, &mut vec![])?
+        {
+            return Ok(variant_selected(shape, self.term(scrutinee, s)?, variant));
+        }
         // A tag-only test on a runtime union place can use its snapshot
         // directly. This is the same proposition that Select requires.
         // Keep nested, guarded and purely logical patterns on the model.
@@ -2314,6 +2328,14 @@ impl Types<'_> {
                     // a declared opaque permission at its indices
                     // (`perm Alive(k: Lifetime);`)
                     None if args.is_empty() => {
+                        if let Some(arity) = self.env.record_indices.get(self.d.path_of(*path))
+                            && *arity != indices.len()
+                        {
+                            return unsupported(
+                                node,
+                                "a permission record without its declared indices",
+                            );
+                        }
                         let indices = indices
                             .iter()
                             .map(|i| self.term(self.d.term(*i), s))
@@ -2569,7 +2591,9 @@ impl Types<'_> {
             } => self.matches_prop(e, scrutinee, pat, guard.as_deref(), s),
             // a field of a snapshot is that field's snapshot: the shape's
             // field (`types.logical.snapshot`)
-            K::Field { base, field } if matches!(self.d.ty(base.ty), t::Ty::Snap(_)) => {
+            K::Field { base, field }
+                if matches!(self.d.ty(base.ty), t::Ty::Snap(_)) || self.perm_ty(base.ty) =>
+            {
                 Ok(c::TmTree::Field {
                     t: Box::new(self.term(base, s)?),
                     f: field.clone(),
@@ -3376,12 +3400,20 @@ impl Types<'_> {
     /// `&mut` parameter `x` holds when the borrow ends, `final x`.
     fn final_value(&self, e: &t::Expr, x: t::LocalId, s: &mut Scope) -> R<c::TmTree> {
         let (ty, at) = self.final_snapshot(e, x, s)?;
+        if self.perm_ty(ty) {
+            return Ok(at);
+        }
         self.model_of(e.node, ty, at)
     }
 
     fn final_snapshot(&self, e: &t::Expr, x: t::LocalId, s: &Scope) -> R<(t::TyId, c::TmTree)> {
         let borrowed = match &self.d.kind {
             t::DeclKind::Fn(f) if f.ret_mode == t::Mode::Mut && f.result == Some(x) => Some(f.ret),
+            t::DeclKind::Fn(f) if s.logical.contains(&x) => f
+                .params
+                .iter()
+                .find(|q| q.local == x && q.mode == t::Mode::Mut && self.record_ty(q.ty))
+                .map(|q| q.ty),
             t::DeclKind::Fn(f) => f
                 .params
                 .iter()
@@ -3389,7 +3421,7 @@ impl Types<'_> {
                 .map(|p| p.ty),
             _ => None,
         };
-        let Some(ty) = borrowed.filter(|_| s.modeled.contains(&x)) else {
+        let Some(ty) = borrowed.filter(|ty| s.modeled.contains(&x) || self.record_ty(*ty)) else {
             return unsupported(
                 e.node,
                 "`final!` outside the signature that borrows the place",

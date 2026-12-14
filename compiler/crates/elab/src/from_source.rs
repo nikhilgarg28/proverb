@@ -420,6 +420,45 @@ fn uses_only_covered(
 mod tests {
     use super::*;
 
+    #[test]
+    fn permission_state_has_an_indexed_record_snapshot() {
+        let text = r#"
+#[derive(!Discard)]
+perm Seat(row: Nat) { held: Nat }
+fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) gives(@(s.held === row)) {}
+"#;
+        for (source, expected) in [
+            (text.to_owned(), true),
+            (text.replace("gives(@(s.", "gives(@(t."), false),
+            (
+                text.replace("s: &Seat", "s: &mut Seat")
+                    .replace("gives(@(s.", "gives(@(final!(s)."),
+                true,
+            ),
+            (text.replace("s: &Seat", "s: Seat"), false),
+        ] {
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&source));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let own = own_trees(&resolved, &checked).expect("typed trees");
+            let st = &mut c::new_store();
+            let env = Env::of(st, 64, &own);
+            let (p, _) = elaborate_program_with_origins(st, &env, &own).expect("elaboration");
+            assert_eq!(p.records.len(), 1);
+            let r = p.records.iter().next().unwrap();
+            assert!(r.linear);
+            assert_eq!(r.indices[0].0, "row");
+            assert_eq!(r.values[0].0, "held");
+            assert!(r.fields.is_empty());
+            let mut p = p.after(c::prelude());
+            let result = crate::from_typed::fill_holes(st, &mut p);
+            assert_eq!(result.is_ok(), expected, "{source}: {result:?}");
+            if expected {
+                c::check::check_program(st, &p).expect("Core checks the proof");
+            }
+        }
+    }
+
     /// A library's view extended with a program's declarations is the view
     /// of both together.
     #[test]

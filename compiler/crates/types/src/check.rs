@@ -1072,7 +1072,9 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     let fields = named_fields(decl);
     let mut found = Vec::new();
     for &(_, ty) in &fields {
-        if ty.kind() == K::ProofType {
+        if ty.kind() == K::ProofType
+            || (proverb_resolve::package::is_perm_record(decl) && value_indexed(ty, &names))
+        {
             found.push(ty);
         } else {
             propositions_in(ty, &names, &mut found);
@@ -1096,6 +1098,25 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         ..item_scope(cx.reader.resolved().world.item(item), ret)
     };
     let mut fcx = Fcx::new(cx, &scope);
+    if let (Some(params), Some(tys)) = (
+        crate::items::prop_parameters(decl),
+        cx.sigs.props.get(&item),
+    ) {
+        for ((name, _), &ty) in params.iter().zip(tys) {
+            fcx.locals.insert(
+                name.index(),
+                Local {
+                    name: name.text(fcx.text).to_owned(),
+                    ty,
+                    mutable: false,
+                    mode: Mode::Val,
+                    span: name.span(),
+                    deferred: false,
+                    origin: Origin::Param,
+                },
+            );
+        }
+    }
     for ((name, _), field) in fields.iter().zip(&adt.fields) {
         fcx.locals.insert(
             name.index(),
@@ -2132,7 +2153,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .is_some_and(|def| {
                         matches!(def, Def::Item(id)
                         if self.cx.reader.resolved().world.is_std_item(id, "lifetime", "Alive")
-                            || self.cx.reader.resolved().world.is_lang(id, "deed"))
+                            || self.cx.reader.resolved().world.is_lang(id, "deed")
+                            || self.cx.sigs.has_permission_indices(id))
                     });
                 if !represented_permission {
                     continue;
@@ -2300,12 +2322,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `Deed<C>(asset, stake)`: `asset` is logical code of type
     /// `Asset<C>` and `stake` of type `C` (`perm.deed`).
     fn deed_indices(&mut self, path: Node<'r>) {
-        // `@Dead(k)`: a declared proposition's arguments are logical code,
-        // each of its parameter's type (`logic.prop.decl`)
+        // Proposition arguments and permission record indices are logical
+        // terms, each checked at its declared type.
         if let Some(prop) = last_segment(path)
             .and_then(|name| self.cx.reader.def(self.file, name.index()))
             .and_then(|d| match d {
-                Def::Item(id) if self.cx.reader.item(id).kind == ItemKind::Prop => Some(id),
+                Def::Item(id)
+                    if self.cx.reader.item(id).kind == ItemKind::Prop
+                        || self.cx.sigs.has_permission_indices(id) =>
+                {
+                    Some(id)
+                }
                 _ => None,
             })
         {

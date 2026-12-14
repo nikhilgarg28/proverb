@@ -191,6 +191,28 @@ impl<'a> Emit<'a> {
                 .ok()
                 .map(|i| uses[i].def)
         };
+        // A record keeps its stable value indices in the permission
+        // type. The other fields belong to the current snapshot.
+        if let Some(arguments) = syntax.child(K::ValueArgs)
+            && let Some(Def::Item(item)) =
+                crate::items::last_segment(syntax).and_then(|n| names(n.index()))
+            && self.sigs.has_permission_indices(item)
+            && let t::Ty::Adt { path, args, .. } = self.tys[id.0 as usize].clone()
+        {
+            let mut indices = Vec::new();
+            for arg in arguments.children().filter(|n| !n.is_token()) {
+                let was = std::mem::replace(&mut self.logic, true);
+                let term = self.term(arg);
+                self.logic = was;
+                indices.push(t::TermId(self.terms.len() as u32));
+                self.terms.push(term?);
+            }
+            return Ok(self.intern(t::Ty::Adt {
+                path,
+                args,
+                indices,
+            }));
+        }
         let Some(blocks) = crate::check::index_terms(syntax, &names) else {
             return Ok(id);
         };
@@ -850,8 +872,14 @@ impl<'a> Emit<'a> {
         let Some(&checked) = self.body.exprs.get(&n.index()) else {
             return unsupported(n, "an expression this stage did not type");
         };
-        let Some(model) = self.model_ty(n, checked)? else {
-            return unsupported(n, "a value whose model is not computed yet");
+        let model = match self.view.kind(checked) {
+            Kind::Adt(item, _) if self.sigs.has_permission_indices(item) => {
+                self.locals[id.0 as usize].ty
+            }
+            _ => match self.model_ty(n, checked)? {
+                Some(model) => model,
+                None => return unsupported(n, "a value whose model is not computed yet"),
+            },
         };
         Ok(t::Expr {
             node: t::NodeId(n.index()),

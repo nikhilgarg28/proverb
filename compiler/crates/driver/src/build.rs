@@ -321,6 +321,21 @@ fn build_chapter13(
                 )
             } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckHold | proverb_core::chapter13::error::Rule::CheckApart) {
                 Failure::new(307, e.detail.clone(), "Use the alias, or end its block before accessing an overlapping place.")
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckCall
+                && e.detail.starts_with("the permission ")
+                && e.detail.ends_with(" has another type")
+            {
+                Failure::new(
+                    proverb_elab::codes::PERMISSION_NOT_IN_SCOPE.0,
+                    e.detail.clone(),
+                    "Pass a permission with the required type and matching logical indices.",
+                )
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckReturn && e.detail.starts_with("a linear permission is left in L") {
+                Failure::new(
+                    proverb_elab::codes::UNCONSUMED_LINEAR.0,
+                    "a linear permission still needs to be consumed",
+                    "Pass the permission to its consumer or return it to the caller before leaving this scope.",
+                )
             } else if matches!(e.rule,
                 proverb_core::chapter13::error::Rule::CheckClear
                 | proverb_core::chapter13::error::Rule::CheckEnd
