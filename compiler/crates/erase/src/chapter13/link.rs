@@ -191,6 +191,14 @@ fn to_ty(t: &RTy) -> Ty {
         },
         RTy::Str => Ty::Str,
         RTy::Tuple(ts) => Ty::Tuple { elems: all(ts) },
+        RTy::Package(payload, groups) => Ty::Any {
+            binders: groups
+                .iter()
+                .map(|group| (group.iter().map(|i| (i.clone(), vec![])).collect(), false))
+                .collect(),
+            logicals: vec![],
+            body: Box::new(to_ty(payload)),
+        },
         RTy::Named { name, args } => Ty::Named {
             name: name.clone(),
             args: all(args),
@@ -259,6 +267,33 @@ impl<'a, 'p> Types<'a, 'p> {
             .ok_or_else(|| unsupported("a logical type where a value is needed"))
     }
 
+    /// Numbered fields in layout order for tuples and trait values.
+    fn aggregate(&mut self, t: &RTy, parts: &[RTy]) -> Result<Option<TypeId>> {
+        let s = self.program.structs.len();
+        let id = self.reserve(t, Type::Struct(s));
+        self.program.structs.push(Struct {
+            name: t.to_string(),
+            linkage: crate::Linkage::Internal,
+            copy: false,
+            discard: false,
+            has_erased_fields: false,
+            fields: vec![],
+        });
+        let mut fields = vec![];
+        for (i, e) in parts.iter().enumerate() {
+            if let Some(ty) = self.id(e)? {
+                fields.push(Field {
+                    name: i.to_string(),
+                    ty,
+                });
+            }
+        }
+        let d = &mut self.program.structs[s];
+        d.has_erased_fields = fields.len() != parts.len();
+        d.fields = fields;
+        Ok(Some(id))
+    }
+
     /// The IR type of a runtime type; none for a logical one.
     fn id(&mut self, t: &RTy) -> Result<Option<TypeId>> {
         if let Some(id) = self.ids.get(t) {
@@ -321,30 +356,18 @@ impl<'a, 'p> Types<'a, 'p> {
                 };
                 Type::FnPtr(params, ret)
             }
-            RTy::Tuple(ts) => {
-                let s = self.program.structs.len();
-                let id = self.reserve(t, Type::Struct(s));
-                self.program.structs.push(Struct {
-                    name: t.to_string(),
-                    linkage: crate::Linkage::Internal,
-                    copy: false,
-                    discard: false,
-                    has_erased_fields: false,
-                    fields: vec![],
-                });
-                let mut fields = vec![];
-                for (i, e) in ts.iter().enumerate() {
-                    if let Some(ty) = self.id(e)? {
-                        fields.push(Field {
-                            name: i.to_string(),
-                            ty,
-                        });
-                    }
+            RTy::Tuple(ts) => return self.aggregate(t, ts),
+            RTy::Package(payload, groups) => {
+                let mut parts = vec![payload.as_ref().clone()];
+                for group in groups {
+                    parts.push(super::body::byte_ptr());
+                    parts.extend(
+                        group
+                            .iter()
+                            .map(|i| RTy::Ptr(Box::new(RTy::Table(i.clone())))),
+                    );
                 }
-                let d = &mut self.program.structs[s];
-                d.has_erased_fields = fields.len() != ts.len();
-                d.fields = fields;
-                return Ok(Some(id));
+                return self.aggregate(t, &parts);
             }
             RTy::Record(n) => {
                 let s = self.program.structs.len();
@@ -575,6 +598,7 @@ pub(crate) fn mode(m: c::Mode) -> Mode {
 fn ty_depth(t: &Ty) -> usize {
     1 + match t {
         Ty::Ptr { target } => ty_depth(target),
+        Ty::Any { body, .. } => ty_depth(body),
         Ty::Array { elem, .. } | Ty::Slice { elem } => ty_depth(elem),
         Ty::Tuple { elems } => elems.iter().map(ty_depth).max().unwrap_or(0),
         Ty::Named { args, .. } | Ty::Assoc { args, .. } => {

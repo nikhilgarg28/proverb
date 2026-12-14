@@ -92,6 +92,22 @@ names. The batch collector consumes the same initializers and relocates
 them into its single data address space. Exact bounds distinguish member
 tables even when their rendered names coincide.
 
+### Trait values
+
+In a runtime trait value the first field is the payload. Each hidden type
+then contributes a pointer to its static type record and a pointer to each
+member table in shared-ABI order, including supertraits. Both kinds of
+static use the ordinary local data requests. Opening a value loads those
+addresses at the open site. Nested opens may read outer witnesses. Hiding
+an opened type again forwards the same addresses. A payload projection is
+a place, so borrowing it keeps the original storage. Only the payload
+needs cleanup. Logical trait values contribute no runtime fields.
+
+This path covers concrete payload types with argument-free bounds.
+Payload types that still name a hidden parameter, parameterized bounds
+and general calls at opened type arguments need further lowering. The
+checked Core fixtures exercise a subset of the source language.
+
 ### Live edits
 
 For fully filled Core, keep a `LiveSession` and call `update` with the

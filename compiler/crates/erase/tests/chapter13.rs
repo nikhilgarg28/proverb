@@ -43,33 +43,27 @@ fn every_accepted_program_erases_to_verified_ir() {
     let count = cases.len();
     assert!(count >= 50, "only {count} programs");
     let mut failures = vec![];
-    // Runtime trait values still need member tables (RFC 0022; erasure with
-    // member tables is a later step of that build): erasure refuses each
-    // such program by name, and this counts them so none is missed when it
-    // lands.
-    let mut trait_values = 0;
+    use proverb_erase::chapter13::{Specialization, erase_with};
     for (mut st, name, program) in cases {
         let checked = Checked13::new(&mut st, &program).unwrap_or_else(|e| panic!("{name}: {e}"));
-        match erase(&checked, proverb_target::Target::LITTLE_64, 1) {
-            Ok(ir) => {
-                if let Err(e) = proverb_codegen::verify(&ir, 1) {
-                    failures.push(format!("{name}: verifier: {e}"));
+        for policy in [
+            Specialization::AlwaysSpecialize,
+            Specialization::AlwaysShare,
+            Specialization::Threshold(3),
+        ] {
+            match erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1) {
+                Ok(ir) => {
+                    if let Err(e) = proverb_codegen::verify(&ir, 1) {
+                        failures.push(format!("{name} ({policy:?}): verifier: {e}"));
+                    }
                 }
+                Err(e) => failures.push(format!("{name} ({policy:?}): {e}")),
             }
-            Err(e)
-                if name.starts_with("trait values, ")
-                    && e.to_string()
-                        .ends_with("does not support a trait value yet") =>
-            {
-                trait_values += 1
-            }
-            Err(e) => failures.push(format!("{name}: {e}")),
         }
     }
-    assert_eq!(trait_values, 10, "trait value programs erasure refuses");
     assert!(
         failures.is_empty(),
-        "{} of {} fail:\n{}",
+        "{} failures across {} programs:\n{}",
         failures.len(),
         count,
         failures.join("\n")
@@ -117,10 +111,6 @@ fn programs_erase_for_a_32_bit_target() {
             Specialization::AlwaysSpecialize,
             Specialization::AlwaysShare,
         ] {
-            // what does not erase at 64 bits yet is the 64-bit tests' to list
-            if erase_with(&checked, Target::LITTLE_64, policy, 1).is_err() {
-                continue;
-            }
             match erase_with(&checked, target, policy, 1) {
                 Ok(ir) => {
                     erased += 1;
@@ -656,5 +646,46 @@ fn logical_trait_values_erase_without_a_payload_or_witness_table() {
                 ))
             );
         }
+    }
+}
+
+#[test]
+fn opened_witnesses_reuse_static_data_when_hidden_again() {
+    use proverb_erase::chapter13::{DataRef, Erasure, Specialization};
+    for (case, widths) in [
+        ("an-opened-type-hidden-again-under-its-own-bound", &[8][..]),
+        ("a-trait-value-inside-another-both-opened", &[8, 64][..]),
+    ] {
+        let mut st = c::new_store();
+        let file = corpus().join(format!("trait-values-{case}.accept.json"));
+        let fixture: Fixture = read(&mut st, &file);
+        let p = fixture.whole(&mut st, c::prelude());
+        let checked = Checked13::new(&mut st, &p).unwrap();
+        let plan = Erasure::new(
+            &checked,
+            proverb_target::Target::LITTLE_64,
+            Specialization::AlwaysShare,
+        )
+        .unwrap();
+        let main = plan.root("main").unwrap().lower().unwrap();
+        let mut records = vec![];
+        let mut tables = vec![];
+        for import in main.data() {
+            match import {
+                DataRef::Record(c::Ty::Int { width, .. }) => records.push(*width),
+                DataRef::Members(bound, c::Ty::Int { width, .. }) if bound.r#trait == "Named" => {
+                    tables.push(*width)
+                }
+                _ => panic!("unexpected witness"),
+            }
+        }
+        records.sort_unstable();
+        tables.sort_unstable();
+        assert_eq!(records, widths, "{case}");
+        assert_eq!(tables, widths, "{case}");
+        for r in main.data_requests() {
+            r.lower().unwrap();
+        }
+        assert_eq!(plan.collect(1).unwrap(), plan.collect(4).unwrap());
     }
 }
