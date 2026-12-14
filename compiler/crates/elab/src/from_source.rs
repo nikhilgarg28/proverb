@@ -769,6 +769,24 @@ impl Test for S {
     }
 
     #[test]
+    fn restated_equations_expose_the_body_only_at_concrete_calls() {
+        let text = r#"
+trait Test {
+    logic fn pred(n: Nat) -> Prop;
+    logic fn law(n: Nat) -> @(Self::pred(n) === Self::pred(n));
+}
+struct S {}
+impl Test for S {
+    logic fn pred(n: Nat) -> Prop { n === 7 }
+    logic fn law(n: Nat) -> @(Self::pred(n) === unfold!(Self::pred(n))) {
+        prove!(Self::pred(n) === unfold!(Self::pred(n)))
+    }
+}
+"#;
+        check_example(text).unwrap();
+    }
+
+    #[test]
     fn restated_contracts_transport_proofs_only_at_the_interface() {
         let text = r#"
 struct ResultValue { value: usize }
