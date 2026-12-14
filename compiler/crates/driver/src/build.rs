@@ -74,7 +74,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             };
             Failure::new(
                 312,
-                format!("this term does not prove `{requirement}`"),
+                if e.rule == Rule::ElabHole {
+                    format!("cannot prove `{requirement}`")
+                } else {
+                    format!("this term does not prove `{requirement}`")
+                },
                 "Here `a` and `b` are the left and right operands. Pass a proof of this proposition with `by`.",
             )
         }
