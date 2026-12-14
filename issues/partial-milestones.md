@@ -26,8 +26,10 @@ conversion. The caller cannot supply a representation witness.
   field after reloading the same package.
 - [x] Support explicit child type imports, grouped renames and module
   aliases. Preserve the type arguments and the child’s visibility.
-- [ ] Generalize nested shapes through globs, re-exports, parameterized
-  aliases and dependent generic uses.
+- [x] Select array and tuple conversions through local parameterized
+  aliases, including shadowed and reordered type arguments.
+- [ ] Generalize derived fields through aliases, globs and re-exports.
+  Check dependent generic uses.
 - [ ] Exercise the relation through generic calls and the associated
   type of every Partible implementation.
 - [x] Compare release objects against direct scalar, record and array
@@ -239,3 +241,17 @@ The owner still controls which companions it exposes. The renamed
 packet returned 20 on LLVM and Cranelift in release mode. Both the
 qualified and renamed versions reject a missing write and reject field
 access after a public field is made private.
+
+### 2026-12-13, aliases of arrays and tuples
+
+Array and tuple conversions now follow local type aliases with explicit
+type arguments. Each nested application binds parameters in its own scope.
+The ordinary type checker still checks the two resolved types, including
+each payload and array length. The simple array and the mixed tuple
+returned 9 and 20 respectively on LLVM and Cranelift in release mode.
+
+Taking a nested element without filling the hole exposed a stack overflow
+during proof search. Reading a model back from the kernel can introduce
+fresh projections. Reducing their arguments again can expand without
+bound. Only descend into strict subterms of the input. The missing write
+now fails at completion with P0312. Replacing the payload succeeds.

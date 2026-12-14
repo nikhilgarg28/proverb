@@ -5626,6 +5626,43 @@ fn main() -> u32 {
 }
 
 #[test]
+fn partial_values_parameterized_aliases_bind_arguments_at_each_use() {
+    let w = Workspace::new();
+    // The two applications of Raw have identical bodies and distinct
+    // arguments. The first component is unchanged, the second is opened.
+    let src = r#"
+use std::partial::{Slot, finish, open};
+type Raw<A, B> = (A, [B; 2]);
+type Whole<B, A> = Raw<A, B>;
+type Builder<B, A> = Raw<A, Slot<B>>;
+fn main() -> u32 {
+    let xs: Whole<u32, u8> = (6, [4, 9]);
+    let mut p = open<Builder<u32, u8>, Whole<u32, u8>>(xs);
+    let x = p.1[0].take();
+    p.1[0].write(x.wrapping_add(1));
+    let ys = finish<Builder<u32, u8>, Whole<u32, u8>>(p);
+    (ys.0 as u32).wrapping_add(ys.1[0]).wrapping_add(ys.1[1])
+}
+"#;
+    w.write("aliases.prvb", src);
+    success(w.run(&["check", "aliases.prvb", "--chapter13"]));
+    for (bad, code) in [
+        (src.replace("Raw<A, Slot<B>>", "(A, [Slot<B>; 3])"), "P0225"),
+        (src.replace("Raw<A, Slot<B>>", "Raw<A, Slot<A>>"), "P0225"),
+        (
+            src.replace("p.1[0].write(x.wrapping_add(1));", "")
+                .replace("let x =", "let _x ="),
+            "P0312",
+        ),
+    ] {
+        w.write("aliases.prvb", bad);
+        let out = w.run(&["check", "aliases.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains(code), "{why}");
+    }
+}
+
+#[test]
 fn partial_values_require_every_linear_element_to_be_consumed() {
     let w = Workspace::new();
     let src = r#"

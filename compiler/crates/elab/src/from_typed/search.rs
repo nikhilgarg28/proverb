@@ -3810,10 +3810,15 @@ fn reduced(
     l: &[(String, c::LogicalTy)],
     t: &c::TmTree,
 ) -> c::TmTree {
-    let t = reduce_head(k, st, l, t).unwrap_or_else(|| t.clone());
+    // Reduce only subterms of the input. The kernel may read a tuple
+    // model back as projections of that model. Descending into those
+    // new projections can generate another, larger application forever.
+    if let Some(head) = reduce_head(k, st, l, t) {
+        return head;
+    }
     match t {
-        c::TmTree::App { f, a } => c::tree::app(reduced(k, st, l, &f), reduced(k, st, l, &a)),
-        t => t,
+        c::TmTree::App { f, a } => c::tree::app(reduced(k, st, l, f), reduced(k, st, l, a)),
+        _ => t.clone(),
     }
 }
 
