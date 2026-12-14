@@ -2169,8 +2169,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .and_then(|token| self.cx.reader.def(self.file, token.index()))
                     .is_some_and(|def| {
                         matches!(def, Def::Item(id)
-                        if self.cx.reader.resolved().world.is_std_item(id, "lifetime", "Alive")
-                            || self.cx.reader.resolved().world.is_lang(id, "deed"))
+                        if self.cx.reader.std().is_std_item(id, "lifetime", "Alive")
+                            || self.cx.reader.std().is_lang(id, "deed"))
                     });
                 if !represented_permission {
                     continue;
@@ -3061,7 +3061,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// when the standard library does not declare the trait.
     fn logic_member(&mut self, n: Node<'r>, item: &str, operands: &[Ty]) -> Option<Ty> {
         let sigs = self.cx.sigs;
-        let interface = self.cx.reader.resolved().world.lang_item(item)?;
+        let interface = self.cx.reader.std().lang_item(item)?;
         let &[fid] = sigs.traits.get(&interface)?.methods.as_slice() else {
             return None;
         };
