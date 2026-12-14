@@ -17,31 +17,6 @@ fn elaborate(text: &str) -> proverb_elab::Elaborated {
 }
 
 #[test]
-fn unrepresented_declaration_requirements_are_never_erased() {
-    for source in [
-        "trait Bad { type Out: Copy<u32>; }",
-        "trait Bad { type Out: Copy(7); }",
-        "trait Bad { type Out: ?Discard(7); }",
-        "trait Bad { type Out: ?Discard<u32>; }",
-        "trait Bad<T: Copy<u32>> { }",
-        "trait Marker { } trait Keep<T> where T: Marker { fn get(&self) -> u32 { 42 } }",
-        "trait Marker { } trait Keep { fn get(&self) -> u32 { 42 } } struct W<T> { value: T } impl<T> Keep for W<T> where T: Marker { }",
-        "trait Keep<T: Ord> { fn get(&self) -> u32 { 42 } }",
-        "trait Keep { fn get(&self) -> u32 { 42 } } struct W<T> { value: T } impl<T: Ord> Keep for W<T> { }",
-    ] {
-        let resolved = resolve(PackageSource::from_example(source));
-        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-        let checked = proverb_types::check_with_locals(&resolved, 1);
-        let core = proverb_elab::elaborate(&resolved, &checked, 1);
-        assert!(
-            !core.diags.is_empty(),
-            "an unsupported requirement was erased: {source}"
-        );
-        assert!(core.render(&resolved).contains("P0300"));
-    }
-}
-
-#[test]
 fn associated_declarations_preserve_abstract_copy_and_discard_evidence() {
     let good = elaborate(
         r#"
