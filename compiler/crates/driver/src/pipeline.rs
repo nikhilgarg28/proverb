@@ -404,7 +404,11 @@ fn source_entry(
                     // and uniqueness. The legacy launcher supplies no roots.
                     Some((
                         c.span(),
-                        "executable main must have no logical requirements",
+                        if options.chapter13 {
+                            "an entry may need only root permissions"
+                        } else {
+                            "executable main must have no logical requirements"
+                        },
                     ))
                 } else {
                     None
@@ -414,7 +418,7 @@ fn source_entry(
     };
     if let Some((span, message)) = error {
         let d = Diagnostic::new(Code(902),message,span,"the host calls this function without arguments or logical obligations")
-            .help("Use an ordinary main with an empty interface; acquire resources and establish facts inside its checked body.");
+            .help("Use an ordinary main returning unit or u32 and establish required facts inside its checked body.");
         report_source(resolved, item.file.0 as usize, &d, options.json);
         return Err(Failure::reported());
     }
