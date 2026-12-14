@@ -850,6 +850,108 @@ fn tuple_comparisons(
     }
 }
 
+fn join_comparisons(
+    t: &c::TmTree,
+    parts: &mut impl Iterator<Item = c::TmTree>,
+) -> Option<c::TmTree> {
+    if let Some(("And", _, args)) = spine(t)
+        && let [p, q] = args.as_slice()
+    {
+        Some(apps(
+            konst("And.intro"),
+            [
+                (*p).clone(),
+                (*q).clone(),
+                join_comparisons(p, parts)?,
+                join_comparisons(q, parts)?,
+            ],
+        ))
+    } else {
+        parts.next()
+    }
+}
+
+/// Lift the last component's ordering through an equal prefix. Eliminate
+/// the ordering once with motive `component z -> tuple z`. On Equal we
+/// join the prefix proofs. On Less or Greater we project the last field
+/// from the assumed conjunction and use the component's refutation.
+fn ordering_prefix(
+    st: &Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    use c::TmTree as T;
+    let (rec, [1], args) = spine(goal)? else {
+        return None;
+    };
+    let [_, _, both, _, d] = args.as_slice() else {
+        return None;
+    };
+    if rec != "std::cmp::Ordering.model.rec" || !matches!(spine(both), Some(("And", _, _))) {
+        return None;
+    }
+    let known = facts(st, l);
+    let mut prefix = vec![];
+    for (h, f) in known.iter().rev() {
+        let Some((name, [1], fields)) = spine(f) else {
+            continue;
+        };
+        if name != rec {
+            continue;
+        }
+        let [_, less, equal, greater, at] = fields.as_slice() else {
+            continue;
+        };
+        if at != d {
+            if let Some((proof, _)) = case_value_of(&known, h, f) {
+                prefix.push(proof);
+            }
+            continue;
+        }
+        let bound = |i| T::Bound { i };
+        let lam = |domain: &T, body| T::Lam {
+            domain: Box::new(domain.clone()),
+            body: Box::new(body),
+        };
+        let motive = lam(
+            &konst("std::cmp::Ordering.model"),
+            T::Pi {
+                domain: Box::new(abstract_term(f, d, 0)?),
+                body: Box::new(abstract_term(goal, d, 1)?),
+            },
+        );
+        let mut parts = vec![];
+        split_and(bound(0), both, &mut parts);
+        // A non-equal ordering returns immediately. Transport the
+        // refutation of that field along the branch's constructor fact.
+        if prefix.len() + 1 < parts.len() {
+            let T::Model { t, .. } = *d else { return None };
+            let (deny, _) = case_value_of(&known, h, f)?;
+            let field = parts.swap_remove(prefix.len()).0;
+            let no = lam(both, c::tree::app(deny, field));
+            for (proof, fact) in &known {
+                if let Some(("Eq", [1], args)) = spine(fact)
+                    && let [ty, x, v] = args.as_slice()
+                    && *x == &**t
+                    && constructor_headed(v)
+                {
+                    return Some(transport(ty, x, v, proof, abstract_term(goal, x, 1)?, no));
+                }
+            }
+            return None;
+        }
+        let last = parts.pop()?.0;
+        let no = |arm: &T| lam(arm, lam(both, c::tree::app(bound(1), last.clone())));
+        prefix.push(bound(0));
+        let yes = lam(equal, join_comparisons(both, &mut prefix.into_iter())?);
+        return Some(apps(
+            c::tree::c(rec, &[1]),
+            [motive, no(less), yes, no(greater), (*d).clone(), h.clone()],
+        ));
+    }
+    None
+}
+
 /// Combine component comparison contracts without searching the other
 /// fields again at every conjunction. A short circuit only needs the
 /// failed field, even if later fields have no comparison facts.
@@ -934,19 +1036,7 @@ fn comparison_iff(st: &Store, l: &[(String, c::LogicalTy)], goal: &c::TmTree) ->
         ));
         break;
     }
-    fn join(t: &T, parts: &mut impl Iterator<Item = T>) -> Option<T> {
-        if let Some(("And", _, args)) = spine(t)
-            && let [p, q] = args.as_slice()
-        {
-            Some(apps(
-                konst("And.intro"),
-                [(*p).clone(), (*q).clone(), join(p, parts)?, join(q, parts)?],
-            ))
-        } else {
-            parts.next()
-        }
-    }
-    let a = forward.or_else(|| join(both, &mut yes.into_iter()))?;
+    let a = forward.or_else(|| join_comparisons(both, &mut yes.into_iter()))?;
     let b = reverse?;
     Some(apps(
         konst("And.intro"),
@@ -1003,7 +1093,7 @@ pub(super) fn solve(
         _ => a,
     };
     if let Some(g) = &goal
-        && let Some(p) = comparison_iff(st, l, g)
+        && let Some(p) = comparison_iff(st, l, g).or_else(|| ordering_prefix(st, l, g))
         && has_type(k, st, l, &p, a)
     {
         return Some(p);
@@ -3448,35 +3538,6 @@ fn not_both(
     let [p, q] = args.as_slice() else {
         return None;
     };
-    // A matched comparison may already refute one component. Project it
-    // directly instead of searching each earlier field in turn.
-    let known = facts(st, l);
-    for (g, f) in known.iter().rev() {
-        if !matches!(spine(f),Some((name,_,_)) if name.ends_with(".rec")) {
-            continue;
-        }
-        let Some((h, at)) = case_value_of(&known, g, f) else {
-            continue;
-        };
-        let Some(arm) = reduce_head(k, st, l, &at) else {
-            continue;
-        };
-        let Some(denied) = negation(&arm) else {
-            continue;
-        };
-        let mut parts = vec![];
-        split_and(c::TmTree::Bound { i: 0 }, domain, &mut parts);
-        let candidates: Vec<_> = parts.iter().map(|(_, ty)| ty).collect();
-        if let Some(i) = first_same(k, st, l, denied, &candidates) {
-            return Some(c::TmTree::Lam {
-                domain: domain.clone(),
-                body: Box::new(c::tree::app(
-                    super::holes::shift(&h, 1),
-                    parts.swap_remove(i).0,
-                )),
-            });
-        }
-    }
     let not = |t: &c::TmTree| c::TmTree::Pi {
         domain: Box::new(t.clone()),
         body: Box::new(konst("False")),
