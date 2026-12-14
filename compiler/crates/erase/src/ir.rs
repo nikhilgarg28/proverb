@@ -373,7 +373,8 @@ pub enum Stmt {
     Assert(Operand),
     Store(LocalId, Operand),
     /// Copy a number of bytes (a `u64`) from the second pointer to the
-    /// first; the ranges do not overlap. How a shared generic body moves a
+    /// first. The ranges do not overlap. At length zero either pointer may
+    /// be null. This is how a shared generic body moves a
     /// value whose size it knows only from a witness.
     CopyBytes(Operand, Operand, Operand),
     /// Free every slot made since the mark (a `u64` from
