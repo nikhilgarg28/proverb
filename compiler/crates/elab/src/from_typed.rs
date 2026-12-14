@@ -8926,6 +8926,7 @@ impl<'a> Body<'a> {
                 let child = Seg::new(flow);
                 let parent = mem::replace(&mut fx.seg, child);
                 fx.at = arms[i].node;
+                let params = fx.named_params(arms[i].name, arms[i].node)?;
                 let r = fx.arm_code(
                     &arms[i].code,
                     inner_depth,
@@ -8945,7 +8946,7 @@ impl<'a> Body<'a> {
                     c::Stmt::Join {
                         j: j.clone(),
                         listed,
-                        params: vec![],
+                        params,
                         body: Box::new(body.0),
                         rest: Box::new(rest.0),
                     },
@@ -9433,18 +9434,7 @@ impl<'a> Body<'a> {
         let (flow, listed) = self.merge(&scope, &entries, &written);
         // `h: let p = e else {..};`: each path where `p` matched passes
         // the proof that it did (`ops.match.named.let`)
-        let params = match name {
-            Some(h) => {
-                let prop = self.named_prop(h, pat.node, true)?;
-                vec![(
-                    self.local(h),
-                    c::LogicalTy::Ty {
-                        r#type: self.id(&prop),
-                    },
-                )]
-            }
-            None => vec![],
-        };
+        let params = self.named_params(name.map(|h| (h, true)), pat.node)?;
         self.push(Frame::Join {
             j: jk,
             listed,
@@ -9998,17 +9988,13 @@ impl<'a> Body<'a> {
             }
             self.write(c::Place::Loc { x: name }, c::RVal::Use { o });
         }
-        // a named `let .. else` passes its proof to the join point after it
-        let passed = matches!(arm.code, ArmCode::Bound) && arm.name.is_some();
-        if let (Some((h, holds)), false) = (arm.name, passed) {
-            if let ArmExit::Join(_) = exits[row.arm] {
-                return unsupported(arm.node, "a named arm reached on more than one path");
-            }
-            // with a guard, the name proves it too: its fact is where the
-            // guard has held (`ops.match.named`)
-            if arm.guard.is_none() {
-                self.named_fact(h, arm.node, holds)?;
-            }
+        // Establish the named proposition on each successful path,
+        // after the guard when there is one. A shared arm receives
+        // that proof as a logical parameter, just like a named let.
+        if let Some((h, holds)) = arm.name
+            && arm.guard.is_none()
+        {
+            self.named_fact(h, arm.node, holds)?;
         }
         self.at = at;
         let go = |fx: &mut Self, arrivals: &mut Vec<(String, Flow)>| -> R<()> {
@@ -10028,14 +10014,13 @@ impl<'a> Body<'a> {
                         // the proof is found where the match's facts
                         // still stand, before its temporaries end
                         let args = match arm.name {
-                            Some((h, holds)) if passed => {
-                                fx.named_fact(h, arm.node, holds)?;
+                            Some((h, _)) => {
                                 let x = fx.local(h);
                                 vec![c::LArg::Term {
                                     t: fx.id(&c::TmTree::Var { x }),
                                 }]
                             }
-                            _ => vec![],
+                            None => vec![],
                         };
                         fx.end_to(depth)?;
                         arrivals.push((j.clone(), fx.seg.flow.clone()));
@@ -10109,6 +10094,23 @@ impl<'a> Body<'a> {
         );
         self.at = at;
         Ok(())
+    }
+
+    fn named_params(
+        &mut self,
+        name: Option<(t::LocalId, bool)>,
+        at: t::NodeId,
+    ) -> R<Vec<(String, c::LogicalTy)>> {
+        let Some((h, holds)) = name else {
+            return Ok(vec![]);
+        };
+        let prop = self.named_prop(h, at, holds)?;
+        Ok(vec![(
+            self.local(h),
+            c::LogicalTy::Ty {
+                r#type: self.id(&prop),
+            },
+        )])
     }
 
     /// A named arm's proof (`ops.match.named`): a fact `h` of the arm's
