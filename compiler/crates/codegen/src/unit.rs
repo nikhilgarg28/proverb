@@ -173,7 +173,7 @@ fn scalar(t: &Type) -> bool {
             | Type::U32
             | Type::Char
             | Type::Integer {
-                bits: 8 | 16 | 32 | 64,
+                bits: 8 | 16 | 32 | 64 | 128,
                 ..
             }
     )
@@ -525,7 +525,7 @@ fn literal(o: &Operand) -> bool {
             | Operand::U32(_)
             | Operand::Char(_)
             | Operand::Integer {
-                bits: 8 | 16 | 32 | 64,
+                bits: 8 | 16 | 32 | 64 | 128,
                 ..
             }
     )
@@ -987,10 +987,6 @@ mod tests {
             };
             let value = Value::Prim(Op::Lt, Overflow::Checked, literal(-1), literal(0));
             let unit = isolated_value(value, TypeId(0), int.clone());
-            if bits == 128 {
-                assert!(unit.is_none());
-                continue;
-            }
             assert_eq!(
                 unit.unwrap()
                     .program()
@@ -1059,7 +1055,7 @@ mod tests {
                     signed: false
                 }
             )
-            .is_none()
+            .is_some()
         );
         assert!(accepts(Value::Count(CountOp::Ones, one), u32_ty));
         assert!(
