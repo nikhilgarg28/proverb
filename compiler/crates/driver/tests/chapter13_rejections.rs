@@ -71,7 +71,7 @@ fn chapter13_rejects_negative_inputs() {
                 .is_empty()
                 .then(|| format!("{name} reached elaboration, exercise with package inputs"));
         }
-        let new = check(path, &["--chapter13", "--json"]);
+        let new = check(path, &["--json"]);
         // The later match decision consumes the scrutinee in every
         // arm. See issues/chapter13-migration-expectations.md and the
         // negative control for using it afterwards.
@@ -105,7 +105,7 @@ fn chapter13_accepts_explicit_unfolding() {
             continue;
         }
         let result = Command::new(env!("CARGO_BIN_EXE_proverb"))
-            .args(["check", "--chapter13", "--loose", "--threads", "1"])
+            .args(["check", "--loose", "--threads", "1"])
             .arg(&path)
             .output()
             .unwrap();
@@ -132,7 +132,7 @@ fn chapter13_single_file_acceptances() {
     assert!(paths.len() >= 231, "missing single-file positives");
     let results = proverb_resolve::in_parallel(paths.len(), 2, |i| {
         let path = &paths[i];
-        let out = check(path, &["--chapter13"]);
+        let out = check(path, &[]);
         if out.status.success() {
             return None;
         }
