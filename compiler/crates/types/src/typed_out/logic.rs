@@ -125,6 +125,16 @@ impl<'a> Emit<'a> {
             return self.proof_ty(syntax);
         }
         if self.view.kind(ty) == Kind::Proof {
+            // Snap is the identity on proofs. The compact type retains
+            // only Proof, so recover its proposition under the resolved
+            // constructor, including an imported alias or nested Snap.
+            if let Some(Def::Builtin(i)) = self.def_of_path(syntax)
+                && proverb_resolve::names::BUILTIN[i as usize].0 == "Snap"
+                && let Some(args) = crate::items::last_args(syntax)
+                && let Some(arg) = args.children().find(|c| c.kind().is_type_node())
+            {
+                return self.written_ty(arg, ty);
+            }
             return unsupported(syntax, "a proof type inside another type");
         }
         // `&T` as a parameter's type: its mode is the parameter's
@@ -912,7 +922,11 @@ impl<'a> Emit<'a> {
         };
         let ty = self.expr_ty(n)?;
         let was = std::mem::replace(&mut self.logic, false);
-        let inner = self.expr(place);
+        let inner = if place.kind() == K::FinalExpr {
+            self.final_value(place)
+        } else {
+            self.expr(place)
+        };
         self.logic = was;
         Ok(t::Expr {
             node: t::NodeId(n.index()),
