@@ -274,3 +274,14 @@ malformed diagnostics or an abnormal exit also fails the command. Legacy
 results are for comparison. Some fixtures require other commands, platform
 settings, or test execution, so this survey is for triage. It cannot
 establish parity for those scenarios.
+
+## Chapter 13 erasure against Lean
+
+Build `core-erase` with Lake in `lean/`, then run `cargo xtask lean-compare erase`
+in `compiler/`. Use `--only <substring>` to select program names or `--verbose`
+to show both results on disagreement. Each selected accepted fixture must
+have exactly one model answer. The compiler admits it once and compares
+canonical IR or an exact error and statement path under all three policies.
+Duplicate, missing and unexpected results fail the comparison, as does an
+empty selection. The fixtures share a sealed prelude. Each gets its own
+term store, released after its three comparisons.
