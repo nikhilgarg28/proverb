@@ -9583,6 +9583,19 @@ impl<'a> Body<'a> {
         }
         let rows = self.normalize(rows)?;
         let rows = self.hoist(rows)?;
+        // Product decomposition may leave no test at all. A jump here
+        // would discard facts and owned permissions even though control
+        // never splits. Keep these bindings in the current continuation.
+        if let [row] = rows.as_slice()
+            && row.cols.is_empty()
+            && name.is_none()
+        {
+            let at = mem::replace(&mut self.at, pat.node);
+            self.bind_row(row, pat.node, false, false)?;
+            self.at = at;
+            self.end_to(depth)?;
+            return self.hold_bindings(pat);
+        }
         let scope = self.seg.flow.scope.clone();
         let exits = [ArmExit::Join(jk.clone()), ArmExit::Inline];
         let mut arrivals = vec![];
@@ -9613,6 +9626,10 @@ impl<'a> Body<'a> {
             rest: tree,
         });
         self.seg.flow = flow;
+        self.hold_bindings(pat)
+    }
+
+    fn hold_bindings(&mut self, pat: &t::Pat) -> R<()> {
         // Every successful path agrees on a place for each alias. Begin
         // the holds at the common continuation, after the decision tree
         // has finished reading the scrutinee and before any use.
@@ -10098,6 +10115,45 @@ impl<'a> Body<'a> {
         Ok(us)
     }
 
+    fn bind_row(&mut self, row: &Row<'_>, node: t::NodeId, scoped: bool, declare: bool) -> R<()> {
+        for (x, place, how) in &row.binds {
+            if let Binding::Alias(exclusive) = how {
+                if scoped {
+                    let h = self.hold_path(*x, place.clone(), *exclusive);
+                    self.seg.flow.whole.insert(h.clone());
+                    self.alias_holds.push((self.level, h));
+                    continue;
+                }
+                // the same place on every path to the arm
+                match self.aliases.get(x) {
+                    Some(p) if p != place => {
+                        return unsupported(
+                            node,
+                            "a binding by reference to different places on different paths",
+                        );
+                    }
+                    _ => self.aliases.insert(*x, place.clone()),
+                };
+                continue;
+            }
+            let name = self.local(*x);
+            let ty = self.tys.ty(self.st, node, self.f_local_ty(*x))?;
+            let o = if self.copy(&ty) {
+                c::Operand::Copy { p: place.clone() }
+            } else if *how == Binding::Value {
+                self.moved(node, place)?;
+                c::Operand::Move { p: place.clone() }
+            } else {
+                return unsupported(node, "moving a value out of a matched place");
+            };
+            if declare {
+                self.declare(name.clone(), ty);
+            }
+            self.write(c::Place::Loc { x: name }, c::RVal::Use { o });
+        }
+        Ok(())
+    }
+
     /// The first row matches: bind, test its guard, and go to its body.
     #[allow(clippy::too_many_arguments)]
     fn leaf<'e>(
@@ -10124,41 +10180,12 @@ impl<'a> Body<'a> {
         if arm_scope {
             self.level += 1;
         }
-        for (x, place, how) in &row.binds {
-            if let Binding::Alias(exclusive) = how {
-                if arm_scope || chain_scope {
-                    let h = self.hold_path(*x, place.clone(), *exclusive);
-                    self.seg.flow.whole.insert(h.clone());
-                    self.alias_holds.push((self.level, h));
-                    continue;
-                }
-                // the same place on every path to the arm
-                match self.aliases.get(x) {
-                    Some(p) if p != place => {
-                        return unsupported(
-                            arm.node,
-                            "a binding by reference to different places on different paths",
-                        );
-                    }
-                    _ => self.aliases.insert(*x, place.clone()),
-                };
-                continue;
-            }
-            let name = self.local(*x);
-            let ty = self.tys.ty(self.st, arm.node, self.f_local_ty(*x))?;
-            let o = if self.copy(&ty) {
-                c::Operand::Copy { p: place.clone() }
-            } else if *how == Binding::Value {
-                self.moved(arm.node, place)?;
-                c::Operand::Move { p: place.clone() }
-            } else {
-                return unsupported(arm.node, "moving a value out of a matched place");
-            };
-            if let ArmExit::Inline = exits[row.arm] {
-                self.declare(name.clone(), ty);
-            }
-            self.write(c::Place::Loc { x: name }, c::RVal::Use { o });
-        }
+        self.bind_row(
+            row,
+            arm.node,
+            arm_scope || chain_scope,
+            matches!(exits[row.arm], ArmExit::Inline),
+        )?;
         // Establish the named proposition on each successful path,
         // after the guard when there is one. A shared arm receives
         // that proof as a logical parameter, just like a named let.
