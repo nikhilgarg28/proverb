@@ -174,27 +174,40 @@ fn own_trees(
 fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
     let mut own = Vec::with_capacity(trees.len());
     for (file, tree) in trees {
-        own.push(tree.map_err(|why| Stop {
-            stage: "typed trees",
-            diagnostic: Some((
-                match why.problem {
-                    Some(typed_out::SourceProblem::PermissionStepAsTerm) => crate::from_typed::SourceError {
+        own.push(tree.map_err(|why| {
+            use crate::from_typed::{SourceError, SourceMessage};
+            use typed_out::SourceProblem;
+            let (code, message, help) = match why.problem {
+                Some(SourceProblem::PermissionStepAsTerm) => (
+                    crate::codes::CHARTER_STEP_TERM.0,
+                    SourceMessage::Plain("a permission step cannot be used as a logical term"),
+                    "Call the permission step as an action outside this proposition.",
+                ),
+                Some(SourceProblem::UndeterminedLifetime) => (
+                    crate::codes::UNDETERMINED_NEED.0,
+                    SourceMessage::Plain("the call does not determine which lifetime to borrow"),
+                    "Write the lifetime as a generic argument to the call.",
+                ),
+                None => (
+                    900,
+                    SourceMessage::Unsupported(why.what.clone().into()),
+                    "This construct has no Chapter 13 translation yet.",
+                ),
+            };
+            Stop {
+                stage: "typed trees",
+                diagnostic: Some((
+                    SourceError {
                         file,
-                        code: crate::codes::CHARTER_STEP_TERM.0,
-                        message: crate::from_typed::SourceMessage::Plain("a permission step cannot be used as a logical term"),
-                        help: "Call the permission step as an action outside this proposition.".into(),
+                        code,
+                        message,
+                        help: help.into(),
                     },
-                    None => crate::from_typed::SourceError {
-                    file,
-                    code: 900,
-                    message: crate::from_typed::SourceMessage::Unsupported(why.what.clone().into()),
-                    help: "This construct has no Chapter 13 translation yet.".to_owned(),
-                },
-                },
-                proverb_typed::NodeId(why.node),
-            )),
-            why: why.what,
-            internal: false,
+                    proverb_typed::NodeId(why.node),
+                )),
+                why: why.what,
+                internal: false,
+            }
         })?);
     }
     Ok(own)

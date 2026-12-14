@@ -4592,6 +4592,8 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
 /// (`values.open.move`). A local in neither is moved-out or unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Flow {
+    /// Implicit lookup can only use permissions available along this path.
+    perms: Vec<PermissionInput>,
     /// A permission introduced by a step retains its instantiated indices.
     deeds: steps::Deeds,
     /// Immutable bindings declared without a value. True means assigned
@@ -4774,6 +4776,14 @@ struct ScopeExit {
     pin: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PermissionInput {
+    local: t::LocalId,
+    ty: t::TyId,
+    mode: t::Mode,
+    unnamed: bool,
+}
+
 struct Body<'a> {
     st: &'a mut Store,
     tys: Types<'a>,
@@ -4809,8 +4819,6 @@ struct Body<'a> {
     /// For an unannotated proof conditional the typed tree leaves the
     /// proposition open. Its first producing arm supplies the template.
     inferred_proofs: BTreeMap<t::LocalId, t::TyId>,
-    /// The permissions of the function's `needs`, with their types.
-    perms: Vec<(t::LocalId, t::TyId)>,
     /// In the `drop` of a `Drop` implementation, `self`, whose remaining
     /// fields are dropped at each return (`core.check.drop-def`).
     drop_self: Option<String>,
@@ -4915,7 +4923,13 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
         .map(|a| a.deeds.clone())
         .unwrap_or_default();
     deeds.retain(|local, d| arrivals.iter().all(|a| a.deeds.get(local) == Some(d)));
+    let mut perms = arrivals
+        .first()
+        .map(|a| a.perms.clone())
+        .unwrap_or_default();
+    perms.retain(|p| arrivals.iter().skip(1).all(|a| a.perms.contains(p)));
     Flow {
+        perms,
         deeds,
         once,
         scope: scope.to_vec(),
@@ -5138,6 +5152,17 @@ impl<'a> Body<'a> {
             None
         };
         let flow = Flow {
+            perms: f
+                .needs
+                .iter()
+                .filter(|q| !matches!(tys.d.ty(q.ty), t::Ty::Proof(_)))
+                .map(|q| PermissionInput {
+                    local: q.local,
+                    ty: q.ty,
+                    mode: q.mode,
+                    unnamed: f.locals[q.local.0 as usize].name == "_",
+                })
+                .collect(),
             deeds: Default::default(),
             once: BTreeMap::new(),
             whole: params.iter().cloned().collect(),
@@ -5160,12 +5185,6 @@ impl<'a> Body<'a> {
             prims: BTreeMap::new(),
             strings: BTreeMap::new(),
             contract,
-            perms: f
-                .needs
-                .iter()
-                .filter(|q| !matches!(tys.d.ty(q.ty), t::Ty::Proof(_)))
-                .map(|q| (q.local, q.ty))
-                .collect(),
             drop_self,
             next_id: 0,
             bounds: BTreeMap::new(),
@@ -6511,7 +6530,12 @@ impl<'a> Body<'a> {
         self.owned.insert(v.clone(), ref_ty);
         self.seg.flow.scope.push(v.clone());
         self.seg.flow.whole.insert(v);
-        self.perms.push((pin, self.locals[pin.0 as usize].ty));
+        self.seg.flow.perms.push(PermissionInput {
+            local: pin,
+            ty: self.locals[pin.0 as usize].ty,
+            mode: t::Mode::Shr,
+            unnamed: true,
+        });
         self.alias_holds.push((self.level + 1, x.clone()));
         self.exits.insert(
             x.clone(),
@@ -6527,7 +6551,7 @@ impl<'a> Body<'a> {
         let result = self.block(body, dest);
         self.contract.truncate(outer);
         self.exits.remove(&x);
-        self.perms.pop();
+        self.seg.flow.perms.retain(|p| p.local != pin);
         result?;
         if !self.ended() {
             self.end_to(depth)?;
@@ -7072,10 +7096,13 @@ impl<'a> Body<'a> {
             // `core.check.abort`).
             K::Abort => {
                 let held = self
+                    .seg
+                    .flow
                     .perms
                     .iter()
-                    .find(|(_, ty)| self.tys.root_of(*ty) == Some(c::RootPerm::Abort));
-                let Some((x, _)) = held else {
+                    .filter(|p| self.tys.root_of(p.ty) == Some(c::RootPerm::Abort))
+                    .max_by_key(|p| p.unnamed);
+                let Some(PermissionInput { local: x, .. }) = held else {
                     return Err(self.missing_root(e.node, c::RootPerm::Abort, t::Mode::Shr));
                 };
                 let k = self.names[x.0 as usize].clone();
@@ -8761,6 +8788,59 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// Among exact matches, prefer the newest unnamed permission,
+    /// then the newest named one (fn.contract.find.choice). Earlier
+    /// arguments can share a borrow but reserve every exclusive use.
+    fn permission_input(
+        &mut self,
+        node: t::NodeId,
+        ty: t::TyId,
+        requested: t::Mode,
+        used: &[c::LArg],
+    ) -> R<t::LocalId> {
+        let found = self
+            .seg
+            .flow
+            .perms
+            .iter()
+            .filter(|p| {
+                let allowed = match requested {
+                    t::Mode::Shr => true,
+                    t::Mode::Mut => p.mode != t::Mode::Shr,
+                    t::Mode::Val => p.mode == t::Mode::Val,
+                };
+                allowed
+                    && self.same_ty(p.ty, ty)
+                    && !used.iter().any(|a| {
+                        matches!(a,
+                            c::LArg::Perm { k, mode } if k == &self.names[p.local.0 as usize]
+                                && !(requested == t::Mode::Shr && *mode == c::Mode::Shr)
+                        )
+                    })
+            })
+            .max_by_key(|p| p.unnamed);
+        if let Some(&p) = found {
+            if requested == t::Mode::Val {
+                self.seg.flow.perms.retain(|q| q.local != p.local);
+            }
+            return Ok(p.local);
+        }
+        if let Some(root) = self.tys.root_of(ty) {
+            return Err(self.missing_root(node, root, requested));
+        }
+        Err(Unsupported {
+            node,
+            construct: "a missing permission",
+            internal: false,
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                message: SourceMessage::Plain("no available permission matches this call"),
+                help: "Check the permission's indices and borrowing mode, or add the required permission to `needs`.".into(),
+            }),
+        })
+    }
+
     /// The logical arguments of a call, one per entry of the callee's
     /// `needs`: a written proof is its term; a permission is the caller's
     /// own entry of that exact type (`fn.contract.find`).
@@ -8796,33 +8876,15 @@ impl<'a> Body<'a> {
                     ty,
                     mode: t::Mode::Shr,
                 } if !self.tys.perm_ty(*ty) && !self.tys.held_ty(*ty) => {
-                    match self.perms.iter().find(|(_, u)| self.same_ty(*u, *ty)) {
-                        Some((x, _)) => c::LArg::Term {
-                            t: c::tree::id(
-                                self.st,
-                                &c::TmTree::Var {
-                                    x: self.names[x.0 as usize].clone(),
-                                },
-
-                            ),
-                        },
-                        None => {
-                            return unsupported(node, "a permission the caller does not hold");
-                        }
+                    let x = self.permission_input(node, *ty, t::Mode::Shr, &out)?;
+                    c::LArg::Term {
+                        t: c::tree::id(self.st, &c::TmTree::Var { x: self.names[x.0 as usize].clone() }),
                     }
                 }
-                t::Entry::Perm { ty, mode: m } => match self.perms.iter().find(|(_, u)| self.same_ty(*u, *ty)) {
-                    Some((x, _)) => c::LArg::Perm {
-                        k: self.names[x.0 as usize].clone(),
-                        mode: mode(*m),
-                    },
-                    None => {
-                        if let Some(root) = self.tys.root_of(*ty) {
-                            return Err(self.missing_root(node, root, *m));
-                        }
-                        return unsupported(node, "a permission the caller does not hold");
-                    }
-                },
+                t::Entry::Perm { ty, mode: m } => {
+                    let x = self.permission_input(node, *ty, *m, &out)?;
+                    c::LArg::Perm { k: self.names[x.0 as usize].clone(), mode: mode(*m) }
+                }
             });
         }
         Ok(out)

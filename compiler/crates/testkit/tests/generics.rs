@@ -311,3 +311,79 @@ fn associated_type_trait_requirements_are_preserved() {
         "P0225",
     );
 }
+
+#[test]
+fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        fn touch<k: Lifetime>() needs(&Alive(k)) {}
+        fn multiple<k: Lifetime>() needs(first: &Alive(k), &Alive(k), last: &Alive(k)) {
+            touch<k>();
+        }
+        fn example(n: u32) {
+            using<key> n.lend() as reference {
+                multiple<key>();
+            }
+        }
+    "#;
+    for (requirements, index) in [
+        ("first: &Alive(k), &Alive(k), last: &Alive(k)", 1),
+        ("first: &Alive(k), second: &Alive(k), last: &Alive(k)", 2),
+        ("&Alive(k), &Alive(k), last: &Alive(k)", 1),
+    ] {
+        let variant = source.replace("first: &Alive(k), &Alive(k), last: &Alive(k)", requirements);
+        inspect(&variant, |p, root| {
+            let name = format!("{root}::multiple");
+            let selected = &signature(p, &name).needs[index].name;
+            let body = &p.bodies.iter().find(|(n, _)| n == &name).unwrap().1;
+            let mut stmt = body;
+            while let c::Stmt::Var { rest, .. } | c::Stmt::LetE { rest, .. } = stmt {
+                stmt = rest;
+            }
+            let c::Stmt::Assign {
+                r: c::RVal::Call { largs, .. },
+                ..
+            } = stmt
+            else {
+                panic!("expected the call to touch, found {stmt:?}");
+            };
+            assert!(
+                matches!(
+                    largs.as_slice(),
+                    [c::LArg::Perm { k, mode: c::Mode::Shr }] if k == selected
+                ),
+                "{largs:?} should borrow {selected}"
+            );
+        });
+    }
+    let missing = source.replace("multiple<key>();", "multiple();");
+    let report = proverb_testkit::litmus::report(&missing);
+    assert_eq!(
+        report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+        ["P0321"]
+    );
+}
+
+#[test]
+fn a_reference_argument_determines_a_key_but_does_not_grant_permission() {
+    let source = "use std::lifetime::{Alive, Lifetime, Ref};
+        fn read<k: Lifetime>(r: Ref<k, u32>) -> u32 { r.get() }";
+    let report = proverb_testkit::litmus::report(source);
+    assert_eq!(
+        report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+        ["P0224"]
+    );
+    accepted(&source.replace("u32 { r.get()", "u32 needs(&Alive(k)) { r.get()"));
+}
+
+#[test]
+fn an_expected_result_cannot_choose_the_lifetime_in_needs() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime, Ref};
+        fn keep<k: Lifetime>() -> Ref<k, u32> needs(&Alive(k)) { keep<k>() }
+        fn caller<k: Lifetime>() -> Ref<k, u32> needs(&Alive(k)) { keep() }
+    "#;
+    rejected(source, "explicit argument for k");
+    rejected(source, "P0201");
+    accepted(&source.replace("{ keep() }", "{ keep<k>() }"));
+}

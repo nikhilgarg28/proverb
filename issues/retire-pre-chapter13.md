@@ -341,3 +341,26 @@ combined revision before retiring those implementations.
   memory and require success. All 11 controls passed on rerun. The
   decided sources are unchanged. Removed the legacy elaboration snapshot
   and its runner after checking these cases.
+- Through 2e8e1269 the four driver source sweeps and all five mark
+  tests passed in release. The snapshot has 39 more correctly located
+  marks and lost none. The compiler-vocabulary list shrank from 15 to
+  three. The omitted unit result of a bare `break` caused a spurious
+  uninitialized read even with the kept proof reassigned. The checker
+  now distinguishes a stale proof at a jump from a missing value.
+- 6b4fa7d6 handles a proof helper in a logical default by abstracting
+  projections from the incomplete witness. The kernel checks the
+  specialized proof at the helper's declared type and the caller's
+  arguments. Six focused tests passed, including 16 permutations through
+  two helpers and the overridden case. Helpers requiring the full witness,
+  recursive helpers and pending holes are still outside this translation.
+- 23899cfa moves all but P0224, P0321 and P0322 in the diagnostic
+  documentation to shared reporting. The examples for C publication
+  require the same foreign declaration checks as the driver. The rule
+  check reported zero errors, 51 RFC fixtures pending syntax and 258
+  of 790 rules without a decided example.
+- Permission lookup follows `fn.contract.find.choice` in chapter 18.
+  [RFC 0003](../design/rfcs/0003-fungible-contracts.md) explicitly replaces
+  the uniqueness rule still printed in chapter 4. It also retires
+  `fn-contract/perm-ambiguous.reject.prvb` as an ambiguity test. The
+  source still omits an index and must not silently pass. Preserve that
+  decided input here and leave the editorial migration to design work.
