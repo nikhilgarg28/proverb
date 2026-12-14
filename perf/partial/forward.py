@@ -61,6 +61,7 @@ def inspect(obj):
         "leaf", "record", "array", "open_only", "finish_only",
         "prefix", "arithmetic_prefix", "generic", "vacant", "wider",
         "thirty_two", "open_only_pair", "finish_only_pair",
+        "rows", "open_only_rows", "finish_only_rows",
     ):
         direct = implementation(name + "_direct")
         actual = implementation(name)

@@ -28,8 +28,14 @@ conversion. The caller cannot supply a representation witness.
   aliases. Preserve the type arguments and the child’s visibility.
 - [x] Select array and tuple conversions through local parameterized
   aliases, including shadowed and reordered type arguments.
-- [ ] Generalize derived fields through aliases, globs and re-exports.
-  Check dependent generic uses.
+- [x] Derive through local parameterized aliases of products, tuples
+  and arrays. Follow explicit public re-exports and renamed imports.
+  Keep glob imports rejected under `mod.use.glob`.
+- [x] Check arrays of generic products and tuples with distinct
+  instantiations of the same product. Preserve a sibling field after
+  a take and write at one index.
+- [ ] Check dependent generic uses and products nested across package
+  boundaries.
 - [ ] Exercise the relation through generic calls and the associated
   type of every Partible implementation.
 - [x] Compare release objects against direct scalar, record and array
@@ -40,6 +46,8 @@ conversion. The caller cannot supply a representation witness.
   the target and position of the native bulk copy.
 - [x] Check an array finish after a loop against a direct control on
   LLVM and Cranelift. Retain separate storage on later mutation.
+- [x] Compare opening and finishing a generic record array separately
+  and together with direct controls on both native release backends.
 - [ ] Verify shared generic bodies and callers that
   cannot share a stack slot.
 
@@ -49,9 +57,12 @@ conversion. The caller cannot supply a representation witness.
   duplication. Run a linear swap on all three backends in both profiles.
 - [x] Prove empty cleanup for fixed nested arrays and zero-sized slots.
   Reject loss of a live payload and an index move in a handwritten body.
-- [ ] Extend recursive empty disposal to arbitrary lengths, overwritten
-  subobjects and dependent generic representations. Retain all independent
-  destruction and linear obligations.
+- [x] Overwrite proved-empty fixed arrays, including nested arrays and
+  a whole array behind an exclusive parameter. Reject a remaining live
+  payload and a moved-out field at a whole-value drop.
+- [ ] Extend recursive empty disposal to arbitrary lengths and dependent
+  generic representations. Retain all independent destruction and linear
+  obligations.
 - [ ] Support same-mode loans through full products, arrays and slices.
   Restore the final payload and retain the identity of every slot.
   Reject holes, aliasing and weakening a mutable view.
@@ -320,3 +331,24 @@ the selected index. The loop now works with just `j < len` in the
 prefix. A wrong write index, a second take, an out-of-bounds read and
 an extra iteration are rejected. The [caller with stored proofs](../perf/partial/README.md#building-with-linear-payloads)
 also ran on both native release backends.
+
+### 2026-12-14, generic fields and cleanup
+
+Derivation and aggregate calls now share alias substitution. The generated
+companion uses the associated type of a re-exported child, so the facade
+can keep its defining module private. The actual field declarations and
+resolved type arguments still go through the closed representation
+check. The compiler rejects glob imports under RFC 0050.
+
+After a write to `p[0].x`, a read of `p[0].y` needs the value of that
+field before the write. Search now follows the sibling projection through
+the indexed update. The proof transports the entire goal, and the kernel
+checks it. Omitting the write back to `x` blocks completion.
+
+A whole array overwritten through an exclusive parameter moves into an
+owned temporary for decomposition. After cleanup, Core checks `clear`
+before reusing the place. A moved-out field is not an empty slot. Whole
+replacement with a field still moved out and implicit destruction of an
+open value with a destructor now report P0304. For the builder with
+stored proofs, move the old value out before rebuilding it as in
+[the linear pair](../perf/partial/linear-pair.prvb).

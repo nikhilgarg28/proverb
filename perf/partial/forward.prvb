@@ -189,3 +189,44 @@ pub extern fn arithmetic_prefix_direct(x: u32) -> u32 {
     let b = data[1].finish();
     a.wrapping_mul(10).wrapping_add(b)
 }
+
+// The element type and the array each have a checked conversion. Keep
+// both input order and field order observable in the result.
+type Records<T> = [Generic<T>; 2];
+type Staged<T> = [PartialGeneric<T>; 2];
+
+pub extern fn rows(x: u32, y: u32) -> u32 {
+    let a = [Generic { head: x, tail: y }, Generic { head: y, tail: x }];
+    let p = open<Staged<u32>, Records<u32>>(a);
+    let b = finish<Staged<u32>, Records<u32>>(p);
+    b[0].head.wrapping_sub(b[1].head)
+}
+pub extern fn rows_direct(x: u32, y: u32) -> u32 {
+    let b = [Generic { head: x, tail: y }, Generic { head: y, tail: x }];
+    b[0].head.wrapping_sub(b[1].head)
+}
+
+fn read_rows(p: Staged<u32>) -> u32
+    needs(@(matches!(p[0].head, Slot::Full(_))), @(matches!(p[1].head, Slot::Full(_))))
+{ p[0].head.get().wrapping_sub(p[1].head.get()) }
+
+pub extern fn open_only_rows(x: u32, y: u32) -> u32 {
+    let a = [Generic { head: x, tail: y }, Generic { head: y, tail: x }];
+    let p = open<Staged<u32>, Records<u32>>(a);
+    read_rows(p)
+}
+pub extern fn open_only_rows_direct(x: u32, y: u32) -> u32 {
+    let p = [PartialGeneric { head: Slot::Full(x), tail: Slot::Full(y) },
+             PartialGeneric { head: Slot::Full(y), tail: Slot::Full(x) }];
+    read_rows(p)
+}
+pub extern fn finish_only_rows(x: u32, y: u32) -> u32 {
+    let p = [PartialGeneric { head: Slot::Full(x), tail: Slot::Full(y) },
+             PartialGeneric { head: Slot::Full(y), tail: Slot::Full(x) }];
+    let b = finish<Staged<u32>, Records<u32>>(p);
+    b[0].head.wrapping_sub(b[1].head)
+}
+pub extern fn finish_only_rows_direct(x: u32, y: u32) -> u32 {
+    let b = [Generic { head: x, tail: y }, Generic { head: y, tail: x }];
+    b[0].head.wrapping_sub(b[1].head)
+}

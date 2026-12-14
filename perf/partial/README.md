@@ -214,6 +214,10 @@ with constructing its full variant and passing both to the same consumer,
 and finishing a full slot with returning the input. There are also isolated record conversions. The consumers
 perform arithmetic so the identity analysis cannot remove them. The
 generic test instantiates a type parameter at `u32` in a release build.
+The three rows cases exercise a two-element array of `Generic<u32>`
+through type aliases. The opening control constructs the slots directly
+and calls the same consumer. The finishing and round-trip controls
+construct the two whole records and use the same subtraction.
 
 The script compares the exact bytes within each ELF symbol, excluding
 alignment between functions. For Cranelift it follows the export wrapper
@@ -241,6 +245,38 @@ leaf case.
 | Finish after indexed wrapping addition | 25 + 153 | 15 |
 | Open record and pass to consumer | 32 + 79 | 9 |
 | Finish record | 32 + 80 | 9 |
+| Generic record array round trip | 32 + 162 | 10 |
+| Open generic record array and pass to consumer | 32 + 158 | 10 |
+| Finish generic record array | 32 + 162 | 10 |
+
+The three new pairs had identical release instructions, including the
+consumer call on Cranelift. To time them on an available CPU, run
+
+```sh
+python3 perf/runtime/compare_rows.py compiler/target/debug/proverb --cpu 2 --output /tmp/rows.json
+```
+
+The adapter supplies two inputs and checks wrapping subtraction at five
+edge cases. The runtime harness checks the four rotating inputs and the
+checksum on every sample. The table shows medians of nine randomized
+samples per executable, pinned to one CPU on Linux x86-64. Each cell
+gives conversion and direct control times in ns per call. These numbers
+include the adapter, ABI and arithmetic. The driver was a development
+build producing release objects.
+
+| Generic record array | LLVM conversion / direct | Cranelift conversion / direct |
+| --- | ---: | ---: |
+| Open and pass to consumer | 1.61 / 1.75 | 19.76 / 20.98 |
+| Finish | 1.92 / 1.75 | 15.77 / 17.51 |
+| Round trip | 1.71 / 1.61 | 17.68 / 16.71 |
+
+The [first run](rows-concurrent.json) overlapped compiler builds and
+model checks. The [repeat](rows-release.json) used the same executables
+after those jobs finished. The variation within identical instruction
+pairs makes the machine code the more useful measure of conversion
+overhead. Cranelift still does more work for the direct aggregate
+itself. The comparison covers concrete specializations of the generic
+record at `u32`.
 
 Both loop comparisons finish the array in one function and finish just
 the two scalar slots the caller reads in the control. The first writes the
