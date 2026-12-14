@@ -79,9 +79,12 @@ A packed unit retains integer widths through 64 bits, including types
 used only by literals. For example, a comparison of two `i16` constants
 can return a Boolean without any `i16` local, argument or result.
 Bit counts, character conversion, overflow flags and primitive arithmetic
-qualify when lowering needs no runtime abort helper. Division and remainder
-require a proved divisor. Shift counts must be unsigned. A conversion flag
-also checks and relocates the target type, even when only the Boolean is live.
+use the same lowering as AOT, including division and signed shift checks.
+A conversion flag also checks and relocates the target type, even when
+only the Boolean is live. Assertions, explicit aborts and arithmetic failures
+call the isolated image's non-returning `jitter_abort` with an index into
+the backend's diagnostic table. The child reports the index before
+aborting. The driver reconstructs the same stderr message as AOT.
 
 A fixed-size array qualifies when its element qualifies and the shared
 native layout can represent its full size. The packed type records its
