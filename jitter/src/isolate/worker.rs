@@ -27,6 +27,14 @@ struct Remote {
     notify: AtomicBool,
 }
 impl Resolver for Remote {
+    fn data(&self, name: &str) -> Result<Option<crate::orc::Allocation>> {
+        let mut socket = self.socket.lock().unwrap();
+        wire::send(&mut *socket, &Event::Data(name.into()))?;
+        let (size, align) = wire::recv(&mut *socket)?;
+        let mut allocation = crate::orc::Allocation::new(size, align)?;
+        socket.read_exact(allocation.contents())?;
+        Ok(Some(allocation))
+    }
     fn observe_links(&self) -> bool {
         self.notify.load(Ordering::Relaxed)
     }

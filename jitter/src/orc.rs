@@ -41,6 +41,9 @@ struct Report {
 type Shared = Arc<Mutex<Report>>;
 pub(crate) trait Resolver: Send + Sync {
     fn timings(&self) -> Option<&Timings>;
+    fn data(&self, _name: &str) -> Result<Option<Allocation>> {
+        Ok(None)
+    }
     fn observe_links(&self) -> bool {
         false
     }
@@ -224,7 +227,7 @@ pub(crate) struct Session {
     log: Shared,
     // Allocations keep their addresses through moves of Session. They
     // are released only after Drop has disposed the JIT and its objects.
-    data: Vec<Vec<u8>>,
+    data: Arc<Mutex<Vec<Vec<u8>>>>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -269,7 +272,7 @@ impl Session {
                 stubs: null_mut(),
                 lazy: null_mut(),
                 log: Shared::default(),
-                data: Vec::new(),
+                data: Arc::default(),
             };
             let triple = LLVMOrcLLJITGetTripleString(jit);
             let es = LLVMOrcLLJITGetExecutionSession(jit);
@@ -289,6 +292,7 @@ impl Session {
             // The C generator owns a stable allocation. Session can move
             // (including into the child TLS slot) without invalidating it.
             let generator = Box::new(Generator {
+                data: s.data.clone(),
                 jit,
                 stubs: s.stubs,
                 lazy: s.lazy,
@@ -310,6 +314,7 @@ impl Session {
 // Borrowed handles remain valid for every lookup. Disposal only drops the
 // Rust fields and does not access the lazy managers during LLJIT teardown.
 struct Generator {
+    data: Arc<Mutex<Vec<Vec<u8>>>>,
     jit: LLVMOrcLLJITRef,
     stubs: LLVMOrcIndirectStubsManagerRef,
     lazy: LLVMOrcLazyCallThroughManagerRef,
@@ -335,6 +340,7 @@ extern "C" fn generate(
         // LLVM owns the lookup set and its names for this callback only.
         // x86-64 Linux has no platform mangling prefix.
         let mut names = std::collections::BTreeSet::new();
+        let mut data = std::collections::BTreeSet::new();
         for i in 0..count {
             let ptr = unsafe { (*symbols.add(i)).Name };
             let symbol = unsafe { CStr::from_ptr(LLVMOrcSymbolStringPoolEntryStr(ptr)) };
@@ -342,11 +348,25 @@ extern "C" fn generate(
                 continue;
             };
             if let Some(name) = symbol
+                .strip_prefix("jitter_data_")
+                .filter(|n| crate::valid_name(n))
+            {
+                data.insert(name);
+            } else if let Some(name) = symbol
                 .strip_prefix("jitter_call_")
                 .or_else(|| symbol.strip_prefix("jitter_body_"))
                 .filter(|n| crate::valid_name(n))
             {
                 names.insert(name);
+            }
+        }
+        // Plain bytes need no nested ORC lookup. Relocated tables are
+        // already installed before any object can request them.
+        for name in data {
+            if let Some(mut allocation) = generator.client.data(name)? {
+                let address = allocation.address();
+                generator.data.lock().unwrap().push(allocation.bytes);
+                publish_data(generator.jit, [(name, address)].into_iter())?;
             }
         }
         if names.is_empty() {
@@ -482,6 +502,56 @@ impl Generator {
         }
     }
 }
+pub(crate) struct Allocation {
+    bytes: Vec<u8>,
+    offset: usize,
+    size: usize,
+}
+impl Allocation {
+    pub(crate) fn new(size: usize, align: usize) -> Result<Self> {
+        let len = crate::revision::allocation_size(size, align)?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(len)?;
+        bytes.resize(len, 0u8);
+        let offset = bytes.as_ptr().align_offset(align);
+        ensure!(offset < align, "cannot align image data");
+        Ok(Self {
+            bytes,
+            offset,
+            size,
+        })
+    }
+    pub(crate) fn contents(&mut self) -> &mut [u8] {
+        &mut self.bytes[self.offset..self.offset + self.size]
+    }
+    fn address(&mut self) -> u64 {
+        self.bytes.as_mut_ptr().wrapping_add(self.offset) as u64
+    }
+}
+
+fn publish_data<'a>(
+    jit: LLVMOrcLLJITRef,
+    globals: impl Iterator<Item = (&'a str, u64)>,
+) -> Result<()> {
+    use LLVMJITSymbolGenericFlags::LLVMJITSymbolGenericFlagsExported;
+    // Intern only after every allocation has succeeded. LLVM takes
+    // ownership of these names when creating the materialization unit.
+    let mut pairs: Vec<_> = globals
+        .map(|(name, address)| LLVMOrcCSymbolMapPair {
+            Name: intern(jit, &format!("jitter_data_{name}")),
+            Sym: LLVMJITEvaluatedSymbol {
+                Address: address,
+                Flags: LLVMJITSymbolFlags {
+                    GenericFlags: LLVMJITSymbolGenericFlagsExported as u8,
+                    TargetFlags: 0,
+                },
+            },
+        })
+        .collect();
+    define(jit, unsafe {
+        LLVMOrcAbsoluteSymbols(pairs.as_mut_ptr(), pairs.len())
+    })
+}
 impl Session {
     pub(crate) fn define_data(
         &mut self,
@@ -489,7 +559,6 @@ impl Session {
         initialized: &[Region],
         mut read: impl FnMut(&mut [u8]) -> std::io::Result<()>,
     ) -> Result<()> {
-        use LLVMJITSymbolGenericFlags::LLVMJITSymbolGenericFlagsExported;
         let mut names = std::collections::HashSet::new();
         let mut addresses = Vec::with_capacity(zeroed.len() + initialized.len());
         let mut storage = Vec::with_capacity(addresses.capacity());
@@ -501,25 +570,12 @@ impl Session {
                 crate::valid_name(&d.name) && names.insert(&d.name),
                 "invalid or duplicate image data name"
             );
-            ensure!(
-                d.bytes > 0 && d.align.is_power_of_two(),
-                "invalid image data layout"
-            );
-            let len = d
-                .bytes
-                .checked_add(d.align - 1)
-                .context("image data too large")?;
-            let mut bytes = Vec::<u8>::new();
-            bytes.try_reserve_exact(len)?;
-            bytes.resize(len, 0);
-            let base = bytes.as_mut_ptr();
-            let offset = base.align_offset(d.align);
-            ensure!(offset < d.align, "cannot align image data");
-            addresses.push(base.wrapping_add(offset) as u64);
+            let mut allocation = Allocation::new(d.bytes, d.align)?;
+            addresses.push(allocation.address());
             if i >= zeroed.len() {
-                read(&mut bytes[offset..offset + d.bytes])?;
+                read(allocation.contents())?;
             }
-            storage.push(bytes);
+            storage.push(allocation.bytes);
         }
         if addresses.is_empty() {
             return Ok(());
@@ -550,25 +606,8 @@ impl Session {
                 data[at..end].copy_from_slice(&gate.to_le_bytes());
             }
         }
-        self.data.extend(storage);
-        // Intern only after every allocation has succeeded. LLVM takes
-        // ownership of these names when creating the materialization unit.
-        let mut pairs: Vec<_> = globals
-            .zip(addresses)
-            .map(|(d, address)| LLVMOrcCSymbolMapPair {
-                Name: intern(self.jit, &format!("jitter_data_{}", d.name)),
-                Sym: LLVMJITEvaluatedSymbol {
-                    Address: address,
-                    Flags: LLVMJITSymbolFlags {
-                        GenericFlags: LLVMJITSymbolGenericFlagsExported as u8,
-                        TargetFlags: 0,
-                    },
-                },
-            })
-            .collect();
-        define(self.jit, unsafe {
-            LLVMOrcAbsoluteSymbols(pairs.as_mut_ptr(), pairs.len())
-        })
+        self.data.lock().unwrap().extend(storage);
+        publish_data(self.jit, globals.map(|d| d.name.as_str()).zip(addresses))
     }
     fn lookup(&self, symbol: &str) -> Result<u64> {
         let name = CString::new(symbol)?;
@@ -658,6 +697,13 @@ mod tests {
                 .extend(names.iter().map(|n| n.to_string()));
             Ok(names.iter().map(|n| self.program.contains(n)).collect())
         }
+        fn data(&self, name: &str) -> Result<Option<Allocation>> {
+            self.queries.lock().unwrap().push(name.into());
+            ensure!(name == "plain", "unexpected data lookup");
+            let mut allocation = Allocation::new(3, 64)?;
+            allocation.contents().copy_from_slice(&[4, 5, 6]);
+            Ok(Some(allocation))
+        }
         fn fetch(&self, name: &str, _: Trace) -> Result<Bytes> {
             let ir = match name {
                 "main" => r#"[{"IfZero":["zero","inc"]}]"#,
@@ -668,6 +714,26 @@ mod tests {
                 .emit(&self.program.get(name)?, ir.as_bytes())?
                 .into())
         }
+    }
+
+    #[test]
+    fn plain_data_is_requested_once_on_first_lookup() -> Result<()> {
+        let resolver = Arc::new(RecordingResolver {
+            program: demo::program(demo::EXAMPLE)?,
+            queries: Mutex::default(),
+        });
+        let session = Session::new(resolver.clone(), failed)?;
+        assert!(session.data.lock().unwrap().is_empty());
+        assert!(resolver.queries.lock().unwrap().is_empty());
+        let addr = session.lookup("jitter_data_plain")?;
+        assert_eq!(addr % 64, 0);
+        assert_eq!(session.lookup("jitter_data_plain")?, addr);
+        assert_eq!(resolver.queries.lock().unwrap().as_slice(), ["plain"]);
+        let allocations = session.data.lock().unwrap();
+        assert_eq!(allocations.len(), 1);
+        let at = addr as usize - allocations[0].as_ptr() as usize;
+        assert_eq!(&allocations[0][at..at + 3], &[4, 5, 6]);
+        Ok(())
     }
 
     #[test]
@@ -724,9 +790,11 @@ mod tests {
         let data = a.lookup("jitter_data_values")?;
         assert_eq!(data % 32, 0);
         assert_eq!(data, a.lookup("jitter_data_values")?);
-        let bytes = a.data.last().unwrap();
+        let allocations = a.data.lock().unwrap();
+        let bytes = allocations.last().unwrap();
         let at = data as usize - bytes.as_ptr() as usize;
         assert_eq!(&bytes[at..at + 3], &[1, 2, 3]);
+        drop(allocations);
         b.define_data(&[region], &[], |_| unreachable!())?;
         let addr = a.lookup("jitter_data_state")?;
         assert_ne!(addr, 0);
@@ -768,12 +836,14 @@ mod tests {
         })?;
         let address = session.lookup("jitter_data_table")?;
         let gate = session.lookup("jitter_call_inc")?;
-        let storage = &session.data[0];
+        let allocations = session.data.lock().unwrap();
+        let storage = &allocations[0];
         let base = address as usize - storage.as_ptr() as usize;
         let bytes = &storage[base..base + 24];
         assert_eq!(&bytes[..8], &[42; 8]);
         assert_eq!(&bytes[8..16], &gate.to_le_bytes());
         assert_eq!(&bytes[16..], &gate.to_le_bytes());
+        drop(allocations);
         assert!(session.take_names().is_empty());
         assert_eq!(resolver.queries.lock().unwrap().as_slice(), ["inc"]);
         let run = session.run("inc", vec![4])?;

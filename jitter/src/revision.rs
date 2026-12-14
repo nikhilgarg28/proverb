@@ -17,8 +17,19 @@ pub struct Zeroed {
     pub align: usize,
 }
 
+/// Validate the padded allocation even for unused deferred definitions.
+pub(crate) fn allocation_size(size: usize, align: usize) -> Result<usize> {
+    ensure!(
+        size > 0 && align.is_power_of_two(),
+        "invalid image data layout"
+    );
+    size.checked_add(align - 1)
+        .filter(|n| *n <= isize::MAX as usize)
+        .context("image data too large")
+}
+
 /// Initialized data shared by all objects of one revision. Initial
-/// bytes travel only to the parent image. Guest writes in a forked test
+/// bytes without relocations travel on first link. Writes in a forked test
 /// remain private to that test.
 pub struct Initializer {
     pub align: usize,
@@ -141,7 +152,15 @@ impl Snapshot {
     /// corresponding branch. Check their pinned declarations in one batch.
     pub(crate) async fn check_initializers(&self) -> Result<()> {
         let mut names = BTreeSet::new();
-        for init in self.initialized().values() {
+        for region in self.zeroed() {
+            ensure!(
+                !self.initialized().contains_key(&region.name),
+                "duplicate image data name"
+            );
+        }
+        for (name, init) in self.initialized() {
+            ensure!(valid_name(name), "invalid image data name");
+            allocation_size(init.bytes.len(), init.align)?;
             for (_, name) in &init.functions {
                 ensure!(valid_name(name), "invalid image function name");
                 names.insert(name.as_str());
@@ -183,6 +202,24 @@ mod tests {
         async fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
             assert_eq!(names, ["first", "missing"]);
             Ok(vec![true, false])
+        }
+    }
+
+    #[tokio::test]
+    async fn unused_plain_data_still_requires_a_valid_layout_and_symbol() {
+        for (name, size, align) in [
+            ("empty", 0, 1),
+            ("bad", 1, 3),
+            ("bad-name", 1, 1),
+            ("large", 1, 1usize << (usize::BITS - 1)),
+        ] {
+            let init = Initializer {
+                bytes: vec![0; size],
+                align,
+                functions: vec![],
+            };
+            let snapshot = Snapshot::from(Tables(BTreeMap::from([(name.into(), init)])));
+            assert!(snapshot.check_initializers().await.is_err(), "{name}");
         }
     }
 
