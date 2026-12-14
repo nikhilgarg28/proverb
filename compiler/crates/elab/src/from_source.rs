@@ -838,6 +838,11 @@ impl Family for u64 {
     type Out = Nat;
     logic fn lift(a: Nat) -> Nat { a }
 }
+struct Wrap<T> { value: T }
+impl<T: Family> Family for Wrap<T> {
+    type Out = T::Out;
+    logic fn lift(a: Nat) -> Self::Out { T::lift(a) }
+}
 logic fn convert<T: Family>(a: Nat) -> <T as Family>::Out { T::lift(a) }
 logic fn flag(a: Nat) -> bool { convert<u32>(a) }
 logic fn count(a: Nat) -> Nat { convert<u64>(a) }
