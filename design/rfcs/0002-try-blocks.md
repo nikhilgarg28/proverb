@@ -118,8 +118,10 @@ interoperation. Identically shaped but distinct wrappers never match.
 ### Library protocol and checked laws
 
 The following is the proposed declaration schema, not a new trusted rule
-or an implemented std file. The enum constructors used in pure code on a
-snapshot are its logical tag and payload observations (`types.logical.snapshot`).
+or an implemented std file. As everywhere in logical code, a runtime value
+named in a contract reads as its model (`logic.capture`), and Branch's
+constructors in logic build its structural model
+(`types.logical.model.structural`).
 All three runtime methods are ordinary callable interface methods.
 
 ```proverb
@@ -132,17 +134,14 @@ pub trait Try {
     type Output: ?Discard;
     type Residual: ?Discard;
 
-    logic fn view(s: Snap<Self>) -> Snap<Branch<Output, Residual>>;
+    logic fn view(s: ModelOf<Self>) -> ModelOf<Branch<Output, Residual>>;
 
     fn branch(self) -> (b: Branch<Output, Residual>)
-        gives(@(match snap!(b) {
-            Branch::Continue(x) => view(snap!(self)) === Branch::Continue(x),
-            Branch::Break(r) => view(snap!(self)) === Branch::Break(r),
-        }));
+        gives(@(view(self) === b));
     fn from_output(x: Output) -> (r: Self)
-        gives(@(view(snap!(r)) === Branch::Continue(snap!(x))));
+        gives(@(view(r) === Branch::Continue(x)));
     fn from_residual(x: Residual) -> (r: Self)
-        gives(@(view(snap!(r)) === Branch::Break(snap!(x))));
+        gives(@(view(r) === Branch::Break(x)));
 }
 ```
 
@@ -156,13 +155,13 @@ permit it, following the existing conditional-class rule.
 The three postconditions are the protocol's **law obligations**. They are
 proved by checking each method body against its interface contract, under
 `gen.trait.contract`; they are not new axioms. The pure total `view`
-classifies a snapshot into exactly one branch. The disjointness and
-injectivity of Branch's constructors on snapshots then establish these derived laws:
+classifies a model into exactly one branch. The disjointness and
+injectivity of Branch's constructors on models then establish these derived laws:
 
 1. On returning executions, branching a value built by `from_output(x)`
-   continues with the same snapshot of x.
+   continues with the same model of x.
 2. On returning executions, branching a value built by `from_residual(r)`
-   breaks with the same snapshot of r.
+   breaks with the same model of r.
 3. Reconstructing the branch of a carrier preserves its view. Hidden
    representation fields need not be bit-for-bit identical.
 
@@ -175,11 +174,11 @@ permission outputs on these three methods. Owned permissions may be carried
 inside Self, Output and Residual and move by ordinary rules. Stronger
 preconditions cannot be added by an implementation.
 
-Snapshot equality proves a fact, never ownership. Every runtime method
+Model equality proves a fact, never ownership. Every runtime method
 must separately pass the existing resource checker. A module may explicitly
 consume its own representation under the usual rules; merely implementing
 Try grants no new way to discard a deed, duplicate a linear payload or
-move a pinned scope deed. It is not a general claim that equal snapshots
+move a pinned scope deed. It is not a general claim that equal models
 contain interchangeable resources. The laws promise neither termination,
 no-abort behavior nor absence of side effects beyond ordinary contracts;
 no optimization may erase these calls on the strength of the laws alone.
@@ -199,7 +198,7 @@ an explicit coherent impl for the designated `std::ops::Try` opts in.
 A different interface also named Try does not opt in.
 
 The standard library publishes checked pure mapping lemmas as ordinary
-`Option::try_view(s: Snap<Self>)` and `Result::try_view(s: Snap<Self>)`
+`Option::try_view(s: ModelOf<Self>)` and `Result::try_view(s: ModelOf<Self>)`
 members, outside the Try impl member lists. Each returns a proof equating
 `Self::view(s)` to the case expression in the table. Clients call these
 lemmas to recover concrete Some/Ok facts without unfolding a private view
@@ -214,7 +213,7 @@ pub enum Stop { Cancelled, Failed(u32) }
 impl<T: ?Discard> Try for Attempt<T> {
     type Output = T;
     type Residual = Stop;
-    logic fn view(s: Snap<Self>) -> Snap<Branch<T, Stop>> {
+    logic fn view(s: ModelOf<Self>) -> ModelOf<Branch<T, Stop>> {
         match s {
             Attempt::Done(x) => Branch::Continue(x),
             Attempt::Cancelled => Branch::Break(Stop::Cancelled),
@@ -245,9 +244,9 @@ not assumptions. The fixture includes this implementation and use sites
 with a changed success type. A mutation that maps Cancelled to Failed(0)
 in branch or reconstruction violates the declared view and must be rejected.
 
-The source above uses constructor notation for the logical snapshot of
+The source above uses constructor notation for the models of Branch and
 Stop inside view, not a runtime call. This is specification-level source;
-the precise snapshot elaboration and these proofs must be tested in the
+the precise model elaboration and these proofs must be tested in the
 implementation work, and unsupported diagnostics are not passing tests.
 
 ### Linear cleanup and joining
@@ -339,7 +338,7 @@ remains rejected: its failure actually leaves the ticket's scope.
 | Area | Effect |
 |---|---|
 | Types and interfaces | Nominal Try, associated possibly-linear Output/Residual, context-selected carrier; no GATs, blanket impls, specialization or structural opt-in |
-| Contracts, logic and proofs | Total pure view and checked runtime postconditions; exact snapshot success fact; laws add no axiom or runtime-in-logic call; function postconditions checked on propagated returns |
+| Contracts, logic and proofs | Total pure view and checked runtime postconditions; exact model success fact; laws add no axiom or runtime-in-logic call; function postconditions checked on propagated returns |
 | Ownership and permissions | Destination-sensitive cleanup; outer resources can survive; exited resources cannot leak; scope deeds stay pinned; joins and lifetime-key nonescape unchanged |
 | Erasure and runtime behavior | Erase views/proofs, retain ordinary protocol calls/cases and ordered cleanup; no rollback or panic catching |
 | Modules, compilation and caching | Interface contracts suffice for callers; view bodies remain file-opaque; check impls once, dictionary dispatch in dev and specialization in release under existing rules |

@@ -61,13 +61,14 @@ The RFC text and paper examples were brought up to today's syntax
 (`trait`, `snap!(x)`, `#[derive(!Discard)]`). No rule or expected outcome
 changed. The owner asked to build try blocks and `?` together.
 
-### 2026-12-14, view returns Branch's snapshot
+### 2026-12-14, view returns Branch's model
 
-The owner agreed to drop the separate `TryView` enum: `Try::view` returns
-the logical image of `Branch<Output, Residual>` itself, and the laws use
-Branch's constructors. The card named `ModelOf<Branch<..>>`; the text uses
-`Snap<Branch<Output, Residual>>`, since a structural model replaces each
-payload by its model and would weaken the laws from "the same snapshot of
-x" to "the same model of x" for a payload type with its own `Model`. The
-snapshot keeps the variant tag and the payload snapshots exactly, which is
-what TryView spelled out.
+The owner agreed to drop the separate `TryView` enum: `Try::view` maps the
+carrier's model to the model of `Branch<Output, Residual>`, and the laws
+use Branch's constructors. This follows `logic.capture`: a runtime value
+named in a contract reads as its model, and a runtime enum's constructors
+in logic build its structural model, as `Option::unwrap` and
+`Iterator::step` already use. A payload with its own `Model` is therefore
+preserved up to its model, as every other contract sees it. (A snapshot
+form was considered and dropped: logic has no constructors for snapshots.)
+The std declarations check through Core in this form.
