@@ -1,3 +1,4 @@
+//~ exit 4
 // Branches on a boolean returned by a call.
 fn yes() -> bool { true }
 
