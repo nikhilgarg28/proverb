@@ -107,3 +107,28 @@ fn historical_generic_proofs_execute_with_dictionary_and_specialized_calls() {
         "../../elab/tests/generic-historical-proofs.prvb"
     ));
 }
+
+#[test]
+fn earlier_values_are_read_before_a_later_operand_mutates_the_place() {
+    assert_source_returns_42(
+        r#"
+struct Pair { second: u32, first: u32 }
+fn reset(x: &mut u32) -> u32 { x = 100; 2 }
+fn consume(x: u32, y: u32) -> bool { x == 40 && y == 2 }
+fn main() -> u32 needs(Abort) {
+    let mut x = 40u32;
+    assert(consume(x, reset(&mut x)));
+    x = 40;
+    let p = Pair { first: x, second: reset(&mut x) };
+    assert(p.first == 40 && p.second == 2);
+    x = 40;
+    let a = [x, reset(&mut x)];
+    assert(a[0] == 40 && a[1] == 2);
+    x = 40;
+    let (before, after) = (x, reset(&mut x));
+    assert(before == 40 && after == 2 && x == 100);
+    42
+}
+"#,
+    );
+}
