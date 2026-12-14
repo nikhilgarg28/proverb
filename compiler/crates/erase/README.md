@@ -127,8 +127,11 @@ check error the caller's program is unchanged. An erasure error leaves
 the checked solutions in the program. A strict session cannot see these
 cached results.
 
-Core still checks global constraints and compares declarations. A no-op
-retains the linked program. In sharing profiles each generic declaration
+Core rebuilds the namespace and checks kernel admission and the erased
+call graph on each revision. A successful live check can retain the other
+declaration checks when store ancestry, generated and written declarations,
+static initializers and the set of functions with bodies all match.
+A no-op retains the linked program. In sharing profiles each generic declaration
 records whether it requires specialization or depends on the availability
 of shared callees. A Closed type parameter, a missing body or an unavailable
 member table forces specialization. A body edit refreshes only the edited

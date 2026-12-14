@@ -229,6 +229,16 @@ fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
         check(&mut st, &mut session, p.clone(), 2).unwrap(),
         total - 1
     );
+    assert!(session.changes().unwrap().declarations_reused);
+    let mut removed = p.clone();
+    removed["bodies"].as_array_mut().unwrap().pop();
+    assert_eq!(check(&mut st, &mut session, removed, 1).unwrap(), total - 1);
+    assert!(!session.changes().unwrap().declarations_reused);
+    assert_eq!(
+        check(&mut st, &mut session, p.clone(), 2).unwrap(),
+        total - 1
+    );
+    assert!(!session.changes().unwrap().declarations_reused);
     let mut invalid = p.clone();
     invalid["bodies"][0][1]["ret"]["o"]["const"]["c"] = json!("unit");
     let err = check(&mut st, &mut session, invalid.clone(), 2).unwrap_err();
@@ -253,6 +263,74 @@ fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
     assert_eq!(check(&mut left, &mut session, p.clone(), 1).unwrap(), total);
     assert_eq!(check(&mut right, &mut session, p.clone(), 1).unwrap(), 0);
     assert_eq!(check(&mut c::new_store(), &mut session, p, 2).unwrap(), 0);
+}
+
+#[test]
+fn replay_still_checks_cycles_introduced_by_an_ordinary_body() {
+    // Keep the worker's signature fixed. In the ordinary body table
+    // changing its contents alone must not invalidate the environment.
+    let mut fixture: Value = serde_json::from_str(include_str!(
+        "../../../../litmus-chapter13/deed-calls-forward.accept.json"
+    ))
+    .unwrap();
+    let mut good = fixture["program"].take();
+    let worker = good["erasedFns"].as_array_mut().unwrap().pop().unwrap();
+    good["fns"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([worker[0], worker[1][0]]));
+    good["bodies"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([worker[0], worker[1][1]]));
+    let mut bad = good.clone();
+    let cyclic = cycle();
+    assert_eq!(cyclic["erasedFns"][0][1][0], worker[1][0]);
+    bad["bodies"].as_array_mut().unwrap().last_mut().unwrap()[1] =
+        cyclic["erasedFns"][0][1][1].clone();
+    let mut st = c::new_store();
+    let good = read(&mut st, good).after(c::prelude());
+    let bad = read(&mut st, bad).after(c::prelude());
+    let eager = c::check::check_program(&mut st, &bad).unwrap_err();
+    assert!(eager.to_string().contains("fn.erase.body"));
+    for jobs in [1, 4] {
+        let mut session = c::check::Session::default();
+        assert_eq!(session.check(&mut st, &good, jobs).unwrap(), 0);
+        let reused = session.check(&mut st, &good, jobs).unwrap();
+        assert!(session.changes().unwrap().declarations_reused);
+        assert_eq!(session.check(&mut st, &bad, jobs).unwrap_err(), eager);
+        assert_eq!(session.check(&mut st, &good, jobs).unwrap(), reused);
+    }
+}
+
+#[test]
+fn a_changed_initializer_requires_declaration_validation_before_publication() {
+    let mut st = c::new_store();
+    let mut live = c::check::Session::default();
+    let mut p = cycle();
+    p["bodies"] = json!([]);
+    p["erasedFns"] = json!([]);
+    p["fns"] = json!([]);
+    for init in [
+        json!({"bool":{"value":true}}),
+        json!("unit"),
+        json!({"bool":{"value":false}}),
+    ] {
+        p["statics"] = json!([{"name":"flag", "ty":"bool", "init":init}]);
+        let current = read(&mut st, p.clone()).after(c::prelude());
+        let cold = c::check::check_program(&mut st, &current);
+        assert_eq!(cold.is_err(), init == "unit");
+        let result = live.check(&mut st, &current, 2);
+        assert_eq!(result.map(|_| ()), cold);
+        if init == "unit" {
+            continue;
+        }
+        if let Some(delta) = live.changes() {
+            assert!(delta.initializers && !delta.declarations_reused);
+        }
+        live.check(&mut st, &current, 1).unwrap();
+        assert!(live.changes().unwrap().declarations_reused);
+    }
 }
 
 #[test]
