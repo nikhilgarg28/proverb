@@ -157,7 +157,7 @@ fn float_abi_limitation_is_reported_at_the_declaration() {
         ),
     ] {
         w.write("main.prvb", source);
-        let out = w.run(&["check", "main.prvb"]);
+        let out = w.run(&["check", "--chapter13", "main.prvb"]);
         let stderr = text(&out);
         assert!(!out.status.success(), "{source}");
         assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
@@ -174,7 +174,41 @@ fn float_abi_limitation_is_reported_at_the_declaration() {
          #[derive(Copy)] struct Internal { x: f32 }\n\
          fn bits(x: Internal) -> u32 { x.x.to_bits() }",
     );
-    success(w.run(&["check", "main.prvb"]));
+    success(w.run(&["check", "--chapter13", "main.prvb"]));
+}
+
+#[test]
+fn float_bit_conversions_preserve_nan_payloads_and_signed_zero() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"float_bits\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+        fn narrow(x: u32) -> u32 { f32::from_bits(x).to_bits() }
+        fn wide(x: u64) -> u64 { f64::from_bits(x).to_bits() }
+        fn main() -> u32 {
+            if narrow(0x7fc01234u32) != 0x7fc01234u32 { return 1; }
+            if narrow(0x80000000u32) != 0x80000000u32 { return 2; }
+            if wide(0x7ff8000000001234u64) != 0x7ff8000000001234u64 { return 3; }
+            if wide(0x8000000000000000u64) != 0x8000000000000000u64 { return 4; }
+            42
+        }
+    "#,
+    );
+    success(w.run(&["check", "--chapter13"]));
+    for backend in backends() {
+        let out = w.run(&["run", "--chapter13", "--backend", backend, "--timings"]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+        assert_reuse(&out, "typed-body", 3, 0);
+    }
+    w.write(
+        "src/main.prvb",
+        "fn wrong(x: u32) -> f64 { f64::from_bits(x) }",
+    );
+    let bad = w.run(&["check", "--chapter13"]);
+    assert_eq!(bad.status.code(), Some(1), "{}", text(&bad));
+    assert!(text(&bad).contains("P0200"), "{}", text(&bad));
 }
 
 #[test]

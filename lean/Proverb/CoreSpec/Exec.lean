@@ -338,6 +338,9 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
     sameScalar r a && (a.intOf?.isSome || a matches .bool) && sig.needs.isEmpty
   | .neg m, [a], .owned r =>
     result m a r && (a.intOf?.map (·.2)) == some true && sig.needs.length == proofs m
+  | .floatBits, [.float w], .owned (.int v false false)
+  | .floatBits, [.int v false false], .owned (.float w) =>
+    sig.needs.isEmpty && w == v && (w == 32 || w == 64)
   | .convert m, [a], .owned r =>
     let v := if m == .overflowing then (match r with | .tuple [v, .bool] => v | _ => .bool) else r
     a.intOf?.isSome && v.intOf?.isSome && (m != .overflowing || r matches .tuple [_, .bool]) &&

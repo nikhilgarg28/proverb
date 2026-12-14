@@ -773,6 +773,7 @@ struct CheckedBody {
     calls: Vec<EncodedCall>,
     implementations: Vec<crate::ImplId>,
     call_input_indices: Vec<(u32, Vec<usize>)>,
+    float_bits: Vec<(u32, u32)>,
     lends: Vec<(u32, u32, Mode)>,
     props: Vec<u32>,
     to_nat: Vec<u32>,
@@ -915,6 +916,10 @@ pub(crate) fn encode_body(
         .into_iter()
         .map(|(&index, inputs)| Some((node(index)?, inputs.clone())))
         .collect::<Option<_>>()?;
+    let float_bits = sorted(&body.float_bits)
+        .into_iter()
+        .map(|(&call, &arg)| Some((node(call)?, node(arg)?)))
+        .collect::<Option<_>>()?;
     let lends = sorted(&body.lends)
         .into_iter()
         .map(|(&index, lending)| Some((node(index)?, node(lending.place)?, lending.mode)))
@@ -992,6 +997,7 @@ pub(crate) fn encode_body(
         calls,
         implementations,
         call_input_indices,
+        float_bits,
         lends,
         props,
         to_nat,
@@ -1026,6 +1032,7 @@ pub(crate) fn decode_body(
         locals,
         calls,
         call_input_indices,
+        float_bits,
         lends,
         props,
         to_nat,
@@ -1146,6 +1153,10 @@ pub(crate) fn decode_body(
         .into_iter()
         .map(|(index, inputs)| Some((node(index)?, inputs)))
         .collect::<Option<_>>()?;
+    let float_bits = float_bits
+        .into_iter()
+        .map(|(call, arg)| Some((node(call)?, node(arg)?)))
+        .collect::<Option<_>>()?;
     let lends = lends
         .into_iter()
         .map(|(index, place, mode)| {
@@ -1174,6 +1185,7 @@ pub(crate) fn decode_body(
         calls,
         implementations,
         call_input_indices,
+        float_bits,
         lends,
         props,
         to_nat,

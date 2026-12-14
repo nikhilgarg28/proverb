@@ -9,6 +9,18 @@ model's own checker on the same programs in its own syntax.
 import Proverb
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
 
+-- Float bit conversion has no proof parameter and never changes width.
+private def bitsOK (a b : Ty) : Bool :=
+  intrinsicOk .floatBits (primSig .floatBits [a] b)
+
+#guard [32, 64].all fun w =>
+  bitsOK (.float w) (.int w false false) && bitsOK (.int w false false) (.float w)
+#guard !bitsOK (.float 32) (.int 64 false false)
+#guard !bitsOK (.int 32 true false) (.float 32)
+#guard !bitsOK (.float 64) (.int 64 false true)
+#guard !bitsOK (.float 16) (.int 16 false false)
+#guard !bitsOK (.float 32) (.float 32)
+
 -- Only a length bound by this signature defers automatic root selection.
 -- An unbound name must still reach layout validation.
 private def lengthSig : FnSig KTm KTy :=

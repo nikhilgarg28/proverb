@@ -1034,6 +1034,8 @@ pub enum Intrinsic {
     Convert {
         mode: OpMode,
     },
+    /// A float and its same-width unsigned bits, in either direction.
+    FloatBits,
     /// `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type
     /// that is `Discard` and not plain.
     Drop,

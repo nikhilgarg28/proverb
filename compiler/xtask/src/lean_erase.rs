@@ -182,6 +182,7 @@ impl Canon<'_> {
                     self.operand(b)?
                 ]),
             ),
+            Value::FloatBitConversion(o) => tagged("floatBits", self.operand(o)?),
             Value::Not(o) => tagged("not", self.operand(o)?),
             Value::Count(op, o) => {
                 let op = match op {
