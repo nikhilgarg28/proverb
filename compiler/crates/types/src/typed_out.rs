@@ -1481,7 +1481,7 @@ impl<'a> Emit<'a> {
 
     /// The function a call at `n` calls, with every argument checking
     /// found for it.
-    fn callee(&mut self, n: Node<'_>) -> R<(&'a FnSig, t::Callee)> {
+    fn callee(&mut self, n: Node<'a>) -> R<(&'a FnSig, t::Callee)> {
         let (sig, callee) = self.any_callee(n)?;
         if sig.logic && !sig.permission_step {
             return unsupported(n, "a call of a logic function");
@@ -1501,7 +1501,7 @@ impl<'a> Emit<'a> {
     }
 
     /// The function a call calls, a logic function included.
-    fn any_callee(&mut self, n: Node<'_>) -> R<(&'a FnSig, t::Callee)> {
+    fn any_callee(&mut self, n: Node<'a>) -> R<(&'a FnSig, t::Callee)> {
         let body = self.body;
         let Some(call) = body.calls.get(&n.index()) else {
             return unsupported(n, "a call this stage did not resolve to a function");
@@ -1514,9 +1514,8 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a call whose implementations this stage did not find");
         };
         let item = self.path(fn_path(self.resolved, self.sigs, call.function));
-        // a type argument per type parameter; a logical parameter's
-        // argument is a hole at its type, which elaboration infers from
-        // the arguments' types
+        // Keep explicit logical arguments distinct from omitted ones.
+        // Only the latter may be inferred from the actual parameters.
         let logical_at = |i: usize| {
             sig.generics
                 .get(i)
@@ -1564,6 +1563,19 @@ impl<'a> Emit<'a> {
                 return unsupported(n, "a call of a function with a logical index parameter");
             };
             let ty = self.ty_with(n, *lt, &all)?;
+            if let Some(arg) = i
+                .checked_sub(sig.inherited_generics)
+                .and_then(|slot| {
+                    crate::check::written_call_args(n)?
+                        .children()
+                        .filter(|child| !child.is_token())
+                        .nth(slot)
+                })
+                .filter(|arg| arg.kind() != K::Hole)
+            {
+                logical.push(self.index_term(arg)?);
+                continue;
+            }
             logical.push(t::Expr {
                 node: t::NodeId(n.index()),
                 ty,

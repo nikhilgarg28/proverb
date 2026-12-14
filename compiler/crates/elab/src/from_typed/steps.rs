@@ -48,6 +48,8 @@ pub enum Slot {
 pub struct PermStep {
     /// Core's name for it: the bound rule's (`Deed::update`), or its path.
     pub callee: String,
+    /// Positions of Core type arguments in the typed source call.
+    pub type_slots: Vec<usize>,
     pub sig: c::FnSig,
     /// For each of `sig.generic`, where a call finds it.
     pub from: Vec<Gen>,
@@ -585,14 +587,20 @@ impl Call<'_, '_> {
             });
             bound.push(name);
         }
+        let types = step
+            .type_slots
+            .iter()
+            .map(|&i| {
+                let Some(&ty) = callee.types.get(i) else {
+                    return unsupported(node, "a missing type argument at a permission step");
+                };
+                self.tys.ty(self.st, node, ty)
+            })
+            .collect::<R<Vec<_>>>()?;
         let call = c::RVal::Call {
-            f: c::Target {
-                callee: c::Callee::Fn {
-                    g: step.callee.clone(),
-                },
-                types: vec![],
-                indices,
-            },
+            f: self
+                .tys
+                .call_target(node, callee, step.callee.clone(), types, indices)?,
             args: vec![],
             largs,
             binds: bound,

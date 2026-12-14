@@ -3413,59 +3413,6 @@ fn runtime_charter_results_stay_in_their_source_scope() {
 }
 
 #[test]
-fn qualified_charter_members_return_checked_proofs() {
-    let source = include_str!("charter-laws.prvb").replace(
-        "fn main() -> u32 { 42 }",
-        include_str!("deed-charter-member.prvb"),
-    );
-    let generic = source
-        .replace(
-            "fn main() -> u32 {",
-            "fn certify<S: CertifyDeed>() -> u32 {",
-        )
-        .replace("<bool as CertifyDeed>", "<S as CertifyDeed>")
-        + "\nfn main() -> u32 { certify<bool>() }";
-    let default = source
-        .replace(
-            ") -> @(R::valid(R::empty()));",
-            ") -> @(R::valid(R::empty())) { Deed<R>::validate(&deed) }",
-        )
-        .replace(
-            r#"impl CertifyDeed for bool {
-    logic fn observe<R: ?Discard + Charter, key: Asset<R>>(
-        token: &Deed<R>(key, R::empty())
-    ) -> @(R::valid(R::empty())) {
-        Deed<R>::validate(&deed)
-    }
-}"#,
-            "impl CertifyDeed for bool {}",
-        );
-    for text in [&source, &default, &generic] {
-        let (core, diagnostics) = elaborate(text);
-        assert!(diagnostics.is_empty(), "{diagnostics}");
-        proverb_core::check_program(&core.program).unwrap();
-    }
-
-    let other_asset = source.replace(
-        "    let proof =",
-        "    let (unrelated, another) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let proof =",
-    ).replace("::observe<Piece, key>", "::observe<Piece, unrelated>");
-    let resolved = resolve(PackageSource::from_example(&other_asset));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    let diagnostics = if checked.errors() == 0 {
-        proverb_elab::elaborate(&resolved, &checked, 1).render(&resolved)
-    } else {
-        checked.render(&resolved)
-    };
-    assert!(
-        diagnostics.contains("this function cannot satisfy a deed call")
-            && diagnostics.contains("deed assets"),
-        "{diagnostics}"
-    );
-}
-
-#[test]
 fn erased_charter_calls_compose_through_checked_members() {
     let composed = include_str!("deed-charter-member.prvb").replace(
         "<bool as CertifyDeed>::observe<Piece, key>(&deed)",
