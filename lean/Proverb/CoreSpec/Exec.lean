@@ -423,7 +423,7 @@ def unsignedWidth : CTy Tm LT → Option Nat
   | _ => none
 
 /-- The current values the holes `hs` name, read where they stand: each
-`now i x` is the content of `x`, which must be whole (`logic.capture`).
+`now i x` is the content of `x`, which must be whole and readable (`logic.capture`).
 They are listed by id. -/
 def nowsHere (S : State Tm LT) (hs : List (Nat × Option String)) : M Tm LT (List (Nat × Tm)) := do
   let g ← get
@@ -431,7 +431,9 @@ def nowsHere (S : State Tm LT) (hs : List (Nat × Option String)) : M Tm LT (Lis
     (err "core.syntax.terms" "a proof or a value is left for elaboration to fill in")
   let vs ← hs.filterMapM fun
     | (i, some x) => match S.lookup x with
-      | some { content := .whole t, .. } => pure (some (i, t))
+      | some { content := .whole t, .. } => do
+        need (canRead K S ⟨.loc x, []⟩) (err "core.check.hold" s!"{x} is held by &mut where its value is read")
+        pure (some (i, t))
       | _ => throw (err "core.syntax.terms" s!"{x} is not whole where its value is read")
     | (_, none) => pure none
   modify fun g => { g with fills := g.fills ++ vs }
@@ -439,7 +441,7 @@ def nowsHere (S : State Tm LT) (hs : List (Nat × Option String)) : M Tm LT (Lis
 
 /-- A type written in a statement, with its current values filled in. -/
 def tyHere (S : State Tm LT) (A : LT) : M Tm LT LT := do
-  let vs ← nowsHere S (O.holesTy A)
+  let vs ← nowsHere K S (O.holesTy A)
   pure (O.fillTy vs A)
 
 /-- A join point's or loop's parameters, their current values read where
@@ -457,14 +459,14 @@ def paramsHere (S : State Tm LT) (listed : List (String × String))
       | (i, some y) => (listed.lookup y).bind fun v => (O.var v).map ((i, ·))
       | _ => none
     modify fun g => { g with fills := g.fills ++ mine }
-    let vs ← nowsHere S (hs.filter (! isListed ·))
+    let vs ← nowsHere K S (hs.filter (! isListed ·))
     pure (x, O.fillTy (mine ++ vs) A)
 
 /-- A term written where a term of type `A` is wanted, with its current
 values filled in and, when it is a hole, the proof found for it
 (`elab.hole`). Whether it checks is left to the caller. -/
 def termHere (S : State Tm LT) (t : Tm) (A : LT) : M Tm LT Tm := do
-  let vs ← nowsHere S (O.holes t)
+  let vs ← nowsHere K S (O.holes t)
   let t := O.fill vs t
   match O.hole? t with
   | some i =>
@@ -488,7 +490,7 @@ def apartFrom (S : State Tm LT) (a : RPlace Tm × Mode) :
       match placeSep K a.1 b.1, us with
       | some .disjoint, us => apartFrom S a rest us
       | some (.given P), u :: us' => do
-        let u ← termHere O S u P
+        let u ← termHere K O S u P
         need (O.hasType S.logic u P) (err "core.check.apart" "the proof does not show the places apart")
         apartFrom S a rest us'
       | some (.given _), [] => throw (err "core.check.apart" "two places overlap and no proof is given")
@@ -538,7 +540,7 @@ def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT ×
     let (Ti, i, _) ← operand S o
     let some w := unsignedWidth Ti | throw (err "core.check.element" "the index is not an unsigned integer")
     let i := K.indexModel w i
-    let pr ← termHere O S pr (K.inBounds i n)
+    let pr ← termHere K O S pr (K.inBounds i n)
     need (O.hasType S.logic pr (K.inBounds i n)) (err "core.check.element" "the index is not shown in bounds")
     pure (rp.push (.elem i), U, .whole (K.elem T t i pr))
   | .range p o1 o2 pr => do
@@ -553,7 +555,7 @@ def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT ×
     need (w <= D.usize) (err "core.check.element" "the range bound type is wider than usize")
     let f := K.indexFits w hi
     let (lo, hi) := (K.indexModel w lo, K.indexModel w hi)
-    let pr ← termHere O S pr (K.rangeIn lo hi n)
+    let pr ← termHere K O S pr (K.rangeIn lo hi n)
     need (O.hasType S.logic pr (K.rangeIn lo hi n)) (err "core.check.element" "the range is not shown in bounds")
     pure (rp.push (.range lo hi), .slice U, .whole (K.range T t lo hi f))
   | .payload p v => do
@@ -699,7 +701,7 @@ def largs (erased : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsP
   | [], [], σ => pure (S, σ, [], [], [])
   | .term t :: as, q :: qs, σ => do
     need (!q.perm) (err "core.check.call" s!"{q.name} is a permission and a term is passed")
-    let t ← termHere O S t (K.subst σ q.ty)
+    let t ← termHere K O S t (K.subst σ q.ty)
     need (O.hasType S.logic t (K.subst σ q.ty))
       (err "core.check.call" s!"the term for {q.name} does not check")
     largs erased S as qs (σ.bind q.name t)
@@ -783,7 +785,7 @@ def noSig : Callee Tm LT → CoreError
 the call stands (`elab.hole`), each at its parameter's type. -/
 def indicesHere (S : State Tm LT) (σ : Inst Tm LT) : List Tm → List (String × LT) → M Tm LT (List Tm)
   | t :: ts, (y, A) :: ps => do
-    let t ← termHere O S t (K.subst σ A)
+    let t ← termHere K O S t (K.subst σ A)
     pure (t :: (← indicesHere S (σ.bind y t) ts ps))
   | ts, _ => pure ts
 
@@ -816,7 +818,7 @@ def jumpArgs (S : State Tm LT) : Inst Tm LT → List (LArg Tm LT) → List (Stri
   | _, [], [] => pure S
   | σ, .term t :: as, (y, A) :: ps => do
     need (!K.isPerm A) (err "core.check.join" s!"{y} is a permission and a term is passed")
-    let t ← termHere O S t (K.subst σ A)
+    let t ← termHere K O S t (K.subst σ A)
     need (O.hasType S.logic t (K.subst σ A)) (err "core.check.join" s!"the proof for {y} does not check")
     jumpArgs S (σ.bind y t) as ps
   | σ, .perm k .val :: as, (y, A) :: ps => do
@@ -984,7 +986,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
   | .term t => do
     let .logical A := dest | throw (err "core.check.assign" "a term requires a logical destination")
     need (!K.isPerm A) (err "core.check.put" "a place of permission type is not assigned")
-    let t ← termHere O S t A
+    let t ← termHere K O S t A
     need (O.hasType S.logic t A) (err "core.check.construct" "the logical field does not check")
     pure (dest, t, S)
   | .use o => operand K D O S o
@@ -1341,8 +1343,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .letE x A t s => do
     need (decide (x ∉ S.names)) (err "core.syntax.statements" s!"the name {x} is not fresh")
     need (!K.isPerm A) (err "core.syntax.terms" "a term never has a permission type")
-    let A ← tyHere O S A
-    let t ← termHere O S t A
+    let A ← tyHere K O S A
+    let t ← termHere K O S t A
     need (O.hasType S.logic t A) (err "core.syntax.terms" s!"the term bound to {x} does not check")
     inRest <| checkStmt sig J (S.addLogic [(x, K.defined A t)]) s
   | .take k p s => do
@@ -1576,7 +1578,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     inRest <| checkStmt sig J (armState K S S1 T t h v (some xs) Us) s
   | .join j listed params body rest => do
     let outer ← takeJumps j
-    let params ← paramsHere O S listed params
+    let params ← paramsHere K O S listed params
     inChild 1 <| checkStmt sig ((j, { listed, params, base := S }) :: J) S rest
     let (U, moved, shaped) ← takeDiffs j
     putJumps j outer
@@ -1586,8 +1588,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some js := J.lookup j | throw (err "core.check.join" s!"no join point {j}")
     arrives K O S j js as
   | .loop l listed params inits exitListed exitParams body rest => do
-    let params ← paramsHere O S listed params
-    let exitParams ← paramsHere O S exitListed exitParams
+    let params ← paramsHere K O S listed params
+    let exitParams ← paramsHere K O S exitListed exitParams
     let head : JoinSig Tm LT := { listed, params, base := S }
     let exit : JoinSig Tm LT := { listed := exitListed, params := exitParams, base := S }
     let outerHead ← takeJumps l
@@ -1664,7 +1666,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (K.isAbort pv.ty) (err "core.check.abort" s!"the permission {k} is not Abort")
     need (!permHeld S k true) (err "core.check.hold" s!"the permission {k} is held by &mut")
   | .absurd t => do
-    let t ← termHere O S t K.falseProp
+    let t ← termHere K O S t K.falseProp
     need (O.hasType S.logic t K.falseProp) (err "core.check.absurd" "the term does not prove False")
   | .endE x s => do
     let some l := S.lookup x | throw (err "core.check.end" s!"no local {x}")
