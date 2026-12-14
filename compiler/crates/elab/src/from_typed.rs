@@ -7460,7 +7460,7 @@ impl<'a> Body<'a> {
         let mut params = self.join_proofs.remove(&j).unwrap_or_default();
         let mut arms = [s1, s2];
         self.join_kept(&j, &mut arms, &mut params)?;
-        let [s1, s2] = arms.map(Arm::close);
+        let [s1, s2] = arms;
         let (rest, written) = if let [arrival] = arrivals.as_slice() {
             // A join outside the case forgets the guard. Keep the join
             // inside the surviving arm, so the checker's existing case
@@ -7474,17 +7474,24 @@ impl<'a> Body<'a> {
                 o,
                 h,
                 continues_on_true: then_arrives,
-                exit,
+                exit: exit.close(),
             });
-            // A bare jump has no arm-local state to close or merge.
-            if matches!(&live.0, c::Stmt::Jump { j: target, args } if target == &j && args.is_empty())
+            // Nested guards introduce no branch locals. Keep them around
+            // the continuation, so a surviving short-circuit path keeps
+            // the facts for every operand it actually tested.
+            if matches!(&live.tail.0, c::Stmt::Jump { j: target, args } if target == &j && args.is_empty())
+                && live
+                    .frames
+                    .iter()
+                    .all(|(_, frame)| matches!(frame, Frame::Guard { .. }))
             {
+                self.seg.frames.extend(live.frames);
                 self.seg.flow = arrival.clone();
                 return Ok(());
             }
-            (live, written)
+            (live.close(), written)
         } else {
-            let (case, children) = bool_case(o, h, s1, s2);
+            let (case, children) = bool_case(o, h, s1.close(), s2.close());
             if arrivals.is_empty() {
                 self.end_with(case, children);
                 return Ok(());
@@ -11303,7 +11310,7 @@ fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
 /// each arm is reached by branches that give it the operands' facts
 /// (`logic.facts.flow`) instead of a joined Bool that forgets them. The arm
 /// reached twice is copied, so this applies only when that arm is a
-/// literal, a local or nothing.
+/// literal, a local, an immediate return of one or nothing.
 fn short_circuit<'e>(
     cond: &'e t::Expr,
     then: &t::Block,
@@ -11351,22 +11358,28 @@ fn short_circuit<'e>(
         };
         return Some((first, block, els.cloned()));
     }
-    if lit(second) == Some(true)
-        && then.stmts.is_empty()
-        && then.tail.as_deref().is_none_or(plain_expr)
-    {
+    if lit(second) == Some(true) && plain_block(then) {
         // `a || b`
         return Some((first, then.clone(), Some(nested(inner_els))));
     }
     None
 }
 
-/// Code that is a literal, a local or nothing: copied, it adds no work.
+fn plain_block(b: &t::Block) -> bool {
+    match (&b.stmts[..], b.tail.as_deref()) {
+        ([], tail) => tail.is_none_or(plain_expr),
+        ([t::Stmt::Expr(e)], None) if matches!(e.kind, t::ExprKind::Return(_)) => plain_expr(e),
+        _ => false,
+    }
+}
+
+/// A simple operand or an immediate return of one. No duplicated calls.
 fn plain_expr(e: &t::Expr) -> bool {
     match &e.kind {
         t::ExprKind::Lit(_) | t::ExprKind::Local(_) => true,
         t::ExprKind::Use { place, .. } => matches!(place.kind, t::ExprKind::Local(_)),
-        t::ExprKind::Block(b) => b.stmts.is_empty() && b.tail.as_deref().is_none_or(plain_expr),
+        t::ExprKind::Block(b) => plain_block(b),
+        t::ExprKind::Return(value) => value.as_deref().is_none_or(plain_expr),
         _ => false,
     }
 }
