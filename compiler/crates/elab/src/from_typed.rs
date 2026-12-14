@@ -7615,15 +7615,13 @@ impl<'a> Body<'a> {
                 })
             }
             K::Index { .. } => unsupported(e.node, "an overloaded index"),
-            // `a[lo..hi]` of a built-in array: the range place, its bound
-            // `lo <= hi && hi <= len` a hole (`elab.element`,
-            // `core.check.element`). A missing start is 0 and a missing end
-            // the array's length. A slice's length waits on the model of
-            // sequences, as for an element.
-            K::IndexRange { base, start, end } => {
-                let t::Ty::Array { len, .. } = self.tys.d.ty(base.ty) else {
-                    return unsupported(e.node, "a range of a slice");
-                };
+            // Core always takes a half-open range with both endpoints.
+            K::IndexRange {
+                base,
+                start,
+                end,
+                proof,
+            } => {
                 let width = self.tys.env.pointer_width;
                 let constant = |n: u64| c::Operand::Const {
                     c: c::Const::Int {
@@ -7633,28 +7631,73 @@ impl<'a> Body<'a> {
                         size: true,
                     },
                 };
-                let length = match len {
-                    t::LenKey::Lit(n) => Some(*n),
-                    t::LenKey::Param(_) => None,
-                };
                 let p = self.place(base)?;
                 let lo = match start {
                     Some(start) => self.operand(start)?,
                     None => constant(0),
                 };
-                let hi = match (end, length) {
+                let hi = match (end, self.tys.d.ty(base.ty)) {
                     (Some(end), _) => self.operand(end)?,
-                    (None, Some(n)) => constant(n),
-                    (None, None) => {
+                    (
+                        None,
+                        t::Ty::Array {
+                            len: t::LenKey::Lit(n),
+                            ..
+                        },
+                    ) => constant(*n),
+                    (None, t::Ty::Slice(_)) => {
+                        let x = self.temp(c::Ty::Int {
+                            width,
+                            signed: false,
+                            size: true,
+                        });
+                        let slot = c::Place::Loc { x };
+                        self.write(slot.clone(), c::RVal::Len { p: p.clone() });
+                        c::Operand::Copy { p: slot }
+                    }
+                    (None, _) => {
                         return unsupported(
                             e.node,
                             "a range to the end of an array of a const length",
                         );
                     }
                 };
-                let id = self.next_id;
-                self.next_id += 1;
-                let proof = self.id(&c::TmTree::Hole { id });
+                let proof = match (start, end, proof) {
+                    (None, Some(_), Some(t::PrimProof::Term(h)))
+                    | (Some(_), None, Some(t::PrimProof::Term(h))) => {
+                        // The written proof covers only the nontrivial
+                        // half. Supply the other half at the actual bound.
+                        use c::tree as tr;
+                        let value = self.logic_term(h)?;
+                        let parts = self.alias_parts();
+                        let mut scope =
+                            logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+                        scope.parts = parts;
+                        let prop = self.tys.proof_type(h, &value, &mut scope)?;
+                        self.next_id = scope.next_id.unwrap_or(self.next_id);
+                        let Some(at) = self.integer_snapshot(&hi) else {
+                            return unsupported(e.node, "a range endpoint without a snapshot");
+                        };
+                        let limit = tr::int_model_of(width, false, at);
+                        let args = if start.is_none() {
+                            [
+                                tr::nat_le(tr::nat(0), limit.clone()),
+                                prop,
+                                tr::app(tr::c("Nat.zero_le", &[]), limit),
+                                value,
+                            ]
+                        } else {
+                            [
+                                prop,
+                                tr::nat_le(limit.clone(), limit.clone()),
+                                value,
+                                tr::app(tr::c("Nat.le.refl", &[]), limit),
+                            ]
+                        };
+                        self.id(&tr::apps(tr::c("And.intro", &[]), args))
+                    }
+                    _ => self.proof_slot(proof.as_ref())?,
+                };
                 Ok(c::Place::Range {
                     p: Box::new(p),
                     lo: Box::new(lo),
@@ -7833,6 +7876,24 @@ impl<'a> Body<'a> {
         self.primitive((g, sig), operands, proof)
     }
 
+    /// The operand already evaluated by the runtime expression.
+    fn integer_snapshot(&mut self, operand: &c::Operand) -> Option<c::TmTree> {
+        use c::tree as tr;
+        match operand {
+            c::Operand::Copy { p } | c::Operand::Move { p } => self.place_snapshot(p),
+            c::Operand::Const {
+                c:
+                    c::Const::Int {
+                        value,
+                        width,
+                        signed,
+                        ..
+                    },
+            } => Some(tr::int_const(*value, *width, *signed)),
+            _ => None,
+        }
+    }
+
     /// Check explicit evidence uniformly in the logical width before
     /// specializing it to the target. The identity function must inhabit
     /// (w : Nat) -> supplied(w) -> required(w) by conversion alone. Core
@@ -7931,19 +7992,7 @@ impl<'a> Body<'a> {
         let required = holes::subst_under(&required, &[(PRED.into(), tr::bound(1))]);
         let mut subst = vec![];
         for ((x, _), operand) in ins.iter().zip(operands) {
-            let snapshot = match operand {
-                c::Operand::Copy { p } | c::Operand::Move { p } => self.place_snapshot(p),
-                c::Operand::Const {
-                    c:
-                        c::Const::Int {
-                            value,
-                            width,
-                            signed,
-                            ..
-                        },
-                } => Some(tr::int_const(*value, *width, *signed)),
-                _ => None,
-            };
+            let snapshot = self.integer_snapshot(operand);
             let Some(snapshot) = snapshot else {
                 return unsupported(p.node, "an arithmetic operand without a snapshot");
             };
