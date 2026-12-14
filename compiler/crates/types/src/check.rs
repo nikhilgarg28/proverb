@@ -2986,7 +2986,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             "==" | "!=" | "<" | "<=" | ">" | ">=" | "===" | "!==" => {
                 let lt = self.check(l, None);
-                self.logic_compare(l.span(), lt, r);
+                self.logic_compare(l.span(), lt, r, op, span);
                 prop
             }
             _ => self.runtime_binary(n, l, r, op, span),
@@ -3045,7 +3045,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The right operand of a comparison in logical code, against the left
     /// one's type: numbers meet at `Nat` or `Int`, anything else compares
     /// with its own type. The right operand's type.
-    fn logic_compare(&mut self, left: Span, lt: Ty, r: Node<'r>) -> Ty {
+    fn logic_compare(&mut self, left: Span, lt: Ty, r: Node<'r>, op: &str, span: Span) -> Ty {
         if self.number(lt).is_some() {
             let rt = self.check(r, None);
             if self.numbers(lt, rt).is_none() {
@@ -3061,7 +3061,42 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 ty: lt,
                 why: self.why(left, Reason::Said("the other operand")),
             };
-            self.check(r, Some(&exp))
+            let before = self.diags.len();
+            let rt = self.check(r, Some(&exp));
+            if matches!(op, "==" | "!=") && !self.errors_since(before) {
+                self.require_model_comparison(lt, op, span);
+            }
+            rt
+        }
+    }
+
+    fn errors_since(&self, start: usize) -> bool {
+        self.diags[start..]
+            .iter()
+            .any(|(_, d)| !d.code.is_warning())
+    }
+
+    /// A parameter and its explicit `ModelOf<T>` projection have the
+    /// same abstract model. Only sameness is available without a bound
+    /// (types.logical.model.structural, logic.eq.equiv).
+    fn require_model_comparison(&mut self, ty: Ty, op: &str, span: Span) {
+        let parameter = match self.kind(ty) {
+            Kind::Associated(id, _, args)
+                if Some(id) == self.cx.sigs.model_trait && self.tys.list(args).len() == 1 =>
+            {
+                self.tys.at(args, 0)
+            }
+            _ => ty,
+        };
+        if matches!(self.kind(parameter), Kind::Param(_))
+            && !self.comparable(parameter, false, &mut Vec::new()).0
+        {
+            self.no_operator(
+                op,
+                span,
+                parameter,
+                "this comparison needs a bound such as `PartialEq`. Use `===` or `!==` for sameness",
+            );
         }
     }
 

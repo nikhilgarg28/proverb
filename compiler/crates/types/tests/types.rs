@@ -467,6 +467,44 @@ fn accessor_result_modes_agree_without_body_retention() {
 }
 
 #[test]
+fn abstract_model_equivalence_requires_comparison_evidence() {
+    let source = "use std::cmp::{PartialEq, Ord};
+        use std::logical::ModelOf;
+        fn plain<T>(a: &T, b: &T) needs(@(a == b)) {}
+        fn inverse<T>(a: &T, b: &T) needs(@(a != b)) {}
+        fn chain<T>(a: &T, b: &T) needs(@(a === b == a)) {}
+        logic fn projected<T>(a: ModelOf<T>, b: ModelOf<T>) -> Prop { a == b }
+        fn same<T>(a: &T, b: &T) needs(@(a === b), @(a !== b)) {}
+        fn bounded<T: PartialEq>(a: &T, b: &T) needs(@(a == b)) {}
+        fn inherited<T: Ord>(a: &T, b: &T) needs(@(a != b)) {}
+        logic fn projected_bound<T: PartialEq>(a: ModelOf<T>, b: ModelOf<T>) -> Prop { a == b }";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    for checked in [check(&resolved, 1), check_with_locals(&resolved, 4)] {
+        let shown = checked.render(&resolved);
+        assert_eq!(checked.errors(), 4, "{shown}");
+        assert_eq!(shown.matches("error[P0206]").count(), 4, "{shown}");
+        for site in ["fn plain<", "fn inverse<", "fn chain<", "fn projected<"] {
+            assert!(shown.contains(site), "{shown}");
+        }
+    }
+
+    for (src, code) in [
+        (
+            "trait PartialEq {} fn f<T: PartialEq>(a: &T, b: &T) needs(@(a == b)) {}",
+            "P0206",
+        ),
+        ("fn f<T>(a: &T) needs(@(a == true)) {}", "P0200"),
+    ] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(src));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let shown = checked.render(&resolved);
+        assert_eq!(checked.errors(), 1, "{shown}");
+        assert!(shown.contains(code), "{shown}");
+    }
+}
+
+#[test]
 fn generic_call_requirements_are_checked_with_and_without_body_retention() {
     let source = include_str!("ui/generic-requirements/app/main.prvb");
     let resolved = resolve(PackageSource::from_example(source));
