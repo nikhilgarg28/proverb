@@ -3056,7 +3056,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if self.numbers(lt, rt).is_none() {
                 let exp = Exp {
                     ty: lt,
-                    why: self.why(left, Reason::Said("the other operand")),
+                    why: self.why(left, Reason::Said("this side determines the expected type")),
                 };
                 self.expect(r, rt, Some(&exp));
             }
@@ -3064,7 +3064,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             let exp = Exp {
                 ty: lt,
-                why: self.why(left, Reason::Said("the other operand")),
+                why: self.why(left, Reason::Said("this side determines the expected type")),
             };
             self.check(r, Some(&exp))
         };
@@ -8985,7 +8985,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match op.as_str() {
             "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" => {
                 let lt = self.check(l, None);
-                if self.operands(&op, span, (l.span(), "the other operand"), lt, r) {
+                if self.operands(&op, span, (l.span(), "this side determines the expected type"), lt, r) {
                     // the difference of two naturals can be negative
                     if op == "-" && self.kind(lt) == Kind::Nat {
                         self.mk(Kind::LogicInt)
@@ -9017,7 +9017,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let lt = self.check(l, None);
                 let exp = Exp {
                     ty: lt,
-                    why: self.why(l.span(), Reason::Said("the other operand")),
+                    why: self.why(l.span(), Reason::Said("this side determines the expected type")),
                 };
                 self.check(r, Some(&exp));
                 self.comparisons.push((n.index(), n.index(), span, lt));

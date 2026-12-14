@@ -90,7 +90,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             } else {
                 let exp = Exp {
                     ty: lt,
-                    why: self.why(left, Reason::Said("the other operand")),
+                    why: self.why(left, Reason::Said("this side determines the expected type")),
                 };
                 let rt = self.check(r, Some(&exp));
                 self.comparisons.push((link.key, n.index(), link.span, lt));
