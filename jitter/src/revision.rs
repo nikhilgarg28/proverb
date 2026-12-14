@@ -2,7 +2,7 @@
 use crate::{Function, Key, Program, valid_name};
 use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 /// Storage defined once in an isolated image, before any guest object
 /// can link. Each test inherits its own copy on write. The name excludes
@@ -12,6 +12,14 @@ pub struct Zeroed {
     pub name: String,
     pub bytes: usize,
     pub align: usize,
+}
+
+/// Relocation-free data shared by all objects of one revision. Initial
+/// bytes travel only to the parent image. Guest writes in a forked test
+/// remain private to that test.
+pub struct Initializer {
+    pub align: usize,
+    pub bytes: Vec<u8>,
 }
 
 /// Identity must be unique within an image cache, including target configuration.
@@ -26,6 +34,13 @@ pub trait Revision: Send + Sync + 'static {
     /// Writable globals required by this image, including runtime state.
     fn zeroed(&self) -> &[Zeroed] {
         &[]
+    }
+
+    /// Keys share the same namespace as zeroed storage. Readers must
+    /// include the layout in their ABI inputs.
+    fn initialized(&self) -> &BTreeMap<String, Initializer> {
+        static EMPTY: BTreeMap<String, Initializer> = BTreeMap::new();
+        &EMPTY
     }
 
     /// Adapters with a declaration index can batch this without loading bodies.
@@ -63,6 +78,10 @@ impl Snapshot {
         self.0.zeroed()
     }
 
+    pub(crate) fn initialized(&self) -> &BTreeMap<String, Initializer> {
+        self.0.initialized()
+    }
+
     pub fn id(&self) -> Key {
         self.0.id()
     }
@@ -97,7 +116,8 @@ impl Snapshot {
             }
             if let Some(name) = import.strip_prefix("jitter_data_") {
                 ensure!(
-                    self.zeroed().iter().any(|d| d.name == name),
+                    self.zeroed().iter().any(|d| d.name == name)
+                        || self.initialized().contains_key(name),
                     "undeclared image data {name}"
                 );
                 continue;

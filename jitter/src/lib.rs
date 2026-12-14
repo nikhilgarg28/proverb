@@ -10,7 +10,7 @@ mod revision;
 #[cfg(test)]
 mod scheduler_tests;
 pub use jitter_store as store;
-pub use revision::{Revision, Snapshot, Zeroed};
+pub use revision::{Initializer, Revision, Snapshot, Zeroed};
 mod timing;
 use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
