@@ -613,6 +613,32 @@ mod tests {
     }
 
     #[test]
+    fn restated_contracts_transport_proofs_only_at_the_interface() {
+        let text = r#"
+trait Test {
+    logic fn pred(n: Nat) -> Prop;
+    logic fn law(n: Nat, h: @(Self::pred(n))) -> @(Self::pred(n));
+    fn read(&mut self) -> (n: usize) gives(@(Self::pred(n)));
+}
+struct S {}
+impl Test for S {
+    logic fn pred(n: Nat) -> Prop { n === 7 }
+    logic fn law(n: Nat, h: @(unfold!(Self::pred(n)))) -> @(unfold!(Self::pred(n))) { h }
+    fn read(&mut self) -> (n: usize) gives(@(unfold!(Self::pred(n)))) { 7 }
+}
+ "#;
+        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let own = own_trees(&resolved, &checked).expect("typed trees");
+        let st = &mut c::new_store();
+        let env = Env::empty(64).source(&own).with(st, &own);
+        let (p, _) = elaborate_program_with_origins(st, &env, &own).expect("restated contract");
+        crate::from_typed::fill_holes(st, &mut p.after(c::prelude())).unwrap();
+    }
+
+    #[test]
     fn selecting_a_trait_member_does_not_open_its_body() {
         let source = "trait Value { logic fn value() -> Nat; }
             struct S {}
