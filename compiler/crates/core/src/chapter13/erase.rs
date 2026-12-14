@@ -212,7 +212,7 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
 
 /// Visit the statements of each chain in source order. Recurse only
 /// into nested chains, carrying the path used for source diagnostics.
-pub(crate) fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
+pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
     fn walk<'s>(mut s: &'s Stmt, path: &mut Vec<u32>, visit: &mut impl FnMut(&'s Stmt, &[u32])) {
         path.push(0);
         loop {

@@ -452,39 +452,9 @@ impl Specialization {
 /// The number of statements in a body: every statement form counts one,
 /// with the statements nested in it.
 pub fn statement_count(s: &c::Stmt) -> usize {
-    use c::Stmt as S;
-    1 + match s {
-        S::Var { rest, .. }
-        | S::Assign { rest, .. }
-        | S::LetE { rest, .. }
-        | S::Take { rest, .. }
-        | S::Put { rest, .. }
-        | S::Unpack { rest, .. }
-        | S::Destruct { rest, .. }
-        | S::Pack { rest, .. }
-        | S::Select { rest, .. }
-        | S::SelectVal { rest, .. }
-        | S::EndE { rest, .. }
-        | S::Clear { rest, .. }
-        | S::Hold { rest, .. }
-        | S::HoldCall { rest, .. }
-        | S::Release { rest, .. }
-        | S::Enter { rest, .. }
-        | S::OpenAny { body: rest, .. }
-        | S::AnyHold { rest, .. } => statement_count(rest),
-        S::Case { arms, .. } => arms.iter().map(|(_, (_, b))| statement_count(b)).sum(),
-        S::CasePlace { arms, .. } => arms.iter().map(|(_, b)| statement_count(b)).sum(),
-        S::Join { body, rest, .. } | S::Loop { body, rest, .. } => {
-            statement_count(body) + statement_count(rest)
-        }
-        S::Jump { .. }
-        | S::Continue { .. }
-        | S::Break { .. }
-        | S::Ret { .. }
-        | S::RetPlaces { .. }
-        | S::Abort { .. }
-        | S::Absurd { .. } => 0,
-    }
+    let mut count = 0;
+    c::erase::statements(s, |_, _| count += 1);
+    count
 }
 
 /// Erase a checked chapter 13 program for `target`, specializing every
