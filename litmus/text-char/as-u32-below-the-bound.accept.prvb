@@ -1,0 +1,9 @@
+//~ question: Does `c as u32` keep the char's scalar value, so its result is at most 0x10FFFF?
+//~ spec: types.logical.snapshot, core.syntax.types, core.check.prim
+//~ rfc: 0078
+
+fn code(c: char) -> (r: u32)
+    gives(@(r <= 1114111))
+{
+    c as u32
+}
