@@ -671,59 +671,57 @@ impl Env {
             decls.iter().map(|d| (d.path_of(d.path), d)).collect();
         // A trait is built after the traits of its `where` bounds, whose
         // interfaces its own names (`gen.trait.where`).
-        let mut pending: Vec<&t::TypedDecl> = decls
+        let traits: Vec<_> = decls
             .iter()
-            .filter(|d| matches!(d.kind, t::DeclKind::Trait(_)))
+            .filter_map(|d| match &d.kind {
+                t::DeclKind::Trait(tr) => Some((d, tr)),
+                _ => None,
+            })
             .collect();
-        while !pending.is_empty() {
-            let waiting: BTreeSet<&str> = pending.iter().map(|d| d.path_of(d.path)).collect();
-            let (mut ready, later): (Vec<&t::TypedDecl>, Vec<_>) = pending.iter().partition(|d| {
-                let t::DeclKind::Trait(tr) = &d.kind else {
-                    return true;
-                };
+        for (d, _) in order::rounds(
+            &traits,
+            |(d, _)| d.path_of(d.path),
+            |(d, tr)| {
                 tr.wheres
                     .iter()
-                    .all(|w| !waiting.contains(d.path_of(w.bound.r#trait)))
-            });
-            // a cycle of `where` bounds: built without the interfaces it
-            // waits for, whose bounds then do not lower
-            if ready.is_empty() {
-                ready = later.clone();
+                    .map(|w| d.path_of(w.bound.r#trait))
+                    .collect()
+            },
+        ) {
+            if let Some(i) = build_interface(&mut env, d, &by_path) {
+                env.interfaces.insert(d.path_of(d.path).to_string(), i);
             }
-            for d in &ready {
-                if let Some(i) = build_interface(&mut env, d, &by_path) {
-                    env.interfaces.insert(d.path_of(d.path).to_string(), i);
-                }
-            }
-            let done: BTreeSet<&str> = ready.iter().map(|d| d.path_of(d.path)).collect();
-            pending.retain(|d| !done.contains(d.path_of(d.path)));
         }
         // The witness of each implementation of a trait with logical members,
         // with its associated types' snapshot types, for its declaration and
         // for the calls that pass it.
         // An implementation's witness may hold those of the implementations
         // meeting its trait's `where` bounds: built in rounds.
-        loop {
-            let mut found = vec![];
-            for d in decls {
+        let mut pending: Vec<_> = decls
+            .iter()
+            .filter_map(|d| {
                 let t::DeclKind::Impl(i) = &d.kind else {
-                    continue;
+                    return None;
                 };
-                let Some(tr) = &i.r#trait else {
-                    continue;
-                };
+                let tr = i.r#trait.as_ref()?;
+                let iface = env.interfaces.get(d.path_of(tr.r#trait))?;
+                Some((d, i, tr, iface))
+            })
+            .collect();
+        while !pending.is_empty() {
+            let mut found = vec![];
+            pending.retain(|&(d, i, tr, iface)| {
                 let path = d.path_of(d.path);
                 if env.witnesses.contains_key(path) {
-                    continue;
+                    return false;
                 }
-                let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) else {
-                    continue;
-                };
                 let tys = Types::new(&env, d);
-                if let Ok(w) = tys.witness(d.node, iface, i, tr) {
-                    found.push((path.to_string(), w));
-                }
-            }
+                let Ok(w) = tys.witness(d.node, iface, i, tr) else {
+                    return true;
+                };
+                found.push((path.to_string(), w));
+                false
+            });
             if found.is_empty() {
                 break;
             }

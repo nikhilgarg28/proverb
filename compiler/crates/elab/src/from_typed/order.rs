@@ -91,6 +91,42 @@ impl AdmissionOrder {
     }
 }
 
+/// Trait interfaces observe complete rounds in source order. If a cycle
+/// stalls the pass, try all remaining declarations once in source order.
+/// As in the source scan, a ready declaration retires its entire name.
+pub(super) fn rounds<T: Copy>(
+    items: &[T],
+    name: impl Fn(&T) -> &str,
+    uses: impl Fn(&T) -> BTreeSet<&str>,
+) -> Vec<T> {
+    let mut order = AdmissionOrder::new(items.iter().map(&name), 0);
+    for item in items {
+        order.push(uses(item));
+    }
+    let mut sorted = Vec::with_capacity(items.len());
+    while !order.ready.is_empty() {
+        let start = sorted.len();
+        for i in std::mem::take(&mut order.ready) {
+            let item = items[i];
+            if order.names.contains_key(name(&item)) {
+                sorted.push(item);
+            }
+        }
+        for item in &sorted[start..] {
+            order.resolve(name(item));
+        }
+    }
+    if !order.names.is_empty() {
+        sorted.extend(
+            items
+                .iter()
+                .filter(|item| order.names.contains_key(name(item)))
+                .copied(),
+        );
+    }
+    sorted
+}
+
 /// Take the first unblocked item in source order. Duplicate producers
 /// block a name until the last one is submitted.
 pub(super) fn ordered<T>(
@@ -120,6 +156,41 @@ pub(super) fn ordered<T>(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn interface_rounds_match_source_scan_on_every_four_node_graph() {
+        let names = ["a", "b", "c", "d"];
+        for edges in 0..=u16::MAX {
+            let mut pending = vec![0usize, 1, 2, 3];
+            let uses = |i: usize, j: usize| edges & (1 << (4 * i + j)) != 0;
+            let actual = rounds(
+                &pending,
+                |&i| names[i],
+                |&i| (0..4).filter(|&j| uses(i, j)).map(|j| names[j]).collect(),
+            );
+            let mut expected = Vec::new();
+            while !pending.is_empty() {
+                let start = expected.len();
+                expected.extend(
+                    pending
+                        .iter()
+                        .copied()
+                        .filter(|&i| pending.iter().all(|&j| !uses(i, j))),
+                );
+                if expected.len() == start {
+                    expected.extend(pending);
+                    break;
+                }
+                pending.retain(|i| !expected[start..].contains(i));
+            }
+            assert_eq!(actual, expected, "graph {edges:016b}");
+        }
+        let items = [("a", "b"), ("a", "base"), ("b", "a"), ("a", "external")];
+        assert_eq!(
+            rounds(&items, |i| i.0, |i| BTreeSet::from([i.1])),
+            [items[1], items[3], items[2]]
+        );
+    }
 
     #[test]
     fn every_four_node_graph_matches_first_ready_including_cycles() {
