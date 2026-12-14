@@ -1,12 +1,12 @@
 //! Retain raw per-declaration products. Linking trait members, admitting
 //! definitions, solving signature holes and checking bodies all happen
 //! after this point, including on a hit.
-use super::{Elaborated, Env, R, c, elaborate_with_reads, t};
+use super::{Bindings, Elaborated, Env, R, c, elaborate_with_reads, t};
 use proverb_core::intern::FxMap;
 use proverb_store::terms::{Layer, Store};
 use proverb_types::identity::Identities;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Default)]
 pub struct ElaborationCache {
@@ -114,9 +114,17 @@ impl<'a> From<&'a mut ElaborationCache> for Replay<'a> {
 
 // Dense slots belong to one immutable snapshot. No worker locks the
 // declaration map or reads term IDs out of the previous store.
+enum Prepared {
+    Hit(Box<Elaborated>),
+    // Move the bindings to exactly one elaboration worker. Never wait
+    // for another job: the slot is filled before dispatch.
+    Changed(Box<Mutex<Option<Bindings>>>),
+    Miss,
+}
+
 struct Staged {
     snapshot: Arc<()>,
-    slots: Vec<OnceLock<Option<Box<Elaborated>>>>,
+    slots: Vec<OnceLock<Prepared>>,
     duplicate: AtomicBool,
 }
 
@@ -131,8 +139,14 @@ impl Staged {
 
     fn prepare(&self, old: &Snapshot, key: [u8; 32], tree: &t::TypedDecl) {
         if let Some(entry) = old.items.get(&key) {
-            let hit = (entry.input == *tree).then(|| Box::new(entry.output.clone()));
-            if self.slots[entry.slot].set(hit).is_err() {
+            let product = if entry.input == *tree {
+                Prepared::Hit(Box::new(entry.output.clone()))
+            } else if let t::DeclKind::Fn(f) = &tree.kind {
+                Prepared::Changed(Box::new(Mutex::new(Some(Bindings::new(tree, f)))))
+            } else {
+                Prepared::Miss
+            };
+            if self.slots[entry.slot].set(product).is_err() {
                 // A key that routes two trees cannot identify a result.
                 self.duplicate.store(true, Ordering::Relaxed);
             }
@@ -247,6 +261,7 @@ pub(super) fn deliver(
             if schedule.requests.is_some() {
                 keys.push(identity);
             }
+            let mut bindings = None;
             let hit = old.items.remove(&identity).and_then(|mut entry| {
                 // A prepared result belongs to this exact source occurrence.
                 let prepared = slots
@@ -255,11 +270,15 @@ pub(super) fn deliver(
                     .and_then(|slots| slots[entry.slot].take());
                 entry.slot = i;
                 let output = match prepared {
-                    Some(hit) => {
-                        let item = hit?;
+                    Some(Prepared::Hit(item)) => {
                         streamed += 1;
                         Some(item)
                     }
+                    Some(Prepared::Changed(locals)) => {
+                        bindings = Some(locals);
+                        return None;
+                    }
+                    Some(Prepared::Miss) => return None,
                     None if entry.input == *d => None,
                     None => return None,
                 };
@@ -269,7 +288,7 @@ pub(super) fn deliver(
                 if schedule.requests.is_some() {
                     positions.insert(identity, missing.len());
                 }
-                missing.push(i);
+                missing.push((i, bindings));
             }
             ready.push(hit);
         }
@@ -289,7 +308,7 @@ pub(super) fn deliver(
     } else {
         decls.len()
     };
-    let index = |j: usize| if previous.is_some() { missing[j] } else { j };
+    let index = |j: usize| if previous.is_some() { missing[j].0 } else { j };
     let mut next = FxMap::default();
     if cache.is_some() {
         next.reserve(decls.len());
@@ -338,8 +357,18 @@ pub(super) fn deliver(
             |j| {
                 let mut own = Store::over_sealed(shared.clone());
                 let reads = Definitions::default();
-                elaborate_with_reads(&mut own, env, &decls[index(j)], tracking.then_some(&reads))
-                    .map(|item| (own, item, reads.into_inner()))
+                let bindings = missing
+                    .get(j)
+                    .and_then(|(_, slot)| slot.as_ref())
+                    .and_then(|slot| slot.lock().unwrap().take());
+                elaborate_with_reads(
+                    &mut own,
+                    env,
+                    &decls[index(j)],
+                    tracking.then_some(&reads),
+                    bindings,
+                )
+                .map(|item| (own, item, reads.into_inner()))
             },
             |j, result| {
                 let (own, mut item, definitions) = result?;
@@ -450,7 +479,7 @@ mod tests {
                 .staged
                 .iter()
                 .flat_map(|s| &s.slots)
-                .filter(|s| matches!(s.get(), Some(Some(_))))
+                .filter(|s| matches!(s.get(), Some(Prepared::Hit(_))))
                 .count();
             assert_eq!(hits, expected);
             exported
@@ -498,6 +527,14 @@ mod tests {
         check(&mut cache, &mut st, &original, duplicate, 64, 3, 0);
         let delayed = prepare(&cache, &original, 3);
         let change = prepare(&cache, &edited, 2);
+        let slots = &change.staged.as_ref().unwrap().slots;
+        assert_eq!(
+            slots
+                .iter()
+                .filter(|s| matches!(s.get(), Some(Prepared::Changed(_))))
+                .count(),
+            1
+        );
         check(&mut cache, &mut st, &edited, change, 64, 2, 2);
         // The slots of the two snapshots have the same numbers. Only
         // unchanged declarations are still reusable by comparison.
