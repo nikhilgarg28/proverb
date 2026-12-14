@@ -1,0 +1,6 @@
+error[P0312]: cannot prove `b != 0`
+ --> main.prvb:1:33
+  |
+1 | fn rem(x: u32, d: u32) -> u32 { x % d }
+  |                                 ^^^^^ here
+help: Here `a` and `b` are the left and right operands. Pass a proof of this proposition with `by`.
