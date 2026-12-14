@@ -1466,18 +1466,26 @@ fn explicit_abort_is_divergent_and_distinct_from_an_ordinary_call() {
         "main.prvb",
         r#"fn abort() -> u32 { 7u32 }
 fn ordinary() -> u32 { abort() }
-fn statement() -> u32 { abort!(); }
-fn initializer() -> u32 { let x: u32 = abort!(); }
-fn result() -> u32 { return abort!(); }
+fn statement() -> u32 needs(&Abort) { abort!(); }
+fn initializer() -> u32 needs(&Abort) { let x: u32 = abort!(); }
+fn result() -> u32 needs(&Abort) { return abort!(); }
 fn identity(x: u32) -> u32 { x }
-fn argument() -> u32 { identity(abort!()) }
-fn main() -> u32 {
+fn argument() -> u32 needs(&Abort) { identity(abort!()) }
+fn main() -> u32 needs(Abort) {
     if ordinary() == 7u32 { argument() } else { 0u32 }
 }
 "#,
     );
     for backend in backends() {
-        success(w.run(&["build", "main.prvb", "--backend", backend, "-o", "aborting"]));
+        success(w.run(&[
+            "build",
+            "--chapter13",
+            "main.prvb",
+            "--backend",
+            backend,
+            "-o",
+            "aborting",
+        ]));
         let status = Command::new(w.0.join("aborting"))
             .current_dir(&w.0)
             .status()
@@ -4243,13 +4251,13 @@ pub fn value() -> u32 { 42u32 }
 
     w.write(
         "app/src/main.prvb",
-        "fn main() { assert(hal::value() == 42u32); }",
+        "fn main() needs(Abort) { assert(hal::value() == 42u32); }",
     );
     manifest("dependencies", "");
-    let missing = w.run(&["run", "app", "--bin", "app"]);
+    let missing = w.run(&["run", "--chapter13", "app", "--bin", "app"]);
     assert!(!missing.status.success() && text(&missing).contains("P0905"));
     manifest("dependencies", ", trusted = \"=1.4.2\"");
-    success(w.run(&["run", "app", "--bin", "app"]));
+    success(w.run(&["run", "--chapter13", "app", "--bin", "app"]));
 
     // Approval cannot supply a foreign runtime binding.
     w.write(
@@ -4259,7 +4267,7 @@ use "time.h" { trusted "matches the documented clock interface" fn clock() -> i6
 pub fn value() -> u32 { if clock() == 0i64 { 0u32 } else { 42u32 } }
 "#,
     );
-    let unsupported = w.run(&["check", "app", "--bin", "app"]);
+    let unsupported = w.run(&["check", "--chapter13", "app", "--bin", "app"]);
     assert!(
         !unsupported.status.success()
             && text(&unsupported)
