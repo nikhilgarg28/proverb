@@ -1142,3 +1142,49 @@ fn associated_permissions_require_the_interfaces_fungible_bound() {
         }
     }
 }
+
+#[test]
+fn required_members_are_checked_even_in_an_unused_implementation() {
+    let (std, types) = prefix();
+    let target = proverb_target::Target::host();
+    let interface = "trait Value { type T; fn load(&self) -> u32; fn more(&self) -> u32 { 1u32 } }";
+    let mut rendered = String::new();
+    for (decl, body, errors) in [
+        (interface, "", 1),
+        (interface, "..", 0),
+        (interface, "type T; fn load(&self) -> u32 { 1u32 }", 1),
+        (interface, "type T = u32; fn load(&self) -> u32 { 1u32 }", 0),
+        ("trait Value { type T = u32; }", "", 0),
+        (
+            "// file: trait.prvb\npub(mod) trait Value { type T; }\n// file: impl.prvb\n",
+            "",
+            1,
+        ),
+    ] {
+        let source = format!("{decl}\nstruct S {{}}\nimpl Value for S {{ {body} }}");
+        let sources = PackageSource::from_example(&source);
+        let parsed = parse_all(&sources, 1);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
+        assert_eq!(
+            batch.errors(),
+            errors,
+            "{source}\n{}",
+            batch.render(&resolved)
+        );
+        rendered.push_str(&batch.render(&resolved));
+        let (checked, _) = proverb_types::check_for_export(types, &resolved, 4, target, None);
+        assert_eq!(checked.render(&resolved), batch.render(&resolved));
+        if errors != 0 {
+            assert!(proverb_types::typed_out::into_trees(&resolved, checked).is_empty());
+        }
+    }
+    let mut wrong = vec![];
+    recorded(
+        &here().join("tests/required-members.txt"),
+        &format!("{}\n", rendered.trim_end()),
+        &mut wrong,
+    );
+    assert!(wrong.is_empty(), "{rendered}");
+}

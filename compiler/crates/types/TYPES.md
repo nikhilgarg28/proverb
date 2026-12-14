@@ -239,6 +239,13 @@ unrepresented; they require later elaboration diagnostics. Associated arguments
 of declared bounds can normalize without changing the provenance of that evidence
 or exposing the output of an abstract declared trait application.
 
+The member check reports missing associated types and required methods at
+the implementation header (P0225), with labels on their declarations. It
+runs even for unused implementations. Explicitly elided item lists in
+examples leave completeness to later checks. A default in the trait
+satisfies this presence check. Lowering default associated types is
+still incomplete.
+
 The Lean frontend independently reads CST metadata into its query model. Its
 comparisons remain differential tests, not a source-to-core preservation proof.
 
@@ -255,7 +262,7 @@ comparisons remain differential tests, not a source-to-core preservation proof.
 - Whether a generic parameter's bounds give the operators and methods
   used on it: on a value of a generic type, bound-dependent operations remain incomplete; direct abstract field access is rejected.
 - Exhaustiveness below the top level of a pattern.
-- That a trait's implementation matches the trait.
+- Full agreement between a trait and its implementation, including logical contracts.
 
 ## Messages
 
