@@ -695,7 +695,9 @@ fn one_elab(dir: &Path, threads: usize, runs: usize) -> bool {
             return false;
         }
     };
-    let sources = vec![source];
+    // Resolve language names such as Discard just as generate() does.
+    // Only the package's own typed declarations enter measured_elab.
+    let sources = proverb_resolve::with_std(vec![source]);
     let parsed = proverb_resolve::parse_all(&sources, threads);
     let resolved = proverb_resolve::resolve_parsed(sources, parsed, threads);
     let mut best = f64::MAX;
@@ -1213,6 +1215,18 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_workloads_resolve_language_names_in_the_package_runner() {
+        let dir = std::env::temp_dir().join(format!("proverb-elab-bench-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("main.prvb");
+        fs::write(&path, source_program(1, &SPECS[0])).unwrap();
+        let ok = one_elab(&dir, 2, 1);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+        assert!(ok);
+    }
 
     #[test]
     fn generated_workloads_verify_and_erase_after_serialization() {
