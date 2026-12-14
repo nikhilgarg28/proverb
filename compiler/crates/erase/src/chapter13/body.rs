@@ -13,7 +13,7 @@ use proverb_core::intern::FxMap;
 mod shared;
 
 use super::ty::{RTy, Subst, bind};
-use super::{Cx, Instance, Kind, trait_decl, unsupported};
+use super::{Cx, Instance, InstanceKey, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
 pub(crate) use shared::{Constraints, byte_ptr, thunk_abi};
@@ -73,7 +73,7 @@ struct Fx<'a, 'p> {
     types: Vec<RTy>,
     type_ids: FxMap<RTy, usize>,
     callees: Vec<Instance>,
-    callee_ids: FxMap<(String, Vec<RTy>), usize>,
+    callee_ids: FxMap<InstanceKey, usize>,
     names: FxMap<String, Bind>,
     labels: FxMap<String, usize>,
     next_label: usize,
@@ -147,7 +147,10 @@ impl Fx<'_, '_> {
             .iter()
             .map(|t| self.rty(t))
             .collect::<Result<Vec<_>>>()?;
-        let key = (name.to_string(), rts);
+        let key = InstanceKey::Function {
+            name: name.to_string(),
+            arguments: rts,
+        };
         if let Some(id) = self.callee_ids.get(&key) {
             return Ok(*id);
         }
@@ -155,7 +158,6 @@ impl Fx<'_, '_> {
             name: name.to_string(),
             types,
             key: key.clone(),
-            kind: Kind::Instance,
         });
         self.callee_ids.insert(key, self.callees.len() - 1);
         Ok(self.callees.len() - 1)
@@ -644,7 +646,7 @@ impl Fx<'_, '_> {
 
     /// The instance of the drop glue of the closed type `t`.
     fn glue(&mut self, t: &Ty) -> Result<usize> {
-        let key = (crate::chapter13::GLUE.to_string(), vec![self.rty(t)?]);
+        let key = InstanceKey::Glue(self.rty(t)?);
         if let Some(id) = self.callee_ids.get(&key) {
             return Ok(*id);
         }
@@ -652,7 +654,6 @@ impl Fx<'_, '_> {
             name: crate::chapter13::GLUE.to_string(),
             types: vec![t.clone()],
             key: key.clone(),
-            kind: Kind::Glue,
         });
         self.callee_ids.insert(key, self.callees.len() - 1);
         Ok(self.callees.len() - 1)
@@ -1984,10 +1985,11 @@ impl<'a, 'p> Fx<'a, 'p> {
 
 /// The name of a function at type arguments.
 pub(crate) fn instance_name(inst: &Instance) -> String {
-    if inst.key.1.is_empty() {
+    let types = inst.key.displayed_arguments();
+    if types.is_empty() {
         inst.name.clone()
     } else {
-        let args: Vec<String> = inst.key.1.iter().map(|t| t.to_string()).collect();
+        let args: Vec<String> = types.iter().map(|t| t.to_string()).collect();
         format!("{}<{}>", inst.name, args.join(", "))
     }
 }
@@ -1995,16 +1997,20 @@ pub(crate) fn instance_name(inst: &Instance) -> String {
 /// Lower one instance: the work item. `shared` says to compile a generic
 /// function at its type arguments as an adapter to its shared body.
 pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowered> {
-    match &inst.kind {
-        Kind::Shared => return shared::lower_shared(cx, inst),
-        Kind::Thunk { r#trait, member } => return shared::lower_thunk(cx, inst, r#trait, *member),
-        Kind::Glue => return lower_glue(cx, inst),
-        Kind::RecordDrop => return lower_record_drop(cx, inst),
-        Kind::SharedGlue => return shared::lower_shared_glue(cx, inst),
-        Kind::Instance if shared && !inst.types.is_empty() => {
+    match &inst.key {
+        InstanceKey::Shared(_) => return shared::lower_shared(cx, inst),
+        InstanceKey::Thunk {
+            r#trait, member, ..
+        } => return shared::lower_thunk(cx, inst, r#trait, member),
+        InstanceKey::Glue(_) => return lower_glue(cx, inst),
+        InstanceKey::RecordDrop(_) => return lower_record_drop(cx, inst),
+        InstanceKey::SharedNamedGlue(_) | InstanceKey::SharedTupleGlue(_) => {
+            return shared::lower_shared_glue(cx, inst);
+        }
+        InstanceKey::Function { .. } if shared && !inst.types.is_empty() => {
             return shared::lower_adapter(cx, inst);
         }
-        Kind::Instance => {}
+        InstanceKey::Function { .. } => {}
     }
     let sig = cx
         .fns

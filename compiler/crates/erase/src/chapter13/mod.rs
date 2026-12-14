@@ -35,7 +35,7 @@ mod link;
 mod live;
 pub use live::{LiveSession, PendingRevision, Revision};
 mod request;
-pub use request::{DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
+pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
 pub use ty::RTy as RuntimeType;
 mod ty;
 
@@ -232,37 +232,51 @@ impl<'p> Cx<'p> {
 pub(crate) struct Instance {
     pub(crate) name: String,
     pub(crate) types: Vec<c::Ty>,
-    /// The identity of the instance: its name and the runtime types of its
-    /// arguments.
-    pub(crate) key: (String, Vec<ty::RTy>),
-    pub(crate) kind: Kind,
+    pub(crate) key: InstanceKey,
 }
 
-/// What an instance is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Kind {
-    /// A function at its type arguments: the generic body specialized, or
-    /// an adapter to the shared body, as the policy says.
-    Instance,
-    /// The shared body of a generic function (`name`, no types).
-    Shared,
-    /// The entry of the member table of `trait` at the concrete type
-    /// `types[0]` for its `member`th runtime member: the member's
-    /// implementation, called through the shared ABI.
-    Thunk { r#trait: String, member: usize },
-    /// The drop glue of the concrete type `types[0]`: a function of one
-    /// `&mut` parameter that ends the value it points to
-    /// (`core.ctx.drop`).
-    Glue,
-    /// The drop entry of the type record of the concrete type `types[0]`,
-    /// `fn(record: *u8, value: *u8)`: its drop glue on the value; with no
-    /// types, the entry of every type with no cleanup, which does nothing.
-    RecordDrop,
-    /// The shared glue of the constructor of the struct, enum or tuple type
-    /// `types[0]`, its arguments type parameters: the drop entry of the
-    /// records a shared body makes for its dynamic types
-    /// (`body::shared::lower_shared_glue`).
-    SharedGlue,
+/// A runtime symbol, independent of display syntax, discovery order,
+/// store IDs and the position of a method in its table. An adapter and
+/// a specialized definition implement the same externally callable symbol.
+/// Artifact validity also depends on policy, layout and the checked inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+pub enum InstanceKey {
+    Function {
+        name: String,
+        arguments: Vec<RuntimeType>,
+    },
+    Shared(String),
+    /// A closed receiver and the exact type arguments used in dispatch.
+    /// The bound's logical indices do not select a runtime implementation.
+    Thunk {
+        r#trait: String,
+        member: String,
+        receiver: Box<RuntimeType>,
+        arguments: Vec<u8>,
+    },
+    Glue(RuntimeType),
+    /// None is the common entry of records with no cleanup.
+    RecordDrop(Option<RuntimeType>),
+    SharedNamedGlue(String),
+    SharedTupleGlue(usize),
+}
+
+impl InstanceKey {
+    fn root(name: &str) -> Self {
+        Self::Function {
+            name: name.into(),
+            arguments: vec![],
+        }
+    }
+    fn displayed_arguments(&self) -> &[RuntimeType] {
+        match self {
+            Self::Function { arguments, .. } => arguments,
+            // Trait arguments already appear in the display label.
+            Self::Thunk { receiver, .. } => std::slice::from_ref(receiver),
+            Self::Glue(t) | Self::RecordDrop(Some(t)) => std::slice::from_ref(t),
+            _ => &[],
+        }
+    }
 }
 
 /// A static the lowered function refers to by the key the linker makes it

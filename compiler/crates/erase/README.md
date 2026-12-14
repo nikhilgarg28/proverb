@@ -65,8 +65,11 @@ policy. It builds the declaration and specialization indexes once. A
 non-generic runtime declaration can be requested with `root(name)`. Its
 `Request::lower` returns a `LocalBody` without lowering callees. Following a
 callee yields another request pinned to this environment. Callers can key
-work by the structured instance identity, including normalized runtime type
-arguments. A key alone gives no assurance that the defining inputs match.
+work by `Request::identity`. The `InstanceKey` distinguishes functions,
+shared bodies, thunks and cleanup routines even if their display names
+coincide. A specialized function and its adapter implement one symbol.
+Thunks use trait and method names, the runtime receiver and the exact
+type arguments used in dispatch, even if an argument itself erases. A key alone gives no assurance that the defining inputs match.
 
 The local function's types, constructor indices, calls and static operands
 address its own tables. A data slot describes a named static, member table
@@ -84,6 +87,10 @@ waits on its own dependency. Relocation runs as each result is published.
 Discovery errors still take precedence over relocation errors.
 
 Follow a local static operand through `LocalBody::data_requests`. Its
+`DataRequest::identity` distinguishes named statics, type records and member
+tables. A table key includes the complete bound in Core tree form, so it
+preserves logical indices across stores. The batch linker compares bounds
+directly in the revision and skips this serialization.
 `DataRequest::lower` returns a local initializer, runtime types and function
 imports. Size and alignment operands use that initializer's type slots.
 Function address operands refer to its imports, including witness thunks
