@@ -1407,6 +1407,13 @@ impl Fx<'_, '_> {
                     rest
                 }
                 c::Stmt::Enter { v, f, x, rest, .. } => {
+                    let Some((_, _, sig)) = self.target(f)? else {
+                        return Err(unsupported("an erased entry"));
+                    };
+                    let FnResult::Owned {ty} = sig.ret else {
+                        return Err(unsupported("enter requires a runtime result"));
+                    };
+                    self.bind_local(v, ty)?;
                     let arg = CArg::Shr {
                         p: c::Place::Loc { x: x.clone() },
                     };

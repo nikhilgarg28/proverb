@@ -519,7 +519,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     | some (.retPlaces bs) =>
       exec P { fr with names := (x, .parts bs (.tuple [])) :: fr.names } s
     | _ => stuck "an accessor that yields no place"
-  | .enter v f x _ _ s => do
+  | .enter v f x _ _ _ s => do
     let b ← place P fr (.loc v)
     let cs ← value P fr (.call f [.shr (.loc x)] [] [] [])
     if !cs.isEmpty then write P b cs

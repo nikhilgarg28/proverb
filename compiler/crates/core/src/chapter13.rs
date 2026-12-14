@@ -712,6 +712,7 @@ pub enum Stmt {
         x: String,
         key: String,
         pin: String,
+        facts: Vec<String>,
         rest: Box<Stmt>,
     },
     /// `open p: T as <S.., a..> { s }` (`core.any.open`): the trait value
@@ -937,6 +938,35 @@ pub enum FnResult {
     Places { components: Vec<(bool, Ty)> },
 }
 
+// The portable corpus uses false for ordinary functions. An entry
+// must identify its matching exit. A bare true cannot do that.
+mod scope_pair {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(exit: &Option<String>, out: S) -> Result<S::Ok, S::Error> {
+        match exit {
+            Some(name) => name.serialize(out),
+            None => out.serialize_bool(false),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Pair {
+            Exit(String),
+            Flag(bool),
+        }
+        match Pair::deserialize(input)? {
+            Pair::Exit(name) => Ok(Some(name)),
+            Pair::Flag(false) => Ok(None),
+            Pair::Flag(true) => Err(serde::de::Error::custom(
+                "scope entry requires the name of its exit",
+            )),
+        }
+    }
+}
+
 /// The one signature of a function (`core.syntax.functions`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -955,7 +985,8 @@ pub struct FnSig {
     /// (`core.check.logical-results`). Only a function with no body has any.
     #[serde(default)]
     pub results: usize,
-    pub scope_enter: bool,
+    #[serde(with = "scope_pair")]
+    pub scope_enter: Option<String>,
     pub scope_exit: bool,
     pub c_abi: bool,
     pub drop_def: bool,
