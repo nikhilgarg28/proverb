@@ -1494,9 +1494,16 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
         let Some(tr) = sigs.traits.get(interface) else {
             continue;
         };
-        for a in &imp.associated {
-            let Some(value) = a.value else { continue };
-            let Some(declared) = tr.associated.iter().find(|d| d.name == a.name) else {
+        let written = imp
+            .associated
+            .iter()
+            .filter_map(|a| Some((&a.name, a.value?, Some(a.node))));
+        let inherited = imp
+            .inherited
+            .iter()
+            .map(|(name, value)| (name, *value, None));
+        for (name, value, node) in written.chain(inherited) {
+            let Some(declared) = tr.associated.iter().find(|d| d.name == *name) else {
                 continue;
             };
             let missing = queries::associated_value_classes(
@@ -1511,21 +1518,23 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
             // what the trait solver cannot represent is left to the core
             let failure = match missing {
                 Ok(Some(queries::Class::Copy)) => {
-                    Some(("is not `Copy`", format!("`{}` is declared `Copy`", a.name)))
+                    Some(("is not `Copy`", format!("`{name}` is declared `Copy`")))
                 }
-                Ok(Some(queries::Class::Discard)) => Some((
-                    "is linear",
-                    format!("`{}` is not declared `?Discard`", a.name),
-                )),
+                Ok(Some(queries::Class::Discard)) => {
+                    Some(("is linear", format!("`{name}` is not declared `?Discard`")))
+                }
                 Ok(None) | Err(_) => None,
             };
             let Some((what, why)) = failure else { continue };
-            let tree = reader.tree(imp.file);
-            let member = tree.node(a.node);
-            let span = member
-                .children()
-                .find(|c| items::is_type_node(c.kind()))
-                .map_or(member.span(), |t| t.span());
+            let span = if let Some(node) = node {
+                let member = reader.node(imp.file, node);
+                member
+                    .children()
+                    .find(|c| items::is_type_node(c.kind()))
+                    .map_or(member.span(), |t| t.span())
+            } else {
+                founded::header(reader, imp.file, imp.node)
+            };
             let shown = show(reader, sigs, &imp.generics, value);
             let d = Diagnostic::new(
                 codes::GENERIC_REQUIREMENT,

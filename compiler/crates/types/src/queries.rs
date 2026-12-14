@@ -606,7 +606,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             // logical parameters index it outside its identity
             let indexed =
                 a.indexed && !crate::items::logical_parameters_only(self.reader, t.file, n);
-            if indexed || a.value.is_some() {
+            if indexed || (a.value.is_some() && (a.indexed || !t.ordinary_parameters())) {
                 return Err("unrepresented associated declaration".into());
             }
             if n.child(K::WhereClause).is_some() {
@@ -719,6 +719,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     name: a.name.clone(),
                     indices: vec![],
                     value: self.encode(a.value.ok_or("missing associated definition")?, false)?,
+                });
+            }
+            for (name, value) in &imp.inherited {
+                associated.push(core::AssociatedDefinition {
+                    name: name.clone(),
+                    indices: vec![],
+                    value: self.encode(*value, false)?,
                 });
             }
             self.impl_sources.push(*selected);
