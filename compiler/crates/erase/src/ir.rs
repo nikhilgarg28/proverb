@@ -112,10 +112,18 @@ pub struct Program {
     /// Localizing a unit remaps these indices along with its imports.
     #[serde(default)]
     pub generated_symbols: std::collections::BTreeMap<usize, [u8; 32]>,
+    /// Generated storage is identified by its receiver and complete
+    /// bound. The printed name alone can omit logical indices.
+    #[serde(default)]
+    pub generated_data: std::collections::BTreeMap<usize, [u8; 32]>,
 }
 
 pub(crate) fn source_symbol(name: &str) -> [u8; 32] {
     blake3::derive_key("proverb instance path v1", name.as_bytes())
+}
+
+pub(crate) fn source_data_symbol(name: &str) -> [u8; 32] {
+    blake3::derive_key("proverb image data v1", name.as_bytes())
 }
 
 impl Program {
@@ -126,6 +134,13 @@ impl Program {
             .get(&id)
             .copied()
             .unwrap_or_else(|| source_symbol(&self.functions[id].name))
+    }
+
+    pub fn data_symbol(&self, id: usize) -> [u8; 32] {
+        self.generated_data
+            .get(&id)
+            .copied()
+            .unwrap_or_else(|| source_data_symbol(&self.statics[id].name))
     }
 
     /// The width in bits of the target's pointers and of `usize`.

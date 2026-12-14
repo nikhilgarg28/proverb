@@ -151,14 +151,24 @@ pub enum DataKey {
 }
 
 impl DataKey {
-    fn members(
+    /// Stable across declaration order, dense linking and unit localization.
+    pub fn symbol(&self) -> [u8; 32] {
+        if let Self::Static(name) = self {
+            return crate::ir::source_data_symbol(name);
+        }
+        let mut hash = blake3::Hasher::new_derive_key("proverb generated data v1");
+        serde_json::to_writer(&mut hash, self).expect("portable storage identity");
+        *hash.finalize().as_bytes()
+    }
+
+    pub(super) fn members(
         st: &proverb_store::terms::Store,
         receiver: super::RuntimeType,
         bound: &c::Bound,
     ) -> Result<Self> {
         // Use the Core tree encoding, including terms inside types. Keep
         // the revision immutable. The batch linker compares bounds in one
-        // store directly and never needs this portable encoding.
+        // store directly and computes this encoding once per linked table.
         let mut local = c::new_store();
         let mut bound = bound.clone();
         bound.ids(&mut c::ids::Moved::new(st, &mut local));
@@ -256,6 +266,9 @@ mod tests {
         assert_eq!(key(false, 9261), key(true, 9261));
         assert_ne!(key(false, 9261), key(false, 9262));
         let expected = key(false, 9261);
+        assert_eq!(expected.symbol(), key(true, 9261).symbol());
+        assert_ne!(expected.symbol(), key(true, 9262).symbol());
+        assert_ne!(expected.symbol(), DataKey::Static("Trait".into()).symbol());
         c::terms::with_ids(&mut c::new_store(), || {
             assert_eq!(key(true, 9261), expected);
             assert!(c::terms::as_ids());

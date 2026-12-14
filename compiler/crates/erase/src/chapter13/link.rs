@@ -111,6 +111,14 @@ pub(super) fn link_with<M: Send>(
                 let slot = if let Some((_, slot)) = bucket.iter().find(|(b, _)| b == table) {
                     *slot
                 } else {
+                    let key = match table {
+                        Table::Record => super::DataKey::Record(rt.clone()),
+                        Table::Members(b) => super::DataKey::members(cx.st, rt.clone(), b)?,
+                    };
+                    types
+                        .program
+                        .generated_data
+                        .insert(data.len(), key.symbol());
                     let mut recipe = data::table(cx, table, t, rt)?;
                     for word in &mut recipe.item.init {
                         if let Operand::Function(i) = word {
