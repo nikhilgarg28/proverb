@@ -1452,10 +1452,35 @@ impl Program {
         Ok(out)
     }
 
-    /// The program's own declarations after those of a prelude.
-    /// This program after `library`, leaving out what the library already
-    /// declares under the same name: the primitive operations and model
-    /// types that elaboration declares in every program it makes.
+    /// Export only the program's own declarations. The consumer
+    /// reconstructs the exact checked prefix from the toolchain.
+    pub fn declarations_after(self, base: &Program) -> Option<Program> {
+        if !self.extends_library(base) {
+            return None;
+        }
+        Some(Program {
+            pointer_width: self.pointer_width,
+            inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
+            definitions: self
+                .definitions
+                .into_suffix(base.definitions.len())
+                .collect(),
+            structs: self.structs.into_suffix(base.structs.len()).collect(),
+            enums: self.enums.into_suffix(base.enums.len()).collect(),
+            traits: self.traits.into_suffix(base.traits.len()).collect(),
+            impls: self.impls.into_suffix(base.impls.len()).collect(),
+            perms: self.perms.into_suffix(base.perms.len()).collect(),
+            records: self.records.into_suffix(base.records.len()).collect(),
+            fns: self.fns.into_suffix(base.fns.len()).collect(),
+            trusted: self.trusted.into_suffix(base.trusted.len()).collect(),
+            erased_fns: self.erased_fns.into_suffix(base.erased_fns.len()).collect(),
+            bodies: self.bodies.into_suffix(base.bodies.len()).collect(),
+            statics: self.statics.into_suffix(base.statics.len()).collect(),
+            bound: self.bound.into_suffix(base.bound.len()).collect(),
+            reserved: self.reserved.into_suffix(base.reserved.len()).collect(),
+        })
+    }
+
     /// The same program, all of it shared by its clones and by the
     /// programs after it ([`crate::layered`]).
     pub fn freeze(&mut self) {
