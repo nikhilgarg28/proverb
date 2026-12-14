@@ -338,6 +338,8 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
     sameScalar r a && (a.intOf?.isSome || a matches .bool) && sig.needs.isEmpty
   | .neg m, [a], .owned r =>
     result m a r && (a.intOf?.map (·.2)) == some true && sig.needs.length == proofs m
+  | .charFrom, [.int 32 false false], .owned .char => sig.needs.length == 1
+  | .charCode, [.char], .owned (.int 32 false false) => sig.needs.isEmpty
   | .floatBits, [.float w], .owned (.int v false false)
   | .floatBits, [.int v false false], .owned (.float w) =>
     sig.needs.isEmpty && w == v && (w == 32 || w == 64)

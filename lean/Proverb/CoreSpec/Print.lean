@@ -344,6 +344,8 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .shl => "shl" | .shr => "shr" | .and => "and" | .or => "or" | .xor => "xor") ++ " " ++ opMode m
   | .cmp op => match op with
       | .eq => "eq" | .ne => "ne" | .lt => "lt" | .le => "le" | .gt => "gt" | .ge => "ge"
+  | .charFrom => "char_from"
+  | .charCode => "char_code"
   | .floatBits => "float_bits"
   | .not => "not"
   | .neg m => "neg " ++ opMode m

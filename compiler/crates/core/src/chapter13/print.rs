@@ -1020,6 +1020,8 @@ fn intrinsic(i: Intrinsic) -> String {
             CmpOp::Ge => "ge",
         }
         .into(),
+        Intrinsic::CharFrom => "char_from".into(),
+        Intrinsic::CharCode => "char_code".into(),
         Intrinsic::FloatBits => "float_bits".into(),
         Intrinsic::Not => "not".into(),
         Intrinsic::Neg { mode: m } => format!("neg {}", op_mode(m)),

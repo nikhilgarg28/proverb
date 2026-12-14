@@ -329,6 +329,11 @@ partial def callFn (P : IProgram) (g : String) (args : List (IArg × Frame)) : M
   | _ => stuck s!"{g} ended without returning"
 
 partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Image
+  | .charConversion o => do
+    match dest, ← cell P fr o with
+    | .char, .int n => pure (scalar (.char n.toNat) 4)
+    | .u32, .char n => pure (scalar (.int n) 4)
+    | _, _ => stuck "a character conversion of another type"
   | .use o | .floatBits o => return (← operand P fr o).1
   | .prim op mode a b => do
     -- An operation's width is its operands'; a flag's result is a `bool`.

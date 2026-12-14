@@ -1385,8 +1385,26 @@ def primCases : List TraitCase :=
           (.ret (.copy (loc "s")) [])))),
       expect }
   -- `fn main() -> bool { r := cmp(a, b); s := is(copy r; Eq.refl v); return copy s }`:
+  let scalar (n : Nat) (expect : String) : TraitCase :=
+    let u32 : Ty := .int 32 false false
+    let fromSig := primSig .charFrom [u32] .char (proofOf (scalarProp (intModel 32 false "a0")))
+    let isSig : Sig :=
+      { params := [("a0", .val, u32)], ret := .owned u32,
+        needs := [{ name := "pf", ty := .ty (eq (c "Nat") (intModel 32 false "a0") (.nat n)) }] }
+    { name := s!"unicode scalar round trip {n}",
+      fns := [("pair_get", pairGetSig), ("from", fromSig), ("code", primSig .charCode [.char] u32), ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [], ret := .owned u32 },
+      body := .var "v" .char (.assign (loc "v")
+        (.call { callee := .fn "from" } [.val (.const (.int n 32 false false))] [.term (scalarProof n)] [] [])
+        (.var "r" u32 (.assign (loc "r")
+          (.call { callee := .fn "code" } [.val (.copy (loc "v"))] [] [] [])
+          (.var "s" u32 (.assign (loc "s")
+            (.call { callee := .fn "is" } [.val (.copy (loc "r"))] [.term (refl (c "Nat") (.nat n))] [] [])
+            (.ret (.copy (loc "s")) [])))))),
+      expect }
   -- a `char` comparison on constants compares their scalar values
-  -- (`core.check.prim`; a `char`'s snapshot is its scalar value).
+  -- (`core.check.prim`).
   let character (name : String) (op : CmpOp) (a b : Nat) (value : Bool) (expect : String) : TraitCase :=
     let lit := c (if value then "Bool.true" else "Bool.false")
     let isSig : Sig :=
@@ -1452,6 +1470,8 @@ def primCases : List TraitCase :=
     valued "a proved narrowing conversion from i16 to i8 keeps a negative value" (.convert .proved)
       [(-100, .int 16 true false)] i8
       (some (signedFits 8 (intModel 16 true "a0"), signedFits 8 (intLit (-100)))) (-100) "ok",
+    scalar 0xD7FF "ok", scalar 0xD800 "core.check.call", scalar 0xDFFF "core.check.call",
+    scalar 0xE000 "ok", scalar 0x10FFFF "ok", scalar 0x110000 "core.check.call",
     character "a char before another compares less" .lt 97 98 true "ok",
     character "a char is not less than itself" .lt 97 97 true "core.check.call",
     character "equal chars compare equal" .eq 120 120 true "ok",

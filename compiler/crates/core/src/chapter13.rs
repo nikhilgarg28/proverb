@@ -1077,6 +1077,8 @@ pub enum Intrinsic {
     },
     /// A float and its same-width unsigned bits, in either direction.
     FloatBits,
+    CharFrom,
+    CharCode,
     /// `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type
     /// that is `Discard` and not plain.
     Drop,
@@ -1122,14 +1124,17 @@ impl Intrinsic {
     pub fn proved(self) -> bool {
         matches!(
             self,
-            Intrinsic::Arith {
-                mode: OpMode::Proved,
-                ..
-            } | Intrinsic::Neg {
-                mode: OpMode::Proved
-            } | Intrinsic::Convert {
-                mode: OpMode::Proved
-            }
+            Intrinsic::CharFrom
+                | Intrinsic::Arith {
+                    mode: OpMode::Proved,
+                    ..
+                }
+                | Intrinsic::Neg {
+                    mode: OpMode::Proved
+                }
+                | Intrinsic::Convert {
+                    mode: OpMode::Proved
+                }
         )
     }
 }
