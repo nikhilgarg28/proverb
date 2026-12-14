@@ -4772,6 +4772,35 @@ fn chapter13_pointer_width_proofs_are_target_independent() {
 }
 
 #[test]
+fn chapter13_named_let_preserves_only_nonmoving_scrutinees() {
+    let w = Workspace::new();
+    let check = |after_move: &str| {
+        w.write(
+            "main.prvb",
+            format!(
+                "fn get(m: Option<u32>, x: u32) -> u32 needs(@(m === Some(x))) {{ x }}
+                 fn copied(m: Option<u32>) -> u32 {{
+                     h: let Some(x) = m else {{ return 0; }};
+                     get(m, x)#(h)
+                 }}
+                 fn moved(m: Option<Option<u32>>) -> Option<u32> {{
+                     let Some(x) = m else {{ return None; }};
+                     {after_move}
+                 }}"
+            ),
+        );
+        w.run(&["check", "--chapter13", "--loose", "main.prvb"])
+    };
+    success(check("x"));
+    let wrong = check("match m { Some(y) => y, None => x }");
+    assert!(
+        !wrong.status.success() && text(&wrong).contains("P0310"),
+        "{}",
+        text(&wrong)
+    );
+}
+
+#[test]
 fn chapter13_named_alternatives_pass_the_arm_proof_to_the_shared_body() {
     let w = Workspace::new();
     let check = |last: u32| {
