@@ -5044,6 +5044,23 @@ fn chapter13_jitter_packs_array_literals_repetition_and_borrowed_elements() {
 
 #[cfg(feature = "jitter")]
 #[test]
+fn chapter13_jitter_preserves_slice_bounds_and_reuses_the_reader() {
+    check_jitter_leaf_edit(|value| {
+        format!(
+            "fn read(xs: &[u32]) -> u32 {{
+                if xs.len() == 2usize {{ xs[1usize] }} else {{ 0u32 }}
+            }}
+            fn value() -> u32 {{
+                let a = [3u32, 7u32, {value}u32, 9u32];
+                if read(&a[..]) == 0u32 {{ read(&a[1usize..3usize]) }} else {{ 1u32 }}
+            }}
+            #[test] fn probe() -> Result<(),u32> {{ Err(value()) }}"
+        )
+    });
+}
+
+#[cfg(feature = "jitter")]
+#[test]
 fn chapter13_jitter_invalidates_only_the_reader_of_changed_immutable_data() {
     check_jitter_leaf_edit(|value| {
         format!(
