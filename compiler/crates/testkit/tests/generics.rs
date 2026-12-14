@@ -392,10 +392,10 @@ fn an_expected_result_cannot_choose_the_lifetime_in_needs() {
 fn an_owned_permission_taken_on_every_path_is_no_longer_a_candidate() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};
-        fn take<k: Lifetime>() needs(Alive(k)) {}
-        fn both<k: Lifetime>(choose: bool) needs(first: Alive(k), last: Alive(k)) {
-            if choose { take<k>(); } else { take<k>(); }
-            take<k>();
+        trait Sink { fn take<k: Lifetime>() needs(Alive(k)); }
+        fn both<S: Sink, k: Lifetime>(choose: bool) needs(first: Alive(k), last: Alive(k)) {
+            if choose { <S as Sink>::take<k>(); } else { <S as Sink>::take<k>(); }
+            <S as Sink>::take<k>();
         }
     "#;
     accepted(source);
@@ -433,19 +433,19 @@ fn returning_a_permission_requires_ownership_on_each_exit() {
 fn permissions_must_agree_only_on_paths_that_continue() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};
-        fn take<k: Lifetime>() needs(Alive(k)) {}
-        fn branch<k: Lifetime>(b: bool) needs(Alive(k)) {
-            if b { take<k>(); return; }
-            take<k>();
+        trait Sink { fn take<k: Lifetime>() needs(Alive(k)); }
+        fn branch<S: Sink, k: Lifetime>(b: bool) needs(Alive(k)) {
+            if b { <S as Sink>::take<k>(); return; }
+            <S as Sink>::take<k>();
         }
     "#;
     accepted(source);
     for body in [
-        "if b { take<k>(); }",
-        "while b { take<k>(); continue; }",
-        "loop { if b { break; } take<k>(); break; }",
+        "if b { <S as Sink>::take<k>(); }",
+        "while b { <S as Sink>::take<k>(); continue; }",
+        "loop { if b { break; } <S as Sink>::take<k>(); break; }",
     ] {
-        let variant = source.replace("if b { take<k>(); return; }", body);
+        let variant = source.replace("if b { <S as Sink>::take<k>(); return; }", body);
         let report = proverb_testkit::litmus::report(&variant);
         assert_eq!(
             report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
@@ -531,9 +531,9 @@ fn steps_and_runtime_calls_transfer_named_and_unnamed_permissions() {
 fn explicit_permissions_are_reserved_before_implicit_lookup() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};
-        fn pair<k: Lifetime>() needs(left: Alive(k), right: Alive(k)) {}
-        fn both<k: Lifetime>() needs(first: Alive(k), last: Alive(k)) {
-            pair<k>() # {right: last};
+        trait Sink { fn pair<k: Lifetime>() needs(left: Alive(k), right: Alive(k)); }
+        fn both<S: Sink, k: Lifetime>() needs(first: Alive(k), last: Alive(k)) {
+            <S as Sink>::pair<k>() # {right: last};
         }
     "#;
     accepted(source);
