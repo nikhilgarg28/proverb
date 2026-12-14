@@ -744,7 +744,7 @@ impl Env {
                 .as_deref()
                 .and_then(bound_name)
                 .unwrap_or_else(|| path.clone());
-            let names = local_names(f);
+            let names = signature_names(f);
             if let Ok(step) = (Types::new(&env, d)).step(st, f, &names, callee) {
                 env.steps.insert(path, step);
             }
@@ -754,7 +754,7 @@ impl Env {
         for (d, f) in contracts {
             // Only callers need these patterns. Leave the signature and
             // all its holes to the declaration's own elaboration.
-            let names = local_names(f);
+            let names = signature_names(f);
             let (proofs, runtime) = proof_params(d, f);
             let logical = contract_locals(d, f);
             let modeled: Vec<_> = runtime.iter().map(|p| p.local).collect();
@@ -2881,8 +2881,31 @@ fn lexical_name(name: &str, shadow: usize) -> String {
 /// Core names for the locals of a function: a source name stays as it is
 /// where one local has it, and shadowed names are numbered after it.
 fn local_names(f: &t::FnDecl) -> Vec<String> {
+    names_for(&f.locals)
+}
+
+/// Callers need only the names in a signature. Keep the prefix through
+/// the last such binding so intervening binders count towards shadowing
+/// exactly as they do when the owning worker names the whole body.
+fn signature_names(f: &t::FnDecl) -> Vec<String> {
+    let end = f
+        .generic
+        .iter()
+        .map(|g| g.0)
+        .chain(f.params.iter().map(|p| p.local))
+        .chain(f.needs.iter().map(|n| n.local))
+        .chain(f.result)
+        .chain(f.result_parts.iter().copied())
+        .chain(f.logical_results.iter().copied())
+        .chain(f.gives.iter().map(|g| g.local))
+        .max()
+        .map_or(0, |id| id.0 as usize + 1);
+    names_for(&f.locals[..end])
+}
+
+fn names_for(locals: &[t::LocalDecl]) -> Vec<String> {
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
-    f.locals
+    locals
         .iter()
         .map(|l| {
             let n = seen.entry(l.name.as_str()).or_insert(0);
