@@ -6172,6 +6172,44 @@ fn main() -> u32 {
 }
 
 #[test]
+fn partial_values_filling_checks_preserved_payloads() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::Filling;
+pub fn check(first: u32, second: u32) -> (v: u32)
+    gives(@(v === first))
+{
+    let mut a: Filling<u32, 2> = Filling::new();
+    a.push(first);
+    a.push(second);
+    a.get(0)
+}
+fn main() -> u32 { check(12, 17) }
+"#;
+    for source in [
+        program.to_string(),
+        program.replace("a.get(0)", "let values = a.complete(); values[0]"),
+    ] {
+        w.write("preserve.prvb", source);
+        success(w.run(&["check", "preserve.prvb", "--chapter13"]));
+    }
+    for bad in [
+        program.replace("v === first", "v === second"),
+        program.replace("a.push(second);", "").replace(
+            "a.get(0)",
+            "let mut b: Filling<u32, 1> = Filling::new(); b.push(second); b.get(0)",
+        ),
+    ] {
+        w.write("preserve.prvb", bad);
+        let out = w.run(&["check", "preserve.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
 fn partial_values_const_slot_arrays_preserve_exact_elements() {
     let w = Workspace::new();
     let symbolic = r#"use std::partial::{Slot, open, finish};
@@ -6951,6 +6989,54 @@ fn main() -> u32 {
             text(&out)
         );
     }
+}
+
+#[test]
+fn partial_values_repair_starts_with_an_owned_result() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::Slot;
+pub struct Ready { pub item: Slot<u32>, pub full: @(matches!(item, Slot::Full(_))) }
+pub fn swap(b: &mut Ready, v: u32) -> u32 {
+    let old = b.item.take();
+    b.item.write(v);
+    b.full = _;
+    old
+}
+fn main() -> u32 {
+    let mut b = Ready { item: Slot::Full(5), full: _ };
+    let v = swap(&mut b, 7);
+    v.wrapping_add(b.item.get())
+}
+"#;
+    w.write("repair-take.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "repair-take.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "repair-take",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("repair-take"))
+                .status()
+                .unwrap()
+                .code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    w.write("repair-take.prvb", program.replace("b.item.write(v);", ""));
+    let out = w.run(&["check", "repair-take.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
 }
 
 #[test]

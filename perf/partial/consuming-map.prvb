@@ -1,0 +1,34 @@
+use std::partial::{Slot, Filling, open};
+
+// The output length doubles as the number of inputs consumed.
+// A function pointer gives a type for each call, with no extra
+// relation between the argument and the result.
+pub fn map<T: ?Discard, U: ?Discard, const N: usize>(
+    values: [T; N], step: fn(T) -> U
+) -> [U; N] {
+    let mut slots = open<[Slot<T>; N], [T; N]>(values);
+    let mut b: Filling<U, N> = Filling::new();
+    let mut empty: @(forall |j: Nat| j < b.len && j < N ==> matches!(slots[j], Slot::Empty)) = _;
+    let mut full: @(forall |j: Nat| b.len <= j && j < N ==> matches!(slots[j], Slot::Full(_))) = _;
+    while b.len < N gives(@(b.len === N)) {
+        let v = slots[b.len].take();
+        let out = step(v);
+        b.push(out);
+        empty = _;
+        full = _;
+    }
+    let _cleared: @(forall |j: Nat| j < N ==> matches!(slots[j], Slot::Empty)) = _;
+    b.complete()
+}
+
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+fn step(t: Ticket) -> u32 {
+    let Ticket { x } = t;
+    x.wrapping_add(1)
+}
+fn main() -> u32 {
+    let _empty = map<Ticket, u32, 0>([], step);
+    let r = map<Ticket, u32, 2>([Ticket { x: 0 }, Ticket { x: 1 }], step);
+    r[0].wrapping_mul(10).wrapping_add(r[1])
+}

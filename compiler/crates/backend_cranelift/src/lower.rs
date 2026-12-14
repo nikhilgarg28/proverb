@@ -51,6 +51,73 @@ fn payload_write(p: &Program, forward: &proverb_codegen::forward::Forward, f: &F
     }
 }
 
+/// A wrapper that only passes the indexed destination and scalar
+/// payload to a verified store. Require the complete block, including
+/// the fate of the call's unit result, so checks and effects stay live.
+fn indexed_payload_write(
+    p: &Program,
+    forward: &proverb_codegen::forward::Forward,
+    f: &Function,
+) -> bool {
+    let [
+        Param {
+            local: dst,
+            mode: Mode::Mutable,
+        },
+        Param {
+            local: ix,
+            mode: Mode::Value,
+        },
+        Param {
+            local: src,
+            mode: Mode::Value,
+        },
+    ] = f.params.as_slice()
+    else {
+        return false;
+    };
+    if !f.linkage.is_internal() || p.types[f.result.0] != Type::Unit {
+        return false;
+    }
+    let Some(body) = f.body else { return false };
+    let Stmt::Block(block) = &f.statements[body.0] else {
+        return false;
+    };
+    let [write, tail @ ..] = block.as_slice() else {
+        return false;
+    };
+    let Stmt::Assign(out, proverb_erase::Value::Call(id, args)) = &f.statements[write.0] else {
+        return false;
+    };
+    let Some(tmp) = out.as_local() else {
+        return false;
+    };
+    if f.params.iter().any(|a| a.local == tmp) {
+        return false;
+    }
+    let [Arg::Mutable(a), Arg::Value(Operand::Read(x))] = args.as_slice() else {
+        return false;
+    };
+    if a.root != Root::Local(*dst)
+        || a.path.as_slice() != [Proj::Element(Index::Local(*ix))]
+        || x.as_local() != Some(*src)
+        || !payload_write(p, forward, &p.functions[*id])
+    {
+        return false;
+    }
+    match tail {
+        [end, ret] => {
+            matches!(f.statements[end.0], Stmt::End(x) if x == tmp)
+                && matches!(f.statements[ret.0], Stmt::Return(Operand::Unit))
+        }
+        [ret] => {
+            matches!(&f.statements[ret.0], Stmt::Return(Operand::Unit))
+                || matches!(&f.statements[ret.0], Stmt::Return(Operand::Read(r)) if r == out)
+        }
+        _ => false,
+    }
+}
+
 /// A parameterless, effect-free constructor of a record whose fields
 /// are literals or arrays of empty untagged union alternatives. Track
 /// only whole locals in one straight-line block. The returned writes
@@ -1260,6 +1327,23 @@ impl Lower<'_, '_> {
                     self.store(ptr, value);
                     return Ok(self.operand(&Operand::Unit));
                 }
+                if let [
+                    Arg::Mutable(dst),
+                    Arg::Value(Operand::Read(index)),
+                    Arg::Value(src),
+                ] = args.as_slice()
+                    && let Some(ix) = Index::of_place(index)
+                    && indexed_payload_write(
+                        self.shared.p,
+                        &self.shared.forward,
+                        &self.shared.p.functions[*id],
+                    )
+                {
+                    let (ptr, _) = self.place(&dst.clone().element(ix));
+                    let value = self.operand(src);
+                    self.store(ptr, value);
+                    return Ok(self.operand(&Operand::Unit));
+                }
                 if let [Arg::Value(a), Arg::Value(b)] = args.as_slice()
                     && let Some(op) = wrapping_op(&self.shared.p.functions[*id])
                 {
@@ -1811,12 +1895,10 @@ mod tests {
         assert!(sparse_record(&p, &f).is_none());
     }
 
-    #[test]
-    fn payload_write_requires_a_complete_single_store() {
-        use proverb_codegen::{forward::Forward, native_layout::layouts};
+    fn payload_fixture() -> (Program, Function) {
         use proverb_erase::Value as V;
         let types = [Type::Enum(0), Type::U32, Type::Unit];
-        let mut p = Program {
+        let p = Program {
             types: types.to_vec(),
             enums: vec![Enum {
                 name: "Wrapper".into(),
@@ -1836,7 +1918,7 @@ mod tests {
             ..Default::default()
         };
         let local = |i| Place::local(LocalId(i));
-        let mut f = Function {
+        let f = Function {
             name: "arbitrary".into(),
             linkage: Linkage::Internal,
             params: vec![
@@ -1866,6 +1948,83 @@ mod tests {
                 Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2), StmtId(3)]),
             ],
         };
+        (p, f)
+    }
+
+    #[test]
+    fn indexed_store_requires_the_right_index_and_no_other_effects() {
+        use proverb_codegen::{forward::Forward, native_layout::layouts};
+        use proverb_erase::Value as V;
+        let (mut p, store) = payload_fixture();
+        p.functions.push(store);
+        p.types.push(Type::Array(TypeId(0), 8));
+        p.types.push(p.usize_type());
+        let local = |i| Place::local(LocalId(i));
+        let assign = |i| {
+            Stmt::Assign(
+                local(3),
+                V::Call(
+                    0,
+                    vec![
+                        Arg::Mutable(local(0).element(i)),
+                        Arg::Value(Operand::Read(local(2))),
+                    ],
+                ),
+            )
+        };
+        let mut f = Function {
+            name: "store_at".into(),
+            linkage: Linkage::Internal,
+            params: vec![
+                Param {
+                    local: LocalId(0),
+                    mode: Mode::Mutable,
+                },
+                Param {
+                    local: LocalId(1),
+                    mode: Mode::Value,
+                },
+                Param {
+                    local: LocalId(2),
+                    mode: Mode::Value,
+                },
+            ],
+            result: TypeId(2),
+            locals: [3, 4, 1, 2]
+                .into_iter()
+                .map(|i| Local {
+                    name: String::new(),
+                    ty: TypeId(i),
+                })
+                .collect(),
+            body: Some(StmtId(3)),
+            statements: vec![
+                assign(Index::Local(LocalId(1))),
+                Stmt::End(LocalId(3)),
+                Stmt::Return(Operand::Unit),
+                Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]),
+            ],
+        };
+        let plan = Forward::analyze(&p, &layouts(&p).unwrap());
+        assert!(indexed_payload_write(&p, &plan, &f));
+        assert!(!indexed_payload_write(&p, &Forward::default(), &f));
+        f.statements[0] = assign(Index::Literal(0));
+        assert!(!indexed_payload_write(&p, &plan, &f));
+        f.statements[0] = assign(Index::Local(LocalId(1)));
+        f.statements[1] = Stmt::Assert(Operand::Bool(false));
+        assert!(!indexed_payload_write(&p, &plan, &f));
+        f.statements[3] = Stmt::Block(vec![StmtId(0), StmtId(2)]);
+        assert!(indexed_payload_write(&p, &plan, &f));
+        p.functions[0].statements[2] = Stmt::Assert(Operand::Bool(false));
+        assert!(!indexed_payload_write(&p, &plan, &f));
+    }
+
+    #[test]
+    fn payload_write_requires_a_complete_single_store() {
+        use proverb_codegen::{forward::Forward, native_layout::layouts};
+        use proverb_erase::Value as V;
+        let (mut p, mut f) = payload_fixture();
+        let local = |i| Place::local(LocalId(i));
         let plan = Forward::analyze(&p, &layouts(&p).unwrap());
         assert!(payload_write(&p, &plan, &f));
         assert!(!payload_write(&p, &Forward::default(), &f));

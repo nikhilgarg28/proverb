@@ -5,7 +5,18 @@ use super::*;
 
 fn edit(stmt: &t::Stmt) -> Option<(&t::Expr, &str, Option<&t::Expr>)> {
     use t::ExprKind as K;
-    let t::Stmt::Expr(e) = stmt else { return None };
+    let e = match stmt {
+        t::Stmt::Expr(e) => e,
+        // Taking a field often starts the repair. A by-value result
+        // remains a local of the surrounding block after repacking.
+        t::Stmt::Let {
+            pat,
+            init: Some(e),
+            els: None,
+            name: None,
+        } if !binds_alias(pat) && matches!(e.kind, K::Call { .. }) => e,
+        _ => return None,
+    };
     let (mut p, mut rhs) = match &e.kind {
         K::Assign { place, value } => (&**place, Some(&**value)),
         K::Call { args, .. } => {

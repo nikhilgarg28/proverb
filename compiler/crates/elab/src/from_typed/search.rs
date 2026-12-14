@@ -23,6 +23,7 @@ use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_core::chapter13::tree::apps;
 use proverb_store::terms::Store;
+mod indexed;
 
 // The kernel's questions, asked of trees: each term is put in the store
 // first, and the context `l` is the store's as the checker gave it.
@@ -947,7 +948,12 @@ fn counter_bound(
         Some(("Nat.succ", _, args)) if args.len() == 1 => args[0],
         _ => lhs,
     };
-    if !projected(x) || !closed(rhs) || closed(x) {
+    if closed(lhs) && projected(rhs) {
+        x = rhs;
+    } else if !closed(rhs) {
+        return None;
+    }
+    if !projected(x) || closed(x) {
         return None;
     }
     let nat = konst("Nat");
@@ -1062,7 +1068,13 @@ fn bound_proof(
                 bound_proof(k, st, l, args[1])?,
             ],
         )),
+        Some(("Nat.le", _, _)) if closed(goal) => {
+            let proof = compute(goal)?;
+            let ty = prop(st, goal);
+            has_type(k, st, l, &proof, &ty).then_some(proof)
+        }
         Some(("Nat.le", _, _)) => bound_at_equal(k, st, l, goal)
+            .or_else(|| counter_bound(k, st, l, goal))
             .or_else(|| fact_t(k, st, l, goal))
             .or_else(|| super::linear::prove(k, st, l, goal).ok()),
         _ => None,
@@ -1322,7 +1334,10 @@ pub(super) fn solve(
     {
         return p;
     }
-    derive(k, st, l, a).or_else(|| forward_step(k, st, l, a))
+    goal.as_ref()
+        .and_then(|g| indexed::payload(k, st, l, g))
+        .or_else(|| derive(k, st, l, a))
+        .or_else(|| forward_step(k, st, l, a))
 }
 
 /// The bounded integer type `PSigma.{1,0} A B`, over `Nat` or `Int`, as

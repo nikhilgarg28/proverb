@@ -923,3 +923,38 @@ in order. An exit status of 12 encodes the two ticket values. On the
 development compiler with a warm sysroot, checking the smaller `grow`
 probe took 2.51 s, including 2.18 s in Chapter 13 checking and 86 ms
 loading the standard library. These are compiler timings.
+
+### Consuming a linear array
+
+[consuming-map.prvb](consuming-map.prvb) uses a single cursor for two
+buffers. At index `i`, the first `i` source slots have been emptied and
+the first `i` destinations have been filled. Taking the next ticket
+transfers it to the step. Pushing the result advances the cursor.
+Completion consumes the destination and proves the entire source
+empty. This also covers zero tickets.
+
+```sh
+python3 perf/partial/consuming_map.py "$PROVERB"
+```
+
+The script checks for exit code 12 on LLVM, Cranelift and C and for
+P0312 at an extra take before advancing the cursor. It is separate
+from the quick driver checks because proof checking is expensive.
+For example, a warm C release build with a development compiler spent
+249.69 of 251.49 seconds in Chapter 13 checking while the other two
+backends were building. The function pointer carries only a type.
+Execution tests the order of this particular step. A generic proof of
+an input-output relation needs a step contract.
+
+### Preserving earlier values
+
+The public push contract gives equality at each earlier index and
+states the new payload at the old length. A private helper proves the
+indexed write separately from repairing the length and the record's
+proof fields. Cranelift can lower a helper consisting solely of this
+checked indexed store at its call site. With this optimization disabled
+the large probe used 64 bytes for push and called another function
+using 16 bytes. With the optimization enabled the push uses 48 bytes
+and makes no call. The 8,256-byte caller and the LLVM identity result
+are unchanged. The two-push release benchmark still makes two calls to
+push and one to complete on Cranelift.

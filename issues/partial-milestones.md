@@ -126,9 +126,12 @@ conversion. The caller cannot supply a representation witness.
   ordinary join and loan rules allow them.
 - [x] Check a single in-place Filling implementation with a quantified
   full prefix and empty suffix across lengths, including zero.
-- [ ] Give push a checked contract preserving all earlier payloads
+- [x] Give push a checked contract preserving all earlier payloads
   so callers can prove an entire sequence across successive pushes.
-- [ ] Consume a generic array in order with a checked map operation.
+- [x] Consume a generic array in order in a checked example with a
+  function pointer. Include zero length and reject a duplicate take.
+- [ ] Prove a map's input-output relation for a step with its own
+  contract and expose the checked library operation.
 
 ### Storage, vectors and measurements
 
@@ -506,3 +509,32 @@ enclosing obligation fails with P0311. A whole read during the repair
 fails with P0313. All 44 isolated release comparisons still matched.
 The [two-push timing](../perf/runtime/SLOTS.md#public-sequential-builder)
 shows an overhead on Cranelift for the complete API.
+
+### 2026-12-13, preserving values across pushes
+
+The standard builder now proves the frame condition that exceeded
+the memory budget in the first experiment. A private indexed store
+establishes the pointwise postcondition before the cursor changes.
+Search specializes the frame at a read index, transports a read over
+equal indices with its bounds proof, and projects equal constructor
+fields. It uses ordinary kernel proofs about models. This cannot
+justify a read without the required tag.
+
+Callers can prove the first and middle values after three pushes and
+the first returned element after completing a pair. The wrong index
+or a read from a different builder fails with P0312. Taking an owned
+result into a local can also start a repair. Omitting the replacement
+write when a full field is required fails with P0312.
+
+[The consuming map](../perf/partial/consuming-map.prvb) returned 12
+on LLVM, Cranelift and C. The negative control takes a ticket twice.
+Its rejection at the second take tests that the proof tracks the
+new storage state. The step's type alone cannot state which output
+it produces. Keeping the original input for a stronger proof needs a
+logical binding before the move.
+
+[The storage check](../perf/partial/README.md#preserving-earlier-values)
+still shows one large buffer on Cranelift and a direct return on LLVM.
+The helper added 32 bytes to the Cranelift text section including unreachable
+code. It adds no call to the reachable push path. The public benchmark
+still pays for the push and complete calls on Cranelift.

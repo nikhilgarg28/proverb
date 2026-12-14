@@ -68,6 +68,18 @@ fn identity<T: ?Discard>(value: T) -> (result: T)
     gives(@(result === value))
 { value }
 
+// Establish the frame condition on the buffer itself. The caller can
+// reuse the result after changing the cursor and repairing the record.
+fn insert<T: ?Discard, const N: usize>(a: &mut [Slot<T>; N], i: usize, x: T)
+    needs(@(i < N),
+          @(forall |j: Nat| j < i && j < N ==> matches!(a[j], Slot::Full(_))),
+          @(forall |j: Nat| i <= j && j < N ==> matches!(a[j], Slot::Empty)))
+    gives(@(final!(a)[i] === Slot::Full(x)),
+          @(forall |j: Nat| j < i && j < N ==> final!(a)[j] === a[j]),
+          @(forall |j: Nat| j < i + 1 && j < N ==> matches!(final!(a)[j], Slot::Full(_))),
+          @(forall |j: Nat| i + 1 <= j && j < N ==> matches!(final!(a)[j], Slot::Empty)))
+{ a[i].write(x); }
+
 // A sequential builder. The first len slots own payloads and the rest
 // are empty. A push repairs both proofs before giving the borrow back.
 // The length is visible so the caller can test the push and completion
@@ -88,10 +100,11 @@ impl<T: ?Discard, const N: usize> Filling<T, N> {
     pub fn push(&mut self, x: T)
         needs(@(self.len < N))
         gives(@(final!(self).len === self.len + 1),
-              @(final!(self).data[self.len] === Slot::Full(x)))
+              @(final!(self).data[self.len] === Slot::Full(x)),
+              @(forall |j: Nat| j < self.len && j < N ==> final!(self).data[j] === self.data[j]))
     {
         let i = self.len;
-        self.data[i].write(x);
+        insert<T, N>(&mut self.data, i, x);
         self.len = i + 1;
         self.limit = _;
         self.full = _;
