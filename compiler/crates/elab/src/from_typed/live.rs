@@ -5,7 +5,6 @@ use super::{Bindings, Elaborated, Env, R, c, elaborate_with_reads, t};
 use proverb_core::intern::FxMap;
 use proverb_store::terms::{Layer, Store};
 use proverb_types::identity::Identities;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Default)]
@@ -37,26 +36,30 @@ impl ElaborationCache {
         target: proverb_target::Target,
         cache: Option<(&dyn proverb_types::replay::SourceCache, bool)>,
     ) -> (Exported, proverb_types::SourceReuse) {
-        let Some(old) = &self.previous else {
-            let (checked, reuse) = requests.check(prefix, resolved, threads, target, cache);
-            return (checked.into(), reuse);
-        };
-        let staged = Staged::new(old);
+        let old = self.previous.as_ref();
+        let slots = OnceLock::new();
         let (checked, reuse) = proverb_types::ExportRequests {
-            ready: &|key, tree| {
-                staged.prepare(old, key, tree);
-                (requests.ready)(key, tree);
+            ready: &|slot, tree| {
+                let outputs = slots.get_or_init(|| {
+                    (0..slot.capacity)
+                        .map(|_| OnceLock::new())
+                        .collect::<Vec<_>>()
+                });
+                let prepared = Prepared::new(old, slot.key, tree);
+                assert!(
+                    outputs[slot.index].set(prepared).is_ok(),
+                    "export job published twice"
+                );
+                (requests.ready)(slot, tree);
             },
             ..requests
         }
         .check(prefix, resolved, threads, target, cache);
-        (
-            Exported {
-                checked,
-                staged: Some(staged),
-            },
-            reuse,
-        )
+        let staged = slots.into_inner().map(|slots| Staged {
+            snapshot: old.map(|old| old.tag.clone()),
+            slots: slots.into_iter().filter_map(OnceLock::into_inner).collect(),
+        });
+        (Exported { checked, staged }, reuse)
     }
 }
 
@@ -112,51 +115,36 @@ impl<'a> From<&'a mut ElaborationCache> for Replay<'a> {
     }
 }
 
-// Dense slots belong to one immutable snapshot. No worker locks the
-// declaration map or reads term IDs out of the previous store.
+// Products travel in this export's order, including brand new functions.
+// A hit is provisional until its snapshot, key and environment agree.
+// Fresh bindings have no dependency on the previous revision.
 enum Prepared {
-    Hit(Box<Elaborated>),
-    // Move the bindings to exactly one elaboration worker. Never wait
-    // for another job: the slot is filled before dispatch.
-    Changed(Box<Mutex<Option<Bindings>>>),
+    Hit(Box<([u8; 32], Elaborated)>),
+    Fresh(Box<Mutex<Option<Bindings>>>),
     Miss,
 }
 
-struct Staged {
-    snapshot: Arc<()>,
-    slots: Vec<OnceLock<Prepared>>,
-    duplicate: AtomicBool,
+impl Prepared {
+    fn new(old: Option<&Snapshot>, key: [u8; 32], tree: &t::TypedDecl) -> Self {
+        if let Some(entry) = old.and_then(|o| o.items.get(&key))
+            && entry.input == *tree
+        {
+            Self::Hit(Box::new((key, entry.output.clone())))
+        } else if let t::DeclKind::Fn(f) = &tree.kind {
+            Self::Fresh(Box::new(Mutex::new(Some(Bindings::new(tree, f)))))
+        } else {
+            Self::Miss
+        }
+    }
 }
 
-impl Staged {
-    fn new(old: &Snapshot) -> Self {
-        Self {
-            snapshot: old.tag.clone(),
-            slots: (0..old.len).map(|_| OnceLock::new()).collect(),
-            duplicate: AtomicBool::new(false),
-        }
-    }
-
-    fn prepare(&self, old: &Snapshot, key: [u8; 32], tree: &t::TypedDecl) {
-        if let Some(entry) = old.items.get(&key) {
-            let product = if entry.input == *tree {
-                Prepared::Hit(Box::new(entry.output.clone()))
-            } else if let t::DeclKind::Fn(f) = &tree.kind {
-                Prepared::Changed(Box::new(Mutex::new(Some(Bindings::new(tree, f)))))
-            } else {
-                Prepared::Miss
-            };
-            if self.slots[entry.slot].set(product).is_err() {
-                // A key that routes two trees cannot identify a result.
-                self.duplicate.store(true, Ordering::Relaxed);
-            }
-        }
-    }
+struct Staged {
+    snapshot: Option<Arc<()>>,
+    slots: Vec<Prepared>,
 }
 
 struct Snapshot {
     tag: Arc<()>,
-    len: usize,
     lineage: Vec<Layer>,
     env: Env,
     // Keep the tree and raw product stationary as the entry moves
@@ -168,7 +156,6 @@ type Names = std::collections::BTreeSet<String>;
 pub(super) type Definitions = std::cell::RefCell<Names>;
 
 struct Entry {
-    slot: usize,
     input: t::TypedDecl,
     output: Elaborated,
     definitions: Names,
@@ -233,7 +220,7 @@ pub(super) fn deliver(
         ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0))
             .unwrap_or_else(|| *blake3::hash(d.path_of(d.path).as_bytes()).as_bytes())
     };
-    let (mut cache, mut staged) = match replay {
+    let (mut cache, staged) = match replay {
         Some(replay) => (Some(replay.cache), replay.staged),
         None => (None, None),
     };
@@ -249,11 +236,12 @@ pub(super) fn deliver(
     // keys for both retained and fresh entries.
     let mut keys = Vec::new();
     let mut positions = FxMap::default();
+    let mut slots = staged.filter(|s| s.slots.len() == decls.len());
     if let Some(old) = &mut previous {
-        let mut slots = staged
-            .as_mut()
-            .filter(|s| Arc::ptr_eq(&s.snapshot, &old.tag) && !s.duplicate.load(Ordering::Relaxed))
-            .map(|s| &mut s.slots);
+        let same_snapshot = slots
+            .as_ref()
+            .and_then(|s| s.snapshot.as_ref())
+            .is_some_and(|tag| Arc::ptr_eq(tag, &old.tag));
         for (i, d) in decls.iter().enumerate() {
             // The key only locates a candidate. Equality includes all
             // types, paths, evidence, syntax node IDs and file identity.
@@ -261,34 +249,27 @@ pub(super) fn deliver(
             if schedule.requests.is_some() {
                 keys.push(identity);
             }
-            let mut bindings = None;
-            let hit = old.items.remove(&identity).and_then(|mut entry| {
-                // A prepared result belongs to this exact source occurrence.
-                let prepared = slots
-                    .as_mut()
-                    .filter(|_| entry.input.file == d.file && entry.input.node == d.node)
-                    .and_then(|slots| slots[entry.slot].take());
-                entry.slot = i;
-                let output = match prepared {
-                    Some(Prepared::Hit(item)) => {
-                        streamed += 1;
-                        Some(item)
-                    }
-                    Some(Prepared::Changed(locals)) => {
-                        bindings = Some(locals);
-                        return None;
-                    }
-                    Some(Prepared::Miss) => return None,
-                    None if entry.input == *d => None,
-                    None => return None,
-                };
-                Some((entry, output))
+            let hit = old.items.remove(&identity).and_then(|entry| {
+                if same_snapshot
+                    && let Some(staged) = &mut slots
+                    && let Prepared::Hit(candidate) = &staged.slots[i]
+                    && candidate.0 == identity
+                {
+                    let Prepared::Hit(item) =
+                        std::mem::replace(&mut staged.slots[i], Prepared::Miss)
+                    else {
+                        unreachable!()
+                    };
+                    streamed += 1;
+                    return Some((entry, Some(item)));
+                }
+                (entry.input == *d).then_some((entry, None))
             });
             if hit.is_none() {
                 if schedule.requests.is_some() {
                     positions.insert(identity, missing.len());
                 }
-                missing.push((i, bindings));
+                missing.push(i);
             }
             ready.push(hit);
         }
@@ -302,13 +283,12 @@ pub(super) fn deliver(
         }
     }
     let key = |i: usize| keys.get(i).copied().unwrap_or_else(|| resolve(i));
-    drop(staged);
     let count = if previous.is_some() {
         missing.len()
     } else {
         decls.len()
     };
-    let index = |j: usize| if previous.is_some() { missing[j].0 } else { j };
+    let index = |j: usize| if previous.is_some() { missing[j] } else { j };
     let mut next = FxMap::default();
     if cache.is_some() {
         next.reserve(decls.len());
@@ -321,7 +301,6 @@ pub(super) fn deliver(
                 next.insert(
                     key(cursor),
                     Box::new(Entry {
-                        slot: cursor,
                         input: decls[cursor].clone(),
                         output: item.clone(),
                         definitions,
@@ -337,7 +316,7 @@ pub(super) fn deliver(
                 .expect("a retained slot between two misses");
             publish(
                 cursor,
-                output.map_or_else(|| entry.output.clone(), |item| *item),
+                output.map_or_else(|| entry.output.clone(), |item| item.1),
             )?;
             next.insert(key(cursor), entry);
             cursor += 1;
@@ -357,10 +336,11 @@ pub(super) fn deliver(
             |j| {
                 let mut own = Store::over_sealed(shared.clone());
                 let reads = Definitions::default();
-                let bindings = missing
-                    .get(j)
-                    .and_then(|(_, slot)| slot.as_ref())
-                    .and_then(|slot| slot.lock().unwrap().take());
+                // Only this job can take its inputs. Never wait on a producer.
+                let bindings = match slots.as_ref().map(|s| &s.slots[index(j)]) {
+                    Some(Prepared::Fresh(cell)) => cell.lock().unwrap().take(),
+                    _ => None,
+                };
                 elaborate_with_reads(
                     &mut own,
                     env,
@@ -388,7 +368,6 @@ pub(super) fn deliver(
         cache.counts = (decls.len() - count, count);
         cache.previous = Some(Snapshot {
             tag: Arc::new(()),
-            len: decls.len(),
             lineage: st.lineage(),
             env: previous.map_or_else(|| env.clone(), |old| old.env),
             items: next,
@@ -449,7 +428,7 @@ mod tests {
         let prefix = TypesPrefix::new(&std, 1);
         let resolve = |value| {
             let text = format!(
-                "struct Boxed {{ n: u32 }}\nfn a() -> u32 {{ 1u32 }}\nfn b() -> u32 {{ {value}u32 }}"
+                "struct Boxed {{ n: u32 }}\nfn a(x: u32) -> u32 {{ x }}\nfn b(y: u32) -> u32 {{ let v{value} = y; v{value} }}"
             );
             let sources = PackageSource::from_example(&text);
             let parsed = parse_all(&sources, 1);
@@ -479,7 +458,7 @@ mod tests {
                 .staged
                 .iter()
                 .flat_map(|s| &s.slots)
-                .filter(|s| matches!(s.get(), Some(Prepared::Hit(_))))
+                .filter(|s| matches!(s, Prepared::Hit(_)))
                 .count();
             assert_eq!(hits, expected);
             exported
@@ -513,28 +492,33 @@ mod tests {
             assert_eq!(actual, control);
         };
         let cold = prepare(&cache, &original, 0);
+        let slots = &cold.staged.as_ref().unwrap().slots;
+        assert!(matches!(
+            slots.as_slice(),
+            [Prepared::Miss, Prepared::Fresh(_), Prepared::Fresh(_)]
+        ));
         check(&mut cache, &mut st, &original, cold, 64, 0, 0);
         let warm = prepare(&cache, &original, 3);
         check(&mut cache, &mut st, &original, warm, 64, 3, 3);
-        let duplicate = prepare(&cache, &original, 3);
-        let old = cache.previous.as_ref().unwrap();
-        let (&key, entry) = old.items.iter().next().unwrap();
-        duplicate
-            .staged
-            .as_ref()
-            .unwrap()
-            .prepare(old, key, &entry.input);
-        check(&mut cache, &mut st, &original, duplicate, 64, 3, 0);
+        // Even a candidate in the correct position needs the right identity.
+        let mut mismatched = prepare(&cache, &original, 3);
+        let slots = &mut mismatched.staged.as_mut().unwrap().slots;
+        slots.swap(1, 2);
+        check(&mut cache, &mut st, &original, mismatched, 64, 3, 1);
         let delayed = prepare(&cache, &original, 3);
         let change = prepare(&cache, &edited, 2);
         let slots = &change.staged.as_ref().unwrap().slots;
         assert_eq!(
             slots
                 .iter()
-                .filter(|s| matches!(s.get(), Some(Prepared::Changed(_))))
+                .filter(|s| matches!(s, Prepared::Fresh(_)))
                 .count(),
             1
         );
+        let Prepared::Fresh(cell) = &slots[2] else {
+            panic!()
+        };
+        assert_eq!(cell.lock().unwrap().as_ref().unwrap().names, ["y", "v3"]);
         check(&mut cache, &mut st, &edited, change, 64, 2, 2);
         // The slots of the two snapshots have the same numbers. Only
         // unchanged declarations are still reusable by comparison.
