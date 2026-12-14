@@ -2719,6 +2719,14 @@ partial def chain (n : Nat) (exp : Option Ty) : B Ty := do
   expect n t exp
   return t
 
+/-- A typed count can have any unsigned width. Only an unconstrained
+integer needs the default count type (`ops.int.bits`). -/
+partial def shiftCount (n : Nat) : B Unit := do
+  let count ← expr n none
+  if let .int name ← resolvedType count then
+    if !isSignedInt name then return
+  expect n count (some (.int "u32"))
+
 partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
   let parts := f.nodes n
@@ -2791,7 +2799,7 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
     return .bool
   if ["<<", ">>"].contains op then
     let a ← expr l exp
-    let _ ← expr r (some (.int "u32"))
+    shiftCount r
     if !(← numeric a false false) then
       report "P0206" n
       return .error
@@ -3137,7 +3145,7 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
   changeable place n
   let a ← expr place none
   if op == "<<=" || op == ">>=" then
-    let _ ← expr parts[1]! (some (.int "u32"))
+    shiftCount parts[1]!
   else
     let _ ← expr parts[1]! (some a)
   expect n unit exp
@@ -5127,6 +5135,12 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
         rejected := i.application.key :: rejected
   return (out, rejected)
 
+/-- Record the prerequisite for associated normalization, including when
+there were no rejected components. -/
+def prepare (w : World) (tb : Tables) : World × Array (Nat × String × Nat) :=
+  let (errors, rejected) := check w tb
+  ({w with invalidAssociated := some rejected}, errors)
+
 /-- `core.check.trait.acyclic`: the traits a trait requires never lead back
 to it (`P0247`), as (file, code, node). -/
 def acyclic (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.run do
@@ -5541,7 +5555,14 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   -- Trait members retain their own application identity.
   for (key, adt) in w.adts.toList do
     let declared := w.files[adt.file]!
+    -- A logical type owns its size functions and exactly one equation
+    -- per constructor (`types.logical.size`).
     let mut seen : List String := []
+    if ["StructItem", "EnumItem"].contains adt.kind && hasClass w adt.file adt.node "Logical" then
+      seen := ["size_by"]
+      if adt.generics.isEmpty then seen := "size" :: seen
+      if adt.kind == "StructItem" then seen := ("size_eq_" ++ adt.name) :: seen
+      for (name, _) in adt.variants do seen := ("size_eq_" ++ name) :: seen
     for id in (w.methods[key]?).getD #[] do
       let sig := w.fns[id]!
       let source := w.files[sig.file]!
@@ -5567,8 +5588,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     out := out.modify fi fun r => { r with skipped := r.skipped.push skipped }
   -- termination of implementations by their form (RFC 0044)
   let tb := Founded.tables w
-  let (founded, rejected) := Founded.check w tb
-  w := {w with invalidAssociated := rejected}
+  let (prepared, founded) := Founded.prepare w tb
+  w := prepared
   for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb ++ Finite.check w ++
       Finite.traitValues w (fun fi => !alone && files[fi]!.standard) do
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
