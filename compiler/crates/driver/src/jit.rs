@@ -1,5 +1,5 @@
 //! The launch boundary for an already checked and erased test target.
-//! Only pure, isolated units pass qualification. All fallbacks precede
+//! Only isolated units with no external effects qualify. Fallbacks precede
 //! execution, and no test is retried after a guest failure.
 use crate::timings::Timings;
 use anyhow::{Context, Result, ensure};
@@ -30,6 +30,7 @@ struct Item {
 struct Compiler {
     items: BTreeMap<String, Item>,
     environment: jitter::Key,
+    storage: Vec<jitter::Zeroed>,
     backend: native::UnitBackend,
     revision: jitter::Key,
     packed: AtomicU64,
@@ -42,6 +43,10 @@ struct View(Arc<Compiler>);
 impl jitter::Revision for View {
     fn id(&self) -> jitter::Key {
         self.0.revision
+    }
+
+    fn zeroed(&self) -> &[jitter::Zeroed] {
+        &self.0.storage
     }
 
     async fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
@@ -165,7 +170,17 @@ impl Runner {
         let Some(requests) = UnitRequest::selected(verified, input) else {
             return Ok(None);
         };
+        let mut storage = Vec::new();
         for request in requests {
+            if storage.is_empty() && request.uses_slot_stack() {
+                storage.extend(
+                    native::SLOT_STORAGE.map(|(name, bytes, align)| jitter::Zeroed {
+                        name: name.into(),
+                        bytes: bytes as usize,
+                        align: align as usize,
+                    }),
+                );
+            }
             let f = request.function();
             let name = request.symbol();
             let report = match &f.linkage {
@@ -201,6 +216,7 @@ impl Runner {
         revision[..8].copy_from_slice(&NEXT.fetch_add(1, Ordering::Relaxed).to_le_bytes());
         let compiler = Arc::new(Compiler {
             items,
+            storage,
             revision,
             packed: AtomicU64::default(),
             decoded: AtomicU64::default(),

@@ -109,6 +109,17 @@ struct Shared<'a> {
     bindings: &'a BTreeMap<String, Binding>,
     target: cranelift_codegen::isa::TargetFrontendConfig,
 }
+/// Image-wide storage layout shared by independently emitted units
+/// and the AOT slot stack, in base and top order.
+pub const SLOT_STORAGE: [(&str, u64, u64); 2] = [
+    (
+        "pv_slot_base",
+        proverb_erase::SLOT_STACK_BYTES,
+        proverb_erase::SLOT_ALIGN,
+    ),
+    ("pv_slot_top", 8, 8),
+];
+
 const MESSAGES: &[&str] = &[
     "proverb: integer addition overflow\n",
     "proverb: integer subtraction overflow\n",
@@ -645,15 +656,15 @@ fn emit_input(
     // for the program until the language has threads, its top an offset.
     let slot_stack = if p.uses_slot_stack() {
         let mut ids = vec![];
-        for (name, bytes, align) in [
-            (
-                "pv_slot_base",
-                proverb_erase::SLOT_STACK_BYTES,
-                proverb_erase::SLOT_ALIGN,
-            ),
-            ("pv_slot_top", 8, 8),
-        ] {
-            let id = if part.is_some() {
+        for (name, bytes, align) in SLOT_STORAGE {
+            let id = if prepared.is_none() {
+                module.declare_data(
+                    &format!("jitter_data_{name}"),
+                    NativeLinkage::Import,
+                    true,
+                    false,
+                )
+            } else if part.is_some() {
                 let linkage = if defines_statics {
                     NativeLinkage::Hidden
                 } else {
@@ -664,7 +675,7 @@ fn emit_input(
                 module.declare_anonymous_data(true, false)
             }
             .map_err(|e| e.to_string())?;
-            if defines_statics {
+            if prepared.is_some() && defines_statics {
                 let mut data = DataDescription::new();
                 data.define_zeroinit(bytes as usize);
                 data.set_align(align);

@@ -172,7 +172,13 @@ impl Lower<'_, '_> {
             .shared
             .slot_stack
             .expect("verified program uses the slot stack");
-        (self.data_address(base, true), self.data_address(top, true))
+        // A separately linked JIT unit reaches the image's globals through
+        // the GOT. They can be arbitrarily far from this function.
+        let colocated = self.shared.imports.is_some();
+        (
+            self.data_address(base, colocated),
+            self.data_address(top, colocated),
+        )
     }
     fn static_address(&mut self, id: usize) -> ir::Value {
         match self.shared.statics[id] {
