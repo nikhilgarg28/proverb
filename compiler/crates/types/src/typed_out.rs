@@ -2587,7 +2587,10 @@ impl<'a> Emit<'a> {
                     })?;
                 return self.expr(inner);
             }
-            K::Lit => t::ExprKind::Lit(self.lit(n)?),
+            K::Lit => match n.child(K::Float) {
+                Some(tok) => self.float_literal(n, tok, false)?,
+                None => t::ExprKind::Lit(self.lit(n)?),
+            },
             K::PathExpr | K::PathType => match self.def_of_path(n) {
                 Some(Def::Local(l)) => match self.local_index.get(&l.decl) {
                     Some(&id) => t::ExprKind::Local(id),
@@ -4256,9 +4259,48 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// Round once at the inferred width. The existing bit conversion
+    /// represents the exact result, including the sign of negative zero.
+    fn float_literal(&mut self, n: Node<'a>, tok: Node<'a>, negative: bool) -> R<t::ExprKind> {
+        let ty = self.expr_ty(n)?;
+        let t::Ty::Float { width } = self.tys[ty.0 as usize] else {
+            return unsupported(n, "a float literal without a float type");
+        };
+        let mut text = tok
+            .text(self.text)
+            .trim_end_matches(if width == 32 { "f32" } else { "f64" })
+            .replace('_', "");
+        if negative {
+            text.insert(0, '-');
+        }
+        let (int, bits) = match width {
+            32 => (
+                t::IntTy::U32,
+                text.parse::<f32>().map(|x| u64::from(x.to_bits())),
+            ),
+            64 => (t::IntTy::U64, text.parse::<f64>().map(f64::to_bits)),
+            _ => return unsupported(n, "this float width"),
+        };
+        let Ok(bits) = bits else {
+            return unsupported(n, "this float literal");
+        };
+        let ty = self.intern(t::Ty::Int(int));
+        let value = self.node_expr(n, ty, t::ExprKind::Lit(t::Lit::Int(bits.to_string())));
+        Ok(t::ExprKind::Cast {
+            value: Box::new(value),
+            proof: None,
+        })
+    }
+
     fn prefix(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let op = self.operator_token(n).unwrap_or("");
         let operand = n.children().find(|c| !c.is_token()).unwrap();
+        if op == "-"
+            && operand.kind() == K::Lit
+            && let Some(tok) = operand.child(K::Float)
+        {
+            return self.float_literal(n, tok, true);
+        }
         let ty = match self.body.exprs.get(&operand.index()) {
             Some(&ty) => ty,
             None => return unsupported(operand, "an operand this stage did not type"),
