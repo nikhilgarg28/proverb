@@ -122,6 +122,7 @@ pub(super) fn runtime(
     let mut contract = sig.clone();
     let mut binds = vec![];
     let mut gives = vec![];
+    let mut casts = vec![];
     for (x, a) in &mut contract.gives {
         let c::LogicalTy::Ty { r#type } = a else {
             return super::unsupported(node, "a restated contract returning a permission");
@@ -131,9 +132,18 @@ pub(super) fn runtime(
         let goal = c::tree::tree(st, *r#type);
         let value = if let Some(site) = opened.iter().find(|o| o.body == goal) {
             *r#type = c::tree::id(st, &site.call);
-            site.cast(&site.body, &site.call, &proof)
+            // Ret consumes a move-only result before checking its evidence.
+            // Capture the proof while the returned place is still whole.
+            let id = format!("$converted {}", binds.len());
+            let value = site
+                .cast(&site.body, &site.call, &proof)
                 .unwrap()
-                .subst(&subst)
+                .subst(&subst);
+            let ty = c::LogicalTy::Ty {
+                r#type: c::tree::id(st, &site.call.subst(&subst)),
+            };
+            casts.push((id.clone(), ty, c::tree::id(st, &value)));
+            Term::Var { x: id }
         } else {
             proof.clone()
         };
@@ -174,16 +184,25 @@ pub(super) fn runtime(
             })
             .collect(),
     };
+    let mut rest = Stmt::Ret {
+        o: operand(result, ty),
+        gives,
+    };
+    for (x, ty, value) in casts.into_iter().rev() {
+        rest = Stmt::LetE {
+            x,
+            ty,
+            value,
+            rest: Box::new(rest),
+        };
+    }
     let body = Stmt::Var {
         x: result.into(),
         ty: ty.clone(),
         rest: Box::new(Stmt::Assign {
             p: local(result),
             r: call,
-            rest: Box::new(Stmt::Ret {
-                o: operand(result, ty),
-                gives,
-            }),
+            rest: Box::new(rest),
         }),
     };
     Ok((contract, body))

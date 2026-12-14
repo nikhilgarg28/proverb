@@ -615,16 +615,17 @@ mod tests {
     #[test]
     fn restated_contracts_transport_proofs_only_at_the_interface() {
         let text = r#"
+struct ResultValue { value: usize }
 trait Test {
     logic fn pred(n: Nat) -> Prop;
     logic fn law(n: Nat, h: @(Self::pred(n))) -> @(Self::pred(n));
-    fn read(&mut self) -> (n: usize) gives(@(Self::pred(n)));
+    fn read(&mut self) -> (n: ResultValue) gives(@(Self::pred(n.value)));
 }
 struct S {}
 impl Test for S {
     logic fn pred(n: Nat) -> Prop { n === 7 }
     logic fn law(n: Nat, h: @(unfold!(Self::pred(n)))) -> @(unfold!(Self::pred(n))) { h }
-    fn read(&mut self) -> (n: usize) gives(@(unfold!(Self::pred(n)))) { 7 }
+    fn read(&mut self) -> (n: ResultValue) gives(@(unfold!(Self::pred(n.value)))) { ResultValue { value: 7 } }
 }
  "#;
         let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
