@@ -375,19 +375,32 @@ extern "C" fn generate(
     }
 }
 
+// The Linux x86-64 compiler runtime supplies the same 128-bit division
+// helpers used by native objects linked ahead of time.
+unsafe extern "C" {
+    fn __udivti3(a: u128, b: u128) -> u128;
+    fn __divti3(a: i128, b: i128) -> i128;
+    fn __umodti3(a: u128, b: u128) -> u128;
+    fn __modti3(a: i128, b: i128) -> i128;
+}
+
 // These are compiler-generated SysV calls. Bind their addresses anew in
 // each image so relocatable objects never depend on a process address.
 // Both import checks use the same list as the linker.
-const MEMORY_HELPERS: [(&str, *const ()); 3] = [
+const RUNTIME_HELPERS: [(&str, *const ()); 7] = [
     ("memcpy", libc::memcpy as *const ()),
     ("memmove", libc::memmove as *const ()),
     ("memset", libc::memset as *const ()),
+    ("__udivti3", __udivti3 as *const ()),
+    ("__divti3", __divti3 as *const ()),
+    ("__umodti3", __umodti3 as *const ()),
+    ("__modti3", __modti3 as *const ()),
 ];
 
 const ABORT: &str = "jitter_abort";
 
 pub(crate) fn is_runtime_helper(name: &str) -> bool {
-    name == ABORT || MEMORY_HELPERS.iter().any(|&(helper, _)| name == helper)
+    name == ABORT || RUNTIME_HELPERS.iter().any(|&(helper, _)| name == helper)
 }
 
 fn intern(jit: LLVMOrcLLJITRef, name: &str) -> LLVMOrcSymbolStringPoolEntryRef {
@@ -407,7 +420,7 @@ impl Generator {
     // Only an isolated image provides the non-returning abort ABI.
     // Direct execution must never terminate the embedding process.
     fn define_runtime(&self, abort: Option<extern "C" fn(u64) -> !>) -> Result<()> {
-        let mut pairs: Vec<_> = MEMORY_HELPERS
+        let mut pairs: Vec<_> = RUNTIME_HELPERS
             .into_iter()
             .chain(abort.map(|f| (ABORT, f as *const ())))
             .map(|(name, address)| LLVMOrcCSymbolMapPair {
@@ -659,13 +672,14 @@ mod tests {
     }
 
     #[test]
-    fn memory_helpers_are_image_bindings_and_never_request_a_body() -> Result<()> {
+    fn runtime_helpers_are_image_bindings_and_never_request_a_body() -> Result<()> {
         let resolver = Arc::new(RecordingResolver {
             program: demo::program(demo::EXAMPLE)?,
             queries: Mutex::default(),
         });
         let session = Session::new(resolver.clone(), failed)?;
-        for (name, address) in MEMORY_HELPERS {
+        for (name, address) in RUNTIME_HELPERS {
+            assert!(is_runtime_helper(name));
             assert_eq!(session.lookup(name)?, address as u64);
         }
         assert!(session.lookup(ABORT).is_err());
