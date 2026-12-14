@@ -176,3 +176,41 @@ conversion, older proof and generic tests, tooling and generic queries.
   second argument satisfy a trait that promised the first. The two new
   Lean fixtures exercise both directions. Five focused source tests passed
   through 88027b38, including renamed inputs and a wrong postcondition.
+
+### 2026-12-14, proof flow, evaluation order and diagnostics
+
+- Through 4b57b1d3, all eight foreign-interface tests, three fixture sweeps,
+  six character, ABI and derived-class tests and 19 source execution tests
+  passed. The positive sweep matched the recorded 85 gaps. It does not
+  mean all decided positive examples are accepted. The 822-case Lean
+  check, print and round trip comparison includes the two contract cases.
+- Foreign publication now starts with checked source and the driver's own
+  interface selection. The invalid publication tests edit that emitted IR,
+  replacing five retired JSON inputs. Each backend and the header generator
+  must reject the bad interfaces.
+- A proof-valued block can execute statements before its final proof.
+  Conditional branches pass explicit evidence, including older snapshots
+  when an assignment intervenes. The loop and branch tests check both
+  successful use and rejection of stale evidence. The branch review suite
+  caught missing facts after an early return guarded by a disjunction.
+  Both operand facts now reach the surviving path. Corrupting an unused
+  proof at the shared continuation is rejected. All three review tests
+  passed at 67f813cc.
+- Index and range obligations retain their source nodes even inside a call.
+  The old two-access case already implies the second access is in bounds.
+  Check the arithmetic obligation there and use an independent second index
+  to test where the bounds error points.
+- The integer diagnostic tests follow the V0 rules. A shift count below the
+  width does not establish that a left shift fits. A right shift is total.
+  Signed remainder still excludes MIN % -1. All five tests passed against
+  the Chapter 13 driver in the migration check.
+- The arithmetic runtime suite exposed a delayed read of a left operand.
+  Read values before later operands can write their places. Evaluate record
+  fields in source order, then order the values for Core. The source test at
+  77ea75c2 proves the old value was used in arithmetic, calls and a reordered
+  initializer and rejects a claim based on the changed value.
+
+Remaining consumers include the generic execution suite, target assumptions,
+generic and logical elaboration tests, the older model comparisons and the
+benchmark and proof tooling. Repeat the release and model checks on the
+combined revision before retiring those implementations.
