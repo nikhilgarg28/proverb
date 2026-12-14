@@ -1553,6 +1553,19 @@ impl Types<'_> {
                     .get(self.d.path_of(*path))
                     .and_then(|ms| ms.get(&m.name));
                 let Some(f) = f else {
+                    // A selected default is the definition already applied
+                    // to this implementation's prefix. Keep the application
+                    // intact for call_result, including proof arguments.
+                    let (dict, _) =
+                        self.witness_selected(node, self.d.path_of(*path), args, impls, interface)?;
+                    if let Some((ctor, _, fields)) = super::opening::spine(&dict)
+                        && ctor == format!("{}.mk", iface.name)
+                        && let Some(field) = fields.get(iface.params.len() + at)
+                        && iface.defaults.contains_key(&m.name)
+                    {
+                        let ty = self.call_result(self.d.path_of(callee.item), field);
+                        return Ok(((*field).clone(), ty));
+                    }
                     return unsupported(node, "an implementation without this logical member");
                 };
                 if args.is_empty() {
@@ -1926,6 +1939,10 @@ impl Types<'_> {
         }
         let mut assocs = vec![];
         for n in &iface.assocs {
+            if n == super::RECEIVER_SNAPSHOT {
+                assocs.push(self.snapshot_type(node, i.self_ty)?);
+                continue;
+            }
             if let Some((_, u)) = i.assoc_tys.iter().find(|(m, _)| m == n) {
                 assocs.push(self.image(node, *u)?);
                 continue;
@@ -1953,7 +1970,12 @@ impl Types<'_> {
                 continue;
             }
             let Some((_, f)) = i.members.iter().find(|(n, _)| n == m) else {
-                return unsupported(node, "an implementation without a logical member");
+                let Some(default) = iface.defaults.get(m) else {
+                    return unsupported(node, "an implementation without a logical member");
+                };
+                let value = t_::apps(t_::c(default, &[]), args.iter().chain(&fields).cloned());
+                fields.push(value);
+                continue;
             };
             let f = self.d.path_of(*f);
             let vars = match own {
@@ -4662,10 +4684,37 @@ impl Types<'_> {
         if f.generic.iter().any(|(_, default)| default.is_some()) {
             return unsupported(node, "a logical parameter with a default in a logic fn");
         }
-        let binders = match member {
-            Some(_) => vec![],
-            None => self.generic_binders(node, &f.type_params)?,
+        // A default is one ordinary definition abstracted over precisely
+        // the interface prefix preceding its field. In particular it cannot
+        // use its own law as evidence, even when every impl overrides it.
+        let default = self
+            .env
+            .members
+            .get(self.d.path_of(self.d.path))
+            .filter(|_| member.is_none() && f.body.is_some());
+        let binders = if let Some(m) = default {
+            let Some(iface) = self.env.interfaces.get(&m.r#trait) else {
+                return unsupported(node, "a default without a logical interface");
+            };
+            let Some(at) = iface.members.iter().position(|(n, _)| *n == m.name) else {
+                return unsupported(node, "a default without a logical field");
+            };
+            iface
+                .params
+                .iter()
+                .map(|n| (n.clone(), c::TmTree::Sort { u: 1 }))
+                .chain(
+                    iface.members[..at]
+                        .iter()
+                        .map(|(n, ty)| (field_var(n), ty.clone())),
+                )
+                .collect()
+        } else if member.is_some() {
+            vec![]
+        } else {
+            self.generic_binders(node, &f.type_params)?
         };
+        let member = member.or_else(|| default.map(|m| m.r#trait.as_str()));
         let new_scope = || {
             let mut s = Scope::new(&[], &[], names);
             s.interface = member.map(str::to_string);
@@ -4784,7 +4833,7 @@ impl Types<'_> {
             },
             (None, None) => return unsupported(node, "a logic fn without a body"),
             (Some(b), _) => {
-                let mut scope = Scope::new(&[], &[], names);
+                let mut scope = new_scope();
                 let params: Vec<_> = f.params.iter().map(|q| q.local).collect();
                 // A measure: the body is the functional, under one more
                 // binder, the recursion (`logic.fn.total`).
