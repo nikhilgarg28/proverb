@@ -155,17 +155,20 @@ skip this decoder. The current Cranelift adapter reconstructs one owned
 arena per object job, leaving unrelated records untouched.
 
 A live consumer can pass the previous `VerifiedProgram` to
-`VerifiedProgram::for_revision`. The interface check carries over only for
-the exact immutable program retained by the erasure session. After test
-bridges change linkage, use `VerifiedProgram::publish` on the resulting
-program. Both paths check a new arena's types, declarations, initializers
-and foreign interface and start with fresh unit plans.
+`VerifiedProgram::for_revision`. To export test bridges, pass their
+function and struct names to `publish_revision`. It changes only linkage
+and keeps a weak reference to the original arena. Each new publication
+validates types, initializers and the foreign interface and starts with
+fresh native plans. Each launch checks its own bindings and entry ABI.
 
-For individual body checks, compare the target and ordered runtime
-types, aggregates, static types and function signatures. Signatures
-include the modes and types of the actual parameter locals. Compare
-these only after validating all local indices. When these inputs match,
-an identical function in the same slot keeps its check. Check the
-remaining functions in parallel and report errors in program order.
-This still scans the IR. The driver reports retained function checks as
-`verified-ir-body`. Each launch checks its own bindings and entry ABI.
+When the linker identifies the exact predecessor, check the local indices
+and signatures of the relocated functions. If the modes and types of their
+actual parameter locals and result types match, check only those bodies.
+Otherwise check every body. No caller supplies the change list.
+
+A full link, an unrelated predecessor or a plain `publish` request
+compares the target, ordered runtime types, aggregates, static types and
+function signatures after checking all local indices. If these inputs
+match, identical functions in the same slots keep their checks. Check
+the remaining functions in parallel and report errors in program order.
+The driver reports retained checks as `verified-ir-body`.

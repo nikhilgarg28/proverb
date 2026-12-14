@@ -825,19 +825,20 @@ fn bridge_indices<'a>(tests: &[Test], names: impl Iterator<Item = &'a str>) -> R
 
 // The source wrapper has passed the same checks as the test. Publish only
 // that exact definition, after checking the two words our launcher reads.
-fn publish_reports(ir: &mut proverb_erase::Program, tests: &[Test]) -> Result<()> {
-    use proverb_erase::{Linkage, Type};
+fn report_exports(ir: &proverb_erase::Program, tests: &[Test]) -> Result<proverb_codegen::Exports> {
+    use proverb_erase::Type;
+    let mut exports = proverb_codegen::Exports::default();
     let indices = bridge_indices(tests, ir.functions.iter().map(|f| f.name.as_str()))?;
     for (test, i) in tests.iter().zip(indices) {
         let invalid = || backend_error(format!("invalid checked report bridge for {}", test.name));
-        let f = &mut ir.functions[i];
+        let f = &ir.functions[i];
         if f.body.is_none() || !f.params.is_empty() {
             return Err(invalid());
         }
-        let Type::Struct(i) = ir.types[f.result.0] else {
+        let Type::Struct(record) = ir.types[f.result.0] else {
             return Err(invalid());
         };
-        let d = &mut ir.structs[i];
+        let d = &ir.structs[record];
         if !d.copy
             || !d.discard
             || d.has_erased_fields
@@ -849,10 +850,14 @@ fn publish_reports(ir: &mut proverb_erase::Program, tests: &[Test]) -> Result<()
         {
             return Err(invalid());
         }
-        d.linkage = Linkage::Export("NumericReport".into());
-        f.linkage = Linkage::Export(test.bridge.clone());
+        exports.structs.push((record, "NumericReport".into()));
+        exports.functions.push((i, test.bridge.clone()));
     }
-    Ok(())
+    Ok(exports)
+}
+
+fn publish_reports(ir: &mut proverb_erase::Program, tests: &[Test]) -> Result<()> {
+    report_exports(ir, tests)?.apply(ir).map_err(backend_error)
 }
 
 fn load(

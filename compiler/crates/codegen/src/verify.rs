@@ -5,24 +5,31 @@ use std::collections::{HashMap, HashSet};
 /// not re-prove ownership, initialization, contracts or pointer validity: only
 /// checked core may be erased. An error here is a compiler invariant failure.
 pub fn verify(p: &Program, threads: usize) -> Result<()> {
-    verify_after(p, None, threads).map(|_| ())
+    verify_after(p, None, None, threads).map(|_| ())
 }
 
 pub(super) fn verify_after(
     p: &Program,
     previous: Option<&VerifiedProgram>,
+    revision: Option<&proverb_erase::chapter13::Revision<'_>>,
     threads: usize,
 ) -> Result<usize> {
-    verify_program(p, threads, false, previous).map_err(|e| format!("invalid runtime IR: {e}"))
+    let patch = previous.and_then(|old| revision?.patched_functions_since(&old.source));
+    verify_program(p, threads, false, previous, patch)
+        .map_err(|e| format!("invalid runtime IR: {e}"))
 }
 pub(super) fn verify_unit(unit: &Unit, threads: usize) -> Result<()> {
-    verify_program(unit.program(), threads, true, None)
+    verify_program(unit.program(), threads, true, None, None)
         .map(|_| ())
         .map_err(|e| format!("invalid native unit: {e}"))
 }
 
 fn parameters(f: &Function) -> impl Iterator<Item = (Mode, TypeId)> + '_ {
     f.params.iter().map(|a| (a.mode, f.locals[a.local.0].ty))
+}
+
+fn same_signature(a: &Function, b: &Function) -> bool {
+    a.result == b.result && parameters(a).eq(parameters(b))
 }
 
 // Body verification reads types and projections, static types and callable
@@ -43,7 +50,7 @@ fn same_body_inputs(old: &Program, p: &Program) -> bool {
             .functions
             .iter()
             .zip(&p.functions)
-            .all(|(a, b)| a.result == b.result && parameters(a).eq(parameters(b)))
+            .all(|(a, b)| same_signature(a, b))
 }
 
 fn verify_program(
@@ -51,6 +58,7 @@ fn verify_program(
     threads: usize,
     imports: bool,
     previous: Option<&VerifiedProgram>,
+    patch: Option<&[usize]>,
 ) -> Result<usize> {
     if p.generated_symbols
         .last_key_value()
@@ -176,8 +184,10 @@ fn verify_program(
         }
     }
     // Static method tables and calls both refer to parameter slots.
-    // Check every signature before either can look up a function address.
-    for f in &p.functions {
+    // A local patch retains all other declarations against the same
+    // type table. Check every new signature before looking up addresses.
+    for job in 0..patch.map_or(p.functions.len(), <[usize]>::len) {
+        let f = &p.functions[patch.map_or(job, |ids| ids[job])];
         valid_ty(f.result)?;
         for l in &f.locals {
             valid_ty(l.ty)?;
@@ -251,18 +261,29 @@ fn verify_program(
         }
     }
     // Keep the original diagnostic order. The cold path needs no index list.
-    let dirty = previous
-        .map(|v| &*v.program)
-        .filter(|old| same_body_inputs(old, p))
-        .map(|old| {
-            old.functions
+    let dirty = previous.and_then(|old| {
+        let old = &old.program;
+        if let Some(ids) = patch {
+            // Only these functions, scalar initializers and publication
+            // names can differ. The latter two are not body inputs.
+            // Validate the relocated signatures before skipping callers.
+            return ids
                 .iter()
-                .zip(&p.functions)
-                .enumerate()
-                .filter_map(|(i, (a, b))| (a != b).then_some(i))
-                .collect::<Vec<_>>()
-        });
-    let jobs = dirty.as_ref().map_or(p.functions.len(), Vec::len);
+                .all(|&i| same_signature(&old.functions[i], &p.functions[i]))
+                .then_some(std::borrow::Cow::Borrowed(ids));
+        }
+        same_body_inputs(old, p).then(|| {
+            std::borrow::Cow::Owned(
+                old.functions
+                    .iter()
+                    .zip(&p.functions)
+                    .enumerate()
+                    .filter_map(|(i, (a, b))| (a != b).then_some(i))
+                    .collect::<Vec<_>>(),
+            )
+        })
+    });
+    let jobs = dirty.as_ref().map_or(p.functions.len(), |ids| ids.len());
     for result in map_items(jobs, threads, |job| {
         let id = dirty.as_ref().map_or(job, |d| d[job]);
         let f = &p.functions[id];
