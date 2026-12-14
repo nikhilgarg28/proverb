@@ -9,6 +9,11 @@ implementations of trusted declarations. Its immutable borrow lets header
 rendering reuse verification.
 Functions are verified independently in parallel, with deterministic errors.
 
+`Prepared::for_roots` checks every supplied binding in the selected closure
+before reporting a missing one. Corpus tests count `MissingBinding` separately
+for programs with proof-only declarations. An invalid root or incompatible
+binding always fails the check. Both cases prevent execution.
+
 This is a compiler invariant check, not a replacement for core checking. Erased
 IR has lost the evidence needed to check ownership, initialization, permissions,
 proofs and valid pointers. Only `Checked` core may enter erasure. Verifier errors
