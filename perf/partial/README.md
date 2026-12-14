@@ -717,3 +717,35 @@ also returns 31 on LLVM and Cranelift. The driver checks a zero-length
 variant of construction and completion and rejects a nonempty suffix at
 construction. These are functional tests. They do not establish that
 rebuilding the receiver is free.
+
+## Building with linear payloads
+
+[linear-pair.prvb](linear-pair.prvb) stores a length bound, a full prefix
+and an empty suffix in a two-element builder. The generic constructor
+and push accept `T: ?Discard`. The caller passes two linear tickets.
+The example finishes the array, reopens it and consumes both tickets
+in order. LLVM and Cranelift both returned 31 in release mode.
+
+Push moves the old builder out of the receiver before extracting its
+array. Whole replacement supplies the proofs at the updated data and
+cursor. The length is still a literal. This tests ownership and proof
+checking. The example does not establish a zero-cost whole replacement.
+
+```sh
+for backend in llvm cranelift; do
+    compiler/target/release/proverb build perf/partial/linear-pair.prvb \
+        --chapter13 --profile release --backend "$backend" \
+        -o "/tmp/linear-$backend" || exit 1
+    result=0
+    "/tmp/linear-$backend" || result=$?
+    test "$result" = 31 || exit 1
+done
+```
+
+The driver test `partial_values_quantified_push_moves_linear_payloads_once`
+also exercises the in-place version with the quantified contract from
+[quantified.prvb](quantified.prvb). An empty non-Copy slot is constructed
+separately at each position. A list of equal snapshots lets proof search
+apply `List.get_replicate` after the kernel checks conversion. This
+does not make a slot copyable. A nonempty second slot, early completion
+and an unconsumed ticket are all rejected.

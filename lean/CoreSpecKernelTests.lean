@@ -151,8 +151,18 @@ def main : IO UInt32 := do
   let reflAt (T a : KTm) := KTm.app (.app (.const "Eq.refl" [1]) T) a
   let pairV := KTm.record pair (.cons (.nat 1) (.cons some5 .nil))
   let pairWant := KTm.app (.app (.const "Pair.model.mk" []) (.nat 1)) (someM (.nat 5))
+  -- Instantiate Opt<T> with a record. A scalar parameter now contains
+  -- the snapshot type of the record, whose fields still have models.
+  let genericOpt := Shape.enum "Opt" (.cons "None" (.record "Opt::None" .nil)
+    (.cons "Some" (.record "Opt::Some" (.cons "0" (.scalar (.var "T")) .nil)) .nil))
+  let somePair := KTm.variant (genericOpt.subst [("T", .shapeTy pair)]) "Some" (.cons pairV .nil)
+  let optPair := KTm.app (.const "Opt.model" []) pairM
+  let wantPair := KTm.app (.app (.const "Opt.model.Some" []) pairM) pairWant
   let casesChecks := casesChecks ++ [
     ("model of Some", (check Pm [] (reflAt optNat (someM (.nat 5))) (eqAt optNat (.model some5 optNat) (someM (.nat 5)))).toBool),
+    ("model of a substituted record payload",
+      (check Pm [] (reflAt optPair wantPair) (eqAt optPair (.model somePair optPair) wantPair)).toBool),
+    ("substituted record at the wrong payload type", !(check Pm [] (.model somePair optNat) (.ty optNat)).toBool),
     ("model of a nested struct", (check Pm [] (reflAt pairM pairWant) (eqAt pairM (.model pairV pairM) pairWant)).toBool),
     ("model of a variable", (check Pm [("o", .snap pair)] (.model (.var "o") pairM) (.ty pairM)).toBool),
     ("model under a binder", (check Pm [] (.lam (.shapeTy pair) (.model (.bound 0) pairM)) (.ty (.pi (.shapeTy pair) pairM))).toBool),

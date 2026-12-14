@@ -6192,6 +6192,100 @@ fn quantified_filling(n: usize) -> String {
 }
 
 #[test]
+fn partial_values_quantified_push_moves_linear_payloads_once() {
+    let w = Workspace::new();
+    let methods = quantified_filling(2).replace("T: Copy", "T: ?Discard");
+    let program = methods.clone()
+        + r#"
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+
+pub fn pair<T: ?Discard>(a: T, c: T) -> [T; 2] {
+    let mut b: Filling<T> = Filling::new();
+    b.push(a);
+    b.push(c);
+    b.complete()
+}
+
+fn main() -> u32 {
+    let a = pair(Ticket { x: 3 }, Ticket { x: 1 });
+    let mut slots = std::partial::open<[Slot<Ticket>; 2], [Ticket; 2]>(a);
+    let Ticket { x: first } = slots[0].take();
+    let Ticket { x: second } = slots[1].take();
+    first.wrapping_mul(10).wrapping_add(second)
+}
+"#;
+    w.write("tickets.prvb", &program);
+    for (backend, profile) in [
+        ("cranelift", "dev"),
+        ("cranelift", "release"),
+        ("llvm", "release"),
+    ] {
+        success(w.run(&[
+            "build",
+            "tickets.prvb",
+            "--chapter13",
+            "--backend",
+            backend,
+            "--profile",
+            profile,
+            "-o",
+            "tickets",
+        ]));
+        let status = Command::new(w.0.join("tickets")).status().unwrap();
+        assert_eq!(status.code(), Some(31), "{backend} {profile}");
+    }
+
+    // Here each push instantiates the payload equality with a concrete
+    // record. Its model must still be well typed when proving the next
+    // call's preconditions, just as it was under the generic binder.
+    let direct = program.replace(
+        "let a = pair(Ticket { x: 3 }, Ticket { x: 1 });",
+        r#"let mut b: Filling<Ticket> = Filling::new();
+    b.push(Ticket { x: 3 });
+    b.push(Ticket { x: 1 });
+    let a = b.complete();"#,
+    );
+    w.write("direct.prvb", direct);
+    success(w.run(&["check", "direct.prvb", "--chapter13"]));
+
+    for (bad, code, site) in [
+        (
+            methods.replace("fn new()", "fn new(x: T)").replace(
+                "data: [Slot::Empty; 2]",
+                "data: [Slot::Empty, Slot::Full(x)]",
+            ),
+            "P0312",
+            "Slot::Full(x)",
+        ),
+        (
+            program
+                .replace("a: T, c: T", "a: T")
+                .replace("    b.push(c);", "")
+                .replace("Ticket { x: 3 }, Ticket { x: 1 }", "Ticket { x: 3 }"),
+            "P0312",
+            "b.complete()",
+        ),
+        (
+            program.replace(
+                "let Ticket { x: second } = slots[1].take();",
+                "let second = 0;",
+            ),
+            "P0311",
+            "linear payload",
+        ),
+    ] {
+        w.write("tickets.prvb", bad);
+        let out = w.run(&["check", "tickets.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(code) && why.contains(site),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_lengths_beyond_the_linear_fact_budget() {
     let w = Workspace::new();
     let mut program = quantified_filling(16);

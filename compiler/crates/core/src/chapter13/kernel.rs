@@ -4790,6 +4790,10 @@ impl Lo<'_> {
             }
             ShapeView::Scalar { r#type } => LoweredKind::Scalar {
                 model_of: match st.tm_view(r#type) {
+                    // Substituting a record or enum for T puts its shape
+                    // in the original scalar slot. Model its fields just
+                    // as if the type had been written directly.
+                    View::ShapeTy { s } => return self.lowered(bound, s),
                     View::Var { x } if self.names.contains(&model_fn_name(self.name(x))) => {
                         Some(Term::Bound {
                             index: var_index(

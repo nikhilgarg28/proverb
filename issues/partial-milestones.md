@@ -76,6 +76,11 @@ conversion. The caller cannot supply a representation witness.
 - [x] Move the prefix, empty suffix and length bound into a fixed
   Copy builder. Exercise a loop on the native release backends, reject a
   nonempty initial suffix and check zero-capacity completion.
+- [x] Accept a quantified builder with a non-Copy payload, including
+  a linear ticket. Reject mismatched initial tags, early completion
+  and an unconsumed payload.
+- [x] Move a two-element builder with stored proofs through generic
+  calls, preserving the payload order and consumption obligations.
 - [ ] Support repairing individual proof fields after a dependent
   assignment. Recheck the enclosing value before its next whole use.
 - [ ] Check a single in-place Filling implementation with a quantified
@@ -255,3 +260,37 @@ during proof search. Reading a model back from the kernel can introduce
 fresh projections. Reducing their arguments again can expand without
 bound. Only descend into strict subterms of the input. The missing write
 now fails at completion with P0312. Replacing the payload succeeds.
+
+### 2026-12-13, linear builders
+
+Independent empty constructors give an explicit list of snapshots.
+Prove a read at a symbolic position using the repeated-list lemma only
+when every snapshot is the same and the list ends at nil. The kernel
+checks the equality with the actual list. There is no new Copy evidence
+or exception to the obligations on the tickets.
+
+The in-place quantified builder with a generic caller returned 31 on
+C, Cranelift and LLVM in both profiles. The [builder carrying all three
+proofs](../perf/partial/linear-pair.prvb) returned 31 on both native
+release backends. It moves the receiver out, takes its data, updates it
+and puts the whole value back. Moving only the data and then assigning
+to the still open receiver currently produces P0900. A second use of
+a moved generic argument also gets this fallback diagnostic. Both
+programs are rejected. Further work on open receivers and source
+diagnostics is needed.
+
+### 2026-12-13, concrete record payloads
+
+A generic call with a concrete record can substitute the record's
+snapshot type into a scalar type parameter. Reconstruct the field
+models from that shape in both the Lean and Rust checkers. Previously
+a postcondition about the exact ticket made the logical context ill
+typed. Even a subsequent proof about the cursor then failed. The
+original call with its full postcondition now succeeds twice and the
+ordered result is 31 on both native release backends. The model checks
+the matching constructor equation and rejects a different payload type.
+
+A separate loop experiment with a concrete linear record and explicit
+caller-maintained facts still fails to reestablish the quantified full
+prefix after push. Keep this case separate from the straight-line calls
+and from the builder with stored proofs.

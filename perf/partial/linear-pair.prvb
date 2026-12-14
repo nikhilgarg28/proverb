@@ -1,0 +1,53 @@
+use std::partial::{Slot, finish};
+
+// Build two values without assuming Copy or Discard. Move the whole
+// builder out before replacing it with the updated data and proofs.
+pub struct Filling<T: ?Discard> {
+    data: [Slot<T>; 2],
+    len: usize,
+    limit: @(len <= 2usize),
+    empty: @(forall |j: Nat| len <= j && j < 2 ==> matches!(data[j], Slot::Empty)),
+    full: @(forall |j: Nat| j < len && j < 2 ==> matches!(data[j], Slot::Full(_))),
+}
+
+impl<T: ?Discard> Filling<T> {
+    pub fn new() -> (b: Filling<T>)
+        gives(@(b.len === 0usize))
+    { Filling { data: [Slot::Empty; 2], len: 0, limit: _, empty: _, full: _ } }
+
+    pub fn push(&mut self, x: T)
+        needs(@(self.len < 2usize))
+        gives(@(final!(self).len === self.len + 1),
+              @(final!(self).data[self.len] === Slot::Full(x)))
+    {
+        let old = self;
+        let i = old.len;
+        let mut data = old.data;
+        data[i].write(x);
+        self = Filling { data: data, len: i + 1, limit: _, empty: _, full: _ };
+    }
+
+    pub fn complete(self) -> [T; 2]
+        needs(@(self.len === 2usize))
+    { finish<[Slot<T>; 2], [T; 2]>(self.data) }
+}
+
+
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+
+
+pub fn pair<T: ?Discard>(first: T, second: T) -> [T; 2] {
+    let mut b: Filling<T> = Filling::new();
+    b.push(first);
+    b.push(second);
+    b.complete()
+}
+
+fn main() -> u32 {
+    let a = pair(Ticket { x: 3 }, Ticket { x: 1 });
+    let mut slots = std::partial::open<[Slot<Ticket>; 2], [Ticket; 2]>(a);
+    let Ticket { x: first } = slots[0].take();
+    let Ticket { x: second } = slots[1].take();
+    first.wrapping_mul(10).wrapping_add(second)
+}

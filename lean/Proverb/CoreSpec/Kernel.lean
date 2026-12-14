@@ -2072,6 +2072,10 @@ partial def lowerShape (inds : List ProofKernel.Inductive) (L : List (String × 
 partial def lowered (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     Shape → Except String EnumModel.Lowered
   | .proof _ => throw "a proof field has no independent data model"
+  -- Substituting a structural type for a generic parameter leaves its
+  -- snapshot type in the parameter's scalar slot. Recover the structure
+  -- before mapping the fields to their models.
+  | .scalar (.shapeTy s) => lowered inds L names bound s
   | s@(.scalar A) => do
     let modelOf ← match A with
       | .var x => if names.contains (modelFnName x) then some <$> lower inds L names bound (.var (modelFnName x)) else pure none

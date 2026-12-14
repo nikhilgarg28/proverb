@@ -539,10 +539,50 @@ fn models_of_struct_and_enum_values_reduce() {
             &mut st,
             &[],
             &refl(pair_nat.clone(), want.clone()),
-            &eq(pair_nat.clone(), model(v, pair_nat.clone()), want)
+            &eq(
+                pair_nat.clone(),
+                model(v.clone(), pair_nat.clone()),
+                want.clone()
+            )
         ),
         Ok(())
     );
+    // The shape after substituting Pair for the scalar T in Opt<T>.
+    let mut applied = opt;
+    let Shape::Enum { variants, .. } = &mut applied else {
+        unreachable!()
+    };
+    variants[1].1 = record(
+        "Opt::Some",
+        vec![(
+            "0",
+            Shape::Scalar {
+                r#type: Box::new(Tm::ShapeTy { s: pair.clone() }),
+            },
+        )],
+    );
+    let wrapped = Tm::Variant {
+        s: applied,
+        v: "Some".into(),
+        values: vec![v],
+    };
+    let opt_pair = app(con("Opt.model", &[]), pair_nat.clone());
+    let want_pair = app(app(con("Opt.model.Some", &[]), pair_nat.clone()), want);
+    assert_eq!(
+        check(
+            &k,
+            &mut st,
+            &[],
+            &refl(opt_pair.clone(), want_pair.clone()),
+            &eq(
+                opt_pair.clone(),
+                model(wrapped.clone(), opt_pair),
+                want_pair
+            )
+        ),
+        Ok(())
+    );
+    assert!(check(&k, &mut st, &[], &model(wrapped, opt_nat.clone()), &opt_nat).is_err());
     // On a variable, a term of the model type; at the wrong type, refused.
     let l = vec![("o".to_string(), snap(&mut st, &pair))];
     let on_var = model(Tm::Var { x: "o".into() }, pair_nat.clone());

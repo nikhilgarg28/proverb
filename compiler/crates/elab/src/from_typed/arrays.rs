@@ -359,6 +359,34 @@ fn projected(t: &c::TmTree) -> &c::TmTree {
     t
 }
 
+/// A non-Copy empty slot is constructed once per element. Its snapshot
+/// is a literal list of equal values. Recognize the entire list before
+/// using the same lemma as for a repeated value. Only the proof uses
+/// replicate, and the kernel must convert it to the original list.
+fn uniform_list(list: &c::TmTree) -> Option<(c::TmTree, &c::TmTree)> {
+    let (head, args) = spine(list);
+    let [elem, x, xs] = args[..] else { return None };
+    if is_const(head, "List.replicate") {
+        return Some((x.clone(), xs));
+    }
+    if !is_const(head, "List.Cons") {
+        return None;
+    }
+    let mut tail = xs;
+    let mut n = 1;
+    loop {
+        let (head, args) = spine(tail);
+        match args[..] {
+            [e] if is_const(head, "List.Nil") && e == elem => return Some((t_::nat(n), x)),
+            [e, y, rest] if is_const(head, "List.Cons") && e == elem && y == x => {
+                n += 1;
+                tail = rest;
+            }
+            _ => return None,
+        }
+    }
+}
+
 /// A tag test or a payload equation on a subscript after a write.
 /// A write replaces just its own element. The prelude proof rewrites
 /// the read, even when the initial list came from a call and is opaque.
@@ -401,21 +429,18 @@ pub(super) fn after_write(
     if !is_const(get, "List.get") || has_loose(target) {
         return None;
     }
-    let (modify, args) = spine(projected(list));
-    // Prove an empty suffix straight from [Slot::Empty; N]. This
-    // works for symbolic positions without recursing over N elements.
-    if is_const(modify, "List.replicate")
-        && let [_, n, v] = args[..]
-    {
+    let list = projected(list);
+    if let Some((n, v)) = uniform_list(list) {
         let equation = t_::apps(
             t_::c("List.get_replicate", &[]),
-            [e.clone(), n.clone(), v.clone(), j.clone(), h.clone()],
+            [e.clone(), n, v.clone(), j.clone(), h.clone()],
         );
         let body = abstract_term(&shift(goal, 2), target, 1)?;
         let open = abstract_term(&shift(goal, 1), target, 0)?;
         let proof = prove(super::holes::instantiate(&open, v))?;
         return Some(transport(e, target, v, &equation, body, proof));
     }
+    let (modify, args) = spine(list);
     let [_, xs, i, f] = args[..] else { return None };
     if !is_const(modify, "List.modify") {
         return None;
