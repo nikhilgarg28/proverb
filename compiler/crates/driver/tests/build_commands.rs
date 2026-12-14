@@ -6800,3 +6800,58 @@ fn chapter13_anonymous_call_facts_end_at_the_block() {
         assert_eq!(diag["primary"]["line"], 4);
     }
 }
+
+#[test]
+fn chapter13_publishes_c_functions_layouts_and_aliases() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+#[derive(Copy)] pub extern struct Word { pub value: u32 }
+#[derive(Copy)] pub extern struct Spare { pub flag: bool }
+pub extern type Count = u32;
+pub extern type RawWord = Word;
+extern fn internal(n:u32)->u32 { n }
+pub extern fn echo(w:Word)->Word { w }
+pub extern fn answer()->Count { internal(42) }
+fn main() -> u32 { answer() }
+"#,
+    );
+    success(w.run(&[
+        "build",
+        "--chapter13",
+        "--emit",
+        "header",
+        "main.prvb",
+        "-o",
+        "api.h",
+    ]));
+    let header = fs::read_to_string(w.0.join("api.h")).unwrap();
+    for published in ["Word", "Spare", "Count", "RawWord", "answer(", "echo("] {
+        assert!(header.contains(published), "{header}");
+    }
+    assert!(!header.contains("internal("), "{header}");
+    for backend in backends() {
+        let out = w.run(&["run", "--chapter13", "--backend", backend, "main.prvb"]);
+        assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    }
+}
+
+#[test]
+fn chapter13_entry_may_discard_only_checked_logical_guarantees() {
+    let w = Workspace::new();
+    let check = |prop: &str| {
+        w.write(
+            "main.prvb",
+            format!("fn main() -> (r:u32) gives(@(r === {prop})) {{ 42 }}"),
+        );
+        w.run(&["check", "--chapter13", "--executable", "main.prvb"])
+    };
+    success(check("42"));
+    let wrong = check("41");
+    assert!(
+        !wrong.status.success() && text(&wrong).contains("P0312"),
+        "{}",
+        text(&wrong)
+    );
+}

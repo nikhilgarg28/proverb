@@ -85,6 +85,7 @@ pub struct Chapter13 {
     pub source: Chapter13Source,
 }
 pub struct Chapter13Source {
+    pub foreign: proverb_erase::chapter13::Foreign,
     pub requests: Option<proverb_work::Requests>,
     /// The library's logical declarations, admitted once.
     pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
@@ -202,6 +203,113 @@ pub(crate) fn report_source(
     }
 }
 /// The root package's `main` function, with its item.
+/// Keep publication outside Core. Type checking already establishes the
+/// permitted C value shapes. Diagnose backend limitations at the declaring
+/// source, including unused layouts and transparent aliases.
+fn foreign_interface(
+    resolved: &proverb_resolve::Resolved,
+    sigs: &proverb_types::Sigs,
+    json: bool,
+) -> Result<proverb_erase::chapter13::Foreign> {
+    use proverb_core::chapter13::Ty;
+    use proverb_resolve::{ItemId, ItemKind, Vis};
+    use proverb_types::{IntTy, Kind, typed_out::item_path};
+    let mut out = proverb_erase::chapter13::Foreign::default();
+    let kind = |ty| sigs.interner.global_kind(ty);
+    for (n, item) in resolved.world.items.iter().enumerate() {
+        if resolved.world.in_std(item.module) {
+            continue;
+        }
+        let id = ItemId(n as u32);
+        let public = item.vis == Vis::Public;
+        let unsupported = |at, label| {
+            let d = Diagnostic::new(
+                proverb_elab::codes::NOT_YET,
+                "the compiler cannot translate the floating-point C ABI yet",
+                at,
+                label,
+            );
+            report_source(resolved, item.file.0 as usize, &d, json);
+            Failure::reported()
+        };
+        match item.kind {
+            ItemKind::Fn => {
+                let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
+                if decl.child(proverb_syntax::Kind::Extern).is_none() {
+                    continue;
+                }
+                let Some(fid) = sigs.fn_of_item.get(&id) else {
+                    continue;
+                };
+                let f = &sigs.fns[fid.0 as usize];
+                if std::iter::once(f.ret)
+                    .chain(f.params.iter().map(|p| p.ty))
+                    .any(|ty| matches!(kind(ty), Kind::Float(_)))
+                {
+                    return Err(unsupported(item.name_span, "extern signature"));
+                }
+                if public {
+                    out.functions
+                        .insert(item_path(resolved, id), item.name.clone());
+                }
+            }
+            ItemKind::Struct => {
+                let Some(adt) = sigs.adts.get(&id).filter(|a| a.foreign) else {
+                    continue;
+                };
+                if let Some(f) = adt
+                    .fields
+                    .iter()
+                    .find(|f| matches!(kind(f.ty), Kind::Float(_)))
+                {
+                    return Err(unsupported(
+                        f.span,
+                        "this field uses a float in an extern layout",
+                    ));
+                }
+                out.structs
+                    .push((item_path(resolved, id), public.then(|| item.name.clone())));
+            }
+            ItemKind::Type => {
+                let Some(ty) = sigs.foreign_aliases.get(&id) else {
+                    continue;
+                };
+                let ty = match kind(*ty) {
+                    Kind::Float(_) => {
+                        return Err(unsupported(
+                            item.name_span,
+                            "this extern alias names a float",
+                        ));
+                    }
+                    Kind::Bool => Ty::Bool,
+                    Kind::Int(i) => Ty::Int {
+                        width: i.bits(sigs.target),
+                        signed: i.signed(),
+                        size: matches!(i, IntTy::Isize | IntTy::Usize),
+                    },
+                    Kind::Adt(a, _) => Ty::Named {
+                        name: item_path(resolved, a),
+                        args: vec![],
+                        indices: vec![],
+                    },
+                    _ => {
+                        return Err(Failure::new(
+                            900,
+                            "unsupported extern alias",
+                            "Use a C-compatible type.",
+                        ));
+                    }
+                };
+                if public {
+                    out.aliases.push((item.name.clone(), ty));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
 fn root_main<'r>(
     resolved: &'r proverb_resolve::Resolved,
     checked: &proverb_types::Checked,
@@ -870,6 +978,7 @@ pub fn load_in(
         vec![]
     };
     if options.chapter13 {
+        let foreign = foreign_interface(&resolved, &checked.sigs, options.json)?;
         let main = root_main(&resolved, &checked)
             .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
         let width = options.target.pointer_width.bits();
@@ -1016,6 +1125,7 @@ pub fn load_in(
                 store: terms.take().unwrap(),
                 program,
                 source: Chapter13Source {
+                    foreign,
                     requests,
                     library_kernel: library.and_then(|l| l.kernel.clone()),
                     origins,
