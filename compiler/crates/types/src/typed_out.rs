@@ -150,6 +150,7 @@ pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::
         .cloned()
         .collect();
     let mut e = Emit::new(resolved, sigs, body, &binders, f.file);
+    e.owner = f.owner;
     e.equalities = &f.equalities;
     let path = e.path(fn_path(resolved, sigs, id));
     if !f.logic || f.permission_step {
@@ -266,6 +267,7 @@ pub fn emit_impl(
         ..Body::default()
     };
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
+    e.owner = Some(id);
     e.equalities = &imp.equalities;
     let path = e.path(impl_path(resolved, sigs, id));
     // its logical parameters: locals, which its types name
@@ -383,6 +385,8 @@ pub fn emit_impl(
 }
 
 struct Emit<'a> {
+    owner: Option<crate::items::ImplId>,
+    projecting: Vec<Ty>,
     resolved: &'a Resolved,
     sigs: &'a Sigs,
     body: &'a Body,
@@ -508,6 +512,8 @@ impl<'a> Emit<'a> {
         file: FileId,
     ) -> Self {
         Emit {
+            owner: None,
+            projecting: Vec::new(),
             resolved,
             sigs,
             body,
@@ -808,8 +814,19 @@ impl<'a> Emit<'a> {
             // arguments
             Kind::Associated(item, member, l) => {
                 let parts = self.view.list(l).to_vec();
-                if let Some(value) = crate::projection::concrete(self.sigs, item, member, &parts) {
-                    return self.ty_in(at, value, args);
+                // Parameters in a substituted signature belong to the
+                // callee, not to this implementation.
+                let own = if args.is_none() { self.owner } else { None };
+                if let Some(value) =
+                    crate::projection::concrete(self.sigs, own, item, member, &parts)
+                {
+                    if self.projecting.contains(&ty) {
+                        return unsupported(at, "a recursive associated type projection");
+                    }
+                    self.projecting.push(ty);
+                    let result = self.ty_in(at, value, args);
+                    self.projecting.pop();
+                    return result;
                 }
                 let trait_file = self.resolved.world.item(item).file;
                 let file = self.resolved.world.file(trait_file);
