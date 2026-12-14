@@ -793,6 +793,10 @@ pub struct GenericFnDecl {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GenericStructDecl {
+    /// In source class queries the fields can be the payloads of an
+    /// untagged union. Implicit discard then requires every payload plain.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub union: bool,
     pub parameters: Vec<TypeParameter>,
     #[serde(default)]
     pub indices: Vec<String>,

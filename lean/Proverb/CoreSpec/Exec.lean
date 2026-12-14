@@ -405,6 +405,11 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
   let types := (typeParams.map TyParam.name).zip f.types
   let σ ← indices K O L { types, params := typeParams } f.indices generic
+  -- A proof of a particular union tag never establishes a class of
+  -- the type argument. Check the classes even for a dictionary-free call.
+  need ((typeParams.zip f.types).all fun e =>
+    (!e.1.copy || O.copy e.2) && (e.1.maybeLinear || O.plain e.2 || O.droppable e.2))
+    (err "core.check.trait" "a type argument lacks the required Copy or Discard evidence")
   need ((typeParams.zip f.types).all fun e => e.1.bounds.all fun b => O.implements e.2 (K.substBound σ b))
     (err "core.check.trait" "a type argument does not meet its bound")
   pure σ
@@ -793,14 +798,14 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
   let fs := D.settle fs f.types
   let idx ← indicesHere K O S { types := (fs.typeParams.map TyParam.name).zip f.types, params := fs.typeParams } f.indices fs.generic
   let f := { f with indices := idx }
+  need (fs.intrinsic != some .drop || f.types.all O.droppable)
+    (err "core.ctx.drop" "no drop exists for the type")
   let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
   closedArgs K S fs f
   need ((fs.needs.zip ls).all fun e => !fs.closed.contains e.1.name || match e.2 with
       | .term t => tmClosed K S t
       | _ => true)
     (err "core.any.witness" "the term for a Closed parameter is not closed")
-  need (fs.intrinsic != some .drop || f.types.all O.droppable)
-    (err "core.ctx.drop" "no drop exists for the type")
   let (S1, σ1, ws, used) ← args K D O S as fs.params σ0
   let (S2, σ2, lws, lused, pu) ← largs K D O fs.erased S1 ls fs.needs σ1
   apartAll K O S (used ++ lused) us

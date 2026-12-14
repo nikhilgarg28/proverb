@@ -970,6 +970,8 @@ def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (
   f.types.length = typeParams.length ∧
   IndicesOk K L { types := (typeParams.map TyParam.name).zip f.types, params := typeParams }
     f.indices generic σ ∧
+  (∀ e ∈ typeParams.zip f.types, (e.1.copy = true → D.copy e.2) ∧
+    (e.1.maybeLinear = false → D.plain e.2 ∨ D.droppable e.2)) ∧
   -- a bound's indices may name the logical parameters, so it is read under
   -- the whole instantiation
   (∀ e ∈ typeParams.zip f.types, ∀ b ∈ e.1.bounds, D.implements e.2 (K.substBound σ b))

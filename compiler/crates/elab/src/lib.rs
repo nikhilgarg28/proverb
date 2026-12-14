@@ -983,6 +983,7 @@ fn run(
                             .generics
                             .structs
                             .push(proverb_core::syntax::GenericStructDecl {
+                                union: false,
                                 parameters: generic_parameters(&adt.generics),
                                 indices: logical_parameters(&adt.generics),
                                 bounds: shape_bounds,

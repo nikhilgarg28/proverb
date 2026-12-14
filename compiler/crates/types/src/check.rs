@@ -1439,6 +1439,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let written = t;
         // what a bound in scope fixes, `T: Tr<N = U>`, first
         let t = self.equalities_applied(t);
+        // A callee's associated equality can acquire a concrete
+        // receiver only after substituting the call arguments. Apply
+        // the same closed projection as for a written Partial<T>.
+        // This does not supply evidence for the trait requirement.
+        let t = crate::partial::projection(&self.cx.reader, &mut self.tys, t);
         match crate::queries::normalize(&self.cx.reader, self.cx.sigs, &mut self.tys, &self.f, t) {
             Ok(result) => {
                 let result = self.equalities_applied(result);

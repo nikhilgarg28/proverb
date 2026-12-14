@@ -1004,6 +1004,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             params: type_params.to_vec(),
         };
         let inst = self.indices(l, inst, &f.indices, generic)?;
+        // Class bounds are independent of the trait dictionaries.
+        // In particular a Slot's known tag belongs to a place, not to
+        // a type argument. It cannot justify an unconditional drop.
+        need!(
+            type_params.iter().zip(&f.types).all(|(q, t)| {
+                (!q.copy || self.k.copy(self.st, t))
+                    && (q.maybe_linear || self.k.plain(self.st, t) || self.k.droppable(self.st, t))
+            }),
+            Rule::CheckTrait,
+            "a type argument lacks the required Copy or Discard evidence"
+        );
         // a bound's indices may name the logical parameters, so it is read
         // under the whole instantiation (`Logic.substBound`)
         need!(
@@ -1788,6 +1799,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         };
         let fs = self.k.settle_sig(self.st, &fs, &f.types);
         let f = &self.target_here(s, &fs, f)?;
+        need!(
+            fs.intrinsic != Some(super::Intrinsic::Drop)
+                || f.types.iter().all(|t| self.k.droppable(self.st, t)),
+            Rule::CtxDrop,
+            "no drop exists for the type"
+        );
         let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
         self.closed_args(s, &fs, f)?;
         need!(
@@ -1800,12 +1817,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }),
             Rule::AnyWitness,
             "the term for a Closed parameter is not closed"
-        );
-        need!(
-            fs.intrinsic != Some(super::Intrinsic::Drop)
-                || f.types.iter().all(|t| self.k.droppable(self.st, t)),
-            Rule::CtxDrop,
-            "no drop exists for the type"
         );
         let (s1, inst1, mut ws, mut used) = self.args(s.clone(), args, &fs.params, inst0)?;
         let (s2, inst2, lws, lused, pu) = self.largs(fs.erased, s1, largs, &fs.needs, inst1)?;

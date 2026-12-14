@@ -36,8 +36,11 @@ conversion. The caller cannot supply a representation witness.
   a take and write at one index.
 - [ ] Check dependent generic uses and products nested across package
   boundaries.
-- [ ] Exercise the relation through generic calls and the associated
-  type of every Partible implementation.
+- [x] Check associated equalities after substituting the call arguments.
+  Require the selected implementation's bounds for both opaque leaves
+  and designated generic products.
+- [ ] Exercise the relation through generic calls with only a Partible
+  bound and no fixed associated equality.
 - [x] Compare release objects against direct scalar, record and array
   controls on LLVM and Cranelift with `perf/partial/forward.py`.
 - [x] Compare open and finish separately for slots and products. Include
@@ -60,6 +63,9 @@ conversion. The caller cannot supply a representation witness.
 - [x] Overwrite proved-empty fixed arrays, including nested arrays and
   a whole array behind an exclusive parameter. Reject a remaining live
   payload and a moved-out field at a whole-value drop.
+- [x] Check generic call classes even when there is no dictionary.
+  Reject implicit Discard for an unknown union tag when the payload
+  may require destruction or consumption.
 - [ ] Extend recursive empty disposal to arbitrary lengths and dependent
   generic representations. Retain all independent destruction and linear
   obligations.
@@ -352,3 +358,19 @@ replacement with a field still moved out and implicit destruction of an
 open value with a destructor now report P0304. For the builder with
 stored proofs, move the old value out before rebuilding it as in
 [the linear pair](../perf/partial/linear-pair.prvb).
+
+### 2026-12-14, generic calls and cleanup
+
+A call to a generic function that fixes the associated type can now use
+a generic product or an opaque leaf. Resolve the projection after
+substitution, then check the implementation and all its bounds. The
+tests change the associated type argument, supply the wrong shape, and
+leave out an implementation's Copy requirement. A plain `T: Partible`
+alone still needs a checked conversion through an abstract representation.
+
+The Chapter 13 call rule also checks Copy and Discard independently
+of trait selection. Even if a caller can prove a particular slot empty,
+it cannot supply a function that may drop any slot of that type with a
+Discard dictionary. A payload with a destructor can be passed directly
+to that function. Wrapping that payload in an untagged union prevents
+the same call, including through arrays and tuples.

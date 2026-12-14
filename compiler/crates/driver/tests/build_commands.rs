@@ -5942,6 +5942,102 @@ fn main() -> u32 { let answer = through(Opaque { x: 27u32 }); answer.x }
 }
 
 #[test]
+fn partial_values_resolve_associated_equalities_after_call_substitution() {
+    let w = Workspace::new();
+    let leaf = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+
+pub struct Duo<T: Copy> { pub a: T, pub b: T }
+impl<T: Copy> Partible for Duo<T> { type Partial = Slot<Duo<T>>; }
+fn through<T: Partible<Partial = Slot<T>>>(a: T) -> T {
+    let p: Partial<T> = open<Partial<T>, T>(a);
+    finish<Partial<T>, T>(p)
+}
+fn main() -> u32 { let answer = through(Duo { a: 27u32, b: 4u32 }); answer.a }
+"#;
+    let product = r#"use std::partial::Partible;
+#[derive(Partible)]
+pub struct Duo<T: Copy> { pub a: T, pub b: T }
+fn pass<T: Partible<Partial = PartialDuo<u32>>>(a: T) -> T { a }
+fn main() -> u32 { let answer = pass(Duo { a: 27u32, b: 4u32 }); answer.a }
+"#;
+    for good in [leaf, product] {
+        w.write("equal.prvb", good);
+        success(w.run(&["check", "equal.prvb", "--chapter13"]));
+    }
+    // The generic product has exactly one representation. An equality
+    // written by a caller cannot replace it or change its argument.
+    for bad in [
+        leaf.replace(
+            "impl<T: Copy> Partible for Duo<T> { type Partial = Slot<Duo<T>>; }",
+            "",
+        )
+        .replace("pub struct Duo", "#[derive(Partible)]\npub struct Duo"),
+        product.replace("PartialDuo<u32>", "PartialDuo<u8>"),
+    ] {
+        w.write("equal.prvb", bad);
+        let out = w.run(&["check", "equal.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0225") && why.contains("PartialDuo"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_require_the_actual_implementation_bounds() {
+    let w = Workspace::new();
+    w.write("bound.prvb", r#"use std::partial::{Partible, Slot};
+pub struct Item { pub n: u32 }
+pub struct Duo<T> { pub a: T, pub b: T }
+impl<T: Copy> Partible for Duo<T> { type Partial = Slot<Duo<T>>; }
+fn pass<T: Partible<Partial = Slot<T>>>(a: T) -> T { a }
+fn main() -> u32 { let answer = pass(Duo { a: Item { n: 27u32 }, b: Item { n: 4u32 } }); answer.a.n }
+"#);
+    let out = w.run(&["check", "bound.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success() && why.contains("P0225") && why.contains("Duo<Item>"),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_cannot_supply_discard_through_an_unknown_union_tag() {
+    let w = Workspace::new();
+    let declarations = r#"use std::partial::Slot;
+pub struct Auto {}
+impl Drop for Auto { fn drop(&mut self) {} }
+#[derive(!Discard)]
+pub struct Linear {}
+fn discard<T>(_x: T) {}
+"#;
+    for good in [
+        "pub fn ok(x: Slot<u32>) { discard(x); }",
+        "pub fn ok<T: Copy>(x: Slot<T>) { discard(x); }",
+        "pub fn ok(x: Auto) { discard(x); }",
+    ] {
+        w.write("class.prvb", format!("{declarations}{good}"));
+        success(w.run(&["check", "class.prvb", "--chapter13"]));
+    }
+    for bad in [
+        "pub fn bad<T>(x: Slot<T>) { discard(x); }",
+        "pub fn bad(x: Slot<Linear>) { discard(x); }",
+        "pub fn bad(x: Slot<Auto>) { discard(x); }",
+        "pub fn bad(x: (u32, Slot<Auto>)) { discard(x); }",
+        "pub fn bad(x: [Slot<Auto>; 2]) { discard(x); }",
+    ] {
+        w.write("class.prvb", format!("{declarations}{bad}"));
+        let out = w.run(&["check", "class.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0225") && why.contains("Discard"),
+            "{bad}: {why}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_require_every_linear_element_to_be_consumed() {
     let w = Workspace::new();
     let src = r#"

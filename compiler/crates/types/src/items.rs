@@ -1176,67 +1176,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             member.child(K::Ident).unwrap().index(),
             list,
         ));
-        self.partial_projection(projection)
-    }
-
-    // The closed structural default of partial.partible. Only the standard
-    // trait has this rule, including when reached through a type alias.
-    // A type parameter stays abstract. Derivation fixes the companion
-    // at the declaration. Preserve all actual arguments when projecting
-    // it. Checking the impl still validates the representation separately.
-    fn partial_projection(&mut self, ty: Ty) -> Ty {
-        let Kind::Associated(interface, member, parts) = self.interner.kind(ty) else {
-            return ty;
-        };
-        if !self.reader.std().is_lang(interface, "partible") || self.interner.len(parts) != 1 {
-            return ty;
-        }
-        let Some(slot) = self.reader.std().lang_item("slot") else {
-            return ty;
-        };
-        let t = self.interner.at(parts, 0);
-        match self.interner.kind(t) {
-            Kind::Array(elem, n) => {
-                let args = self.interner.mk_list(&[elem]);
-                let p = self.mk(Kind::Associated(interface, member, args));
-                let elem = self.partial_projection(p);
-                self.mk(Kind::Array(elem, n))
-            }
-            Kind::Tuple(fields) => {
-                let mut output = vec![];
-                for i in 0..self.interner.len(fields) {
-                    let field = self.interner.at(fields, i);
-                    let args = self.interner.mk_list(&[field]);
-                    let p = self.mk(Kind::Associated(interface, member, args));
-                    output.push(self.partial_projection(p));
-                }
-                let args = self.interner.mk_list(&output);
-                self.mk(Kind::Tuple(args))
-            }
-            Kind::Adt(id, args) if partible_product(self.reader, id) => {
-                let whole = self.reader.item(id);
-                let module = self.reader.resolved().world.module(whole.module);
-                let Some([companion]) = module
-                    .names
-                    .get(&format!("Partial{}", whole.name))
-                    .map(Vec::as_slice)
-                else {
-                    return ty;
-                };
-                if self.reader.item(*companion).file != whole.file {
-                    return ty;
-                }
-                self.mk(Kind::Adt(*companion, args))
-            }
-            Kind::Int(_)
-            | Kind::Float(_)
-            | Kind::Char
-            | Kind::Bool
-            | Kind::Adt(..)
-            | Kind::FnPtr(..)
-            | Kind::Std(Std::Ptr, _) => self.mk(Kind::Adt(slot, parts)),
-            _ => ty,
-        }
+        crate::partial::projection(self.reader, self.interner, projection)
     }
 
     fn args(&mut self, path: Node<'r>) -> Vec<Ty> {
@@ -2248,7 +2188,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         self.expanding.pop();
         // the alias's parameters are its arguments here
         let applied = self.interner.subst(ty, &args);
-        self.partial_projection(applied)
+        crate::partial::projection(self.reader, self.interner, applied)
     }
 }
 

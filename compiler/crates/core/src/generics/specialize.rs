@@ -285,6 +285,7 @@ impl<'p> Builder<'p> {
                     let index = if retain {
                         let index = self.out.generics.structs.len();
                         self.out.generics.structs.push(GenericStructDecl {
+                            union: d.union,
                             bounds: vec![],
                             parameters: vec![],
                             indices: slots.clone(),

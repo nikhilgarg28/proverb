@@ -63,7 +63,20 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {t.name}: {got}"
-  for t in traitCases do
+  -- A dictionary-free call also has to satisfy the callee's classes.
+  -- Discard on T cannot discharge Discard on an untagged Slot<T>.
+  let viaDiscard := fun (name : String) (t : Ty) (expect : String) =>
+    let body : S := .var "u" (.tuple []) (.assign (loc "u")
+      (.call { callee := .fn "discard", types := [t] } [.val (.move (loc "x"))] [] [] [])
+      (.ret (.const .unit) []))
+    ({ name, enums := [slotDecl true], sig := ignoreSig false t, body, expect
+       fns := [("pair_get", pairGetSig), ("drop", dropPrimSig), ("discard", ignoreSig false)]
+       bodies := [("pair_get", pairGetBody), ("discard", ignoreBody)] } : TraitCase)
+  let discardCalls := [
+    viaDiscard "plain slot" (slot .bool) "ok",
+    viaDiscard "possibly nonplain slot" (slot (.param "T")) "core.check.trait",
+    viaDiscard "nested possibly nonplain slot" (.tuple [.bool, slot (.param "T")]) "core.check.trait"]
+  for t in discardCalls ++ traitCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)

@@ -540,12 +540,14 @@ mod tests {
             invariants: vec![],
         };
         p.generics.structs.push(GenericStructDecl {
+            union: false,
             parameters: vec![parameter("T")],
             indices: vec![],
             bounds: vec![],
             definition: definition("Wrap", Ty::Param("T".into())),
         });
         p.generics.structs.push(GenericStructDecl {
+            union: false,
             parameters: vec![parameter("T")],
             indices: vec![],
             bounds: vec![],

@@ -303,6 +303,14 @@ fn build_chapter13(
             } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckHold | proverb_core::chapter13::error::Rule::CheckApart) {
                 Failure::new(307, e.detail.clone(), "Use the alias, or end its block before accessing an overlapping place.")
             } else if e.rule == proverb_core::chapter13::error::Rule::CheckTrait
+                && e.detail.contains("required Copy or Discard evidence")
+            {
+                Failure::new(
+                    225,
+                    "a type argument does not satisfy the required Copy or Discard bound",
+                    "Supply a type that meets the bound. For a possibly linear value, declare the parameter with ?Discard and consume the value explicitly.",
+                )
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckTrait
                 && e.detail.contains("does not have the signature of")
             {
                 // Types match by then (`gen.trait.contract`), so what
