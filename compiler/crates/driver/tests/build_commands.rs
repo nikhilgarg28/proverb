@@ -5267,6 +5267,50 @@ fn failing_reports_with(w: &Workspace, opts: &[&str], harness: &[&str]) -> (Outp
 
 #[cfg(feature = "jitter")]
 #[test]
+fn chapter13_jitter_shares_generic_tables_across_native_readers() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"
+        trait Tag { fn tag(self) -> u32; }
+        impl Tag for usize { fn tag(self) -> u32 { 10u32 } }
+        impl Tag for u64 { fn tag(self) -> u32 { 42u32 } }
+        fn via<T: Tag>(x: T) -> u32 { x.tag() }
+        fn first() -> u32 { via(0usize) }
+        fn second() -> u32 { via(1usize) }
+        #[test] fn probe() -> Result<(), u32> {
+            if first() == 10u32 && second() == 10u32 { Err(via(0u64)) } else { Err(1u32) }
+        }
+    "#,
+    );
+    let (cold, lazy) = failing_reports(&w, &["--jitter"]);
+    assert!(lazy.iter().any(|row| row["code"] == 42), "{lazy:?}");
+    let log = text(&cold);
+    let relocations = log
+        .lines()
+        .find_map(|line| {
+            line.strip_suffix(" function relocations")?
+                .split_whitespace()
+                .last()?
+                .parse::<usize>()
+                .ok()
+        })
+        .unwrap_or_default();
+    assert!(relocations >= 2, "{log}");
+    let (warm, cached) = failing_reports(&w, &["--jitter"]);
+    assert_eq!(cached, lazy);
+    let (hits, emitted) = reuse_counts(&cold, "jitter-object");
+    assert_eq!(hits, 0);
+    assert!(emitted > 0);
+    assert_reuse(&warm, "jitter-object", emitted, 0);
+    let (_, eager) = failing_reports(&w, &["--chapter13"]);
+    assert_eq!(lazy, eager);
+}
+
+#[cfg(feature = "jitter")]
+#[test]
 fn chapter13_jitter_reports_child_aborts_and_continues_without_fallback() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

@@ -40,7 +40,7 @@ impl Resolver for Remote {
         self.log.as_ref()
     }
     fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
-        // The host checks roots, entries and all object imports against
+        // The host checks roots, entries, data relocations and object imports against
         // the pinned revision before sending them. Need is checked again.
         Ok(vec![true; names.len()])
     }
@@ -226,12 +226,12 @@ fn receive(remote: &Remote) -> Result<Option<(u8, std::os::fd::OwnedFd)>> {
 }
 
 fn image(mut session: Session, remote: Arc<Remote>, roots: Vec<String>) -> Result<()> {
-    let loaded = {
-        let mut socket = remote.socket.lock().unwrap();
-        let (zeroed, initialized): (Vec<crate::Zeroed>, Vec<crate::Zeroed>) =
-            wire::recv(&mut *socket)?;
-        session.define_data(&zeroed, &initialized, &mut *socket)
-    };
+    let (zeroed, initialized): (Vec<crate::Zeroed>, Vec<crate::orc::Region>) =
+        wire::recv(&mut *remote.socket.lock().unwrap())?;
+    // Keep the control socket unlocked during ORC lookups.
+    let loaded = session.define_data(&zeroed, &initialized, |bytes| {
+        remote.socket.lock().unwrap().read_exact(bytes)
+    });
     if let Err(error) = loaded {
         return remote.done(Err(error), session.take_names());
     }

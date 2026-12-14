@@ -1,7 +1,6 @@
 //! Closed native work items. Numbering is local to an item, in first-use
-//! order. A call or function address imports a name and signature only. Relocation-free
-//! statics have image symbols. Function tables can remain private while the subset
-//! cannot compare addresses, expose their bits or call external code.
+//! order. A call or function address imports a name and signature only.
+//! Static operands import an image symbol, including witness tables.
 use super::{Prepared, VerifiedProgram, native_layout};
 use proverb_erase::*;
 use std::borrow::Cow;
@@ -16,16 +15,9 @@ fn symbol(p: &Program, id: usize) -> String {
         .to_string()
 }
 
-/// Stable within and across images, regardless of either the global or
-/// localized static number. Tables with code relocations still belong to
-/// their object and use its lazy gates.
-pub fn image_symbol(p: &Program, id: usize) -> Option<String> {
-    let data = &p.statics[id];
-    if data.init.iter().any(|o| matches!(o, Operand::Function(_))) {
-        return None;
-    }
-    let key = p.data_symbol(id);
-    Some(format!("static_{}", blake3::Hash::from(key).to_hex()))
+/// Independent of either the global or localized static number.
+pub fn image_symbol(p: &Program, id: usize) -> String {
+    format!("static_{}", blake3::Hash::from(p.data_symbol(id)).to_hex())
 }
 
 impl Unit {
@@ -131,10 +123,8 @@ impl UnitRequest {
                     _ => return None,
                 }
             }
-            if layouts[data.ty.0].as_ref()?.size != 0
-                && let Some(name) = image_symbol(p, id)
-            {
-                provision(name, data, &layouts)?;
+            if layouts[data.ty.0].as_ref()?.size != 0 {
+                provision(image_symbol(p, id), data, &layouts)?;
             }
         }
         let mut requests = Vec::new();
@@ -257,8 +247,7 @@ fn eligible_body(
 ) -> Option<(Box<[Type]>, bool)> {
     let mut uses_slots = false;
     let mut literals = Vec::new();
-    // Verified primitives cannot observe pointer identity. Preserve
-    // that restriction for private immutable tables. The selected image
+    // The selected image
     // has no foreign calls and its entry exchanges only a scalar report.
     let mut operand = |o: &Operand| match o {
         Operand::SizeOf(t) | Operand::AlignOf(t) => {
@@ -1182,8 +1171,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(i, _)| image_symbol(u.program(), i))
-                .collect::<Option<Vec<_>>>()
-                .unwrap()
+                .collect::<Vec<_>>()
         };
         let original_names = names(&unit);
         assert_eq!(original_names, names(&updated));

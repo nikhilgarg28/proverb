@@ -106,7 +106,7 @@ An internal function address imports the name and signature of the
 callee, including the passing modes. The unit uses the same symbol as
 a direct call. A field read copies only the selected field at runtime.
 All fields must qualify and
-all addresses are relocated when the table enters the unit. Editing a
+all function addresses are relocated when the image is prepared. Editing a
 callee body preserves both the reader and the dispatcher. Indirect calls
 use the same size and type checks as direct calls, including records
 that contain their own callback. The backend can use the image’s memory
@@ -126,13 +126,12 @@ Those two words use local type IDs. The drop function imports its signature
 like any other callback. A changed layout invalidates the record's reader.
 An unrelated type insertion does not.
 
-For each selected nonempty static without function relocations, the
-image defines a single aligned region. Objects import it by a digest of
-the declaration name. The Cranelift byte writer is shared with AOT.
-Packed readers still carry their initializer, so edits conservatively
-invalidate the reader. Method tables with function relocations remain
-private to each reader. Their address identity must stay unobservable
-until those relocations can target a shared image definition.
+For each selected nonempty static the image defines a single aligned
+region. Source symbols use the declaration path. Witness symbols use the
+receiver and complete bound, including any unprinted logical indices.
+The Cranelift byte writer is shared with AOT. Each function entry becomes
+a relocation to a lazy gate in the image. Packed readers still carry
+their initializer, so edits conservatively invalidate the reader.
 
 Each packed record starts with the bytes `PVIR` and version byte `3`.
 The localized header carries the generated symbols for its own body and

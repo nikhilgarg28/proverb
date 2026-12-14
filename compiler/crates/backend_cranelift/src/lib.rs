@@ -350,17 +350,18 @@ impl UnitBackend {
     }
 }
 /// Shared initializers are encoded by the same layout and byte writer
-/// as AOT. Tables requiring code relocations stay in their object.
+/// as AOT. Report function relocations for the image linker to resolve.
 pub fn image_bytes(
     p: &Program,
     s: &proverb_erase::Static,
     layouts: &[Option<Layout>],
+    relocate: impl FnMut(u32, usize) -> Result<()>,
 ) -> Result<Vec<u8>> {
     static_bytes(
         p,
         s,
         |ty| layouts.get(ty.0).and_then(Option::as_ref),
-        |_, _| Err("image initializer has a function relocation".into()),
+        relocate,
     )
 }
 
@@ -645,9 +646,8 @@ fn emit_input(
             statics.push(None);
             continue;
         }
-        if lazy.is_some()
-            && let Some(name) = proverb_codegen::image_symbol(p, index)
-        {
+        if lazy.is_some() {
+            let name = proverb_codegen::image_symbol(p, index);
             let id = module
                 .declare_data(
                     &format!("jitter_data_{name}"),
