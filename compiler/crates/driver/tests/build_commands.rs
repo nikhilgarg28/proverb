@@ -5029,6 +5029,81 @@ fn check_jitter_leaf_edit(source: impl Fn(u32) -> String) {
 }
 
 #[cfg(feature = "jitter")]
+fn failing_reports(w: &Workspace, opts: &[&str]) -> (String, Vec<Value>) {
+    let mut args = vec!["test", "--timings"];
+    args.extend_from_slice(opts);
+    args.extend(["--", "--format", "json", "--test-threads", "2"]);
+    let out = w.run(&args);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let rows: Vec<Value> = String::from_utf8(out.stdout.clone())
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let mut event: Value = serde_json::from_str(line).unwrap();
+            event.as_object_mut().unwrap().remove("duration_seconds");
+            event
+        })
+        .collect();
+    (text(&out), rows)
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"
+        fn one(x: i16) -> i16 { x | 2i16 }
+        fn two(x: i16) -> i16 { x | 1i16 }
+        fn pick(b: bool) -> fn(i16) -> i16 { if b { one } else { two } }
+        fn apply(f: fn(i16) -> i16) -> i16 { f(40i16) }
+        #[test] fn callback_true() -> Result<(), u32> {
+            if apply(pick(true)) == 42i16 { Err(42u32) } else { Err(99u32) }
+        }
+        #[test] fn callback_false() -> Result<(), u32> {
+            if apply(pick(false)) == 41i16 { Err(41u32) } else { Err(99u32) }
+        }
+        fn change(x: &mut u32) { x = 42u32; }
+        fn read(x: &u32) -> u32 { x }
+        fn borrow(f: fn(&mut u32), g: fn(&u32) -> u32) -> u32 {
+            let mut v = 37u32;
+            f(&mut v);
+            g(&v)
+        }
+        #[test] fn callback_borrows() -> Result<(), u32> { Err(borrow(change, read)) }
+
+        struct X { n: u32 }
+        fn n(x: X) -> u32 { x.n }
+        fn dispatch(f: fn(X) -> u32) -> u32 { f(X { n: 42u32 }) }
+        #[test] fn aggregate() -> Result<(), u32> { Err(dispatch(n)) }
+        "#,
+    );
+    for (filter, expected) in [("callback_", &[42, 41, 42][..]), ("aggregate", &[42][..])] {
+        let run = |mode| failing_reports(&w, &[mode, "--release", "-j", "2", filter]);
+        let (log, reports) = run("--jitter");
+        let codes: Vec<_> = reports
+            .iter()
+            .filter_map(|event| event["code"].as_u64())
+            .collect();
+        assert_eq!(codes, expected, "{reports:?}");
+        assert_eq!(
+            log.contains("jitter-object"),
+            filter == "callback_",
+            "{log}"
+        );
+        assert_eq!(
+            log.contains("jitter-fallback"),
+            filter == "aggregate",
+            "{log}"
+        );
+        assert_eq!(reports, run("--chapter13").1);
+    }
+}
+
+#[cfg(feature = "jitter")]
 #[test]
 fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
     let w = Workspace::new();
@@ -5042,22 +5117,9 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
     "#,
     );
     let run = |opts: &[&str]| {
-        let mut args = vec!["test", "--timings"];
-        args.extend_from_slice(opts);
-        args.extend(["--", "--format", "json", "--test-threads", "2"]);
-        let out = w.run(&args);
-        assert!(!out.status.success());
-        let rows: Vec<Value> = String::from_utf8(out.stdout.clone())
-            .unwrap()
-            .lines()
-            .map(|line| {
-                let mut event: Value = serde_json::from_str(line).unwrap();
-                event.as_object_mut().unwrap().remove("duration_seconds");
-                event
-            })
-            .collect();
-        assert!(rows.iter().any(|r| r["code"] == 37), "{}", text(&out));
-        (text(&out), rows)
+        let (log, rows) = failing_reports(&w, opts);
+        assert!(rows.iter().any(|r| r["code"] == 37), "{log}");
+        (log, rows)
     };
     let (log, lazy) = run(&["--jitter", "--release", "-j", "2"]);
     assert!(log.contains("jitter-object"), "{log}");
