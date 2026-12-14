@@ -2620,11 +2620,17 @@ impl Types<'_> {
             // a closure that proves the `forall` or implication due here
             // (`logic.prop.forall`)
             K::Lambda { params, body } if matches!(self.d.ty(e.ty), t::Ty::Proof(_)) => {
-                let Some(goal) = goal else {
-                    return unsupported(
-                        e.node,
-                        "a proof by closure whose proposition is not known here",
-                    );
+                let goal = match (goal, self.d.ty(e.ty)) {
+                    (Some(goal), _) => goal,
+                    (None, t::Ty::Proof(prop)) if !matches!(self.d.term(*prop).kind, K::Hole) => {
+                        self.term(self.d.term(*prop), s)?
+                    }
+                    _ => {
+                        return unsupported(
+                            e.node,
+                            "a proof by closure whose proposition is not known here",
+                        );
+                    }
                 };
                 self.proof_lambda(e.node, params, body, goal, s)
             }

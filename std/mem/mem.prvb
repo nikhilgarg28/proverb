@@ -13,7 +13,7 @@
 
 use std::alloc::AllocId;
 use std::perm::{Asset, Charter, Deed, Fungible};
-use std::partial::Slot;
+use std::partial::{Slot, get, get_mut};
 use std::logical::{List, len, append, len_append, map_list, len_map, map_append, get_at, get_map};
 
 // Logical observations of a pointer. Equality of addresses is
@@ -899,4 +899,58 @@ fn read_live_slot_at<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize, i: u
     let exact = prove!(s.storage.state[i] === Slot::Full(s.values[i]));
     let tag = prove!(matches!(s.storage.state[i], Slot::Full(_)));
     read_slot_at<T, f>(p, lo, hi, i, &s.storage)
+}
+
+// The first proof licenses the whole view. The second identifies
+// each payload by its snapshot, including fields its model omits.
+fn read_live_slice<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &Range<T>(p.addr, lo, hi, f)) -> (r: &[T])
+    gives(@(r.len() === len(s.values)),
+          @(forall |i: Nat| i < len(s.values) ==> snap!(r[i]) === s.values[i])) {
+    let span = s.storage.span;
+    let size = full_length<T>(s.values);
+    let n = prove!(len(s.storage.state) === len(s.values));
+    let slots = &storage_slice<T, f>(p, lo, hi, &s.storage);
+    let initialized: @(forall |i: Nat| i < slots.len() ==> matches!(slots[i], Slot::Full(_))) =
+        |i: Nat, valid: @(i < slots.len())| {
+            let bound = prove!(i < len(s.storage.state));
+            let in_values = prove!(i < len(s.values));
+            let full = full_slot_at<T>(s.storage.state, s.values, i, bound, in_values, s.full);
+            let exact = prove!(s.storage.state[i] === Slot::Full(s.values[i]));
+            let tag = prove!(matches!(s.storage.state[i], Slot::Full(_)));
+            _
+        };
+    let view = &get<[Slot<T>], [T]>(&slots);
+    let len_view = prove!(view.len() === len(s.values));
+    let observations: @(forall |j: Nat| j < len(s.values) ==> snap!(view[j]) === s.values[j]) =
+        |j: Nat, in_values: @(j < len(s.values))| {
+            let bound = prove!(j < len(s.storage.state));
+            let full = full_slot_at<T>(s.storage.state, s.values, j, bound, in_values, s.full);
+            let exact = prove!(s.storage.state[j] === Slot::Full(s.values[j]));
+            let projected = prove!(snap!(slots[j]) === Slot::Full(snap!(view[j])));
+            let stored = prove!(s.storage.state[j] === Slot::Full(snap!(view[j])));
+            _
+        };
+    view
+}
+
+// Open a full interval of exclusive storage. Its owner gets back
+// the actual final payloads at the same positions, even if the
+// caller changed them through the returned slice.
+fn edit_full_slice<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &mut StorageRange<T>(p.addr, lo, hi, 1)) -> (r: &mut [T])
+    needs(all: @(forall |i: Nat| i < len(s.state) ==> matches!(s.state[i], Slot::Full(_))))
+    gives(@(r.len() === len(s.state)), @(final!(r).len() === r.len()),
+          @(final!(r).len() === len(final!(s).state)),
+          @(forall |i: Nat| i < len(s.state) ==> s.state[i] === Slot::Full(snap!(r[i]))),
+          @(forall |i: Nat| i < len(final!(s).state) ==> final!(s).state[i] === Slot::Full(snap!(final!(r)[i])))) {
+    let span = s.span;
+    let slots = &mut storage_slice_mut<T>(p, lo, hi, &mut s);
+    let initialized: @(forall |i: Nat| i < slots.len() ==> matches!(slots[i], Slot::Full(_))) =
+        |i: Nat, valid: @(i < slots.len())| {
+            let bound = prove!(i < len(s.state));
+            let tag = all(i)(bound);
+            _
+        };
+    get_mut<[Slot<T>], [T]>(&mut slots)
 }

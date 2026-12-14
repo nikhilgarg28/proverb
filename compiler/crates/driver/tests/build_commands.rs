@@ -10951,6 +10951,41 @@ logic fn first<T>(x: T, xs: List<T>, i: Nat, h: @(i === 0))
 }
 
 #[test]
+fn partial_values_storage_closure_checks_bounds_inside_the_goal() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("closure.prvb", s);
+        w.run(&["check", "closure.prvb", "--chapter13"])
+    };
+    let src = r#"fn identity<T: ?Discard>(a: &[T]) {
+    let same: @(forall |i: Nat| i < a.len() ==> snap!(a[i]) === snap!(a[i])) =
+        |i: Nat, h: @(i < a.len())| {
+            let current = prove!(snap!(a[i]) === snap!(a[i]));
+            _
+        };
+}
+"#;
+    success(check(src));
+    // Reflexivity does not excuse either out-of-bounds subscript.
+    // A bound for a second slice also cannot prove equal contents.
+    for bad in [
+        src.replace("i < a.len()", "i <= a.len()"),
+        src.replace(
+            "(a: &[T])",
+            "(a: &[T], b: &[T]) needs(@(a.len() === b.len()))",
+        )
+        .replace("=== snap!(a", "=== snap!(b"),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{bad}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
 fn partial_values_storage_proofs_retain_the_goal_in_both_if_branches() {
     let w = Workspace::new();
     let check = |s: &str| {
@@ -11797,6 +11832,18 @@ fn load_at<f: Frac>(p: Ptr<u32>, s: &Range<u32>(p.addr, 1, 2, f), i: usize) -> u
     needs(@(i < len(s.values)))
 { read_live_slot_at<u32, f>(p, 1, 2, i, &s) }
 
+fn live_view<f: Frac>(p: Ptr<u32>, s: &Range<u32>(p.addr, 1, 2, f)) -> (r: &[u32])
+    gives(@(r.len() === len(s.values)),
+          @(forall |i: Nat| i < len(s.values) ==> snap!(r[i]) === s.values[i]))
+{ read_live_slice<u32, f>(p, 1, 2, &s) }
+
+fn edit_by_index(p: Ptr<u32>, s: &mut StorageRange<u32>(p.addr, 1, 2, 1), i: usize, x: u32)
+    needs(@(i < len(s.state)),
+          @(forall |j: Nat| j < len(s.state) ==> matches!(s.state[j], Slot::Full(_))))
+    gives(@(i < len(final!(s).state)), @(final!(s).state[i] === Slot::Full(snap!(x)))) {
+    edit_full_slice<u32>(p, 1, 2, &mut s)[i] = x;
+}
+
 fn take_at(p: Ptr<u32>, s: &mut StorageRange<u32>(p.addr, 1, 2, 1), i: usize) -> u32
     needs(@(i < len(s.state)), @(matches!(s.state[i], Slot::Full(_))))
 { probe_take<u32>(p, 1, 2, &mut s, i) }
@@ -11853,6 +11900,10 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
                         | "std::mem::write_empty_slot_at"
                         | "std::mem::read_slot_at"
                         | "std::mem::read_live_slot_at"
+                        | "std::mem::read_live_slice"
+                        | "std::mem::edit_full_slice"
+                        | "std::partial::get_mut"
+                        | "std::partial::get"
                         | "std::mem::empty_slots"
                         | "std::mem::snap_empty"
                         | "std::mem::countdown"
@@ -11885,6 +11936,8 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
                         | "std::mem::probe_take"
                         | "std::mem::store_at"
                         | "std::mem::load_at"
+                        | "std::mem::live_view"
+                        | "std::mem::edit_by_index"
                         | "std::mem::take_at"
                         | "std::mem::storage_mut"
                         | "std::mem::write_slot"
@@ -11932,9 +11985,12 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
         let edit = id("edit_number");
         let cycle = id("cycle_number");
         let (put, get, pop) = (id("store_at"), id("load_at"), id("take_at"));
-        // Only a pointer, index and (for write) payload cross the ABI.
+        let whole = id("live_view");
+        let change = id("edit_by_index");
+        // The slice needs just the pointer. Indexed clients also pass
+        // an index and the write passes its payload.
         // A mapped list or bound proof must not survive specialization.
-        for (func, count) in [(put, 3), (get, 2), (pop, 2)] {
+        for (func, count) in [(put, 3), (get, 2), (pop, 2), (whole, 1), (change, 3)] {
             assert_eq!(
                 ir.functions[func].params.len(),
                 count,
@@ -11965,6 +12021,8 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
             panic!("expected pointer")
         };
         let u = ir.functions[load].result;
+        let live = ir.functions[whole].result;
+        assert_eq!(ir.types[live.0], Type::Slice(u));
         let pointer = ir.functions[store].locals[ir.functions[store].params[0].local.0].ty;
         let mut intern = |ty: Type| {
             if let Some(i) = ir.types.iter().position(|t| *t == ty) {
@@ -11994,6 +12052,9 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
             word,
             u,
             u,
+            u,
+            live,
+            word,
             u,
         ]
         .into_iter()
@@ -12044,6 +12105,22 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
                 ),
             ),
             Stmt::Assign(l(15), Value::Call(get, vec![base(), Arg::Value(size(0))])),
+            // Inspect the descriptor after its callee returns and
+            // before the middle cell is emptied.
+            Stmt::Assign(l(18), Value::Call(whole, vec![base()])),
+            Stmt::Assign(l(19), Value::Len(l(18), 64)),
+            Stmt::Assign(l(20), Value::Use(Operand::Read(at(18)))),
+            Stmt::Assign(
+                l(3),
+                Value::Call(
+                    change,
+                    vec![
+                        base(),
+                        Arg::Value(size(0)),
+                        Arg::Value(Operand::U32(456789)),
+                    ],
+                ),
+            ),
             Stmt::Assign(l(16), Value::Call(pop, vec![base(), Arg::Value(size(0))])),
             Stmt::Assign(l(8), Value::Call(region, vec![base()])),
             Stmt::Assign(l(11), Value::Len(l(8), 64)),
@@ -12084,8 +12161,10 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
             (l(10), Operand::Read(l(0))),
             (l(11), size(1)),
             (l(15), Operand::Read(l(0))),
-            (l(16), Operand::Read(l(0))),
+            (l(16), Operand::U32(456789)),
             (l(17), Operand::Read(l(0))),
+            (l(19), size(1)),
+            (l(20), Operand::Read(l(0))),
             (elem(1), Operand::Read(l(0))),
             (elem(0), Operand::U32(77)),
             (elem(2), Operand::U32(88)),

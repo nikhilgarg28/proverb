@@ -157,3 +157,32 @@ fn probe_unrelated_empty<T: ?Discard>(p: Ptr<T>, q: Ptr<T>, i: usize, x: T,
     let clear = other.empty;
     write_empty_slot_at<T>(p, 1, 3, i, x, &mut s);
 }
+
+fn probe_view_wrong_index<T: ?Discard, f: Frac>(p: Ptr<T>, j: usize,
+    s: &Range<T>(p.addr, 1, 3, f))
+    needs(@(j < len(s.values))) {
+    let view = &read_live_slice<T, f>(p, 1, 3, &s);
+    let wrong: @(forall |i: Nat| i < len(s.values) ==> snap!(view[i]) === s.values[j]) =
+        |i: Nat, valid: @(i < len(s.values))| { _ };
+}
+
+fn probe_view_no_bound<T: ?Discard, f: Frac>(p: Ptr<T>,
+    s: &Range<T>(p.addr, 1, 3, f)) {
+    let view = &read_live_slice<T, f>(p, 1, 3, &s);
+    let wrong: @(forall |i: Nat| snap!(view[i]) === s.values[i]) =
+        |i: Nat| { _ };
+}
+
+fn probe_view_fraction<T: ?Discard>(p: Ptr<T>,
+    s: &mut StorageRange<T>(p.addr, 1, 3, Frac::half()))
+    needs(@(forall |i: Nat| i < len(s.state) ==> matches!(s.state[i], Slot::Full(_)))) {
+    let view = &mut edit_full_slice<T>(p, 1, 3, &mut s);
+}
+
+fn probe_view_stale(p: Ptr<u32>, i: usize, x: u32, y: u32,
+    s: &mut StorageRange<u32>(p.addr, 1, 3, 1))
+    needs(@(i < len(s.state)),
+          @(forall |j: Nat| j < len(s.state) ==> matches!(s.state[j], Slot::Full(_))))
+    gives(@(i < len(final!(s).state)), @(final!(s).state[i] === Slot::Full(snap!(y)))) {
+    edit_full_slice<u32>(p, 1, 3, &mut s)[i] = x;
+}

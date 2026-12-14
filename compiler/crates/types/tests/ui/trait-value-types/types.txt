@@ -807,6 +807,53 @@ std/mem/mem.prvb:
   898:9 full: @(..)
   899:9 exact: @(..)
   900:9 tag: @(..)
+  906:42 p: Ptr<T>
+  906:53 lo: usize
+  906:64 hi: usize
+  907:5 s: Range<T>, held by `&`
+  907:42 r: [T]
+  909:21 i: Nat
+  910:9 span: @(..)
+  911:9 size: @(..)
+  912:9 n: @(..)
+  913:9 slots: [Slot<T>], held by `&`
+  914:9 initialized: @(..)
+  914:32 i: Nat
+  915:10 i: Nat
+  915:18 valid: @(..)
+  916:17 bound: @(..)
+  917:17 in_values: @(..)
+  918:17 full: @(..)
+  919:17 exact: @(..)
+  920:17 tag: @(..)
+  923:9 view: [T], held by `&`
+  924:9 len_view: @(..)
+  925:9 observations: @(..)
+  925:33 j: Nat
+  926:10 j: Nat
+  926:18 in_values: @(..)
+  927:17 bound: @(..)
+  928:17 full: @(..)
+  929:17 exact: @(..)
+  930:17 projected: @(..)
+  931:17 stored: @(..)
+  940:33 p: Ptr<T>
+  940:44 lo: usize
+  940:55 hi: usize
+  941:5 s: StorageRange<T>, held by `&mut`
+  941:53 r: [T]
+  942:11 all: @(..)
+  942:26 i: Nat
+  945:21 i: Nat
+  946:21 i: Nat
+  947:9 span: @(..)
+  948:9 slots: [Slot<T>], held by `&mut`
+  949:9 initialized: @(..)
+  949:32 i: Nat
+  950:10 i: Nat
+  950:18 valid: @(..)
+  951:17 bound: @(..)
+  952:17 tag: @(..)
 std/ops/ops.prvb:
   9:20 p: @(..)
   18:15 c: bool

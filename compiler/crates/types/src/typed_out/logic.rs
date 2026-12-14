@@ -634,7 +634,7 @@ impl<'a> Emit<'a> {
     }
 
     /// Whether the typer typed `n` a proof.
-    fn is_proof(&self, n: Node<'a>) -> bool {
+    pub(super) fn is_proof(&self, n: Node<'a>) -> bool {
         self.body
             .exprs
             .get(&n.index())

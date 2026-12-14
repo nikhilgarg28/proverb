@@ -1554,7 +1554,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                                 locals.push((field.name.clone(), search::prop(st, &ty)));
                             }
                         }
-                        *t = holes::fill_in(&k, st, &locals, t).map_err(|error| {
+                        *t = holes::fill_in(&k, st, &locals, t, None).map_err(|error| {
                             let at = match error {
                                 holes::Unfilled::Unproved(id) => hs.iter().find(|h| h.id == id),
                                 holes::Unfilled::Form => None,
@@ -2745,7 +2745,7 @@ fn fill_sig(
             && st.info(r#type.0).has_hole()
         {
             let t = c::tree::tree(st, *r#type);
-            let filled = holes::fill_in(k, st, l, &t)?;
+            let filled = holes::fill_in(k, st, l, &t, None)?;
             *r#type = c::tree::id(st, &filled);
         }
         Ok(())

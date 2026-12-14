@@ -1407,6 +1407,10 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
                             | "std::mem::write_empty_slot_at"
                             | "std::mem::read_slot_at"
                             | "std::mem::read_live_slot_at"
+                            | "std::mem::read_live_slice"
+                            | "std::mem::edit_full_slice"
+                            | "std::partial::get_mut"
+                            | "std::partial::get"
                             | "std::mem::empty_slots"
                             | "std::mem::snap_empty"
                             | "std::mem::countdown"
@@ -1530,6 +1534,10 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
             ("unknown_range", Rule::ElabHole),
             ("wrong_observation", Rule::ElabHole),
             ("unrelated_empty", Rule::ElabHole),
+            ("view_wrong_index", Rule::ElabHole),
+            ("view_no_bound", Rule::ElabHole),
+            ("view_fraction", Rule::CheckCall),
+            ("view_stale", Rule::ElabHole),
         ];
         let base = declarations.len();
         for (name, _) in expected {

@@ -5002,7 +5002,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // a closure where a proof is expected proves a `forall` or an
             // implication, one parameter per binder (`logic.prop.forall`)
-            K::ClosureExpr if self.logic && exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) => {
+            K::ClosureExpr if exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) => {
                 self.logical(|s| s.proof_closure(n))
             }
             K::ClosureExpr if self.logic => self.logical(|s| s.logic_closure(n, exp)),

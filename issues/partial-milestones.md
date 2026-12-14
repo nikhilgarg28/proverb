@@ -255,8 +255,11 @@ conversion. The caller cannot supply a representation witness.
 - [x] Use the empty-range proof for a write at a dynamic index and
   the private full-range description for an exact shared read.
   Check lookup through immutable local literals as well as direct endpoints.
-- [ ] Expose the agreed representation of range contents after
-  [T7](logical-twins.md). Check full slice and exclusive restoration.
+- [x] Lend the entire initialized slice from the private range record.
+  Prove the exact payload at every index. From exclusive storage and
+  full tags, prove exact restoration after a mutable slice loan.
+- [ ] Restore the outer range record after an exclusive loan and
+  expose the representation of range contents after [T7](logical-twins.md).
 - [ ] Connect the [heap agreement proof](heap-deed-agreement.md)
   to implicit live permissions after the owner decision.
 - [ ] Connect these steps to source permissions and checked storage
@@ -1905,3 +1908,41 @@ The separate release forwarding check compared 48 bodies with direct
 controls across LLVM and Cranelift. All 48 matched byte for byte.
 These are controls for structural conversion and erasure. They do
 not measure the performance of an allocator or a complete vector.
+
+
+### Shared and exclusive views of a full interval
+
+The shared accessor derives every tag from the range's ordered
+description. Each result element has exactly the stored snapshot.
+The mutable accessor starts from exclusive storage and full tags.
+At release each stored slot is Full with the final payload at that
+index. A client checks a dynamic assignment through this slice.
+Rebuilding the outer range record remains separate.
+
+An annotated local proof closure in a runtime body can prove the
+pointwise precondition. The elaborator records solutions under
+binders while solving the holes. Previously a bound needed inside
+another hole's proposition could disappear with that proposition.
+Core checks the completed proof. A missing bound makes even a
+reflexive indexed equality fail. A valid bound for a second slice
+does not identify its payload. Both examples gave P0312. Removing
+the exact snapshot specialization also made the positive view fail.
+
+The source tests rejected a different observation index, a missing
+bound, a fractional edit and a claimed final payload different from
+the assignment. The driver ran 1,200 guarded cycles across two
+erasure policies and development and release code on C, LLVM and
+Cranelift. Each cycle reads through the returned shared descriptor,
+writes through the exclusive view and takes the updated value.
+The test supplies the backing array after erasure. It does not
+exercise allocation or manufacture a source permission.
+
+The 20 source-to-Core tests and eight focused driver tests passed.
+The placement probes completed 3,200 runtime calls. All 48 release
+comparisons of open, finish and the pair with direct controls on LLVM
+and Cranelift matched byte for byte. The single-threaded interned
+checker took 2.79 and 2.04 ms on small and 8.85 and 8.03 ms on long,
+using the earlier comparison-cache build and this build in that
+order. Concurrent jobs on this host and the gap between revisions
+make these controls unsuitable for estimating a speedup. The programs
+do not exercise the new proof closures.

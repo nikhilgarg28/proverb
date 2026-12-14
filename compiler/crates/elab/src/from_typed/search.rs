@@ -211,102 +211,14 @@ pub(super) fn complete_holes(
         .iter()
         .any(|(i, _)| fills.iter().all(|(j, _)| j != i))
     {
-        under_binders(k, st, l, &t.fill(&fills), &mut fills)?;
+        // Collect solutions during the walk, including any needed
+        // inside the proposition of a later proof under the binder.
+        super::holes::fill_in(k, st, l, &t.fill(&fills), Some(&mut fills)).ok()?;
     }
     t.holes()
         .iter()
         .all(|(i, _)| fills.iter().any(|(j, _)| j == i))
         .then_some(fills)
-}
-
-/// The proof holes of `t` written under binders (a premise of a
-/// statement applied in its own proposition, `logic.prop.forall`): each
-/// solved where it stands, the binders around it read as named locals
-/// ([`super::holes::fill_in`]), and its proof taken from the filled term.
-fn under_binders(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    t: &c::TmTree,
-    fills: &mut Vec<(u32, c::TmTree)>,
-) -> Option<()> {
-    let filled = super::holes::fill_in(k, st, l, t).ok()?;
-    proofs_at(t, &filled, fills)
-}
-
-/// The proof `filled` has where `t` has each hole: the walk that filled
-/// `t` keeps its shape and puts a hole's proof in place of the hole's
-/// `let`, under the same binders, so the proof is the hole's own.
-fn proofs_at(t: &c::TmTree, filled: &c::TmTree, fills: &mut Vec<(u32, c::TmTree)>) -> Option<()> {
-    use c::TmTree as T;
-    match (t, filled) {
-        (T::LetE { value, body, .. }, _)
-            if matches!(**value, T::Hole { .. }) && **body == (T::Bound { i: 0 }) =>
-        {
-            let T::Hole { id } = **value else {
-                return None;
-            };
-            fills.push((id, filled.clone()));
-            Some(())
-        }
-        _ if t.holes().is_empty() => Some(()),
-        (T::App { f, a }, T::App { f: g, a: b }) => {
-            proofs_at(f, g, fills)?;
-            proofs_at(a, b, fills)
-        }
-        (T::Lam { domain, body }, T::Lam { domain: d, body: b })
-        | (T::Pi { domain, body }, T::Pi { domain: d, body: b }) => {
-            proofs_at(domain, d, fills)?;
-            proofs_at(body, b, fills)
-        }
-        (
-            T::LetE { ty, value, body },
-            T::LetE {
-                ty: u,
-                value: v,
-                body: b,
-            },
-        ) => {
-            proofs_at(ty, u, fills)?;
-            proofs_at(value, v, fills)?;
-            proofs_at(body, b, fills)
-        }
-        (T::Field { t, .. }, T::Field { t: u, .. }) => proofs_at(t, u, fills),
-        (T::SetField { t, v, .. }, T::SetField { t: u, v: w, .. }) => {
-            proofs_at(t, u, fills)?;
-            proofs_at(v, w, fills)
-        }
-        (T::Record { values, .. }, T::Record { values: vs, .. })
-        | (T::Variant { values, .. }, T::Variant { values: vs, .. })
-            if values.len() == vs.len() =>
-        {
-            values
-                .iter()
-                .zip(vs)
-                .try_for_each(|(x, y)| proofs_at(x, y, fills))
-        }
-        (T::IsBool { t, .. }, T::IsBool { t: u, .. }) => proofs_at(t, u, fills),
-        (
-            T::Cases { t, r, arms, .. },
-            T::Cases {
-                t: u,
-                r: q,
-                arms: bs,
-                ..
-            },
-        ) if arms.len() == bs.len() => {
-            proofs_at(t, u, fills)?;
-            proofs_at(r, q, fills)?;
-            arms.iter()
-                .zip(bs)
-                .try_for_each(|(x, y)| proofs_at(x, y, fills))
-        }
-        (T::Model { t, r }, T::Model { t: u, r: q }) => {
-            proofs_at(t, u, fills)?;
-            proofs_at(r, q, fills)
-        }
-        _ => None,
-    }
 }
 
 /// The proof holes of `t` under `depth` binders, each solved at its goal
@@ -327,7 +239,7 @@ fn proofs(
             let c::TmTree::Hole { id } = **value else {
                 return None;
             };
-            // a hole under a binder is left for [`under_binders`]
+            // a hole under a binder is left for [`super::holes::fill_in`]
             if depth > 0 || fills.iter().any(|(j, _)| *j == id) {
                 return Some(());
             }
@@ -338,7 +250,7 @@ fn proofs(
             // a bound under the quantifier. Close that inner obligation
             // in its binder scope before proving the enclosing goal.
             if !goal.holes().is_empty() {
-                under_binders(k, st, l, &goal, fills)?;
+                super::holes::fill_in(k, st, l, &goal, Some(fills)).ok()?;
                 goal = goal.fill(fills);
                 if !goal.holes().is_empty() {
                     return None;
@@ -1046,10 +958,15 @@ fn bounded_read_goal(goal: &c::TmTree) -> bool {
     } else {
         (domain, body)
     };
-    numeric_bound(bound)
-        && matches!(spine(result), Some(("Eq", _, args))
-            if matches!(args.as_slice(), [_, T::Cases { t, .. } | T::Model { t, .. }, _]
-                if matches!(spine(t), Some(("List.get", _, _)))))
+    let Some(("Eq", _, args)) = spine(result) else {
+        return false;
+    };
+    let read = match args.as_slice() {
+        [_, T::Cases { t, .. } | T::Model { t, .. }, _] => t.as_ref(),
+        [_, read, T::Variant { .. }] => *read,
+        _ => return false,
+    };
+    numeric_bound(bound) && matches!(spine(read), Some(("List.get" | "std::logical::get", _, _)))
 }
 
 /// A derived product or literal can give one tag proof per element
@@ -1360,6 +1277,7 @@ fn snapshot_read(
         }
         let target = super::holes::instantiate(&abstract_term(goal, read, 0)?, to);
         let Some(proof) = fact_t(k, st, l, &target)
+            .or_else(|| bounded_payload(k, st, l, &target))
             .or_else(|| super::arrays::after_write(&target, &mut |next| solve_t(k, st, l, &next)))
             .or_else(|| derive_t(k, st, l, &target))
         else {
@@ -1393,14 +1311,18 @@ fn bounded_payload(
     if let Some(p) = indexed::preserved(k, st, l, goal) {
         return Some(p);
     }
-    let [_, T::Model { t, .. }, _] = args.as_slice() else {
-        return None;
+    // A slice view also describes the exact slot before applying any
+    // model. Specialize its pointwise equality at the observed index.
+    let t = match args.as_slice() {
+        [_, T::Model { t, .. }, _] => t.as_ref(),
+        [_, read, T::Variant { .. }] if spine(read).is_some() => *read,
+        _ => return None,
     };
     // A disjoint write can leave a read of the initial view in the
     // replacement. Recover the original slot at that index using the
     // entry equation, before applying the model. Do not infer a storage
     // equation from equality of models.
-    if let T::Variant { values, .. } = &**t
+    if let T::Variant { values, .. } = t
         && let [value] = values.as_slice()
         && let Some(("List.get", _, parts)) = spine(value)
         && let [_, _, index, _] = parts.as_slice()
@@ -1435,7 +1357,7 @@ fn bounded_payload(
         }
         return None;
     }
-    let ("List.get", _, args) = spine(t)? else {
+    let ("List.get" | "std::logical::get", _, args) = spine(t)? else {
         return None;
     };
     let [_, _, index, in_bounds] = args.as_slice() else {
@@ -1481,7 +1403,9 @@ fn bounded_payload(
             continue;
         }
         let target = super::holes::instantiate(&abstract_term(goal, t, 0)?, rhs);
-        if let Some(p) = reflexivity(k, st, l, &target) {
+        if let Some(p) = reflexivity(k, st, l, &target)
+            .or_else(|| super::arrays::after_write(&target, &mut |g| solve_t(k, st, l, &g)))
+        {
             let fact = apps(c::tree::var(x), [(*index).clone(), h]);
             return Some(transport(ty, t, rhs, &fact, abstract_term(goal, t, 1)?, p));
         }

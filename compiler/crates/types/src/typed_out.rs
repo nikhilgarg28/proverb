@@ -1971,6 +1971,13 @@ impl<'a> Emit<'a> {
             // `let p = &e`: `e`'s place, which `p` binds in `&` mode
             // (`values.alias`, `ops.pat.modes`)
             Some(e) if e.kind() == K::RefExpr => Some(self.scrutinee(e, false)?),
+            // An annotated proof by closure binds logical arguments.
+            Some(e) if e.kind() == K::ClosureExpr && self.is_proof(e) => {
+                let was = std::mem::replace(&mut self.logic, true);
+                let term = self.term(e);
+                self.logic = was;
+                Some(term?)
+            }
             Some(e) => Some(self.value(e)?),
             None => None,
         };
@@ -2021,7 +2028,10 @@ impl<'a> Emit<'a> {
                     .is_none_or(|e| matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_))) =>
             {
                 let ty = self.proof_ty(pt)?;
-                if let Some(e) = init.as_mut().filter(|e| e.kind == t::ExprKind::Hole) {
+                if let Some(e) = init
+                    .as_mut()
+                    .filter(|e| matches!(e.kind, t::ExprKind::Hole | t::ExprKind::Lambda { .. }))
+                {
                     e.ty = ty;
                 }
                 Some(ty)
