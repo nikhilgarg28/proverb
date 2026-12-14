@@ -635,6 +635,29 @@ mod tests {
     }
 
     #[test]
+    fn values_precede_later_operand_effects() {
+        let source = r#"
+struct Pair { second: u32, first: u32 }
+fn reset(x: &mut u32) -> (r: u32) gives(@(r === 2), @(final!(x) === 100)) { x = 100; 2 }
+fn consume(x: u32, y: u32) needs(@(x === 40), @(y === 2)) {}
+fn check() {
+    let mut x = 40u32;
+    let sum = x + reset(&mut x);
+    prove!(sum === 42);
+    x = 40;
+    consume(x, reset(&mut x));
+    x = 40;
+    let pair = Pair { first: x, second: reset(&mut x) };
+    prove!(pair.first === 40);
+    prove!(pair.second === 2);
+    prove!(x === 100);
+}
+"#;
+        check_example(source).unwrap();
+        assert!(check_example(&source.replace("sum === 42", "sum === 102")).is_err());
+    }
+
+    #[test]
     fn proof_branches() {
         let text = "fn update(mut n: u32, b: bool) needs(@(n === 0)) {
             let mut p: @(n === 0) = _;
