@@ -887,6 +887,29 @@ fn cli_diagnostic_pages_are_executable_examples() {
 }
 
 #[test]
+fn chapter13_unsigned_negation_uses_checked_library_bodies() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+fn main() -> u32 {
+    let (n, overflow) = 1u8.overflowing_neg();
+    let (z, zero_overflow) = 0u32.overflowing_neg();
+    let absent = match 1u8.checked_neg() { Some(_v) => false, None => true };
+    let zero = match 0u32.checked_neg() { Some(v) => v == 0u32, None => false };
+    if n == 255u8 && overflow && z == 0u32 && !zero_overflow && absent && zero
+        && 255u8.saturating_neg() == 0u8 && 1u8.wrapping_neg() == 255u8
+    { 42u32 } else { 11u32 }
+}
+"#,
+    );
+    for backend in backends() {
+        let run = w.run(&["run", "--chapter13", "--backend", backend, "main.prvb"]);
+        assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    }
+}
+
+#[test]
 fn revised_integer_and_zero_payload_helpers_build_in_both_backends() {
     let w = Workspace::new();
     w.write(
