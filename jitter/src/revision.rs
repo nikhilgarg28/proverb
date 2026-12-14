@@ -4,6 +4,16 @@ use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
 use std::sync::Arc;
 
+/// Storage defined once in an isolated image, before any guest object
+/// can link. Each test inherits its own copy on write. The name excludes
+/// the `jitter_data_` prefix. Include layout in every reader's ABI key.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Zeroed {
+    pub name: String,
+    pub bytes: usize,
+    pub align: usize,
+}
+
 /// Identity must be unique within an image cache, including target configuration.
 /// A revision must keep answering from the same inputs after subsequent edits.
 /// Artifact keys are independent of this ID. Include all codegen dependencies
@@ -12,6 +22,11 @@ use std::sync::Arc;
 pub trait Revision: Send + Sync + 'static {
     fn id(&self) -> Key;
     async fn resolve(&self, name: &str) -> Result<Option<Function>>;
+
+    /// Writable globals required by this image, including runtime state.
+    fn zeroed(&self) -> &[Zeroed] {
+        &[]
+    }
 
     /// Adapters with a declaration index can batch this without loading bodies.
     async fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
@@ -44,6 +59,10 @@ impl<R: Revision> From<R> for Snapshot {
     }
 }
 impl Snapshot {
+    pub(crate) fn zeroed(&self) -> &[Zeroed] {
+        self.0.zeroed()
+    }
+
     pub fn id(&self) -> Key {
         self.0.id()
     }
@@ -74,6 +93,13 @@ impl Snapshot {
         {
             let import = s.name()?;
             if crate::orc::is_runtime_helper(import) {
+                continue;
+            }
+            if let Some(name) = import.strip_prefix("jitter_data_") {
+                ensure!(
+                    self.zeroed().iter().any(|d| d.name == name),
+                    "undeclared image data {name}"
+                );
                 continue;
             }
             let name = import

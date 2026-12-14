@@ -186,6 +186,8 @@ impl Pool {
                     (Template::Direct(worker), socket)
                 }
             };
+            // Both direct and factory images receive their own declarations.
+            wire::write(&mut control, &program.zeroed()).await?;
             let (_, linked, timings) = self
                 .serve(&program, &mut control, Operation::Prelink)
                 .await?;
