@@ -936,13 +936,19 @@ impl LibraryKernel {
     }
 }
 
+#[derive(Default)]
+struct Declarations<'p> {
+    functions: crate::intern::FxMap<&'p str, &'p super::FnSig>,
+    immutable: crate::intern::FxMap<&'p str, usize>,
+}
+
 /// A program with its admitted kernel environment and the type parameters
 /// of the function being checked.
 pub struct Kernel<'p> {
     // A proof search may use the admitted logic, but observing an
     // initializer must pass through SearchContext's dependency recorder.
     pub(super) program: &'p Program,
-    functions: std::sync::Arc<crate::intern::FxMap<&'p str, &'p super::FnSig>>,
+    declarations: std::sync::Arc<Declarations<'p>>,
     /// Shared by the kernels [`Kernel::scoped`] makes: the program's
     /// definitions are admitted once.
     env: Rc<RefCell<Result<CheckedLogicEnv, Unadmitted>>>,
@@ -1960,14 +1966,19 @@ impl<'p> Kernel<'p> {
         program: &'p Program,
         env: Result<CheckedLogicEnv, Unadmitted>,
     ) -> Kernel<'p> {
-        let mut functions = crate::intern::FxMap::default();
+        let mut declarations = Declarations::default();
         for (name, sig) in program.fns.iter().chain(&program.trusted) {
             // Preserve first-match behavior during provisional search.
-            functions.entry(name.as_str()).or_insert(sig);
+            declarations.functions.entry(name.as_str()).or_insert(sig);
+        }
+        for (i, item) in program.statics.iter().enumerate() {
+            if !item.mutable {
+                declarations.immutable.entry(&item.name).or_insert(i);
+            }
         }
         Kernel {
             program,
-            functions: std::sync::Arc::new(functions),
+            declarations: std::sync::Arc::new(declarations),
             env: Rc::new(RefCell::new(env)),
             held: Rc::default(),
             tele: Rc::default(),
@@ -1998,11 +2009,15 @@ impl<'p> Kernel<'p> {
         .scope_context(st)
     }
 
+    pub(super) fn immutable_position(&self, name: &str) -> Option<usize> {
+        self.declarations.immutable.get(name).copied()
+    }
+
     /// Fork only after global checks. Construct the non-Send telescope
     /// and scoped views on the worker that owns them.
     pub(super) fn worker(&self) -> impl FnOnce() -> Self + Send + use<'p> {
         let program = self.program;
-        let functions = self.functions.clone();
+        let declarations = self.declarations.clone();
         let logic = self
             .env
             .borrow()
@@ -2011,7 +2026,7 @@ impl<'p> Kernel<'p> {
             .fork();
         move || Kernel {
             program,
-            functions,
+            declarations,
             env: Rc::new(RefCell::new(Ok(logic))),
             held: Rc::default(),
             tele: Rc::default(),
@@ -2024,7 +2039,7 @@ impl<'p> Kernel<'p> {
     pub fn scoped(&self, scope: Vec<TyParam>) -> Kernel<'p> {
         Kernel {
             program: self.program,
-            functions: self.functions.clone(),
+            declarations: self.declarations.clone(),
             env: Rc::clone(&self.env),
             held: Rc::clone(&self.held),
             tele: Rc::clone(&self.tele),
@@ -3683,7 +3698,7 @@ impl<'p> Kernel<'p> {
                 indices,
             } => return self.member_sig(st, r#trait, args, m, indices),
         };
-        if let Some(&s) = self.functions.get(g.as_str()) {
+        if let Some(&s) = self.declarations.functions.get(g.as_str()) {
             return Some(s.clone());
         }
         for r in &self.program.records {

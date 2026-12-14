@@ -682,6 +682,27 @@ fn live_static_edits_recheck_readers_and_refresh_linked_data() {
     assert_eq!(restored.retained_checks, checks);
     assert!(Arc::ptr_eq(restored.ir(), &accepted));
 
+    // Reordering identical types invalidates positional reads. LIMIT
+    // must still invalidate the promise after moving to OTHER's slot.
+    p.statics.make_mut().swap(limit, extra);
+    let reordered = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 2)
+        .unwrap();
+    assert_eq!(
+        **reordered.ir(),
+        erase_with(reordered.checked(), target, AlwaysSpecialize, 1).unwrap()
+    );
+    let (limit, extra) = (extra, limit);
+    set(&mut p, limit, "6");
+    let clean = Checked13::new(&mut st, &p).err().expect("invalid proof");
+    assert_eq!(
+        session
+            .update(&mut st, &p, target, AlwaysSpecialize, 1)
+            .err(),
+        Some(clean)
+    );
+    set(&mut p, limit, "5");
+
     // Remove the postcondition and its proof, keeping the same static read.
     let main = p.fns.iter().position(|(n, _)| n == "main").unwrap();
     p.fns.make_mut()[main].1.gives.clear();

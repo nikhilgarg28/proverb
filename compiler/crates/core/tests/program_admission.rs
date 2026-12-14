@@ -366,7 +366,10 @@ fn a_changed_initializer_requires_declaration_validation_before_publication() {
         json!("unit"),
         json!({"bool":{"value":false}}),
     ] {
-        p["statics"] = json!([{"name":"flag", "ty":"bool", "init":init}]);
+        p["statics"] = json!([
+            {"name":"unchanged", "ty":"bool", "init":{"bool":{"value":true}}},
+            {"name":"flag", "ty":"bool", "init":init}
+        ]);
         let current = read(&mut st, p.clone()).after(c::prelude());
         let cold = c::check::check_program(&mut st, &current);
         assert_eq!(cold.is_err(), init == "unit");
@@ -376,10 +379,12 @@ fn a_changed_initializer_requires_declaration_validation_before_publication() {
             continue;
         }
         if let Some(delta) = live.changes() {
-            assert!(delta.initializers && !delta.declarations_reused);
+            assert_eq!(delta.initializers, [current.statics.len() - 1]);
+            assert!(!delta.declarations_reused);
         }
         live.check(&mut st, &current, 1).unwrap();
         assert!(live.changes().unwrap().declarations_reused);
+        assert!(live.changes().unwrap().initializers.is_empty());
     }
 }
 
