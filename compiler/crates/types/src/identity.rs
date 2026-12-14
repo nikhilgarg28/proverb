@@ -199,6 +199,11 @@ impl Identities {
         self.items.get(&self.locate(identity)?).copied()
     }
 
+    /// The item declared at this syntax node in the current revision.
+    pub(crate) fn item_at(&self, file: FileId, node: u32) -> Option<ItemId> {
+        self.items.get(&(file, node)).copied()
+    }
+
     /// The identity of the declaration at `node` of `file`.
     pub fn of(&self, file: FileId, node: u32) -> Option<Identity> {
         self.files.get(file.0 as usize)?.get(&node).copied()

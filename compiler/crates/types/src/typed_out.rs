@@ -73,14 +73,13 @@ pub fn item_path(resolved: &Resolved, id: ItemId) -> String {
 /// a trait implementation by the implementation's.
 pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
     let f = &sigs.fns[id.0 as usize];
-    if let Some(item) = sigs
-        .fn_of_item
-        .iter()
-        .find(|(_, g)| **g == id)
-        .map(|(item, _)| *item)
-        .filter(|item| resolved.world.item(*item).kind == ItemKind::Fn)
-        && f.owner.is_none()
+    // Use the revision's node index. Iterating fn_of_item for each
+    // function and call also records a dependency on the entire program.
+    if f.owner.is_none()
         && f.trait_owner.is_none()
+        && let Some(item) = sigs.identities.item_at(f.file, f.node)
+        && sigs.fn_of_item.get(&item) == Some(&id)
+        && resolved.world.item(item).kind == ItemKind::Fn
     {
         return item_path(resolved, item);
     }
