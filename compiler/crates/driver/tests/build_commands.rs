@@ -6228,6 +6228,10 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         if i != 6 {
             assert!(events.iter().any(|e| e["code"] == value), "{events:?}");
         }
+        // Even the last edit only changes runtime signatures and bodies.
+        // Both independent sessions keep their admitted logic across it.
+        let admission = if i == 0 { (0, 1) } else { (1, 0) };
+        assert_eq!(counts("admitted-logic"), [admission; 2], "revision {i}");
         for name in [
             "checked-body",
             "erased-instance",
