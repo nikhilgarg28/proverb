@@ -427,9 +427,9 @@ mod tests {
         // grants no access to memory and has no trusted constructor.
         let storage = r#"
 #[derive(!Discard)]
-pub perm PointerIndexProbe<T: ?Discard>(id: CellId, a: Addr) { state: Nat }
+pub perm UninitCells<T: ?Discard>(id: CellId, a: Addr) { state: Nat }
 "#;
-        let source = r#"use std::mem::{Addr, PointerIndexProbe as Right};
+        let source = r#"use std::mem::{Addr, UninitCells as Right};
 logic fn transfer(p: Ptr<()>, _q: Ptr<()>, _a: Addr, s: Right<()>(p.addr)) -> Right<()>(p.addr) { s }
 "#;
         let runtime = format!(
@@ -454,7 +454,7 @@ fn inspect(p: Ptr<()>, _q: Ptr<()>, r: &Right<()>(p.addr), flag: bool) {
             (source.to_owned(), "ok"),
             (
                 source
-                    .replace("Addr, PointerIndexProbe", "Addr, CellId, PointerIndexProbe")
+                    .replace("Addr, UninitCells", "Addr, CellId, UninitCells")
                     .replace("_a: Addr", "id: CellId, _a: Addr")
                     .replace("Right<()>(p.addr)", "Right<()>(id, p.addr)"),
                 "long",
@@ -499,7 +499,7 @@ fn inspect(p: Ptr<()>, _q: Ptr<()>, r: &Right<()>(p.addr), flag: bool) {
             let std = std_trees(&resolved, &checked).unwrap();
             let record = std
                 .iter()
-                .find(|t| t.path_of(t.path) == "std::mem::PointerIndexProbe")
+                .find(|t| t.path_of(t.path) == "std::mem::UninitCells")
                 .expect("memory record");
             own.insert(0, record.clone());
             let st = &mut c::new_store();
@@ -553,14 +553,12 @@ fn inspect(p: Ptr<()>, _q: Ptr<()>, r: &Right<()>(p.addr), flag: bool) {
             }
         }
         let local = format!(
-            "use std::mem::{{CellId, Addr}};\n{storage}\nlogic fn local(p: Ptr<()>, s: PointerIndexProbe<()>(p.addr)) {{}}"
+            "use std::mem::{{CellId, Addr}};\n{storage}\nlogic fn local(p: Ptr<()>, s: UninitCells<()>(p.addr)) {{}}"
         );
         let r = proverb_resolve::resolve(PackageSource::from_example(&local));
         let checked = proverb_types::check_with_locals(&r, 1);
         assert!(checked.files.iter().flat_map(|f| &f.diags).any(|d| {
-            d.code.0 == 201
-                && d.message
-                    .contains("logical indices for `PointerIndexProbe`")
+            d.code.0 == 201 && d.message.contains("logical indices for `UninitCells`")
         }));
     }
 
