@@ -179,10 +179,11 @@ pub(super) fn written(
     if !def.opaque || def.recursive || def.arity != args.len() {
         return Ok(None);
     }
-    let body = super::opening::one_layer(tys.env, &head, &def.value, args.to_vec());
-    if body != *prop {
-        return Ok(None);
-    }
+    // The same projection can appear as a model recursor in the
+    // equation and as a field of a snapshot in the written contract.
+    // Give Eq.rec the written proposition as its endpoint. Checking its
+    // equation then requires kernel conversion at precisely these args.
+    let body = prop.clone();
     let eq = proverb_core::proof_kernel::unfold::equation_name(path);
     let proof = c::tree::apps(c::tree::c(&eq, &[]), args.iter().cloned());
     Ok(Some(Opening { call, body, proof }))
