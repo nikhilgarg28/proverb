@@ -1,7 +1,9 @@
 //! The item interface to Chapter 13 erasure. Requests carry their revision
 //! with them. Their identities do not. Reuse across revisions also requires
 //! validating the definition, target, specialization and other inputs.
-use super::{Checked13, Cx, Instance, Kind, Specialization, Table, body, c, link, unsupported};
+use super::{
+    Checked13, Cx, Instance, InstanceKey, Specialization, Table, body, c, link, unsupported,
+};
 use crate::{Function, Program, Result};
 use std::collections::HashSet;
 
@@ -83,8 +85,7 @@ impl<'p> Erasure<'p> {
             instance: Instance {
                 name: name.into(),
                 types: vec![],
-                key: (name.into(), vec![]),
-                kind: Kind::Instance,
+                key: InstanceKey::root(name),
             },
         })
     }
@@ -98,8 +99,8 @@ impl<'p> Erasure<'p> {
 impl<'e, 'p> Request<'e, 'p> {
     /// Canonical, structured runtime identity, independent of the order
     /// in which this instance was discovered and the spelling of IR types.
-    pub fn identity(&self) -> (&str, &[super::RuntimeType]) {
-        (&self.instance.key.0, &self.instance.key.1)
+    pub fn identity(&self) -> &InstanceKey {
+        &self.instance.key
     }
     pub fn lower(&self) -> Result<LocalBody<'e, 'p>> {
         let body = link::lower_one(&self.plan.cx, self.plan.policy, &self.instance)?;
@@ -136,6 +137,37 @@ impl<'e, 'p> LocalBody<'e, 'p> {
     }
 }
 
+/// Portable identity of runtime storage. A member table includes the
+/// complete bound, since two distinct obligations can have the same
+/// printed trait application. A thunk instead names the runtime method.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+pub enum DataKey {
+    Static(String),
+    Record(super::RuntimeType),
+    Members {
+        receiver: super::RuntimeType,
+        bound: Vec<u8>,
+    },
+}
+
+impl DataKey {
+    fn members(
+        st: &proverb_store::terms::Store,
+        receiver: super::RuntimeType,
+        bound: &c::Bound,
+    ) -> Result<Self> {
+        // Use the Core tree encoding, including terms inside types. Keep
+        // the revision immutable. The batch linker compares bounds in one
+        // store directly and never needs this portable encoding.
+        let mut local = c::new_store();
+        let mut bound = bound.clone();
+        bound.ids(&mut c::ids::Moved::new(st, &mut local));
+        let bound = c::terms::with_store(&mut local, || serde_json::to_vec(&bound))
+            .map_err(|_| unsupported("a witness bound without a portable representation"))?;
+        Ok(Self::Members { receiver, bound })
+    }
+}
+
 /// A data relocation pinned to the same revision as its referring body.
 pub struct DataRequest<'b, 'e, 'p> {
     plan: &'e Erasure<'p>,
@@ -162,6 +194,15 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
     pub fn reference(&self) -> &DataRef<'b> {
         &self.item
     }
+    pub fn identity(&self) -> Result<DataKey> {
+        let cx = &self.plan.cx;
+        match self.item {
+            DataRef::Static(name) => Ok(DataKey::Static(name.into())),
+            DataRef::Record(t) => Ok(DataKey::Record(cx.rty(t)?)),
+            DataRef::Members(bound, t) => DataKey::members(cx.st, cx.rty(t)?, bound),
+        }
+    }
+
     pub fn lower(&self) -> Result<LocalData<'e, 'p>> {
         let cx = &self.plan.cx;
         let recipe = match self.item {
@@ -192,5 +233,46 @@ impl<'e, 'p> LocalData<'e, 'p> {
             plan: self.plan,
             instance: inst.clone(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::RuntimeType;
+    use super::*;
+
+    #[test]
+    fn bound_identity_is_portable_and_includes_unprinted_indices() {
+        let key = |pad, value| {
+            let mut st = c::new_store();
+            if pad {
+                c::terms::mk::var(&mut st, "unrelated");
+            }
+            let mut bound = c::Bound::new("Trait");
+            bound.indices.push(c::terms::mk::nat(&mut st, value));
+            assert_eq!(c::print::bound(&st, &bound), "Trait");
+            DataKey::members(&st, RuntimeType::Bool, &bound).unwrap()
+        };
+        assert_eq!(key(false, 9261), key(true, 9261));
+        assert_ne!(key(false, 9261), key(false, 9262));
+        let expected = key(false, 9261);
+        c::terms::with_ids(&mut c::new_store(), || {
+            assert_eq!(key(true, 9261), expected);
+            assert!(c::terms::as_ids());
+        });
+    }
+
+    #[test]
+    fn generated_symbols_do_not_alias_source_or_display_names() {
+        let shared = InstanceKey::Shared("f".into());
+        assert_ne!(shared, InstanceKey::root("f<shared>"));
+        assert_ne!(
+            InstanceKey::RecordDrop(None),
+            InstanceKey::root("$drop.none")
+        );
+        assert_ne!(
+            InstanceKey::SharedNamedGlue("tuple 3".into()),
+            InstanceKey::SharedTupleGlue(3)
+        );
     }
 }

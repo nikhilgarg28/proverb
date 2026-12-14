@@ -10,7 +10,8 @@ use super::body::{Lowered, lower, thunk_abi};
 use super::data::{self, Recipe};
 use super::ty::RTy;
 use super::{
-    Compile, Cx, Instance, Kind, Specialization, Table, runtime_members, trait_decl, unsupported,
+    Compile, Cx, Instance, InstanceKey, Specialization, Table, runtime_members, trait_decl,
+    unsupported,
 };
 use crate::Result;
 use crate::ir::*;
@@ -24,7 +25,7 @@ pub(super) fn shard(inst: &Instance) -> u8 {
 
 pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) -> Result<Lowered> {
     let shared = !inst.types.is_empty()
-        && inst.kind == Kind::Instance
+        && matches!(inst.key, InstanceKey::Function { .. })
         && policy.compile(cx, &inst.name) == Compile::Shared;
     let item = lower(cx, inst, shared).map_err(|mut e| {
         e.function = Some(inst.name.clone());
@@ -58,12 +59,12 @@ pub(super) fn link_with<M: Send>(
     mut retain: impl FnMut(M, Relocations),
 ) -> Result<Program> {
     let mut instances: Vec<Instance> = vec![];
-    let mut ids: FxMap<(String, Vec<RTy>), usize> = FxMap::default();
+    let mut ids: FxMap<InstanceKey, usize> = FxMap::default();
     for (name, sig) in &cx.p.fns {
         if sig.erased || sig.intrinsic.is_some() || !sig.type_params.is_empty() {
             continue;
         }
-        let key = (name.clone(), vec![]);
+        let key = InstanceKey::root(name);
         if ids.insert(key.clone(), instances.len()).is_some() {
             return Err(unsupported("two functions of one name"));
         }
@@ -71,7 +72,6 @@ pub(super) fn link_with<M: Send>(
             name: name.clone(),
             types: vec![],
             key,
-            kind: Kind::Instance,
         });
     }
     let mut types = Types::new(cx);

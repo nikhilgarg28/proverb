@@ -133,8 +133,7 @@ fn a_request_can_follow_a_generic_edge_without_collecting_the_program() {
     .unwrap();
     assert!(plan.root("get_or").is_none());
     let main = plan.root("main").unwrap().lower().unwrap();
-    let callee = main.callees().find(|r| r.identity().0 == "get_or").unwrap();
-    assert!(!callee.identity().1.is_empty());
+    let callee = main.callees().find(|r| matches!(r.identity(), InstanceKey::Function { name, arguments } if name == "get_or" && !arguments.is_empty())).unwrap();
     let single = callee.lower().unwrap();
     let linked = plan.collect(2).unwrap();
     let f = linked
@@ -164,6 +163,8 @@ fn data_imports_can_be_requested_before_linking() {
     let main = plan.root("main").unwrap().lower().unwrap();
     let mut targets = Vec::new();
     let mut witnesses = std::collections::BTreeSet::new();
+    let mut identities = std::collections::HashSet::new();
+    let mut thunks = std::collections::HashSet::new();
     let mut records = 0;
     for request in main.callees().collect::<Vec<_>>().into_iter().rev() {
         let body = request.lower().unwrap();
@@ -174,10 +175,17 @@ fn data_imports_can_be_requested_before_linking() {
             let imports = local.imports().collect::<Vec<_>>();
             match data.reference() {
                 DataRef::Record(_) => {
+                    assert!(matches!(data.identity().unwrap(), DataKey::Record(_)));
                     records += 1;
                     assert_eq!(imports.len(), 1);
                 }
                 DataRef::Members(_, _) => {
+                    identities.insert(data.identity().unwrap());
+                    for import in &imports {
+                        if let key @ InstanceKey::Thunk { .. } = import.identity() {
+                            thunks.insert(key.clone());
+                        }
+                    }
                     witnesses.insert(item.name.clone());
                     assert!(!imports.is_empty());
                 }
@@ -196,6 +204,8 @@ fn data_imports_can_be_requested_before_linking() {
         }
     }
     assert_eq!(witnesses.len(), 2);
+    assert_eq!(identities.len(), 2);
+    assert!(thunks.len() >= 2);
     assert!(records > 0);
     let linked = plan.collect(3).unwrap();
     assert_eq!(linked, plan.collect(1).unwrap());
@@ -223,7 +233,9 @@ fn a_named_static_can_be_requested_without_any_table() {
     )
     .unwrap();
     let main = plan.root("main").unwrap().lower().unwrap();
-    let data = main.data_requests().next().unwrap().lower().unwrap();
+    let request = main.data_requests().next().unwrap();
+    assert_eq!(request.identity().unwrap(), DataKey::Static("%str0".into()));
+    let data = request.lower().unwrap();
     let item = data.initializer();
     assert_eq!(item.name, "%str0");
     assert_eq!(item.init.len(), 5);
