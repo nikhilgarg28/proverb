@@ -195,11 +195,6 @@ impl Target<'_> {
         }
         let admitted =
             result.map_err(|e| crate::build::chapter13_rejection(source, loaded, options, &e))?;
-        if let Some(requests) = &source.requests {
-            timings.stages.push(serde_json::json!({
-                "stage": "priority-dispatch", "ms": 0.0, "jobs": requests.dispatched()
-            }));
-        }
         if self.library.kernel.is_some() {
             bodies -= self.library.program.bodies.len() + self.library.program.erased_fns.len();
         }
@@ -222,9 +217,16 @@ impl Target<'_> {
                 )
             })
         });
+        let before = source.requests.as_ref().map(|r| r.dispatched());
         let result = timings.measure("test-erase", || {
-            admitted.erase(options.target, options.specialization(), options.threads)
+            admitted.erase(options.target, options.specialization(), plan)
         });
+        if let Some((requests, before)) = source.requests.as_ref().zip(before) {
+            let jobs = requests.dispatched();
+            timings.stages.push(serde_json::json!({
+                "stage": "priority-dispatch", "ms": 0.0, "jobs": jobs, "erasure": jobs - before
+            }));
+        }
         if let Some(expected) = &reference
             && result.as_ref().map(|rev| rev.ir().as_ref()) != expected.as_ref()
         {

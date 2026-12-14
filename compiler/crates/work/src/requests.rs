@@ -1,7 +1,8 @@
 //! Priority is a hint on a job that already exists. Never create another
 //! copy of a job to service a pull. An interested consumer holds a ticket
 //! until it no longer needs priority, including when it cancels.
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use super::Pending;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Mutex;
 
 type Key = [u8; 32];
@@ -118,122 +119,193 @@ impl Schedule<'_> {
     {
         match self.requests {
             None => super::ordered_with(count, self.threads, key, fork, publish),
-            Some(requests) => requested(count, self.threads, requests, key, fork, publish),
+            Some(requests) => {
+                let mut publish = publish;
+                requested(
+                    count,
+                    self.threads,
+                    requests,
+                    |picker, _: &mut Pending<()>| {
+                        let (i, lane) = picker.next(count, &key);
+                        (i, lane, i)
+                    },
+                    fork,
+                    |i, t, _| publish(i, t),
+                )
+            }
         }
+    }
+
+    /// As `discover`, including priorities on instances added while
+    /// publishing earlier results. A declaration can own multiple jobs.
+    pub fn discover<J: Send, T: Send, E>(
+        self,
+        roots: impl ExactSizeIterator<Item = J>,
+        route: impl Fn(&J) -> u8,
+        key: impl Fn(&J) -> Key,
+        work: impl Fn(J) -> T + Sync,
+        publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let Some(requests) = self.requests else {
+            return super::discover(roots, self.threads, route, work, publish);
+        };
+        let mut jobs: VecDeque<_> = roots.map(Some).collect();
+        requested(
+            jobs.len(),
+            self.threads,
+            requests,
+            |picker, pending| {
+                // Drop the dispatched prefix. Only pulled jobs leave holes.
+                jobs.extend(pending.added.drain(..).map(Some));
+                let base = pending.total - jobs.len();
+                let (i, lane) =
+                    picker.next(pending.total, |i| key(jobs[i - base].as_ref().unwrap()));
+                let job = jobs[i - base].take().unwrap();
+                while matches!(jobs.front(), Some(None)) {
+                    jobs.pop_front();
+                }
+                (i, lane, job)
+            },
+            || || &work,
+            publish,
+        )
     }
 }
 
-fn requested<T: Send, E, Init, Worker>(
-    count: usize,
-    threads: usize,
-    requests: &Requests,
-    key: impl Fn(usize) -> Key,
-    mut fork: impl FnMut() -> Init,
-    mut publish: impl FnMut(usize, T) -> Result<(), E>,
-) -> Result<(), E>
-where
-    Init: FnOnce() -> Worker + Send,
-    Worker: FnMut(usize) -> T,
-{
-    // A queue can stay idle for the entire pass. Index the undispatched
-    // suffix once, when a subscriber first needs it. Save the routing byte
-    // alongside each link so the dispatcher never recomputes an identity.
-    let mut jobs = HashMap::new();
-    let mut links = vec![];
-    let mut lanes = vec![];
-    let mut first = count;
-    let mut front = 0;
-    let mut pulled = BTreeSet::new();
-    // Keep the extra reorder buffer bounded even if the consumer asks
-    // for every job in reverse order. One worker must also make progress.
-    let budget = super::workers(threads);
-    let mut generation = 0;
-    let mut candidate = None;
-    let roots = (0..count).map(|_| {
-        while pulled.remove(&front) {
-            front += 1;
+struct Picker<'a> {
+    requests: &'a Requests,
+    budget: usize,
+    jobs: HashMap<Key, (usize, usize)>,
+    links: Vec<usize>,
+    lanes: Vec<u8>,
+    first: Option<usize>,
+    front: usize,
+    pulled: BTreeSet<usize>,
+    generation: u64,
+    candidate: Option<(Priority, Key)>,
+}
+
+impl Picker<'_> {
+    fn next(&mut self, count: usize, key: impl Fn(usize) -> Key) -> (usize, u8) {
+        while self.pulled.remove(&self.front) {
+            self.front += 1;
         }
-        let mut state = requests.state.lock().unwrap();
-        if first == count && !state.active.is_empty() {
-            // A key can be expensive or itself register interest. Do not
-            // hold the ticket lock during lookup. Re-read the priorities
-            // after indexing in case a client promoted or cancelled a job.
+        let mut state = self.requests.state.lock().unwrap();
+        // Index only once an interest exists. Extend the index with
+        // newly discovered jobs, preserving source order for equal keys.
+        // A key lookup may itself register or withdraw an interest.
+        let start = self
+            .first
+            .map_or(self.front, |first| first + self.links.len());
+        let extend = start < count && (self.first.is_some() || !state.active.is_empty());
+        if extend {
             drop(state);
-            first = front;
-            jobs.reserve(count - first);
-            links.resize(count - first, count);
-            lanes.resize(count - first, 0);
-            for i in (first..count).rev() {
+            let first = *self.first.get_or_insert(start);
+            self.jobs.reserve(count - start);
+            self.links.resize(count - first, usize::MAX);
+            for i in start..count {
                 let k = key(i);
-                lanes[i - first] = super::owner(&k);
-                // Associated items may share a key. Link them in source order.
-                if let Some(next) = jobs.insert(k, i) {
-                    links[i - first] = next;
+                self.lanes.push(super::owner(&k));
+                let (head, tail) = self.jobs.entry(k).or_insert((usize::MAX, usize::MAX));
+                if *head == usize::MAX {
+                    *head = i;
+                } else {
+                    self.links[*tail - first] = i;
                 }
+                *tail = i;
             }
-            state = requests.state.lock().unwrap();
+            state = self.requests.state.lock().unwrap();
         }
-        if generation != state.generation {
-            generation = state.generation;
-            candidate = state.active.keys().next_back().copied();
+        if extend || self.generation != state.generation {
+            self.generation = state.generation;
+            self.candidate = state.active.keys().next_back().copied();
         }
-        while let Some((priority, k)) = candidate {
+        while let Some((priority, k)) = self.candidate {
             // Reserve room for later, more urgent requests. In particular,
             // a speculative edit must never occupy the last blocking slot.
-            if pulled.len() >= budget.saturating_mul(priority as usize + 1) {
+            if self.pulled.len() >= self.budget.saturating_mul(priority as usize + 1) {
                 break;
             }
-            if let Some(head) = jobs.get_mut(&k) {
-                while *head < count {
+            if let Some((head, _)) = self.jobs.get_mut(&k) {
+                let first = self.first.unwrap();
+                while *head != usize::MAX {
                     let i = *head;
-                    *head = links[i - first];
-                    if i >= front {
-                        pulled.insert(i);
+                    *head = self.links[i - first];
+                    if i >= self.front {
+                        self.pulled.insert(i);
                         state.dispatched += 1;
-                        return (i, lanes[i - first]);
+                        return (i, self.lanes[i - first]);
                     }
                 }
             }
-            candidate = state
+            self.candidate = state
                 .active
                 .range(..(priority, k))
                 .next_back()
                 .map(|(k, _)| *k);
         }
         drop(state);
-        let i = front;
-        front += 1;
-        let lane = if first != count {
-            lanes[i - first]
-        } else if budget > 1 && count > 1 {
+        let i = self.front;
+        self.front += 1;
+        let lane = if let Some(first) = self.first {
+            self.lanes[i - first]
+        } else if self.budget > 1 && count > 1 {
             super::owner(&key(i))
         } else {
             0
         };
         (i, lane)
-    });
+    }
+}
+
+fn requested<J, Job: Send, T: Send, E, Init, Worker>(
+    count: usize,
+    threads: usize,
+    requests: &Requests,
+    mut take: impl FnMut(&mut Picker<'_>, &mut Pending<J>) -> (usize, u8, Job),
+    mut fork: impl FnMut() -> Init,
+    mut publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
+) -> Result<(), E>
+where
+    Init: FnOnce() -> Worker + Send,
+    Worker: FnMut(Job) -> T,
+{
+    let mut picker = Picker {
+        requests,
+        budget: super::workers(threads),
+        jobs: HashMap::new(),
+        links: vec![],
+        lanes: vec![],
+        first: None,
+        front: 0,
+        pulled: BTreeSet::new(),
+        generation: 0,
+        candidate: None,
+    };
+
     let mut waiting = BTreeMap::new();
     let mut next = 0;
-    super::dispatch(
-        roots,
+    super::drain(
+        count,
         threads,
-        |(_, lane)| *lane,
+        |pending| take(&mut picker, pending),
+        |(_, lane, _)| *lane,
         || {
             let init = fork();
             move || {
                 let mut work = init();
-                move |(i, _)| (i, work(i))
+                move |(i, _, job)| (i, work(job))
             }
         },
-        |_, (i, result), _| {
+        |_, (i, result), pending| {
             if i != next {
                 waiting.insert(i, result);
                 return Ok(());
             }
-            publish(i, result)?;
+            publish(i, result, pending)?;
             next += 1;
             while let Some(result) = waiting.remove(&next) {
-                publish(next, result)?;
+                publish(next, result, pending)?;
                 next += 1;
             }
             Ok(())
@@ -248,6 +320,91 @@ mod tests {
         let mut k = [0; 32];
         k[..8].copy_from_slice(&(i as u64).to_be_bytes());
         k
+    }
+
+    #[test]
+    fn pulls_include_discovered_children_and_keep_original_slots() {
+        for threads in [1, 4] {
+            let queue = Requests::default();
+            let _root = queue.request(key(37), Priority::Launch);
+            let _children = queue.request(key(70), Priority::Blocking);
+            let calls = Mutex::new(Vec::new());
+            let mut ordered = vec![];
+            let reads = std::cell::RefCell::new([0; 72]);
+            Schedule {
+                threads,
+                requests: Some(&queue),
+            }
+            .discover(
+                0..64,
+                |_| panic!("subscribed work uses declaration lanes"),
+                |&i| {
+                    reads.borrow_mut()[i] += 1;
+                    key(i.min(70))
+                },
+                |i| {
+                    calls.lock().unwrap().push(i);
+                    i
+                },
+                |i, result, pending| {
+                    assert_eq!(i, result);
+                    ordered.push(i);
+                    if i == 0 {
+                        for j in 64..=70 {
+                            assert_eq!(pending.push(j), j);
+                        }
+                    }
+                    if i == 1 {
+                        // Append a second job with the same key after the
+                        // previous chain was exhausted on the serial path.
+                        assert_eq!(pending.push(71), 71);
+                    }
+                    Ok::<_, ()>(())
+                },
+            )
+            .unwrap();
+            assert_eq!(ordered, (0..72).collect::<Vec<_>>());
+            let calls = calls.into_inner().unwrap();
+            if threads == 1 {
+                assert_eq!(&calls[..5], &[37, 0, 70, 1, 71]);
+            }
+            assert_eq!(queue.dispatched(), 3);
+            assert_eq!(reads.into_inner(), [1; 72]);
+        }
+    }
+
+    #[test]
+    fn discovered_failures_follow_publication_order() {
+        for threads in [1, 4] {
+            let queue = Requests::default();
+            let _child = queue.request(key(65), Priority::Blocking);
+            let mut published = vec![];
+            let result = Schedule {
+                threads,
+                requests: Some(&queue),
+            }
+            .discover(
+                0..1,
+                |_| 0,
+                |&i| key(i),
+                |i| i,
+                |i, result, pending| {
+                    if i == 0 {
+                        for j in 1..=65 {
+                            assert_eq!(pending.push(j), j);
+                        }
+                    }
+                    published.push(result);
+                    if result == 42 || result == 65 {
+                        return Err(result);
+                    }
+                    Ok(())
+                },
+            );
+            assert_eq!(result, Err(42));
+            assert_eq!(published, (0..=42).collect::<Vec<_>>());
+            assert_eq!(queue.dispatched(), 1);
+        }
     }
 
     #[test]

@@ -338,6 +338,70 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     );
 }
 
+struct NoFacts;
+impl c::check::Search for NoFacts {
+    fn solve(
+        &self,
+        _: &c::kernel::Kernel<'_>,
+        _: &mut Store,
+        _: &[(String, c::LogicalTy)],
+        _: &c::LogicalTy,
+    ) -> Option<c::Tm> {
+        panic!("unexpected proof search")
+    }
+}
+
+#[test]
+fn prioritize_discovered_adapter_and_shared_body_without_reordering_ir() {
+    use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysShare, erase_with};
+    use proverb_target::Target;
+    use proverb_work::{Priority, Requests, Schedule};
+
+    for threads in [1, 4] {
+        let mut st = c::new_store();
+        let fixture: Fixture = read(
+            &mut st,
+            &corpus()
+                .join("generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json"),
+        );
+        let mut p = fixture.whole(&mut st, c::prelude());
+        let generic = p
+            .bodies
+            .iter()
+            .position(|(name, _)| name == "get_or")
+            .unwrap();
+        let mut session = LiveSession::with_search(NoFacts, None);
+        let queue = Requests::default();
+        let plan = c::check::BodySchedule {
+            schedule: Schedule {
+                threads,
+                requests: Some(&queue),
+            },
+            identity: &|name| (name == "get_or").then_some([55; 32]),
+        };
+        let _interest = queue.request([55; 32], Priority::Blocking);
+        // A persistent pull should reach both generated instances, but
+        // leave an unchanged revision alone. Isolate erasure from checking.
+        for (edit, expected) in [(false, 2), (false, 2), (true, 4)] {
+            if edit {
+                let c::Stmt::Case { h, .. } = &mut p.bodies[generic].1 else {
+                    panic!("expected the generic case")
+                };
+                *h = "new_fact".into();
+            }
+            let admission = session.check_and_fill(&mut st, &mut p, threads).unwrap();
+            let revision = admission
+                .erase(Target::LITTLE_64, AlwaysShare, plan)
+                .unwrap();
+            assert_eq!(queue.dispatched(), expected);
+            assert_eq!(
+                **revision.ir(),
+                erase_with(revision.checked(), Target::LITTLE_64, AlwaysShare, 1).unwrap()
+            );
+        }
+    }
+}
+
 /// Both declarations use hole 0 with different answers. Move their slots,
 /// then remove the obligation from one of them and compare to clean checks.
 #[test]
@@ -346,18 +410,6 @@ fn live_fills_are_local_to_a_declaration_and_its_unfilled_body() {
     use proverb_target::Target;
     use std::sync::Arc;
 
-    struct NoFacts;
-    impl c::check::Search for NoFacts {
-        fn solve(
-            &self,
-            _: &c::kernel::Kernel<'_>,
-            _: &mut Store,
-            _: &[(String, c::LogicalTy)],
-            _: &c::LogicalTy,
-        ) -> Option<c::Tm> {
-            panic!("a current value needs no proof search")
-        }
-    }
     let mut st = c::new_store();
     let text = include_str!(
         "../../../../litmus-chapter13/holes-a-current-value-is-the-local-s-content.accept.json"
