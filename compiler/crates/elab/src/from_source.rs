@@ -1019,6 +1019,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn model_lookup_uses_the_type_namespace_in_either_order() {
+        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(
+            "fn value() -> u32 { 1u32 }",
+        ));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let mut decls = std_trees(&resolved, &checked).unwrap();
+        let mut st = c::new_store();
+        let baseline = Env::of(&mut st, 64, &decls);
+        let (path, model) = baseline.own_models.iter().next().expect("std Ref model");
+        // Exercise the typed boundary independently of the surface
+        // syntax and the current order chosen by typed export.
+        let mut function = own_trees(&resolved, &checked).unwrap().pop().unwrap();
+        function.paths[function.path.0 as usize] = path.clone();
+        decls.push(function);
+        assert_eq!(
+            Env::of(&mut st, 64, &decls).own_models.get(path),
+            Some(model)
+        );
+        decls.rotate_right(1);
+        assert_eq!(
+            Env::of(&mut st, 64, &decls).own_models.get(path),
+            Some(model)
+        );
+    }
+
     /// A library's view extended with a program's declarations is the view
     /// of both together.
     #[test]

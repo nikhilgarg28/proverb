@@ -383,6 +383,16 @@ pub fn drop_sig() -> c::FnSig {
     }
 }
 
+/// Borrow only the declarations used for model and interface lookup.
+/// Type and value paths can coincide. Never let their input order choose
+/// which declaration owns a model. Iteration order remains source order.
+#[derive(Default)]
+struct DeclarationIndex<'a> {
+    structs: BTreeMap<&'a str, &'a [t::TyParam]>,
+    logic: BTreeMap<&'a str, usize>,
+    functions: Vec<(&'a t::TypedDecl, &'a t::FnDecl)>,
+}
+
 impl Env {
     /// The view of a set of declarations, its terms in `st`.
     pub fn of(st: &mut Store, pointer_width: u32, decls: &[t::TypedDecl]) -> Env {
@@ -464,8 +474,20 @@ impl Env {
     /// `st`, the store of the programs elaborated with it.
     pub fn with(self, st: &mut Store, decls: &[t::TypedDecl]) -> Env {
         let mut env = self;
+        let mut inputs = DeclarationIndex::default();
         for d in decls {
-            let path = d.path_of(d.path).to_string();
+            let path = d.path_of(d.path);
+            match &d.kind {
+                t::DeclKind::Struct(s) if !s.logical => {
+                    inputs.structs.insert(path, &s.type_params);
+                }
+                t::DeclKind::LogicFn(f) => {
+                    inputs.logic.insert(path, inputs.functions.len());
+                    inputs.functions.push((d, f));
+                }
+                _ => {}
+            }
+            let path = path.to_string();
             if let Some(core) = d.lang.as_deref().and_then(bound_name) {
                 env.bound.insert(path.clone(), core);
             }
@@ -617,18 +639,7 @@ impl Env {
                 continue;
             }
             let tys = Types::new(&env, d);
-            let params_of = |path: &str| {
-                decls
-                    .iter()
-                    .find(|e| e.path_of(e.path) == path)
-                    .and_then(|e| match &e.kind {
-                        t::DeclKind::Struct(s) if !s.logical => Some(&s.type_params),
-                        t::DeclKind::LogicFn(f) => Some(&f.type_params),
-                        _ => None,
-                    })
-                    .map(|ps| ps.iter().map(|q| q.name.clone()).collect::<Vec<_>>())
-            };
-            if let Some((target, own)) = tys.own_model(i, &params_of) {
+            if let Some((target, own)) = tys.own_model(i, &inputs) {
                 env.models.remove(&target);
                 env.own_model_fns.insert(own.r#fn.clone());
                 env.own_models.insert(target, own);
@@ -667,8 +678,6 @@ impl Env {
         // A trait's logical members, from their declarations; a trait one
         // of whose members does not lower has no interface, and the member
         // reports why.
-        let by_path: BTreeMap<&str, &t::TypedDecl> =
-            decls.iter().map(|d| (d.path_of(d.path), d)).collect();
         // A trait is built after the traits of its `where` bounds, whose
         // interfaces its own names (`gen.trait.where`).
         let traits: Vec<_> = decls
@@ -688,7 +697,7 @@ impl Env {
                     .collect()
             },
         ) {
-            if let Some(i) = build_interface(&mut env, d, &by_path) {
+            if let Some(i) = build_interface(&mut env, d, &inputs) {
                 env.interfaces.insert(d.path_of(d.path).to_string(), i);
             }
         }
@@ -845,8 +854,8 @@ impl Env {
         // implementation, a cycle) a later round retries: types and
         // definitions are lowered in rounds, each taking those not
         // lowered yet, until a round adds nothing.
-        let logic = logic_fns_in_dependency_order(decls);
-        loop {
+        let mut logic = inputs.dependency_order();
+        while !logic.is_empty() {
             let mut added = false;
             for &(d, f) in &logic {
                 let path = d.path_of(d.path);
@@ -859,17 +868,24 @@ impl Env {
                     added = true;
                 }
             }
-            for &(d, f) in &logic {
+            // Preserve the two phases and dependency order on every
+            // retry. Neither binding changes once both are present.
+            logic.retain(|&(d, f)| {
                 let path = d.path_of(d.path);
-                if env.logic_fns.contains_key(path) || !env.logic_types.contains_key(path) {
-                    continue;
+                if !env.logic_types.contains_key(path) {
+                    return true;
+                }
+                if env.logic_fns.contains_key(path) {
+                    return false;
                 }
                 let tys = Types::new(&env, d);
-                if let Ok(v) = tys.logic_fn(f, &local_names(f)) {
-                    env.logic_fns.insert(path.to_string(), v);
-                    added = true;
-                }
-            }
+                let Ok(v) = tys.logic_fn(f, &local_names(f)) else {
+                    return true;
+                };
+                env.logic_fns.insert(path.to_string(), v);
+                added = true;
+                false
+            });
             if !added {
                 break;
             }
@@ -901,46 +917,46 @@ impl Env {
     }
 }
 
-/// The logic fns of `decls`, each after the logic fns its declaration
-/// names (depth first, a cycle broken where it closes).
-fn logic_fns_in_dependency_order(decls: &[t::TypedDecl]) -> Vec<(&t::TypedDecl, &t::FnDecl)> {
-    let index: BTreeMap<&str, usize> = decls
-        .iter()
-        .enumerate()
-        .filter(|(_, d)| matches!(d.kind, t::DeclKind::LogicFn(_)))
-        .map(|(i, d)| (d.path_of(d.path), i))
-        .collect();
-    let mut seen = vec![false; decls.len()];
-    let mut out = Vec::with_capacity(index.len());
-    for &root in index.values() {
-        if seen[root] {
-            continue;
-        }
-        seen[root] = true;
-        // (decl, next path of its table to visit)
-        let mut stack = vec![(root, 0usize)];
-        while let Some((i, next)) = stack.last_mut() {
-            let d = &decls[*i];
-            match d.paths.get(*next) {
-                Some(p) => {
-                    *next += 1;
-                    if let Some(&j) = index.get(p.as_str())
-                        && !seen[j]
-                    {
-                        seen[j] = true;
-                        stack.push((j, 0));
+impl<'a> DeclarationIndex<'a> {
+    fn logic_fn(&self, path: &str) -> Option<(&'a t::TypedDecl, &'a t::FnDecl)> {
+        Some(self.functions[*self.logic.get(path)?])
+    }
+
+    /// Each logical function after the functions it names. Visit roots
+    /// in path order and break a cycle where it closes.
+    fn dependency_order(&self) -> Vec<(&'a t::TypedDecl, &'a t::FnDecl)> {
+        let index = &self.logic;
+        let mut seen = vec![false; self.functions.len()];
+        let mut out = Vec::with_capacity(index.len());
+        let mut stack = Vec::new();
+        for &root in index.values() {
+            if seen[root] {
+                continue;
+            }
+            seen[root] = true;
+            // (decl, next path of its table to visit)
+            stack.push((root, 0usize));
+            while let Some((i, next)) = stack.last_mut() {
+                let (d, f) = self.functions[*i];
+                match d.paths.get(*next) {
+                    Some(p) => {
+                        *next += 1;
+                        if let Some(&j) = index.get(p.as_str())
+                            && !seen[j]
+                        {
+                            seen[j] = true;
+                            stack.push((j, 0));
+                        }
                     }
-                }
-                None => {
-                    if let t::DeclKind::LogicFn(f) = &d.kind {
+                    None => {
                         out.push((d, f));
+                        stack.pop();
                     }
-                    stack.pop();
                 }
             }
         }
+        out
     }
-    out
 }
 
 /// Keep source information out of term identities. Sharing these trees
@@ -1681,7 +1697,7 @@ fn elaborate_with_reads(
 fn build_interface(
     env: &mut Env,
     d: &t::TypedDecl,
-    by_path: &BTreeMap<&str, &t::TypedDecl>,
+    inputs: &DeclarationIndex<'_>,
 ) -> Option<Interface> {
     let t::DeclKind::Trait(tr) = &d.kind else {
         return None;
@@ -1756,10 +1772,7 @@ fn build_interface(
         }
         env.interfaces.insert(path.clone(), iface.clone());
         for (m, p) in &tr.members {
-            let Some(md) = by_path.get(d.path_of(*p)) else {
-                continue;
-            };
-            let t::DeclKind::LogicFn(f) = &md.kind else {
+            let Some((md, f)) = inputs.logic_fn(d.path_of(*p)) else {
                 continue;
             };
             let ty = (Types::new(env, md)).member_type(f, &path).ok()?;
@@ -2888,34 +2901,40 @@ impl Types<'_> {
     /// for the struct at its own type parameters, in order, and its `model`
     /// function takes them in that order: the model type is then over the
     /// struct's parameters' variables, and the function a definition over
-    /// them. `params_of` gives a struct's or logic fn's type parameters.
+    /// them.
     fn own_model(
         &self,
         i: &t::ImplDecl,
-        params_of: &dyn Fn(&str) -> Option<Vec<String>>,
+        inputs: &DeclarationIndex<'_>,
     ) -> Option<(String, OwnModel)> {
         let t::Ty::Adt { path, args, .. } = self.d.ty(i.self_ty) else {
             return None;
         };
-        let target = self.d.path_of(*path).to_string();
-        let names: Vec<String> = args
-            .iter()
-            .map(|a| match self.d.ty(*a) {
-                t::Ty::Param(n) => Some(n.clone()),
-                _ => None,
-            })
-            .collect::<Option<_>>()?;
+        let target = self.d.path_of(*path);
         let f = i
             .members
             .iter()
             .find(|(m, _)| m == "model")
-            .map(|(_, f)| self.d.path_of(*f).to_string())?;
-        if params_of(&target)? != names || params_of(&f)? != names {
+            .map(|(_, f)| self.d.path_of(*f))?;
+        let params = inputs.structs.get(target)?;
+        let (_, model) = inputs.logic_fn(f)?;
+        if args.len() != params.len()
+            || args.len() != model.type_params.len()
+            || !args.iter().zip(*params).zip(&model.type_params).all(|((&arg, p), q)| {
+                matches!(self.d.ty(arg), t::Ty::Param(n) if *n == p.name && *n == q.name)
+            })
+        {
             return None;
         }
         let (_, m) = i.assoc_tys.iter().find(|(n, _)| n == "M")?;
         let ty = self.model_type(self.d.node, *m).ok()?;
-        Some((target, OwnModel { ty, r#fn: f }))
+        Some((
+            target.to_string(),
+            OwnModel {
+                ty,
+                r#fn: f.to_string(),
+            },
+        ))
     }
 
     /// A declaration's name in Core: its path, or the name of Core's own
