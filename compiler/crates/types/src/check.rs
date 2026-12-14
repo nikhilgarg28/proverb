@@ -8677,6 +8677,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
             None => (self.kind(bty), None),
         };
         match bkind {
+            Kind::Std(Std::Ptr, _) if name == "addr" => {
+                if !self.logic {
+                    self.report(
+                        Diagnostic::new(
+                            codes::LOGICAL_IN_RUNTIME,
+                            "a pointer's `addr` is available only in logical code",
+                            name_tok.span(),
+                            "this field has no runtime value",
+                        )
+                        .help("use `addr` in a contract or proof, or compare pointers directly at runtime"),
+                    );
+                    return self.error_ty();
+                }
+                let Some(id) = self.cx.reader.std().lang_item("mem.addr") else {
+                    return self.unknown();
+                };
+                let args = self.tys.mk_list(&[]);
+                self.mk(Kind::Adt(id, args))
+            }
             Kind::Adt(id, l) => {
                 let adt = &self.cx.sigs.adts[&id];
                 if adt.kind != AdtKind::Struct {

@@ -11,6 +11,17 @@
 // the compiler finds these names here with no declaration
 // (`issues/compiler-reads-std.md`).
 
+// Logical observations of a pointer. Equality of addresses is
+// insufficient to identify a cell, for instance at stride zero.
+// The prelude checks both declarations and keeps both keys private.
+#[derive(Logical, Copy)]
+#[attr(Lang { item: "mem.addr" })]
+pub struct Addr { key: Nat }
+
+#[derive(Logical, Copy)]
+#[attr(Lang { item: "mem.cell_id" })]
+pub struct CellId { key: Nat }
+
 // Exchanging values through `&mut` (`values.element.move`). Ordinary
 // functions, not trusted: a `&mut` place may be moved out of if it is given
 // a value again before the function returns (`values.open`).

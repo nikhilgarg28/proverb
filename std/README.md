@@ -19,7 +19,8 @@ names need no import is the table of `mod.prelude`.
 | `prim` | The methods of the integer types, one file per type |
 | `perm` | Checked `Charter` laws, opaque assets, and primitive deeds |
 | `iter` | `Iterator::next` and the owning conversion `Consume::into_iter`, publicly re-exported as `std::IntoIterator` |
-| `mem`, `alloc`, `vec`, `boxed`, `text`, `hash`, `fmt` | Nothing yet: a file that says what the module will declare |
+| `mem` | Opaque pointer observations, `replace` and `swap` |
+| `alloc`, `vec`, `boxed`, `text`, `hash`, `fmt` | Nothing yet: a file that says what the module will declare |
 
 `Ptr`, `size_of` and `align_of` in `mem` are declared by
 `mod.std.builtin`. What the other modules will declare waits on the

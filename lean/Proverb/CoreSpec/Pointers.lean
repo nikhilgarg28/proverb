@@ -17,14 +17,13 @@ alone never gives equality of cell identities or authority to read.
 namespace Proverb.CoreSpec.Kernel.Pointers
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel
 
-/-- `Addr`: opaque. -/
-def addrDefinition : ProofKernel.Definition :=
-  { name := "Addr", type := .sort 1, value := .constant "Nat" [], opaqueBody := true }
-
-/-- A logical cell identity. Its representation is opaque, like an
-address. The two types cannot be unified even under address equality. -/
-def cellDefinition : ProofKernel.Definition :=
-  { name := "CellId", type := .sort 1, value := .constant "Nat" [], opaqueBody := true }
+/-- Like the private key of Asset, these are logical library types.
+The checker compares the source declarations and keeps their keys
+opaque. Neither key is a numeric description of a runtime pointer. -/
+def observationType (name : String) : ProofKernel.Inductive :=
+  { name, params := 0, type := .sort 1
+    ctors := [{ name := name ++ ".mk"
+                type := .pi (.constant "Nat" []) (.constant name []) }] }
 
 private def family : KTerm := .pi (.sort 1) (.sort 1)
 private def addr : KTerm := .constant "Addr" []
@@ -68,7 +67,9 @@ def ptrCellDefinition := projection "Ptr.cell" "PSigma.snd" cell
 /-- A program with the pointer family. -/
 def withPointers (P : Program) : Program :=
   { P with
-    definitions := [addrDefinition, cellDefinition, modelDefinition, ptrDefinition,
+    inductives := observationType "Addr" :: observationType "CellId" :: P.inductives
+    reserved := "Addr" :: "CellId" :: P.reserved
+    definitions := [modelDefinition, ptrDefinition,
       ptrAddrDefinition, ptrCellDefinition] ++ P.definitions }
 
 end Proverb.CoreSpec.Kernel.Pointers

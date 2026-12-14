@@ -3941,8 +3941,13 @@ partial def fieldOf (n : Nat) : B Ty := do
         return .error
     | none => return .unknown
   | .unknown | .error | .var _ => return .unknown
-  -- the fields of a standard type declared by rule are not this stage's
-  | .ptr _ => return .unknown
+  | .ptr _ =>
+    if name == "addr" then
+      if !(← get).logic then
+        report "P0213" tok
+        return .error
+      if let some key := (← read).w.lang.get? "mem.addr" then return .adt key []
+    return .unknown
   | _ =>
     report "P0203" tok
     return .error

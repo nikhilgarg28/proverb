@@ -185,8 +185,10 @@ conversion. The caller cannot supply a representation witness.
   checked erased helpers while preserving the state-dependent deed.
 - [x] Check pointer copies and separate cell identity from address
   equality even for two pointers known to have the same address.
-- [ ] Expose pointer placement to logical source terms and preserve the
-  cell index in each checked memory operation.
+- [x] Expose pointer placement in contracts and permission indices.
+  Keep the logical address and cell keys opaque and distinct.
+- [ ] Preserve the implicit cell index in each checked memory operation.
+  A standalone address is insufficient evidence of the cell identity.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1019,3 +1021,35 @@ three count assertions. With the two exported examples counted, all
 matched Lean on 464 programs in each of the three modes. The pointer
 examples have parameters and no runnable entry point. The targeted
 execution comparison ran zero programs.
+
+### 2026-12-14, logical addresses in source
+
+The Lean prelude checks the representations of `Addr` and `CellId`
+against the two declarations in `std::mem`. A pointer's `addr` can be
+used in a contract or a permission index. It does not read memory.
+The generic and concrete copy examples passed, including a pointer to
+unit. A different pointer failed to prove the postcondition (P0312)
+or to supply a permission at the required index (P0224). Swapping the
+types failed with P0200 and private key access with P0204. In an
+isolated Lean run, removing the binding and reserved-name checks
+let all three bad Core examples through.
+
+The Chapter 13 suite passed all 20 tests over 828 programs. Both
+standard library coverage tests passed. The recorded type tests
+initially flagged two more declarations and line shifts for `replace`
+and `swap`. After regeneration and review, the recorded types, typed
+trees and elaboration suites passed. Workspace Clippy also passed.
+
+Across five paired warm development checks, the medians for process
+CPU time changed from 1.70 to 1.73 seconds on the range example and
+2.08 to 2.00 seconds on the record example. Both sets of samples
+overlapped under concurrent load. These checks preceded a diagnostic
+fix for runtime uses of `addr`.
+
+Both returning `p.addr` at runtime and assigning it to a local initially
+gave the internal error P0900. The source checker now reports P0213 at
+`addr` and suggests a contract, a proof or comparing pointers. All ten
+focused driver tests passed, including these errors, the whole-value
+conversion requirement and the four replay tests. The Lean source
+comparison reported no disagreements on 888 programs at 32 bits and
+890 at 64 bits. The two diagnostic examples were added between passes.

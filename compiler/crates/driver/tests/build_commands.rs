@@ -9944,3 +9944,80 @@ logic fn forward<a: Asset<Piece>>(s: Stamp<u64>(a)) -> Stamp<u64>(a) { twice(s) 
         );
     }
 }
+
+#[test]
+fn partial_values_storage_pointer_address_is_logical_and_keeps_its_owner() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("pointer.prvb", s);
+        w.run(&["check", "pointer.prvb", "--chapter13"])
+    };
+    let copy = r#"use std::mem::Ptr;
+fn copy_addr<T: ?Discard>(p: Ptr<T>) -> (q: Ptr<T>)
+    gives(@(q.addr === p.addr))
+{ p }
+"#;
+    let indexed = r#"use std::mem::{Ptr, Addr};
+#[derive(!Discard)]
+perm Receipt(index: Addr) { held: Nat }
+fn read<T: ?Discard>(p: Ptr<T>, r: &Receipt(p.addr)) -> u32 { 1 }
+fn f(p: Ptr<u64>, r: &Receipt(p.addr)) -> u32 { read(p, &r) }
+"#;
+    let concrete = copy
+        .replace("<T: ?Discard>", "")
+        .replace("Ptr<T>", "Ptr<u64>");
+    for s in [
+        copy.to_string(),
+        concrete.clone(),
+        concrete.replace("u64", "()"),
+        indexed.to_string(),
+    ] {
+        let out = check(&s);
+        assert!(out.status.success(), "{s}\n{}", text(&out));
+    }
+    for access in [
+        "fn bad(p: Ptr<u32>) -> Addr { p.addr }",
+        "fn bad(p: Ptr<u32>) { let _a = p.addr; }",
+    ] {
+        let out = check(&format!("use std::mem::{{Addr, Ptr}};\n{access}"));
+        let why = text(&out);
+        assert!(
+            !out.status.success()
+                && why.contains("P0213")
+                && why.contains("a pointer's `addr` is available only in logical code")
+                && why.contains("compare pointers directly at runtime")
+                && !why.contains("P0900"),
+            "{why}"
+        );
+    }
+    for (s, code) in [
+        (
+            copy.replace("(p: Ptr<T>)", "(p: Ptr<T>, other: Ptr<T>)")
+                .replace("{ p }", "{ other }"),
+            "P0312",
+        ),
+        (
+            indexed.replace(
+                "fn f(p: Ptr<u64>, r: &Receipt(p.addr))",
+                "fn f(p: Ptr<u64>, q: Ptr<u64>, r: &Receipt(q.addr))",
+            ),
+            "P0224",
+        ),
+        (indexed.replace("Addr", "CellId"), "P0200"),
+        (
+            "use std::mem::Addr;\nlogic fn key(a: Addr) -> Nat { a.key }".to_owned(),
+            "P0204",
+        ),
+        (
+            "use std::mem::CellId;\nlogic fn make() -> CellId { CellId { key: 1 } }".to_owned(),
+            "P0204",
+        ),
+    ] {
+        let out = check(&s);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{s}\n{}",
+            text(&out)
+        );
+    }
+}

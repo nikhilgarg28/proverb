@@ -254,6 +254,8 @@ pub(crate) fn bound_name(lang: &str) -> Option<String> {
     let name = match lang {
         "charter" => "Charter",
         "asset" => "Asset",
+        "mem.addr" => "Addr",
+        "mem.cell_id" => "CellId",
         "deed" => "Deed",
         // the logical twin of array and slice contents (RFC 0031)
         "list" => "List",

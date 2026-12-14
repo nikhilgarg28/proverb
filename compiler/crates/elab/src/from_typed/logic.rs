@@ -2591,6 +2591,11 @@ impl Types<'_> {
                 pat,
                 guard,
             } => self.matches_prop(e, scrutinee, pat, guard.as_deref(), s),
+            K::Field { base, field }
+                if field == "addr" && matches!(self.d.ty(base.ty), t::Ty::Ptr(_)) =>
+            {
+                self.snapshot(e, s)
+            }
             // a field of a snapshot is that field's snapshot: the shape's
             // field (`types.logical.snapshot`)
             K::Field { base, field }
@@ -2925,6 +2930,10 @@ impl Types<'_> {
                 })
             }
             t::Ty::Param(a) => Ok(c::TmTree::Var { x: a.clone() }),
+            t::Ty::Ptr(target) => Ok(t_::app(
+                t_::c("Ptr", &[]),
+                self.snapshot_type(node, *target)?,
+            )),
             // RFC 0031: the list of the elements' snapshots, with the proof
             // of an array's length or that a slice's fits `usize`
             // (`Kernel.shapeOfTy`)
@@ -3483,6 +3492,20 @@ impl Types<'_> {
                 }
                 None => unsupported(e.node, "a run-time value in this position"),
             },
+            // A pointer exposes a logical address only. Projecting
+            // it neither loads memory nor grants the cell's permission.
+            K::Field { base, field }
+                if field == "addr"
+                    && let t::Ty::Ptr(target) = self.d.ty(base.ty) =>
+            {
+                Ok(t_::apps(
+                    t_::c("Ptr.addr", &[]),
+                    [
+                        self.snapshot_type(e.node, *target)?,
+                        self.snapshot(base, s)?,
+                    ],
+                ))
+            }
             K::Field { base, field } => Ok(c::TmTree::Field {
                 t: Box::new(self.snapshot(base, s)?),
                 f: field.clone(),

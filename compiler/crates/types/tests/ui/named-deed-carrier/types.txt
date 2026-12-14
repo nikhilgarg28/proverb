@@ -194,13 +194,13 @@ std/logical/mod.prvb:
   220:23 rest: List<T>
   222:17 e: @(..)
 std/mem/mem.prvb:
-  19:29 dest: T, held by `&mut`
-  19:43 value: T
-  19:57 old: T
-  22:9 old: T
-  28:26 a: T, held by `&mut`
-  28:37 b: T, held by `&mut`
-  31:9 x: T
+  30:29 dest: T, held by `&mut`
+  30:43 value: T
+  30:57 old: T
+  33:9 old: T
+  39:26 a: T, held by `&mut`
+  39:37 b: T, held by `&mut`
+  42:9 x: T
 std/ops/ops.prvb:
   9:20 p: @(..)
   18:15 c: bool

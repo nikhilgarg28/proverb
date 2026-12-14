@@ -2362,7 +2362,18 @@ def boundCases : List TraitCase :=
                              ty := Deeds.deed C w (.var "x") (.var "a") }] }
   let fewerGives : FnSig KTm KTy := { split with gives := split.gives.take 1 }
   let T := Deeds.charterTrait
-  [case "the library's split declared as the prelude's" [("Deed::split", .trusted split)] "ok",
+  let key := Pointers.observationType "CellId"
+  let location := Pointers.observationType "Addr"
+  [case "pointer observations bind to the library" [("Addr", .inductive location),
+     ("CellId", .inductive key)] "ok",
+   case "pointer observations cannot exchange types" [("Addr", .inductive key)] "core.check.bound",
+   { case "pointer observations have no public cell constructor" [] "core.syntax.decls" with
+     definitions := [{ name := "madeUp", type := .constant "CellId" []
+                       value := .app (.constant "CellId.mk" []) (.nat "1") }] },
+   { case "pointer observations have no public address constructor" [] "core.syntax.decls" with
+     definitions := [{ name := "madeUp", type := .constant "Addr" []
+                       value := .app (.constant "Addr.mk" []) (.nat "1") }] },
+   case "the library's split declared as the prelude's" [("Deed::split", .trusted split)] "ok",
    case "the library's split with binders of its own names" [("Deed::split", .trusted renamed)] "ok",
    case "the library's split taking a deed of another stake" [("Deed::split", .trusted otherNeed)] "core.check.bound",
    case "the library's split giving one deed" [("Deed::split", .trusted fewerGives)] "core.check.bound",
