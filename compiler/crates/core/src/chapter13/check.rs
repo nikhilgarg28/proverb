@@ -386,7 +386,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         for (i, x) in hs {
             let Some(x) = x else { continue };
             match s.lookup(&x).map(|l| &l.content) {
-                Some(Content::Whole(t)) => vs.push((i, *t)),
+                Some(Content::Whole(t)) => {
+                    need!(
+                        self.can_read(s, &RPlace::root(Root::Loc(x.clone()))),
+                        Rule::CheckHold,
+                        "{x} is held by &mut where its value is read"
+                    );
+                    vs.push((i, *t));
+                }
                 _ => fail!(
                     Rule::SyntaxTerms,
                     "{x} is not whole where its value is read"

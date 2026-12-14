@@ -2168,6 +2168,15 @@ def nowBody (y : KTm) : S :=
       (.letE "e" (.ty (eq boolTy y (c "Bool.true"))) (refl boolTy (c "Bool.true"))
         (.ret (.copy (loc "y")) [])))
 
+/-- A current value reads its place, even when the proof is reflexive.
+An earlier snapshot is still usable and the alias itself is readable. -/
+def heldNow (exclusive : Bool) (value : KTm) : S :=
+  .var "y" .bool
+    (.assign (loc "y") (.use (.const (.bool true)))
+      (.hold "h" exclusive (loc "y") []
+        (.letE "e" (.ty (eq boolTy value (c "Bool.true"))) (refl boolTy (c "Bool.true"))
+          (.release "h" [] (.ret (.copy (loc "y")) [])))))
+
 def nowSig : Sig := { params := [], ret := .owned .bool }
 
 /-- `let e: @P := proof; return true`: a fact the kernel checks by
@@ -2236,6 +2245,12 @@ def fillCases : List FillCase := [
   ⟨"a hole in a call's index is the fact in scope", indexSig, indexBody (.hole 0),
     .ok [(0, v "g")]⟩,
   ⟨"a current value is the local's content", nowSig, nowBody (.now 0 "y"),
+    .ok [(0, c "Bool.true")]⟩,
+  ⟨"current capture through the exclusive alias", nowSig, heldNow true (.now 0 "h"),
+    .ok [(0, c "Bool.true")]⟩,
+  ⟨"current capture through the exclusively held parent", nowSig, heldNow true (.now 0 "y"),
+    .error "core.check.hold"⟩,
+  ⟨"current capture through a shared parent", nowSig, heldNow false (.now 0 "y"),
     .ok [(0, c "Bool.true")]⟩,
   ⟨"a current value of a local not yet whole", nowSig,
     .var "y" .bool (.letE "e" (.ty (eq boolTy (.now 0 "y") (c "Bool.true")))
