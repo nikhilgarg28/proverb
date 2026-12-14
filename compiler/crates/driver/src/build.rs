@@ -254,6 +254,55 @@ fn build(
     emit(ir, entry, loaded, options, timings, toolchain)
 }
 
+/// Resolve a failed proof to the actual permission literal. Other
+/// steps can use the same parameter name for an ordinary argument.
+fn record_proof_field<'a>(
+    source: &Chapter13,
+    error: &'a proverb_core::chapter13::error::CoreError,
+) -> Option<&'a str> {
+    use proverb_core::chapter13::{Callee, LogicalTy, RVal, Stmt, error::Rule};
+    if error.rule != Rule::CheckCall {
+        return None;
+    }
+    let field = error
+        .detail
+        .strip_prefix("the term for ")?
+        .strip_suffix(" does not check")?;
+    let [position] = error.path.as_slice() else {
+        return None;
+    };
+    let (_, body) = source
+        .program
+        .bodies
+        .iter()
+        .find(|(name, _)| *name == error.decl)?;
+    let mut stmt = body;
+    // Erased steps consist of a straight chain of bindings and calls.
+    for _ in 0..*position {
+        stmt = match stmt {
+            Stmt::Var { rest, .. } | Stmt::Assign { rest, .. } | Stmt::LetE { rest, .. } => rest,
+            _ => return None,
+        };
+    }
+    let Stmt::Assign {
+        r: RVal::Call { f, .. },
+        ..
+    } = stmt
+    else {
+        return None;
+    };
+    let Callee::Fn { g } = &f.callee else {
+        return None;
+    };
+    let record = g.strip_suffix("::new")?;
+    let definition = source.program.records.iter().find(|r| r.name == record)?;
+    definition
+        .fields
+        .iter()
+        .any(|(name, ty)| name == field && matches!(ty, LogicalTy::Ty { .. }))
+        .then_some(field)
+}
+
 /// Build from a chapter 13 program: the chapter 13 checker, erasure, then
 /// the same backends as the old path.
 fn build_chapter13(
@@ -321,6 +370,21 @@ fn build_chapter13(
                 )
             } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckHold | proverb_core::chapter13::error::Rule::CheckApart) {
                 Failure::new(307, e.detail.clone(), "Use the alias, or end its block before accessing an overlapping place.")
+            } else if let Some(field) = record_proof_field(source, &e) {
+                Failure::new(
+                    proverb_elab::codes::PROOF_NOT_FOUND.0,
+                    format!("the proof for `{field}` does not match the permission's state"),
+                    "Provide a proof about the permission being transferred and the values stored with it.",
+                )
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckJoin
+                && e.detail.starts_with("the proof for ") && e.detail.ends_with(" does not check")
+                && source.program.fns.iter().any(|(name, sig)| *name == e.decl && sig.erased)
+            {
+                Failure::new(
+                    proverb_elab::codes::PROOF_NOT_FOUND.0,
+                    "this proof does not establish the permission step's promised result",
+                    "Return a proof about the state of the permission you are returning.",
+                )
             } else if e.rule == proverb_core::chapter13::error::Rule::CheckCall
                 && e.detail.starts_with("the permission ")
                 && e.detail.ends_with(" has another type")

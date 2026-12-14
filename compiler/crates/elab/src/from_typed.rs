@@ -1289,11 +1289,10 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             // taking `self` by value (`core.check.drop-def`).
             sig.drop_def = env.drop_fns.contains(&name);
             let (body, origins, prims) = match &f.body {
-                Some(b) if f.attrs.erased => (
-                    Some(tys.step_body(st, f, &names, &sig, b)?),
-                    Origins::default(),
-                    BTreeMap::new(),
-                ),
+                Some(b) if f.attrs.erased => {
+                    let (body, chain) = tys.step_body(st, f, &names, &sig, b)?;
+                    (Some(body), Origins { chain }, BTreeMap::new())
+                }
                 Some(b) => {
                     let body = Body::new(st, tys, f, names, &sig, d.node)?;
                     let ((s, chain), prims) = body.run(b)?;
@@ -1701,8 +1700,9 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     (logic::Entry::Ty(t), false) if !matches!(d.ty(f.ty), t::Ty::Proof(_)) => {
                         values.push((f.name.clone(), c::tree::id(st, &t)))
                     }
-                    (ty, true) => fields.push((f.name.clone(), ty.core(st))),
-                    _ => return unsupported(d.node, "a dependent proof in permission state"),
+                    // A proof of the state of an owned permission is
+                    // checked at construction and recovered at opening.
+                    (ty, _) => fields.push((f.name.clone(), ty.core(st))),
                 }
             }
             Ok(Elaborated::Record(c::PermRecord {

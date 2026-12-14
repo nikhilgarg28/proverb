@@ -744,7 +744,7 @@ impl<'a> Emit<'a> {
 
     /// A proof type whose proposition is a hole at `Prop`, to be read
     /// from the callee's signature or from where it stands.
-    pub(super) fn proof_from_callee(&mut self, n: Node<'a>) -> t::TyId {
+    pub(super) fn proof_from_callee(&mut self, n: Node<'_>) -> t::TyId {
         let prop = self.intern(t::Ty::Prop);
         let id = t::TermId(self.terms.len() as u32);
         self.terms.push(t::Expr {

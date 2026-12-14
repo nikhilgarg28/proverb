@@ -4757,7 +4757,10 @@ pub(super) fn record_fns(st: &mut Store, r: &PermRecord) -> Vec<(String, super::
                 r.values
                     .iter()
                     .map(|e| term(&e.0, LogicalTy::Ty { r#type: e.1 }))
-                    .chain(r.fields.iter().map(|e| perm(&e.0, e.1.clone())))
+                    .chain(r.fields.iter().map(|(name, ty)| match ty {
+                        LogicalTy::Ty { .. } => term(name, ty.clone()),
+                        _ => perm(name, ty.clone()),
+                    }))
                     .collect(),
                 vec![
                     ("r".into(), ty.clone()),

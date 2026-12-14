@@ -2572,7 +2572,85 @@ def linearWrapper (name : String) (nested outer inner : Bool) (expect : String) 
   let envelope : PermRecord := { name := "Envelope", linear := outer, fields := [("held", held)] }
   { name, expect, records := [ticket, envelope], impls := [], sig := addressSig, body := retTrue [] }
 
+/-- A wrapper exposes the value described by its inner permission.
+Its proof must mention that permission and the stored state. -/
+def certifiedBox (name : String) (opening stale : Bool) (expect : String) : TraitCase :=
+  let tag (record : String) (value : KTm) : KTy :=
+    .ty (eq boolTy (.field (v record) "tag") value)
+  let live : PermRecord :=
+    { name := "Live", linear := true, indices := [("x", Deeds.asset U)]
+      values := [("state", boolTy)]
+      fields := [("storage", boxTy), ("matches", tag "storage" (v "state"))] }
+  let wrapper := live.type [v "x"]
+  let packSig : Sig :=
+    { generic := [("x", .ty (Deeds.asset U)), ("a", .ty boolTy), ("b", .ty boolTy)]
+      needs := [{ name := "owned", ty := boxTy, perm := true },
+                { name := "proof", ty := tag "owned" (v "a") }]
+      ret := .owned .bool, gives := [("out", wrapper)] }
+  let unpackSig : Sig :=
+    { generic := [("x", .ty (Deeds.asset U)), ("b", .ty boolTy)]
+      needs := [{ name := "incoming", ty := wrapper, perm := true }]
+      ret := .owned .bool, gives := [("out", boxTy),
+        ("same", tag "out" (if stale then v "b" else .field (v "incoming") "state"))] }
+  let body : S := if opening then
+      .erasedCall ["returned", "witness"] {callee := .fn "Live::open", indices := [v "x"]}
+        [k "incoming"] (retTrue [k "returned", .term (v "witness")])
+    else
+      .erasedCall ["sealed", "stateEq"] {callee := .fn "Live::new", indices := [v "x"]}
+        [.term (v (if stale then "b" else "a")), k "owned", .term (v "proof")]
+        (retTrue [k "sealed"])
+  { name, expect, records := [live], impls := [], sig := if opening then unpackSig else packSig, body }
+
+/-- A full slot must contain the advertised payload. The right tag
+alone cannot justify a different value. -/
+def certifiedPayload (name : String) (stale : Bool) (expect : String) : TraitCase :=
+  let shape := slotShape boolTy "Slot"
+  let payload (r : String) (t : KTm) :=
+    KTy.ty (eq (.shapeTy shape) (.field (v r) "slot") (.variant shape "Full" (.ofList [t])))
+  let store : PermRecord :=
+    { name := "Store", linear := true, values := [("slot", .shapeTy shape)] }
+  let live : PermRecord :=
+    { name := "Live", linear := true, values := [("state", boolTy)]
+      fields := [("storage", store.type []), ("full", payload "storage" (v "state"))] }
+  let sig : Sig :=
+    { generic := [("a", .ty boolTy), ("b", .ty boolTy)]
+      needs := [{name := "owned", ty := store.type [], perm := true},
+                {name := "evidence", ty := payload "owned" (v "a")}]
+      ret := .owned .bool, gives := [("out", live.type [])] }
+  let body : S := .erasedCall ["sealed", "eqn"] {callee := .fn "Live::new"}
+    [.term (v (if stale then "b" else "a")), k "owned", .term (v "evidence")] (retTrue [k "sealed"])
+  {name, expect, impls := [], sig, body, records := [store, live]}
+
+/-- Hold the address index fixed. Even a proof of address equality
+does not authorize changing the suppressed cell index. -/
+def cellReceipt (name which expect : String) : TraitCase :=
+  let store : PermRecord :=
+    { name := "Store", linear := true, indices := [("id", c "CellId"), ("addr", c "Addr")]
+      values := [("slot", boolTy)] }
+  let addrAt x := apps (c "Ptr.addr") [boolTy, v x]
+  let receipt x := store.type [cellAt x, addrAt "p"]
+  let sig : Sig :=
+    { generic := [("p", .ty ptrSnap), ("q", .ty ptrSnap)]
+      needs := [{ name := "owned", ty := receipt "p", perm := true },
+                { name := "same", ty := .ty (eq (c "Addr") (addrAt "p") (addrAt "q")) }]
+      ret := .owned .bool, gives := [("out", receipt which)] }
+  { name, expect, impls := [], sig, body := retTrue [k "owned"], records := [store] }
+
 def wrappedCases : List TraitCase := [
+  certifiedPayload "a wrapper keeps the exact full payload" false "ok",
+  certifiedPayload "a wrapper rejects a different full payload" true "core.check.call",
+  cellReceipt "a wrapper keeps the logical cell" "p" "ok",
+  cellReceipt "a wrapper cannot change cell at equal addresses" "q" "core.check.call",
+  certifiedBox "a wrapper accepts proof of its stored state" false false "ok",
+  certifiedBox "a wrapper rejects proof of another state" false true "core.check.call",
+  certifiedBox "a wrapper opens with proof of its state" true false "ok",
+  certifiedBox "a wrapper cannot prove an unrelated state" true true "core.check.join",
+  { name := "a wrapper cannot hide a snapshot as proof", expect := "core.syntax.decls",
+    records := [{ name := "Wrong", fields := [("proof", .snap (.scalar boolTy))] }],
+    impls := [], sig := addressSig, body := retTrue [] },
+  { name := "a wrapper cannot hide data as proof", expect := "core.syntax.decls",
+    records := [{ name := "Wrong", fields := [("proof", .ty boolTy)] }],
+    impls := [], sig := addressSig, body := retTrue [] },
   linearWrapper "a wrapper declared linear keeps its ticket" true true true "ok",
   linearWrapper "a wrapper can discard a discardable field" true false false "ok",
   linearWrapper "a wrapper cannot hide a linear ticket" true false true "core.syntax.decls",

@@ -1176,8 +1176,9 @@ def modelFnName (a : String) : String := a ++ "::model_of"
 
 /-- A permission record `perm Name(indices) { values; fields }`
 (`perm.record`): its indices with their types, its logical value fields,
-and its permission fields. A value's type may mention the indices; a
-permission field's type may mention the indices and the values. -/
+and the permissions and proofs transferred by its steps. A value's
+type may mention the indices. A proof can also mention the snapshot
+of a preceding permission field. -/
 structure PermRecord where
   name : String
   /-- Declared `!Discard` (`perm.linear`). -/
@@ -1955,7 +1956,7 @@ def PermRecord.fns (r : PermRecord) : List (String × FnSig KTm KTy) :=
     { generic := r.indices.map fun e => (e.1, .ty e.2)
       erased := true
       needs := (r.values.map fun e => { name := e.1, ty := .ty e.2 }) ++
-        r.fields.map fun e => { name := e.1, ty := e.2, perm := true }
+        r.fields.map fun e => { name := e.1, ty := e.2, perm := !(e.2 matches .ty _) }
       gives := [("r", r.type indices),
         ("is", .ty (apps (.const "Eq" [1]) [.shapeTy shape, .var "r",
           .record shape (.ofList (r.values.map fun e => .var e.1))]))] }),
@@ -3618,6 +3619,19 @@ def Program.check (P : Program) : Chk Unit := do
     if !r.linear && r.fields.any (fun field => (logic P).isLinear field.2) then
       throw { decl := r.name, rule := "core.syntax.decls"
               detail := "a discardable permission record has a linear field" }
+    -- Only proofs may accompany the owned fields. Ordinary data
+    -- belongs in the record's public snapshot, never in a hidden result.
+    let K := logic P
+    if r.fields.any (fun f => !K.isPerm f.2) then
+      let mut scope := (r.indices ++ r.values).map fun f => (f.1, KTy.ty f.2)
+      for (name, ty) in r.fields do
+        unless K.isPerm ty do
+          unless (match ty with
+            | .ty prop => accepted (Proverb.CoreSpec.Kernel.check P scope prop (.ty (.sort 0)))
+            | _ => false) do
+            throw { decl := r.name, rule := "core.syntax.decls"
+                    detail := "a permission record's proof field must state a proposition" }
+        scope := scope ++ [(name, if K.isPerm ty then K.permSnap ty else ty)]
   -- A Copy type has no cleanup: no `Drop`, not `!Discard` (`types.class.copy`).
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then

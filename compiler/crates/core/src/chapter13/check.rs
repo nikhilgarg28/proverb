@@ -6615,6 +6615,34 @@ fn check_program_bodies(
             )
             .in_decl(&r.name));
         }
+        // Proof fields can mention the record state and earlier
+        // owned fields. A value hidden here would escape the snapshot.
+        if r.fields.iter().any(|(_, ty)| !k.is_perm(ty)) {
+            let mut scope: Vec<_> = r
+                .indices
+                .iter()
+                .chain(&r.values)
+                .map(|(x, t)| (x.clone(), LogicalTy::Ty { r#type: *t }))
+                .collect();
+            let prop = LogicalTy::Ty {
+                r#type: mk::sort(st, 0),
+            };
+            for (name, ty) in &r.fields {
+                let value = if k.is_perm(ty) {
+                    k.perm_snap(st, ty)
+                } else if matches!(ty, LogicalTy::Ty { r#type } if k.has_type(st, &scope, r#type, &prop))
+                {
+                    ty.clone()
+                } else {
+                    return Err(CoreError::new(
+                        Rule::SyntaxDecls,
+                        "a permission record's proof field must state a proposition",
+                    )
+                    .in_decl(&r.name));
+                };
+                scope.push((name.clone(), value));
+            }
+        }
     }
     copy_decls_ok(p)?;
     lengths_ok(&k, st)?;

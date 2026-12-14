@@ -385,6 +385,9 @@ struct Emit<'a> {
     moves: bool,
     /// inside logical code: expressions are terms and propositions
     logic: bool,
+    /// Inside an erased step, each proof in a pattern or tuple gets
+    /// its proposition from the checked signature of the step.
+    step_body: bool,
     /// The call of `f(..) # (..)` being emitted, with what is written for
     /// each entry of its `needs`.
     givens: Option<(u32, Vec<Option<Node<'a>>>)>,
@@ -507,6 +510,7 @@ impl<'a> Emit<'a> {
             captured_arrays: HashMap::new(),
             moves: false,
             logic: false,
+            step_body: false,
             givens: None,
             loop_binds: None,
             loop_gives_nodes: Vec::new(),
@@ -649,6 +653,7 @@ impl<'a> Emit<'a> {
             Kind::Nat => t::Ty::Nat,
             Kind::LogicInt => t::Ty::IntLogic,
             Kind::Prop => t::Ty::Prop,
+            Kind::Proof if self.step_body => return Ok(self.proof_from_callee(at)),
             Kind::Proof => {
                 return unsupported(at, "a proof type, whose proposition is not typed yet");
             }
@@ -990,7 +995,13 @@ impl<'a> Emit<'a> {
             None => None,
         };
         let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
-            Some(block) if !f.logic || f.permission_step => Some(self.block(block)?),
+            Some(block) if f.permission_step => {
+                let was = std::mem::replace(&mut self.step_body, true);
+                let body = self.block(block);
+                self.step_body = was;
+                Some(body?)
+            }
+            Some(block) if !f.logic => Some(self.block(block)?),
             // a logic fn's body is logical code: a term, or a proof
             Some(block) => {
                 let was = std::mem::replace(&mut self.logic, true);

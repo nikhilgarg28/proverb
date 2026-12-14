@@ -2591,6 +2591,20 @@ impl Types<'_> {
                     .iter()
                     .map(|v| self.term(v, s))
                     .collect::<R<Vec<_>>>()?;
+                // A constructor expected at Snap<E> describes the
+                // stored variant and exact payload. Its fields are
+                // snapshots already, even for a non-Copy payload.
+                if let t::Ty::Snap(inner) = self.d.ty(e.ty) {
+                    let shape = self.snapshot_shape(e.node, *inner, &mut vec![])?;
+                    if let c::ShapeTree::Enum { variants, .. } = &shape
+                        && variants.iter().any(|(name, payload)| name == variant && matches!(
+                            payload, c::ShapeTree::Record { fields, .. } if fields.len() == values.len()
+                        ))
+                    {
+                        return Ok(c::TmTree::Variant { s: shape, v: variant.clone(), values });
+                    }
+                    return unsupported(e.node, "a variant that does not match its snapshot type");
+                }
                 self.construct(e, variant, values)
             }
             K::Match { scrutinee, arms } => self.logic_match(e, scrutinee, arms, goal, s),

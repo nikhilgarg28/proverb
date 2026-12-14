@@ -10203,3 +10203,160 @@ logic fn pass(t: Boxed) -> Boxed { t }
         );
     }
 }
+
+#[test]
+fn partial_values_storage_proofs_follow_the_owned_state() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("proof.prvb", s);
+        w.run(&["check", "proof.prvb", "--chapter13"])
+    };
+    let source = r#"#[derive(!Discard)]
+perm Storage(i: Nat) { value: Nat }
+#[derive(!Discard)]
+perm Live(i: Nat) { val: Nat, storage: Storage(i), full: @(storage.value === val) }
+logic fn certify(s: Storage(2), h: @(s.value === 1)) -> Live(2) {
+    Live { val: 1, storage: s, full: h }
+}
+logic fn same(live: Live(2)) -> Live(2) {
+    let Live { full: evidence, storage: held, val: state } = live;
+    Live { val: state, storage: held, full: evidence }
+}
+logic fn expose(live: Live(2)) -> (s: Storage(2), h: @(s.value === live.val)) {
+    let Live { storage, full, val } = live;
+    (storage, full)
+}
+logic fn again(l: Live(2)) -> Live(2) {
+    let a = l;
+    let saved = a.val;
+    let (storage, full) = expose(a);
+    Live { val: saved, storage: storage, full: full }
+}
+"#;
+    for good in [source.to_owned(), source.replace("full: h", "full: _")] {
+        let out = check(&good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    for (bad, why) in [
+        (source.replace("val: 1,", "val: 0,"), "proof for `full`"),
+        (source.replace("val: state,", "val: 1,"), "proof for `full`"),
+        (source.replace("val: saved,", "val: 2,"), "proof for `full`"),
+        (source.replace("=== live.val", "=== 0"), "promised result"),
+        (
+            source
+                .replace("full: h", "full: _")
+                .replace(", h: @(s.value === 1)", ""),
+            "no fact in scope",
+        ),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success()
+                && msg.contains("P0312")
+                && msg.contains(why)
+                && !msg.contains("P0900")
+                && !msg.contains("::new")
+                && !msg.contains("::open"),
+            "{bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_proof_distinguishes_empty_and_full_slots() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("tag.prvb", s);
+        w.run(&["check", "tag.prvb", "--chapter13"])
+    };
+    let source = r#"use std::partial::Slot;
+#[derive(!Discard)]
+perm Storage<T: ?Discard>(id: Nat) { value: Snap<Slot<T>> }
+#[derive(!Discard)]
+perm Wrapped<T: ?Discard>(id: Nat) {
+    storage: Storage<T>(id),
+    tag: @(matches!(storage.value, Slot::Empty))
+}
+logic fn wrap<T: ?Discard, id: Nat>(s: Storage<T>(id), h: @(matches!(s.value, Slot::Empty))) -> Wrapped<T>(id) {
+    Wrapped { storage: s, tag: h }
+}
+logic fn relay<T: ?Discard, id: Nat>(v: Wrapped<T>(id)) -> Wrapped<T>(id) {
+    let Wrapped { storage, tag } = v;
+    Wrapped { storage: storage, tag: tag }
+}
+"#;
+    for good in [
+        source.to_owned(),
+        source.replace("Slot::Empty", "Slot::Full(_)"),
+    ] {
+        let out = check(&good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    for bad in [
+        source.replace("s.value, Slot::Empty", "s.value, Slot::Full(_)"),
+        source.replace("storage.value, Slot::Empty", "storage.value, Slot::Full(_)"),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success()
+                && msg.contains("P0312")
+                && msg.contains("proof for `tag`")
+                && msg.contains("Wrapped { storage: s, tag: h }")
+                && !msg.contains("P0900"),
+            "{bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_proof_checks_exact_slot_payloads() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("cell.prvb", s);
+        w.run(&["check", "cell.prvb", "--chapter13"])
+    };
+    let source = r#"use std::partial::Slot;
+use std::mem::{CellId, Addr};
+#[derive(!Discard)]
+perm Storage<T: ?Discard>(id: CellId, a: Addr) { state: Snap<Slot<T>> }
+#[derive(!Discard)]
+perm Live<T: ?Discard>(id: CellId, a: Addr) {
+    value: Snap<T>,
+    storage: Storage<T>(id, a),
+    full: @(storage.state === Slot::Full(value))
+}
+logic fn wrap<T: ?Discard, id: CellId, a: Addr>(s: Storage<T>(id, a), v: Snap<T>, h: @(s.state === Slot::Full(v))) -> Live<T>(id, a) {
+    Live { value: v, storage: s, full: h }
+}
+logic fn unwrap<T: ?Discard, id: CellId, a: Addr>(l: Live<T>(id, a))
+  -> (s: Storage<T>(id, a), h: @(s.state === Slot::Full(l.value))) {
+    let Live { value, storage, full } = l;
+    (storage, full)
+}
+"#;
+    let out = check(source);
+    assert!(out.status.success(), "{}", text(&out));
+    for bad in [
+        source.replace(
+            "h: @(s.state === Slot::Full(v))",
+            "h: @(matches!(s.state, Slot::Full(_)))",
+        ),
+        source
+            .replace(" v: Snap<T>, h:", " v: Snap<T>, other: Snap<T>, h:")
+            .replace("value: v, storage", "value: other, storage"),
+        source.replace("Slot::Full(l.value)", "Slot::Empty"),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success()
+                && msg.contains("P0312")
+                && !msg.contains("P0900")
+                && !msg.contains("::new")
+                && !msg.contains("::open"),
+            "{bad}\n{msg}"
+        );
+    }
+}

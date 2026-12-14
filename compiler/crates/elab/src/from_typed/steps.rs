@@ -106,7 +106,7 @@ struct StepBody<'t, 'a> {
     logical: Vec<t::LocalId>,
     /// The deeds held, each with its Core name and type.
     deeds: BTreeMap<t::LocalId, (String, c::LogicalTy)>,
-    frames: Vec<Frame>,
+    frames: Vec<(t::NodeId, Frame)>,
     fresh: u32,
     /// The logical values the body names by `let`, each its Core name
     /// and the term it stands for.
@@ -124,7 +124,7 @@ impl Types<'_> {
         names: &[String],
         sig: &c::FnSig,
         b: &t::Block,
-    ) -> R<c::Stmt> {
+    ) -> R<super::Closed> {
         let step = self.step(st, f, names, String::new())?;
         let mut logical = super::contract_locals(self.d, f);
         let mut deeds = BTreeMap::new();
@@ -151,7 +151,7 @@ impl Types<'_> {
             next_id: 0,
         };
         let ret = body.block(b)?;
-        Ok(body.close(ret))
+        Ok(body.close(ret, b.tail.as_ref().map_or(b.node, |e| e.node)))
     }
 }
 
@@ -165,8 +165,19 @@ impl StepBody<'_, '_> {
         format!("${base}{}", self.fresh)
     }
 
+    // The state of a live permission is available to logical code.
+    // Naming that snapshot never adds an entry to the ownership map.
+    fn visible(&self) -> Vec<t::LocalId> {
+        self.logical
+            .iter()
+            .chain(self.deeds.keys())
+            .copied()
+            .collect()
+    }
+
     fn term(&self, e: &t::Expr) -> R<c::TmTree> {
-        let mut s = logic::Scope::new(&self.logical, &[], &self.names);
+        let logical = self.visible();
+        let mut s = logic::Scope::new(&logical, &[], &self.names);
         let t = self.tys.term(e, &mut s)?;
         Ok(match self.lets.is_empty() {
             true => t,
@@ -175,9 +186,20 @@ impl StepBody<'_, '_> {
     }
 
     /// The statements so far around `last`.
-    fn close(&mut self, last: c::Stmt) -> c::Stmt {
+    fn close(&mut self, last: c::Stmt, tail: t::NodeId) -> super::Closed {
+        let origin = |node| super::Origin {
+            node,
+            children: vec![],
+            implicit_drop: false,
+        };
         let mut out = last;
-        while let Some(f) = self.frames.pop() {
+        let mut chain = vec![origin(tail)];
+        while let Some((node, f)) = self.frames.pop() {
+            // A step call emits both a temporary and an assignment.
+            if matches!(f, Frame::Call { .. }) {
+                chain.push(origin(node));
+            }
+            chain.push(origin(node));
             out = match f {
                 Frame::Let { x, ty, value } => c::Stmt::LetE {
                     x,
@@ -196,7 +218,8 @@ impl StepBody<'_, '_> {
                 },
             };
         }
-        out
+        chain.reverse();
+        (out, chain)
     }
 
     /// The block's statements, then its result given.
@@ -293,8 +316,19 @@ impl StepBody<'_, '_> {
                 t: c::tree::id(self.st, &v),
             });
         }
-        for (x, _) in &r.fields {
+        let logical = self.visible();
+        for (x, ty) in &r.fields {
             let a = field(x)?;
+            if matches!(ty, c::LogicalTy::Ty { .. }) {
+                let mut scope = logic::Scope::in_body(&logical, &self.names, self.next_id);
+                let value = self.tys.term(a, &mut scope)?;
+                self.next_id = scope.next_id.unwrap_or(self.next_id);
+                let proof = holes::subst_under(&value, &self.lets);
+                args.push(c::LArg::Term {
+                    t: c::tree::id(self.st, &proof),
+                });
+                continue;
+            }
             let (k, _) = self.permission(a, c::Mode::Val)?;
             args.push(c::LArg::Perm {
                 k,
@@ -304,6 +338,7 @@ impl StepBody<'_, '_> {
         let k = self.fresh("record");
         let eq = self.fresh("equation");
         self.emit_call(
+            e.node,
             format!("{name}::new"),
             indices.clone(),
             args,
@@ -355,10 +390,17 @@ impl StepBody<'_, '_> {
             let local = binding(x)?;
             let bound = self.names[local.0 as usize].clone();
             let ty = subst_logical(self.st, ty, &subst);
-            self.deeds.insert(local, (bound.clone(), ty));
+            if matches!(ty, c::LogicalTy::Ty { .. }) {
+                self.logical.push(local);
+            } else {
+                self.deeds.insert(local, (bound.clone(), ty));
+            }
+            // Later proofs name the opened field at its fresh binding.
+            subst.push((x.clone(), c::TmTree::Var { x: bound.clone() }));
             binds.push(bound);
         }
         self.emit_call(
+            init.node,
             format!("{name}::open"),
             indices,
             vec![c::LArg::Perm {
@@ -401,13 +443,15 @@ impl StepBody<'_, '_> {
         if let ([to], Some(from)) = (binds.as_slice(), Self::read_local(init))
             && let Some(d) = self.deeds.remove(&from)
         {
+            self.names[to.0 as usize] = d.0.clone();
             self.deeds.insert(*to, d);
             return Ok(());
         }
         // a proof named: a `let` of Core, its proof found by the search
         // where it is left to it
         if let ([to], t::Ty::Proof(_)) = (binds.as_slice(), self.tys.d.ty(init.ty)) {
-            let mut scope = logic::Scope::in_body(&self.logical, &self.names, self.next_id);
+            let logical = self.visible();
+            let mut scope = logic::Scope::in_body(&logical, &self.names, self.next_id);
             let (goal, perm) = self.tys.entry_type(init.node, init.ty, &mut scope)?;
             let value = self.tys.term(init, &mut scope)?;
             self.next_id = scope.next_id.unwrap_or(self.next_id);
@@ -427,7 +471,8 @@ impl StepBody<'_, '_> {
             };
             let value = c::tree::id(self.st, &value);
             let x = self.names[to.0 as usize].clone();
-            self.frames.push(Frame::Let { x, ty: goal, value });
+            self.frames
+                .push((init.node, Frame::Let { x, ty: goal, value }));
             self.logical.push(*to);
             return Ok(());
         }
@@ -620,12 +665,13 @@ impl StepBody<'_, '_> {
             });
             bound.push(name);
         }
-        self.emit_call(step.callee.clone(), indices, largs, bound);
+        self.emit_call(node, step.callee.clone(), indices, largs, bound);
         Ok(given)
     }
 
     fn emit_call(
         &mut self,
+        node: t::NodeId,
         callee: String,
         indices: Vec<c::Tm>,
         largs: Vec<c::LArg>,
@@ -643,6 +689,6 @@ impl StepBody<'_, '_> {
             apart: vec![],
         };
         let tmp = self.fresh("step");
-        self.frames.push(Frame::Call { tmp, call });
+        self.frames.push((node, Frame::Call { tmp, call }));
     }
 }

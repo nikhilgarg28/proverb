@@ -191,8 +191,10 @@ conversion. The caller cannot supply a representation witness.
   an attempt to discard an inner linear permission at the declaration.
 - [x] Pass pointers through generic logical helpers and permission steps
   with the correct snapshot type for each target.
-- [ ] Carry a proof of an inner permission's current state in a wrapper.
+- [x] Carry a proof of an inner permission's current state in a wrapper.
   Check it when packing and recover it on consuming the wrapper.
+- [x] Distinguish the exact stored payload from evidence of the full tag.
+  Reject a change of cell even when the address stays fixed.
 - [ ] Preserve the implicit cell index in each checked memory operation.
   A standalone address is insufficient evidence of the cell identity.
 - [ ] Connect these steps to source permissions and checked storage
@@ -1103,3 +1105,62 @@ and workspace Clippy passed. Lean and Rust agreed on 890 source
 programs at 32 bits. The previous push failed three GitHub tests.
 The type, elaboration and diagnostic mark recordings all pointed to
 the same allocator regression. The marks test still needs a rerun.
+
+### 2026-12-14, state proofs in permission records
+
+A permission can carry a proof about its state and the snapshots of
+permissions it contains. The generated constructor now requires the
+proof at the actual arguments. Opening the record transfers the inner
+permissions once and recovers the proof at those bindings. The Core
+check rejects data hidden where a proposition is required, including
+a bare snapshot. A run of 75 generated layouts agreed with the expected
+outcome in each case. It rejected 64, including a proof referring to a
+permission introduced later.
+
+The earlier constructor rejected even the valid proof as a permission
+passed by value. The earlier opener accepted a valid equation and
+rejected an unrelated result. The first source implementation still
+lost the proposition on a tuple result. The checked step signature
+now determines the proof at a tuple binding. Source locations for a
+step follow its actual statements.
+
+A helper saved the state of a renamed permission, transferred it to
+another helper and packed the result with its returned proof. Changing
+the saved value failed. The first 15 driver tests passed. The initial
+Chapter 13 run passed all 20 tests over 841 programs.
+
+A full tag alone does not identify the stored payload. A second test
+uses a logical constructor at `Snap<Slot<T>>` and checks the equation
+against a specific payload. The earlier compiler rejected even the
+declaration. The new version accepted the matching equation and
+rejected both an unrelated payload and a proof of the tag alone.
+The model also rejects transferring the permission between two
+pointers when the address is fixed but the cell is changed. The first
+isolated check expected a join error. The permission argument itself
+failed with `core.check.call`. The paired cases check the exact rule.
+
+The source comparison for the preceding pointer work agreed on all
+890 programs at both pointer widths. A concurrent erasure comparison
+using the previous compiler encountered the newly exported cases
+and rejected the first proof argument in each mode.
+
+Five alternating warm development checks compared the version before
+the linearity and proof checks with the version supporting proof
+fields and tags. Median process CPU time went from 1.47 to 1.53
+seconds on the range control and 1.90 to 1.87 on the record control.
+The samples overlap under load and predate the exact payload change.
+
+GitHub's model job on the preceding commit passed each verdict, all
+122 cross-checks and all 626 JSON round trips, but failed its count.
+I had added the wrapper family to the test loop and missed it in the
+two totals. The loop and both totals now use one list. An isolated
+count check with the additional cases got 636 expected and 636
+generated, including 17 wrappers. Omitting that family failed the
+same check.
+
+The final local runs passed all 16 targeted driver tests and all 20
+Chapter 13 tests with the 845 exported cases. The litmus marks check
+also passed. The full Lean executable and a fresh comparison of
+erasure with matching fixtures were still running at publication.
+These are checks of permission records. They do not yet exercise a
+heap accessor.
