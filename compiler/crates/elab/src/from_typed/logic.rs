@@ -5188,13 +5188,13 @@ impl super::Env {
     /// inductive type for each. A declaration keeps none when a field's
     /// model does not lower, when its model is recursive (through any
     /// other models), or when the kernel type does not lower.
-    pub(super) fn declare_models(&mut self, decls: &[t::TypedDecl]) {
+    pub(super) fn declare_models(&mut self, aggregates: &[&t::TypedDecl]) {
         // Collect before mutating the environment so that every field
         // sees the same set of model declarations. Only the aggregate
         // owns its model, even when a function has the same name.
         let mut owners = vec![];
         let mut omitted = vec![];
-        for d in decls {
+        for &d in aggregates {
             let tys = Types::new(self, d);
             let Some(ctors) = tys.model_ctors() else {
                 continue;
