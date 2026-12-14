@@ -35,3 +35,23 @@ At c1692c76f, checking the 46 proof-slot source files individually with
 positive examples and five of 18 negatives. A temporary copy of
 `explicit-proof.accept.json` with `use std::logical::pow2;` in its source
 passed. The decided files and prelude are unchanged.
+
+At 8ef2f828, a separate package test exposed a prerequisite for measuring
+this decision. All 46 proof-slot manifests put the source at `main.prvb`
+without declaring that target. The [default roots](../spec/19-configuration-and-tests.md)
+are under `src/`. Unchanged packages therefore stop at P0903 before
+name resolution. Adding only the following to scratch manifests let
+`check --chapter13 --threads 1 --json` reach the source.
+
+```toml
+[lib]
+path = "main.prvb"
+```
+
+With that target, 11 of 28 positives passed. All 17 remaining positives
+reported P0100 for `pow2`. With the explicit import as well, all 28
+positives passed and all 18 negatives failed at the expected file. The
+expected text occurred in the first diagnostic's message for 13 and in
+its help for the other five. This experiment changes neither the default
+target rules nor the decided fixtures. Whichever prelude the owner
+chooses, the fixtures also need explicit targets or standard root paths.
