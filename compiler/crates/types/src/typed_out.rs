@@ -81,7 +81,25 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
         && sigs.fn_of_item.get(&item) == Some(&id)
         && resolved.world.item(item).kind == ItemKind::Fn
     {
-        return item_path(resolved, item);
+        let path = item_path(resolved, item);
+        let world = &resolved.world;
+        let decl = world.item(item);
+        // Private helpers in distinct files of one module may share a
+        // spelling. Give every colliding helper its declaration mark,
+        // never an ordinal based on which file happened to come first.
+        if decl.vis == proverb_resolve::Vis::File
+            && world
+                .module(decl.module)
+                .names
+                .get(&decl.name)
+                .is_some_and(|ids| {
+                    ids.iter()
+                        .any(|&other| other != item && world.item(other).kind == ItemKind::Fn)
+                })
+        {
+            return format!("{path}#{}", sigs.identities.mark(f.file, f.node));
+        }
+        return path;
     }
     if let Some(trait_id) = f.trait_owner
         && f.owner.is_none()
