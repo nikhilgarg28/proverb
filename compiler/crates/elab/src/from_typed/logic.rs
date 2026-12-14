@@ -22,7 +22,7 @@ use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::tree as t_;
 use proverb_typed as t;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// The logical sorts a term of the logic has (chapter 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,17 +242,16 @@ impl<'s> Scope<'s> {
     }
 }
 
-/// The type `t` names the constant `name`: a field type in which a logical
-/// type mentions itself other than as the whole field.
-fn names_const(t: &c::TmTree, name: &str) -> bool {
+/// Visit the constants in a field type until the predicate succeeds.
+fn any_const(t: &c::TmTree, found: &mut impl FnMut(&str) -> bool) -> bool {
     match t {
-        c::TmTree::Const { name: n, .. } => n == name,
-        c::TmTree::App { f, a } => names_const(f, name) || names_const(a, name),
+        c::TmTree::Const { name, .. } => found(name),
+        c::TmTree::App { f, a } => any_const(f, found) || any_const(a, found),
         c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
-            names_const(domain, name) || names_const(body, name)
+            any_const(domain, found) || any_const(body, found)
         }
         c::TmTree::LetE { ty, value, body } => {
-            names_const(ty, name) || names_const(value, name) || names_const(body, name)
+            any_const(ty, found) || any_const(value, found) || any_const(body, found)
         }
         _ => false,
     }
@@ -898,7 +897,7 @@ impl Types<'_> {
             let nf = fields.len();
             if fields
                 .iter()
-                .any(|(_, ty)| *ty != whole_decl && names_const(ty, path))
+                .any(|(_, ty)| *ty != whole_decl && any_const(ty, &mut |name| name == path))
             {
                 return unsupported(e.node, "a recursive field under another type in logic");
             }
@@ -4969,6 +4968,45 @@ impl super::LogicalAdt {
     }
 }
 
+/// Remove leaves first. Only a cycle and the models depending on a
+/// cycle can have unresolved fields when the worklist empties. Repeated
+/// references contribute one edge and one decrement per occurrence.
+fn finite_models(models: &[&super::LogicalAdt]) -> Vec<bool> {
+    let index: BTreeMap<_, _> = models
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.name.as_str(), i))
+        .collect();
+    let mut users = vec![vec![]; models.len()];
+    let mut pending = vec![0usize; models.len()];
+    let mut ready = Vec::new();
+    for (i, model) in models.iter().enumerate() {
+        for (_, fields) in &model.ctors {
+            for (_, ty) in fields {
+                any_const(ty, &mut |name| {
+                    if let Some(&j) = index.get(name) {
+                        users[j].push(i);
+                        pending[i] += 1;
+                    }
+                    false
+                });
+            }
+        }
+        if pending[i] == 0 {
+            ready.push(i);
+        }
+    }
+    while let Some(i) = ready.pop() {
+        for &user in &users[i] {
+            pending[user] -= 1;
+            if pending[user] == 0 {
+                ready.push(user);
+            }
+        }
+    }
+    pending.into_iter().map(|n| n == 0).collect()
+}
+
 impl super::Env {
     /// The models of runtime structs and enums (`logic.model`): each
     /// declaration's constructors over its fields' models, and an
@@ -4976,97 +5014,61 @@ impl super::Env {
     /// model does not lower, when its model is recursive (through any
     /// other models), or when the kernel type does not lower.
     pub(super) fn declare_models(&mut self, decls: &[t::TypedDecl]) {
-        // The struct or enum declaring each path: a function may share
-        // its name (`mod.names.struct`).
-        let mut ctors = BTreeMap::new();
+        // Collect before mutating the environment so that every field
+        // sees the same set of model declarations. Only the aggregate
+        // owns its model, even when a function has the same name.
         let mut owners = vec![];
-        // the models these declarations add; the others' are settled
-        let new: BTreeSet<String> = decls
-            .iter()
-            .map(|d| d.path_of(d.path).to_string())
-            .filter(|p| self.models.contains_key(p))
-            .collect();
+        let mut omitted = vec![];
         for d in decls {
             let tys = Types { env: self, d };
-            if let Some(Ok(cs)) = tys.model_ctors() {
-                let path = d.path_of(d.path).to_string();
-                ctors.insert(path.clone(), cs);
-                owners.push((path, d));
-            }
-        }
-        self.models
-            .retain(|p, _| !new.contains(p) || ctors.contains_key(p));
-        for (p, cs) in &ctors {
-            if let Some(a) = self.models.get_mut(p) {
-                a.ctors = cs.clone();
-            }
-        }
-        // The models each one's fields name, then those that reach
-        // themselves dropped, with any that name a dropped one.
-        let names: BTreeMap<String, String> = self
-            .models
-            .iter()
-            .map(|(p, a)| (a.name.clone(), p.clone()))
-            .collect();
-        let uses: BTreeMap<String, BTreeSet<String>> = self
-            .models
-            .iter()
-            .map(|(p, a)| {
-                let used = names
-                    .iter()
-                    .filter(|(n, _)| {
-                        a.ctors
-                            .iter()
-                            .any(|(_, fs)| fs.iter().any(|(_, ty)| names_const(ty, n)))
-                    })
-                    .map(|(_, q)| q.clone())
-                    .collect();
-                (p.clone(), used)
-            })
-            .collect();
-        let reaches = |from: &str, to: &str| {
-            let mut seen = BTreeSet::new();
-            let mut todo = vec![from.to_string()];
-            while let Some(x) = todo.pop() {
-                for y in uses.get(&x).into_iter().flatten() {
-                    if y == to {
-                        return true;
-                    }
-                    if seen.insert(y.clone()) {
-                        todo.push(y.clone());
-                    }
+            let Some(ctors) = tys.model_ctors() else {
+                continue;
+            };
+            let path = d.path_of(d.path);
+            if self.models.contains_key(path) {
+                match ctors {
+                    Ok(cs) => owners.push((path, d, cs)),
+                    Err(_) => omitted.push(path),
                 }
             }
-            false
-        };
-        let recursive: BTreeSet<String> = self
-            .models
-            .keys()
-            .filter(|p| reaches(p, p))
-            .cloned()
+        }
+        for path in omitted {
+            self.models.remove(path);
+        }
+        if owners.is_empty() {
+            return;
+        }
+        for (path, _, cs) in &mut owners {
+            self.models.get_mut(*path).unwrap().ctors = std::mem::take(cs);
+        }
+        // A checked prefix cannot name this client's models. Its nodes
+        // therefore cannot participate in any new cycle.
+        let models: Vec<_> = owners
+            .iter()
+            .map(|(path, _, _)| &self.models[*path])
             .collect();
-        let bad: BTreeSet<String> = self
-            .models
-            .keys()
-            .filter(|p| recursive.contains(*p) || recursive.iter().any(|r| reaches(p, r)))
-            .cloned()
-            .collect();
-        self.models
-            .retain(|p, _| !new.contains(p) || !bad.contains(p));
+        let finite = finite_models(&models);
+        for ((path, _, _), keep) in owners.iter().zip(finite) {
+            if !keep {
+                self.models.remove(*path);
+            }
+        }
         let mut inductives = vec![];
-        for (path, d) in owners {
-            let Some(a) = self.models.get(&path) else {
+        let mut omitted = vec![];
+        for (path, d, _) in owners {
+            let Some(a) = self.models.get(path) else {
                 continue;
             };
             let tys = Types { env: self, d };
-            if let Ok(i) = tys.inductive_from(&a.name, &a.params, a.ctors.clone()) {
-                inductives.push((path, i));
+            match tys.inductive_from(&a.name, &a.params, a.ctors.clone()) {
+                Ok(i) => inductives.push(i),
+                Err(_) => omitted.push(path),
             }
         }
-        self.models
-            .retain(|p, _| !new.contains(p) || inductives.iter().any(|(q, _)| q == p));
-        self.model_inductives
-            .extend(inductives.into_iter().map(|(_, i)| i));
+        for path in omitted {
+            self.models.remove(path);
+        }
+        self.model_inductives.extend(inductives);
     }
 }
 
@@ -5237,5 +5239,45 @@ fn logical_place(e: &t::Expr, s: &Scope) -> bool {
         t::ExprKind::Local(x) => s.binders.contains(&Some(*x)) || s.logical.contains(x),
         t::ExprKind::Field { base, .. } => logical_place(base, s),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod model_tests {
+    use super::{finite_models, t_};
+    use crate::from_typed::LogicalAdt;
+
+    #[test]
+    fn finite_models_agree_with_reachability_for_every_three_node_graph() {
+        let names = ["A.model", "B.model", "C.model"];
+        for mask in 0..512 {
+            let mut reaches = [[false; 3]; 3];
+            let mut models = Vec::new();
+            for (i, row) in reaches.iter_mut().enumerate() {
+                let mut model = LogicalAdt::of(names[i], &[]);
+                let mut fields = vec![];
+                for (j, edge) in row.iter_mut().enumerate() {
+                    *edge = mask & (1 << (3 * i + j)) != 0;
+                    if *edge {
+                        // Two occurrences under an external constructor.
+                        let dep = t_::c(names[j], &[]);
+                        let ty = t_::apps(t_::c("Prefix.model", &[]), [dep.clone(), dep]);
+                        fields.push((format!("field{j}"), ty));
+                    }
+                }
+                model.ctors.push(("mk".into(), fields));
+                models.push(model);
+            }
+            for k in 0..3 {
+                for i in 0..3 {
+                    for j in 0..3 {
+                        reaches[i][j] |= reaches[i][k] && reaches[k][j];
+                    }
+                }
+            }
+            let expected = reaches.map(|row| !(0..3).any(|j| row[j] && reaches[j][j]));
+            let actual = finite_models(&models.iter().collect::<Vec<_>>());
+            assert_eq!(actual, expected, "edges: {mask:09b}");
+        }
     }
 }
