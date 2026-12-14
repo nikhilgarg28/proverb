@@ -3,14 +3,16 @@ use crate::abi::{self, Abi, Pass};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
-use proverb_codegen::{Binding, Result, native_layout::MAX_INLINE_BYTES};
+use proverb_codegen::{Binding, Result};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
+
+const MAX_INLINE_BYTES: u32 = 16;
 
 /// Read every chunk before returning the first write, including for
 /// overlapping places. Cranelift's small-copy helpers can import libc
 /// even for a five-byte record. Use exact-width, unaligned accesses so
-/// a qualified unit never needs those imports or reads past the value.
+/// a small copy never needs those imports or reads past the value.
 fn inline_chunks<T>(bytes: u32, mut read: impl FnMut(ir::Type, i32) -> T) -> [Option<(T, i32)>; 5] {
     let mut offset = 0;
     let values = [types::I64, types::I64, types::I32, types::I16, types::I8].map(|ty| {

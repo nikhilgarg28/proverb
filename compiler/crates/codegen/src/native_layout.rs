@@ -1,10 +1,6 @@
 use crate::Result;
 use proverb_erase::{Program, Type, TypeId};
 
-/// Upper bound for aggregate copies and zeroing guaranteed to be
-/// inline by the native unit backend. Larger values may need libcalls.
-pub const MAX_INLINE_BYTES: u32 = 16;
-
 #[derive(Clone, Debug)]
 pub struct Layout {
     pub size: u32,
