@@ -318,6 +318,20 @@ impl Opening {
         (same_site(a, &self.call) && same_site(b, &self.body)).then(|| self.proof.clone())
     }
 
+    /// A concrete law may expose f(x) === unfold!(f(x)). Through the
+    /// interface both sides are opaque. Only the exact opening folds to
+    /// reflexivity. The concrete definition and the dictionary are checked
+    /// independently, so a different law must still fail.
+    pub fn fold_equation(&self, goal: &c::TmTree) -> Option<(c::TmTree, c::TmTree)> {
+        self.equation(goal)?;
+        let (_, _, args) = spine(goal)?;
+        let ty = (*args.first()?).clone();
+        Some((
+            c::tree::eq(ty.clone(), self.call.clone(), self.call.clone()),
+            apps(c::tree::c("Eq.refl", &[1]), [ty, self.call.clone()]),
+        ))
+    }
+
     /// Transport a proof across an explicitly opened proposition. The
     /// motive is P in the forward direction and P -> original in reverse.
     pub fn cast(&self, from: &c::TmTree, to: &c::TmTree, value: &c::TmTree) -> Option<c::TmTree> {

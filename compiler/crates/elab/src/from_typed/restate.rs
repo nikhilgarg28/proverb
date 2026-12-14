@@ -12,7 +12,11 @@ pub(super) fn has_open_contract(d: &t::TypedDecl) -> bool {
     let opened = |ty| matches!(d.ty(ty), t::Ty::Proof(p) if matches!(d.term(*p).kind, t::ExprKind::Unfold { .. }));
     match &d.kind {
         t::DeclKind::LogicFn(f) => {
-            opened(f.ret)
+            let equation = matches!(d.ty(f.ret), t::Ty::Proof(p)
+                if matches!(&d.term(*p).kind, t::ExprKind::LogicOp { op: t::LogicOp::StrictEq, args }
+                    if matches!(args.as_slice(), [_, rhs] if matches!(rhs.kind, t::ExprKind::Unfold { .. }))));
+            equation
+                || opened(f.ret)
                 || f.params
                     .iter()
                     .any(|p| opened(f.locals[p.local.0 as usize].ty))
@@ -231,6 +235,9 @@ pub(super) fn logical(
     if let Some(site) = result.iter().find(|o| o.body == *ret) {
         value = site.cast(&site.body, &site.call, &value).unwrap();
         ty = site.call.clone();
+    } else if let Some((contract, proof)) = result.iter().find_map(|site| site.fold_equation(ret)) {
+        ty = contract;
+        value = proof;
     }
     for d in abstract_domains.into_iter().rev() {
         ty = Term::Pi {
