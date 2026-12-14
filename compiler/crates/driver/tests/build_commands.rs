@@ -6313,6 +6313,10 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         comparisons(stages, 2, 2, 2);
         assert_eq!(done["success"], false, "{events:?}");
         assert!(events.iter().any(|e| e["code"] == data), "{events:?}");
+        // Reverting the equation also requires fresh admission. Only
+        // the final request has the same definitions as its predecessor.
+        let admission = if i == 3 { (1, 0) } else { (0, 1) };
+        assert_eq!(counts(stages, "admitted-logic"), [admission; 2]);
         if i == 0 {
             continue;
         }
