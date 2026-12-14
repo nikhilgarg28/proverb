@@ -1103,6 +1103,19 @@ fn normal(
         }
         _ => return t.clone(),
     };
+    // ops.by.prop allows pow2 at a numeral, including the public std
+    // wrapper. Its name only selects a candidate. Require conversion in
+    // this context, without opening arbitrary client definitions.
+    if let c::TmTree::App { f, a } = &t
+        && matches!(&**f, c::TmTree::Const { name, levels } if name == "std::logical::pow2" && levels.is_empty())
+        && let Some(e) = numeral(a).and_then(|e| u32::try_from(e).ok())
+        && u64::from(e) <= BITS
+    {
+        let value = num(num_traits::Pow::pow(Z::from(2), e));
+        if super::search::same(k, st, l, &t, &value) {
+            return value;
+        }
+    }
     match projected(k, &t) {
         Some(u) => normal(k, st, l, &u),
         None => t,
