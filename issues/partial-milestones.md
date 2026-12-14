@@ -88,8 +88,9 @@ conversion. The caller cannot supply a representation witness.
 - [x] Support same-mode loans through full slots, records, tuples
   and arrays. Restore the final payload and retain the identity of
   every slot. Reject holes, aliasing and a mismatched loan mode.
-- [ ] Combine individual full element facts for array fields of derived
-  products so they can satisfy a quantified loan obligation.
+- [x] Use individual full element facts in a derived array field
+  or a literal to prove a quantified loan for small concrete lengths.
+  Keep unbounded and symbolic lengths on the quantified path.
 - [ ] Extend same-mode loans to slices. Preserve bounds, length and
   payload identity on return.
 - [ ] Eliminate extra Cranelift stack traffic on projected reads and
@@ -693,3 +694,18 @@ pass all 2,000 runtime calls. In release, LLVM matches the three
 direct controls. Cranelift adds 15 bytes to the record read, 20 to
 the record write and 34 to the array write. There are no calls in
 those bodies. The extra instructions save and reload addresses.
+
+### 2026-12-13, borrowing small array fields
+
+Derivation already supplies one tag fact per leaf. When the quantified
+proof is missing, proof search can now assemble those facts using
+`Nat.rec`. Each case requires a checked proof at its actual index.
+At the end, a successor cannot be at most zero. The kernel checks
+the whole term. This fallback is limited to literal lengths up to 16
+to bound proof size. Existing quantified proofs have no such limit.
+
+An array field populated by opening a record, the same field populated
+one element at a time, a four-element field and a standalone array
+literal each returned 12 on LLVM, Cranelift and C in release. Leaving
+one field element empty still failed with P0312. Before this change
+the complete two-element record also failed with P0312.

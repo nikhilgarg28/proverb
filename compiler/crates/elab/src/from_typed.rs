@@ -213,6 +213,7 @@ impl Env {
         self.gives.freeze();
         self.accessor_finals.freeze();
         self.abort_fns.freeze();
+        self.slot_views.freeze();
         self.accessors.freeze();
         self.tuple_accessors.freeze();
         self.unreachable_fns.freeze();

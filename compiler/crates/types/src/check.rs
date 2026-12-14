@@ -7108,7 +7108,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Some((fid, types))
     }
 
-    /// The explicit two-type forms of std::partial::{finish, open}.
+    /// The explicit two-type forms of std::partial::{finish, open, get, get_mut}.
     /// Select a checked implementation before checking arguments. The
     /// ordinary call machinery still applies its signature and contract.
     fn partial_call(

@@ -1032,6 +1032,70 @@ fn bounded_read_goal(goal: &c::TmTree) -> bool {
                 if matches!(spine(t), Some(("List.get", _, _)))))
 }
 
+/// A derived product or literal can give one tag proof per element
+/// instead of a single quantified postcondition. For a small, concrete
+/// bound, try the individual indices after ordinary proof search fails.
+/// The term is a sequence of Nat.rec cases. Each successor case
+/// advances the index and the last one contradicts the actual bound.
+/// Both the index and the proof of its bound occur in the read.
+fn finite_reads(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    use super::holes::instantiate;
+    use c::TmTree as T;
+    use c::tree::{app, bound, lam, nat};
+    let T::Pi { domain, body } = goal else {
+        return None;
+    };
+    if **domain != konst("Nat") || !bounded_read_goal(goal) {
+        return None;
+    }
+    let T::Pi { domain: lt, .. } = body.as_ref() else {
+        return None;
+    };
+    let ("Nat.le", _, args) = spine(lt)? else {
+        return None;
+    };
+    let [lhs, T::Nat { n }] = args[..] else {
+        return None;
+    };
+    let n = n.parse::<usize>().ok()?;
+    let plus = |x: T, d| (0..d).fold(x, |x, _| app(konst("Nat.succ"), x));
+    if n > 16 || *lhs != plus(bound(0), 1) {
+        return None;
+    }
+    let at = |d| instantiate(body, &plus(bound(0), d));
+    let T::Pi {
+        domain: h,
+        body: out,
+    } = at(n)
+    else {
+        return None;
+    };
+    let mut le = bound(0);
+    for d in (0..n).rev() {
+        le = apps(
+            konst("Nat.le_of_succ_le_succ'"),
+            [plus(bound(1), d + 1), nat(d as u128), le],
+        );
+    }
+    let absurd = apps(konst("Nat.not_succ_le_zero'"), [bound(1), le]);
+    let mut proof = lam(
+        konst("Nat"),
+        lam(*h, apps(c::tree::c("False.elim", &[0]), [*out, absurd])),
+    );
+    for d in (0..n).rev() {
+        let zero = solve_t(k, st, l, &instantiate(body, &nat(d as u128)))?;
+        let motive = lam(konst("Nat"), at(d));
+        let step = lam(konst("Nat"), lam(at(d), app(proof, bound(1))));
+        proof = apps(c::tree::c("Nat.rec", &[0]), [motive, zero, step]);
+    }
+    Some(proof)
+}
+
 /// Decide a comparison against a constant when successive snapshots
 /// give a chain x = previous + n, ..., x0 = m. Follow one predecessor
 /// per step, then transport the checked result back along those same
@@ -2298,6 +2362,7 @@ pub(super) fn derive(
         .or_else(|| bool_split(k, st, l, goal))
         .or_else(|| or_cases(k, st, l, goal))
         .or_else(|| if_split(k, st, l, goal))
+        .or_else(|| finite_reads(k, st, l, goal))
     {
         return Some(t);
     }

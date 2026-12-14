@@ -6875,6 +6875,35 @@ fn partial_values_full_views_restore_the_final_payload_and_same_storage() {
     let w = Workspace::new();
     for program in [
         r#"
+use std::partial::{Partible, Partial, get_mut};
+#[derive(Partible)]
+pub struct Packet { pub data: [u32; 2] }
+fn main() -> u32 {
+    let mut s = Packet { data: [3, 4] }.open();
+    get_mut<Partial<Packet>, Packet>(&mut s).data[1] = 12;
+    let v = s.finish(); v.data[1]
+}
+"#,
+        r#"
+use std::partial::{Partible, Partial, get_mut};
+#[derive(Partible)]
+pub struct Packet { pub data: [u32; 2] }
+fn main() -> u32 {
+    let mut s = Packet::uninit();
+    s.data[0].write(3);
+    s.data[1].write(7);
+    get_mut<Partial<Packet>, Packet>(&mut s).data[1] = 12;
+    let v = s.finish(); v.data[1]
+}
+"#,
+        r#"
+use std::partial::{Slot, get};
+fn main() -> u32 {
+    let s = [Slot::Full(12u32), Slot::Full(7u32)];
+    get<[Slot<u32>; 2], [u32; 2]>(&s)[0]
+}
+"#,
+        r#"
 use std::partial::{Slot, get, get_mut, open, finish};
 fn change(s: &mut [Slot<u32>; 2])
     needs(@(forall |j: Nat| j < 2 ==> matches!(s[j], Slot::Full(_))))
@@ -7009,6 +7038,21 @@ fn main() -> u32 {
 fn partial_values_full_views_require_the_right_pair_mode_and_snapshot() {
     let w = Workspace::new();
     for (program, code, detail) in [
+        (
+            r#"
+use std::partial::{Partible, Partial, get_mut};
+#[derive(Partible)]
+pub struct Packet { pub data: [u32; 2] }
+fn main() -> u32 {
+    let mut s = Packet::uninit();
+    s.data[0].write(3);
+    get_mut<Partial<Packet>, Packet>(&mut s).data[1] = 12;
+    3
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
         (
             r#"
 use std::partial::{Slot, get, get_mut, open, finish};
