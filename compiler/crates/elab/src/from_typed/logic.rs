@@ -187,6 +187,15 @@ impl Entry {
     }
 }
 
+fn conjunction(props: &[c::TmTree]) -> c::TmTree {
+    props
+        .iter()
+        .rev()
+        .cloned()
+        .reduce(|tail, head| t_::and_prop(head, tail))
+        .expect("nonempty evidence tuple")
+}
+
 impl<'s> Scope<'s> {
     pub fn new(
         logical: &'s [t::LocalId],
@@ -2216,6 +2225,23 @@ impl Types<'_> {
         }
     }
 
+    /// Represent an erased tuple as a right-associated conjunction.
+    /// Both the binder and each projection use these component propositions.
+    fn evidence_parts(
+        &self,
+        node: t::NodeId,
+        parts: &[t::TyId],
+        s: &mut Scope,
+    ) -> R<Vec<c::TmTree>> {
+        parts
+            .iter()
+            .map(|&part| match self.entry_type(node, part, s)? {
+                (Entry::Ty(prop), false) => Ok(prop),
+                _ => unsupported(node, "a permission in a proof tuple"),
+            })
+            .collect()
+    }
+
     pub(super) fn entry_type(
         &self,
         node: t::NodeId,
@@ -2224,6 +2250,10 @@ impl Types<'_> {
     ) -> R<(Entry, bool)> {
         match self.d.ty(ty) {
             t::Ty::Proof(p) => Ok((Entry::Ty(self.term(self.d.term(*p), s)?), false)),
+            t::Ty::Tuple(parts) if t::is_evidence(&self.d.tys, ty) => {
+                let props = self.evidence_parts(node, parts, s)?;
+                Ok((Entry::Ty(conjunction(&props)), false))
+            }
             // `Deed<C>(asset, stake)`: Core's deed, indexed by the
             // charter's model and its `Charter` witness, then the asset
             // and the stake (`perm.deed`)
@@ -2500,6 +2530,30 @@ impl Types<'_> {
                     t: Box::new(self.term(base, s)?),
                     f: field.clone(),
                 })
+            }
+            K::Field { base, field } if t::is_evidence(&self.d.tys, base.ty) => {
+                let t::Ty::Tuple(parts) = self.d.ty(base.ty) else {
+                    return unsupported(e.node, "a field of a single proof");
+                };
+                let Ok(index) = field.parse::<usize>() else {
+                    return unsupported(e.node, "a named field of a proof tuple");
+                };
+                if parts.get(index) != Some(&e.ty) {
+                    return unsupported(e.node, "a mismatched proof tuple projection");
+                }
+                let mut value = self.term(base, s)?;
+                let props = self.evidence_parts(e.node, parts, s)?;
+                for (i, left) in props.iter().enumerate().take(props.len() - 1) {
+                    let project = if index == i { "And.left" } else { "And.right" };
+                    value = t_::apps(
+                        t_::c(project, &[]),
+                        [left.clone(), conjunction(&props[i + 1..]), value],
+                    );
+                    if index == i {
+                        break;
+                    }
+                }
+                Ok(value)
             }
             // a component of a tuple in logic: that field of its model,
             // the positional record of its components' models

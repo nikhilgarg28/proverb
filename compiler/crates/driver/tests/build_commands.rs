@@ -4788,6 +4788,34 @@ fn chapter13_linear_uses_the_library_power_at_a_numeral() {
 }
 
 #[test]
+fn chapter13_proof_tuple_projection_uses_the_selected_component() {
+    let w = Workspace::new();
+    let args = ["check", "--chapter13", "--loose", "main.prvb"];
+    let src = "use std::logical::pow2;
+        fn sum(a: u32, b: u32, hs: (@(a + b < pow2(32)), @(a < 10))) -> u32 {
+            a + b by hs.0
+        }";
+    for good in [
+        src.to_owned(),
+        src.replace(
+            "@(a + b < pow2(32)), @(a < 10)",
+            "@(a < 10), @(a + b < pow2(32))",
+        )
+        .replace("hs.0", "hs.1"),
+    ] {
+        w.write("main.prvb", good);
+        success(w.run(&args));
+    }
+    w.write("main.prvb", src.replace("hs.0", "hs.1"));
+    let out = w.run(&args);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
 fn chapter13_compound_assignment_uses_the_proved_element_snapshot() {
     let w = Workspace::new();
     let args = ["check", "--chapter13", "--loose", "main.prvb"];
