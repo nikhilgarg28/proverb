@@ -196,6 +196,41 @@ fn eligible_type(
     native_layout::layout_for(t, p, layouts).ok()
 }
 
+/// The AOT abort helper is absent from independent objects. A proved
+/// divisor cannot be zero, but wrapping division still checks for zero.
+/// Cranelift checks signed shift counts even when the result fits.
+fn standalone_primitive(p: &Program, f: &Function, op: Op, mode: Overflow, rhs: &Operand) -> bool {
+    match op {
+        Op::Add | Op::Sub | Op::Mul => mode != Overflow::Checked,
+        Op::Div | Op::Mod => mode == Overflow::Proved,
+        Op::Shl | Op::Shr => {
+            if op == Op::Shl && mode == Overflow::Checked {
+                return false;
+            }
+            match rhs {
+                Operand::Read(at) => matches!(
+                    p.types[p.place_ty(f, at).0],
+                    Type::U32 | Type::Integer { signed: false, .. }
+                ),
+                Operand::U32(_)
+                | Operand::SizeOf(_)
+                | Operand::AlignOf(_)
+                | Operand::Integer { signed: false, .. } => true,
+                _ => false,
+            }
+        }
+        Op::Eq
+        | Op::Lt
+        | Op::Ne
+        | Op::Le
+        | Op::Gt
+        | Op::Ge
+        | Op::BitAnd
+        | Op::BitOr
+        | Op::BitXor => true,
+    }
+}
+
 fn eligible_body(
     root: usize,
     p: &Program,
@@ -265,13 +300,22 @@ fn eligible_body(
                             }
                         }
                     }
-                    Value::Use(o) | Value::Not(o) | Value::ArrayRepeat(o) => operand(o)?,
+                    Value::Use(o)
+                    | Value::Not(o)
+                    | Value::ArrayRepeat(o)
+                    | Value::Count(_, o)
+                    | Value::CharConversion(o) => operand(o)?,
+                    Value::Neg(mode, o) if *mode != Overflow::Checked => operand(o)?,
+                    // A flag has a Boolean result. Its conversion target
+                    // need not appear in any signature or local.
+                    Value::Convert(mode, o, to)
+                        if *mode != Overflow::Checked && scalar(&p.types[to.0]) =>
+                    {
+                        operand(o)?
+                    }
                     Value::Address(_) | Value::Load(_) => {}
                     Value::Prim(op, overflow, a, b)
-                        if op.is_comparison()
-                            || matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor)
-                            || (matches!(overflow, Overflow::Wrapping | Overflow::Proved)
-                                && matches!(op, Op::Add | Op::Sub | Op::Mul)) =>
+                        if standalone_primitive(p, source, *op, *overflow, b) =>
                     {
                         operand(a)?;
                         operand(b)?;
@@ -786,6 +830,42 @@ mod tests {
         assert_ne!(array(false, 8), array(false, 9));
     }
 
+    fn isolated_value(value: Value, result: TypeId, extra: Type) -> Option<Unit> {
+        let dst = Place::local(LocalId(0));
+        let f = Function {
+            name: "probe".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result,
+            locals: vec![Local {
+                name: "answer".into(),
+                ty: result,
+            }],
+            body: Some(StmtId(2)),
+            statements: vec![
+                Stmt::Assign(dst.clone(), value),
+                Stmt::Return(Operand::Read(dst)),
+                Stmt::Block(vec![StmtId(0), StmtId(1)]),
+            ],
+        };
+        let program = VerifiedProgram::new(
+            Program {
+                types: vec![Type::Bool, Type::Unit, Type::U32, extra],
+                functions: vec![f],
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        let opts = Options::default();
+        let input = Prepared::for_roots(program.interface(), &opts, &[0]).unwrap();
+        let requests = UnitRequest::selected(&program, &input)?;
+        let plan = requests[0].plan().unwrap();
+        let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
+        crate::verify(unit.program(), 1).unwrap();
+        Some(unit)
+    }
+
     #[test]
     fn literal_only_comparisons_keep_their_operand_type() {
         for bits in [8, 16, 32, 64, 128] {
@@ -795,51 +875,96 @@ mod tests {
                 signed: true,
                 value: IntegerValue::Signed(i),
             };
-            let dst = Place::local(LocalId(0));
-            let f = Function {
-                name: "compare".into(),
-                linkage: Linkage::Internal,
-                params: vec![],
-                result: TypeId(0),
-                locals: vec![Local {
-                    name: "answer".into(),
-                    ty: TypeId(0),
-                }],
-                body: Some(StmtId(2)),
-                statements: vec![
-                    Stmt::Assign(
-                        dst.clone(),
-                        Value::Prim(Op::Lt, Overflow::Checked, literal(-1), literal(0)),
-                    ),
-                    Stmt::Return(Operand::Read(dst)),
-                    Stmt::Block(vec![StmtId(0), StmtId(1)]),
-                ],
-            };
-            let program = VerifiedProgram::new(
-                Program {
-                    types: vec![Type::Bool, Type::Unit, Type::U32, int.clone()],
-                    functions: vec![f],
-                    ..Default::default()
-                },
-                1,
-            )
-            .unwrap();
-            let opts = Options::default();
-            let input = Prepared::for_roots(program.interface(), &opts, &[0]).unwrap();
-            let requests = UnitRequest::selected(&program, &input);
+            let value = Value::Prim(Op::Lt, Overflow::Checked, literal(-1), literal(0));
+            let unit = isolated_value(value, TypeId(0), int.clone());
             if bits == 128 {
-                assert!(requests.is_none());
+                assert!(unit.is_none());
                 continue;
             }
-            let requests = requests.unwrap();
-            let plan = requests[0].plan().unwrap();
-            let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
             assert_eq!(
-                unit.program().types.iter().filter(|t| **t == int).count(),
+                unit.unwrap()
+                    .program()
+                    .types
+                    .iter()
+                    .filter(|t| **t == int)
+                    .count(),
                 1
             );
-            VerifiedProgram::new(unit.0, 1).unwrap();
         }
+    }
+
+    #[test]
+    fn standalone_integer_operations_retain_hidden_types_and_exclude_abort_paths() {
+        let boolean = TypeId(0);
+        let u32_ty = TypeId(2);
+        let extra = TypeId(3);
+        let i8_ty = Type::Integer {
+            bits: 8,
+            signed: true,
+        };
+        let negative = Operand::Integer {
+            bits: 8,
+            signed: true,
+            value: IntegerValue::Signed(-128),
+        };
+        let one = Operand::U32(1);
+        let accepts = |v, result| isolated_value(v, result, i8_ty.clone()).is_some();
+        for mode in [
+            Overflow::Flag,
+            Overflow::Checked,
+            Overflow::Wrapping,
+            Overflow::Proved,
+        ] {
+            let result = |ty| if mode == Overflow::Flag { boolean } else { ty };
+            let allowed = mode != Overflow::Checked;
+            assert_eq!(
+                accepts(Value::Neg(mode, negative.clone()), result(extra)),
+                allowed
+            );
+            assert_eq!(
+                accepts(
+                    Value::Prim(Op::Add, mode, one.clone(), one.clone()),
+                    result(u32_ty)
+                ),
+                allowed
+            );
+            assert_eq!(
+                accepts(Value::Convert(mode, one.clone(), extra), result(extra)),
+                allowed
+            );
+            assert_eq!(
+                accepts(
+                    Value::Prim(Op::Shl, mode, one.clone(), one.clone()),
+                    result(u32_ty)
+                ),
+                allowed
+            );
+            if mode != Overflow::Flag {
+                assert_eq!(
+                    accepts(Value::Prim(Op::Div, mode, one.clone(), one.clone()), u32_ty),
+                    mode == Overflow::Proved
+                );
+                assert!(!accepts(
+                    Value::Prim(Op::Shr, mode, one.clone(), negative.clone()),
+                    u32_ty
+                ));
+            }
+        }
+        assert!(
+            isolated_value(
+                Value::Convert(Overflow::Flag, one.clone(), extra),
+                boolean,
+                Type::Integer {
+                    bits: 128,
+                    signed: false
+                }
+            )
+            .is_none()
+        );
+        assert!(accepts(Value::Count(CountOp::Ones, one), u32_ty));
+        assert!(
+            isolated_value(Value::CharConversion(Operand::Char(65)), u32_ty, Type::Char).is_some()
+        );
     }
 
     fn data_plan(shift: bool, value: u32) -> UnitRequest {
