@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 880;
+const CORPUS_SIZE: usize = 884;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -622,6 +622,64 @@ fn snap(st: &mut Store, s: &super::ShapeTree) -> super::LogicalTy {
     super::LogicalTy::Snap {
         s: terms::intern_shape(st, s).unwrap(),
     }
+}
+
+#[test]
+fn a_stored_permission_uses_the_key_under_the_same_binder() {
+    use super::tree::{bool_ty, bound, eq, family_shape, lam, proof_shape, var};
+    use super::{ShapeTree as Shape, TmTree as Tm, kernel::Kernel};
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
+    let flag = Shape::Scalar {
+        r#type: Box::new(bool_ty()),
+    };
+    let mut owner = vec![("key".into(), flag.clone())];
+    let mut data = vec![("saved".into(), flag)];
+    let proof = proof_shape(&data, &eq(bool_ty(), var("saved"), var("key"))).unwrap();
+    data.push(("same".into(), proof));
+    let family = family_shape(
+        &owner,
+        Shape::Record {
+            name: "Receipt".into(),
+            fields: data,
+        },
+    );
+    owner.push(("receipt".into(), family));
+    let s = Shape::Record {
+        name: "Owner".into(),
+        fields: owner,
+    };
+    let field = |t, f: &str| Tm::Field {
+        t: Box::new(t),
+        f: f.into(),
+    };
+    let evidence = |x| field(field(x, "receipt"), "same");
+    let goal = |x, y| {
+        eq(
+            bool_ty(),
+            field(field(x, "receipt"), "saved"),
+            field(y, "key"),
+        )
+    };
+    let locals = vec![
+        ("key".into(), snap(&mut st, &s)),
+        ("t".into(), snap(&mut st, &s)),
+    ];
+    let p = evidence(var("t"));
+    assert_eq!(
+        check(&k, &mut st, &locals, &p, &goal(var("t"), var("t"))),
+        Ok(())
+    );
+    assert!(check(&k, &mut st, &locals, &p, &goal(var("t"), var("key"))).is_err());
+    let ty = Tm::ShapeTy { s };
+    let pi = Tm::Pi {
+        domain: Box::new(ty.clone()),
+        body: Box::new(goal(bound(0), bound(0))),
+    };
+    assert_eq!(
+        check(&k, &mut st, &[], &lam(ty, evidence(bound(0))), &pi),
+        Ok(())
+    );
 }
 
 #[test]

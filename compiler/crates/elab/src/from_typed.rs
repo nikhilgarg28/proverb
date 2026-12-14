@@ -4680,6 +4680,9 @@ struct Body<'a> {
     /// Only used to look up permissions. Core checks the actual pointer.
     pointer_copies: BTreeMap<t::LocalId, t::LocalId>,
     pointer_fields: BTreeMap<(t::LocalId, String), t::LocalId>,
+    /// Snapshots taken before a destructured sibling can be reassigned
+    /// or moved. An erased step can use the index after that point.
+    field_indices: BTreeMap<t::LocalId, String>,
     /// Temporaries an alias's place reads (a frozen index): they live to
     /// the end of the block, as the alias does, not to the end of the
     /// statement.
@@ -5006,6 +5009,7 @@ impl<'a> Body<'a> {
             integer_literals: BTreeMap::new(),
             pointer_copies: BTreeMap::new(),
             pointer_fields: BTreeMap::new(),
+            field_indices: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
             gives: f.gives.len(),
@@ -9788,15 +9792,7 @@ impl<'a> Body<'a> {
             && let t::PatKind::Struct { fields, .. } = &pat.kind
             && fields.iter().any(|(_, f)| self.tys.record_ty(f.ty))
         {
-            self.open_product(&Col {
-                place: place.clone(),
-                by_value,
-                ty: init.ty,
-                pat,
-                known: None,
-                copied: false,
-            })?;
-            return self.take_fields(pat.node, init, place, fields);
+            return self.take_fields(pat, init, place, fields);
         }
         // A simple reference binding always succeeds. Emit the borrow
         // here, outside any decision-tree join, so it surrounds the

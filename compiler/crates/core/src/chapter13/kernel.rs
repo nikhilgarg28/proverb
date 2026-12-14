@@ -2665,32 +2665,47 @@ impl<'p> Kernel<'p> {
                 let mut shapes = Vec::with_capacity(fields.len());
                 for (f, t) in &fields {
                     let mut shape = self.shape_of_ty_fuel(st, fuel - 1, t)?;
-                    // A record shape cannot bind a free sibling in a
-                    // permission's snapshot. Proof fields below can.
-                    if matches!(
-                        t,
-                        Ty::Logical {
-                            ty: LogicalTy::Perm { .. }
-                        }
-                    ) && shape.any_var(st, &|x| fields.iter().any(|(f, _)| x == f))
-                    {
-                        return None;
-                    }
-                    if let Ty::Logical {
-                        ty: LogicalTy::Ty { r#type },
-                    } = t
-                    {
-                        let data: Vec<_> = shapes
-                            .iter()
-                            .filter(|(_, s)| !matches!(st.shape_view(*s), ShapeView::Proof { .. }))
-                            .map(|(name, s): &(String, Shape)| {
-                                (name.clone(), super::tree::shape_tree(st, *s))
-                            })
-                            .collect();
-                        if let Some(p) =
-                            super::tree::proof_shape(&data, &super::tree::tree(st, *r#type))
-                        {
-                            shape = super::tree::shape_id(st, &p);
+                    if let Ty::Logical { ty } = t {
+                        let data = || {
+                            shapes
+                                .iter()
+                                .filter(|(_, s)| {
+                                    !matches!(
+                                        st.shape_view(*s),
+                                        ShapeView::Proof { .. } | ShapeView::Family { .. }
+                                    )
+                                })
+                                .map(|(name, s): &(String, Shape)| {
+                                    (name.clone(), super::tree::shape_tree(st, *s))
+                                })
+                                .collect::<Vec<_>>()
+                        };
+                        match ty {
+                            LogicalTy::Perm { .. }
+                                if shape.any_var(st, &|x| fields.iter().any(|(f, _)| x == f)) =>
+                            {
+                                let data = data();
+                                if shape.any_var(st, &|x| {
+                                    fields.iter().any(|(f, _)| x == f)
+                                        && !data.iter().any(|(f, _)| x == f)
+                                }) {
+                                    return None;
+                                }
+                                let family = super::tree::family_shape(
+                                    &data,
+                                    super::tree::shape_tree(st, shape),
+                                );
+                                shape = super::tree::shape_id(st, &family);
+                            }
+                            LogicalTy::Ty { r#type } => {
+                                if let Some(p) = super::tree::proof_shape(
+                                    &data(),
+                                    &super::tree::tree(st, *r#type),
+                                ) {
+                                    shape = super::tree::shape_id(st, &p);
+                                }
+                            }
+                            _ => {}
                         }
                     }
                     shapes.push((f.clone(), shape));
@@ -5061,6 +5076,35 @@ fn interned_under(
         _ => None,
     };
     if let Some((s, depth)) = record
+        && let ShapeView::Family { predicate } = st.shape_view(s)
+        && let View::Field { t: inner, f } = st.tm_view(t)
+        && let View::Field { t: owner, .. } = st.tm_view(inner)
+    {
+        // Keep a single node for the owner, even if its current value
+        // is a large update. Expanding it into every preceding projection
+        // duplicates both the data and the types of the later fields.
+        let (parent, k) = lo.shape_of(bound, owner)?;
+        let (name, fields) = lo
+            .record(parent)
+            .ok_or("a dependent snapshot outside its record")?;
+        let parts = lo
+            .components(bound, k, &fields)?
+            .ok_or("a missing snapshot family")?;
+        let (tail, _) = runtime_model::marker(&origin(&name))?;
+        let (projector, indices) =
+            lo.family_projector(bound, depth, inner, lo.name(f), predicate)?;
+        let old = part(ids, env, owner)?;
+        let mut id = env.input_here(&projector)?;
+        for i in indices {
+            let arg = dependent::project(env, &parts, &tail, old, i)?;
+            id = env.app_here(id, arg);
+        }
+        let value = part(ids, env, inner)?;
+        let id = env.app_here(id, value);
+        ids.insert(t, id);
+        return Ok(id);
+    }
+    if let Some((s, depth)) = record
         && lo.dependent_record(s)
         && let Some((name, fields)) = lo.record(s)
         && let Some(parts) = lo.components(bound, depth, &fields)?
@@ -5349,10 +5393,12 @@ impl Lo<'_> {
         let ShapeView::Record { fields, .. } = self.st.shape_view(s) else {
             return false;
         };
-        self.st
-            .parts_items(fields)
-            .iter()
-            .any(|(_, s)| matches!(self.st.shape_view(*s), ShapeView::Proof { .. }))
+        self.st.parts_items(fields).iter().any(|(_, s)| {
+            matches!(
+                self.st.shape_view(*s),
+                ShapeView::Proof { .. } | ShapeView::Family { .. }
+            )
+        })
     }
 
     fn components(
@@ -5361,16 +5407,21 @@ impl Lo<'_> {
         k: u32,
         fields: &[(String, Shape)],
     ) -> Result<Option<Vec<dependent::Component>>, String> {
-        if !fields
-            .iter()
-            .any(|(_, s)| matches!(self.st.shape_view(*s), ShapeView::Proof { .. }))
-        {
+        if !fields.iter().any(|(_, s)| {
+            matches!(
+                self.st.shape_view(*s),
+                ShapeView::Proof { .. } | ShapeView::Family { .. }
+            )
+        }) {
             return Ok(None);
         }
         let outer = Self::outer(bound, k)?;
         fields
             .iter()
             .map(|(_, s)| match self.st.shape_view(*s) {
+                ShapeView::Family { predicate } => Ok(dependent::Component::Family(
+                    runtime_model::shift(&self.tm(outer, predicate)?, k, 0)?,
+                )),
                 ShapeView::Proof { predicate } => Ok(dependent::Component::Proof(
                     runtime_model::shift(&self.tm(outer, predicate)?, k, 0)?,
                 )),
@@ -5397,9 +5448,95 @@ impl Lo<'_> {
         Ok((self.product_of(bound, k, &name, &fields)?, i))
     }
 
-    /// Field `f` of `inner`, a struct value.
+    /// Project under the same binders as the snapshot family, then
+    /// apply the resulting function to the preceding data of this owner.
+    /// The kernel checks the application, including the record argument.
+    fn family_projector(
+        &self,
+        bound: &[Option<Shape>],
+        k: u32,
+        inner: Tm,
+        field: &str,
+        mut ty: Tm,
+    ) -> Result<(Term, Vec<usize>), String> {
+        let View::Field { t: owner, f } = self.st.tm_view(inner) else {
+            return Err("a dependent snapshot outside its owner".into());
+        };
+        let (parent, _) = self.shape_of(bound, owner)?;
+        let (_, fields) = self
+            .record(parent)
+            .ok_or("a dependent snapshot outside its record")?;
+        let mut under = Self::outer(bound, k)?.to_vec();
+        let mut args = Vec::new();
+        let mut domains = Vec::new();
+        for (i, (name, shape)) in fields.into_iter().enumerate() {
+            if name == self.name(f) {
+                break;
+            }
+            if matches!(
+                self.st.shape_view(shape),
+                ShapeView::Proof { .. } | ShapeView::Family { .. }
+            ) {
+                continue;
+            }
+            let View::Lam { domain, body } = self.st.tm_view(ty) else {
+                return Err("a dependent snapshot with the wrong arity".into());
+            };
+            domains.push(self.tm(&under, domain)?);
+            under.push(match self.st.tm_view(domain) {
+                View::ShapeTy { s } => Some(s),
+                _ => None,
+            });
+            ty = body;
+            args.push(i);
+        }
+        let View::ShapeTy { s } = self.st.tm_view(ty) else {
+            return Err("a dependent snapshot without a record type".into());
+        };
+        let (name, fields) = self
+            .record(s)
+            .ok_or("a dependent snapshot without a record type")?;
+        let i = fields
+            .iter()
+            .position(|e| e.0 == field)
+            .ok_or_else(|| format!("no field {field}"))?;
+        domains.push(self.shape(&under, s)?);
+        under.push(Some(s));
+        let value = Term::Bound { index: 0 };
+        let mut body = if let Some(parts) = self.components(&under, 1, &fields)? {
+            let (tail, _) = runtime_model::marker(&origin(&name))?;
+            dependent::project(&mut (), &parts, &tail, value, i)?
+        } else {
+            let p = self.product_of(&under, 1, &name, &fields)?;
+            runtime_model::project_at(&p.types, &p.families, value, i)?
+        };
+        for domain in domains.into_iter().rev() {
+            body = Term::Lam {
+                domain: Box::new(domain),
+                body: Box::new(body),
+            };
+        }
+        Ok((runtime_model::shift(&body, k, 0)?, args))
+    }
+
     fn field(&self, bound: &[Option<Shape>], inner: Tm, f: &str) -> Result<Term, String> {
         let (s, k) = self.shape_of(bound, inner)?;
+        if let ShapeView::Family { predicate } = self.st.shape_view(s) {
+            let (projector, indices) = self.family_projector(bound, k, inner, f, predicate)?;
+            let View::Field { t: owner, .. } = self.st.tm_view(inner) else {
+                return Err("a dependent snapshot outside its owner".into());
+            };
+            let (parent, _) = self.shape_of(bound, owner)?;
+            let (_, fields) = self
+                .record(parent)
+                .ok_or("a dependent snapshot outside its record")?;
+            let mut args = Vec::new();
+            for i in indices {
+                args.push(self.field(bound, owner, &fields[i].0)?);
+            }
+            args.push(self.tm(bound, inner)?);
+            return Ok(kapps(projector, args));
+        }
         if self.dependent_record(s)
             && let Some((name, fields)) = self.record(s)
             && let Some(parts) = self.components(bound, k, &fields)?
@@ -5675,6 +5812,7 @@ impl Lo<'_> {
     fn shape(&self, bound: &[Option<Shape>], s: Shape) -> Result<Term, String> {
         match self.st.shape_view(s) {
             ShapeView::Scalar { r#type } => self.tm(bound, r#type),
+            ShapeView::Family { .. } => Err("a dependent snapshot outside its record".into()),
             ShapeView::Proof { .. } => Err("a proof field outside its record".into()),
             ShapeView::Record { name, fields } => {
                 let fs = mk::parts_named(self.st, fields);
@@ -5747,6 +5885,9 @@ impl Lo<'_> {
                 .collect::<Result<Vec<_>, _>>()
         };
         let kind = match st.shape_view(s) {
+            ShapeView::Family { .. } => {
+                return Err("a dependent snapshot has no independent data model".into());
+            }
             ShapeView::Proof { .. } => {
                 return Err("a proof field has no independent data model".into());
             }

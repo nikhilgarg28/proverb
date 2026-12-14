@@ -1394,6 +1394,14 @@ def inRest (m : M Tm LT Unit) : M Tm LT Unit := tryCatch m fun e => throw e.here
 /-- Check child `i` of a statement, locating its errors (`CoreError.child`). -/
 def inChild (i : Nat) (m : M Tm LT Unit) : M Tm LT Unit := tryCatch m fun e => throw (e.here.child i)
 
+/-- A stored permission has the same conversion rule as an argument
+of a call. Its indices may refer to let-bound copies of the siblings
+used to check the field. Conversion never changes the authority. -/
+def fieldMatches (S : State Tm LT) (proofs : List Tm) (A B : CTy Tm LT) : Bool :=
+  O.convTy S.logic proofs A B || match A, B with
+    | .logical X, .logical Y => K.isPerm X && K.isPerm Y && O.conv S.logic [] X Y
+    | _, _ => false
+
 /-- `Checks`. -/
 def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm LT → M Tm LT Unit
   | .var x T s => do
@@ -1505,7 +1513,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let σ : Inst Tm LT := { terms }
     need (cs.all fun e =>
         match fs.lookup e.1, lf.lookup e.1 with
-        | some U, none => O.convTy S.logic [] e.2.1 (K.substTy σ U)
+        | some U, none => fieldMatches K O S [] e.2.1 (K.substTy σ U)
         | some (.logical B), some t =>
           match e.2.1 with
           | .logical A => !K.isPerm A && !K.isPerm B && O.hasType S.logic t (K.subst σ B)
@@ -1538,7 +1546,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       let σ : Inst Tm LT := { terms := (cs.map Prod.fst).zip ts }
       need (cs.all fun e =>
           match fs.lookup e.1 with
-          | some U => O.convTy S.logic proofs e.2.1 (K.substTy σ U)
+          | some U => fieldMatches K O S proofs e.2.1 (K.substTy σ U)
           | none => true)
         (err "core.check.pack" "a field's type is not its declared type at the fields' values")
       need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")

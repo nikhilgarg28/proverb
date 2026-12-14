@@ -833,6 +833,14 @@ def armState (S S1 : State Tm LT) (T : CTy Tm LT) (t : Tm) (h v : String)
       logic := S1.logic ++ armFacts K T t h v Us
       perms := S1.perms ++ armPerms K h Us }
 
+/-- When restoring a permission field, its logical indices can
+refer to a definition of the value in another field. Compare the
+permission in the same context as a transfer at a call. -/
+def FieldMatches (S : State Tm LT) (proofs : List Tm) (A B : CTy Tm LT) : Prop :=
+  K.convTy S.logic proofs A B ∨
+  ∃ X Y, A = .logical X ∧ B = .logical Y ∧ K.isPerm X = true ∧ K.isPerm Y = true ∧
+    K.conv S.logic [] X Y
+
 /-- The judgement `D; J; G; L |- s : R` (chapter 13, "Checking
 statements"); `R` is the current function's signature. -/
 inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
@@ -969,7 +977,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
         (f, (lf.lookup f).getD t) } : Inst Tm LT) →
       (∀ c ∈ cs, ∀ U, fs.lookup c.1 = some U →
         match lf.lookup c.1 with
-        | none => K.convTy S.logic [] c.2.1 (K.substTy σ U)
+        | none => FieldMatches K S [] c.2.1 (K.substTy σ U)
         | some t => ∃ A B, c.2.1 = .logical A ∧ U = .logical B ∧
           K.isPerm A = false ∧ K.isPerm B = false ∧ K.hasType S.logic t (K.subst σ B)) →
       S.canWrite K rp →
@@ -983,7 +991,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       cs.map Prod.fst = fs.map Prod.fst →
       Forall₂ (fun (c : String × CTy Tm LT × Content Tm LT) t => c.2.2 = .whole t) cs ts →
       (∀ c ∈ cs, ∀ U, fs.lookup c.1 = some U →
-        K.convTy S.logic proofs c.2.1
+        FieldMatches K S proofs c.2.1
           (K.substTy { terms := (cs.map Prod.fst).zip ts } U)) →
       S.canWrite K rp →
       Writes K D S rp (.whole (K.struct T ((cs.map Prod.fst).zip ts))) S1 →

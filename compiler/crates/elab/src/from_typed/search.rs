@@ -392,20 +392,46 @@ fn product_facts(st: &Store, place: c::TmTree, shape: c::Shape) -> Vec<(c::TmTre
     let mut facts = Vec::new();
     let mut data = Vec::new();
     for (name, s) in fields {
-        if let ShapeView::Proof { predicate } = st.shape_view(s) {
-            let mut prop = c::tree::tree(st, predicate);
-            for f in &data {
-                let T::Lam { body, .. } = prop else {
+        match st.shape_view(s) {
+            ShapeView::Proof { predicate } | ShapeView::Family { predicate } => {
+                let Some(prop) = super::holes::apply_fields(c::tree::tree(st, predicate), &data)
+                else {
                     return facts;
                 };
-                prop = super::holes::instantiate(&body, &field(*f));
+                if matches!(st.shape_view(s), ShapeView::Proof { .. }) {
+                    facts.push((field(name), prop));
+                } else if let T::ShapeTy {
+                    s: c::ShapeTree::Record { fields, .. },
+                } = prop
+                {
+                    // The argument of the inner proof is the permission's
+                    // saved field, not a sibling in the enclosing struct.
+                    let mut saved = Vec::new();
+                    for (f, shape) in fields {
+                        let value = T::Field {
+                            t: Box::new(field(name)),
+                            f,
+                        };
+                        match shape {
+                            c::ShapeTree::Proof { predicate } => {
+                                let Some(proof) = super::holes::apply_fields(*predicate, &saved)
+                                else {
+                                    return facts;
+                                };
+                                facts.push((value, proof));
+                            }
+                            c::ShapeTree::Family { .. } => {}
+                            _ => saved.push(value),
+                        }
+                    }
+                }
             }
-            facts.push((field(name), prop));
-        } else {
-            if matches!(st.shape_view(s), ShapeView::Record { .. }) {
-                facts.extend(product_facts(st, field(name), s));
+            other => {
+                if matches!(other, ShapeView::Record { .. }) {
+                    facts.extend(product_facts(st, field(name), s));
+                }
+                data.push(field(name));
             }
-            data.push(name);
         }
     }
     facts

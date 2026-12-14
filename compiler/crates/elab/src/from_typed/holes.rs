@@ -98,6 +98,9 @@ pub(super) fn map_shape(
         c::ShapeTree::Proof { predicate } => c::ShapeTree::Proof {
             predicate: Box::new(f(predicate)?),
         },
+        c::ShapeTree::Family { predicate } => c::ShapeTree::Family {
+            predicate: Box::new(f(predicate)?),
+        },
         c::ShapeTree::Scalar { r#type } => c::ShapeTree::Scalar {
             r#type: Box::new(f(r#type)?),
         },
@@ -426,4 +429,16 @@ pub(super) fn constants(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
         }
     }
     out
+}
+
+/// Instantiate a proof or dependent snapshot at the preceding data
+/// projections of the same owner, in declaration order.
+pub(super) fn apply_fields(mut family: c::TmTree, args: &[c::TmTree]) -> Option<c::TmTree> {
+    for arg in args {
+        let c::TmTree::Lam { body, .. } = family else {
+            return None;
+        };
+        family = instantiate(&body, arg);
+    }
+    Some(family)
 }

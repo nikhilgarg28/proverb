@@ -2748,6 +2748,9 @@ impl Types<'_> {
             {
                 self.project(e, base, field, s)
             }
+            // A runtime product stores the field's evidence in its
+            // snapshot. This read requires the owner to be whole.
+            K::Field { .. } if matches!(self.d.ty(e.ty), t::Ty::Proof(_)) => self.snapshot(e, s),
             // A value of a type parameter is read as its model; a logic
             // fn's own parameter is its binder.
             K::Use { place, .. } if matches!(self.d.ty(e.ty), t::Ty::Param(_)) => {
@@ -3273,10 +3276,16 @@ impl Types<'_> {
                                 );
                             };
                             if s.any_var(&|x| d.fields.iter().any(|(f, _)| x == f)) {
-                                return unsupported(
-                                    node,
-                                    "a permission snapshot depending on a sibling",
-                                );
+                                if s.any_var(&|x| {
+                                    d.fields.iter().any(|(f, _)| x == f)
+                                        && !data.iter().any(|(f, _)| x == f)
+                                }) {
+                                    return unsupported(
+                                        node,
+                                        "a permission depending on an unavailable field",
+                                    );
+                                }
+                                return Ok((f.clone(), c::tree::family_shape(&data, s)));
                             }
                             data.push((f.clone(), s.clone()));
                             return Ok((f.clone(), s));

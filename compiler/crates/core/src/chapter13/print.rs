@@ -103,6 +103,7 @@ fn t_closed(t: &TTm) -> bool {
 fn shape_closed(s: &TShape) -> bool {
     match s {
         TShape::Proof { predicate } => t_closed(predicate),
+        TShape::Family { predicate } => t_closed(predicate),
         TShape::Scalar { r#type } => t_closed(r#type),
         TShape::Record { fields, .. }
         | TShape::Enum {
@@ -184,6 +185,7 @@ fn t_atom(t: &TTm) -> String {
 fn t_shape(s: &TShape) -> String {
     match s {
         TShape::Proof { predicate } => format!("proof({})", t_atom(predicate)),
+        TShape::Family { predicate } => format!("family({})", t_atom(predicate)),
         TShape::Scalar { r#type } => t_atom(r#type),
         TShape::Record { name, .. } | TShape::Enum { name, .. } => name.clone(),
     }

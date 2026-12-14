@@ -3189,6 +3189,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
+    /// A permission taken from a field can carry a let-bound copy
+    /// of a sibling index. Check the same conversion as at a call
+    /// against the actual fields, including every identity index.
+    fn field_matches(&mut self, s: &State, actual: &Ty, expected: &Ty) -> bool {
+        self.k.conv_ty(self.st, actual, expected)
+            || matches!((actual, expected),
+                (Ty::Logical { ty: a }, Ty::Logical { ty: b })
+                    if self.k.is_perm(a) && self.k.is_perm(b)
+                        && self.k.conv(self.st, &s.logic, a, b))
+    }
+
     /// One statement of `Checks`: `None` when the statement ends its chain,
     /// otherwise the state its rest is checked in, and the rest.
     fn step<'s>(
@@ -3561,7 +3572,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         |(((_, actual, _), (f, declared)), (_, term))| {
                             if lookup(logical, f.as_str()).is_none() {
                                 let want = k.subst_ty(self.st, &inst, declared);
-                                return k.conv_ty(self.st, actual, &want);
+                                return self.field_matches(&s, actual, &want);
                             }
                             let (Ty::Logical { ty: old }, Ty::Logical { ty: new }) =
                                 (actual, declared)
@@ -3642,7 +3653,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     cs.iter().all(|e| match lookup(&fs, e.0.as_str()) {
                         Some(u) => {
                             let w = k.subst_ty(self.st, &inst, u);
-                            k.conv_ty(self.st, &e.1, &w)
+                            self.field_matches(&s, &e.1, &w)
                         }
                         None => true,
                     }),

@@ -336,6 +336,7 @@ example : FnChecks toy decls cellSig roundTrip := by
   · exact .cons (by simp; rfl) (.cons (by simp; rfl) .nil)
   · intro c hc U hU
     simp at hc
+    apply Or.inl
     rcases hc with rfl | rfl <;> simp [tok, List.lookup] at hU <;> subst hU <;> side
   · side
   · exact ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩

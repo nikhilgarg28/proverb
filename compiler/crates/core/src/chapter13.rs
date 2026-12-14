@@ -147,6 +147,10 @@ pub enum ShapeTree {
     Proof {
         predicate: Box<TmTree>,
     },
+    /// A data field whose type is a family over previous independent data.
+    Family {
+        predicate: Box<TmTree>,
+    },
     Scalar {
         r#type: Box<TmTree>,
     },

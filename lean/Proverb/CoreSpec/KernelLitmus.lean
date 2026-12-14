@@ -2650,6 +2650,41 @@ def receiptField (name rhs expect : String) : TraitCase :=
   let body := retTrue [.term (apps (c "Eq.refl" [1]) [boolTy, read "a"])]
   { name, expect, impls := [], sig, body, records := [r], structs := [holder] }
 
+/-- The evidence in a permission can depend on a runtime sibling.
+The outer index and the inner saved value must come from one owner. -/
+def indexedReceipt (name rhs expect : String) : TraitCase :=
+  let r : PermRecord :=
+    { name := "Receipt", linear := true, indices := [("row", boolTy)], values := [("saved", boolTy)]
+      fields := [("same", .ty (eq boolTy (v "saved") (v "row")))] }
+  let holder : StructDecl :=
+    { name := "Holder", linear := true,
+      fields := [("key", .bool), ("receipt", .logical (r.type [v "key"]))] }
+  let h : Ty := .named "Holder" [] []
+  let read f := KTm.field (.field (v "a") "receipt") f
+  let sig : Sig :=
+    { params := [("a", .shr, h), ("b", .shr, h)], ret := .owned .bool
+      gives := [("same", .ty (eq boolTy (read "saved") (.field (v rhs) "key")))] }
+  { name, expect, impls := [], sig, body := retTrue [.term (read "same")],
+    records := [r], structs := [holder] }
+
+/-- Packing compares a permission with the declared field at the
+actual sibling value, including reduction of the saved index. -/
+def packReceipt (name rhs expect : String) : TraitCase :=
+  let r : PermRecord := { name := "Receipt", linear := true, indices := [("row", boolTy)] }
+  let holder : StructDecl :=
+    { name := "Holder", linear := true,
+      fields := [("key", .bool), ("receipt", .logical (r.type [v "key"]))] }
+  let h : Ty := .named "Holder" [] []
+  let saved := KTm.app (.lam boolTy (.bound 0)) (v rhs)
+  let sig : Sig :=
+    { params := [("a", .val, .bool), ("b", .val, .bool)], ret := .owned h
+      needs := [{name := "ticket", ty := r.type [saved], perm := true}] }
+  let p : Place KTm KTy := .loc "holder"
+  let body := Stmt.var "holder" h <| .unpack p <|
+    .assign (.field p "key") (.use (.copy (.loc "a"))) <|
+    .put (.field p "receipt") "ticket" <| .pack p [] <| .ret (.move p) []
+  { name, expect, impls := [], sig, body, records := [r], structs := [holder] }
+
 /-- A proof-only receipt has no observable state beyond its indices.
 Reading even that snapshot checks the binding before constructing
 the unique empty value. A stateful receipt keeps its actual fields. -/
@@ -2806,6 +2841,10 @@ def borrowCarrier (name witness expect : String) : TraitCase :=
   {name, expect, impls := [], sig, body, records := [r]}
 
 def wrappedCases : List TraitCase := [
+  packReceipt "pack reduces a permission index at the stored key" "a" "ok",
+  packReceipt "pack rejects a different key after reduction" "b" "core.check.pack",
+  indexedReceipt "a permission proof refers to its owner's key" "a" "ok",
+  indexedReceipt "a permission proof cannot borrow another key" "b" "core.check.join",
   receiptField "a runtime owner retains its permission state" "a" "ok",
   receiptField "a different owner has its own permission state" "b" "core.check.join",
   borrowCarrier "a borrowed deed keeps its generic charter witness" "w" "ok",

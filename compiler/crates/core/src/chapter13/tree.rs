@@ -583,6 +583,9 @@ impl Shape {
             Shape::Proof { predicate } => Shape::Proof {
                 predicate: Box::new(predicate.fill(fs)),
             },
+            Shape::Family { predicate } => Shape::Family {
+                predicate: Box::new(predicate.fill(fs)),
+            },
             Shape::Scalar { r#type } => Shape::Scalar {
                 r#type: Box::new(r#type.fill(fs)),
             },
@@ -605,7 +608,7 @@ impl Shape {
 
     fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
         match self {
-            Shape::Proof { predicate } => predicate.holes_into(out),
+            Shape::Proof { predicate } | Shape::Family { predicate } => predicate.holes_into(out),
             Shape::Scalar { r#type } => r#type.holes_into(out),
             Shape::Record { fields, .. }
             | Shape::Enum {
@@ -623,6 +626,9 @@ impl Shape {
     fn replace_vars(&self, depth: u32, names: &[(String, Shape)], s: &[(String, Tm)]) -> Shape {
         match self {
             Shape::Proof { predicate } => Shape::Proof {
+                predicate: Box::new(predicate.replace_vars(depth, names, s)),
+            },
+            Shape::Family { predicate } => Shape::Family {
                 predicate: Box::new(predicate.replace_vars(depth, names, s)),
             },
             Shape::Scalar { r#type } => Shape::Scalar {
@@ -647,7 +653,7 @@ impl Shape {
 
     pub fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
         match self {
-            Shape::Proof { predicate } => predicate.any_var(p),
+            Shape::Proof { predicate } | Shape::Family { predicate } => predicate.any_var(p),
             Shape::Scalar { r#type } => r#type.any_var(p),
             Shape::Record { fields, .. }
             | Shape::Enum {
@@ -693,11 +699,22 @@ pub fn proof_shape(data: &[(String, Shape)], prop: &Tm) -> Option<Shape> {
     if !prop.any_var(&|x| data.iter().any(|(f, _)| f == x)) {
         return None;
     }
+    Some(Shape::Proof {
+        predicate: close_over(data, prop),
+    })
+}
+
+/// A snapshot whose proof fields depend on earlier runtime data.
+pub fn family_shape(data: &[(String, Shape)], shape: Shape) -> Shape {
+    Shape::Family {
+        predicate: close_over(data, &Tm::ShapeTy { s: shape }),
+    }
+}
+
+fn close_over(data: &[(String, Shape)], prop: &Tm) -> Box<Tm> {
     let mut body = prop.replace_vars(0, data, &[]);
     for (_, s) in data.iter().rev() {
         body = lam(Tm::ShapeTy { s: s.clone() }, body);
     }
-    Some(Shape::Proof {
-        predicate: Box::new(body),
-    })
+    Box::new(body)
 }

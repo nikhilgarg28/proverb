@@ -90,6 +90,7 @@ pub mod tag {
     pub const SHAPE_ENUM: u32 = 50;
     pub const SHAPE_PART: u32 = 51;
     pub const SHAPE_PROOF: u32 = 52;
+    pub const SHAPE_FAMILY: u32 = 53;
 }
 
 /// What a node is: a term, a shape, or a shape's named part.
@@ -104,7 +105,7 @@ pub enum Sort {
 pub fn sort(tag: u32) -> Option<Sort> {
     match tag {
         1..=8 | 32..=43 => Some(Sort::Term),
-        48..=50 | tag::SHAPE_PROOF => Some(Sort::Shape),
+        48..=50 | tag::SHAPE_PROOF | tag::SHAPE_FAMILY => Some(Sort::Shape),
         51 => Some(Sort::Part),
         _ => None,
     }
@@ -148,7 +149,7 @@ fn ops(t: u32) -> Option<[Op; 3]> {
         tag::VARIANT => [S, Sym, Ids(Sort::Term)],
         tag::IS_BOOL => [T, Bool, Unused],
         tag::SHAPE_TY => [S, Unused, Unused],
-        tag::SHAPE_SCALAR | tag::SHAPE_PROOF => [T, Unused, Unused],
+        tag::SHAPE_SCALAR | tag::SHAPE_PROOF | tag::SHAPE_FAMILY => [T, Unused, Unused],
         tag::CASES => [S, T, Ids(Sort::Term)],
         tag::MODEL => [T, T, Unused],
         tag::HOLE => [Num, Unused, Unused],

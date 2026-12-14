@@ -92,6 +92,9 @@ inductive Shape where
   | scalar (type : KTm)
   /-- A proof field, closed over the preceding data fields in order. -/
   | proof (predicate : KTm)
+  /-- A snapshot type varying over the preceding independent data.
+  Unlike a proof, its result lives in Type. -/
+  | family (predicate : KTm)
   | record (name : String) (fields : Fields)
   /-- An enum: each variant with the record shape of its payload. -/
   | enum (name : String) (variants : Fields)
@@ -154,6 +157,7 @@ def KTms.key : KTms → String
 def Shape.key : Shape → String
   | .scalar A => s!"(scalar {A.key})"
   | .proof A => s!"(proof {A.key})"
+  | .family A => s!"(family {A.key})"
   | .record n fs => s!"(record {keyName n}{fs.key})"
   | .enum n fs => s!"(enum {keyName n}{fs.key})"
 def Fields.key : Fields → String
@@ -212,6 +216,7 @@ def KTms.subst (σ : List (String × KTm)) : KTms → KTms
 def Shape.subst (σ : List (String × KTm)) : Shape → Shape
   | .scalar A => .scalar (A.subst σ)
   | .proof A => .proof (A.subst σ)
+  | .family A => .family (A.subst σ)
   | .record n fs => .record n (fs.subst σ)
   | .enum n vs => .enum n (vs.subst σ)
 def Fields.subst (σ : List (String × KTm)) : Fields → Fields
@@ -239,6 +244,7 @@ def KTms.anyVar (p : String → Bool) : KTms → Bool
 def Shape.anyVar (p : String → Bool) : Shape → Bool
   | .scalar A => A.anyVar p
   | .proof A => A.anyVar p
+  | .family A => A.anyVar p
   | .record _ fs | .enum _ fs => fs.anyVar p
 def Fields.anyVar (p : String → Bool) : Fields → Bool
   | .nil => false
@@ -265,6 +271,7 @@ def KTms.loose (d : Nat) : KTms → Bool
 def Shape.loose (d : Nat) : Shape → Bool
   | .scalar A => A.loose d
   | .proof A => A.loose d
+  | .family A => A.loose d
   | .record _ fs | .enum _ fs => fs.loose d
 def Fields.loose (d : Nat) : Fields → Bool
   | .nil => false
@@ -296,6 +303,7 @@ def KTms.lift (k c : Nat) : KTms → KTms
 def Shape.lift (k c : Nat) : Shape → Shape
   | .scalar A => .scalar (A.lift k c)
   | .proof A => .proof (A.lift k c)
+  | .family A => .family (A.lift k c)
   | .record n fs => .record n (fs.lift k c)
   | .enum n vs => .enum n (vs.lift k c)
 def Fields.lift (k c : Nat) : Fields → Fields
@@ -330,6 +338,7 @@ def KTms.bindData (xs : List String) (c : Nat) : KTms → KTms
 def Shape.bindData (xs : List String) (c : Nat) : Shape → Shape
   | .scalar A => .scalar (A.bindData xs c)
   | .proof A => .proof (A.bindData xs c)
+  | .family A => .family (A.bindData xs c)
   | .record n fs => .record n (fs.bindData xs c)
   | .enum n vs => .enum n (vs.bindData xs c)
 def Fields.bindData (xs : List String) (c : Nat) : Fields → Fields
@@ -368,6 +377,7 @@ partial def KTms.abstr (p : String → Bool) : KTms → StateM (List KTm) KTms
 partial def Shape.abstr (p : String → Bool) : Shape → StateM (List KTm) Shape
   | .scalar A => return .scalar (← A.abstr p)
   | .proof A => return .proof (← A.abstr p)
+  | .family A => return .family (← A.abstr p)
   | .record n fs => return .record n (← fs.abstr p)
   | .enum n fs => return .enum n (← fs.abstr p)
 partial def Fields.abstr (p : String → Bool) : Fields → StateM (List KTm) Fields
@@ -400,6 +410,7 @@ def KTms.fill (σ : List (Nat × KTm)) : KTms → KTms
 def Shape.fill (σ : List (Nat × KTm)) : Shape → Shape
   | .scalar A => .scalar (A.fill σ)
   | .proof A => .proof (A.fill σ)
+  | .family A => .family (A.fill σ)
   | .record n fs => .record n (fs.fill σ)
   | .enum n vs => .enum n (vs.fill σ)
 def Fields.fill (σ : List (Nat × KTm)) : Fields → Fields
@@ -429,6 +440,7 @@ def KTms.holes : KTms → List (Nat × Option String)
 def Shape.holes : Shape → List (Nat × Option String)
   | .scalar A => A.holes
   | .proof A => A.holes
+  | .family A => A.holes
   | .record _ fs | .enum _ fs => fs.holes
 def Fields.holes : Fields → List (Nat × Option String)
   | .nil => []
@@ -1789,10 +1801,15 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
     let mut data : List (String × Shape) := []
     for (f, t) in fields do
       let s ← shapeOfTy P fuel t
-      -- A permission's indices can use siblings. Its snapshot, unlike
-      -- a proof family below, has no binder for those siblings.
+      -- Close any evidence about the stored permission over the
+      -- actual earlier data, before a caller can supply the same names.
       if let .logical (.perm ..) := t then
-        if s.anyVar (fun x => fields.any (·.1 == x)) then return ← none
+        if s.anyVar (fun x => fields.any (·.1 == x)) then
+          guard (!s.anyVar (fun x => fields.any (·.1 == x) && !data.any (·.1 == x)))
+          let body := (KTm.shapeTy s).bindData (data.map Prod.fst) 0
+          let ty := data.foldr (fun (_, a) b => KTm.lam (.shapeTy a) b) body
+          shapes := shapes ++ [(f, .family ty)]
+          continue
       if let .logical (.ty prop) := t then
         if prop.anyVar (fun x => data.any (·.1 == x)) then
           let body := prop.bindData (data.map Prod.fst) 0
@@ -2047,15 +2064,16 @@ the preceding data. Pairing the latter at universe zero retains its exact
 evidence without turning a proposition into a data type. -/
 private structure Component where
   proof : Bool
+  dependent : Bool
   term : KTerm
 
 private def Component.domain (f : Component) (depth : Nat) (xs : List KTerm) : KTerm :=
-  kapps (RuntimeModel.shift depth f.term) (if f.proof then xs else [])
+  kapps (RuntimeModel.shift depth f.term) (if f.dependent then xs else [])
 
 private def Component.levels (f : Component) : List Nat := [if f.proof then 0 else 1, 1]
 
 private def Component.more (f : Component) (xs : List KTerm) (x : KTerm) :=
-  if f.proof then xs else xs ++ [x]
+  if f.dependent then xs else xs ++ [x]
 
 private def recordType (tail : KTerm) (depth : Nat) (xs : List KTerm) : List Component → KTerm
   | [] => RuntimeModel.shift depth tail
@@ -2085,6 +2103,27 @@ private def recordField (tail : KTerm) (xs : List KTerm) (t : KTerm) (i : Nat) :
     if i == 0 then pure x
     else recordField tail (f.more xs x) (kapps (kc "PSigma.snd" f.levels) args) (i-1) fs
 
+/-- Project inside a dependent snapshot by applying a checked
+projection to the exact same preceding fields as the record type.
+The lambdas also keep projections under outer binders scoped. -/
+private def familyProjection (L : List (String × KTy)) (bound : List (Option Shape))
+    (t : KTm) (f : String) (ty : KTm) : Except String KTm := do
+  let .field owner name := t | throw "a dependent snapshot outside its owner"
+  let .record _ fs ← shapeOf L bound owner | throw "a dependent snapshot outside its record"
+  let args := (fs.toList.takeWhile (·.1 != name)).filterMap fun (g, s) =>
+    match s with
+    | .proof _ | .family _ => none
+    | _ => some (KTm.field owner g)
+  let mut ds := []
+  let mut body := ty
+  for _ in args do
+    let .lam d b := body | throw "a dependent snapshot with the wrong arity"
+    ds := d :: ds
+    body := b
+  let .shapeTy (.record ..) := body | throw "a dependent snapshot without a record type"
+  let project := KTm.lam body (.field (.bound 0) f)
+  return .app (apps (ds.foldl (fun b d => .lam d b) project) args) t
+
 mutual
 partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     KTm → Except String KTerm
@@ -2099,7 +2138,10 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
     return .letE (← lower inds L names bound A) (← lower inds L names bound v) (← lower inds L names (bound ++ [A.shape?]) b)
   | .nat n => pure (.nat (toString n))
   | .field t f => do
-    let .record n fs ← shapeOf L bound t | throw s!"a field {f} of a value that is not a struct"
+    let shape ← shapeOf L bound t
+    if let .family ty := shape then
+      return ← lower inds L names bound (← familyProjection L bound t f ty)
+    let .record n fs := shape | throw s!"a field {f} of a value that is not a struct"
     let some i := fs.toList.findIdx? (·.1 == f) | throw s!"no field {f}"
     let types ← components inds L names bound fs
     recordField (RuntimeModel.marker { name := n }).1 [] (← lower inds L names bound t) i types
@@ -2151,11 +2193,13 @@ private partial def components (inds : List ProofKernel.Inductive) (L : List (St
     (names : List String) (bound : List (Option Shape)) (fs : Fields) : Except String (List Component) :=
   fs.toList.mapM fun (_, s) => do
     match s with
-    | .proof p => return ⟨true, ← lower inds L names bound p⟩
-    | _ => return ⟨false, ← lowerShape inds L names bound s⟩
+    | .proof p => return ⟨true, true, ← lower inds L names bound p⟩
+    | .family p => return ⟨false, true, ← lower inds L names bound p⟩
+    | _ => return ⟨false, false, ← lowerShape inds L names bound s⟩
 partial def lowerShape (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     Shape → Except String KTerm
   | .proof _ => throw "a proof field outside its record"
+  | .family _ => throw "a dependent snapshot outside its record"
   | .scalar A => lower inds L names bound A
   | .record n fs => do
     let types ← components inds L names bound fs
@@ -2167,6 +2211,7 @@ partial def lowerShape (inds : List ProofKernel.Inductive) (L : List (String × 
 partial def lowered (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     Shape → Except String EnumModel.Lowered
   | .proof _ => throw "a proof field has no independent data model"
+  | .family _ => throw "a dependent snapshot has no independent data model"
   -- Substituting a structural type for a generic parameter leaves its
   -- snapshot type in the parameter's scalar slot. Recover the structure
   -- before mapping the fields to their models.

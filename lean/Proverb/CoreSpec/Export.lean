@@ -140,6 +140,7 @@ partial def KTm.toJson : KTm → Json
   | .now id x => tagged "now" [("id", id), ("x", x)]
 partial def Shape.toJson : Shape → Json
   | .proof A => tagged "proof" [("predicate", A.toJson)]
+  | .family A => tagged "family" [("predicate", A.toJson)]
   | .scalar A => tagged "scalar" [("type", A.toJson)]
   | .record n fs =>
     tagged "record" [("name", n), ("fields", Json.arr

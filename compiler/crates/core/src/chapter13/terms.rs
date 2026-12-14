@@ -129,6 +129,7 @@ pub enum View {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShapeView {
     Proof { predicate: TmId },
+    Family { predicate: TmId },
     Scalar { r#type: TmId },
     Record { name: Sym, fields: Parts },
     Enum { name: Sym, variants: Parts },
@@ -276,6 +277,7 @@ impl Terms for Store {
     fn shape(&mut self, v: ShapeView) -> ShapeId {
         let n = match v {
             ShapeView::Proof { predicate } => node(tag::SHAPE_PROOF, [predicate.0.0, 0, 0]),
+            ShapeView::Family { predicate } => node(tag::SHAPE_FAMILY, [predicate.0.0, 0, 0]),
             ShapeView::Scalar { r#type } => node(tag::SHAPE_SCALAR, [r#type.0.0, 0, 0]),
             ShapeView::Record { name, fields } => node(tag::SHAPE_RECORD, [name.0, fields.0.0, 0]),
             ShapeView::Enum { name, variants } => node(tag::SHAPE_ENUM, [name.0, variants.0.0, 0]),
@@ -288,6 +290,9 @@ impl Terms for Store {
         let [a, b, _] = n.ops;
         match n.tag {
             tag::SHAPE_PROOF => ShapeView::Proof {
+                predicate: TmId(Id(a)),
+            },
+            tag::SHAPE_FAMILY => ShapeView::Family {
                 predicate: TmId(Id(a)),
             },
             tag::SHAPE_SCALAR => ShapeView::Scalar {
@@ -596,6 +601,10 @@ pub fn intern_shape(s: &mut Store, sh: &Shape) -> Result<ShapeId, String> {
             let predicate = intern(s, predicate)?;
             s.shape(ShapeView::Proof { predicate })
         }
+        Shape::Family { predicate } => {
+            let predicate = intern(s, predicate)?;
+            s.shape(ShapeView::Family { predicate })
+        }
         Shape::Scalar { r#type } => {
             let r#type = intern(s, r#type)?;
             s.shape(ShapeView::Scalar { r#type })
@@ -696,6 +705,9 @@ pub fn unfold_shape(s: &Store, sh: ShapeId) -> Shape {
     };
     match s.shape_view(sh) {
         ShapeView::Proof { predicate } => Shape::Proof {
+            predicate: Box::new(unfold(s, predicate)),
+        },
+        ShapeView::Family { predicate } => Shape::Family {
             predicate: Box::new(unfold(s, predicate)),
         },
         ShapeView::Scalar { r#type } => Shape::Scalar {

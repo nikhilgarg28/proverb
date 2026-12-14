@@ -6,6 +6,7 @@ use proverb_store::terms::Id;
 
 pub(crate) enum Component {
     Data(Term),
+    Family(Term),
     Proof(Term),
 }
 
@@ -43,14 +44,14 @@ impl Build for CheckedLogicEnv {
 impl Component {
     fn levels(&self) -> &'static [u32] {
         match self {
-            Self::Data(_) => &[1, 1],
+            Self::Data(_) | Self::Family(_) => &[1, 1],
             Self::Proof(_) => &[0, 1],
         }
     }
     fn domain<B: Build>(&self, b: &mut B, depth: u32, data: &[B::Value]) -> Result<B::Value> {
         match self {
             Self::Data(t) => b.apply(shift(t, depth, 0)?, []),
-            Self::Proof(p) => {
+            Self::Proof(p) | Self::Family(p) => {
                 let pred = b.apply(shift(p, depth, 0)?, [])?;
                 Ok(data.iter().cloned().fold(pred, |f, a| b.app(f, a)))
             }

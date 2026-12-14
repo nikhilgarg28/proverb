@@ -3,7 +3,7 @@
 //! checks the actual place, mode and substituted contract type.
 
 use super::{
-    Body, R, SourceError, Types, Unsupported, c, holes, local_names, logic, t, unsupported,
+    Body, Col, R, SourceError, Types, Unsupported, c, holes, local_names, logic, t, unsupported,
 };
 
 /// A declared type before index substitution. Include the hidden
@@ -222,7 +222,12 @@ impl Body<'_> {
                     _ if let Some(id) =
                         self.copied_pointer(arg).or_else(|| logic::named_local(arg)) =>
                     {
-                        c::tree::var(&self.local(id))
+                        let name = self
+                            .field_indices
+                            .get(&id)
+                            .cloned()
+                            .unwrap_or_else(|| self.local(id));
+                        c::tree::var(&name)
                     }
                     _ => self.tys.snapshot(arg, &mut scope)?,
                 };
@@ -270,6 +275,41 @@ impl Body<'_> {
         Ok(field_loan(self.st, &self.tys, &self.seg.flow.records, e)?.map(|l| l.arg))
     }
 
+    /// A local bound in the body has no logical entry binder. Freeze
+    /// its index while the owner is still whole, before taking any
+    /// sibling. Do not attach a branch-local binder to an outer alias.
+    fn field_index(
+        &mut self,
+        place: &c::Place,
+        field: &str,
+        pat: &t::Pat,
+        local: t::LocalId,
+    ) -> R<String> {
+        let source = self.pointer_copies.get(&local).copied().unwrap_or(local);
+        if let Some(index) = self.field_indices.get(&source) {
+            return Ok(index.clone());
+        }
+        if matches!(&self.tys.d.kind, t::DeclKind::Fn(f)
+            if f.params.iter().any(|p| p.local == source && p.mode != t::Mode::Mut)
+                && !self.locals[source.0 as usize].mutable)
+        {
+            return Ok(self.local(source));
+        }
+        let p = c::Place::Field {
+            p: Box::new(place.clone()),
+            f: field.into(),
+        };
+        let Some(value) = self.place_snapshot(&p) else {
+            return unsupported(pat.node, "the snapshot of a permission index");
+        };
+        let ty = self.tys.snapshot_type(pat.node, pat.ty)?;
+        let index = self.fresh("field");
+        self.let_fact(index.clone(), &ty, &value);
+        self.pointer_copies.remove(&local);
+        self.field_indices.insert(local, index.clone());
+        Ok(index)
+    }
+
     /// An owned destructuring binding takes each permission out at
     /// its current indices. Substitute the names bound by the pattern
     /// for sibling references in the declaration, including renamings.
@@ -277,11 +317,12 @@ impl Body<'_> {
     /// independently from the actual field at Take.
     pub(super) fn take_fields(
         &mut self,
-        node: t::NodeId,
+        pattern: &t::Pat,
         init: &t::Expr,
         place: c::Place,
         fields: &[(String, t::Pat)],
     ) -> R<()> {
+        let node = pattern.node;
         let owner = init.ty;
         let t::Ty::Adt { path, args, .. } = self.tys.d.ty(owner) else {
             return unsupported(node, "a permission in a non-struct pattern");
@@ -308,15 +349,20 @@ impl Body<'_> {
                 return unsupported(pat.node, "a nested pattern with a permission field");
             };
             let name = self.local(local);
-            let mut source = local;
             if !self.locals[local.0 as usize].mutable
                 && let Some(owner) = logic::named_local(init)
                 && let Some(&p) = self.pointer_fields.get(&(owner, field.clone()))
             {
                 self.pointer_copies.insert(local, p);
-                source = p;
             }
-            subst.push((field.clone(), c::tree::var(&self.local(source))));
+            let used = decl.fields.iter().any(|(_, ty)| {
+                matches!(ty, c::Ty::Logical { ty: c::LogicalTy::Perm { indices, .. } }
+                    if indices.iter().any(|i| i.any_var(self.st, &|x| field == x)))
+            });
+            if used {
+                let index = self.field_index(&place, field, pat, local)?;
+                subst.push((field.clone(), c::tree::var(&index)));
+            }
             bindings.push((field, pat, local, name));
         }
         let c::Ty::Named { indices, .. } = self.tys.ty(self.st, node, owner)? else {
@@ -325,6 +371,14 @@ impl Body<'_> {
         for (name, value) in decl.indices.iter().zip(indices) {
             subst.push((name.clone(), c::tree::tree(self.st, value)));
         }
+        self.open_product(&Col {
+            place: place.clone(),
+            by_value: true,
+            ty: init.ty,
+            pat: pattern,
+            known: None,
+            copied: false,
+        })?;
         for (field, pat, local, x) in bindings {
             let p = c::Place::Field {
                 p: Box::new(place.clone()),

@@ -108,6 +108,7 @@ partial def atom (t : KTm) : String :=
 /-- A snapshot type: the term of a scalar's type, or a declaration's name. -/
 partial def shape : Shape → String
   | .proof A => "proof(" ++ atom A ++ ")"
+  | .family A => "family(" ++ atom A ++ ")"
   | .scalar A => atom A
   | .record n _ => n
   | .enum n _ => n

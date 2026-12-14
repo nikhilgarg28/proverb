@@ -1992,3 +1992,28 @@ widths. It reported 46,406 types on each, 769 and 768 errors
 respectively and zero disagreements. The tool still reports
 unsupported functions within the corpus. This is a comparison
 of the judgments it covers.
+
+### Stored proofs and restoration
+
+All 137 partial-value and replay tests passed on 24fa5fe7. With the
+next changes a permission's snapshot type can depend on earlier
+runtime fields. A range's length proof, for example, depends on the
+two endpoints of that very owner. Core abstracts the fields when
+forming the type and projects evidence at those same fields, even
+under another binder. The driver accepted both the generic example
+and its specialization. Substituting another field or another owner
+failed with P0312.
+
+An owned binding now saves the required indices before destructuring.
+Taking a snapshot after destructuring was rejected by the whole-value
+check, including in the existing renamed-seat test. Packing now uses
+the same kernel conversion as passing a permission at a call. Before
+that change the model rejected even a reducible expression for the
+stored key. It now accepts the expression and still rejects a different
+key. No equal-address shortcut or unchecked equation is involved.
+
+The full Lean export of 882 cases matched the checked-in programs.
+The two additional pack examples were generated with the same
+fixture and listing exporters. The Lean build completed all 268 jobs.
+All 13 Chapter 13 unit tests passed, including checking, printing and
+round-tripping all 884 programs after updating the independent count.

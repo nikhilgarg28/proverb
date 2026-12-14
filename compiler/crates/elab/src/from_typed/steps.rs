@@ -163,19 +163,46 @@ impl Types<'_> {
                     .collect::<Vec<_>>();
                 Some(holes::subst_under(shape, &args))
             }
-            c::TmTree::Field { t, f } if f.starts_with(SAVED) => {
+            c::TmTree::Now { x, .. } => {
+                let t::DeclKind::Fn(fun) = &self.d.kind else {
+                    return None;
+                };
+                let index = super::local_names(fun).iter().position(|name| name == x)?;
+                let local = &fun.locals[index];
+                self.snapshot_type(local.node, local.ty).ok()
+            }
+            c::TmTree::Field { t, f } => {
                 let c::TmTree::ShapeTy {
                     s: c::ShapeTree::Record { fields, .. },
                 } = self.record_shape(st, live, t)?
                 else {
                     return None;
                 };
-                let (_, c::ShapeTree::Scalar { r#type }) =
-                    fields.into_iter().find(|(name, _)| name == f)?
-                else {
-                    return None;
-                };
-                Some(*r#type)
+                let mut preceding = Vec::new();
+                for (name, shape) in fields {
+                    if &name == f {
+                        return match shape {
+                            c::ShapeTree::Scalar { r#type } if f.starts_with(SAVED) => {
+                                Some(*r#type)
+                            }
+                            c::ShapeTree::Record { .. } => Some(c::TmTree::ShapeTy { s: shape }),
+                            c::ShapeTree::Family { predicate } => {
+                                holes::apply_fields(*predicate, &preceding)
+                            }
+                            _ => None,
+                        };
+                    }
+                    if !matches!(
+                        shape,
+                        c::ShapeTree::Proof { .. } | c::ShapeTree::Family { .. }
+                    ) {
+                        preceding.push(c::TmTree::Field {
+                            t: t.clone(),
+                            f: name,
+                        });
+                    }
+                }
+                None
             }
             _ => None,
         }
@@ -198,26 +225,32 @@ impl Types<'_> {
         else {
             return None;
         };
-        let (_, c::ShapeTree::Proof { predicate }) =
-            fields.into_iter().find(|(field, _)| field == f)?
-        else {
+        let at = fields.iter().position(|(field, _)| field == f)?;
+        let c::ShapeTree::Proof { predicate } = &fields[at].1 else {
             return None;
         };
-        let data = &self.env.records.get(&name)?.values;
-        let mut prop = *predicate;
-        for (field, _) in data {
-            let c::TmTree::Lam { body, .. } = prop else {
-                return None;
-            };
-            prop = holes::instantiate(
-                &body,
-                &c::TmTree::Field {
-                    t: t.clone(),
-                    f: field.clone(),
-                },
-            );
-        }
-        Some(prop)
+        let project = |field: &String| c::TmTree::Field {
+            t: t.clone(),
+            f: field.clone(),
+        };
+        let args = if let Some(record) = self.env.records.get(&name) {
+            record
+                .values
+                .iter()
+                .map(|(field, _)| project(field))
+                .collect::<Vec<_>>()
+        } else {
+            // A runtime struct binds only preceding independent data
+            // when closing a proof field (Kernel.shapeOfTy).
+            fields[..at]
+                .iter()
+                .filter_map(|(field, shape)| match shape {
+                    c::ShapeTree::Proof { .. } | c::ShapeTree::Family { .. } => None,
+                    _ => Some(project(field)),
+                })
+                .collect()
+        };
+        holes::apply_fields(*predicate.clone(), &args)
     }
 
     pub(super) fn is_step_call(&self, e: &t::Expr) -> bool {

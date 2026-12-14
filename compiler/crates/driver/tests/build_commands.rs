@@ -11161,6 +11161,37 @@ fn overlap(v: &mut Owner<u32>) { conflict(v.ptr, &mut v.empty, &v.empty); }"#,
 }
 
 #[test]
+fn partial_values_storage_proofs_follow_their_owners_and_fields() {
+    let w = Workspace::new();
+    let owner = r#"#[derive(!Discard)]
+perm Claim<T: ?Discard>(row: Nat) { saved: Nat, data: Snap<T>, check: @(saved === row) }
+#[derive(!Discard)]
+struct Header<T: ?Discard> { n: u32, first: Claim<T>(n), m: u32, second: Claim<T>(m) }
+"#;
+    let check = |body: &str| {
+        w.write("proof.prvb", format!("{owner}{body}"));
+        w.run(&["check", "proof.prvb", "--chapter13"])
+    };
+    success(check(
+        r#"fn same<T: ?Discard>(h: &Header<T>)
+    gives(@(h.first.saved === h.n), @(h.second.saved === h.m), @(snap!(h) === snap!(h))) {
+    let proof = h.first.check;
+}
+fn specialized(h: &Header<u32>) gives(@(h.second.saved === h.m)) {}"#,
+    ));
+    for other in ["h.m", "another.n"] {
+        let out = check(&format!(
+            "fn wrong(h: &Header<u32>, another: &Header<u32>) gives(@(h.first.saved === {other})) {{}}"
+        ));
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && !why.contains("P09"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_storage_cell_permissions_preserve_identity_and_privacy() {
     let w = Workspace::new();
     let check = |s: &str| {

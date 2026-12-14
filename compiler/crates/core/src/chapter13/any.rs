@@ -92,6 +92,7 @@ pub fn key(st: &Store, t: Tm) -> String {
 fn shape_key(st: &Store, s: Shape) -> String {
     match st.shape_view(s) {
         ShapeView::Proof { predicate } => format!("(proof {})", key(st, predicate)),
+        ShapeView::Family { predicate } => format!("(family {})", key(st, predicate)),
         ShapeView::Scalar { r#type } => format!("(scalar {})", key(st, r#type)),
         ShapeView::Record { name, fields } => format!(
             "(record {}{})",
@@ -205,6 +206,9 @@ fn abstr_shape(st: &mut Store, s: Shape, p: &dyn Fn(&str) -> bool, holes: &mut V
     };
     let v = match st.shape_view(s) {
         ShapeView::Proof { predicate } => ShapeView::Proof {
+            predicate: abstr(st, predicate, p, holes),
+        },
+        ShapeView::Family { predicate } => ShapeView::Family {
             predicate: abstr(st, predicate, p, holes),
         },
         ShapeView::Scalar { r#type } => ShapeView::Scalar {
