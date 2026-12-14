@@ -173,30 +173,27 @@ impl Runner {
             return Ok(None);
         }
         let mut data = BTreeMap::new();
-        let Some(requests) =
-            UnitRequest::selected_with_data(verified, input, |name, item, layouts| {
-                let align = layouts[item.ty.0].as_ref()?.align as usize;
-                let mut functions = Vec::new();
-                let bytes = native::image_bytes(p, item, layouts, |offset, target| {
-                    let gate = blake3::Hash::from(p.function_symbol(target))
-                        .to_hex()
-                        .to_string();
-                    functions.push((offset, gate));
-                    Ok(())
-                })
-                .ok()?;
-                data.insert(
-                    name,
-                    jitter::Initializer {
-                        align,
-                        bytes,
-                        functions,
-                    },
-                )
-                .is_none()
-                .then_some(())
+        let Some(requests) = UnitRequest::selected_with_data(verified, input, |name, data_item| {
+            let layout = data_item.layout(data_item.item().ty)?;
+            let (align, size) = (layout.align as usize, layout.size as usize);
+            let mut functions = Vec::new();
+            native::check_image_data(&data_item, |offset, target| {
+                let gate = blake3::Hash::from(p.function_symbol(target))
+                    .to_hex()
+                    .to_string();
+                functions.push((offset, gate));
+                Ok(())
             })
-        else {
+            .ok()?;
+            let init = if functions.is_empty() {
+                jitter::Initializer::deferred(size, align, move || {
+                    native::image_bytes(&data_item).map_err(anyhow::Error::msg)
+                })
+            } else {
+                jitter::Initializer::new(align, native::image_bytes(&data_item).ok()?, functions)
+            };
+            data.insert(name, init).is_none().then_some(())
+        }) else {
             return Ok(None);
         };
         let mut storage = Vec::new();
@@ -319,6 +316,8 @@ impl Runner {
             timings.reuse("jitter-plan", reused, demanded - reused);
             timings.stages.push(serde_json::json!({
                 "stage":"jitter-unit","ms":0.0,"eligible":self.compiler.items.len(),
+                "data_selected": self.compiler.data.len(),
+                "data_ready": self.compiler.data.values().filter(|d| d.is_materialized()).count(),
                 "function_relocations":self.compiler.data.values().map(|d| d.functions.len()).sum::<usize>(),
                 "resolved":demanded,"packed_bytes":count(&self.compiler.packed),
                 "decoded_bytes":count(&self.compiler.decoded)

@@ -96,18 +96,36 @@ pub struct UnitRequest {
     local: OnceLock<Resolution>,
 }
 
+/// One qualified definition, pinned to its source and the layouts used
+/// by the selected closure. No encoded byte buffer is needed to hold it.
+pub struct ImageData {
+    source: Arc<Program>,
+    id: usize,
+    layouts: Arc<Vec<Option<native_layout::Layout>>>,
+}
+impl ImageData {
+    pub fn program(&self) -> &Program {
+        &self.source
+    }
+    pub fn item(&self) -> &Static {
+        &self.source.statics[self.id]
+    }
+    pub fn layout(&self, ty: TypeId) -> Option<&native_layout::Layout> {
+        self.layouts.get(ty.0)?.as_ref()
+    }
+}
+
 impl UnitRequest {
     pub fn selected(verified: &VerifiedProgram, input: &Prepared<'_>) -> Option<Vec<Self>> {
-        Self::selected_with_data(verified, input, |_, _, _| Some(()))
+        Self::selected_with_data(verified, input, |_, _| Some(()))
     }
 
     /// Offer each selected static once with the exact subset of layouts
-    /// computed during eligibility. Callers discard provisional data if
-    /// any subsequent declaration disqualifies the image.
+    /// computed during eligibility, after checking all bodies.
     pub fn selected_with_data(
         verified: &VerifiedProgram,
         input: &Prepared<'_>,
-        mut provision: impl FnMut(String, &Static, &[Option<native_layout::Layout>]) -> Option<()>,
+        mut provision: impl FnMut(String, ImageData) -> Option<()>,
     ) -> Option<Vec<Self>> {
         let p = input.program();
         if !std::ptr::eq(p, verified.program.as_ref()) {
@@ -128,9 +146,6 @@ impl UnitRequest {
                     _ => return None,
                 }
             }
-            if layouts[data.ty.0].as_ref()?.size != 0 {
-                provision(image_symbol(p, id), data, &layouts)?;
-            }
         }
         let mut requests = Vec::new();
         for root in input.emitted_functions() {
@@ -150,6 +165,19 @@ impl UnitRequest {
                 uses_slots,
                 local: OnceLock::new(),
             });
+        }
+        let layouts = Arc::new(layouts);
+        for id in input.emitted_statics() {
+            if layouts[p.statics[id].ty.0].as_ref()?.size != 0 {
+                provision(
+                    image_symbol(p, id),
+                    ImageData {
+                        source: verified.program.clone(),
+                        id,
+                        layouts: layouts.clone(),
+                    },
+                )?;
+            }
         }
         Some(requests)
     }
@@ -1087,7 +1115,7 @@ mod tests {
         );
     }
 
-    fn data_plan(shift: bool, value: u32) -> UnitRequest {
+    fn data_plan(shift: bool, value: u32) -> (UnitRequest, Vec<ImageData>) {
         let data = |name: &str, value| Static {
             name: name.to_string(),
             ty: TypeId(0),
@@ -1140,17 +1168,35 @@ mod tests {
         .unwrap();
         let opts = Options::default();
         let input = Prepared::for_roots(program.interface(), &opts, &[0]).unwrap();
-        UnitRequest::selected(&program, &input)
-            .unwrap()
-            .pop()
-            .unwrap()
+        let mut data = Vec::new();
+        let request = UnitRequest::selected_with_data(&program, &input, |_, item| {
+            data.push(item);
+            Some(())
+        })
+        .unwrap()
+        .pop()
+        .unwrap();
+        (request, data)
+    }
+
+    #[test]
+    fn image_data_keeps_the_selected_revision_and_layouts() {
+        let (_, earlier) = data_plan(false, 22);
+        let (_, later) = data_plan(true, 24);
+        for (data, value) in [(&earlier, 22), (&later, 24)] {
+            assert_eq!(data.len(), 2);
+            assert!(Arc::ptr_eq(&data[0].layouts, &data[1].layouts));
+            let right = data.iter().find(|d| d.item().name == "right").unwrap();
+            assert_eq!(right.item().init, [Operand::U32(value)]);
+            assert_eq!(right.layout(right.item().ty).unwrap().size, 4);
+        }
     }
 
     #[test]
     fn packed_data_imports_follow_first_read_and_ignore_initializer_edits() {
-        let original = data_plan(false, 22);
-        let shifted = data_plan(true, 22);
-        let changed = data_plan(true, 24);
+        let (original, _) = data_plan(false, 22);
+        let (shifted, _) = data_plan(true, 22);
+        let (changed, _) = data_plan(true, 24);
         assert!(!original.is_materialized());
         let plan = original.plan().unwrap();
         let bytes = plan.pack().unwrap();

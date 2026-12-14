@@ -349,19 +349,29 @@ impl UnitBackend {
         )
     }
 }
-/// Shared initializers are encoded by the same layout and byte writer
-/// as AOT. Report function relocations for the image linker to resolve.
-pub fn image_bytes(
-    p: &Program,
-    s: &proverb_erase::Static,
-    layouts: &[Option<Layout>],
+/// Check every initializer before launch and collect its relocations.
+/// Plain imports can wait until first link to allocate their payload.
+pub fn check_image_data(
+    data: &proverb_codegen::ImageData,
     relocate: impl FnMut(u32, usize) -> Result<()>,
-) -> Result<Vec<u8>> {
-    static_bytes(
-        p,
-        s,
-        |ty| layouts.get(ty.0).and_then(Option::as_ref),
+) -> Result<()> {
+    write_static(
+        data.program(),
+        data.item(),
+        |ty| data.layout(ty),
         relocate,
+        |_, _| {},
+    )
+}
+
+/// The image linker writes gate addresses into the validated relocation
+/// slots. All other bytes follow exactly the AOT writer.
+pub fn image_bytes(data: &proverb_codegen::ImageData) -> Result<Vec<u8>> {
+    static_bytes(
+        data.program(),
+        data.item(),
+        |ty| data.layout(ty),
+        |_, _| Ok(()),
     )
 }
 
@@ -369,11 +379,25 @@ fn static_bytes<'a>(
     p: &Program,
     s: &proverb_erase::Static,
     lookup: impl Fn(TypeId) -> Option<&'a Layout>,
-    mut relocate: impl FnMut(u32, usize) -> Result<()>,
+    relocate: impl FnMut(u32, usize) -> Result<()>,
 ) -> Result<Vec<u8>> {
+    let size = lookup(s.ty).ok_or("missing native static layout")?.size;
+    let mut bytes = vec![0; size as usize];
+    write_static(p, s, lookup, relocate, |at, word| {
+        bytes[at..at + word.len()].copy_from_slice(word);
+    })?;
+    Ok(bytes)
+}
+
+fn write_static<'a>(
+    p: &Program,
+    s: &proverb_erase::Static,
+    lookup: impl Fn(TypeId) -> Option<&'a Layout>,
+    mut relocate: impl FnMut(u32, usize) -> Result<()>,
+    mut write: impl FnMut(usize, &[u8]),
+) -> Result<()> {
     let layout_of = |ty| lookup(ty).ok_or("missing native static layout");
     let layout = layout_of(s.ty)?;
-    let mut bytes = vec![0u8; layout.size as usize];
     for (i, value) in s.init.iter().enumerate() {
         let (at, ty) = match p.types[s.ty.0] {
             Type::Array(t, _) => (i * layout_of(t)?.size as usize, t),
@@ -381,8 +405,17 @@ fn static_bytes<'a>(
             _ => (0, s.ty),
         };
         let size = layout_of(ty)?.size as usize;
+        if at
+            .checked_add(size)
+            .is_none_or(|end| end > layout.size as usize)
+        {
+            return Err("native static word exceeds its layout".into());
+        }
         if let proverb_erase::Operand::Function(callee) = value {
-            relocate(at as u32, *callee)?;
+            relocate(
+                u32::try_from(at).map_err(|_| "native relocation offset too large")?,
+                *callee,
+            )?;
             continue;
         }
         let bits = match value {
@@ -396,9 +429,10 @@ fn static_bytes<'a>(
             proverb_erase::Operand::AlignOf(t) => u128::from(layout_of(*t)?.align),
             _ => return Err("unsupported native static initializer".into()),
         };
-        bytes[at..at + size].copy_from_slice(&bits.to_le_bytes()[..size]);
+        let word = bits.to_le_bytes();
+        write(at, word.get(..size).ok_or("invalid static word width")?);
     }
-    Ok(bytes)
+    Ok(())
 }
 
 enum Input<'a> {
