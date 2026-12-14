@@ -373,9 +373,9 @@ pub enum Compile {
 pub enum Specialization {
     /// Every instance is specialized.
     AlwaysSpecialize,
-    /// Every instance goes through the shared body.
+    /// Every instance that admits sharing goes through the shared body.
     AlwaysShare,
-    /// An instance is specialized when its generic function's body has at
+    /// A shareable instance is specialized when its generic body has at
     /// most this many statements ([`statement_count`]), and goes through
     /// the shared body otherwise.
     Threshold(usize),
