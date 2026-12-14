@@ -122,7 +122,12 @@ impl<'p> Erasure<'p> {
 
     /// The batch consumer. This is also the full erasure validation path.
     pub fn collect(&self, threads: usize) -> Result<Program> {
-        link::link(&self.cx, self.policy, threads)
+        link::link(&self.cx, self.policy, threads, None)
+    }
+
+    /// Collect for a source artifact, including standalone C declarations.
+    pub fn collect_foreign(&self, threads: usize, foreign: &super::Foreign) -> Result<Program> {
+        link::link(&self.cx, self.policy, threads, Some(foreign))
     }
 }
 

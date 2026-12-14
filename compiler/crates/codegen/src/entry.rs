@@ -2,7 +2,7 @@
 use crate::Result;
 use proverb_core::Ty;
 use proverb_core::chapter13 as c;
-use proverb_erase::chapter13::{Checked13, Specialization, erase_with};
+use proverb_erase::chapter13::{Checked13, Erasure, Foreign, Specialization};
 use proverb_erase::{Checked, Program};
 
 /// Selected from checked original core, while caller obligations still exist.
@@ -107,7 +107,18 @@ impl<'a, 'p> EntrySource13<'a, 'p> {
         policy: Specialization,
         threads: usize,
     ) -> std::result::Result<Executable, proverb_erase::Error> {
-        let program = erase_with(self.checked, target, policy, threads)?;
+        self.erase_foreign(target, policy, threads, &Foreign::default())
+    }
+    /// Publish before issuing the immutable program/entry pair.
+    pub fn erase_foreign(
+        self,
+        target: proverb_target::Target,
+        policy: Specialization,
+        threads: usize,
+        foreign: &Foreign,
+    ) -> std::result::Result<Executable, proverb_erase::Error> {
+        let program =
+            Erasure::new(self.checked, target, policy)?.collect_foreign(threads, foreign)?;
         let id = program
             .functions
             .iter()
@@ -146,7 +157,10 @@ pub fn validate_entry_roots(sig: &c::FnSig, entry: &str) -> Result<()> {
     if !sig.type_params.is_empty()
         || !sig.generic.is_empty()
         || !sig.params.is_empty()
-        || !sig.gives.is_empty()
+        // A checked proof postcondition costs the host nothing. It may
+        // ignore it, but cannot receive a permission or a linear capture.
+        || sig.results != 0
+        || sig.gives.iter().any(|(_, ty)| !matches!(ty, c::LogicalTy::Ty { .. }))
     {
         return Err(format!(
             "{entry} must have no arguments, logical requirements, or permission results"
