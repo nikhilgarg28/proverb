@@ -1,6 +1,6 @@
 //! Closed native work items. Numbering is local to an item, in first-use
-//! order. A direct call imports a name and signature only. Immutable
-//! data read by value can be private to a unit. No addresses escape.
+//! order. A call or function address imports a name and signature only. Immutable
+//! data read by value can be private to a unit. No data addresses escape.
 use super::{Prepared, VerifiedProgram, native_layout};
 use proverb_erase::*;
 use std::borrow::Cow;
@@ -32,8 +32,8 @@ pub struct UnitPlan {
 pub struct UnitRequest {
     source: Arc<Program>,
     root: usize,
-    // Integer operands encode width and sign inline. A comparison of two
-    // literals can require a type absent from all locals and signatures.
+    // Integer literals and function addresses can require types absent
+    // from all locals and signatures, e.g. an immediate indirect call.
     literal_types: Box<[Type]>,
     local: OnceLock<Option<Box<UnitPlan>>>,
 }
@@ -80,6 +80,28 @@ impl UnitRequest {
     }
 }
 
+fn scalar(t: &Type) -> bool {
+    matches!(
+        t,
+        Type::Unit
+            | Type::Bool
+            | Type::U32
+            | Type::Char
+            | Type::Integer {
+                bits: 8 | 16 | 32 | 64,
+                ..
+            }
+    )
+}
+
+// Function pointers can occur inside the aggregate used as their own
+// parameter. Restrict indirect calls to scalar signatures until we can
+// qualify such cycles and their by-reference ABI as a group.
+fn callback(t: &Type, p: &Program) -> bool {
+    matches!(t, Type::FnPtr(args, ret)
+        if scalar(&p.types[ret.0]) && args.iter().all(|(_, t)| scalar(&p.types[t.0])))
+}
+
 fn eligible_type(
     t: TypeId,
     p: &Program,
@@ -91,14 +113,7 @@ fn eligible_type(
         return Some(());
     }
     match p.types[t.0] {
-        Type::Unit
-        | Type::Bool
-        | Type::U32
-        | Type::Char
-        | Type::Integer {
-            bits: 8 | 16 | 32 | 64,
-            ..
-        } => {}
+        ref ty if scalar(ty) || callback(ty, p) => {}
         Type::Struct(i) => {
             for field in &p.structs[i].fields {
                 eligible_type(field.ty, p, layouts)?;
@@ -132,9 +147,27 @@ fn eligible_body(
         }) => {
             let data = &p.statics[*id];
             eligible_type(data.ty, p, layouts)?;
-            data.init.iter().all(literal).then_some(())
+            data.init
+                .iter()
+                .all(|o| match o {
+                    // The verified field type already carries the signature.
+                    Operand::Function(id) => p.functions[*id].linkage.is_internal(),
+                    _ => literal(o),
+                })
+                .then_some(())
         }
         Operand::Read(_) => Some(()),
+        Operand::Function(id) => {
+            let target = &p.functions[*id];
+            let ty = target.pointer_type();
+            if !target.linkage.is_internal() || !callback(&ty, p) {
+                return None;
+            }
+            if !literals.contains(&ty) {
+                literals.push(ty);
+            }
+            Some(())
+        }
         Operand::Integer { bits, signed, .. } if literal(o) => {
             if *bits != 32 || *signed {
                 let t = Type::Integer {
@@ -155,9 +188,13 @@ fn eligible_body(
             Stmt::Assign(destination, value) => {
                 local(destination)?;
                 match value {
-                    Value::Call(id, args) => {
-                        let target = &p.functions[*id];
-                        if *id != root && !target.linkage.is_internal() {
+                    Value::Call(_, args) | Value::CallPtr(_, args) => {
+                        if let Value::CallPtr(o, _) = value {
+                            operand(o)?;
+                        } else if let Value::Call(id, _) = value
+                            && *id != root
+                            && !p.functions[*id].linkage.is_internal()
+                        {
                             return None;
                         }
                         for a in args {
@@ -224,7 +261,9 @@ impl UnitPlan {
             functions: HashMap::from([(root, 0)]),
             statics: HashMap::new(),
         };
-        cx.output.types.extend_from_slice(&request.literal_types);
+        for t in &request.literal_types {
+            cx.intern_literal(t)?;
+        }
         cx.signature(&mut f)?;
         let mut relocations = Vec::new();
         for (offset, stmt) in source.statements.iter().enumerate() {
@@ -402,6 +441,11 @@ impl Localize<'_> {
         }
         let mut data = self.source.statics[id].clone();
         data.ty = self.ty(data.ty)?;
+        for o in &mut data.init {
+            if let Operand::Function(id) = o {
+                *id = self.import(*id)?;
+            }
+        }
         let index = self.output.statics.len();
         self.output.statics.push(data);
         self.statics.insert(id, index);
@@ -440,6 +484,23 @@ impl Localize<'_> {
         Some(index)
     }
 
+    /// Intern implicit and named types together, after translating the
+    /// signature into this unit's numbering. Children precede pointers.
+    fn intern_literal(&mut self, t: &Type) -> Option<usize> {
+        let mut t = t.clone();
+        if let Type::FnPtr(params, result) = &mut t {
+            for (_, ty) in params {
+                *ty = self.ty(*ty)?;
+            }
+            *result = self.ty(*result)?;
+        }
+        let types = &mut self.output.types;
+        Some(types.iter().position(|item| *item == t).unwrap_or_else(|| {
+            types.push(t);
+            types.len() - 1
+        }))
+    }
+
     fn ty(&mut self, id: TypeId) -> Option<TypeId> {
         if let Some(&new) = self.types.get(&id) {
             return Some(new);
@@ -450,13 +511,7 @@ impl Localize<'_> {
             Type::Bool => 1,
             Type::U32 => 2,
             Type::Char => 3,
-            Type::Integer { .. } => {
-                let types = &mut self.output.types;
-                types.iter().position(|t| t == original).unwrap_or_else(|| {
-                    types.push(original.clone());
-                    types.len() - 1
-                })
-            }
+            Type::Integer { .. } | Type::FnPtr(..) => self.intern_literal(original)?,
             Type::Struct(_) | Type::Enum(_) => self.output.types.len(),
             _ => return None,
         };
@@ -730,6 +785,79 @@ mod tests {
                 .statements,
             vec![Stmt::Return(Operand::U32(20))]
         );
+    }
+
+    fn indirect(shift: bool, table: bool) -> UnitRequest {
+        let (caller, leaf) = plans(shift, if shift { 20 } else { 19 });
+        let mut p = (*caller.source).clone();
+        if shift {
+            p.types.push(Type::Char);
+        }
+        let signature = TypeId(p.types.len());
+        p.types.push(leaf.function().pointer_type());
+        let address = Operand::Function(leaf.root);
+        let callee = if table {
+            let ty = TypeId(p.types.len());
+            p.types.push(Type::Struct(0));
+            p.structs.push(Struct {
+                name: "Table".into(),
+                linkage: Linkage::Internal,
+                copy: true,
+                discard: true,
+                has_erased_fields: false,
+                fields: vec![Field {
+                    name: "get".into(),
+                    ty: signature,
+                }],
+            });
+            p.statics.push(Static {
+                name: "ops".into(),
+                ty,
+                init: vec![address],
+            });
+            Operand::Read(Place::static_(0).field(0))
+        } else {
+            address
+        };
+        p.functions[caller.root].statements[0] =
+            Stmt::Assign(Place::local(LocalId(0)), Value::CallPtr(callee, vec![]));
+        let program = VerifiedProgram::new(p, 1).unwrap();
+        let opts = Options::default();
+        let input = Prepared::for_roots(program.interface(), &opts, &[caller.root]).unwrap();
+        let mut requests = UnitRequest::selected(&program, &input).unwrap();
+        assert_eq!(requests.len(), 2);
+        requests.pop().unwrap()
+    }
+
+    #[test]
+    fn indirect_calls_import_only_the_relocated_signature() {
+        for table in [false, true] {
+            let caller = indirect(false, table);
+            let changed = indirect(true, table);
+            let plan = caller.plan().unwrap();
+            let bytes = plan.pack().unwrap();
+            assert_eq!(bytes, changed.plan().unwrap().pack().unwrap());
+            let unit = plan.unpack(&bytes).unwrap();
+            let p = unit.program();
+            crate::verify(p, 1).unwrap();
+            assert_eq!(p.functions[1].name, "leaf");
+            assert!(p.functions[1].body.is_none());
+            assert_eq!(
+                p.types
+                    .iter()
+                    .filter(|t| **t == p.functions[1].pointer_type())
+                    .count(),
+                1
+            );
+            if table {
+                assert_eq!(p.statics[0].init, [Operand::Function(1)]);
+            } else {
+                assert!(matches!(
+                    p.functions[0].statements[0],
+                    Stmt::Assign(_, Value::CallPtr(Operand::Function(1), _))
+                ));
+            }
+        }
     }
 
     #[test]

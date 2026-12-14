@@ -4959,21 +4959,36 @@ fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
 #[cfg(feature = "jitter")]
 #[test]
 fn chapter13_jitter_invalidates_only_the_reader_of_changed_immutable_data() {
+    check_jitter_leaf_edit(|value| {
+        format!(
+            "const VALUE: u32 = {value}u32;
+         static ANSWER: u32 = VALUE;
+         fn read() -> u32 {{ ANSWER }}
+         fn caller() -> u32 {{ read() }}
+         #[test] fn probe() -> Result<(),u32> {{ Err(caller()) }}"
+        )
+    });
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_jitter_reuses_the_caller_and_dispatcher_of_an_edited_callback() {
+    check_jitter_leaf_edit(|value| {
+        format!(
+            "fn answer(x: u32) -> u32 {{ x | {value}u32 }}
+         fn apply(f: fn(u32) -> u32, x: u32) -> u32 {{ f(x) }}
+         #[test] fn probe() -> Result<(),u32> {{ Err(apply(answer, 0u32)) }}"
+        )
+    });
+}
+
+#[cfg(feature = "jitter")]
+fn check_jitter_leaf_edit(source: impl Fn(u32) -> String) {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
-    let edit = |value: u32, extra: &str| {
-        w.write(
-            "src/lib.prvb",
-            format!(
-                "{extra}
-                const VALUE: u32 = {value}u32;
-                static ANSWER: u32 = VALUE;
-                fn read() -> u32 {{ ANSWER }}
-                fn caller() -> u32 {{ read() }}
-                #[test] fn probe() -> Result<(),u32> {{ Err(caller()) }}"
-            ),
-        );
+    let edit = |value, extra: &str| {
+        w.write("src/lib.prvb", format!("{extra}\n{}", source(value)));
     };
     let run = |mode: &str, code| {
         let out = w
