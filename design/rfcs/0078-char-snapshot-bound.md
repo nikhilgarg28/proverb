@@ -1,6 +1,6 @@
 # RFC 0078: A char's snapshot carries its bound
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/char-snapshot-bound.md
 - **Supersedes:** none
 
@@ -85,6 +85,14 @@ follow-up states the admission alone.
 | `types.logical.model` | `litmus/text-char/as-u32-keeps-the-scalar.accept.prvb` |
 | `core.syntax.types` | `litmus/text-char/as-u32-keeps-the-scalar.accept.prvb` |
 | `core.check.prim` | `litmus/text-char/as-u32-keeps-the-scalar.accept.prvb`, `litmus/text-char/as-u32-is-not-the-next-scalar.reject.prvb` |
+
+`types.logical.snapshot`, `types.logical.model` and `core.syntax.types`
+have an accepting example only. They change a representation that a
+program observes only through what a conversion gives. The rejecting side
+of that boundary, a value other than the scalar, belongs to
+`core.check.prim`, and its reject example covers it. A program rejected
+because of the snapshot or model rules alone would need logic operations
+on `Snap<char>`, and this RFC adds none.
 
 ## Interactions
 
