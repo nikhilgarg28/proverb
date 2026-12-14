@@ -258,8 +258,22 @@ mod tests {
     }
 
     #[test]
-    fn named_procedures_do_not_fall_back_to_general_search() {
+    fn named_procedures_and_implicit_proof_goals() {
         for (text, valid) in [
+            (
+                "#[derive(Logical, Copy)] enum Piece { Empty }
+              logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+                match a { Piece::Empty => match b { Piece::Empty => _ } }
+              }",
+                true,
+            ),
+            (
+                "#[derive(Logical, Copy)] enum Piece { Empty, Full }
+              logic fn bad(a: Piece) -> @(a === Piece::Empty) {
+                match a { Piece::Empty => _, Piece::Full => _ }
+              }",
+                false,
+            ),
             ("fn same(x: u32) { prove!(x == x) by compute; }", true),
             (
                 "fn inc(x: u32) needs(@(x < 10)) { prove!(x + 1 <= 10) by linear; }",

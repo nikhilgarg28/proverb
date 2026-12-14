@@ -2613,6 +2613,15 @@ impl Types<'_> {
                 let goal = self.term(p, s)?;
                 self.hole(e.node, goal, "", s)
             }
+            // A match refines its expected proposition at the chosen
+            // constructor. The typed hole has no proposition of its own.
+            K::Hole
+                if matches!(self.d.ty(e.ty), t::Ty::Proof(p)
+                if matches!(self.d.term(*p).kind, K::Hole))
+                    && goal.is_some() =>
+            {
+                self.hole(e.node, goal.unwrap(), "", s)
+            }
             // In a run-time body, `_` whose proposition the typer left
             // open is a hole at the type wanted where it stands, which the
             // checker's fill pass knows (`elab.hole`).

@@ -596,7 +596,7 @@ struct Common {
     never: Ty,
 }
 
-fn is_expr(k: K) -> bool {
+pub(crate) fn is_expr(k: K) -> bool {
     !k.is_token()
         && !matches!(
             k,
@@ -617,7 +617,7 @@ fn is_expr(k: K) -> bool {
         && !crate::items::is_type_node(k)
 }
 
-fn is_pattern(k: K) -> bool {
+pub(crate) fn is_pattern(k: K) -> bool {
     matches!(
         k,
         K::WildPat
