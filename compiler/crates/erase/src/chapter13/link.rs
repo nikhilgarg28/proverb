@@ -600,6 +600,55 @@ pub(super) struct Relocations {
 }
 
 impl Relocations {
+    /// Batch discovery registers every root before opening any body.
+    /// Adding or dropping references to those roots cannot enqueue work.
+    /// All other calls must retain their exact inputs and discovery order.
+    pub(super) fn retarget(
+        &mut self,
+        old: &LocalSlots,
+        new: &LocalSlots,
+        root: impl Fn(&Instance) -> Option<usize>,
+    ) -> bool {
+        let LocalSlots {
+            generated_symbol,
+            types,
+            tables,
+            data,
+            callees,
+        } = old;
+        if *generated_symbol != new.generated_symbol
+            || *types != new.types
+            || *tables != new.tables
+            || *data != new.data
+        {
+            return false;
+        }
+        if *callees == new.callees {
+            return true;
+        }
+        let mut discovered = callees
+            .iter()
+            .zip(&self.callees)
+            .filter(|(inst, _)| root(inst).is_none());
+        let mut ids = Vec::with_capacity(new.callees.len());
+        for inst in &new.callees {
+            if let Some(id) = root(inst) {
+                ids.push(id);
+            } else if let Some((prev, &id)) = discovered.next()
+                && prev == inst
+            {
+                ids.push(id);
+            } else {
+                return false;
+            }
+        }
+        if discovered.next().is_some() {
+            return false;
+        }
+        self.callees = ids;
+        true
+    }
+
     pub(super) fn apply(&self, globals: &[Type], mut f: Function) -> Result<Function> {
         let ty = |id: TypeId| -> Result<TypeId> {
             self.types[id.0].ok_or_else(|| unsupported("a logical type where a value is needed"))

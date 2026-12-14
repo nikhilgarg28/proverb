@@ -449,11 +449,26 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     p.bodies[main].1 = serde_json::from_value(call).unwrap();
     let redirected = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
     assert_eq!(redirected.lowered_instances, 1);
-    assert_eq!(redirected.linked_instances, redirected.ir().functions.len());
+    assert_eq!(redirected.linked_instances, 1);
     assert_ne!(redirected.ir(), &original_shared);
     assert_eq!(
         **redirected.ir(),
         erase_with(redirected.checked(), target, AlwaysShare, 1).unwrap()
+    );
+
+    // Replacing the root call by a generic import changes discovery.
+    // Restore the full collector even if the old graph had another caller.
+    let alternate = p.bodies.iter().position(|(n, _)| n == "alternate").unwrap();
+    p.bodies[main].1 = p.bodies[alternate].1.clone();
+    let generic_call = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
+    assert_eq!(generic_call.lowered_instances, 1);
+    assert_eq!(
+        generic_call.linked_instances,
+        generic_call.ir().functions.len()
+    );
+    assert_eq!(
+        **generic_call.ir(),
+        erase_with(generic_call.checked(), target, AlwaysShare, 1).unwrap()
     );
 
     // A changed declaration order can change the linked function numbers.

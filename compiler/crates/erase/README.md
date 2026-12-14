@@ -140,7 +140,11 @@ check error the caller's program is unchanged. An erasure error leaves
 the checked solutions in the program. A strict session cannot see these
 cached results.
 
-Core rebuilds the namespace and checks kernel admission on each revision.
+Core rebuilds the namespace on each revision. Within one store lineage
+and fixed library, the session can fork the admitted logic if the generated
+and written inductives, reserved names and full definitions still match.
+A runtime signature change alone can retain this result even when it
+invalidates all body checks.
 A successful live check can retain the erased call graph verdict when the
 declaration environment, body membership and all erased bodies match.
 This includes erased steps in ordinary body storage. Scalar values and
@@ -183,8 +187,12 @@ Apply the saved relocations only to changed functions. A proof edit that
 produces identical local IR can keep the linked image. `linked_instances`
 counts the functions relocated, independently of how many were lowered.
 
-A changed import triggers ordered discovery from the roots and a full
-relink. An instance with exactly matching inputs can supply its current
+All batch roots have fixed positions before discovery starts. A caller
+may add, remove or redirect calls to those roots if its remaining callees
+keep their exact inputs and order and its other imports still match.
+Rebuild the caller's call relocations even when its local instructions
+are identical. A different generic instance can change discovery order,
+so changing those imports still triggers a full relink. An instance with exactly matching inputs can supply its current
 local body. If speculative lowering failed, discard that attempt and run
 the ordinary collector. This preserves diagnostic order and avoids
 reporting failures in instances no longer required. A new image always
@@ -210,7 +218,9 @@ A rejected check leaves the last successful pair intact. If erasure fails
 after checking advances, discard the old IR before the next edit.
 
 This opt-in path retains local and linked bodies plus relocation maps.
-It copies a local body for relocation. A one-shot CLI invocation still
+Relocation borrows the local type, callee, data and witness tables. Live
+workers copy only the function for patching. One-shot workers move both
+the function and its tables to the collector. A one-shot CLI invocation
 fills fresh holes against the selected library and uses the ordinary collector.
 
 A caller that needs to report warnings or inspect checked signatures before

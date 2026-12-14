@@ -81,7 +81,6 @@ impl Snapshot {
             .collect();
         dirty.sort_unstable();
         let mut updates = Vec::with_capacity(dirty.len());
-        let mut stable = true;
         let slots = &self.slots;
         plan.schedule.discover(
             dirty.into_iter(),
@@ -90,19 +89,34 @@ impl Snapshot {
             |i| link::lower_one(cx, self.policy, &slots[i].entry.input).map(|body| (i, body)),
             |_, result, _| {
                 let (i, body) = result?;
-                let old = &slots[i].entry.body;
-                stable &= old.slots == body.slots;
                 updates.push((i, body));
                 Ok::<_, crate::Error>(())
             },
         )?;
+        // Every root precedes all derived instances. Its first slot by
+        // name is fixed by the unchanged batch declaration environment.
+        let root = |inst: &Instance| {
+            let sig = cx.fns.get(inst.name.as_str())?;
+            if Instance::root(&inst.name, sig)? != *inst {
+                return None;
+            }
+            self.by_name.get(&inst.name)?.first().copied()
+        };
+        // On any miss all dense relocations are discarded together.
+        let stable = updates.iter().all(|(i, body)| {
+            let slot = &mut self.slots[*i];
+            slot.relocations
+                .retarget(&slot.entry.body.slots, &body.slots, root)
+        });
         let lowered = updates.len();
         let mut linked = 0;
         for (i, body) in updates {
             let slot = &mut self.slots[i];
             if stable {
                 // A proof-only edit can leave the local function identical.
-                if slot.entry.body.function == body.function {
+                if slot.entry.body.function == body.function
+                    && slot.entry.body.slots.callees == body.slots.callees
+                {
                     continue;
                 }
                 let function = slot
