@@ -50,7 +50,7 @@ Self static struct trait true trusted type union unfold use using where
 while
 ```
 
-`try` becomes a keyword if RFC 0002 is accepted. `export`, `import` and
+`try` is a keyword (RFC 0002). `export`, `import` and
 `interface` are reserved: they are not names, and a
 program that writes one is told the word Proverb uses instead.
 

@@ -1,13 +1,12 @@
-# 18. Try blocks and their library protocol (proposed)
+# 18. Try blocks and their library protocol
 
-These rules and the marked revisions in chapter 6 are proposed by
-[RFC 0002](../design/rfcs/0002-try-blocks.md). They are not accepted or
-implemented. The declaration schema, laws and examples are in that RFC.
+These rules and the revisions in chapter 6 are from
+[RFC 0002](../design/rfcs/0002-try-blocks.md), accepted. The declaration
+schema, laws and examples are in that RFC.
 
 The common associated-type Discard rule is accepted separately in
-chapter 7 (G6, RFC 0007). The proposed Try declaration marks Output and
-Residual `?Discard` and permits linear Self; those Try choices remain
-proposals under RFC 0002.
+chapter 7 (G6, RFC 0007). The Try declaration marks Output and
+Residual `?Discard` and permits linear Self.
 
 ## Blocks and types
 

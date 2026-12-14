@@ -1,7 +1,7 @@
 # Try blocks, lawful carriers and linear cleanup
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
 - **Blocks:** adoption and implementation of RFC 0002
 - **Rules:** `ops.try`, `ops.try.linear`, `ops.try.fact`, `ops.try.block`, `ops.try.target`, `ops.try.residual`, `ops.try.control`, `ops.try.trait`, `gen.assoc.discard`, `ops.try.laws`, `ops.try.standard`, `ops.try.cleanup`, `ops.try.join`, `elab.table`
 
@@ -19,9 +19,8 @@ proposed rules and paper examples?
 | T5: joins and scopes | Keep existing join compatibility, pinned tokens, lifetime nonescape and ordered cleanup; no rollback or new drop flags | Infer conditional ownership or arbitrary deferred cleanup, a broader feature |
 | T6: examples before parser support | Per-file `unparsed` reasons in RFC package fixtures, reported as pending and removed once parseable | New-syntax RFCs cannot pass artifact checks before their parser is implemented |
 
-The RFC recommends these together. A different choice requires updating
-the rules and boundary cases before acceptance. This issue is open; writing
-or merging a proposed RFC does not record an owner acceptance.
+The owner accepted T1-T5 with the RFC on 2026-12-14; T6 is how the paper
+examples stay checkable until the parser lands.
 
 ## Related work
 
@@ -72,3 +71,8 @@ in logic build its structural model, as `Option::unwrap` and
 preserved up to its model, as every other contract sees it. (A snapshot
 form was considered and dropped: logic has no constructors for snapshots.)
 The std declarations check through Core in this form.
+
+### 2026-12-14, accepted
+
+The owner accepted RFC 0002 (PR #249) with `view` over models. The build
+follows: Lean model first, then parser, type checker and lowering.

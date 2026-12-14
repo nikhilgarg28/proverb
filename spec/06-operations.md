@@ -1,9 +1,5 @@
 # 6. Operations and control flow
 
-The Error propagation section contains three proposed revisions from
-[RFC 0002](../design/rfcs/0002-try-blocks.md). Their accepted predecessors
-remain on the base branch until owner acceptance.
-
 ## Precedence
 
 r[ops.precedence]
