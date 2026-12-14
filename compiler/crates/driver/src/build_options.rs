@@ -299,7 +299,6 @@ impl Options {
                 "--timings-json" => result.timings_json = Some(value()?.into()),
                 "--trust-report" => result.trust_report = Some(value()?.into()),
                 "--core" => result.core = true,
-                "--chapter13" => {}
                 "--loose" => result.loose = true,
                 "--executable" => result.executable_check = true,
                 "--types" => result.types = true,
