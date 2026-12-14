@@ -5219,12 +5219,38 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::Lit => self.lit(n),
             // a bare name written as an index term, `A::Bound<p>`
             K::PathExpr | K::PathType => self.path_value(n),
-            // `final!(x)`: what `x` holds when its exclusive borrow ends,
-            // of the type it holds (`logic.forms`)
-            K::FinalExpr => match first_expr(n) {
-                Some(e) => self.check(e, None),
-                None => self.unknown(),
-            },
+            // An exit snapshot is in scope only in the function's
+            // postcondition (fn.contract.final). A loop's own gives
+            // block cannot introduce a function exit value.
+            K::FinalExpr => {
+                let Some(e) = first_expr(n) else {
+                    return self.unknown();
+                };
+                let ty = self.check(e, None);
+                let decl = self.cx.reader.node(self.sig.file, self.sig.node);
+                let at_exit = decl.child(K::Gives).is_some_and(|g| {
+                    g.span().start <= n.span().start && n.span().end <= g.span().end
+                });
+                let local = last_segment(e)
+                    .and_then(|seg| self.cx.reader.def(self.file, seg.index()))
+                    .and_then(|def| match def {
+                        Def::Local(l) => self.locals.get(&l.decl),
+                        _ => None,
+                    });
+                if !at_exit
+                    || local.is_some_and(|l| {
+                        matches!(l.origin, Origin::Param | Origin::Receiver) && l.mode != Mode::Mut
+                    })
+                {
+                    self.report(Diagnostic::new(
+                        codes::WRONG_MODE,
+                        "`final!` requires an exclusive borrow in a function postcondition",
+                        n.span(),
+                        "only available in `gives` for an exclusive borrow",
+                    ));
+                }
+                ty
+            }
             // `(h: c)`: of the type of `c`; `h` proves it, or its negation
             // under `||`, in the later operands of its chain
             // (`logic.facts.flow.named`), where resolution scopes it
@@ -5238,6 +5264,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.bind(h, proof, false, Mode::Val);
                 }
                 t
+            }
+            // In logic a place already denotes its model. Check the
+            // explicit form's argument in exactly the same context,
+            // including the scope of an exit snapshot (logic.capture).
+            K::ModelExpr => {
+                let Some(e) = first_expr(n) else {
+                    return self.unknown();
+                };
+                let ty = self.check(e, None);
+                if e.kind() != K::FinalExpr && !self.is_place(e) {
+                    self.report(Diagnostic::new(
+                        codes::NOT_A_PLACE,
+                        "`model!` captures a place",
+                        e.span(),
+                        "this expression is not a place",
+                    ));
+                }
+                ty
             }
             // `snap!(x)`: the snapshot of the place's value, a `Snap<T>`
             // (`logic.capture`)

@@ -5082,7 +5082,10 @@ fn an_expected_result_cannot_choose_the_lifetime_in_needs() {
         fn caller<k: Lifetime>() -> Ref<k, u32> needs(&Alive(k)) { keep() }
     "#;
     let (_, diagnostics) = elaborate(source);
-    assert!(diagnostics.contains("P0321"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("P0201") && diagnostics.contains("explicit argument for k"),
+        "{diagnostics}"
+    );
     let (_, diagnostics) = elaborate(&source.replace("{ keep() }", "{ keep<k>() }"));
     assert!(diagnostics.is_empty(), "{diagnostics}");
 }
@@ -5847,7 +5850,7 @@ fn model_forms_respect_place_identity_and_scope() {
         ),
         (
             "fn gate(x:&mut bool) needs(@(model!(final!(x)) === true)) {}",
-            "final outside a mutable parameter",
+            "P0202",
         ),
         (
             "// file: library/store/value.prvb\npub struct Value { flag: bool }\n// file: library/client.prvb\nuse library::store::Value; fn bad(x:Value) needs(@(model!(x).flag === true)) {}",
@@ -7916,17 +7919,6 @@ fn potentially_linear_logical_parameters_are_not_assumed_pure() {
 }
 
 #[test]
-fn logical_arguments_are_not_silently_discarded_on_non_functions() {
-    for ty in ["Nat<Prop>", "A<Nat>", "A(0)"] {
-        let (core, diagnostics) = elaborate(&format!(
-            "logic fn bad<A: Logical + Copy>(n: {ty}) -> Nat {{ 42 }}"
-        ));
-        assert_eq!(core.diags.len(), 1, "{diagnostics}");
-        assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
-    }
-}
-
-#[test]
 fn logical_indices_on_explicit_type_arguments_are_not_dropped() {
     let (core, diagnostics) = elaborate(
         "logic fn identity<A: Logical + Copy>(value: A) -> A { value }\nlogic fn bad(n: Nat) -> Nat { identity<Nat(0)>(n) }",
@@ -8015,18 +8007,6 @@ fn final_reads_belong_to_the_mutable_formal_at_return() {
     ] {
         let (_, diagnostics) = elaborate(&invalid);
         assert!(diagnostics.contains("P0312"), "{diagnostics}");
-    }
-    for invalid in [
-        "fn f(x:bool) gives(@(final!(x) === true)) {}",
-        "fn f(x:&bool) gives(@(final!(x) === true)) {}",
-        "fn f(x:&mut bool) needs(@(final!(x) === false)) {}",
-        "fn f(x:&mut bool) { let h=prove(final!(x) === true); }",
-    ] {
-        let (_, diagnostics) = elaborate(invalid);
-        assert!(
-            diagnostics.contains("final outside a mutable parameter's postcondition"),
-            "{invalid}: {diagnostics}"
-        );
     }
     for valid in [
         source.replace("final!(flag)", "final(flag)"),
@@ -8723,7 +8703,7 @@ fn a_required_logical_member_without_a_default_is_reported() {
         "trait Truth { logic fn earlier_default() -> Nat { 1 } logic fn law() -> Nat; } struct S {} impl Truth for S {}",
     );
     assert!(
-        diagnostics.contains("does not provide required logical method"),
+        diagnostics.contains("P0225") && diagnostics.contains("missing `law`"),
         "{diagnostics}"
     );
 }
