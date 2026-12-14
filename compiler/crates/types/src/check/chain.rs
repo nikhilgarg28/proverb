@@ -63,7 +63,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             lt = if wrong {
                 self.check(r, None)
             } else if self.logic {
-                self.logic_compare(left, lt, r, &link.op, link.span)
+                self.logic_compare(
+                    self.cx.reader.node(self.file, link.key),
+                    left,
+                    lt,
+                    r,
+                    &link.op,
+                    link.span,
+                )
             } else if matches!(link.op.as_str(), "===" | "!==") {
                 self.report(
                     Diagnostic::new(

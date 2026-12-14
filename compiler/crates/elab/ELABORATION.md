@@ -292,11 +292,29 @@ that establishes an internal callee's precondition.
 Standalone pure `logic fn` definitions with represented logical
 parameters/results are lowered to typed terms: `Nat`, `Prop`, proof types,
 function calls and logical arrow types, decimal natural literals, natural `+`, `-`, `*`, `<`, `>`, `<=`, `>=`, typed
-sameness and propositional conjunction/disjunction. Known primitive logical
-`==` uses sameness; other equivalences need declared trait selection and are
-reported as unsupported. Bodies support explicit openings, immutable logical
+sameness and propositional conjunction/disjunction. Bodies support explicit openings, immutable logical
 lets, annotated nested value/proof blocks and a final expression. Its
 semicolon discards the value and cannot silently become a return.
+
+Logical `===` always denotes sameness. On the scalar carriers specified by
+`logic.eq.equiv`, `==` has the same meaning. For a non-scalar comparison
+the typed tree records a call to the selected `PartialEquiv::equiv` with
+its implementation evidence. A chain records each selection at its own
+operator. Logical `!=` negates that call. A generic caller can get the
+witness from the model bound of `PartialEq`, including through a supertrait.
+A proof of the resulting relation does not supply a constructor equation.
+
+For structural models, the Chapter 13 implementation head keeps the
+original carrier and its type arguments. The list relation uses the
+slice carrier, whose model is the list of element models. The kernel
+checks the dictionary against that model under the implementation's
+bounds. It needs the same bounds when instantiating a method contract
+that selects a conditional witness.
+
+Current law checks for user-written relations recognize a restricted set
+of expressions, including corresponding field comparisons. They do not
+generate general proofs of the laws. Core checks the supplied operation
+and its uses. It gains no axiom for converting equivalence to sameness.
 
 The current generic logical slice accepts explicit `Logical + Copy` type
 parameters and explicit type arguments, such as `Nat` and `Prop`. Type and

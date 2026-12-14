@@ -1,0 +1,274 @@
+//! Comparison derives are ordinary implementations. Append only to the
+//! selected module tree, so disabled items stay disabled and the indices
+//! of handwritten declarations and their source spans are unchanged.
+use crate::{Def, FileId, World};
+use proverb_syntax::{Kind as K, Node};
+use std::fmt::Write;
+
+const RELATIONS: [&str; 2] = ["PartialEquiv", "Equiv"];
+
+pub(super) fn expand(world: &mut World, done: usize) {
+    for i in done..world.files.len() {
+        let file = &world.files[i];
+        if world.in_std(file.module)
+            || !file.text.contains("derive")
+            || !file.parsed.diags.is_empty()
+        {
+            continue;
+        }
+        let text = &file.text;
+        let mut suffix = String::new();
+        let mut prefix = format!("ProverbComparison{i}");
+        while text.contains(&prefix) {
+            prefix.push('X');
+        }
+        let mut imports = std::collections::BTreeSet::new();
+        let mut names = None;
+        for decl in file
+            .parsed
+            .tree
+            .root()
+            .children()
+            .filter(|n| matches!(n.kind(), K::StructItem | K::EnumItem))
+        {
+            let Some(name) = decl.child(K::Ident).map(|n| n.text(text)) else {
+                continue;
+            };
+            let mut direct = Vec::new();
+            let mut model = Vec::new();
+            for attr in decl.children().filter(|n| n.kind() == K::Attr) {
+                let words = attr.children().map(|c| c.text(text)).collect::<String>();
+                if let Some(list) = words
+                    .strip_prefix("#[model(derive(")
+                    .and_then(|s| s.strip_suffix("))]"))
+                {
+                    model.extend(
+                        list.split(',')
+                            .filter_map(|s| RELATIONS.into_iter().find(|&r| r == s)),
+                    );
+                }
+            }
+            if let Some(bounds) = decl.child(K::Bounds) {
+                for b in bounds.children().filter(|n| n.kind() == K::Bound) {
+                    let Some(path) = b.child(K::PathType) else {
+                        continue;
+                    };
+                    if matches!(path.text(text), "Copy" | "Logical" | "Discard") {
+                        continue;
+                    }
+                    let names =
+                        names.get_or_insert_with(|| crate::resolve::file(world, FileId(i as u32)));
+                    let Some(Def::Item(id)) = names
+                        .uses
+                        .iter()
+                        .rev()
+                        .find(|u| (path.index()..path.end_index()).contains(&u.at))
+                        .map(|u| u.def)
+                    else {
+                        continue;
+                    };
+                    if world.is_lang(id, "model")
+                        && let Some(args) = b.child(K::DeriveArgs)
+                    {
+                        for nested in args
+                            .children()
+                            .filter(|n| n.kind() == K::DeriveArg)
+                            .flat_map(|n| n.children())
+                            .filter(|n| n.kind() == K::Bound)
+                        {
+                            if let Some(r) = RELATIONS.into_iter().find(|r| *r == nested.text(text))
+                            {
+                                model.push(r);
+                            }
+                        }
+                    }
+                    if world.is_model_relation(id)
+                        || world.is_std_item(id, "cmp", "PartialEq")
+                        || world.is_std_item(id, "cmp", "Eq")
+                    {
+                        direct.push((world.item(id).name.as_str(), path.text(text)));
+                    }
+                }
+            }
+            if direct.is_empty() && model.is_empty() {
+                continue;
+            }
+            let params: Vec<_> = decl
+                .child(K::Generics)
+                .into_iter()
+                .flat_map(|g| g.children())
+                .filter(|p| p.kind() == K::GenericParam)
+                .filter_map(|p| Some((p.child(K::Ident)?.text(text), p)))
+                .collect();
+            let args = if params.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "<{}>",
+                    params.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")
+                )
+            };
+            let ty = format!("{name}{args}");
+            for (relation, path, projected) in direct
+                .into_iter()
+                .map(|(r, p)| (r, p.to_owned(), false))
+                .chain(model.into_iter().map(|r| (r, format!("{prefix}{r}"), true)))
+            {
+                let runtime = matches!(relation, "PartialEq" | "Eq");
+                let receiver = if projected {
+                    imports.extend([relation, "ModelOf"]);
+                    format!("{prefix}ModelOf<{ty}>")
+                } else {
+                    ty.clone()
+                };
+                let bound = if projected {
+                    if relation == "PartialEquiv" {
+                        "PartialEq"
+                    } else {
+                        "Eq"
+                    }
+                } else {
+                    &path
+                };
+                let generics = if params.is_empty() {
+                    String::new()
+                } else {
+                    let declarations = params
+                        .iter()
+                        .map(|(_, p)| {
+                            let sep = if p.child(K::Bounds).is_some() {
+                                " + "
+                            } else {
+                                ": "
+                            };
+                            let declaration = if let Some(eq) = p.child(K::Eq) {
+                                &text[p.span().start as usize..eq.span().start as usize]
+                            } else {
+                                p.text(text)
+                            };
+                            format!("{declaration}{sep}{bound}")
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("<{declarations}>")
+                };
+                let constraints = decl.child(K::WhereClause).map_or("", |w| w.text(text));
+                writeln!(
+                    suffix,
+                    "impl{generics} {path} for {receiver} {constraints} {{"
+                )
+                .unwrap();
+                if matches!(relation, "PartialEq" | "PartialEquiv") {
+                    let body = compare(decl, text, name, runtime);
+                    if runtime {
+                        writeln!(suffix,"fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {{ {body} }}").unwrap();
+                    } else {
+                        writeln!(
+                            suffix,
+                            "logic fn equiv(a: Self, b: Self) -> Prop {{ {body} }}"
+                        )
+                        .unwrap();
+                    }
+                }
+                suffix.push_str("}\n");
+            }
+        }
+        if suffix.is_empty() {
+            continue;
+        }
+        let mut source = String::from("\n");
+        for import in imports {
+            writeln!(source, "use std::logical::{import} as {prefix}{import};").unwrap();
+        }
+        source.push_str(&suffix);
+        let generated = proverb_syntax::parse(&source);
+        let file = &mut world.files[i];
+        if !generated.diags.is_empty() {
+            file.parsed.diags.push(proverb_syntax::Diagnostic::new(
+                crate::codes::UNRESOLVED,
+                "cannot derive comparison for this declaration",
+                file.parsed.tree.root().span(),
+                "write the implementation explicitly",
+            ));
+            continue;
+        }
+        file.comparison_start = Some(file.parsed.tree.len() as u32);
+        file.parsed
+            .tree
+            .append_items(&generated.tree, file.text.len() as u32);
+        file.text.push_str(&source);
+    }
+}
+
+fn compare(decl: Node<'_>, text: &str, name: &str, runtime: bool) -> String {
+    let (a, b, yes, no) = if runtime {
+        ("self", "other", "true", "false")
+    } else {
+        ("a", "b", "0 === 0", "0 !== 0")
+    };
+    let and = |terms: Vec<String>| {
+        if terms.is_empty() {
+            yes.to_owned()
+        } else {
+            terms.join(" && ")
+        }
+    };
+    if let Some(variants) = decl.child(K::VariantList) {
+        let mut arms = Vec::new();
+        for v in variants.children().filter(|n| n.kind() == K::Variant) {
+            let Some(tag) = v.child(K::Ident) else {
+                continue;
+            };
+            let count = v
+                .child(K::TupleType)
+                .map_or(0, |t| t.children().filter(|c| !c.is_token()).count());
+            let pattern = |side: &str| {
+                let mut pat = format!("{name}::{}", tag.text(text));
+                if count > 0 {
+                    pat.push_str(&format!(
+                        "({})",
+                        (0..count)
+                            .map(|i| format!("{side}{i}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ))
+                }
+                pat
+            };
+            let same = and((0..count).map(|i| format!("a{i} == b{i}")).collect());
+            let other = if variants
+                .children()
+                .filter(|n| n.kind() == K::Variant)
+                .count()
+                > 1
+            {
+                format!(", _ => {no}")
+            } else {
+                String::new()
+            };
+            let borrow = if runtime { "&" } else { "" };
+            arms.push(format!(
+                "{} => match {borrow}{b} {{ {} => {same}{other} }}",
+                pattern("a"),
+                pattern("b")
+            ));
+        }
+        let borrow = if runtime { "&" } else { "" };
+        return format!("match {borrow}{a} {{ {} }}", arms.join(", "));
+    }
+    let fields = decl
+        .children()
+        .filter(|n| matches!(n.kind(), K::FieldList | K::TupleFieldList))
+        .flat_map(|l| l.children())
+        .filter(|f| matches!(f.kind(), K::Field | K::TupleField))
+        .enumerate()
+        .filter(|(_, f)| f.child(K::ProofType).is_none())
+        .map(|(i, f)| {
+            let key = f
+                .child(K::Ident)
+                .map_or_else(|| i.to_string(), |n| n.text(text).to_owned());
+            format!("{a}.{key} == {b}.{key}")
+        })
+        .collect();
+    and(fields)
+}

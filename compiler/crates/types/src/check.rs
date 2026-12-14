@@ -2987,7 +2987,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             "==" | "!=" | "<" | "<=" | ">" | ">=" | "===" | "!==" => {
                 let lt = self.check(l, None);
-                self.logic_compare(l.span(), lt, r, op, span);
+                self.logic_compare(n, l.span(), lt, r, op, span);
                 prop
             }
             _ => self.runtime_binary(n, l, r, op, span),
@@ -3046,8 +3046,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The right operand of a comparison in logical code, against the left
     /// one's type: numbers meet at `Nat` or `Int`, anything else compares
     /// with its own type. The right operand's type.
-    fn logic_compare(&mut self, left: Span, lt: Ty, r: Node<'r>, op: &str, span: Span) -> Ty {
-        if self.number(lt).is_some() {
+    fn logic_compare(
+        &mut self,
+        site: Node<'r>,
+        left: Span,
+        lt: Ty,
+        r: Node<'r>,
+        op: &str,
+        span: Span,
+    ) -> Ty {
+        let before = self.diags.len();
+        let rt = if self.number(lt).is_some() {
             let rt = self.check(r, None);
             if self.numbers(lt, rt).is_none() {
                 let exp = Exp {
@@ -3062,59 +3071,46 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 ty: lt,
                 why: self.why(left, Reason::Said("the other operand")),
             };
-            let before = self.diags.len();
-            let rt = self.check(r, Some(&exp));
-            if matches!(op, "==" | "!=")
-                && !self.errors_since(before)
-                && let Some((part, reason)) = self.missing_model_comparison(lt)
+            self.check(r, Some(&exp))
+        };
+        // Sameness is intrinsic. Equivalence on a non-scalar
+        // logical carrier needs the same evidence as an explicit
+        // call to PartialEquiv::equiv (logic.eq.equiv).
+        if matches!(op, "==" | "!=")
+                    && !self.errors_since(before)
+                    && self.number(lt).is_none()
+                    // Pointer equality has its own address semantics (gen.std.pointer).
+                    && !matches!(self.kind(lt), Kind::Bool | Kind::Std(Std::Ptr, _) | Kind::Unknown | Kind::Error)
+                    && !matches!(self.kind(rt), Kind::Unknown | Kind::Error)
+        {
+            let ty = match self.kind(lt) {
+                Kind::Adt(id, _) if self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical) => {
+                    self.model_projection(lt).unwrap_or(lt)
+                }
+                Kind::Array(..) | Kind::Slice(_) | Kind::Tuple(..) if !self.f.logic => {
+                    self.model_projection(lt).unwrap_or(lt)
+                }
+                _ => lt,
+            };
+            if self
+                .logic_member(site, "logic.partial_equiv", &[ty, ty])
+                .is_none()
             {
-                self.no_operator(op, span, part, reason);
+                self.no_operator(
+                    op,
+                    span,
+                    ty,
+                    "logical equality requires `std::logical::PartialEquiv`",
+                );
             }
-            rt
         }
+        rt
     }
 
     fn errors_since(&self, start: usize) -> bool {
         self.diags[start..]
             .iter()
             .any(|(_, d)| !d.code.is_warning())
-    }
-
-    /// A parameter and its explicit `ModelOf<T>` projection have the
-    /// same abstract model. For the standard aggregates this obligation
-    /// applies recursively, even to absent payloads (gen.std.equality).
-    /// A user-defined model need not compare its type arguments.
-    fn missing_model_comparison(&mut self, ty: Ty) -> Option<(Ty, &'static str)> {
-        let parts = match self.kind(ty) {
-            Kind::Associated(id, _, args)
-                if Some(id) == self.cx.sigs.model_trait && self.tys.len(args) == 1 =>
-            {
-                return self.missing_model_comparison(self.tys.at(args, 0));
-            }
-            Kind::Param(_) => {
-                return (!self.comparable(ty, false, &mut Vec::new()).0).then_some((
-                    ty,
-                    "this comparison needs a bound such as `PartialEq`. Use `===` or `!==` for sameness",
-                ));
-            }
-            Kind::Tuple(parts) if self.tys.len(parts) > MAX_COMPARABLE_TUPLE => {
-                return Some((
-                    ty,
-                    "tuple equivalence is available up to 12 components. Use `===` or `!==` for sameness",
-                ));
-            }
-            Kind::Tuple(parts) => parts,
-            Kind::Array(element, _) | Kind::Slice(element) => {
-                return self.missing_model_comparison(element);
-            }
-            Kind::Adt(id, args)
-                if self.standard_comparison_enum(id) || Some(id) == self.cx.sigs.list_adt =>
-            {
-                args
-            }
-            _ => return None,
-        };
-        (0..self.tys.len(parts)).find_map(|i| self.missing_model_comparison(self.tys.at(parts, i)))
     }
 
     /// A function's body against its result.
@@ -3403,6 +3399,59 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .collect(),
                 })
                 .collect();
+            if let [goal] = required.as_slice()
+                && self
+                    .cx
+                    .reader
+                    .resolved()
+                    .world
+                    .is_lang(goal.interface, "logic.partial_equiv")
+                && callee.trait_owner == Some(goal.interface)
+            {
+                if let Some(found) =
+                    crate::founded::relation_evidence(self.cx.sigs, &mut self.tys, &self.f, goal)
+                {
+                    if self.cx.locals {
+                        let mut selected = Vec::new();
+                        found.collect_impls(&mut selected);
+                        retain_implementations(&mut implementations, selected);
+                        *call_impls.last_mut().unwrap() = Some(vec![found]);
+                    }
+                } else {
+                    // Keep operator diagnostics at the comparison, including
+                    // a chain link keyed by its first token. An explicit
+                    // call still reports the unsatisfied method bound.
+                    let site = self.cx.reader.node(self.file, *node);
+                    if site.is_token() || site.kind() == K::BinExpr {
+                        let (op, at) = if site.is_token() {
+                            ("==".to_owned(), site.span())
+                        } else {
+                            self.operator(site)
+                        };
+                        let shown = self.show(goal.receiver);
+                        self.report(
+                            Diagnostic::new(
+                                codes::NO_OPERATOR,
+                                format!("`{op}` is not defined for `{shown}`"),
+                                at,
+                                format!("missing `{shown}: PartialEquiv`"),
+                            )
+                            .help(
+                                "supply the logical comparison, or use `===` or `!==` for sameness",
+                            ),
+                        );
+                    } else {
+                        self.missing_requirement(
+                            span,
+                            callee,
+                            arguments,
+                            &required,
+                            crate::queries::RequirementFailure::Bound(0),
+                        );
+                    }
+                }
+                continue;
+            }
             match crate::queries::call_requirements(
                 &self.cx.reader,
                 self.cx.sigs,
@@ -8812,7 +8861,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Kind::Adt(id, _) = self.kind(t)
             && matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=")
         {
-            let iface = if matches!(op, "==" | "!=") {
+            let iface = if self.logic && matches!(op, "==" | "!=") {
+                "PartialEquiv"
+            } else if matches!(op, "==" | "!=") {
                 "PartialEq"
             } else {
                 "PartialOrd"

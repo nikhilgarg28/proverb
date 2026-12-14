@@ -1,6 +1,7 @@
 // `Result`: a value, or an error (`types.class.discard.param`).
 
 use std::ops::abort;
+use std::logical::{False, ModelOf, PartialEquiv, Equiv};
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 pub enum Result<T: ?Discard, E: ?Discard> {
@@ -35,6 +36,15 @@ impl<T: ?Discard, E: ?Discard> Result<T, E> {
     }
 }
 
+impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEquiv for ModelOf<Result<T, E>> {
+    logic fn equiv(a: Self, b: Self) -> Prop {
+        match a {
+            Ok(x) => match b { Ok(y) => x == y, Err(_) => False },
+            Err(x) => match b { Ok(_) => False, Err(y) => x == y },
+        }
+    }
+}
+
 impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E> {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@(r <==> self == other))
@@ -45,6 +55,8 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E
         }
     }
 }
+
+impl<T: ?Discard + Eq, E: ?Discard + Eq> Equiv for ModelOf<Result<T, E>> {}
 
 impl<T: ?Discard + Eq, E: ?Discard + Eq> Eq for Result<T, E> {
 }

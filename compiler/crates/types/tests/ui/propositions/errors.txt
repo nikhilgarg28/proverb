@@ -1,11 +1,34 @@
+error[P0206]: `==` is not defined for `Flag`
+ --> app/equivalence.prvb:5:48
+  |
+5 | logic fn compare(a: Flag, b: Flag) -> Prop { a == b }
+  |                                                ^^ missing `Flag: PartialEquiv`
+help: supply the logical comparison, or use `===` or `!==` for sameness
+
+error[P0206]: `!=` is not defined for `T`
+ --> app/equivalence.prvb:7:61
+  |
+7 | logic fn missing<T: Logical + Copy>(a: T, b: T) -> Prop { a != b }
+  |                                                             ^^ missing `T: PartialEquiv`
+help: supply the logical comparison, or use `===` or `!==` for sameness
+
+error[P0225]: this implementation of `PartialEq` needs `<Record as Model>::M: PartialEquiv`, which no bound or implementation gives
+  --> app/equivalence.prvb:10:1
+   |
+10 | impl PartialEq for Record {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ the requirement is not met here
+   |
+   = `PartialEq` requires `<Self as Model>::M: PartialEquiv` of every type that implements it
+help: implement that trait for the type, or bound the implementation's type parameters so that it holds
+
 error[P0225]: `Nat` does not satisfy `Sum<bool>` required by `sum`
   --> app/main.prvb:12:29
    |
 12 | fn sum_bool(x: u32) needs(@(x + true > 0)) {}
    |                             ^^^^^^^^ missing `Nat: Sum<bool>`
-  ::: std/logical/mod.prvb:73:14
+  ::: std/logical/mod.prvb:92:14
    |
-73 |     logic fn sum(a: Self, b: Rhs) -> Output;
+92 |     logic fn sum(a: Self, b: Rhs) -> Output;
    |              --- the signature requires `Nat: Sum<bool>`
 help: provide an applicable implementation, or declare the required bound on the caller's type parameter
 
@@ -43,9 +66,9 @@ error[P0225]: `<Self as Model>::M` does not satisfy `Sum<<Rhs as Model>::M>` req
    |
 30 |     fn add(self, rhs: Rhs) -> (r: u32) gives(@(r === self + rhs));
    |                                                      ^^^^^^^^^^ missing `<Self as Model>::M: Sum<<Rhs as Model>::M>`
-  ::: std/logical/mod.prvb:73:14
+  ::: std/logical/mod.prvb:92:14
    |
-73 |     logic fn sum(a: Self, b: Rhs) -> Output;
+92 |     logic fn sum(a: Self, b: Rhs) -> Output;
    |              --- the signature requires `<Self as Model>::M: Sum<<Rhs as Model>::M>`
 help: provide an applicable implementation, or declare the required bound on the caller's type parameter
 
@@ -54,9 +77,9 @@ error[P0225]: `<Self as Model>::M` does not satisfy `Negation` required by `nega
     |
  33 |     fn neg(self) -> (r: u32) gives(@(r === -self));
     |                                            ^^^^^ missing `<Self as Model>::M: Negation`
-   ::: std/logical/mod.prvb:103:14
+   ::: std/logical/mod.prvb:122:14
     |
-103 |     logic fn negation(a: Self) -> Output;
+122 |     logic fn negation(a: Self) -> Output;
     |              -------- the signature requires `<Self as Model>::M: Negation`
 help: provide an applicable implementation, or declare the required bound on the caller's type parameter
 
