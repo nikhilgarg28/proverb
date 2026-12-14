@@ -921,6 +921,33 @@ mod tests {
     }
 
     #[test]
+    fn contract_proofs_keep_their_function_across_unrelated_declarations() {
+        for (n, valid) in [(2, true), (0, false)] {
+            let source = format!(
+                "logic fn pred(n: Nat) -> Nat needs(@(1 <= n)) {{ n }}
+                 fn before() {{}}
+                 fn first() needs(@(unfold!(pred(1)) === 1)) {{}}
+                 fn between() {{}}
+                 fn second() needs(@(unfold!(pred({n})) === {n})) {{}}"
+            );
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&source));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).unwrap();
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let result = elaborate_program_with_origins(st, &env, &own);
+            if valid {
+                let (program, _) = result.unwrap();
+                c::check::check_program(st, &program.after(c::prelude())).unwrap();
+            } else {
+                assert_eq!(result.unwrap_err().diagnostic.unwrap().code, 312);
+            }
+        }
+    }
+
+    #[test]
     fn an_unused_proof_binder_still_requires_evidence_at_an_opening() {
         for code in [
             "fn bad(x: u32) needs(@(unfold!(pred(x)) <= x)) {}",
