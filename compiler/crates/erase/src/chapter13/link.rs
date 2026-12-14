@@ -15,6 +15,13 @@ use super::{
 use crate::Result;
 use crate::ir::*;
 
+pub(super) fn shard(inst: &Instance) -> u8 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    inst.key.hash(&mut hash);
+    hash.finish() as u8
+}
+
 pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) -> Result<Lowered> {
     let shared = !inst.types.is_empty()
         && inst.kind == Kind::Instance
@@ -38,7 +45,7 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
         cx,
         threads,
         |inst| lower_one(cx, policy, &inst).map(|l| (l, ())),
-        |_| {},
+        |_, _| {},
     )
 }
 
@@ -48,7 +55,7 @@ pub(super) fn link_with<M: Send>(
     cx: &Cx<'_>,
     threads: usize,
     produce: impl Fn(Instance) -> Result<(Lowered, M)> + Sync,
-    mut retain: impl FnMut(M),
+    mut retain: impl FnMut(M, Relocations),
 ) -> Result<Program> {
     let mut instances: Vec<Instance> = vec![];
     let mut ids: FxMap<(String, Vec<RTy>), usize> = FxMap::default();
@@ -81,16 +88,10 @@ pub(super) fn link_with<M: Send>(
     proverb_work::discover(
         instances.into_iter(),
         threads,
-        |inst| {
-            use std::hash::{Hash, Hasher};
-            let mut hash = std::collections::hash_map::DefaultHasher::new();
-            inst.key.hash(&mut hash);
-            hash.finish() as u8
-        },
+        shard,
         produce,
         |_, result, instances| {
             let (l, metadata) = result?;
-            retain(metadata);
             let mut register = |inst: &Instance| {
                 *ids.entry(inst.key.clone())
                     .or_insert_with(|| instances.push(inst.clone()))
@@ -122,8 +123,11 @@ pub(super) fn link_with<M: Send>(
                 table_map.push(slot);
             }
             if link_error.is_none() {
-                match types.function(l, &map, &table_map) {
-                    Ok(f) => types.program.functions.push(f),
+                match types.function(l, map, &table_map) {
+                    Ok((f, slots)) => {
+                        retain(metadata, slots);
+                        types.program.functions.push(f);
+                    }
                     Err(e) => link_error = Some(e),
                 }
             }
@@ -485,26 +489,12 @@ impl<'a, 'p> Types<'a, 'p> {
         id
     }
 
-    /// The struct index of a type a function names in a `Value::Struct`.
-    fn struct_index(&mut self, t: &RTy) -> Result<usize> {
-        let id = self.runtime(t)?;
-        match self.program.types[id.0] {
-            Type::Struct(s) => Ok(s),
-            _ => Err(unsupported("a struct value of a type that is not a struct")),
-        }
-    }
-
-    fn enum_index(&mut self, t: &RTy) -> Result<usize> {
-        let id = self.runtime(t)?;
-        match self.program.types[id.0] {
-            Type::Enum(e) => Ok(e),
-            _ => Err(unsupported("a variant of a type that is not an enum")),
-        }
-    }
-
-    /// The lowered function with its own type and callee indices replaced
-    /// by the program's.
-    fn function(&mut self, l: Lowered, callees: &[usize], tables: &[usize]) -> Result<Function> {
+    fn function(
+        &mut self,
+        l: Lowered,
+        callees: Vec<usize>,
+        tables: &[usize],
+    ) -> Result<(Function, Relocations)> {
         use super::body::Data;
         let data: Vec<_> = l
             .data
@@ -518,10 +508,29 @@ impl<'a, 'p> Types<'a, 'p> {
         for t in &l.types {
             types.push(self.id(t)?);
         }
-        let ty = |id: TypeId| -> Result<TypeId> {
-            types[id.0].ok_or_else(|| unsupported("a logical type where a value is needed"))
+        let slots = Relocations {
+            types,
+            callees,
+            data,
         };
-        let mut f = l.function;
+        let f = slots.apply(&self.program.types, l.function)?;
+        Ok((f, slots))
+    }
+}
+
+/// Dense indices assigned to a local body's ordered imports. Valid only
+/// while the entire discovery order and type environment are unchanged.
+pub(super) struct Relocations {
+    types: Vec<Option<TypeId>>,
+    callees: Vec<usize>,
+    data: Vec<usize>,
+}
+
+impl Relocations {
+    pub(super) fn apply(&self, globals: &[Type], mut f: Function) -> Result<Function> {
+        let ty = |id: TypeId| -> Result<TypeId> {
+            self.types[id.0].ok_or_else(|| unsupported("a logical type where a value is needed"))
+        };
         f.result = ty(f.result)?;
         for local in &mut f.locals {
             local.ty = ty(local.ty)?;
@@ -529,11 +538,23 @@ impl<'a, 'p> Types<'a, 'p> {
         for stmt in &mut f.statements {
             stmt.try_for_each_global_mut(|reference| -> Result<()> {
                 match reference {
-                    GlobalRef::Function(i) => *i = callees[*i],
-                    GlobalRef::Static(i) => *i = data[*i],
+                    GlobalRef::Function(i) => *i = self.callees[*i],
+                    GlobalRef::Static(i) => *i = self.data[*i],
                     GlobalRef::Type(t) => *t = ty(*t)?,
-                    GlobalRef::Struct(i) => *i = self.struct_index(&l.types[*i])?,
-                    GlobalRef::Enum(i) => *i = self.enum_index(&l.types[*i])?,
+                    GlobalRef::Struct(i) => {
+                        let Type::Struct(index) = globals[ty(TypeId(*i))?.0] else {
+                            return Err(unsupported(
+                                "a struct value of a type that is not a struct",
+                            ));
+                        };
+                        *i = index;
+                    }
+                    GlobalRef::Enum(i) => {
+                        let Type::Enum(index) = globals[ty(TypeId(*i))?.0] else {
+                            return Err(unsupported("a variant of a type that is not an enum"));
+                        };
+                        *i = index;
+                    }
                 }
                 Ok(())
             })?;

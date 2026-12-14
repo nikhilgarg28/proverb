@@ -356,8 +356,9 @@ paths share the term interner. The guest runs only once.
 
 With `--timings`, the completion event includes the ordered stage records.
 Look for `elaborated-decl` (client declarations), `checked-body` (client
-bodies), `erased-instance` (including library instances) and
-`verified-interface` (one per target). Reusing a declaration requires
+bodies), `erased-instance` (including library instances), `linked-instance`
+(functions relocated into the current image) and `verified-interface`
+(one per target). Reusing a declaration requires
 the same typed input, including source node numbers, the same elaboration
 environment and a compatible term store. The `elaboration-ready` job
 count is the subset of those hits prepared on type workers and accepted

@@ -166,6 +166,9 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     p.pointer_width = Some(64);
     let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
     let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
+    p.fns.push(("alternate".into(), sig.clone()));
+    p.bodies
+        .push(("alternate".into(), p.bodies[main].1.clone()));
     p.fns.push(("leaf".into(), sig));
     p.bodies.push(("leaf".into(), p.bodies[main].1.clone()));
     p.bodies[main].1 = serde_json::from_value(serde_json::json!({
@@ -190,12 +193,14 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         .unwrap();
     assert_eq!(cold.retained_instances, 0);
     let total = cold.lowered_instances;
+    assert_eq!(cold.linked_instances, total);
     let first = VerifiedProgram::for_revision(&cold, None, 2).unwrap();
     let pinned = cold.ir().clone();
     let warm = session
         .update(&mut st, &p, target, AlwaysSpecialize, 1)
         .unwrap();
     assert!(Arc::ptr_eq(warm.ir(), &pinned));
+    assert_eq!(warm.linked_instances, 0);
     let judgments = p.bodies.len() + p.erased_fns.len();
     assert_eq!(warm.retained_checks, judgments);
     assert_eq!(
@@ -225,6 +230,7 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     );
     assert_eq!(updated.retained_checks, judgments - 1);
     assert_ne!(updated.ir(), &pinned);
+    assert_eq!(updated.linked_instances, 1);
     assert_eq!(
         **updated.ir(),
         erase_with(updated.checked(), target, AlwaysSpecialize, 1).unwrap()
@@ -247,7 +253,8 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         .unwrap();
     assert_eq!(proof.retained_checks, judgments - 1);
     assert_eq!(proof.lowered_instances, 1);
-    assert_eq!(proof.ir(), &specialized);
+    assert_eq!(proof.linked_instances, 0);
+    assert!(Arc::ptr_eq(proof.ir(), &specialized));
     let last = proof.ir().clone();
 
     let mut bad = p.clone();
@@ -291,10 +298,28 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     rename_fact(&mut p.bodies[generic].1, "another_fact");
     let renamed = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
     assert_eq!(renamed.lowered_instances, 2);
-    assert_eq!(renamed.ir(), &original_shared);
+    assert_eq!(renamed.linked_instances, 0);
+    assert!(Arc::ptr_eq(renamed.ir(), &original_shared));
     assert_eq!(
         **renamed.ir(),
         erase_with(renamed.checked(), target, AlwaysShare, 1).unwrap()
+    );
+
+    // Same number and types of imports, different target. Even the
+    // local call operand is unchanged. Its old global number is wrong.
+    let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
+    let mut call = serde_json::to_value(&p.bodies[main].1).unwrap();
+    let g = &mut call["var"]["rest"]["assign"]["r"]["call"]["f"]["callee"]["fn"]["g"];
+    assert_eq!(*g, "leaf");
+    *g = "alternate".into();
+    p.bodies[main].1 = serde_json::from_value(call).unwrap();
+    let redirected = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
+    assert_eq!(redirected.lowered_instances, 1);
+    assert_eq!(redirected.linked_instances, redirected.ir().functions.len());
+    assert_ne!(redirected.ir(), &original_shared);
+    assert_eq!(
+        **redirected.ir(),
+        erase_with(redirected.checked(), target, AlwaysShare, 1).unwrap()
     );
 
     // A changed declaration order can change the linked function numbers.

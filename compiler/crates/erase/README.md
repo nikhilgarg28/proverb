@@ -113,10 +113,25 @@ cached results.
 
 Core still checks global constraints and compares declarations. A no-op
 retains the linked program. After a body edit we recompute forced
-specialization, reuse unchanged local instances with matching inputs and
-relink and verify the result. The threshold decision depends on the
-instance's own definition. Changing the declaration environment, store
-ancestry, target, policy or forced set prevents reuse of local instances.
+specialization. Changing the declaration environment, store ancestry,
+target, policy or forced set prevents reuse of local instances. The
+threshold decision depends on the instance's own definition.
+
+For a compatible edit, an index maps each changed definition to its
+previous instances, including adapters and shared bodies. Lower them on
+the usual workers. If every ordered list of types, callees, data and
+witness requests still matches, discovery would assign the same numbers.
+Apply the saved relocations only to changed functions. A proof edit that
+produces identical local IR can keep the linked image. `linked_instances`
+counts the functions relocated, independently of how many were lowered.
+
+A changed import triggers ordered discovery from the roots and a full
+relink. An instance with exactly matching inputs can supply its current
+local body. If speculative lowering failed, discard that attempt and run
+the ordinary collector. This preserves diagnostic order and avoids
+reporting failures in instances no longer required. A new image always
+requires interface verification.
+
 An initializer edit to an immutable scalar with the same name, type and
 position causes a fresh check of its readers. Bodies that invoked proof
 search are rechecked too, since a search can inspect the whole program.
@@ -131,9 +146,9 @@ still invalidates the environment.
 A rejected check leaves the last successful pair intact. If erasure fails
 after checking advances, discard the old IR before the next edit.
 
-This opt-in path retains both local and linked bodies, and copies local
-bodies for relocation. A one-shot CLI invocation still fills fresh holes
-against the selected library and goes through the ordinary collector.
+This opt-in path retains local and linked bodies plus relocation maps.
+It copies a local body for relocation. A one-shot CLI invocation still
+fills fresh holes against the selected library and uses the ordinary collector.
 
 A caller that needs to report warnings or inspect checked signatures before
 lowering can use `check_and_fill` followed by `PendingRevision::erase`.

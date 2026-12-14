@@ -236,6 +236,11 @@ impl Target<'_> {
             revision.retained_instances,
             revision.lowered_instances,
         );
+        timings.reuse(
+            "linked-instance",
+            revision.ir().functions.len() - revision.linked_instances,
+            revision.linked_instances,
+        );
         let (verified, hit) = timings.measure("test-verify-interface", || {
             publish(
                 &mut self.published,
