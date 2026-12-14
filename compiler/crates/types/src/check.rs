@@ -1165,11 +1165,17 @@ pub(crate) type Names<'n> = &'n dyn Fn(u32) -> Option<Def>;
 /// (`A::Bound<{P}>`).
 fn propositions_in<'t>(n: Node<'t>, names: Names<'_>, out: &mut Vec<Node<'t>>) {
     for c in n.children().filter(|c| !c.is_token()) {
-        if c.kind() == K::ProofType || index_terms(c, names).is_some() || value_indexed(c, names) {
-            out.push(c);
-        } else {
-            propositions_in(c, names, out);
-        }
+        proposition_at(c, names, out);
+    }
+}
+
+/// A type annotation can itself be an indexed path. Use the same
+/// classification at the root and at every nested type.
+fn proposition_at<'t>(n: Node<'t>, names: Names<'_>, out: &mut Vec<Node<'t>>) {
+    if n.kind() == K::ProofType || index_terms(n, names).is_some() || value_indexed(n, names) {
+        out.push(n);
+    } else {
+        propositions_in(n, names, out);
     }
 }
 
@@ -2456,12 +2462,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The propositions written in a type in a body.
     fn propositions(&mut self, ty: Node<'r>) {
         let mut found = Vec::new();
-        if ty.kind() == K::ProofType {
-            found.push(ty);
-        } else {
-            let (reader, file) = (&self.cx.reader, self.file);
-            propositions_in(ty, &|tok| reader.def(file, tok), &mut found);
-        }
+        let (reader, file) = (&self.cx.reader, self.file);
+        proposition_at(ty, &|tok| reader.def(file, tok), &mut found);
         for p in found {
             self.proposition(p);
         }
