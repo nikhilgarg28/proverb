@@ -18,10 +18,6 @@ pub(super) fn expand(world: &mut World, done: usize) {
         }
         let text = &file.text;
         let mut suffix = String::new();
-        let mut prefix = format!("ProverbComparison{i}");
-        while text.contains(&prefix) {
-            prefix.push('X');
-        }
         let mut imports = std::collections::BTreeSet::new();
         let mut names = None;
         for decl in file
@@ -109,6 +105,18 @@ pub(super) fn expand(world: &mut World, done: usize) {
                 )
             };
             let ty = format!("{name}{args}");
+            // Aliases belong to the module. Use the declared type as
+            // their identity, independent of input order and of files
+            // added before this one. The length separates prefix names.
+            let mut prefix = format!("ProverbComparison{}X{name}X", name.len());
+            while world
+                .module(file.module)
+                .files
+                .iter()
+                .any(|&other| world.file(other).text.contains(&prefix))
+            {
+                prefix.push('X');
+            }
             for (relation, path, projected) in direct
                 .into_iter()
                 .map(|(r, p)| (r, p.to_owned(), false))
@@ -116,19 +124,23 @@ pub(super) fn expand(world: &mut World, done: usize) {
             {
                 let runtime = matches!(relation, "PartialEq" | "Eq");
                 let receiver = if projected {
-                    imports.extend([relation, "ModelOf"]);
+                    for item in [relation, "ModelOf"] {
+                        imports.insert(format!("use std::logical::{item} as {prefix}{item};"));
+                    }
                     format!("{prefix}ModelOf<{ty}>")
                 } else {
                     ty.clone()
                 };
-                let bound = if projected {
-                    if relation == "PartialEquiv" {
+                let bound = if projected && !params.is_empty() {
+                    let item = if relation == "PartialEquiv" {
                         "PartialEq"
                     } else {
                         "Eq"
-                    }
+                    };
+                    imports.insert(format!("use std::cmp::{item} as {prefix}{item};"));
+                    format!("{prefix}{item}")
                 } else {
-                    &path
+                    path.clone()
                 };
                 let generics = if params.is_empty() {
                     String::new()
@@ -178,7 +190,7 @@ pub(super) fn expand(world: &mut World, done: usize) {
         }
         let mut source = String::from("\n");
         for import in imports {
-            writeln!(source, "use std::logical::{import} as {prefix}{import};").unwrap();
+            writeln!(source, "{import}").unwrap();
         }
         source.push_str(&suffix);
         let generated = proverb_syntax::parse(&source);
