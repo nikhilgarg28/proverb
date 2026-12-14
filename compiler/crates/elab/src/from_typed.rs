@@ -33,6 +33,7 @@ mod fuel;
 mod holes;
 mod linear;
 mod live;
+mod restate;
 pub(crate) use live::Replay;
 pub use live::{ElaborationCache, Exported};
 mod logic;
@@ -163,6 +164,9 @@ pub struct Env {
     /// alongside the opaque body when a client explicitly opens it.
     #[serde(skip)]
     source_logic: BTreeMap<String, bool>,
+    /// Implementation members with a restated proof contract.
+    #[serde(skip)]
+    restated: BTreeSet<String>,
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
     pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
@@ -448,6 +452,22 @@ impl Env {
                     .insert(d.path_of(d.path).to_string(), false);
             }
         }
+        let members: BTreeSet<_> = decls
+            .iter()
+            .filter_map(|d| match &d.kind {
+                t::DeclKind::Impl(i) if i.r#trait.is_some() => {
+                    Some(i.members.iter().map(|(_, f)| d.path_of(*f)))
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        for d in decls {
+            let name = d.path_of(d.path);
+            if members.contains(name) && restate::has_open_contract(d) {
+                self.restated.insert(name.to_string());
+            }
+        }
         // An implementation witness selects the member, but does not
         // authorize reduction of its body (logic.fn.opaque).
         for d in decls {
@@ -489,6 +509,7 @@ impl Env {
             logic_decls: LayeredSet::new(),
             impl_members: LayeredMap::new(),
             source_logic: BTreeMap::new(),
+            restated: BTreeSet::new(),
             witnesses: LayeredMap::new(),
             fn_proofs: LayeredMap::new(),
             logic_generics: LayeredMap::new(),
@@ -969,6 +990,8 @@ pub struct LogicDef {
     pub ty: c::TmTree,
     pub value: c::TmTree,
     pub holes: Vec<holes::Hole>,
+    #[serde(skip)]
+    adapter: Option<Box<(c::TmTree, c::TmTree)>>,
     /// Only for reporting errors in the current source package.
     #[serde(skip)]
     computations: Option<ComputationSites>,
@@ -1188,6 +1211,10 @@ impl Elaborated {
         match self {
             Elaborated::Fn(f) => {
                 f.sig.ids(m);
+                if let Some(pair) = &mut f.adapter {
+                    pair.0.ids(m);
+                    pair.1.ids(m);
+                }
                 if let Some(b) = &mut f.body {
                     b.ids(m);
                 }
@@ -1228,6 +1255,7 @@ pub struct Pending {
 /// statement of the body comes from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElabFn {
+    adapter: Option<Box<(c::FnSig, c::Stmt)>>,
     pub name: String,
     pub sig: c::FnSig,
     pub body: Option<c::Stmt>,
@@ -1361,7 +1389,15 @@ fn elaborate_with_reads(
                 contract,
                 unwritten,
             } = prepared.unwrap_or_else(|| Bindings::new(d, f));
-            let (mut sig, sig_holes) = tys.sig(st, f, &names, &contract)?;
+            let mut opened = vec![];
+            let (mut sig, sig_holes) = tys.sig(st, f, &names, &contract, &mut opened)?;
+            let adapter = if env.restated.contains(&name) {
+                Some(Box::new(restate::runtime(
+                    st, env, d.node, &name, &sig, &opened,
+                )?))
+            } else {
+                None
+            };
             // `fn drop(self: &mut T)` of a `Drop` implementation, checked as
             // taking `self` by value (`core.check.drop-def`).
             sig.drop_def = env.drop_fns.contains(&name);
@@ -1406,6 +1442,7 @@ fn elaborate_with_reads(
                 None => (None, Origins::default(), BTreeMap::new()),
             };
             Ok(Elaborated::Fn(Box::new(ElabFn {
+                adapter,
                 name,
                 sig,
                 body,
@@ -1725,6 +1762,13 @@ fn elaborate_with_reads(
                     .iter()
                     .map(|(m, f)| (m.clone(), tys.path(*f)))
                     .filter(|(_, f)| !env.logic_decls.contains(f))
+                    .map(|(m, f)| {
+                        if env.restated.contains(&f) {
+                            (m, restate::name(&f))
+                        } else {
+                            (m, f)
+                        }
+                    })
                     .collect(),
             }))
         }
@@ -2050,6 +2094,18 @@ fn elaborate_program_over(
         } else if let t::DeclKind::LogicFn(f) = &d.kind
             && let Some(def) = env.logic_fns.get(&path)
         {
+            if let Some(adapter) = &def.adapter {
+                let lower = |term| {
+                    c::tree::lower_closed(term)
+                        .or_else(|_| unsupported(d.node, "a restated logical member"))
+                };
+                p.definitions.push(proverb_core::proof_kernel::Definition {
+                    name: restate::name(&path),
+                    r#type: lower(&adapter.0)?,
+                    value: lower(&adapter.1)?,
+                    opaque_body: true,
+                });
+            }
             let proof_result = f
                 .body
                 .as_ref()
@@ -2072,6 +2128,7 @@ fn elaborate_program_over(
         match elaborated {
             Elaborated::Fn(f) => {
                 let ElabFn {
+                    adapter,
                     name,
                     sig,
                     body,
@@ -2109,6 +2166,11 @@ fn elaborate_program_over(
                 });
                 if let Some(b) = body {
                     p.bodies.push((name.clone(), b));
+                }
+                if let Some(pair) = adapter {
+                    let (signature, body) = *pair;
+                    p.fns.push((restate::name(&name), signature));
+                    p.bodies.push((restate::name(&name), body));
                 }
                 p.fns.push((name, sig));
             }
@@ -3598,6 +3660,7 @@ impl Types<'_> {
         f: &t::FnDecl,
         names: &[String],
         logical: &[t::LocalId],
+        opened: &mut Vec<opening::Opening>,
     ) -> R<(c::FnSig, Vec<holes::Hole>)> {
         let node = self.d.node;
         if f.attrs.erased {
@@ -3735,6 +3798,7 @@ impl Types<'_> {
                 .collect();
             s.holes = Some(mem::take(&mut sig_holes));
             let ty = self.entry_type(node, g.ty, &mut s)?.0.core(st);
+            opened.extend(s.openings);
             sig_holes = s.holes.take().unwrap_or_default();
             gives.push((names[g.local.0 as usize].clone(), ty));
         }

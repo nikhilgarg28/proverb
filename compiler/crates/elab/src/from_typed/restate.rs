@@ -1,0 +1,190 @@
+//! A concrete member exposes the signature it wrote. The dictionary
+//! exposes the trait's signature. Transport evidence at that boundary
+//! only, using the same checked equations as an explicit opening.
+use super::{c, holes::shift, opening::Opening, t};
+use c::TmTree as Term;
+
+pub(super) fn name(path: &str) -> String {
+    format!("$contract {path}")
+}
+
+pub(super) fn has_open_contract(d: &t::TypedDecl) -> bool {
+    let opened = |ty| matches!(d.ty(ty), t::Ty::Proof(p) if matches!(d.term(*p).kind, t::ExprKind::Unfold { .. }));
+    match &d.kind {
+        t::DeclKind::LogicFn(f) => {
+            opened(f.ret)
+                || f.params
+                    .iter()
+                    .any(|p| opened(f.locals[p.local.0 as usize].ty))
+                || f.needs.iter().any(|n| opened(n.ty))
+        }
+        t::DeclKind::Fn(f) => f.gives.iter().any(|g| opened(g.ty)),
+        _ => false,
+    }
+}
+
+pub(super) fn logical(
+    path: &str,
+    binders: &[(String, Term)],
+    domains: &[Term],
+    opened: &[Vec<Opening>],
+    ret: &Term,
+    result: &[Opening],
+) -> (Term, Term) {
+    let mut args = vec![];
+    let mut abstract_domains = vec![];
+    for (i, (ty, sites)) in domains.iter().zip(opened).enumerate() {
+        let arg = Term::Bound {
+            i: (domains.len() - i - 1) as u32,
+        };
+        if let Some(site) = sites.iter().find(|o| o.body == *ty) {
+            abstract_domains.push(&site.call);
+            // The equation was formed before binding this parameter.
+            let up = |v| shift(v, (domains.len() - i) as u32);
+            let site = Opening {
+                call: up(&site.call),
+                body: up(&site.body),
+                proof: up(&site.proof),
+            };
+            args.push(site.cast(&site.call, &site.body, &arg).unwrap());
+        } else {
+            abstract_domains.push(ty);
+            args.push(arg);
+        }
+    }
+    let vars = binders.iter().map(|(x, _)| Term::Var { x: x.clone() });
+    let mut value = c::tree::apps(c::tree::c(path, &[]), vars.chain(args));
+    let mut ty = ret.clone();
+    if let Some(site) = result.iter().find(|o| o.body == *ret) {
+        value = site.cast(&site.body, &site.call, &value).unwrap();
+        ty = site.call.clone();
+    }
+    for d in abstract_domains.into_iter().rev() {
+        ty = Term::Pi {
+            domain: Box::new(d.clone()),
+            body: Box::new(ty),
+        };
+        value = Term::Lam {
+            domain: Box::new(d.clone()),
+            body: Box::new(value),
+        };
+    }
+    (ty, value)
+}
+
+/// The concrete function keeps its contract. Only trait dispatch goes
+/// through this forwarding body, checked like any other Core function.
+pub(super) fn runtime(
+    st: &mut super::Store,
+    env: &super::Env,
+    node: t::NodeId,
+    path: &str,
+    sig: &c::FnSig,
+    opened: &[Opening],
+) -> super::R<(c::FnSig, c::Stmt)> {
+    use c::{Arg, Mode, Operand, Place, Stmt};
+    let c::FnResult::Owned { ty } = &sig.ret else {
+        return super::unsupported(node, "an accessor with a restated contract");
+    };
+    let local = |x: &str| Place::Loc { x: x.to_owned() };
+    let operand = |x: &str, ty| {
+        if env.classes(&sig.type_params).copy(ty) {
+            Operand::Copy { p: local(x) }
+        } else {
+            Operand::Move { p: local(x) }
+        }
+    };
+    let result = "$returned";
+    let mut subst = vec![(
+        sig.result.clone(),
+        Term::Now {
+            id: 0,
+            x: result.into(),
+        },
+    )];
+    let mut args = vec![];
+    for (x, (mode, ty)) in &sig.params {
+        args.push(match mode {
+            Mode::Val => Arg::Val { o: operand(x, ty) },
+            Mode::Shr => Arg::Shr { p: local(x) },
+            Mode::Mut => {
+                subst.push((
+                    c::kernel::final_name(x),
+                    Term::Now {
+                        id: subst.len() as u32,
+                        x: x.clone(),
+                    },
+                ));
+                Arg::Mut { p: local(x) }
+            }
+        });
+    }
+    let mut contract = sig.clone();
+    let mut binds = vec![];
+    let mut gives = vec![];
+    for (x, a) in &mut contract.gives {
+        let c::LogicalTy::Ty { r#type } = a else {
+            return super::unsupported(node, "a restated contract returning a permission");
+        };
+        let var = format!("$given {}", binds.len());
+        let proof = Term::Var { x: var.clone() };
+        let goal = c::tree::tree(st, *r#type);
+        let value = if let Some(site) = opened.iter().find(|o| o.body == goal) {
+            *r#type = c::tree::id(st, &site.call);
+            site.cast(&site.body, &site.call, &proof)
+                .unwrap()
+                .subst(&subst)
+        } else {
+            proof.clone()
+        };
+        subst.push((x.clone(), proof));
+        binds.push(var);
+        gives.push(c::LArg::Term {
+            t: c::tree::id(st, &value),
+        });
+    }
+    let mut term = |x: &str| c::tree::id(st, &Term::Var { x: x.into() });
+    let call = c::RVal::Call {
+        f: c::Target {
+            callee: c::Callee::Fn { g: path.into() },
+            types: sig
+                .type_params
+                .iter()
+                .map(|p| c::Ty::Param {
+                    name: p.name.clone(),
+                })
+                .collect(),
+            indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
+        },
+        args,
+        binds,
+        apart: vec![],
+        largs: sig
+            .needs
+            .iter()
+            .map(|n| {
+                if n.perm {
+                    c::LArg::Perm {
+                        k: n.name.clone(),
+                        mode: n.mode,
+                    }
+                } else {
+                    c::LArg::Term { t: term(&n.name) }
+                }
+            })
+            .collect(),
+    };
+    let body = Stmt::Var {
+        x: result.into(),
+        ty: ty.clone(),
+        rest: Box::new(Stmt::Assign {
+            p: local(result),
+            r: call,
+            rest: Box::new(Stmt::Ret {
+                o: operand(result, ty),
+                gives,
+            }),
+        }),
+    };
+    Ok((contract, body))
+}
