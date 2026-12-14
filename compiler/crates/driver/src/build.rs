@@ -19,7 +19,7 @@ use std::{
 /// different premise of the same rule can still be a compiler error.
 fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
     use proverb_core::chapter13::error::{Cause, Rule};
-    match e.cause {
+    match e.cause.clone() {
         Some(Cause::UnavailableCopy) => Failure::new(
             303,
             "this value is read before it is assigned on every path",
@@ -92,6 +92,23 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "this term does not prove the range is in bounds",
             "For `xs[a..b]`, prove `a <= b && b <= xs.len()`. For `xs[a..=b]`, prove `a <= b + 1 && b < xs.len()`.",
         ),
+        Some(Cause::FieldIndex(info)) => {
+            let proverb_core::chapter13::error::FieldIndex {
+                field,
+                permission,
+                index,
+            } = *info;
+            let part = match (permission.as_str(), index) {
+                ("Deed", 2) => "asset".to_owned(),
+                ("Deed", 3) => "stake".to_owned(),
+                _ => format!("index {}", index + 1),
+            };
+            Failure::new(
+                312,
+                format!("the {part} of `{field}` does not match the record"),
+                "Supply a permission indexed by the values stored in this record.",
+            )
+        }
         Some(Cause::PermissionType) => Failure::new(
             200,
             "the permission does not have the required type",
