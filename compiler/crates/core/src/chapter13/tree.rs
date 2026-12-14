@@ -94,6 +94,21 @@ pub fn int_ty(width: u32, signed: bool) -> Tm {
     }
 }
 
+/// Floats are opaque snapshots, distinct from the integer holding
+/// their bits. Expand the range here: an inductive declaration for a
+/// structural model is admitted before the named integer predicates.
+pub fn float_ty(width: u32) -> Tm {
+    let Ok((domain, range)) = crate::runtime_model::integer_snapshot(width, false) else {
+        return Tm::Unrepresented {
+            what: "invalid float width".into(),
+        };
+    };
+    let word = embed(&kapps(kc("PSigma", &[1, 0]), [domain, range]));
+    // Keep a scalar after substitution in a generic payload. ShapeTy
+    // would ask model lowering to give the bits a record constructor.
+    apps(c("PSigma", &[1, 1]), [unit_ty(), lam(unit_ty(), word)])
+}
+
 /// The snapshot of an integer constant. A value out of range gives a term the
 /// kernel rejects.
 pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
@@ -131,6 +146,31 @@ pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
 /// snapshot, a `Nat` when unsigned and an `Int` when signed.
 pub fn int_model(width: u32, signed: bool, x: &str) -> Tm {
     int_model_of(width, signed, Tm::Var { x: x.to_string() })
+}
+
+/// A length in a runtime expression has the target's unsigned snapshot.
+/// Instantiation supplies both the magnitude and its checked fit.
+pub fn length_value(n: &super::Len, width: u32) -> Tm {
+    match n {
+        super::Len::Lit { n } => int_const(Integer::from(u128::from(*n)), width, false),
+        super::Len::Param { name } => {
+            let (domain, range) = match int_parts(width, false) {
+                Ok(parts) => parts,
+                Err(e) => return Tm::Unrepresented { what: e },
+            };
+            apps(
+                c("PSigma.mk", &[1, 0]),
+                [
+                    embed(&domain),
+                    embed(&range),
+                    Tm::Var { x: name.clone() },
+                    Tm::Var {
+                        x: format!("{name}::fits"),
+                    },
+                ],
+            )
+        }
+    }
 }
 
 /// The model of an integer snapshot `t`: its value.
@@ -322,24 +362,39 @@ use super::kernel::lookup;
 impl Tm {
     /// Replace variables by terms; binders are indices, so nothing is captured.
     pub fn subst(&self, s: &[(String, Tm)]) -> Tm {
-        let b = |t: &Tm| Box::new(t.subst(s));
+        self.replace_vars(0, &[], s)
+    }
+
+    fn replace_vars(&self, depth: u32, names: &[(String, Shape)], s: &[(String, Tm)]) -> Tm {
+        let b = |t: &Tm| Box::new(t.replace_vars(depth, names, s));
         match self {
-            Tm::Var { x } => lookup(s, x.as_str())
-                .cloned()
-                .unwrap_or_else(|| self.clone()),
+            Tm::Bound { i } if *i >= depth && !names.is_empty() => {
+                match i.checked_add(names.len() as u32) {
+                    Some(j) => bound(j),
+                    None => Tm::Unrepresented {
+                        what: "a binder index out of range".into(),
+                    },
+                }
+            }
+            Tm::Var { x } => match names.iter().rev().position(|(n, _)| n == x) {
+                Some(i) => bound(depth + i as u32),
+                None => lookup(s, x.as_str())
+                    .cloned()
+                    .unwrap_or_else(|| self.clone()),
+            },
             Tm::App { f, a } => Tm::App { f: b(f), a: b(a) },
             Tm::Lam { domain, body } => Tm::Lam {
                 domain: b(domain),
-                body: b(body),
+                body: Box::new(body.replace_vars(depth + 1, names, s)),
             },
             Tm::Pi { domain, body } => Tm::Pi {
                 domain: b(domain),
-                body: b(body),
+                body: Box::new(body.replace_vars(depth + 1, names, s)),
             },
             Tm::LetE { ty, value, body } => Tm::LetE {
                 ty: b(ty),
                 value: b(value),
-                body: b(body),
+                body: Box::new(body.replace_vars(depth + 1, names, s)),
             },
             Tm::Field { t, f } => Tm::Field {
                 t: b(t),
@@ -351,33 +406,44 @@ impl Tm {
                 v: b(v),
             },
             Tm::Record { s: shape, values } => Tm::Record {
-                s: shape.subst(s),
-                values: values.iter().map(|v| v.subst(s)).collect(),
+                s: shape.replace_vars(depth, names, s),
+                values: values
+                    .iter()
+                    .map(|v| v.replace_vars(depth, names, s))
+                    .collect(),
             },
             Tm::Variant {
                 s: shape,
                 v,
                 values,
             } => Tm::Variant {
-                s: shape.subst(s),
+                s: shape.replace_vars(depth, names, s),
                 v: v.clone(),
-                values: values.iter().map(|v| v.subst(s)).collect(),
+                values: values
+                    .iter()
+                    .map(|v| v.replace_vars(depth, names, s))
+                    .collect(),
             },
             Tm::IsBool { t, value } => Tm::IsBool {
                 t: b(t),
                 value: *value,
             },
-            Tm::ShapeTy { s: shape } => Tm::ShapeTy { s: shape.subst(s) },
+            Tm::ShapeTy { s: shape } => Tm::ShapeTy {
+                s: shape.replace_vars(depth, names, s),
+            },
             Tm::Cases {
                 s: shape,
                 t,
                 r,
                 arms,
             } => Tm::Cases {
-                s: shape.subst(s),
+                s: shape.replace_vars(depth, names, s),
                 t: b(t),
                 r: b(r),
-                arms: arms.iter().map(|a| a.subst(s)).collect(),
+                arms: arms
+                    .iter()
+                    .map(|a| a.replace_vars(depth, names, s))
+                    .collect(),
             },
             Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
             _ => self.clone(),
@@ -514,6 +580,12 @@ impl Tm {
 impl Shape {
     pub fn fill(&self, fs: &[(u32, Tm)]) -> Shape {
         match self {
+            Shape::Proof { predicate } => Shape::Proof {
+                predicate: Box::new(predicate.fill(fs)),
+            },
+            Shape::Family { predicate } => Shape::Family {
+                predicate: Box::new(predicate.fill(fs)),
+            },
             Shape::Scalar { r#type } => Shape::Scalar {
                 r#type: Box::new(r#type.fill(fs)),
             },
@@ -536,6 +608,7 @@ impl Shape {
 
     fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
         match self {
+            Shape::Proof { predicate } | Shape::Family { predicate } => predicate.holes_into(out),
             Shape::Scalar { r#type } => r#type.holes_into(out),
             Shape::Record { fields, .. }
             | Shape::Enum {
@@ -547,22 +620,32 @@ impl Shape {
 
 impl Shape {
     pub fn subst(&self, s: &[(String, Tm)]) -> Shape {
+        self.replace_vars(0, &[], s)
+    }
+
+    fn replace_vars(&self, depth: u32, names: &[(String, Shape)], s: &[(String, Tm)]) -> Shape {
         match self {
+            Shape::Proof { predicate } => Shape::Proof {
+                predicate: Box::new(predicate.replace_vars(depth, names, s)),
+            },
+            Shape::Family { predicate } => Shape::Family {
+                predicate: Box::new(predicate.replace_vars(depth, names, s)),
+            },
             Shape::Scalar { r#type } => Shape::Scalar {
-                r#type: Box::new(r#type.subst(s)),
+                r#type: Box::new(r#type.replace_vars(depth, names, s)),
             },
             Shape::Record { name, fields } => Shape::Record {
                 name: name.clone(),
                 fields: fields
                     .iter()
-                    .map(|(f, x)| (f.clone(), x.subst(s)))
+                    .map(|(f, x)| (f.clone(), x.replace_vars(depth, names, s)))
                     .collect(),
             },
             Shape::Enum { name, variants } => Shape::Enum {
                 name: name.clone(),
                 variants: variants
                     .iter()
-                    .map(|(f, x)| (f.clone(), x.subst(s)))
+                    .map(|(f, x)| (f.clone(), x.replace_vars(depth, names, s)))
                     .collect(),
             },
         }
@@ -570,6 +653,7 @@ impl Shape {
 
     pub fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
         match self {
+            Shape::Proof { predicate } | Shape::Family { predicate } => predicate.any_var(p),
             Shape::Scalar { r#type } => r#type.any_var(p),
             Shape::Record { fields, .. }
             | Shape::Enum {
@@ -606,4 +690,31 @@ pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
 /// [`lower_under`] with no binder in scope.
 pub fn lower_closed(t: &Tm) -> Result<Term, String> {
     lower_under(&[], t)
+}
+
+/// A dependent proof field in a record snapshot is a predicate over its
+/// preceding data fields. Closing the sibling names here prevents capture
+/// by a caller (or by a quantifier inside the proposition).
+pub fn proof_shape(data: &[(String, Shape)], prop: &Tm) -> Option<Shape> {
+    if !prop.any_var(&|x| data.iter().any(|(f, _)| f == x)) {
+        return None;
+    }
+    Some(Shape::Proof {
+        predicate: close_over(data, prop),
+    })
+}
+
+/// A snapshot whose proof fields depend on earlier runtime data.
+pub fn family_shape(data: &[(String, Shape)], shape: Shape) -> Shape {
+    Shape::Family {
+        predicate: close_over(data, &Tm::ShapeTy { s: shape }),
+    }
+}
+
+fn close_over(data: &[(String, Shape)], prop: &Tm) -> Box<Tm> {
+    let mut body = prop.replace_vars(0, data, &[]);
+    for (_, s) in data.iter().rev() {
+        body = lam(Tm::ShapeTy { s: s.clone() }, body);
+    }
+    Box::new(body)
 }

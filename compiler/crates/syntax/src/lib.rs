@@ -25,6 +25,9 @@ pub use tree::{Node, Tree};
 
 #[derive(Clone)]
 pub struct Parsed {
+    /// First byte of compiler-appended declarations, after configuration.
+    /// Only original parse trees are eligible for the source parse cache.
+    pub expansion_start: Option<u32>,
     pub tree: Tree,
     /// in the order of the source
     pub diags: Vec<Diagnostic>,
@@ -39,7 +42,7 @@ pub struct Parsed {
 impl Parsed {
     /// Clean parse trees are independent of the subsequent cfg selection.
     pub fn encode_clean(&self) -> Option<Vec<u8>> {
-        if !self.diags.is_empty() || self.tree.is_empty() {
+        if self.expansion_start.is_some() || !self.diags.is_empty() || self.tree.is_empty() {
             return None;
         }
         let mut bytes = Vec::with_capacity(4 + 13 * self.tree.len() + 8 * self.comments.len());
@@ -115,6 +118,7 @@ impl Parsed {
             diags: vec![],
             comments,
             ordinals: None,
+            expansion_start: None,
         })
     }
 }
@@ -141,6 +145,7 @@ fn parse_file(text: &str, explicit_modules: bool) -> Parsed {
         diags,
         comments: lexed.comments,
         ordinals: None,
+        expansion_start: None,
     }
 }
 

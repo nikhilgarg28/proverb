@@ -3,7 +3,7 @@
   "paths": [
     "bound_indices::Proved"
   ],
-  "file": 33,
+  "file": 34,
   "node": 98,
   "tys": [],
   "terms": [],
@@ -27,7 +27,7 @@
     "bound_indices::Sure",
     "bound_indices::Sure::weaken"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [
     "prop"
@@ -71,7 +71,7 @@
     "bound_indices::Proved",
     "bound_indices::impl#bde8c088::weaken"
   ],
-  "file": 33,
+  "file": 34,
   "node": 106,
   "tys": [
     {
@@ -137,7 +137,7 @@
     "bound_indices::Sure::weaken",
     "bound_indices::Sure"
   ],
-  "file": 33,
+  "file": 34,
   "node": 23,
   "tys": [
     "prop",
@@ -270,6 +270,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -310,7 +311,7 @@
   "paths": [
     "bound_indices::impl#bde8c088::weaken"
   ],
-  "file": 33,
+  "file": 34,
   "node": 138,
   "tys": [
     "prop",
@@ -409,6 +410,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -480,7 +482,7 @@
   "paths": [
     "bound_indices::main"
   ],
-  "file": 33,
+  "file": 34,
   "node": 212,
   "tys": [
     {
@@ -498,6 +500,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

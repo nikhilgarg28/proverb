@@ -207,7 +207,7 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
 /// `rt`: its drop glue, or the entry that does nothing when `t` has no
 /// cleanup.
 fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
-    if rt.is_runtime() && !cx.classes().plain(t) {
+    if rt.is_runtime() && !cx.classes().plain(t) && !cx.untagged_no_drop(t) {
         Instance {
             name: RECORD_DROP.to_string(),
             types: vec![t.clone()],
@@ -295,6 +295,9 @@ fn to_ty(t: &RTy) -> Ty {
             ret: Box::new(to_ty(r)),
         },
         RTy::Never => Ty::Never,
+        RTy::ConstLen(n) => Ty::ConstLen {
+            len: c::Len::Lit { n: *n },
+        },
         RTy::Erased => Ty::Logical {
             ty: c::LogicalTy::None,
         },
@@ -351,7 +354,7 @@ impl<'a, 'p> Types<'a, 'p> {
             return Ok(Some(*id));
         }
         let node = match t {
-            RTy::Erased => return Ok(None),
+            RTy::Erased | RTy::ConstLen(_) => return Ok(None),
             RTy::Size { bits, signed } => {
                 return self.id(&RTy::Int {
                     bits: *bits,
@@ -622,6 +625,8 @@ impl<'a, 'p> Types<'a, 'p> {
                     Value::Use(o)
                     | Value::CharConversion(o)
                     | Value::FloatBitConversion(o)
+                    | Value::StorageSlot(o)
+                    | Value::SlotArray(o)
                     | Value::ArrayRepeat(o)
                     | Value::Not(o)
                     | Value::Count(_, o)

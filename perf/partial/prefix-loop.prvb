@@ -1,0 +1,17 @@
+use std::partial::{Slot, finish};
+fn main() -> u32 {
+    let mut data: [Slot<u32>; 4] = [Slot::Empty; 4];
+    let mut i = 0usize;
+    let mut limit: @(i <= 4usize) = _;
+    let mut full: @(forall |j: Nat| j < i ==> matches!(data[j], Slot::Full(_))) = _;
+    let mut empty: @(forall |j: Nat| i <= j && j < 4 ==> matches!(data[j], Slot::Empty)) = _;
+    while i < 4usize gives(@(i === 4usize)) {
+        data[i].write(i as u32);
+        i = i + 1;
+        limit = _;
+        full = _;
+        empty = _;
+    }
+    let ys = finish<[Slot<u32>; 4], [u32; 4]>(data);
+    ys[3].wrapping_mul(10).wrapping_add(ys[1])
+}

@@ -3,7 +3,7 @@
   "paths": [
     "adt_models::Shape"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [
     {
@@ -43,7 +43,7 @@
   "paths": [
     "adt_models::P"
   ],
-  "file": 33,
+  "file": 34,
   "node": 18,
   "tys": [
     {
@@ -84,7 +84,7 @@
     "std::option::Option",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 34,
   "node": 37,
   "tys": [
     {
@@ -207,6 +207,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -268,7 +269,7 @@
     "adt_models::Shape",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 34,
   "node": 101,
   "tys": [
     {
@@ -358,6 +359,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -402,7 +404,7 @@
     "adt_models::Shape",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 34,
   "node": 145,
   "tys": [
     {
@@ -514,6 +516,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -572,7 +575,7 @@
     "adt_models::P",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 34,
   "node": 204,
   "tys": [
     {
@@ -691,6 +694,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -735,7 +739,7 @@
     "adt_models::P",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 34,
   "node": 259,
   "tys": [
     {
@@ -874,6 +878,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

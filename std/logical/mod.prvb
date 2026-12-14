@@ -224,3 +224,172 @@ pub logic fn get<T>(l: List<T>, i: Nat) -> T
         }
     }
 }
+
+// Concatenation preserves the order of both inputs. Expose the length
+// equation so other modules need not open either recursive definition.
+pub logic fn append<A>(l: List<A>, r: List<A>) -> List<A> {
+    match l {
+        List::Nil => r,
+        List::Cons(x, xs) => List::Cons(x, append(xs, r))
+    }
+}
+
+logic fn len_append_cons<A>(x: A, xs: List<A>, r: List<A>, rec: @(len(append(xs, r)) === len(xs) + len(r)))
+    -> @(len(append(List::Cons(x, xs), r)) === len(List::Cons(x, xs)) + len(r)) {
+    let one = prove!(len(List::Cons(x, xs)) === unfold!(len(List::Cons(x, xs))));
+    let step = prove!(append(List::Cons(x, xs), r) === unfold!(append(List::Cons(x, xs), r)));
+    let two = prove!(len(List::Cons(x, append(xs, r))) === unfold!(len(List::Cons(x, append(xs, r)))));
+    _
+}
+
+pub logic fn len_append<A>(l: List<A>, r: List<A>)
+    -> @(len(append(l, r)) === len(l) + len(r))
+{
+    match l {
+        List::Nil => {
+            let zero = prove!(len(l) === unfold!(len(l)));
+            let empty = prove!(append(l, r) === unfold!(append(l, r)));
+            _
+        }
+        List::Cons(x, xs) => {
+            len_append_cons(x, xs, r, len_append(xs, r))
+        }
+    }
+}
+
+// A length-preserving map over logical values.
+pub logic fn map_list<A, B>(f: A -> B, xs: List<A>) -> List<B> {
+    match xs {
+        List::Nil => List::Nil,
+        List::Cons(v, vs) => List::Cons(f(v), map_list(f, vs))
+    }
+}
+
+logic fn len_cons<A>(x: A, xs: List<A>) -> @(len(List::Cons(x, xs)) === len(xs) + 1) {
+    _
+}
+
+logic fn map_cons<A, B>(f: A -> B, x: A, xs: List<A>, rec: @(len(map_list(f, xs)) === len(xs)))
+    -> @(len(map_list(f, List::Cons(x, xs))) === len(List::Cons(x, xs))) {
+    let step = prove!(map_list(f, List::Cons(x, xs)) === unfold!(map_list(f, List::Cons(x, xs))));
+    let one = len_cons(x, xs);
+    let two = len_cons(f(x), map_list(f, xs));
+    _
+}
+
+pub logic fn len_map<A, B>(f: A -> B, xs: List<A>) -> @(len(map_list(f, xs)) === len(xs)) {
+    match xs {
+        List::Nil => {
+            let e = prove!(map_list(f, xs) === unfold!(map_list(f, xs)));
+            _
+        }
+        List::Cons(x, rest) => map_cons(f, x, rest, len_map(f, rest))
+    }
+}
+
+logic fn map_append_cons<A, B>(f: A -> B, x: A, xs: List<A>, ys: List<A>,
+    rec: @(map_list(f, append(xs, ys)) === append(map_list(f, xs), map_list(f, ys))))
+    -> @(map_list(f, append(List::Cons(x, xs), ys)) === append(map_list(f, List::Cons(x, xs)), map_list(f, ys))) {
+    let left = prove!(append(List::Cons(x, xs), ys) === unfold!(append(List::Cons(x, xs), ys)));
+    let step = prove!(map_list(f, List::Cons(x, append(xs, ys))) === unfold!(map_list(f, List::Cons(x, append(xs, ys)))));
+    let mapped = prove!(map_list(f, List::Cons(x, xs)) === unfold!(map_list(f, List::Cons(x, xs))));
+    let right = prove!(append(List::Cons(f(x), map_list(f, xs)), map_list(f, ys)) === unfold!(append(List::Cons(f(x), map_list(f, xs)), map_list(f, ys))));
+    _
+}
+
+// Appending before or after the map gives the same ordered result.
+pub logic fn map_append<A, B>(f: A -> B, xs: List<A>, ys: List<A>)
+    -> @(map_list(f, append(xs, ys)) === append(map_list(f, xs), map_list(f, ys))) {
+    match xs {
+        List::Nil => {
+            let left = prove!(append(xs, ys) === unfold!(append(xs, ys)));
+            let mapped = prove!(map_list(f, xs) === unfold!(map_list(f, xs)));
+            let right = prove!(append(map_list(f, xs), map_list(f, ys)) === unfold!(append(map_list(f, xs), map_list(f, ys))));
+            _
+        }
+        List::Cons(x, rest) => map_append_cons(f, x, rest, ys, map_append(f, rest, ys))
+    }
+}
+
+// The explicit bound makes it possible to state a lemma about get
+// without leaving a proof obligation in the lemma's result type.
+pub logic fn get_at<T>(xs: List<T>, i: Nat, bound: @(i < len(xs))) -> T { get(xs, i) }
+
+logic fn predecessor(i: Nat, p: @(0 < i)) -> Nat { i - 1 }
+
+// Keep the bound inside the proposition when rewriting the index.
+// Otherwise its type would refer to the old index after substitution.
+logic fn get_cons_succ<A>(head: A, tail: List<A>, j: Nat, ok: @(j + 1 < len(List::Cons(head, tail))),
+    pos: @(0 < j + 1), smaller: @(predecessor(j + 1, pos) < len(tail)))
+    -> @(get_at(List::Cons(head, tail), j + 1, ok) === get_at(tail, predecessor(j + 1, pos), smaller)) {
+    _
+}
+
+logic fn get_cons_at_succ<A>(head: A, tail: List<A>, i: Nat, j: Nat, eq: @(i === j + 1))
+    -> @(forall |ok: @(i < len(List::Cons(head, tail)))|
+        forall |pos: @(0 < i)|
+        forall |smaller: @(predecessor(i, pos) < len(tail))|
+        get_at(List::Cons(head, tail), i, ok) === get_at(tail, predecessor(i, pos), smaller)) {
+    rewrite i => j + 1 using eq;
+    |ok, pos, smaller| get_cons_succ(head, tail, j, ok, pos, smaller)
+}
+
+logic fn get_cons_positive<A>(head: A, tail: List<A>, i: Nat, positive: @(1 <= i))
+    -> @(forall |ok: @(i < len(List::Cons(head, tail)))|
+        forall |pos: @(0 < i)|
+        forall |smaller: @(predecessor(i, pos) < len(tail))|
+        get_at(List::Cons(head, tail), i, ok) === get_at(tail, predecessor(i, pos), smaller)) {
+    let h = prove(0 <= i - 1);
+    get_cons_at_succ(head, tail, i, i - 1, _)
+}
+
+logic fn get_cons_zero<A>(head: A, tail: List<A>, ok: @(0 < len(List::Cons(head, tail))))
+    -> @(get_at(List::Cons(head, tail), 0, ok) === head) { _ }
+
+logic fn get_cons_first<A>(head: A, tail: List<A>, i: Nat, eq: @(i === 0))
+    -> @(forall |ok: @(i < len(List::Cons(head, tail)))|
+        get_at(List::Cons(head, tail), i, ok) === head) {
+    rewrite i => 0 using eq;
+    |ok| get_cons_zero(head, tail, ok)
+}
+
+// Lookup commutes with map. Both bounds are explicit because clients
+// may already have them from independent length equations.
+pub logic fn get_map<A, B>(f: A -> B, xs: List<A>, i: Nat, p: @(i < len(xs)), q: @(i < len(map_list(f, xs))))
+    -> @(get_at(map_list(f, xs), i, q) === f(get_at(xs, i, p)))
+{
+    match xs {
+        List::Nil => {
+            let z = prove!(len(xs) === unfold!(len(xs)));
+            unreachable(_)
+        }
+        List::Cons(x, rest) => {
+            let step = prove!(map_list(f, List::Cons(x, rest)) === unfold!(map_list(f, List::Cons(x, rest))));
+            let one = len_cons(x, rest);
+            let two = len_map(f, rest);
+            if i === 0 {
+                let zero = prove(i === 0);
+                let first = get_cons_first(x, rest, i, zero)(p);
+                let second = get_cons_first(f(x), map_list(f, rest), i, zero)(q);
+                _
+            } else {
+                let pos = prove(0 < i);
+                let positive = prove(1 <= i);
+                let bound = prove(i < len(rest) + 1);
+                let nonnegative = prove(0 <= i - 1);
+                let small = prove(to_nat(i - 1) < len(rest));
+                let other = prove(to_nat(i - 1) < len(map_list(f, rest)));
+                let rec: @(get_at(map_list(f, rest), predecessor(i, pos), other)
+                    === f(get_at(rest, predecessor(i, pos), small))) =
+                    get_map(f, rest, predecessor(i, pos), small, other);
+                let first = get_cons_positive(x, rest, i, positive)(p, pos, small);
+                let second = get_cons_positive(f(x), map_list(f, rest), i, positive)(q, pos, other);
+                rewrite get_at(List::Cons(x, rest), i, p)
+                    => get_at(rest, predecessor(i, pos), small) using first;
+                rewrite get_at(map_list(f, List::Cons(x, rest)), i, q)
+                    => get_at(map_list(f, rest), predecessor(i, pos), other) using second;
+                rec
+            }
+        }
+    }
+}

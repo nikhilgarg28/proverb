@@ -1,12 +1,13 @@
 pub extern fn bench(n: u32) -> u32 {
-    assert(n <= 46);
+    if n > 46 { return 4294967295; }
     let mut remaining = n >> 1;
     let mut a = 0u32;
     let mut b = 1u32;
-    while remaining != 0 {
-        a += b;
-        b += a;
-        remaining -= 1;
+    // Each pair advances (F(i), F(i+1)) by two. F(47) still fits u32.
+    while remaining > 0 {
+        a = a.wrapping_add(b);
+        b = b.wrapping_add(a);
+        remaining = remaining - 1;
     }
     if (n & 1) == 0 { a } else { b }
 }

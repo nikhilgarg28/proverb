@@ -3,7 +3,7 @@
   "paths": [
     "call_projections::Counter"
   ],
-  "file": 33,
+  "file": 34,
   "node": 42,
   "tys": [
     {
@@ -37,7 +37,7 @@
     "call_projections::Step",
     "call_projections::Step::step"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [],
   "terms": [],
@@ -65,7 +65,7 @@
     "call_projections::Counter",
     "call_projections::impl#59eae8ec::step"
   ],
-  "file": 33,
+  "file": 34,
   "node": 57,
   "tys": [
     {
@@ -109,7 +109,7 @@
     "call_projections::Step::step",
     "call_projections::Step"
   ],
-  "file": 33,
+  "file": 34,
   "node": 12,
   "tys": [
     {
@@ -165,6 +165,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -194,7 +195,7 @@
     "call_projections::impl#59eae8ec::step",
     "call_projections::Counter"
   ],
-  "file": 33,
+  "file": 34,
   "node": 76,
   "tys": [
     {
@@ -235,6 +236,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -280,7 +282,7 @@
     "call_projections::Step::step",
     "call_projections::impl#59eae8ec"
   ],
-  "file": 33,
+  "file": 34,
   "node": 108,
   "tys": [
     {
@@ -314,6 +316,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

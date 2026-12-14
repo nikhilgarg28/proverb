@@ -3,7 +3,7 @@
   "paths": [
     "defaults::Pair"
   ],
-  "file": 33,
+  "file": 34,
   "node": 40,
   "tys": [
     {
@@ -60,7 +60,7 @@
     "defaults::Mix",
     "defaults::Mix::mix"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [
     {
@@ -97,7 +97,7 @@
     "defaults::Mix",
     "defaults::impl#bd8d5ef2::mix"
   ],
-  "file": 33,
+  "file": 34,
   "node": 72,
   "tys": [
     {
@@ -131,7 +131,7 @@
     "defaults::Mix::mix",
     "defaults::Mix"
   ],
-  "file": 33,
+  "file": 34,
   "node": 15,
   "tys": [
     {
@@ -188,6 +188,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -216,7 +217,7 @@
   "paths": [
     "defaults::impl#bd8d5ef2::mix"
   ],
-  "file": 33,
+  "file": 34,
   "node": 83,
   "tys": [
     {
@@ -245,6 +246,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -326,7 +328,7 @@
     "defaults::none",
     "std::option::Option"
   ],
-  "file": 33,
+  "file": 34,
   "node": 119,
   "tys": [
     {
@@ -364,6 +366,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -397,7 +400,7 @@
     "defaults::Mix::mix",
     "defaults::impl#bd8d5ef2"
   ],
-  "file": 33,
+  "file": 34,
   "node": 152,
   "tys": [
     {
@@ -431,6 +434,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -543,7 +547,7 @@
     "std::option::Option",
     "defaults::none"
   ],
-  "file": 33,
+  "file": 34,
   "node": 199,
   "tys": [
     {
@@ -570,6 +574,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

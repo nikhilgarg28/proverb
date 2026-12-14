@@ -13,6 +13,24 @@ use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, LocalKind, Resolved, Vis};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
+/// Chapter 9's abbreviated memory indices omit exactly the cell
+/// identity. The caller must establish that the declaration is in
+/// `std::mem`, independently of how it was imported.
+pub fn short_cell_indices(name: &str, expected: usize, given: usize) -> bool {
+    expected >= 2
+        && given + 1 == expected
+        && matches!(
+            name,
+            "PointsTo"
+                | "Uninit"
+                | "Range"
+                | "UninitRange"
+                | "UninitCells"
+                | "Storage"
+                | "StorageRange"
+        )
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Mode {
     Val,
@@ -36,6 +54,8 @@ pub enum GenericKind {
     /// a logical parameter: `k: Lifetime`, `a: AllocId`
     Logical,
     Const,
+    /// A compile-time usize in a layout or a logical length.
+    Length,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -302,6 +322,39 @@ pub fn contract_entries(declaration: Node<'_>, clause: K) -> impl Iterator<Item 
         .filter(|entry| entry.kind() == K::ContractItem)
 }
 
+/// Positional and sparse named output bindings, in declaration order.
+/// Both the checker and the typed tree use the public labels.
+pub(crate) fn output_bindings<'a>(
+    list: Node<'a>,
+    source: &str,
+    declaration: Node<'_>,
+    text: &str,
+) -> Option<Vec<Option<Node<'a>>>> {
+    let bindings = if let Some(named) = list.child(K::NamedPerms) {
+        let labels = contract_entries(declaration, K::Gives)
+            .map(|entry| entry.child(K::Ident).map(|name| name.text(text)))
+            .collect::<Vec<_>>();
+        let Ok(slots) = contract_labels(named, source, &labels) else {
+            return None;
+        };
+        slots
+            .into_iter()
+            .map(|entry| {
+                entry?
+                    .children()
+                    .filter(|node| node.kind() == K::Ident)
+                    .nth(1)
+            })
+            .collect::<Vec<_>>()
+    } else {
+        list.children()
+            .filter(|node| matches!(node.kind(), K::Ident | K::Underscore))
+            .map(|node| (node.kind() == K::Ident).then_some(node))
+            .collect()
+    };
+    Some(bindings)
+}
+
 pub enum ContractLabelError<'a> {
     Missing(Node<'a>),
     Unknown(Node<'a>),
@@ -431,7 +484,7 @@ pub struct Sigs {
     /// constants and statics
     pub values: crate::record::ItemTable<Ty>,
     /// the parameter types of declared propositions (`logic.prop.decl`)
-    /// and of opaque permissions, `perm Alive(k: Lifetime);`
+    /// and the stable indices of opaque and record permissions.
     #[serde(default)]
     pub props: crate::record::ItemTable<Vec<Ty>>,
     /// the impls whose type is an ADT of the program, by the ADT
@@ -480,6 +533,12 @@ impl Sigs {
     /// Whether the passes over every declaration have been through `file`.
     pub(crate) fn done(&self, file: FileId) -> bool {
         file.0 < self.done_files
+    }
+
+    /// A permission record has both a struct head and an index
+    /// signature. An opaque permission only has the latter.
+    pub(crate) fn has_permission_indices(&self, id: ItemId) -> bool {
+        self.props.contains_key(&id) && self.adts.contains_key(&id)
     }
 
     /// An erased record whose nominal head can be used by type queries.
@@ -833,7 +892,6 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     pub fn ty(&mut self, n: Node<'r>) -> Ty {
-        let text = self.reader.text(self.file);
         match n.kind() {
             K::NeverType => self.mk(Kind::Never),
             K::PathType => self.path(n),
@@ -857,11 +915,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 };
                 let len = n
                     .children()
-                    .filter(|c| c.kind() == K::Lit)
+                    .filter(|c| matches!(c.kind(), K::Lit | K::PathExpr))
                     .last()
-                    .and_then(|l| l.child(K::Int))
-                    .and_then(|i| crate::check::int_value(i.text(text)))
-                    .and_then(|(v, _)| u64::try_from(v).ok());
+                    .and_then(|l| self.length(l));
                 self.mk(Kind::Array(elem, len))
             }
             K::SliceType => {
@@ -1171,10 +1227,54 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             .chain(arguments)
             .collect::<Vec<_>>();
         let list = self.interner.mk_list(&all);
-        self.mk(Kind::Associated(
+        let projection = self.mk(Kind::Associated(
             id,
             member.child(K::Ident).unwrap().index(),
             list,
+        ));
+        crate::partial::projection(self.reader, self.interner, projection)
+    }
+
+    /// Resolve the binder by declaration so an ordinary variable with
+    /// the same spelling cannot acquire a place in a type.
+    pub(crate) fn length(&mut self, node: Node<'r>) -> Option<Ty> {
+        if node.kind() == K::Lit {
+            let i = node.child(K::Int)?;
+            let (v, _) = crate::check::int_value(i.text(self.reader.text(self.file)))?;
+            return Some(self.mk(Kind::ConstLen(u64::try_from(v).ok()?)));
+        }
+        if !matches!(node.kind(), K::PathExpr | K::PathType)
+            || node.children().filter(|n| n.kind() == K::PathSeg).count() != 1
+            || last_args(node).is_some()
+            || node.child(K::ValueArgs).is_some()
+        {
+            return None;
+        }
+        let Def::Local(l) = self.reader.def(self.file, last_segment(node)?.index())? else {
+            return None;
+        };
+        let i = self
+            .generics
+            .iter()
+            .position(|g| g.kind == GenericKind::Length && g.decl == l.decl)?;
+        Some(self.mk(Kind::Param(i as u32)))
+    }
+
+    pub(crate) fn length_argument(&mut self, node: Node<'r>) -> Ty {
+        let suffix = node
+            .child(K::Int)
+            .and_then(|i| crate::check::int_value(i.text(self.reader.text(self.file))))
+            .and_then(|(_, s)| s);
+        if matches!(suffix, None | Some(crate::check::Suffix::Int(IntTy::Usize)))
+            && let Some(t) = self.length(node)
+        {
+            return t;
+        }
+        self.error(Diagnostic::new(
+            codes::MISMATCH,
+            "expected a constant array length",
+            node.span(),
+            "use a usize literal or a const usize parameter",
         ))
     }
 
@@ -1261,6 +1361,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let ty = match (p.kind, p.opaque_index) {
                 (_, Some(expected)) => inner.index_argument(default, expected),
                 (GenericKind::Type, _) => inner.ty(default),
+                (GenericKind::Length, _) => inner.length_argument(default),
                 _ => inner.unknown(),
             };
             self.expanding = inner.expanding;
@@ -1314,10 +1415,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         self.diags.push((self.file, d));
     }
 
-    pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
-        let item = self.reader.item(id);
-        let parameters = generics_of(self.reader, id);
-        let args = if parameters.iter().any(|p| p.opaque_index.is_some()) {
+    fn data_arguments(&mut self, written: Option<Node<'r>>, parameters: &[Generic]) -> Vec<Ty> {
+        if parameters
+            .iter()
+            .any(|p| p.opaque_index.is_some() || p.kind == GenericKind::Length)
+        {
             written
                 .into_iter()
                 .flat_map(|l| l.children())
@@ -1326,6 +1428,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .map(|(i, arg)| {
                     if let Some(expected) = parameters.get(i).and_then(|p| p.opaque_index) {
                         self.index_argument(arg, expected)
+                    } else if parameters
+                        .get(i)
+                        .is_some_and(|p| p.kind == GenericKind::Length)
+                    {
+                        self.length_argument(arg)
                     } else {
                         self.ty(arg)
                     }
@@ -1333,7 +1440,13 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .collect()
         } else {
             self.generic_arguments(written)
-        };
+        }
+    }
+
+    pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
+        let item = self.reader.item(id);
+        let parameters = generics_of(self.reader, id);
+        let args = self.data_arguments(written, &parameters);
         let wanted = parameters.len();
         let mut args = args;
         let given = args.len();
@@ -1982,6 +2095,26 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let args = self.interner.mk_list(&args);
             return self.mk(Kind::Std(Std::Deed, args));
         }
+        if n.child(K::ValueArgs).is_none()
+            && let Some(Def::Item(id)) = def
+            && self.reader.item(id).kind == ItemKind::Struct
+        {
+            let item = self.reader.item(id);
+            let declaration = self.reader.node(item.file, item.node);
+            if proverb_resolve::package::is_perm_record(declaration)
+                && let Some(params) = declaration.child(K::Params)
+            {
+                let required = params.children().filter(|p| p.kind() == K::Param).count();
+                if required != 0 {
+                    return self.error(Diagnostic::new(
+                        codes::WRONG_COUNT,
+                        format!("missing logical indices for `{}`", item.name),
+                        n.span(),
+                        format!("expected {required}, found 0"),
+                    ));
+                }
+            }
+        }
         if let Some(arguments) = n.child(K::ValueArgs) {
             let Some(Def::Item(id)) = def else {
                 return self.unknown();
@@ -1996,7 +2129,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             }
             let required = indices.children().filter(|p| p.kind() == K::Param).count();
             let provided = arguments.children().filter(|n| !n.is_token()).count();
-            if required != provided {
+            let short = short_cell_indices(&item.name, required, provided)
+                && self.reader.std().is_std_item(id, "mem", &item.name);
+            if required != provided && !short {
                 return self.error(Diagnostic::new(
                     codes::WRONG_COUNT,
                     format!("wrong number of logical indices for `{}`", item.name),
@@ -2151,9 +2286,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             );
             return self.error(d);
         }
-        let mut args = self.args(at);
         let decl = self.reader.node(file, node);
         let declared = read_generics(self.reader, file, decl, &[]);
+        let mut args = self.data_arguments(last_args(at), &declared);
         if args.len() < declared.len() {
             self.fill_defaults(id, &declared, &mut args, None);
         }
@@ -2186,8 +2321,15 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         self.expanding = inner.expanding;
         self.expanding.pop();
         // the alias's parameters are its arguments here
-        self.interner.subst(ty, &args)
+        let applied = self.interner.subst(ty, &args);
+        crate::partial::projection(self.reader, self.interner, applied)
     }
+}
+
+pub(crate) fn partible_product(reader: &Reader<'_>, id: ItemId) -> bool {
+    let it = reader.item(id);
+    let decl = reader.node(it.file, it.node);
+    proverb_resolve::derives_partible(decl, reader.text(it.file))
 }
 
 /// Whether trait `id` has `Logical` among its supertraits, directly or
@@ -2360,7 +2502,7 @@ pub(crate) fn index_parameters<S: Store>(
 /// parameters, or a parameter with no type, has none here: its arguments
 /// are not checked yet.
 pub(crate) fn prop_parameters(decl: Node<'_>) -> Option<Vec<(Node<'_>, Node<'_>)>> {
-    if decl.child(K::Generics).is_some() {
+    if decl.child(K::Generics).is_some() && !proverb_resolve::package::is_perm_record(decl) {
         return None;
     }
     let Some(params) = decl.child(K::Params) else {
@@ -2411,7 +2553,17 @@ pub(crate) fn read_generics(
             decl: name.index(),
             name: name.text(text).to_string(),
             kind: if p.kind() == K::ConstParam {
-                GenericKind::Const
+                if p.child(K::PathType)
+                    .and_then(last_segment)
+                    .and_then(|seg| reader.def(file, seg.index()))
+                    .is_some_and(
+                        |d| matches!(d, Def::Builtin(i) if BUILTIN[i as usize].0 == "usize"),
+                    )
+                {
+                    GenericKind::Length
+                } else {
+                    GenericKind::Const
+                }
             } else {
                 GenericKind::Type
             },
@@ -2897,17 +3049,23 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
     }
-    // Classify after merging the signature shards. The logical record may
-    // be declared in a different file from the helper which borrows it.
-    let has_deed_record = |ty| {
+    // Classify after merging the signature shards. A permission record
+    // has both a struct head and an index signature, even with no indices.
+    // Its fields may own other records instead of a Deed directly. Classify
+    // by declaration, without traversing a potentially cyclic field graph.
+    // Older logical structs with a direct Deed still use the same steps.
+    let is_permission_record = |ty| {
         matches!(sigs.interner.global_kind(ty), Kind::Adt(item, _)
-            if sigs.adts.get(&item).is_some_and(|adt| adt.logical && adt.fields.iter().any(|field|
-                matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Deed, _)))))
+            if sigs.adts.get(&item).is_some_and(|adt| adt.logical && (
+                sigs.props.contains_key(&item)
+                || adt.fields.iter().any(|field|
+                    matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Deed, _))))))
     };
     let done = sigs.done_files;
     for f in sigs.fns.iter_mut().filter(|f| f.file.0 >= done) {
-        f.record_needs.retain(|need| has_deed_record(need.ty));
-        f.record_gives.retain(|given| has_deed_record(given.ty));
+        f.record_needs.retain(|need| is_permission_record(need.ty));
+        f.record_gives
+            .retain(|given| is_permission_record(given.ty));
         if !f.logic || f.permission_step {
             continue;
         }
@@ -2917,13 +3075,13 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
                 .global_list(items)
                 .iter()
                 .copied()
-                .any(has_deed_record),
-            _ => has_deed_record(f.ret),
+                .any(is_permission_record),
+            _ => is_permission_record(f.ret),
         };
         f.permission_step = returns_record
             || !f.record_needs.is_empty()
             || !f.record_gives.is_empty()
-            || f.params.iter().any(|p| has_deed_record(p.ty));
+            || f.params.iter().any(|p| is_permission_record(p.ty));
     }
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.list_adt = resolved.world.lang_item("list");
@@ -3411,14 +3569,16 @@ fn collect_file(
         sigs.values.insert(id, ty);
     }
 
-    // declared propositions and opaque permissions (a `perm` with no
-    // fields): their parameters' types
+    // Value indices of propositions, opaque permissions and permission records.
     for &id in items {
         let item = world.item(id);
         let decl = reader.node(item.file, item.node);
         let opaque_perm =
             item.kind == ItemKind::Perm && !decl.children().any(|c| c.kind() == K::LBrace);
-        if item.kind != ItemKind::Prop && !opaque_perm {
+        if item.kind != ItemKind::Prop
+            && !opaque_perm
+            && !proverb_resolve::package::is_perm_record(decl)
+        {
             continue;
         }
         let Some(params) = prop_parameters(decl) else {
@@ -3429,7 +3589,7 @@ fn collect_file(
             reader: &reader,
             interner: &mut sigs.interner,
             file: item.file,
-            generics: &[],
+            generics: sigs.adts.get(&id).map_or(&[], |adt| &adt.generics),
             scoped_indices: None,
             self_ty: None,
             diags: &mut sigs.diags,
@@ -4423,7 +4583,10 @@ pub(crate) fn shift(store: &mut impl Store, ty: Ty, by: u32, cutoff: u32) -> Ty 
         Kind::Associated(id, m, l) => Kind::Associated(id, m, list(store, l, by, cutoff)),
         Kind::Trait(id, l) => Kind::Trait(id, list(store, l, by, cutoff)),
         Kind::Hidden(l, flags) => Kind::Hidden(list(store, l, by, cutoff), flags),
-        Kind::Array(t, n) => Kind::Array(shift(store, t, by, cutoff), n),
+        Kind::Array(t, n) => Kind::Array(
+            shift(store, t, by, cutoff),
+            n.map(|n| shift(store, n, by, cutoff)),
+        ),
         Kind::Slice(t) => Kind::Slice(shift(store, t, by, cutoff)),
         Kind::HiddenValue(t) => Kind::HiddenValue(shift(store, t, by, cutoff)),
         Kind::Lent(t, m) => Kind::Lent(shift(store, t, by, cutoff), m),
@@ -4468,7 +4631,10 @@ pub(crate) fn instantiate(store: &mut impl Store, ty: Ty, witnesses: &[Ty], dept
         Kind::Associated(id, m, l) => Kind::Associated(id, m, list(store, l, witnesses, depth)),
         Kind::Trait(id, l) => Kind::Trait(id, list(store, l, witnesses, depth)),
         Kind::Hidden(l, flags) => Kind::Hidden(list(store, l, witnesses, depth), flags),
-        Kind::Array(t, n) => Kind::Array(instantiate(store, t, witnesses, depth), n),
+        Kind::Array(t, n) => Kind::Array(
+            instantiate(store, t, witnesses, depth),
+            n.map(|n| instantiate(store, n, witnesses, depth)),
+        ),
         Kind::Slice(t) => Kind::Slice(instantiate(store, t, witnesses, depth)),
         Kind::HiddenValue(t) => Kind::HiddenValue(instantiate(store, t, witnesses, depth)),
         Kind::Lent(t, m) => Kind::Lent(instantiate(store, t, witnesses, depth), m),

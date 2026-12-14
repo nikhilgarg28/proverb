@@ -1,0 +1,57 @@
+use std::partial::Slot;
+use std::mem::{CellId, Addr};
+#[derive(!Discard)]
+perm Storage<T: ?Discard>(id: CellId, addr: Addr) { state: Snap<Slot<T>> }
+#[derive(!Discard)]
+perm Live<T: ?Discard>(id: CellId, addr: Addr) {
+    value: Snap<T>,
+    storage: Storage<T>(id, addr),
+    full: @(storage.state === Slot::Full(value))
+}
+logic fn certify<T: ?Discard, id: CellId, addr: Addr>(s: Storage<T>(id, addr), v: Snap<T>, h: @(s.state === Slot::Full(v))) -> Live<T>(id, addr) {
+    Live { value: v, storage: s, full: h }
+}
+logic fn inspect<T: ?Discard, id: CellId, addr: Addr>(w: &Live<T>(id, addr))
+    -> @(w.storage.state === Slot::Full(w.value)) {
+    w.full
+}
+
+#[derive(!Discard)]
+perm Spare<T: ?Discard>(id: CellId, addr: Addr) {
+    state: Snap<Slot<T>>,
+    empty: @(matches!(state, Slot::Empty))
+}
+logic fn empty<T: ?Discard, id: CellId, addr: Addr>(s: &Spare<T>(id, addr))
+    -> @(matches!(s.state, Slot::Empty)) {
+    s.empty
+}
+
+logic fn given<T: ?Discard, id: CellId, addr: Addr>(
+    s: &Storage<T>(id, addr), v: Snap<T>, has: @(s.state === Slot::Full(v))
+) -> @(s.state === Slot::Full(v)) { has }
+logic fn observe_full<T: ?Discard, id: CellId, addr: Addr>(w: &Live<T>(id, addr))
+    -> @(w.storage.state === Slot::Full(w.value)) {
+    given(&w.storage, w.value, w.full)
+}
+
+logic fn read_empty<T: ?Discard, id: CellId, addr: Addr>(
+    s: &Storage<T>(id, addr), empty: @(matches!(s.state, Slot::Empty))
+) -> @(matches!(s.state, Slot::Empty)) { empty }
+#[derive(!Discard)]
+perm Vacant<T: ?Discard>(id: CellId, addr: Addr) {
+    storage: Storage<T>(id, addr),
+    tag: @(matches!(storage.state, Slot::Empty)),
+}
+logic fn observe<T: ?Discard, id: CellId, addr: Addr>(w: &Vacant<T>(id, addr))
+    -> @(matches!(w.storage.state, Slot::Empty)) {
+    read_empty(&w.storage, w.tag)
+}
+
+fn use_empty<T: ?Discard, id: CellId, addr: Addr>(s: &Storage<T>(id, addr))
+    needs(@(matches!(s.state, Slot::Empty))) {}
+fn caller<T: ?Discard, id: CellId, addr: Addr>(w: &Vacant<T>(id, addr)) {
+    use_empty(&w.storage) # (w.tag);
+}
+fn inferred<T: ?Discard, id: CellId, addr: Addr>(w: &Vacant<T>(id, addr)) {
+    use_empty(&w.storage);
+}

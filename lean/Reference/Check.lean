@@ -89,6 +89,8 @@ structure BSt where
   unsupported : Option String := none
   /-- checking logical code: a proposition, a quantifier, a proof -/
   logic : Bool := false
+  /-- The immediate argument of a logical or as yet unresolved call. -/
+  logicalArg : Option Nat := none
   /-- integer literals of logical code, `Nat`s unless fixed (`Int`s if
   negative) -/
   logicLiterals : Array (Ty × Bool) := #[]
@@ -178,7 +180,7 @@ partial def shallow (t : Ty) : B Ty := do
 partial def zonk (t : Ty) : B Ty := do
   match ← shallow t with
   | .tuple ts => return .tuple (← ts.mapM zonk)
-  | .array e n => return .array (← zonk e) n
+  | .array e n => return .array (← zonk e) (← n.mapM zonk)
   | .slice e => return .slice (← zonk e)
   | .adt k as => return .adt k (← as.mapM zonk)
   | .assoc k m as => return .assoc k m (← as.mapM zonk)
@@ -417,6 +419,7 @@ partial def unify (a b : Ty) : B Bool := do
         return true
       return false
   | .int x, .int y => return x == y
+  | .constLen x, .constLen y => return x == y
   | .float x, .float y => return x == y
   | .bool, .bool | .char, .char | .str, .str | .never, .never => return true
   | .tuple xs, .tuple ys =>
@@ -425,8 +428,9 @@ partial def unify (a b : Ty) : B Bool := do
     for (x, y) in xs.zip ys do ok := (← unify x y) && ok
     return ok
   | .array x n, .array y m =>
-    let ok ← unify x y
-    return ok && (n == m || n.isNone || m.isNone)
+    if let (some k, some l) := (n, m) then
+      unless ← unify k l do return false
+    unify x y
   | .slice x, .slice y => unify x y
   | .adt k xs, .adt l ys =>
     if k != l || xs.length != ys.length then return false
@@ -689,6 +693,7 @@ associated type (`fn.contract.determined`). -/
 partial def occurs (i : Nat) : Ty → Bool
   | .param j => i == j
   | .tuple ts | .adt _ ts | .hidden ts _ | .trait _ ts => ts.any (occurs i)
+  | .array e (some n) => occurs i e || occurs i n
   | .array e _ | .slice e | .ptr e | .snap e | .hiddenValue e | .lent e _ => occurs i e
   | .arrow a b | .equal a b => occurs i a || occurs i b
   | .any bs b | .fnPtr bs b _ => bs.any (occurs i) || occurs i b
@@ -712,6 +717,56 @@ def callDefaults (n : Nat) (s : FnSig) (vs : Array Ty) (start : Nat) : B (Array 
         continue
     modify fun st => { st with callDefaults := st.callDefaults.push (vs[i]!, default, n) }
   return vs
+
+/-- The pointwise Slot case of partial.finish. The declaration key is
+resolved by the caller. Neither the array length nor the payload type can
+be inferred from the desired result. Fullness is checked by Core. -/
+def slotArrayConversion (slot : String) (opening : Bool) (a b : Ty) : Option (Ty × Ty) := do
+  let .array (.adt key [payload]) (some n) := a | none
+  let .array value (some m) := b | none
+  guard (key == slot && n == m && payload == value)
+  return if opening then (b,a) else (a,b)
+
+/-- Accessors project the same slot layer at every field. A named
+pair must be the implementation's choice, with both field lists visible. -/
+def viewPair (slot : String) : Nat → Ty → Ty → B Bool
+  | 0, _, _ => pure false
+  | fuel+1, a, b => do
+    if a == .adt slot [b] then return true
+    match a,b with
+    | .slice x, .slice y => viewPair slot fuel x y
+    | .array x (some n), .array y (some m) =>
+      if n != m then return false
+      viewPair slot fuel x y
+    | .tuple xs, .tuple ys =>
+      if xs.length != ys.length then return false
+      for (x,y) in xs.zip ys do
+        if !(← viewPair slot fuel x y) then return false
+      return true
+    | .adt x xs, .adt y ys =>
+      let cx ← read
+      let some tr := cx.w.lang.get? "partible" | return false
+      if xs != ys || (← projectionsResolved (.assoc tr "Partial" [b])) != a then return false
+      let some l := cx.w.adts[x]? | return false
+      let some r := cx.w.adts[y]? | return false
+      if l.kind != "StructItem" || r.kind != "StructItem" || l.fields.size != r.fields.size then return false
+      for (f,g) in l.fields.zip r.fields do
+        if f.logical || g.logical || f.name != g.name || !visibleFrom cx.w f.vis l.file cx.fi ||
+            !visibleFrom cx.w g.vis r.file cx.fi then return false
+        if !(← viewPair slot fuel (f.ty.subst xs.toArray) (g.ty.subst ys.toArray)) then return false
+      return true
+    | _,_ => return false
+
+/-- A bound supplies the conversion only for its own projection.
+The arguments stay abstract. In particular an unrelated type parameter
+or another trait with a member called Partial gives no evidence. -/
+def partibleConversion (partible : String) (bounds : Array TraitApplication)
+    (opening : Bool) (a b : Ty) : Option (Ty × Ty) := do
+  let .param _ := b | none
+  guard (a == .assoc partible "Partial" [b])
+  guard (bounds.any fun app =>
+    app.key == partible && app.receiver == b && app.arguments.isEmpty)
+  return if opening then (b,a) else (a,b)
 
 /-- The generic arguments of a use of `s` at `n`: those `written`, and fresh
 ones, or defaults, for the rest. -/
@@ -928,7 +983,7 @@ def ownShape (t : Ty) : B (Usefulness.Shape Ty) := do
   | .int name => return .ints [intDomain name]
   | .char => return .ints [(0, 0xD7FF), (0xE000, 0x10FFFF)]
   | .tuple ts => return .single ts
-  | .array e n => return .slice e n
+  | .array e n => return .slice e (n.bind Ty.literalLength)
   | .slice e => return .slice e none
   | .adt key args =>
     let some a := (← read).w.adts[key]? | return .opaque
@@ -1124,7 +1179,7 @@ partial def lowerSlice (t : Ty) (subs : Array Nat) : StateT Bool B Usefulness.Pa
   let rest := subs.findIdx? (isRestPart f)
   let parts ← (subs.filter (fun s => !isRestPart f s)).toList.mapM (lowerPat · elem)
   let len := parts.length
-  if let .array _ (some n) := st then
+  if let .array _ (some (.constLen n)) := st then
     if len > n || (rest.isNone && len != n) then return ← reported
   return .ctor (.slice len rest.isSome (rest.getD len)) parts
 end
@@ -1250,7 +1305,7 @@ partial def droppedPart (p : Nat) (t : Ty) : B (Option Nat) := do
     for s in subs do
       if f.kind s == "RestPat" then
         let written := subs.size - 1
-        if len.any (· > written) then
+        if (len.bind Ty.literalLength).any (· > written) then
           if ← linearTy elem then return some s
       else if f.kind s != "BindPat" then
         if let some at_ ← droppedPart s elem then return some at_
@@ -1796,16 +1851,14 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
         | _ => fresh
       | none => fresh
     for p in parts do let _ ← expr p (some elem)
-    let t := Ty.array elem (some parts.size)
+    let t := Ty.array elem (some (.constLen parts.size))
     expect n t exp
     return t
   | "RepeatExpr" =>
     let elem ← expr parts[0]! none
     let length := parts[1]!
     let _ ← expr length (some (.int "usize"))
-    let nElems := if f.kind length == "Lit" then
-      ((f.children length)[0]?).bind (intValue ∘ f.text)
-      else none
+    let nElems := readLength (← read).w (← scope) length
     let t := Ty.array elem nElems
     expect n t exp
     return t
@@ -1974,7 +2027,9 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
           if f.kind p != "ClosureParam" then continue
           let cx ← read
           let ty ← match (f.nodes p).find? (fun c => isType (f.kind c)) with
-            | some t => pure (readTy cx.w (← scope) t)
+            | some t => do
+              if f.kind t == "ProofType" then proposition t
+              pure (readTy cx.w (← scope) t)
             | none => fresh
           if let some pat := (f.nodes p).find? (fun c => isPatternKind (f.kind c)) then
             pattern pat ty .val
@@ -2133,19 +2188,27 @@ partial def proposition (n : Nat) : B Unit := do
     if let some (.item key) := declaration then
       if let some (pfi, decl) := cx.w.locate key then
         let src := cx.w.files[pfi]!.src
-        if src.kind decl == "PropItem" then
+        if src.kind decl == "PropItem" || src.isPermRecord decl then
+          let args := match readTy cx.w (← scope) n with
+            | .adt _ ts => ts.toArray
+            | _ => #[]
           let params : Array Ty := Id.run do
             let some ps := src.child decl "Params" | return #[]
-            if (src.child decl "Generics").isSome then return #[]
-            let sc : TyScope := {file := pfi, generics := #[], selfTy := none}
+            if (src.child decl "Generics").isSome && !src.isPermRecord decl then return #[]
+            let generics := (cx.w.adts[key]?.map (·.generics)).getD #[]
+            let sc : TyScope := {file := pfi, generics, selfTy := none}
             let mut out := #[]
             for p in (src.nodes ps).filter (src.kind · == "Param") do
               let some ty := (src.nodes p).find? (isType <| src.kind ·) | return #[]
-              out := out.push (readTy cx.w sc ty)
+              let t := readTy cx.w sc ty
+              out := out.push (if args.isEmpty then t else t.subst args)
             return out
           let terms := match f.child n "ValueArgs" with
             | some args => f.nodes args
             | none => #[]
+          let params := if shortCellIndices cx.w (.item key) params.size terms.size then
+              params.extract 1 params.size
+            else params
           for i in [:terms.size] do
             let exp := if params.size == terms.size then some params[i]! else none
             logical do let _ ← expr terms[i]! exp
@@ -2194,6 +2257,14 @@ partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B T
   let f ← file
   let tokens := f.children n
   let some tok := tokens.back? | return .error
+  -- The full share in mem.frac is written 1. This is a call of
+  -- std's logical constructor, with no numeric coercion or inference.
+  if let some (.adt key []) := exp then
+    if (← get).logic && !negative && f.kind tok == "Int" &&
+        (suffix (f.text tok)).isNone && intValue (f.text tok) == some 1 &&
+        standardItem (← read).w (.item key) "mem" "StructItem" "Frac" &&
+        ((← read).w.lang.get? "mem.frac.one").isSome then
+      return .adt key []
   let t ← match f.kind tok with
     | "Int" => match suffix (f.text tok) with
       | some s => pure (if s.startsWith "f" then Ty.float (if s == "f32" then 32 else 64) else .int s)
@@ -2258,10 +2329,11 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
     match (← get).locals[d]? with
     | some l => return l.ty
     | none =>
-      -- a type parameter is not a value; a constant one is a value this
-      -- stage does not follow
+      -- A const usize parameter is also a value in scope.
       if k == "generic" then
         let gens := (← scope).generics
+        if let some g := gens.find? (·.decl == d) then
+          if lengthParam w.files[(← scope).file]! g then return .int "usize"
         if (gens.find? (·.decl == d)).map (·.kind) == some .type then
           report "P0209" last
           return .error
@@ -2791,7 +2863,7 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
     return .bool
   if ["<<", ">>"].contains op then
     let a ← expr l exp
-    let _ ← expr r (some (.int "u32"))
+    shiftCount r
     if !(← numeric a false false) then
       report "P0206" n
       return .error
@@ -2813,6 +2885,15 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
     report "P0206" n
     return .error
   return a
+
+/-- A written unsigned count retains its own width. Only an unconstrained
+count defaults to u32. A signed count still fails the expectation
+(`ops.int.bits`). -/
+partial def shiftCount (n : Nat) : B Unit := do
+  let count ← expr n none
+  if let .int name ← shallow count then
+    if name.startsWith "u" then return ()
+  expect n count (some (.int "u32"))
 
 /-- Whether an operator on integers is defined on a type: and on `bool`
 for the bit operators, and on floats for arithmetic (`ops.int.bits`). -/
@@ -2872,7 +2953,7 @@ partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   | t@(.param _) | t@(.assoc ..) => abstractComparison t names
   | .unknown | .error | .var _ | .never => return true
   -- logical values are compared in the logic, not at run time
-  | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => return false
+  | .constLen _ | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => return false
   -- a trait value implements no comparison (`gen.any.no-impl`)
   | .any .. | .hidden .. | .hiddenValue _ | .trait .. | .equal .. | .bound .. => return false
   -- function pointers are not compared (`fn.pointer.limits`)
@@ -3137,7 +3218,7 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
   changeable place n
   let a ← expr place none
   if op == "<<=" || op == ">>=" then
-    let _ ← expr parts[1]! (some (.int "u32"))
+    shiftCount parts[1]!
   else
     let _ ← expr parts[1]! (some a)
   expect n unit exp
@@ -3145,7 +3226,7 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
 
 /-- The arguments of a call against the parameters, each with its mode
 (`values.modes.call-site`). -/
-partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
+partial def args (n : Nat) (params : Array (Mode × Ty)) (logical : Bool := false) : B Unit := do
   let f ← file
   let some a := f.child n "Args" | return
   let given := f.nodes a
@@ -3162,7 +3243,10 @@ partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
         else (.val, g)
       if written != m then report "P0202" g
       if written == .mut then changeable inner g
+      let outer := (← get).logicalArg
+      if logical then modify fun st => {st with logicalArg := some inner}
       let _ ← expr inner (some t)
+      if logical then modify fun st => {st with logicalArg := outer}
     | none =>
       let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
       let _ ← expr inner (some .unknown)
@@ -3204,7 +3288,10 @@ partial def unknownArgs (n : Nat) : B Unit := do
   let some a := f.child n "Args" | return
   for g in f.nodes a do
     let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
+    let outer := (← get).logicalArg
+    modify fun st => {st with logicalArg := some inner}
     let _ ← expr inner (some .unknown)
+    modify fun st => {st with logicalArg := outer}
 
 partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
@@ -3218,7 +3305,7 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
       | some (m, _), some o => #[(m, o.subst vs)] ++ ps
       | _, _ => ps
     else ps
-  args n ps
+  args n ps s.logic
   if !s.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
   let t := s.ret.subst vs
@@ -3256,7 +3343,10 @@ partial def uncheckedArgs (n : Nat) : B Unit := do
   for g in f.nodes a do
     let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]? else some g
     if let some e := inner then
+      let outer := (← get).logicalArg
+      modify fun st => {st with logicalArg := some e}
       let t ← expr e none
+      modify fun st => {st with logicalArg := outer}
       let _ ← unify t .unknown
 
 /-- A trait value built from one argument (`gen.any.construct`): the
@@ -3350,6 +3440,33 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     | .loc d "nested" =>
       if let some i := w.localFns[keyOf w.files[(← read).fi]! d]? then return ← callSig n w.fns[i]! false exp
     | .item key =>
+      -- The scalar library signature has one type parameter. With two
+      -- explicit types the compiler can instead select the array rule.
+      let opening := w.lang.get? "partial.open" == some key
+      let mode := if w.lang.get? "partial.get" == some key then Mode.shr
+                  else if w.lang.get? "partial.get_mut" == some key then Mode.mut else Mode.val
+      if opening || mode != .val || w.lang.get? "partial.finish" == some key then
+        if let some slot := w.lang.get? "slot" then
+          if let some written := (segments f callee).2 then
+            if let [a,b] := (f.nodes written).toList then
+              let sc ← scope
+              let left := readTy w sc a
+              let right := readTy w sc b
+              let evidence ← bounds
+              let abstractCall := (w.lang.get? "partible").bind fun key =>
+                partibleConversion key evidence opening left right
+              let pair ← if mode == .val then pure (slotArrayConversion slot opening left right <|> abstractCall)
+                else do
+                  let a ← projectionsResolved left
+                  let b ← projectionsResolved right
+                  pure (if ← viewPair slot 64 a b then some (a,b) else abstractCall)
+              if let some (source, target) := pair then
+                for g in [a,b] do
+                  for (code,pos) in typeErrors w (← read).fi g (some sc) do report code pos
+                args n #[(mode,source)]
+                rememberCallMode n mode
+                expect n target exp
+                return target
       if let some i := w.fnOf[key]? then return ← callSig n w.fns[i]! false exp
       if let some a := (w.adts[key]?).filter (·.tuple) then
         -- `Name(e, ..)`: a tuple struct built by position (`types.struct.tuple.literal`)
@@ -3552,6 +3669,12 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               if let some i := modelTraitMember w name then
                 checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
                 return ← callSig n w.fns[i]! true exp #[receiver]
+              -- A resolved type with a complete method table has no
+              -- such associated item. Still check each argument.
+              if w.files[a.file]!.src.isPermRecord a.node then
+                report "P0203" last
+                unknownArgs n
+                return .error
       if ["lend", "lend_mut", "acquire", "release"].contains (f.text last) then
         unsupported "universal place-method signatures are not represented"
       unknownArgs n
@@ -3848,8 +3971,13 @@ partial def fieldOf (n : Nat) : B Ty := do
         return .error
     | none => return .unknown
   | .unknown | .error | .var _ => return .unknown
-  -- the fields of a standard type declared by rule are not this stage's
-  | .ptr _ => return .unknown
+  | .ptr _ =>
+    if name == "addr" then
+      if !(← get).logic && !(← read).sig.logic && (← get).logicalArg != some n then
+        report "P0213" tok
+        return .error
+      if let some key := (← read).w.lang.get? "mem.addr" then return .adt key []
+    return .unknown
   | _ =>
     report "P0203" tok
     return .error
@@ -4131,7 +4259,7 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
     let rest := subs.find? (isRestPart f)
     let parts := subs.filter (fun s => !isRestPart f s)
     let (elem, len) ← match ← shallow t with
-      | .array e k => pure (e, k)
+      | .array e k => pure (e, k.bind Ty.literalLength)
       | .slice e => pure (e, none)
       | .unknown | .error | .var _ =>
         for s in parts do pattern s .unknown mode
@@ -4147,7 +4275,7 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
         if let some namePat := (f.nodes r).find? (fun c => f.kind c == "IdentPat") then
           if let some tok := f.child namePat "Ident" then
             let rt := match len, mode with
-              | some k, .val => Ty.array elem (some (k - parts.size))
+              | some k, .val => Ty.array elem (some (.constLen (k - parts.size)))
               | _, _ => Ty.slice elem
             let l : Local := { ty := rt, mode, mutable := f.has namePat "Mut" || mode == .mut }
             modify fun s => { s with locals := s.locals.insert tok l }
@@ -4363,12 +4491,23 @@ def toCome (f : SFile) (b : Nat) : Bool :=
 def signatureHasLogicalIndices (w : World) (s : FnSig) : Bool :=
   hasLogicalIndices w s.ret || s.params.any (fun p => hasLogicalIndices w p.ty)
 
+/-- A record owns a permission even when every field is another
+permission. Classify the declaration without following field types. -/
+private def permissionRecord (w : World) (key : String) : Bool :=
+  match w.adts[key]? with
+  | some a => w.files[a.file]!.src.isPermRecord a.node
+  | none => false
+
 /-- A logical declaration with a permission contract has a statement body. -/
 private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
-  let isAlive : Ty → Bool := fun t => match t with
+  let isPermission : Ty → Bool := fun t => match t with
     | .adt "Alive" [_] => true
+    | .adt key _ => permissionRecord w key
     | _ => false
-  if isAlive s.ret || s.params.any (fun p => isAlive p.ty) then return true
+  if s.params.any (fun p => isPermission p.ty) then return true
+  match s.ret with
+  | .tuple parts => if parts.any isPermission then return true
+  | ty => if isPermission ty then return true
   let tf := w.files[s.file]!
   let f := tf.src
   for kind in ["Needs", "Gives"] do
@@ -4380,7 +4519,7 @@ private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
       let some path := path | continue
       let some last := (segments f path).1.back? | continue
       if let some (.item key) := tf.names[last]? then
-        if w.kinds[key]? == some "PermItem" then return true
+        if w.kinds[key]? == some "PermItem" || permissionRecord w key then return true
   return false
 
 private def hasTypedDeedPort (s : FnSig) : Bool :=
@@ -4464,7 +4603,8 @@ partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option
   | .adt x ps, .adt y as => if x == y then lists ps as else none
   | .assoc x m ps, .assoc y n as => if x == y && m == n then lists ps as else none
   | .ptr p, .ptr a | .snap p, .snap a | .slice p, .slice a => matchTy p a sub
-  | .array p n, .array a m => if n == m then matchTy p a sub else none
+  | .array p (some n), .array a (some m) => do matchTy p a (← matchTy n m sub)
+  | .array p none, .array a none => matchTy p a sub
   | .lent p x, .lent a y => if x == y then matchTy p a sub else none
   | .fnPtr ps r x, .fnPtr as q y => if x == y then (lists ps as).bind (matchTy r q ·) else none
   | _, _ => if p == a then some sub else none
@@ -4793,7 +4933,10 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
           continue
         let some written := (f.child item "RefType").orElse (fun _ => f.child item "PathType") | continue
         let (mode, ty) := modeTy w sc written
-        if (match ty with | .adt "Alive" [_] | .adt "Deed" [_] => true | _ => false) then
+        if (match ty with
+            | .adt "Alive" [_] | .adt "Deed" [_] => true
+            | .adt key _ => permissionRecord w key
+            | _ => false) then
           let l : Local := { ty, mode, mutable := mode == .mut, origin := .exempt }
           modify fun st => { st with locals := st.locals.insert name l }
     if let some (m, tok) := s.receiver then
@@ -4893,7 +5036,9 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
   let names := w.files[a.file]!.names
   let fields := namedFields f a.node
   let props := fields.flatMap fun (_, t) =>
-    if f.kind t == "ProofType" then #[t] else propositionsIn f names t
+    if f.kind t == "ProofType" || valueIndexed f names t then
+      #[t]
+    else propositionsIn f names t
   if props.isEmpty then none
   let some first := a.fields[0]? | none
   let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}
@@ -4902,6 +5047,15 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
     generics := a.generics, receiver := none, params := #[], ret := first.ty,
     retMode := .val, logic := true, owner := none, bounds := boundsOf w sc }
   let run : B Unit := do
+    -- Both stable indices and sibling state are in scope in the
+    -- type of a record's deed (perm.state).
+    if f.isPermRecord a.node then
+      if let some ps := f.child a.node "Params" then
+        for p in (f.nodes ps).filter (f.kind · == "Param") do
+          let some name := f.child p "Ident" | continue
+          let some ty := (f.nodes p).find? (isType <| f.kind ·) | continue
+          let t := readTy w sc ty
+          modify fun st => { st with locals := st.locals.insert name { ty := t, mode := .val, mutable := false } }
     for ((name, _), fl) in fields.zip a.fields do
       modify fun st => { st with locals := st.locals.insert name { ty := fl.ty, mode := .val, mutable := false } }
     for p in props do proposition p
@@ -5546,7 +5700,13 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       let sig := w.fns[id]!
       let source := w.files[sig.file]!
       if source.pkg != declared.pkg || source.src.dirs != declared.src.dirs then continue
-      if seen.contains sig.name then
+      -- Logical data types already declare their size functions and
+      -- one equation per constructor (types.logical.size).
+      let reserved := hasClass w adt.file adt.node "Logical" &&
+        (sig.name == "size_by" || (sig.name == "size" && adt.generics.isEmpty) ||
+         (adt.kind == "StructItem" && sig.name == "size_eq_" ++ adt.name) ||
+         adt.variants.any (fun v => sig.name == "size_eq_" ++ v.1))
+      if reserved || seen.contains sig.name then
         let tok := (source.src.child sig.node "Ident").getD sig.node
         out := out.modify sig.file fun r => {r with errors := r.errors.push ("P0219",source.src.line tok)}
       else seen := sig.name :: seen

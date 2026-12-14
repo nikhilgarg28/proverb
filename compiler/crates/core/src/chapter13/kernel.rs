@@ -19,9 +19,9 @@ use super::{
 };
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
-use crate::runtime_model;
+use crate::runtime_model::{self, record as dependent};
 use crate::syntax::ModelOrigin;
-use proverb_store::terms::{Store, Sym};
+use proverb_store::terms::{Id, Store, Sym};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -65,6 +65,7 @@ pub fn dict_ty(st: &mut Store, t: &super::TraitDecl, me: Tm, args: Vec<Tm>, asso
 
 pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
     std::iter::once(TyParam {
+        length_param: false,
         name: "Self".to_string(),
         bounds: vec![Bound {
             r#trait: t.name.clone(),
@@ -82,6 +83,7 @@ pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
         copy: false,
     })
     .chain(t.params.iter().map(|p| TyParam {
+        length_param: false,
         name: p.clone(),
         bounds: vec![],
         maybe_linear: false,
@@ -328,6 +330,19 @@ pub fn seq_mk(st: &mut Store, e: Tm, r: Tm, l: Tm, h: Tm) -> Tm {
     let f = c(st, "PSigma.mk", &[1, 0]);
     let lt = list_ty(st, e);
     apps(st, f, [lt, r, l, h])
+}
+
+/// Restore the interval in the parent, retaining its original length
+/// independently of the borrowed contents (Kernel.splice).
+fn splice(st: &mut Store, parts: (Tm, Tm, Tm, Option<Tm>), t: Tm, lo: Tm, hi: Tm, xs: Tm) -> Tm {
+    let (e, r, pred, _) = parts;
+    let l = seq_list(st, e, r, t);
+    let replace = c(st, "List.splice", &[]);
+    let ys = apps(st, replace, [e, l, lo, hi, xs]);
+    let old = seq_proof(st, e, r, t);
+    let keeps = c(st, "List.splice_keeps", &[]);
+    let proof = apps(st, keeps, [e, pred, l, lo, hi, xs, old]);
+    seq_mk(st, e, r, ys, proof)
 }
 
 /// The snapshot type of an array of `n` elements of snapshot type `E`: its
@@ -632,6 +647,17 @@ impl LogicalTy {
     }
 }
 
+impl Len {
+    fn subst(&self, types: &[(String, Ty)]) -> Self {
+        if let Len::Param { name } = self
+            && let Some((_, Ty::ConstLen { len })) = types.iter().find(|(x, _)| x == name)
+        {
+            return len.clone();
+        }
+        self.clone()
+    }
+}
+
 impl Ty {
     /// The type with type parameters replaced and the terms in it substituted.
     /// The type with type parameters replaced, its terms as they are.
@@ -647,7 +673,10 @@ impl Ty {
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(elem),
-                len: len.clone(),
+                len: len.subst(types),
+            },
+            Ty::ConstLen { len } => Ty::ConstLen {
+                len: len.subst(types),
             },
             Ty::Slice { elem } => Ty::Slice { elem: one(elem) },
             Ty::Tuple { elems } => Ty::Tuple { elems: all(elems) },
@@ -718,7 +747,10 @@ impl Ty {
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(st, elem),
-                len: len.clone(),
+                len: len.subst(types),
+            },
+            Ty::ConstLen { len } => Ty::ConstLen {
+                len: len.subst(types),
             },
             Ty::Slice { elem } => Ty::Slice {
                 elem: one(st, elem),
@@ -806,6 +838,11 @@ pub fn dict_name(a: &str, i: &str) -> String {
     format!("{a}::{i}")
 }
 
+/// The standard trait as resolved in the Core program. The corresponding
+/// source operation is also guarded by the language item.
+pub const PARTIBLE: &str = "std::partial::Partible";
+pub const SLOT: &str = "std::partial::Slot";
+
 /// The logical variable for the snapshot type of the associated type
 /// `a::N` of the bound `a: I` (`Kernel.assocName`, `core.ty.assoc`).
 pub fn assoc_name(a: &str, i: &str, n: &str) -> String {
@@ -822,6 +859,80 @@ pub fn model_name(a: &str) -> String {
 /// models (`Kernel.modelFnName`).
 pub fn model_fn_name(a: &str) -> String {
     format!("{a}::model_of")
+}
+
+/// The identity of a payload in a parameterized permission, as in
+/// `Kernel.permissionIdentity`. A snapshot type alone would identify
+/// usize with a fixed-width integer on the matching target.
+pub fn permission_identity(st: &mut Store, ty: &Ty) -> Option<Tm> {
+    fn node(st: &mut Store, name: &str, args: Vec<Tm>) -> Tm {
+        let fields = args.into_iter().map(|arg| mk::scalar(st, arg)).collect();
+        let shape = positional(st, &format!("permission/{name}"), fields);
+        mk::shape_ty(st, shape)
+    }
+    let children = |st: &mut Store, ts: &[Ty]| {
+        ts.iter()
+            .map(|t| permission_identity(st, t))
+            .collect::<Option<Vec<_>>>()
+    };
+    Some(match ty {
+        Ty::Param { name } => mk::var(st, &format!("{name}::identity")),
+        Ty::Int {
+            width,
+            signed,
+            size,
+        } => node(st, &format!("int/{width}/{signed}/{size}"), vec![]),
+        Ty::Bool => node(st, "bool", vec![]),
+        Ty::Char => node(st, "char", vec![]),
+        Ty::Float { width } => node(st, &format!("float/{width}"), vec![]),
+        Ty::Str => node(st, "str", vec![]),
+        Ty::Never => node(st, "never", vec![]),
+        Ty::Ptr { target } | Ty::Slice { elem: target } => {
+            let target = permission_identity(st, target)?;
+            node(
+                st,
+                if matches!(ty, Ty::Ptr { .. }) {
+                    "ptr"
+                } else {
+                    "slice"
+                },
+                vec![target],
+            )
+        }
+        Ty::Tuple { elems } => {
+            let args = children(st, elems)?;
+            node(st, "tuple", args)
+        }
+        Ty::Named {
+            name,
+            args,
+            indices,
+        } if indices.is_empty() => {
+            let args = children(st, args)?;
+            node(st, &format!("named/{name}"), args)
+        }
+        Ty::Array { elem, len } => {
+            let elem = permission_identity(st, elem)?;
+            let n = match len {
+                Len::Lit { n } => mk::nat(st, n),
+                Len::Param { name } => mk::var(st, name),
+            };
+            let nat = c(st, "Nat", &[]);
+            let same = eq(st, nat, n, n);
+            let unit = unit_ty(st);
+            let length = mk::pi(st, same, unit);
+            node(st, "array", vec![elem, length])
+        }
+        _ => return None,
+    })
+}
+
+fn uses_permission_identity(p: &Program) -> bool {
+    p.records.iter().any(|r| {
+        r.indices
+            .iter()
+            .any(|(name, _)| name.ends_with("::identity"))
+    })
 }
 
 /// A type variable's snapshot type, model type and model function
@@ -1115,20 +1226,50 @@ fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
     }
 }
 
+impl TyParam {
+    pub(super) fn argument(&self, suffix: &str) -> Ty {
+        let name = format!("{}{suffix}", self.name);
+        if self.length_param {
+            Ty::ConstLen {
+                len: Len::Param { name },
+            }
+        } else {
+            Ty::Param { name }
+        }
+    }
+}
+
 /// `t` is the pattern `p` with each of `vars` replaced, extending `s`
 /// (`Kernel.matchTy`, first-order matching).
 pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Option<()> {
     match (p, t) {
-        (Ty::Param { name: a }, _) if vars.contains(&a.as_str()) => match lookup(&*s, a.as_str()) {
-            Some(u) => (u == t).then_some(()),
-            None => {
-                s.push((a.clone(), t.clone()));
-                Some(())
+        (Ty::Param { .. }, Ty::ConstLen { .. }) => None,
+        (
+            Ty::ConstLen {
+                len: Len::Param { name: a },
+            },
+            Ty::ConstLen { .. },
+        )
+        | (Ty::Param { name: a }, _)
+            if vars.contains(&a.as_str()) =>
+        {
+            match lookup(&*s, a.as_str()) {
+                Some(u) => (u == t).then_some(()),
+                None => {
+                    s.push((a.clone(), t.clone()));
+                    Some(())
+                }
             }
-        },
+        }
         (Ty::Ptr { target: p }, Ty::Ptr { target: t }) => match_ty(vars, s, p, t),
         (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => match_ty(vars, s, p, t),
-        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) if n == m => {
+        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) => {
+            match_ty(
+                vars,
+                s,
+                &Ty::ConstLen { len: n.clone() },
+                &Ty::ConstLen { len: m.clone() },
+            )?;
             match_ty(vars, s, p, t)
         }
         (Ty::Tuple { elems: ps }, Ty::Tuple { elems: ts }) => match_tys(vars, s, ps, ts),
@@ -1178,7 +1319,17 @@ pub fn match_tys(vars: &[&str], s: &mut Vec<(String, Ty)>, ps: &[Ty], ts: &[Ty])
 /// The type parameters a type mentions (`Kernel.tyParamsOf`).
 pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
     match t {
-        Ty::Param { name } => out.push(name.clone()),
+        Ty::Param { name }
+        | Ty::ConstLen {
+            len: Len::Param { name },
+        } => out.push(name.clone()),
+        Ty::Array {
+            elem,
+            len: Len::Param { name },
+        } => {
+            out.push(name.clone());
+            ty_params_of(elem, out);
+        }
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
             ty_params_of(t, out)
         }
@@ -1198,13 +1349,36 @@ pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
 pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> Option<()> {
     let is_var = |x: &str| vars.iter().any(|v| v == x);
     let walk = |t: &Ty, s: &Vec<(String, Ty)>| match t {
-        Ty::Param { name } if is_var(name) => lookup(s, name.as_str())
+        Ty::Param { name }
+        | Ty::ConstLen {
+            len: Len::Param { name },
+        } if is_var(name) => lookup(s, name.as_str())
             .cloned()
             .unwrap_or_else(|| t.clone()),
         _ => t.clone(),
     };
     let (a, b) = (walk(a, s), walk(b, s));
     match (&a, &b) {
+        (Ty::ConstLen { .. }, Ty::ConstLen { .. }) if a == b => Some(()),
+        (Ty::ConstLen { .. }, Ty::ConstLen { .. }) => {
+            for (v, t) in [(&a, &b), (&b, &a)] {
+                if let Ty::ConstLen {
+                    len: Len::Param { name },
+                } = v
+                    && is_var(name)
+                    && lookup(&*s, name.as_str()).is_none()
+                {
+                    let one = [(name.clone(), t.clone())];
+                    for e in s.iter_mut() {
+                        e.1 = e.1.subst_types(&one);
+                    }
+                    s.extend(one);
+                    return Some(());
+                }
+            }
+            None
+        }
+        (Ty::ConstLen { .. }, _) | (_, Ty::ConstLen { .. }) => None,
         (Ty::Param { name: x }, t) | (t, Ty::Param { name: x })
             if is_var(x) && lookup(&*s, x.as_str()).is_none() =>
         {
@@ -1226,7 +1400,13 @@ pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> O
         }
         (Ty::Ptr { target: p }, Ty::Ptr { target: t }) => unify_ty(vars, s, p, t),
         (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => unify_ty(vars, s, p, t),
-        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) if n == m => {
+        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) => {
+            unify_ty(
+                vars,
+                s,
+                &Ty::ConstLen { len: n.clone() },
+                &Ty::ConstLen { len: m.clone() },
+            )?;
             unify_ty(vars, s, p, t)
         }
         (Ty::Tuple { elems: ps }, Ty::Tuple { elems: ts }) => unify_tys(vars, s, ps, ts),
@@ -1282,14 +1462,7 @@ pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
     let ren: Vec<(String, Ty)> = j
         .type_params
         .iter()
-        .map(|q| {
-            (
-                q.name.clone(),
-                Ty::Param {
-                    name: format!("{}'", q.name),
-                },
-            )
-        })
+        .map(|q| (q.name.clone(), q.argument("'")))
         .collect();
     let vars: Vec<String> = i
         .type_params
@@ -1952,6 +2125,7 @@ impl<'p> Kernel<'p> {
         bounds: Vec<Bound>,
     ) -> Vec<(String, LogicalTy)> {
         self.scoped(vec![TyParam {
+            length_param: false,
             name: v.to_string(),
             bounds,
             maybe_linear: false,
@@ -2222,6 +2396,39 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// Mirror Kernel.fullPredicate. Abstract callers pass their own
+    /// predicate through. At a concrete call, use the same tags as the
+    /// structural loan. Its payload equation is intentionally discarded.
+    fn full_predicate(&self, st: &mut Store, t: &Ty) -> Option<Tm> {
+        let Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            indices,
+        } = t
+        else {
+            return None;
+        };
+        let [whole] = args.as_slice() else {
+            return None;
+        };
+        if r#trait != PARTIBLE || name != "Partial" || !indices.is_empty() {
+            return None;
+        }
+        let partial = self.norm_ty(st, t);
+        if let Ty::Param { name: a } = whole
+            && partial == *t
+        {
+            let p = assoc_name(a, PARTIBLE, name);
+            return Some(mk::var(st, &format!("{p}::full")));
+        }
+        let arg = mk::bound(st, 0);
+        let unused = c(st, "Unit.unit", &[]);
+        let (tags, _) = self.view_fields(st, &partial, whole, arg, unused, 64)?;
+        let domain = self.image(st, &partial);
+        Some(mk::lam(st, domain, tags))
+    }
+
     /// Type arguments as terms for the logical variables of the type
     /// parameters `params`: each one's snapshot type, by `image`, and its
     /// dictionary and associated types for each bound it brings
@@ -2243,13 +2450,30 @@ impl<'p> Kernel<'p> {
     ) -> Vec<(String, Tm)> {
         let vars = |st: &mut Store, out: &mut Vec<(String, Tm)>, v: String, t: &Ty| {
             out.push((v.clone(), image(st, t)));
+            if uses_permission_identity(self.program) {
+                let id = permission_identity(st, t)
+                    .unwrap_or_else(|| mk::unrepresented(st, "a permission type argument"));
+                out.push((format!("{v}::identity"), id));
+            }
             if models {
                 out.push((model_name(&v), self.model_image(st, t)));
                 out.push((model_fn_name(&v), self.model_fn(st, t)));
+                if let Some(predicate) = self.full_predicate(st, t) {
+                    out.push((format!("{v}::full"), predicate));
+                }
             }
         };
         let mut out = vec![];
         for (a, t) in types {
+            if let Ty::ConstLen { len } = t {
+                out.push((a.clone(), self.len_of(st, len)));
+                let fit = match len {
+                    Len::Lit { n } => embed(st, &numeral_le((*n).into(), self.usize_max())),
+                    Len::Param { name } => mk::var(st, &format!("{name}::fits")),
+                };
+                out.push((format!("{a}::fits"), fit));
+                continue;
+            }
             vars(st, &mut out, a.clone(), t);
             let Some(q) = params.iter().find(|q| &q.name == a) else {
                 continue;
@@ -2377,15 +2601,21 @@ impl<'p> Kernel<'p> {
                 let i = int_ty(st, *width, *signed);
                 scalar(st, i)
             }
+            Ty::Float { width } if matches!(width, 32 | 64) => {
+                let ty = super::tree::id(st, &super::tree::float_ty(*width));
+                scalar(st, ty)
+            }
             Ty::Logical {
                 ty: LogicalTy::Ty { r#type },
             } => scalar(st, *r#type),
+            // An owned permission field has exactly the description
+            // seen when borrowing or taking the permission in L.
             Ty::Logical {
-                ty: LogicalTy::Perm { .. },
-            } => {
-                let u = unit_ty(st);
-                scalar(st, u)
-            }
+                ty: a @ LogicalTy::Perm { .. },
+            } => match self.perm_snap(st, a) {
+                LogicalTy::Snap { s } => Some(s),
+                _ => None,
+            },
             Ty::Param { name } => {
                 let v = mk::var(st, name);
                 scalar(st, v)
@@ -2432,13 +2662,54 @@ impl<'p> Kernel<'p> {
                     None => image(st, t),
                 };
                 let fields = self.fields_at(st, &image, &model, d, args, indices)?;
-                let shapes = fields
-                    .iter()
-                    .map(|(f, t)| {
-                        self.shape_of_ty_fuel(st, fuel - 1, t)
-                            .map(|s| (f.clone(), s))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
+                let mut shapes = Vec::with_capacity(fields.len());
+                for (f, t) in &fields {
+                    let mut shape = self.shape_of_ty_fuel(st, fuel - 1, t)?;
+                    if let Ty::Logical { ty } = t {
+                        let data = || {
+                            shapes
+                                .iter()
+                                .filter(|(_, s)| {
+                                    !matches!(
+                                        st.shape_view(*s),
+                                        ShapeView::Proof { .. } | ShapeView::Family { .. }
+                                    )
+                                })
+                                .map(|(name, s): &(String, Shape)| {
+                                    (name.clone(), super::tree::shape_tree(st, *s))
+                                })
+                                .collect::<Vec<_>>()
+                        };
+                        match ty {
+                            LogicalTy::Perm { .. }
+                                if shape.any_var(st, &|x| fields.iter().any(|(f, _)| x == f)) =>
+                            {
+                                let data = data();
+                                if shape.any_var(st, &|x| {
+                                    fields.iter().any(|(f, _)| x == f)
+                                        && !data.iter().any(|(f, _)| x == f)
+                                }) {
+                                    return None;
+                                }
+                                let family = super::tree::family_shape(
+                                    &data,
+                                    super::tree::shape_tree(st, shape),
+                                );
+                                shape = super::tree::shape_id(st, &family);
+                            }
+                            LogicalTy::Ty { r#type } => {
+                                if let Some(p) = super::tree::proof_shape(
+                                    &data(),
+                                    &super::tree::tree(st, *r#type),
+                                ) {
+                                    shape = super::tree::shape_id(st, &p);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    shapes.push((f.clone(), shape));
+                }
                 Some(mk::record_shape(st, name, &shapes))
             }
             Ty::Assoc { .. } if fuel > 0 => match self.norm_ty(st, t) {
@@ -2746,7 +3017,17 @@ impl<'p> Kernel<'p> {
     pub(super) fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
         for a in &self.scope {
+            if a.length_param {
+                out.push((a.name.clone(), prop(c(st, "Nat", &[]))));
+                let n = mk::var(st, &a.name);
+                let max = mk::nat(st, self.usize_max());
+                out.push((format!("{}::fits", a.name), prop(nat_le(st, n, max))));
+                continue;
+            }
             out.extend(type_var_context(st, &a.name));
+            if uses_permission_identity(self.program) {
+                out.push((format!("{}::identity", a.name), prop(mk::sort(st, 1))));
+            }
             let me = Ty::Param {
                 name: a.name.clone(),
             };
@@ -2757,6 +3038,15 @@ impl<'p> Kernel<'p> {
                         t.assocs.iter().map(|n| assoc_name(&a.name, i, n)).collect();
                     for n in &assocs {
                         out.extend(type_var_context(st, n));
+                    }
+                    if i == PARTIBLE {
+                        let name = assoc_name(&a.name, i, "Partial");
+                        let whole = mk::var(st, &a.name);
+                        let partial = mk::var(st, &name);
+                        out.push((format!("{name}::empty"), prop(partial)));
+                        let sort = mk::sort(st, 0);
+                        out.push((format!("{name}::full"), prop(mk::pi(st, partial, sort))));
+                        out.push((format!("{name}::fin"), prop(mk::pi(st, partial, whole))));
                     }
                     let args = b.args.iter().map(|u| self.model_image(st, u)).collect();
                     let assocs = assocs.iter().map(|x| mk::var(st, &model_name(x))).collect();
@@ -2825,28 +3115,22 @@ impl<'p> Kernel<'p> {
         tele.full.truncate(p);
         tele.before.truncate(p);
         tele.names.truncate(keep);
-        let mut more = vec![];
-        for (x, a) in wanted.skip(p) {
-            tele.before.push(tele.names.len());
-            tele.full.push((x.clone(), a.clone()));
-            // an entry is lowered under those before it, as `telescope`
-            if let Ok(t) = lower_ty(st, inds, &tele.full, &tele.names, &[], a) {
-                let value = match a {
-                    LogicalTy::Defined { value, .. } => {
-                        lower(st, inds, &tele.full, &tele.names, &[], *value).ok()
-                    }
-                    _ => None,
-                };
-                tele.names.push(x.clone());
-                more.push((t, value));
-            }
-        }
         let mut bad = false;
         let result = self.with_env(st, |env| {
-            if let Err(why) = env.set_telescope(keep, &more) {
-                bad = true;
-                return Err(why);
+            bad = true;
+            let mut more = vec![];
+            for (x, a) in wanted.skip(p) {
+                tele.before.push(tele.names.len());
+                tele.full.push((x.clone(), a.clone()));
+                // Each entry has its own de Bruijn scope. Share the nodes
+                // of its domain and value, never an id across binders.
+                if let Some(entry) = telescope_entry(env, inds, &tele.full, &tele.names, a)? {
+                    tele.names.push(x.clone());
+                    more.push(entry);
+                }
             }
+            env.set_telescope_ids(keep, &more)?;
+            bad = false;
             let at = tele.full.len();
             if tele.ids.len() <= at {
                 tele.ids.resize_with(at + 1, Ids::default);
@@ -3118,6 +3402,22 @@ impl<'p> Kernel<'p> {
         self.program.records.iter().find(|r| r.name == name)
     }
 
+    /// Determine a field's type and state from a live parent. Neither
+    /// the caller nor the callee gets to choose the saved snapshot.
+    pub(super) fn borrowed_field(
+        &self,
+        st: &mut Store,
+        parent: &LogicalTy,
+        snap: Tm,
+        field: &str,
+    ) -> Option<(LogicalTy, Tm)> {
+        let LogicalTy::Perm { name, indices } = parent else {
+            return None;
+        };
+        self.record(name)?
+            .borrowed_field(st, indices, snap, field, |n| self.record(n))
+    }
+
     pub fn perm_snap(&self, st: &mut Store, a: &LogicalTy) -> LogicalTy {
         match a {
             LogicalTy::Perm { name, indices } => match self.record(name) {
@@ -3311,6 +3611,41 @@ impl<'p> Kernel<'p> {
                     mk::unrepresented(st, "an element of a value that is not an array or a slice")
                 }
             },
+            RProj::Range(lo, hi) => match self.seq_parts(st, ty) {
+                Some(parts) => {
+                    let sr = slice_range(st, self.usize(), parts.0);
+                    let xs = seq_list(st, parts.0, sr, inner);
+                    splice(st, parts, *t, *lo, *hi, xs)
+                }
+                None => mk::unrepresented(st, "a range of a value that is not an array or a slice"),
+            },
+            // Writes under a proved selection start from the constructor
+            // recorded by the arm. Restore that constructor with its updated
+            // fields, including the final value lent by a mutable accessor.
+            RProj::Payload(w) if matches!(st.tm_view(*t), View::Variant { .. }) => {
+                let View::Variant { s, v, .. } = st.tm_view(*t) else {
+                    unreachable!()
+                };
+                let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
+                    return mk::unrepresented(st, "the payload of a variant");
+                };
+                let name = st.name(v).to_string();
+                let parts = mk::parts_named(st, variants);
+                let Some(ps) = lookup(&parts, name.as_str()) else {
+                    return mk::unrepresented(st, "the payload of a variant");
+                };
+                let ShapeView::Record { fields, .. } = st.shape_view(*ps) else {
+                    return mk::unrepresented(st, "the payload of a variant");
+                };
+                if name != *w {
+                    return mk::unrepresented(st, "the payload of another variant");
+                }
+                let values = mk::parts_named(st, fields)
+                    .into_iter()
+                    .map(|(f, _)| mk::field(st, inner, &f))
+                    .collect::<Vec<_>>();
+                mk::variant(st, s, w, &values)
+            }
             _ => mk::unrepresented(st, "a range or a variant with a part replaced"),
         }
     }
@@ -3411,6 +3746,10 @@ impl<'p> Kernel<'p> {
         let le = embed(st, &numeral_le(max, self.usize_max()));
         let trans = c(st, "Nat.le_trans", &[]);
         apps(st, trans, [value, m, um, fits, le])
+    }
+
+    pub fn length_value(&self, st: &mut Store, n: &Len) -> Tm {
+        super::tree::id(st, &super::tree::length_value(n, self.usize()))
     }
 
     pub fn len_of(&self, st: &mut Store, n: &Len) -> Tm {
@@ -3552,10 +3891,460 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// Recognize a payload-free choice only after checking the
+    /// declaration for independent ownership or cleanup obligations.
+    fn empty_case(&self, elem: &Ty) -> Option<&str> {
+        let Ty::Named {
+            name,
+            args,
+            indices,
+        } = elem
+        else {
+            return None;
+        };
+        let d = self.program.enums.iter().find(|d| &d.name == name)?;
+        if !d.union
+            || !d.plain
+            || d.drop.is_some()
+            || !indices.is_empty()
+            || args.len() != d.type_params.len()
+        {
+            return None;
+        }
+        let [(empty, fields), (full, payload)] = d.variants.as_slice() else {
+            return None;
+        };
+        if !fields.is_empty() || empty == full || payload.len() != 1 {
+            return None;
+        }
+        Some(empty)
+    }
+
+    /// A Partible implementation supplies only its associated type. Check
+    /// every component in order, even when a particular array has length
+    /// zero. The source checker separately enforces designation and privacy.
+    pub(super) fn companion_pair(&self, st: &mut Store, a: &Ty, b: &Ty, fuel: usize) -> bool {
+        if fuel == 0 || a.is_logical() || b.is_logical() {
+            return false;
+        }
+        match (a, b) {
+            (
+                Ty::Named {
+                    name,
+                    args,
+                    indices,
+                },
+                _,
+            ) if name == SLOT && indices.is_empty() && args.len() == 1 => {
+                if &args[0] != b || self.empty_case(a) != Some("Empty") {
+                    return false;
+                }
+                let Some(d) = self.program.enums.iter().find(|d| d.name == SLOT) else {
+                    return false;
+                };
+                let [q] = d.type_params.as_slice() else {
+                    return false;
+                };
+                !q.length_param && d.variants[1].0 == "Full" && d.variants[1].1 == [q.argument("")]
+            }
+            (Ty::Array { elem: x, len: n }, Ty::Array { elem: y, len: m }) => {
+                n == m && self.companion_pair(st, x, y, fuel - 1)
+            }
+            (Ty::Tuple { elems: xs }, Ty::Tuple { elems: ys }) => {
+                xs.len() == ys.len()
+                    && xs
+                        .iter()
+                        .zip(ys)
+                        .all(|(x, y)| self.companion_pair(st, x, y, fuel - 1))
+            }
+            (
+                Ty::Named {
+                    name: x,
+                    args: xs,
+                    indices: ix,
+                },
+                Ty::Named {
+                    name: y,
+                    args: ys,
+                    indices: iy,
+                },
+            ) => {
+                if xs != ys
+                    || !ix.is_empty()
+                    || !iy.is_empty()
+                    || ![x, y].into_iter().all(|n| {
+                        self.program
+                            .structs
+                            .iter()
+                            .find(|d| d.name == *n)
+                            .is_some_and(|d| {
+                                d.plain && !d.linear && d.drop.is_none() && d.indices.is_empty()
+                            })
+                    })
+                {
+                    return false;
+                }
+                let (Some(ls), Some(rs)) = (self.fields_of(st, a), self.fields_of(st, b)) else {
+                    return false;
+                };
+                ls.len() == rs.len()
+                    && ls
+                        .iter()
+                        .zip(&rs)
+                        .all(|((f, u), (g, v))| f == g && self.companion_pair(st, u, v, fuel - 1))
+            }
+            _ => false,
+        }
+    }
+
+    /// For views, the tag obligations are independent of the borrowed
+    /// value. The equations track every component of the actual snapshot.
+    pub(super) fn slot_view(
+        &self,
+        st: &mut Store,
+        a: &Ty,
+        b: &Ty,
+        s: Tm,
+        v: Tm,
+    ) -> Option<(LogicalTy, LogicalTy)> {
+        if let Some(facts) = self.partible(st, a, b, s, v) {
+            return Some(facts);
+        }
+        if let Some(facts) = self.slot_array(st, a, b, s, v) {
+            return Some(facts);
+        }
+        if !self.valid_layout(a) || !self.valid_layout(b) {
+            return None;
+        }
+        if let (Ty::Slice { elem: x }, Ty::Slice { elem: y }) = (a, b) {
+            if !self.companion_pair(st, x, y, 64) {
+                return None;
+            }
+            // The incoming tag must only reference the original slice.
+            // The exact equation uses independent bounds for both reads.
+            let n = self.count(st, a, &s);
+            let m = self.count(st, b, &v);
+            let h = mk::bound(st, 0);
+            let i = mk::bound(st, 1);
+            let j = mk::bound(st, 2);
+            let input = self.elem(st, a, &s, &i, h);
+            let unused = c(st, "Unit.unit", &[]);
+            let (tag, _) = self.view_fields(st, x, y, input, unused, 64)?;
+            let left = self.elem(st, a, &s, &j, i);
+            let right = self.elem(st, b, &v, &j, h);
+            let (_, eqn) = self.view_fields(st, x, y, left, right, 64)?;
+            let domain = c(st, "Nat", &[]);
+            let count = eq(st, domain, n, m);
+            let bound = nat_lt(st, h, n);
+            let second = nat_lt(st, i, m);
+            let eqn = mk::pi(st, second, eqn);
+            let mut all = |t| {
+                let body = mk::pi(st, bound, t);
+                mk::pi(st, domain, body)
+            };
+            let tags = all(tag);
+            let eqns = all(eqn);
+            return Some((prop(tags), prop(and_prop(st, count, eqns))));
+        }
+        if !self.companion_pair(st, a, b, 64) {
+            return None;
+        }
+        let (tags, eqns) = self.view_fields(st, a, b, s, v, 64)?;
+        Some((prop(tags), prop(eqns)))
+    }
+
+    fn view_fields(
+        &self,
+        st: &mut Store,
+        a: &Ty,
+        b: &Ty,
+        s: Tm,
+        v: Tm,
+        fuel: usize,
+    ) -> Option<(Tm, Tm)> {
+        let fuel = fuel.checked_sub(1)?;
+        match (a, b) {
+            (Ty::Named { name, .. }, _) if name == SLOT => {
+                let LogicalTy::Ty { r#type: tag } = self.is_variant(st, a, &s, "Full") else {
+                    return None;
+                };
+                let LogicalTy::Ty { r#type: eqn } = self.variant_eq(st, a, &s, "Full", vec![v])
+                else {
+                    return None;
+                };
+                Some((tag, eqn))
+            }
+            (Ty::Array { elem: x, len: n }, Ty::Array { elem: y, .. }) => {
+                let i = mk::bound(st, 1);
+                let h = mk::bound(st, 0);
+                let s = super::terms::shift(st, s, 2);
+                let v = super::terms::shift(st, v, 2);
+                let s = self.elem(st, a, &s, &i, h);
+                let v = self.elem(st, b, &v, &i, h);
+                let (tag, eqn) = self.view_fields(st, x, y, s, v, fuel)?;
+                let len = self.len_of(st, n);
+                let bound = nat_lt(st, h, len);
+                let domain = c(st, "Nat", &[]);
+                let mut all = |t| {
+                    let body = mk::pi(st, bound, t);
+                    mk::pi(st, domain, body)
+                };
+                Some((all(tag), all(eqn)))
+            }
+            _ => {
+                if matches!(b, Ty::Named { .. }) {
+                    let assoc = Ty::Assoc {
+                        r#trait: PARTIBLE.to_string(),
+                        name: "Partial".into(),
+                        args: vec![b.clone()],
+                        indices: vec![],
+                    };
+                    if self.norm_ty(st, &assoc) != *a {
+                        return None;
+                    }
+                }
+                let xs = self.fields_of(st, a)?;
+                let ys = self.fields_of(st, b)?;
+                let mut facts = None;
+                for ((f, x), (_, y)) in xs.iter().zip(&ys) {
+                    let s = mk::field(st, s, f);
+                    let v = mk::field(st, v, f);
+                    let (tag, eqn) = self.view_fields(st, x, y, s, v, fuel)?;
+                    facts = Some(match facts {
+                        None => (tag, eqn),
+                        Some((tags, eqns)) => (and_prop(st, tags, tag), and_prop(st, eqns, eqn)),
+                    });
+                }
+                facts.or_else(|| {
+                    let yes = c(st, "True", &[]);
+                    Some((yes, yes))
+                })
+            }
+        }
+    }
+
+    /// Fullness is membership in the image of opening. The abstract
+    /// functions come from the scope of the bound. No implementation
+    /// gets to supply them or a definition of the full domain.
+    pub(super) fn partible(
+        &self,
+        st: &mut Store,
+        a: &Ty,
+        b: &Ty,
+        s: Tm,
+        v: Tm,
+    ) -> Option<(LogicalTy, LogicalTy)> {
+        let Ty::Param { name: t } = b else {
+            return None;
+        };
+        let Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            indices,
+        } = a
+        else {
+            return None;
+        };
+        if r#trait != PARTIBLE
+            || name != "Partial"
+            || args != std::slice::from_ref(b)
+            || !indices.is_empty()
+            || !self.impls().implements(st, b, PARTIBLE, &[])
+        {
+            return None;
+        }
+        let tr = self.program.traits.iter().find(|d| d.name == PARTIBLE)?;
+        if tr.assocs != ["Partial"] || !tr.params.is_empty() || !tr.indices.is_empty() {
+            return None;
+        }
+        let p = assoc_name(t, PARTIBLE, "Partial");
+        let fin = mk::var(st, &format!("{p}::fin"));
+        let predicate = mk::var(st, &format!("{p}::full"));
+        let value = mk::app(st, fin, s);
+        let full = mk::app(st, predicate, s);
+        let whole = mk::var(st, t);
+        Some((prop(full), prop(eq(st, whole, value, v))))
+    }
+
+    /// Check the declaration again after lowering the standard language
+    /// item. Build both quantified propositions here so the caller cannot
+    /// choose the domain, the variant, or the element correspondence.
+    pub(super) fn slot_array(
+        &self,
+        st: &mut Store,
+        slots: &Ty,
+        values: &Ty,
+        s: Tm,
+        v: Tm,
+    ) -> Option<(LogicalTy, LogicalTy)> {
+        let (Ty::Array { elem: t, len: n }, Ty::Array { elem: u, len: m }) = (slots, values) else {
+            return None;
+        };
+        if n != m
+            || !self.valid_layout(slots)
+            || !self.valid_layout(values)
+            || u.is_logical()
+            || self.empty_case(t)? != "Empty"
+        {
+            return None;
+        }
+        let Ty::Named { name, args, .. } = t.as_ref() else {
+            return None;
+        };
+        let d = self.program.enums.iter().find(|d| &d.name == name)?;
+        let [q] = d.type_params.as_slice() else {
+            return None;
+        };
+        let [(_, _), (full, fields)] = d.variants.as_slice() else {
+            return None;
+        };
+        if q.length_param
+            || args.as_slice() != [u.as_ref().clone()]
+            || full != "Full"
+            || fields.as_slice() != [q.argument("")]
+        {
+            return None;
+        }
+        let i = mk::bound(st, 1);
+        let h = mk::bound(st, 0);
+        let x = self.elem(st, slots, &s, &i, h);
+        let y = self.elem(st, values, &v, &i, h);
+        let LogicalTy::Ty { r#type: tag } = self.is_variant(st, t, &x, full) else {
+            return None;
+        };
+        let LogicalTy::Ty { r#type: equation } = self.variant_eq(st, t, &x, full, vec![y]) else {
+            return None;
+        };
+        let len = self.len_of(st, n);
+        let bound = nat_lt(st, h, len);
+        let domain = c(st, "Nat", &[]);
+        let mut all = |term| {
+            let body = mk::pi(st, bound, term);
+            prop(mk::pi(st, domain, body))
+        };
+        Some((all(tag), all(equation)))
+    }
+
+    /// A fact about every index of this exact array snapshot can
+    /// discharge its conditional payloads. The proof lives in the
+    /// checked context. A mutation changes the snapshot in the goal.
+    pub(super) fn empty_array(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        ty: &Ty,
+        value: Tm,
+    ) -> bool {
+        if !matches!(ty, Ty::Array { .. }) {
+            return false;
+        }
+        if self.empty_construction(st, ty, value) {
+            return true;
+        }
+        // The innermost index/proof pair occupies binders (1, 0).
+        // Build a projection for every dimension, then quantify them
+        // from the inside out, as in Kernel.emptyArray. No enumeration.
+        let mut dims = Vec::new();
+        let mut leaf = ty;
+        while let Ty::Array { elem, len } = leaf {
+            if dims.len() == 63 {
+                return false;
+            }
+            dims.push((leaf, len));
+            leaf = elem;
+        }
+        let Some(empty) = self.empty_case(leaf) else {
+            return false;
+        };
+        let mut entry = value;
+        for ((array, _), i) in dims.iter().zip((0..dims.len() as u32).rev()) {
+            let idx = mk::bound(st, 2 * i + 1);
+            let h = mk::bound(st, 2 * i);
+            entry = self.elem(st, array, &entry, &idx, h);
+        }
+        let LogicalTy::Ty { r#type: mut body } = self.is_variant(st, leaf, &entry, empty) else {
+            return false;
+        };
+        let domain = c(st, "Nat", &[]);
+        let j = mk::bound(st, 0);
+        for (_, len) in dims.into_iter().rev() {
+            let n = self.len_of(st, len);
+            let bound = nat_lt(st, j, n);
+            let predicate = mk::pi(st, bound, body);
+            body = mk::pi(st, domain, predicate);
+        }
+        let goal = prop(body);
+        l.iter()
+            .any(|(_, a)| a == &goal || self.conv(st, l, a, &goal))
+    }
+
+    /// The canonical snapshot of the payload-free case of an untagged
+    /// union with no independent obligation, or an array built entirely
+    /// of those cases. The shape, declaration and snapshot are checked
+    /// independently of the source language item. No layout or tag name
+    /// suffices, and a missing snapshot shape can never be evidence.
+    pub(super) fn empty_construction(&self, st: &mut Store, ty: &Ty, value: Tm) -> bool {
+        let mut elem = ty;
+        let mut arrays = Vec::new();
+        while let Ty::Array { elem: child, len } = elem {
+            if arrays.len() >= 63 {
+                return false;
+            }
+            arrays.push((child.as_ref(), len));
+            elem = child;
+        }
+        let mut expected = if let Some(t) = self.partial_empty(st, elem) {
+            t
+        } else {
+            let Some(empty) = self.empty_case(elem) else {
+                return false;
+            };
+            let Some(shape) = self.enum_shape_of(st, elem) else {
+                return false;
+            };
+            mk::variant(st, shape, empty, &[])
+        };
+        for (child, n) in arrays.into_iter().rev() {
+            expected = self.repeated(st, child, &expected, n);
+        }
+        expected == value
+    }
+
+    /// The compiler supplies this snapshot only for a Partible parameter.
+    /// Each concrete implementation must pass companion_pair independently.
+    pub(super) fn partial_empty(&self, st: &mut Store, ty: &Ty) -> Option<Tm> {
+        let Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            indices,
+        } = ty
+        else {
+            return None;
+        };
+        let [t @ Ty::Param { name: a }] = args.as_slice() else {
+            return None;
+        };
+        let tr = self.program.traits.iter().find(|tr| tr.name == PARTIBLE)?;
+        if r#trait != PARTIBLE
+            || name != "Partial"
+            || !indices.is_empty()
+            || tr.assocs != ["Partial"]
+            || !tr.params.is_empty()
+            || !tr.indices.is_empty()
+            || !self.impls().implements(st, t, PARTIBLE, &[])
+        {
+            return None;
+        }
+        let p = assoc_name(a, PARTIBLE, "Partial");
+        Some(mk::var(st, &format!("{p}::empty")))
+    }
+
     /// `[t; n]`, of the element type `u`.
-    pub fn repeated(&self, st: &mut Store, u: &Ty, t: &Tm, n: u64) -> Tm {
+    pub fn repeated(&self, st: &mut Store, u: &Ty, t: &Tm, n: &Len) -> Tm {
         let e = self.image(st, u);
-        let n = mk::nat(st, n);
+        let n = self.len_of(st, n);
         let r = array_range(st, e, n);
         let rep = c(st, "List.replicate", &[]);
         let xs = apps(st, rep, [e, n, *t]);
@@ -3781,10 +4570,6 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn depended_on(&self, _t: &Ty, _f: &str) -> bool {
-        false
-    }
-
     /// A struct type declared `!Discard`: an open place of it keeps an
     /// enclosing obligation until `destruct` (`Kernel.isLinearStruct`).
     pub fn linear(&self, t: &Ty) -> bool {
@@ -3850,6 +4635,62 @@ impl<'p> Kernel<'p> {
         self.program.pointer_width.unwrap_or(64)
     }
 
+    pub(super) fn valid_length(&self, len: &Len) -> bool {
+        match len {
+            Len::Lit { n } => u128::from(*n) <= self.usize_max(),
+            Len::Param { name } => self.scope.iter().any(|q| q.length_param && &q.name == name),
+        }
+    }
+
+    /// Const lengths occur in array bounds and the corresponding
+    /// argument positions of data types. They never denote stored values.
+    pub(super) fn valid_layout(&self, t: &Ty) -> bool {
+        let valid = |t: &Ty| self.valid_layout(t);
+        match t {
+            Ty::ConstLen { .. } => false,
+            Ty::Param { name } => !self.scope.iter().any(|q| q.length_param && &q.name == name),
+            Ty::Array { elem, len } => self.valid_length(len) && valid(elem),
+            Ty::Ptr { target: t } | Ty::Slice { elem: t } => valid(t),
+            Ty::Tuple { elems } | Ty::Assoc { args: elems, .. } => elems.iter().all(valid),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                valid(ret) && params.iter().all(valid)
+            }
+            Ty::Any { binders, body, .. } => {
+                valid(body)
+                    && binders
+                        .iter()
+                        .all(|(bs, _)| bs.iter().all(|(_, ts)| ts.iter().all(valid)))
+            }
+            Ty::Named { name, args, .. } => {
+                let ps = self
+                    .program
+                    .structs
+                    .iter()
+                    .find(|d| &d.name == name)
+                    .map(|d| &d.type_params)
+                    .or_else(|| {
+                        self.program
+                            .enums
+                            .iter()
+                            .find(|d| &d.name == name)
+                            .map(|d| &d.type_params)
+                    });
+                if let Some(ps) = ps
+                    && ps.iter().any(|p| p.length_param)
+                {
+                    args.len() == ps.len()
+                        && ps.iter().zip(args).all(|(p, a)| match a {
+                            Ty::ConstLen { len } => p.length_param && self.valid_length(len),
+                            t => !p.length_param && valid(t),
+                        })
+                } else {
+                    args.iter().all(valid)
+                }
+            }
+            _ => true,
+        }
+    }
+
     fn usize_max(&self) -> u128 {
         (1u128 << self.usize()) - 1
     }
@@ -3859,21 +4700,117 @@ impl<'p> Kernel<'p> {
     }
 }
 
-/// The snapshot type of a permission record at the given indices: its
-/// logical values.
+impl PermRecord {
+    /// Substitute the record indices and its current state simultaneously.
+    /// Earlier proof and permission fields are unavailable under a borrow.
+    /// Never capture a caller's variable with the same name as such a field.
+    pub fn borrowed_field<'a>(
+        &self,
+        st: &mut Store,
+        indices: &[Tm],
+        snap: Tm,
+        field: &str,
+        record: impl Fn(&str) -> Option<&'a PermRecord>,
+    ) -> Option<(LogicalTy, Tm)> {
+        let d = lookup(&self.fields, field)?;
+        let LogicalTy::Perm {
+            name: child,
+            indices: args,
+        } = d
+        else {
+            return None;
+        };
+        if indices.len() != self.indices.len()
+            || d.any_var(st, &|x| self.fields.iter().any(|(f, _)| x == f))
+        {
+            return None;
+        }
+        let mut subst: Vec<_> = self
+            .indices
+            .iter()
+            .zip(indices)
+            .map(|((x, _), &v)| (x.clone(), v))
+            .collect();
+        subst.extend(
+            self.values
+                .iter()
+                .map(|(x, _)| (x.clone(), mk::field(st, snap, x))),
+        );
+        let ty = d.subst(st, &subst);
+        if child == "Deed" {
+            return record(child)
+                .is_none()
+                .then(|| (ty, c(st, "PUnit.unit", &[1])));
+        }
+        // A child record's snapshot must be linked to the owned child
+        // by an actual checked field of this parent. Inspect the original
+        // binders before substitution so a sibling cannot witness the loan.
+        let inner = record(child)?;
+        if inner.indices.len() != args.len() {
+            return None;
+        }
+        let shape = record_shape(st, inner, args);
+        let shape = mk::shape_ty(st, shape);
+        let held = mk::var(st, field);
+        let (saved, _) = self.values.iter().find(|(x, t)| {
+            if *t != shape {
+                return false;
+            }
+            let value = mk::var(st, x);
+            let link = LogicalTy::Ty {
+                r#type: eq(st, shape, held, value),
+            };
+            self.fields.iter().any(|(_, f)| f == &link)
+        })?;
+        Some((ty, mk::field(st, snap, saved)))
+    }
+}
+
+impl PermRecord {
+    /// Data and the proof fields depending only on that data and the
+    /// indices. A dependency on an owned field or another proof requires
+    /// opening the permission. Close sibling names before substituting
+    /// caller indices to keep equally named caller variables free.
+    pub fn snapshot_fields(&self, st: &Store) -> Vec<(String, super::ShapeTree)> {
+        use super::tree::{proof_shape, tree};
+        let mut fields: Vec<_> = self
+            .values
+            .iter()
+            .map(|(name, t)| {
+                (
+                    name.clone(),
+                    super::ShapeTree::Scalar {
+                        r#type: Box::new(tree(st, *t)),
+                    },
+                )
+            })
+            .collect();
+        let data = fields.len();
+        for (name, ty) in &self.fields {
+            if let LogicalTy::Ty { r#type } = ty
+                && !ty.any_var(st, &|x| self.fields.iter().any(|(f, _)| x == f))
+                && let Some(proof) = proof_shape(&fields[..data], &tree(st, *r#type))
+            {
+                fields.push((name.clone(), proof));
+            }
+        }
+        fields
+    }
+}
+
 fn record_shape(st: &mut Store, r: &PermRecord, indices: &[Tm]) -> Shape {
-    let s: Vec<(String, Tm)> = r
+    let s: Vec<_> = r
         .indices
         .iter()
         .map(|e| e.0.clone())
-        .zip(indices.iter().cloned())
+        .zip(indices.iter().copied())
         .collect();
-    let fields: Vec<(String, Shape)> = r
-        .values
-        .iter()
-        .map(|(f, t)| {
-            let t = t.subst(st, &s);
-            (f.clone(), mk::scalar(st, t))
+    let fields: Vec<_> = r
+        .snapshot_fields(st)
+        .into_iter()
+        .map(|(f, ty)| {
+            let shape = super::tree::shape_id(st, &ty);
+            (f, shape.subst(st, &s))
         })
         .collect();
     mk::record_shape(st, &r.name, &fields)
@@ -3942,7 +4879,13 @@ pub(super) fn record_fns(st: &mut Store, r: &PermRecord) -> Vec<(String, super::
         perm: true,
         after: None,
     };
-    let values: Vec<Tm> = r.values.iter().map(|e| mk::var(st, &e.0)).collect();
+    let ShapeView::Record { fields, .. } = st.shape_view(shape) else {
+        unreachable!()
+    };
+    let values: Vec<Tm> = mk::parts_named(st, fields)
+        .into_iter()
+        .map(|(name, _)| mk::var(st, &name))
+        .collect();
     let snapshot = mk::record(st, shape, &values);
     let shape_ty = mk::shape_ty(st, shape);
     let eq_ty = c(st, "Eq", &[1]);
@@ -3960,7 +4903,10 @@ pub(super) fn record_fns(st: &mut Store, r: &PermRecord) -> Vec<(String, super::
                 r.values
                     .iter()
                     .map(|e| term(&e.0, LogicalTy::Ty { r#type: e.1 }))
-                    .chain(r.fields.iter().map(|e| perm(&e.0, e.1.clone())))
+                    .chain(r.fields.iter().map(|(name, ty)| match ty {
+                        LogicalTy::Ty { .. } => term(name, ty.clone()),
+                        _ => perm(name, ty.clone()),
+                    }))
                     .collect(),
                 vec![
                     ("r".into(), ty.clone()),
@@ -4030,7 +4976,16 @@ pub fn lower_under(st: &Store, names: &[String], t: Tm) -> Result<Term, String> 
 }
 
 /// [`Telescope::ids`].
-type Ids = std::collections::HashMap<Tm, proverb_store::terms::Id>;
+type Ids = std::collections::HashMap<Tm, Id>;
+
+impl runtime_model::Apply for CheckedLogicEnv {
+    type Value = Id;
+
+    fn apply<const N: usize>(&mut self, head: Term, args: [Id; N]) -> Result<Id, String> {
+        let f = self.input_here(&head)?;
+        Ok(args.into_iter().fold(f, |f, a| self.app_here(f, a)))
+    }
+}
 
 /// `t` lowered and interned under the kept telescope, once per telescope.
 fn interned(
@@ -4040,12 +4995,231 @@ fn interned(
     l: &[(String, LogicalTy)],
     names: &[String],
     t: Tm,
-) -> Result<proverb_store::terms::Id, String> {
+) -> Result<Id, String> {
+    interned_under(ids, env, inds, l, names, &[], t)
+}
+
+/// Lower a new binder in the surrounding scope. As in the tree path,
+/// an unrepresented domain binds no name, and an unrepresented definition
+/// contributes only its domain. A kernel input error must still fail.
+/// Retry tree lowering only on error to distinguish these cases.
+fn telescope_entry(
+    env: &mut CheckedLogicEnv,
+    inds: &LayeredVec<Inductive>,
+    l: &[(String, LogicalTy)],
+    names: &[String],
+    a: &LogicalTy,
+) -> Result<Option<(Id, Option<Id>)>, String> {
+    let mut ids = Ids::new();
+    let mut term = |env: &mut CheckedLogicEnv, t: Tm| -> Result<Option<Id>, String> {
+        match interned(&mut ids, env, inds, l, names, t) {
+            Ok(id) => Ok(Some(id)),
+            Err(_) => lower(env.store(), inds, l, names, &[], t)
+                .ok()
+                .map(|tree| env.input_here(&tree))
+                .transpose(),
+        }
+    };
+    let mut ty = a;
+    while let LogicalTy::Defined { r#type, .. } = ty {
+        ty = r#type;
+    }
+    let domain = match ty {
+        LogicalTy::Ty { r#type } => term(env, *r#type)?,
+        _ => lower_ty(env.store(), inds, l, names, &[], ty)
+            .ok()
+            .map(|tree| env.input_here(&tree))
+            .transpose()?,
+    };
+    let Some(domain) = domain else {
+        return Ok(None);
+    };
+    let value = match a {
+        LogicalTy::Defined { value, .. } => term(env, *value)?,
+        _ => None,
+    };
+    Ok(Some((domain, value)))
+}
+
+fn interned_under(
+    ids: &mut Ids,
+    env: &mut CheckedLogicEnv,
+    inds: &LayeredVec<Inductive>,
+    l: &[(String, LogicalTy)],
+    names: &[String],
+    bound: &[Option<Shape>],
+    t: Tm,
+) -> Result<Id, String> {
     if let Some(&id) = ids.get(&t) {
         return Ok(id);
     }
-    let term = lower(env.store(), inds, l, names, &[], t)?;
-    let id = env.input_here(&term)?;
+    // Share the subterms of updates instead of copying an expanded
+    // record at every projection. This cache belongs to one telescope.
+    // Each lambda body has a fresh cache since even the same Tm can
+    // have a different meaning under a different binder.
+    let st = env.store();
+    let lo = Lo {
+        st,
+        inds,
+        l,
+        names,
+        products: RefCell::default(),
+    };
+    let part = |ids: &mut Ids, env: &mut CheckedLogicEnv, t| {
+        interned_under(ids, env, inds, l, names, bound, t)
+    };
+    // In a dependent product, earlier projections also occur in the
+    // types of later fields. Always share the input between these uses.
+    let record = match st.tm_view(t) {
+        View::Record { s, .. } => Some((s, 0)),
+        View::Field { t, .. } | View::SetField { t, .. } => Some(lo.shape_of(bound, t)?),
+        _ => None,
+    };
+    if let Some((s, depth)) = record
+        && let ShapeView::Family { predicate } = st.shape_view(s)
+        && let View::Field { t: inner, f } = st.tm_view(t)
+        && let View::Field { t: owner, .. } = st.tm_view(inner)
+    {
+        // Keep a single node for the owner, even if its current value
+        // is a large update. Expanding it into every preceding projection
+        // duplicates both the data and the types of the later fields.
+        let (parent, k) = lo.shape_of(bound, owner)?;
+        let (name, fields) = lo
+            .record(parent)
+            .ok_or("a dependent snapshot outside its record")?;
+        let parts = lo
+            .components(bound, k, &fields)?
+            .ok_or("a missing snapshot family")?;
+        let (tail, _) = runtime_model::marker(&origin(&name))?;
+        let (projector, indices) =
+            lo.family_projector(bound, depth, inner, lo.name(f), predicate)?;
+        let old = part(ids, env, owner)?;
+        let mut id = env.input_here(&projector)?;
+        for i in indices {
+            let arg = dependent::project(env, &parts, &tail, old, i)?;
+            id = env.app_here(id, arg);
+        }
+        let value = part(ids, env, inner)?;
+        let id = env.app_here(id, value);
+        ids.insert(t, id);
+        return Ok(id);
+    }
+    if let Some((s, depth)) = record
+        && lo.dependent_record(s)
+        && let Some((name, fields)) = lo.record(s)
+        && let Some(parts) = lo.components(bound, depth, &fields)?
+    {
+        let (tail, unit) = runtime_model::marker(&origin(&name))?;
+        let index = |f| {
+            fields
+                .iter()
+                .position(|e| e.0 == lo.name(f))
+                .ok_or_else(|| format!("no field {}", lo.name(f)))
+        };
+        let id = match st.tm_view(t) {
+            View::Record { values, .. } => {
+                let values = st
+                    .tms_items(values)
+                    .into_iter()
+                    .map(|v| part(ids, env, v))
+                    .collect::<Result<Vec<_>, _>>()?;
+                dependent::value(env, &parts, &tail, &values, unit)?
+            }
+            View::Field { t, f } => {
+                let i = index(f)?;
+                let old = part(ids, env, t)?;
+                dependent::project(env, &parts, &tail, old, i)?
+            }
+            View::SetField { t, f, v } => {
+                let i = index(f)?;
+                let values = (0..fields.len())
+                    .map(|j| {
+                        if i == j {
+                            part(ids, env, v)
+                        } else {
+                            let old = part(ids, env, t)?;
+                            dependent::project(env, &parts, &tail, old, j)
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                dependent::value(env, &parts, &tail, &values, unit)?
+            }
+            _ => unreachable!("a record operation"),
+        };
+        ids.insert(t, id);
+        return Ok(id);
+    }
+    let id = match st.tm_view(t) {
+        View::App { f, a } if st.info(t.0).has_core() => {
+            let f = part(ids, env, f)?;
+            let a = part(ids, env, a)?;
+            env.app_here(f, a)
+        }
+        View::Lam { domain, body } if st.info(t.0).has_core() => {
+            let mut inner = bound.to_vec();
+            inner.push(match st.tm_view(domain) {
+                View::ShapeTy { s } => Some(s),
+                _ => None,
+            });
+            let domain = part(ids, env, domain)?;
+            let body = interned_under(&mut Ids::new(), env, inds, l, names, &inner, body)?;
+            env.lam_here(domain, body)
+        }
+        View::Record { s, values } => {
+            let Some((name, fields)) = lo.record(s) else {
+                return Err("a struct value of a type that is not a struct".into());
+            };
+            let p = lo.product_of(bound, 0, &name, &fields)?;
+            let values = st
+                .tms_items(values)
+                .into_iter()
+                .map(|v| part(ids, env, v))
+                .collect::<Result<Vec<_>, String>>()?;
+            runtime_model::product_with(env, &p.types, &p.families, &values, p.unit.clone())?
+        }
+        View::Field { t: inner, f } => {
+            let (p, i) = lo.field_product(bound, inner, lo.name(f))?;
+            let inner = part(ids, env, inner)?;
+            runtime_model::project_with(env, &p.types, &p.families, inner, i)?
+        }
+        View::SetField { t: inner, f, v } => {
+            let (p, projections) = lo.update_product(bound, inner, lo.name(f))?;
+            // In a single-field record the old value does not occur in
+            // the model's constructor. Only lower it if a field uses it.
+            let values = projections
+                .into_iter()
+                .map(|index| {
+                    if let Some(i) = index {
+                        let old = part(ids, env, inner)?;
+                        runtime_model::project_with(env, &p.types, &p.families, old, i)
+                    } else {
+                        part(ids, env, v)
+                    }
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            runtime_model::product_with(env, &p.types, &p.families, &values, p.unit.clone())?
+        }
+        View::Cases { s, t, r, arms } => {
+            let payloads = lo.case_payloads(bound, s)?;
+            let arms = lo.tms(bound, &st.tms_items(arms))?;
+            let r = lo.tm(bound, r)?;
+            let value = part(ids, env, t)?;
+            runtime_model::cases_with(env, &payloads, &r, &arms, value)?
+        }
+        View::Model { t: inner, r } if lo.tuple_model(r).is_none() => {
+            let (s, k) = lo.shape_of(bound, inner)?;
+            let shape = lo.lowered_at(bound, k, s)?;
+            let r = lo.tm(bound, r)?;
+            match &shape.kind {
+                LoweredKind::Enum { variants } => {
+                    let value = part(ids, env, inner)?;
+                    enum_model_with(env, inds, variants, value, &r)?
+                }
+                _ => env.input_here(&model_term(inds, &shape, lo.tm(bound, inner)?, &r)?)?,
+            }
+        }
+        _ => env.input_here(&lo.tm(bound, t)?)?,
+    };
     ids.insert(t, id);
     Ok(id)
 }
@@ -4113,14 +5287,31 @@ impl Lo<'_> {
                 .checked_add(1)
                 .and_then(|j| bound.len().checked_sub(j))
                 .and_then(|j| bound[j])
-                .map(|s| (s, i + 1))
+                .map(|s| {
+                    // A proof family binds a saved logical snapshot as a
+                    // scalar whose declared type carries its own shape.
+                    let shape = if let ShapeView::Scalar { r#type } = self.st.shape_view(s)
+                        && let View::ShapeTy { s: inner } = self.st.tm_view(r#type)
+                    {
+                        inner
+                    } else {
+                        s
+                    };
+                    (shape, i + 1)
+                })
                 .ok_or_else(|| {
                     "a bound variable that is not a described runtime value".to_string()
                 }),
             View::Var { x } => {
                 let x = self.name(x);
                 lookup(self.l, x)
-                    .and_then(LogicalTy::shape)
+                    .and_then(|ty| match ty {
+                        LogicalTy::Ty { r#type } => match self.st.tm_view(*r#type) {
+                            View::ShapeTy { s } => Some(s),
+                            _ => None,
+                        },
+                        _ => ty.shape(),
+                    })
                     .map(|s| (s, 0))
                     .ok_or_else(|| format!("{x} is not a described runtime value"))
             }
@@ -4130,11 +5321,33 @@ impl Lo<'_> {
                 let Some((_, fields)) = self.record(s) else {
                     return Err(format!("a field {f} of a value that is not a struct"));
                 };
-                lookup(&fields, f)
-                    .map(|s| (*s, k))
-                    .ok_or_else(|| format!("no field {f}"))
+                let &s = lookup(&fields, f).ok_or_else(|| format!("no field {f}"))?;
+                // A saved record snapshot is a logical value field.
+                // Retain its declared shape through call substitution.
+                if let ShapeView::Scalar { r#type } = self.st.shape_view(s)
+                    && let View::ShapeTy { s: inner } = self.st.tm_view(r#type)
+                {
+                    return Ok((inner, k));
+                }
+                Ok((s, k))
             }
             View::SetField { t, .. } => self.shape_of(bound, t),
+            // List.get E xs i h returns an E. The element type is
+            // already under these binders. The proof kernel still checks
+            // all four arguments, including the bounds proof.
+            View::App { .. } => {
+                let (head, args) = mk::spine(self.st, t);
+                if let View::Const { name, levels } = self.st.tm_view(head)
+                    && self.name(name) == "List.get"
+                    && self.st.items(levels).is_empty()
+                    && let [element, _, _, _] = args.as_slice()
+                    && let View::ShapeTy { s } = self.st.tm_view(*element)
+                {
+                    Ok((s, 0))
+                } else {
+                    Err("the type of this term is not a struct's snapshot type".into())
+                }
+            }
             View::Record { s, .. } | View::Variant { s, .. } => Ok((s, 0)),
             _ => Err("the type of this term is not a struct's snapshot type".into()),
         }
@@ -4176,8 +5389,54 @@ impl Lo<'_> {
         self.lowered(Self::outer(bound, k)?, s)?.shift(k)
     }
 
-    /// Field `f` of `inner`, a struct value.
-    fn field(&self, bound: &[Option<Shape>], inner: Tm, f: &str) -> Result<Term, String> {
+    fn dependent_record(&self, s: Shape) -> bool {
+        let ShapeView::Record { fields, .. } = self.st.shape_view(s) else {
+            return false;
+        };
+        self.st.parts_items(fields).iter().any(|(_, s)| {
+            matches!(
+                self.st.shape_view(*s),
+                ShapeView::Proof { .. } | ShapeView::Family { .. }
+            )
+        })
+    }
+
+    fn components(
+        &self,
+        bound: &[Option<Shape>],
+        k: u32,
+        fields: &[(String, Shape)],
+    ) -> Result<Option<Vec<dependent::Component>>, String> {
+        if !fields.iter().any(|(_, s)| {
+            matches!(
+                self.st.shape_view(*s),
+                ShapeView::Proof { .. } | ShapeView::Family { .. }
+            )
+        }) {
+            return Ok(None);
+        }
+        let outer = Self::outer(bound, k)?;
+        fields
+            .iter()
+            .map(|(_, s)| match self.st.shape_view(*s) {
+                ShapeView::Family { predicate } => Ok(dependent::Component::Family(
+                    runtime_model::shift(&self.tm(outer, predicate)?, k, 0)?,
+                )),
+                ShapeView::Proof { predicate } => Ok(dependent::Component::Proof(
+                    runtime_model::shift(&self.tm(outer, predicate)?, k, 0)?,
+                )),
+                _ => Ok(dependent::Component::Data(self.shape_at(bound, k, *s)?)),
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
+    }
+
+    fn field_product(
+        &self,
+        bound: &[Option<Shape>],
+        inner: Tm,
+        f: &str,
+    ) -> Result<(Rc<Product>, usize), String> {
         let (s, k) = self.shape_of(bound, inner)?;
         let Some((name, fields)) = self.record(s) else {
             return Err(format!("a field {f} of a value that is not a struct"));
@@ -4186,8 +5445,148 @@ impl Lo<'_> {
             .iter()
             .position(|e| e.0 == f)
             .ok_or_else(|| format!("no field {f}"))?;
-        let product = self.product_of(bound, k, &name, &fields)?;
+        Ok((self.product_of(bound, k, &name, &fields)?, i))
+    }
+
+    /// Project under the same binders as the snapshot family, then
+    /// apply the resulting function to the preceding data of this owner.
+    /// The kernel checks the application, including the record argument.
+    fn family_projector(
+        &self,
+        bound: &[Option<Shape>],
+        k: u32,
+        inner: Tm,
+        field: &str,
+        mut ty: Tm,
+    ) -> Result<(Term, Vec<usize>), String> {
+        let View::Field { t: owner, f } = self.st.tm_view(inner) else {
+            return Err("a dependent snapshot outside its owner".into());
+        };
+        let (parent, _) = self.shape_of(bound, owner)?;
+        let (_, fields) = self
+            .record(parent)
+            .ok_or("a dependent snapshot outside its record")?;
+        let mut under = Self::outer(bound, k)?.to_vec();
+        let mut args = Vec::new();
+        let mut domains = Vec::new();
+        for (i, (name, shape)) in fields.into_iter().enumerate() {
+            if name == self.name(f) {
+                break;
+            }
+            if matches!(
+                self.st.shape_view(shape),
+                ShapeView::Proof { .. } | ShapeView::Family { .. }
+            ) {
+                continue;
+            }
+            let View::Lam { domain, body } = self.st.tm_view(ty) else {
+                return Err("a dependent snapshot with the wrong arity".into());
+            };
+            domains.push(self.tm(&under, domain)?);
+            under.push(match self.st.tm_view(domain) {
+                View::ShapeTy { s } => Some(s),
+                _ => None,
+            });
+            ty = body;
+            args.push(i);
+        }
+        let View::ShapeTy { s } = self.st.tm_view(ty) else {
+            return Err("a dependent snapshot without a record type".into());
+        };
+        let (name, fields) = self
+            .record(s)
+            .ok_or("a dependent snapshot without a record type")?;
+        let i = fields
+            .iter()
+            .position(|e| e.0 == field)
+            .ok_or_else(|| format!("no field {field}"))?;
+        domains.push(self.shape(&under, s)?);
+        under.push(Some(s));
+        let value = Term::Bound { index: 0 };
+        let mut body = if let Some(parts) = self.components(&under, 1, &fields)? {
+            let (tail, _) = runtime_model::marker(&origin(&name))?;
+            dependent::project(&mut (), &parts, &tail, value, i)?
+        } else {
+            let p = self.product_of(&under, 1, &name, &fields)?;
+            runtime_model::project_at(&p.types, &p.families, value, i)?
+        };
+        for domain in domains.into_iter().rev() {
+            body = Term::Lam {
+                domain: Box::new(domain),
+                body: Box::new(body),
+            };
+        }
+        Ok((runtime_model::shift(&body, k, 0)?, args))
+    }
+
+    fn field(&self, bound: &[Option<Shape>], inner: Tm, f: &str) -> Result<Term, String> {
+        let (s, k) = self.shape_of(bound, inner)?;
+        if let ShapeView::Family { predicate } = self.st.shape_view(s) {
+            let (projector, indices) = self.family_projector(bound, k, inner, f, predicate)?;
+            let View::Field { t: owner, .. } = self.st.tm_view(inner) else {
+                return Err("a dependent snapshot outside its owner".into());
+            };
+            let (parent, _) = self.shape_of(bound, owner)?;
+            let (_, fields) = self
+                .record(parent)
+                .ok_or("a dependent snapshot outside its record")?;
+            let mut args = Vec::new();
+            for i in indices {
+                args.push(self.field(bound, owner, &fields[i].0)?);
+            }
+            args.push(self.tm(bound, inner)?);
+            return Ok(kapps(projector, args));
+        }
+        if self.dependent_record(s)
+            && let Some((name, fields)) = self.record(s)
+            && let Some(parts) = self.components(bound, k, &fields)?
+        {
+            let i = fields
+                .iter()
+                .position(|e| e.0 == f)
+                .ok_or_else(|| format!("no field {f}"))?;
+            let (tail, _) = runtime_model::marker(&origin(&name))?;
+            return dependent::project(&mut (), &parts, &tail, self.tm(bound, inner)?, i);
+        }
+        let (product, i) = self.field_product(bound, inner, f)?;
         runtime_model::project_at(&product.types, &product.families, self.tm(bound, inner)?, i)
+    }
+
+    /// Each unchanged field is projected by name, exactly as in `tm`.
+    fn update_product(
+        &self,
+        bound: &[Option<Shape>],
+        inner: Tm,
+        f: &str,
+    ) -> Result<(Rc<Product>, Vec<Option<usize>>), String> {
+        let (s, k) = self.shape_of(bound, inner)?;
+        let Some((name, fields)) = self.record(s) else {
+            return Err(format!("a field {f} of a value that is not a struct"));
+        };
+        if !fields.iter().any(|e| e.0 == f) {
+            return Err(format!("no field {f}"));
+        }
+        let projections = fields
+            .iter()
+            .map(|(field, _)| {
+                if field == f {
+                    None
+                } else {
+                    fields.iter().position(|e| &e.0 == field)
+                }
+            })
+            .collect();
+        Ok((self.product_of(bound, k, &name, &fields)?, projections))
+    }
+
+    fn case_payloads(&self, bound: &[Option<Shape>], s: Shape) -> Result<Vec<Vec<Term>>, String> {
+        let ShapeView::Enum { variants, .. } = self.st.shape_view(s) else {
+            return Err("a case analysis of a value that is not an enum".into());
+        };
+        mk::parts_named(self.st, variants)
+            .iter()
+            .map(|e| self.payload_types(bound, e.1))
+            .collect()
     }
 
     /// The struct value of shape `name { fields }`, written `k` binders
@@ -4200,6 +5599,10 @@ impl Lo<'_> {
         fields: &[(String, Shape)],
         values: &[Term],
     ) -> Result<Term, String> {
+        if let Some(parts) = self.components(bound, k, fields)? {
+            let (tail, unit) = runtime_model::marker(&origin(name))?;
+            return dependent::value(&mut (), &parts, &tail, values, unit);
+        }
         let p = self.product_of(bound, k, name, fields)?;
         runtime_model::product_value_at(&p.types, &p.families, values, p.unit.clone())
     }
@@ -4337,13 +5740,7 @@ impl Lo<'_> {
             ),
             View::ShapeTy { s } => self.shape(bound, s)?,
             View::Cases { s, t, r, arms } => {
-                let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
-                    return Err("a case analysis of a value that is not an enum".into());
-                };
-                let payloads = mk::parts_named(st, variants)
-                    .iter()
-                    .map(|e| self.payload_types(bound, e.1))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let payloads = self.case_payloads(bound, s)?;
                 let arms = self.tms(bound, &st.tms_items(arms))?;
                 runtime_model::enum_cases(
                     &payloads,
@@ -4415,8 +5812,15 @@ impl Lo<'_> {
     fn shape(&self, bound: &[Option<Shape>], s: Shape) -> Result<Term, String> {
         match self.st.shape_view(s) {
             ShapeView::Scalar { r#type } => self.tm(bound, r#type),
+            ShapeView::Family { .. } => Err("a dependent snapshot outside its record".into()),
+            ShapeView::Proof { .. } => Err("a proof field outside its record".into()),
             ShapeView::Record { name, fields } => {
-                let types = self.shapes(bound, 0, &mk::parts_named(self.st, fields))?;
+                let fs = mk::parts_named(self.st, fields);
+                if let Some(parts) = self.components(bound, 0, &fs)? {
+                    let (tail, _) = runtime_model::marker(&origin(self.name(name)))?;
+                    return dependent::ty(&parts, &tail);
+                }
+                let types = self.shapes(bound, 0, &fs)?;
                 runtime_model::product_type(
                     &types,
                     runtime_model::marker(&origin(self.name(name)))?.0,
@@ -4432,6 +5836,46 @@ impl Lo<'_> {
         }
     }
 
+    fn lowered_scalar(&self, bound: &[Option<Shape>], t: Tm) -> Result<Lowered, String> {
+        let st = self.st;
+        // A substituted record or enum retains its shape inside the
+        // scalar slot for the original parameter.
+        if let View::ShapeTy { s } = st.tm_view(t) {
+            return self.lowered(bound, s);
+        }
+        let ty = self.tm(bound, t)?;
+        let (head, args) = mk::spine(st, t);
+        if let View::Const { name, levels } = st.tm_view(head)
+            && self.name(name) == "PSigma"
+            && st.items(levels) == [1, 0]
+            && let [list, range] = args.as_slice()
+            && let View::App { f, a } = st.tm_view(*list)
+            && let View::Const { name, levels } = st.tm_view(f)
+            && self.name(name) == "List"
+            && st.items(levels).is_empty()
+        {
+            return Ok(Lowered {
+                ty,
+                kind: LoweredKind::Sequence {
+                    elem: Box::new(self.lowered_scalar(bound, a)?),
+                    range: self.tm(bound, *range)?,
+                },
+            });
+        }
+        let model_of = match st.tm_view(t) {
+            View::Var { x } if self.names.contains(&model_fn_name(self.name(x))) => {
+                Some(Term::Bound {
+                    index: var_index(self.names, bound.len() as u32, &model_fn_name(self.name(x)))?,
+                })
+            }
+            _ => None,
+        };
+        Ok(Lowered {
+            ty,
+            kind: LoweredKind::Scalar { model_of },
+        })
+    }
+
     fn lowered(&self, bound: &[Option<Shape>], s: Shape) -> Result<Lowered, String> {
         let st = self.st;
         let all = |fields: &[(String, Shape)]| {
@@ -4441,20 +5885,13 @@ impl Lo<'_> {
                 .collect::<Result<Vec<_>, _>>()
         };
         let kind = match st.shape_view(s) {
-            ShapeView::Scalar { r#type } => LoweredKind::Scalar {
-                model_of: match st.tm_view(r#type) {
-                    View::Var { x } if self.names.contains(&model_fn_name(self.name(x))) => {
-                        Some(Term::Bound {
-                            index: var_index(
-                                self.names,
-                                bound.len() as u32,
-                                &model_fn_name(self.name(x)),
-                            )?,
-                        })
-                    }
-                    _ => None,
-                },
-            },
+            ShapeView::Family { .. } => {
+                return Err("a dependent snapshot has no independent data model".into());
+            }
+            ShapeView::Proof { .. } => {
+                return Err("a proof field has no independent data model".into());
+            }
+            ShapeView::Scalar { r#type } => return self.lowered_scalar(bound, r#type),
             ShapeView::Record { name, fields } => LoweredKind::Record {
                 fields: all(&mk::parts_named(st, fields))?,
                 tail: runtime_model::marker(&origin(self.name(name)))?.0,
@@ -4515,6 +5952,10 @@ enum LoweredKind {
     Scalar {
         model_of: Option<Term>,
     },
+    Sequence {
+        elem: Box<Lowered>,
+        range: Term,
+    },
     Record {
         fields: Vec<Lowered>,
         tail: Term,
@@ -4536,6 +5977,10 @@ impl Lowered {
                         .as_ref()
                         .map(|f| runtime_model::shift(f, n, 0))
                         .transpose()?,
+                },
+                LoweredKind::Sequence { elem, range } => LoweredKind::Sequence {
+                    elem: Box::new(elem.shift(n)?),
+                    range: runtime_model::shift(range, n, 0)?,
                 },
                 LoweredKind::Record { fields, tail } => LoweredKind::Record {
                     fields: all(fields)?,
@@ -4667,6 +6112,50 @@ fn model_term(
             }
             _ => Ok(value),
         },
+        LoweredKind::Sequence { elem, range } => {
+            // Match EnumModel.modelTerm. The length proof is erased from
+            // the model, and each element is mapped under the three
+            // binders of List.rec's step (head, tail, recursive result).
+            let (list, args) = spine(r);
+            let [m] = args.as_slice() else {
+                return Ok(value);
+            };
+            if list != &kc("List", &[]) {
+                return Ok(value);
+            }
+            let lam = |domain, body| Term::Lam {
+                domain: Box::new(domain),
+                body: Box::new(body),
+            };
+            let xs_ty = kapps(kc("List", &[]), [elem.ty.clone()]);
+            let xs = kapps(
+                kc("PSigma.fst", &[1, 0]),
+                [xs_ty.clone(), range.clone(), value],
+            );
+            if &elem.ty == m {
+                return Ok(xs);
+            }
+            let m3 = runtime_model::shift(m, 3, 0)?;
+            let head = model_term(inds, &elem.shift(3)?, Term::Bound { index: 2 }, &m3)?;
+            let cons = kapps(kc("List.Cons", &[]), [m3, head, Term::Bound { index: 0 }]);
+            let step = lam(
+                elem.ty.clone(),
+                lam(
+                    runtime_model::shift(&xs_ty, 1, 0)?,
+                    lam(runtime_model::shift(r, 2, 0)?, cons),
+                ),
+            );
+            Ok(kapps(
+                kc("List.rec", &[1]),
+                [
+                    elem.ty.clone(),
+                    lam(xs_ty, runtime_model::shift(r, 1, 0)?),
+                    kapps(kc("List.Nil", &[]), [m.clone()]),
+                    step,
+                    xs,
+                ],
+            ))
+        }
         LoweredKind::Record { fields, tail } => {
             let (ctors, args) = ctors_at(inds, r)?;
             let [(ctor, rs)] = &ctors[..] else {
@@ -4685,42 +6174,52 @@ fn model_term(
             }
             Ok(kapps(kc(ctor, &[]), parts))
         }
-        LoweredKind::Enum { variants } => {
-            let (ctors, args) = ctors_at(inds, r)?;
-            if ctors.len() != variants.len() {
-                return Err("the model of an enum at a type with other constructors".into());
-            }
-            let mut arms = vec![];
-            for ((ctor, rs), fields) in ctors.iter().zip(variants) {
-                if rs.len() != fields.len() {
-                    return Err(format!("the model {ctor} has a different number of fields"));
-                }
-                // `fun c0 .. cn => ctor args (model c0) .. (model cn)`.
-                let n = fields.len() as u32;
-                let mut parts = args
-                    .iter()
-                    .map(|a| runtime_model::shift(a, n, 0))
-                    .collect::<Result<Vec<_>, _>>()?;
-                for (j, (f, r)) in fields.iter().zip(rs).enumerate() {
-                    let at = Term::Bound {
-                        index: n - 1 - j as u32,
-                    };
-                    let r = runtime_model::shift(r, n, 0)?;
-                    parts.push(model_term(inds, &f.shift(n)?, at, &r)?);
-                }
-                let mut arm = kapps(kc(ctor, &[]), parts);
-                for (j, f) in fields.iter().enumerate().rev() {
-                    arm = Term::Lam {
-                        domain: Box::new(runtime_model::shift(&f.ty, j as u32, 0)?),
-                        body: Box::new(arm),
-                    };
-                }
-                arms.push(arm);
-            }
-            let payloads: Vec<Vec<Term>> = variants.iter().map(|v| Lowered::types(v)).collect();
-            Ok(runtime_model::enum_cases(&payloads, r, &arms, value)?)
-        }
+        LoweredKind::Enum { variants } => enum_model_with(&mut (), inds, variants, value, r),
     }
+}
+
+/// Build the same model on trees and ids. The case arms depend on
+/// the shape only, so no arm has to expand the value being observed.
+fn enum_model_with<A: runtime_model::Apply>(
+    build: &mut A,
+    inds: &LayeredVec<Inductive>,
+    variants: &[Vec<Lowered>],
+    value: A::Value,
+    r: &Term,
+) -> Result<A::Value, String> {
+    let (ctors, args) = ctors_at(inds, r)?;
+    if ctors.len() != variants.len() {
+        return Err("the model of an enum at a type with other constructors".into());
+    }
+    let mut arms = vec![];
+    for ((ctor, rs), fields) in ctors.iter().zip(variants) {
+        if rs.len() != fields.len() {
+            return Err(format!("the model {ctor} has a different number of fields"));
+        }
+        // `fun c0 .. cn => ctor args (model c0) .. (model cn)`.
+        let n = fields.len() as u32;
+        let mut parts = args
+            .iter()
+            .map(|a| runtime_model::shift(a, n, 0))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (j, (f, r)) in fields.iter().zip(rs).enumerate() {
+            let at = Term::Bound {
+                index: n - 1 - j as u32,
+            };
+            let r = runtime_model::shift(r, n, 0)?;
+            parts.push(model_term(inds, &f.shift(n)?, at, &r)?);
+        }
+        let mut arm = kapps(kc(ctor, &[]), parts);
+        for (j, f) in fields.iter().enumerate().rev() {
+            arm = Term::Lam {
+                domain: Box::new(runtime_model::shift(&f.ty, j as u32, 0)?),
+                body: Box::new(arm),
+            };
+        }
+        arms.push(arm);
+    }
+    let payloads: Vec<Vec<Term>> = variants.iter().map(|v| Lowered::types(v)).collect();
+    runtime_model::cases_with(build, &payloads, r, &arms, value)
 }
 
 /// The record shape of a tuple or a payload: its components named by
@@ -4772,4 +6271,149 @@ fn held_entry(t: Ty, n: super::NeedsParam) -> (super::NeedsParam, Option<Ty>) {
         (t, LogicalTy::Held { .. }) => (super::NeedsParam { perm: true, ..n }, Some(t)),
         (t, _) => (n, Some(t)),
     }
+}
+
+/// Check exact syntax against tree lowering. Convertibility alone would
+/// miss an optimization dropping an overwritten, ill-typed field.
+#[test]
+fn interned_updates_match_tree_lowering() {
+    let program = super::prelude();
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, program);
+    let nat = mk::c(&mut st, "Nat", &[]);
+    let scalar = mk::scalar(&mut st, nat);
+    let none = mk::record_shape(&mut st, "S::Empty", &[]);
+    let some = mk::record_shape(&mut st, "S::Full", &[("0".into(), scalar)]);
+    let slot = mk::enum_shape(
+        &mut st,
+        "S",
+        &[("Empty".into(), none), ("Full".into(), some)],
+    );
+    let shape = mk::record_shape(
+        &mut st,
+        "Packet",
+        &[
+            ("x".into(), scalar),
+            ("s".into(), slot),
+            ("y".into(), scalar),
+        ],
+    );
+    let n = mk::nat(&mut st, 7);
+    let empty = mk::variant(&mut st, slot, "Empty", &[]);
+    let full = mk::variant(&mut st, slot, "Full", &[n]);
+    let start = mk::record(&mut st, shape, &[n, empty, n]);
+    let update = mk::set_field(&mut st, start, "s", full);
+    let next = mk::set_field(&mut st, update, "x", n);
+    let projected = mk::field(&mut st, next, "s");
+    let body = mk::bound(&mut st, 0);
+    let arm = mk::lam(&mut st, nat, body);
+    let case = mk::cases(&mut st, slot, projected, nat, &[n, arm]);
+    let add = mk::c(&mut st, "Nat.add", &[]);
+    let sum = mk::apps(&mut st, add, [case, case]);
+    let unknown = mk::set_field(&mut st, next, "missing", n);
+    let invalid = mk::set_field(&mut st, start, "x", empty);
+    let overwritten = mk::set_field(&mut st, invalid, "x", n);
+    let invalid_read = mk::field(&mut st, overwritten, "x");
+
+    // The same free variable has different indices outside and inside
+    // a binder. Reusing the outer id in the body would capture it.
+    let var = mk::var(&mut st, "x");
+    let under = mk::lam(&mut st, nat, var);
+    let applied = mk::app(&mut st, under, var);
+    let with_x = mk::apps(&mut st, add, [var, applied]);
+    let names = vec![String::from("x")];
+    k.with_env(&mut st, |env| {
+        let ids = &mut Ids::new();
+        let id = interned(ids, env, &program.inductives, &[], &names, with_x)?;
+        let tree = lower(env.store(), &program.inductives, &[], &names, &[], with_x)?;
+        assert_eq!(id, env.input_here(&tree)?);
+        Ok(())
+    })
+    .unwrap();
+    k.with_env(&mut st, |env| {
+        let mut ids = Ids::new();
+        for t in [sum, invalid_read] {
+            let id = interned(&mut ids, env, &program.inductives, &[], &[], t)?;
+            let tree = lower(env.store(), &program.inductives, &[], &[], &[], t)?;
+            assert_eq!(id, env.input_here(&tree)?);
+        }
+        assert!(ids.contains_key(&update) && ids.contains_key(&next));
+        let bad = interned(&mut ids, env, &program.inductives, &[], &[], unknown);
+        assert_eq!(bad.unwrap_err(), "no field missing");
+        Ok(())
+    })
+    .unwrap();
+    // A model of the slot must also share the projections inside its
+    // subject, even if no earlier query cached the field update.
+    // Give the model builder the constructor signatures of the
+    // kernel's built-in Nat, corresponding to Empty and Full(Nat).
+    let mut inds = program.inductives.clone();
+    let result = kc("Nat", &[]);
+    inds.push(Inductive {
+        name: "Nat".into(),
+        params: 0,
+        r#type: Term::Sort { level: 1 },
+        ctors: vec![
+            crate::proof_kernel::Ctor {
+                name: "Nat.zero".into(),
+                r#type: result.clone(),
+            },
+            crate::proof_kernel::Ctor {
+                name: "Nat.succ".into(),
+                r#type: Term::Pi {
+                    domain: Box::new(kc("Nat", &[])),
+                    body: Box::new(result),
+                },
+            },
+        ],
+    });
+    let model = mk::model(&mut st, projected, nat);
+    k.with_env(&mut st, |env| {
+        let mut ids = Ids::new();
+        let id = interned(&mut ids, env, &inds, &[], &[], model)?;
+        let tree = lower(env.store(), &inds, &[], &[], &[], model)?;
+        assert_eq!(id, env.input_here(&tree)?);
+        assert!(ids.contains_key(&update) && ids.contains_key(&projected));
+        Ok(())
+    })
+    .unwrap();
+
+    let expected = LogicalTy::Ty { r#type: nat };
+    k.check(&mut st, &[], &sum, &expected).unwrap();
+    assert!(k.check(&mut st, &[], &invalid_read, &expected).is_err());
+}
+
+/// Telescope entries are checked even when the query does not use them.
+/// A failed extension must leave only the previously checked prefix.
+#[test]
+fn interned_definitions_check_values_and_restore_the_prefix() {
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
+    let nat = mk::c(&mut st, "Nat", &[]);
+    let n = mk::nat(&mut st, 7);
+    let x = mk::var(&mut st, "x");
+    let y = mk::var(&mut st, "y");
+    let expected = LogicalTy::Ty { r#type: nat };
+    let defined = |value| LogicalTy::Defined {
+        r#type: expected.clone().into(),
+        value,
+    };
+    let mut l = vec![
+        ("x".into(), defined(n)),
+        ("skipped".into(), LogicalTy::None),
+    ];
+    k.check(&mut st, &l, &x, &expected).unwrap();
+    l.push(("y".into(), defined(nat)));
+    let error = k.check(&mut st, &l, &x, &expected).unwrap_err();
+    assert!(error.contains("another type"), "{error}");
+    l[2].1 = LogicalTy::Ty { r#type: n };
+    assert!(k.check(&mut st, &l, &x, &expected).is_err());
+    l[2].1 = defined(mk::c(&mut st, "NoSuchConstant", &[]));
+    assert!(k.check(&mut st, &l, &x, &expected).is_err());
+    l[2].1 = defined(x);
+    k.check(&mut st, &l, &y, &expected).unwrap();
+    l[2].1 = defined(mk::var(&mut st, "skipped"));
+    k.check(&mut st, &l, &y, &expected).unwrap();
+    let skipped = mk::var(&mut st, "skipped");
+    assert!(k.check(&mut st, &l, &skipped, &expected).is_err());
 }

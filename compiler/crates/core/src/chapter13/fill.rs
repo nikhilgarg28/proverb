@@ -100,6 +100,14 @@ fn args(args: &mut [Arg], m: &mut dyn Map) {
 impl RVal {
     fn map(&mut self, m: &mut dyn Map) {
         match self {
+            RVal::PartialEmpty { ty } => m.ty(ty),
+            RVal::Partible { o, ty, proof } | RVal::SlotArray { o, ty, proof } => {
+                o.map(m);
+                m.ty(ty);
+                if let Some(t) = proof {
+                    *t = m.tm(*t);
+                }
+            }
             RVal::Use { o } | RVal::Repeated { o, .. } => o.map(m),
             RVal::Call {
                 f,
@@ -141,6 +149,7 @@ impl RVal {
                 m.ty(elem);
                 elems.iter_mut().for_each(|o| o.map(m))
             }
+            RVal::ConstLen { .. } => {}
             RVal::Len { p } => p.map(m),
             RVal::Replace { p, o } => {
                 p.map(m);
@@ -207,9 +216,28 @@ impl Stmt {
                     terms(apart, m);
                     rest
                 }
+                Stmt::View {
+                    p,
+                    ty,
+                    proof,
+                    apart,
+                    rest,
+                    ..
+                } => {
+                    p.map(m);
+                    m.ty(ty);
+                    *proof = m.tm(*proof);
+                    terms(apart, m);
+                    rest
+                }
                 Stmt::Hold { p, apart, rest, .. } => {
                     p.map(m);
                     terms(apart, m);
+                    rest
+                }
+                Stmt::Repack { p, logical, rest } => {
+                    p.map(m);
+                    logical.iter_mut().for_each(|(_, t)| *t = m.tm(*t));
                     rest
                 }
                 Stmt::Pack { p, proofs, rest } => {

@@ -15,7 +15,8 @@ partial def headPattern (w : World) : Ty → Option Pattern
   | .str => some (.node "str" [])
   | .never => some (.node "!" [])
   | .tuple ts => do return .node "tuple" (← ts.mapM (headPattern w))
-  | .array t (some n) => do return .node s!"array:{n}" [← headPattern w t]
+  | .constLen n => some (.node s!"const:{n}" [])
+  | .array t (some n) => do return .node "array" [← headPattern w t, ← headPattern w n]
   | .slice t => do return .node "slice" [← headPattern w t]
   | .ptr t => do return .node "Ptr" [← headPattern w t]
   | .fnPtr ps r ext => do return .node s!"fn:{ext}" ((← ps.mapM (headPattern w)) ++ [← headPattern w r])
@@ -27,7 +28,6 @@ partial def headPattern (w : World) : Ty → Option Pattern
       let mut out := []
       for (g,t) in adt.generics.toList.zip args do
         if g.kind == .logical then continue
-        if g.kind == .const then return ← none
         out := out ++ [← headPattern w t]
       return .node k out
   | _ => none
@@ -37,9 +37,16 @@ partial def rigidReceiver : Pattern → Pattern
   | .node k xs => .node k (xs.map rigidReceiver)
 
 def receiverMayMatch (w : World) (head actual : Ty) : Bool :=
-  match headPattern w head, headPattern w actual with
-  | some h, some a => overlap [h] [rigidReceiver a]
-  | _, _ => true
+  -- A fresh argument can keep a pattern open, but an unrelated
+  -- nominal head cannot become a candidate under any substitution.
+  match head, actual with
+  | .adt h _, .adt a _ => h == a && mayOverlap
+  | _, _ => mayOverlap
+where
+  mayOverlap : Bool :=
+    match headPattern w head, headPattern w actual with
+    | some h, some a => overlap [h] [rigidReceiver a]
+    | _, _ => true
 
 structure ImplHead where
   file : Nat
@@ -75,8 +82,7 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
           let mut parts := [← headPattern w (readTy w sc tys[1]!)]
           for (g,a) in parameters.toList.zip args.toList do
             if g.kind == .logical then continue
-            if g.kind == .const then return ← none
-            parts := parts ++ [← headPattern w (readTy w sc a)]
+                parts := parts ++ [← headPattern w (readTy w sc a)]
           return parts
       match found with
       | none => skipped := skipped.push (fi,n)

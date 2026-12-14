@@ -3,7 +3,7 @@
   "paths": [
     "patterns::Shape"
   ],
-  "file": 33,
+  "file": 34,
   "node": 12,
   "tys": [
     {
@@ -59,7 +59,7 @@
     "patterns::sized",
     "patterns::Shape"
   ],
-  "file": 33,
+  "file": 34,
   "node": 43,
   "tys": [
     {
@@ -90,6 +90,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -270,7 +271,7 @@
   "paths": [
     "patterns::bucket"
   ],
-  "file": 33,
+  "file": 34,
   "node": 117,
   "tys": [
     {
@@ -294,6 +295,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -489,7 +491,7 @@
   "paths": [
     "patterns::letters"
   ],
-  "file": 33,
+  "file": 34,
   "node": 195,
   "tys": [
     "char",
@@ -512,6 +514,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -626,7 +629,7 @@
   "paths": [
     "patterns::ends"
   ],
-  "file": 33,
+  "file": 34,
   "node": 254,
   "tys": [
     {
@@ -666,6 +669,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -813,7 +817,7 @@
   "paths": [
     "patterns::head"
   ],
-  "file": 33,
+  "file": 34,
   "node": 310,
   "tys": [
     {
@@ -840,6 +844,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1143,7 +1148,7 @@
     "patterns::unwrap_or",
     "std::option::Option"
   ],
-  "file": 33,
+  "file": 34,
   "node": 411,
   "tys": [
     {
@@ -1182,6 +1187,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1318,7 +1324,7 @@
     "patterns::chained",
     "std::option::Option"
   ],
-  "file": 33,
+  "file": 34,
   "node": 472,
   "tys": [
     {
@@ -1357,6 +1363,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1596,7 +1603,7 @@
     "patterns::drain",
     "std::option::Option"
   ],
-  "file": 33,
+  "file": 34,
   "node": 567,
   "tys": [
     {
@@ -1632,6 +1639,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

@@ -129,7 +129,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Any(_, body) => Shape::Single(vec![body]),
             Kind::Array(elem, len) => Shape::Slice {
                 elem,
-                len: len.map(|n| n as usize),
+                len: self.literal_length(len).map(|n| n as usize),
             },
             Kind::Slice(elem) => Shape::Slice { elem, len: None },
             Kind::Adt(id, l) => {
@@ -501,6 +501,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let len = parts.len();
         // a pattern of the wrong length for its array has been reported
         if let Kind::Array(_, Some(n)) = self.kind(ty)
+            && let Kind::ConstLen(n) = self.kind(n)
             && (len as u64 > n || (rest.is_none() && len as u64 != n))
         {
             *opaque = true;
@@ -1118,13 +1119,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::SlicePat => {
                 let (elem, len) = match self.kind(ty) {
-                    Kind::Array(e, n) => (e, n),
+                    Kind::Array(e, n) => (e, self.literal_length(n)),
                     _ => return None,
                 };
                 for s in &subs {
                     if s.kind() == K::RestPat {
                         let written = subs.len() as u64 - 1;
-                        if len.is_some_and(|n| n > written) && self.linear_ty(elem) {
+                        if len.is_none_or(|n| n > written) && self.linear_ty(elem) {
                             let shown = self.show(elem);
                             return Some((format!("each `{shown}` under `..`"), s.span()));
                         }

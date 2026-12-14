@@ -3,7 +3,7 @@
   "paths": [
     "trait_wheres::Total"
   ],
-  "file": 33,
+  "file": 34,
   "node": 9,
   "tys": [],
   "terms": [],
@@ -34,7 +34,7 @@
     "trait_wheres::Total",
     "trait_wheres::Join::join"
   ],
-  "file": 33,
+  "file": 34,
   "node": 52,
   "tys": [
     {
@@ -102,7 +102,7 @@
     "trait_wheres::impl#ec8012d8",
     "trait_wheres::Total"
   ],
-  "file": 33,
+  "file": 34,
   "node": 26,
   "tys": [
     "nat"
@@ -136,7 +136,7 @@
     "trait_wheres::impl#6d299590::join",
     "trait_wheres::impl#ec8012d8"
   ],
-  "file": 33,
+  "file": 34,
   "node": 116,
   "tys": [
     {
@@ -179,7 +179,7 @@
     "trait_wheres::Join::join",
     "trait_wheres::Join"
   ],
-  "file": 33,
+  "file": 34,
   "node": 94,
   "tys": [
     {
@@ -233,6 +233,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -261,7 +262,7 @@
   "paths": [
     "trait_wheres::impl#6d299590::join"
   ],
-  "file": 33,
+  "file": 34,
   "node": 133,
   "tys": [
     {
@@ -290,6 +291,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

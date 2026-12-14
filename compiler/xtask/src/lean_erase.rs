@@ -166,6 +166,7 @@ impl Canon<'_> {
             ),
             Value::Address(p) => tagged("address", self.place(p)?),
             Value::Array(os) => tagged("array", self.operands(os)?),
+            Value::SlotArray(o) => tagged("slotArray", self.operand(o)?),
             Value::ArrayRepeat(o) => tagged("arrayRepeat", self.operand(o)?),
             Value::Range(p, lo, hi) => tagged(
                 "range",

@@ -38,6 +38,9 @@ need no `main`. Object files are PIC; use the system linker to make shared
 libraries. Headers use the same extern admission/publication policy for all
 backends. Only approved pub extern definitions have public foreign names.
 Ordinary function layouts and calling conventions remain internal details.
+With `--chapter13`, library builds publish the root package's public
+extern free functions under their source names. The backend checks
+their C signatures and rejects duplicate or reserved export names.
 
 `--profile dev` defaults to Cranelift on Linux x86-64 and C elsewhere.
 `--profile release` defaults to LLVM on Linux x86-64 and C elsewhere. Explicit `--backend c|cranelift|llvm` overrides
@@ -241,3 +244,7 @@ logical definitions and other non-function declarations as a shared environment.
 `abort!()` is available in source builds. It has type `!` and lowers to process
 termination in each backend. The compiler also supports `cfg!(...)` in selected
 manifest source and the existing logical `unfold!(...)` form.
+
+For LLVM builds and runs, `--target-cpu` accepts `x86-64` (portable default),
+`x86-64-v2`, `x86-64-v3`, `x86-64-v4` and `native`. Use `native` only for
+compatible hosts. For example, `proverb build --profile release --target-cpu native`.

@@ -555,47 +555,50 @@ impl<'p> Environment<'p> {
                             ..Classes::default()
                         });
                     }
-                    let (parameters, logical, fields, copy, discard, plain) = if let Some(d) = this
-                        .program
-                        .generics
-                        .structs
-                        .iter()
-                        .find(|d| d.definition.name == *n)
-                    {
-                        (
-                            &d.parameters,
-                            &d.indices,
-                            d.definition
-                                .fields
-                                .iter()
-                                .map(|(_, t)| t)
-                                .collect::<Vec<_>>(),
-                            d.definition.copy,
-                            !d.definition.linear,
-                            d.definition.plain && !d.definition.linear,
-                        )
-                    } else if let Some(d) = this
-                        .program
-                        .generics
-                        .enums
-                        .iter()
-                        .find(|d| d.definition.name == *n)
-                    {
-                        (
-                            &d.parameters,
-                            &d.indices,
-                            d.definition
-                                .variants
-                                .iter()
-                                .flat_map(|(_, ts)| ts)
-                                .collect(),
-                            d.definition.copy,
-                            !d.linear,
-                            d.definition.plain && !d.linear,
-                        )
-                    } else {
-                        return Err(format!("unknown generic type {n}"));
-                    };
+                    let (parameters, logical, fields, copy, discard, plain, union) =
+                        if let Some(d) = this
+                            .program
+                            .generics
+                            .structs
+                            .iter()
+                            .find(|d| d.definition.name == *n)
+                        {
+                            (
+                                &d.parameters,
+                                &d.indices,
+                                d.definition
+                                    .fields
+                                    .iter()
+                                    .map(|(_, t)| t)
+                                    .collect::<Vec<_>>(),
+                                d.definition.copy,
+                                !d.definition.linear,
+                                d.definition.plain && !d.definition.linear,
+                                d.union,
+                            )
+                        } else if let Some(d) = this
+                            .program
+                            .generics
+                            .enums
+                            .iter()
+                            .find(|d| d.definition.name == *n)
+                        {
+                            (
+                                &d.parameters,
+                                &d.indices,
+                                d.definition
+                                    .variants
+                                    .iter()
+                                    .flat_map(|(_, ts)| ts)
+                                    .collect(),
+                                d.definition.copy,
+                                !d.linear,
+                                d.definition.plain && !d.linear,
+                                false,
+                            )
+                        } else {
+                            return Err(format!("unknown generic type {n}"));
+                        };
                     if parameters.len() != args.len() || logical.len() != indices.len() {
                         return Err(format!("{n}: wrong generic argument count"));
                     }
@@ -619,7 +622,9 @@ impl<'p> Environment<'p> {
                     for f in fields {
                         let f = this.classes(scope, &subst.ty(f))?;
                         c.copy &= f.copy;
-                        c.discard &= f.discard;
+                        // A type parameter bounded Copy is plain. One
+                        // bounded only Discard may have a destructor.
+                        c.discard &= if union { f.plain || f.copy } else { f.discard };
                         c.plain &= f.plain;
                     }
                     c

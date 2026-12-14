@@ -1,0 +1,11 @@
+use std::partial::{Partible, Partial};
+#[derive(Partible)]
+pub struct Packet { pub data: [u32; 2] }
+fn main() -> u32 {
+    let mut p: Partial<Packet> = Packet::uninit();
+    p.data[1].write(4);
+    p.data[0].write(3);
+    let q = p.finish();
+    let r = q.open();
+    r.data[1].get()
+}

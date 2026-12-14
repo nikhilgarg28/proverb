@@ -3,7 +3,7 @@
   "paths": [
     "bound_member::Proved"
   ],
-  "file": 33,
+  "file": 34,
   "node": 39,
   "tys": [],
   "terms": [],
@@ -27,7 +27,7 @@
     "bound_member::Assurance",
     "bound_member::Assurance::bound"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [],
   "terms": [],
@@ -64,7 +64,7 @@
     "bound_member::Proved",
     "bound_member::impl#b61a1c7e::bound"
   ],
-  "file": 33,
+  "file": 34,
   "node": 47,
   "tys": [
     {
@@ -108,7 +108,7 @@
     "bound_member::Assurance::bound",
     "bound_member::Assurance"
   ],
-  "file": 33,
+  "file": 34,
   "node": 19,
   "tys": [
     "prop"
@@ -143,6 +143,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -165,7 +166,7 @@
   "paths": [
     "bound_member::impl#b61a1c7e::bound"
   ],
-  "file": 33,
+  "file": 34,
   "node": 66,
   "tys": [
     "prop"
@@ -187,6 +188,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -223,7 +225,7 @@
     "bound_member::Assurance",
     "bound_member::Assurance::bound"
   ],
-  "file": 33,
+  "file": 34,
   "node": 92,
   "tys": [
     {
@@ -347,6 +349,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -409,7 +412,7 @@
     "bound_member::Proved",
     "bound_member::impl#b61a1c7e"
   ],
-  "file": 33,
+  "file": 34,
   "node": 163,
   "tys": [
     {
@@ -488,6 +491,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -590,7 +594,7 @@
     "bound_member::Proved",
     "bound_member::impl#b61a1c7e"
   ],
-  "file": 33,
+  "file": 34,
   "node": 230,
   "tys": [
     {
@@ -621,6 +625,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

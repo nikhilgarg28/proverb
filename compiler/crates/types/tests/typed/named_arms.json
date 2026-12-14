@@ -3,7 +3,7 @@
   "paths": [
     "named_arms::Shape"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [
     {
@@ -43,7 +43,7 @@
   "paths": [
     "named_arms::P"
   ],
-  "file": 33,
+  "file": 34,
   "node": 18,
   "tys": [
     {
@@ -82,7 +82,7 @@
   "paths": [
     "named_arms::zero"
   ],
-  "file": 33,
+  "file": 34,
   "node": 37,
   "tys": [
     {
@@ -156,6 +156,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -203,7 +204,7 @@
     "named_arms::Shape",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 34,
   "node": 79,
   "tys": [
     {
@@ -315,6 +316,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -376,7 +378,7 @@
     "named_arms::P",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 34,
   "node": 140,
   "tys": [
     {
@@ -505,6 +507,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -565,7 +568,7 @@
     "named_arms::lit",
     "named_arms::zero"
   ],
-  "file": 33,
+  "file": 34,
   "node": 202,
   "tys": [
     {
@@ -632,6 +635,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -763,7 +767,7 @@
     "named_arms::Shape",
     "named_arms::line"
   ],
-  "file": 33,
+  "file": 34,
   "node": 261,
   "tys": [
     {
@@ -854,6 +858,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1027,7 +1032,7 @@
     "named_arms::P",
     "named_arms::point"
   ],
-  "file": 33,
+  "file": 34,
   "node": 332,
   "tys": [
     {
@@ -1135,6 +1140,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

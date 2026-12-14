@@ -371,6 +371,37 @@ impl Verify<'_> {
             _ => Err("load or store requires a pointer".into()),
         }
     }
+    // A specialized companion may contain other products or fixed
+    // arrays. Match one direction throughout. Identical byte counts do
+    // not authorize a different payload, field order or array bound.
+    fn companion_fields(&self, partial: TypeId, whole: TypeId, fuel: usize) -> bool {
+        if fuel == 0 {
+            return false;
+        }
+        match (&self.p.types[partial.0], &self.p.types[whole.0]) {
+            (Type::Enum(i), _) => {
+                let d = &self.p.enums[*i];
+                d.untagged
+                    && matches!(d.variants.as_slice(), [empty,full]
+                    if empty.fields.is_empty() && full.fields == [whole])
+            }
+            (Type::Array(a, n), Type::Array(b, m)) => {
+                n == m && self.companion_fields(*a, *b, fuel - 1)
+            }
+            (Type::Struct(x), Type::Struct(y)) => {
+                let a = &self.p.structs[*x];
+                let b = &self.p.structs[*y];
+                !a.has_erased_fields
+                    && !b.has_erased_fields
+                    && a.fields.len() == b.fields.len()
+                    && a.fields.iter().zip(&b.fields).all(|(u, v)| {
+                        u.name == v.name && self.companion_fields(u.ty, v.ty, fuel - 1)
+                    })
+            }
+            _ => false,
+        }
+    }
+
     fn value(&self, v: &Value, expected: TypeId) -> Result<TypeId> {
         match v {
             Value::Array(os) => {
@@ -381,6 +412,48 @@ impl Verify<'_> {
                     return Err("array literal length differs from its type".into());
                 }
                 self.operands(os, std::iter::repeat_n(t, os.len()))?;
+                Ok(expected)
+            }
+            Value::StorageSlot(o) => {
+                let source = self.operand(o)?;
+                // A storage accessor lends exactly one layer of Slot.
+                // In particular this is not a general reverse view of
+                // arbitrary compatible products.
+                if let (Type::Pointer(a), Type::Pointer(b)) =
+                    (&self.p.types[source.0], &self.p.types[expected.0])
+                    && matches!(self.p.types[b.0], Type::Enum(_))
+                    && self.companion_fields(*b, *a, 1)
+                {
+                    return Ok(expected);
+                }
+                Err("incompatible heap slot pointer".into())
+            }
+            Value::SlotArray(o) => {
+                let source = self.operand(o)?;
+                // The pointer form is a view. Only the direction from
+                // a full representation to its payload is admissible.
+                if let (Type::Pointer(a), Type::Pointer(b)) =
+                    (&self.p.types[source.0], &self.p.types[expected.0])
+                {
+                    let compatible = match (&self.p.types[a.0], &self.p.types[b.0]) {
+                        (Type::Slice(x), Type::Slice(y)) => self.companion_fields(*x, *y, 64),
+                        _ => self.companion_fields(*a, *b, 64),
+                    };
+                    if !compatible {
+                        return Err("incompatible slot view".into());
+                    }
+                    return Ok(expected);
+                }
+                if !matches!(
+                    (&self.p.types[source.0], &self.p.types[expected.0]),
+                    (Type::Array(..), Type::Array(..)) | (Type::Struct(_), Type::Struct(_))
+                ) || !(self.companion_fields(source, expected, 64)
+                    || self.companion_fields(expected, source, 64))
+                {
+                    return Err(
+                        "slot conversion changes the product or payload representation".into(),
+                    );
+                }
                 Ok(expected)
             }
             Value::ArrayRepeat(o) => {
@@ -406,7 +479,15 @@ impl Verify<'_> {
                         t
                     }
                     Type::Slice(t) => t,
-                    _ => return Err("range requires an array or slice".into()),
+                    Type::Pointer(t)
+                        if let Type::Enum(e) = self.p.types[t.0]
+                            && self.p.enums[e].untagged
+                            && matches!(self.p.enums[e].variants.as_slice(),
+                            [empty,full] if empty.fields.is_empty() && full.fields.len() == 1) =>
+                    {
+                        t
+                    }
+                    _ => return Err("range requires an array, slice or heap slot pointer".into()),
                 };
                 if let (Index::Literal(a), Index::Literal(b)) = (lo, hi)
                     && a > b

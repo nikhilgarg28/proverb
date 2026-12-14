@@ -107,6 +107,8 @@ partial def atom (t : KTm) : String :=
   | _ => s
 /-- A snapshot type: the term of a scalar's type, or a declaration's name. -/
 partial def shape : Shape → String
+  | .proof A => "proof(" ++ atom A ++ ")"
+  | .family A => "family(" ++ atom A ++ ")"
   | .scalar A => atom A
   | .record n _ => n
   | .enum n _ => n
@@ -138,6 +140,8 @@ partial def ty : CTy KTm KTy → String
   | .char => "char"
   | .float w => "f" ++ toString w
   | .ptr t => "Ptr<" ++ ty t ++ ">"
+  | .constLen (.lit n) => toString n
+  | .constLen (.param x) => x
   | .array t (.lit n) => "[" ++ ty t ++ "; " ++ toString n ++ "]"
   | .array t (.param n) => "[" ++ ty t ++ "; " ++ n ++ "]"
   | .slice t => "[" ++ ty t ++ "]"
@@ -237,7 +241,12 @@ def rval : RVal KTm KTy → String
   | .tuple [o] => "(" ++ operand o ++ ",)"
   | .tuple os => "(" ++ commas (os.map operand) ++ ")"
   | .array t os => "array<" ++ ty t ++ ">[" ++ commas (os.map operand) ++ "]"
-  | .repeated o n => "[" ++ operand o ++ "; " ++ toString n ++ "]"
+  | .partialEmpty t => "uninit " ++ ty t
+  | .partible o t p | .slotArray o t p =>
+    (if p.isSome then "finish " else "open ") ++ operand o ++ " as " ++ ty t ++
+    (p.map (fun h => " by " ++ term h)).getD ""
+  | .repeated o n => "[" ++ operand o ++ "; " ++ ty (.constLen n) ++ "]"
+  | .constLen n => ty (.constLen n)
   | .len p => "len(&" ++ place p ++ ")"
   | .replace p o => "replace(&mut " ++ place p ++ ", " ++ operand o ++ ")"
   | .anyMk t Cs ts o => ty t ++ "[" ++ commas (Cs.map ty) ++ "; " ++ commas (ts.map term) ++ "](" ++ operand o ++ ")"
@@ -261,6 +270,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .put p k s => line ("put " ++ place p ++ " := " ++ k ++ ";") s
   | .unpack p s => line ("unpack " ++ place p ++ ";") s
   | .destruct p s => line ("destruct " ++ place p ++ ";") s
+  | .repack p lf s => line ("repack " ++ place p ++ " { " ++
+      commas (lf.map fun (f, t) => f ++ " = " ++ term t) ++ " };") s
   | .pack p [] s => line ("pack " ++ place p ++ ";") s
   | .pack p ts s => line ("pack " ++ place p ++ " using (" ++ commas (ts.map term) ++ ");") s
   | .case o h arms =>
@@ -299,6 +310,9 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .clear p s => line ("clear " ++ place p ++ ";") s
   | .hold x m p ap s =>
       line ("hold " ++ x ++ " = " ++ (if m then "&mut " else "&") ++ place p ++ apart ap ++ ";") s
+  | .view x m p t h ap s =>
+      line ("view " ++ x ++ " = " ++ (if m then "&mut " else "&") ++ place p ++
+        " as " ++ ty t ++ " by " ++ term h ++ apart ap ++ ";") s
   | .holdCall x f args largs bs ap s =>
       line ("hold " ++ x ++ " = " ++ call f args largs bs ap ++ ";") s
   | .release x bs s => line ("release " ++ x ++ binds bs ++ ";") s
@@ -315,6 +329,7 @@ def bound (b : Kernel.Bound) : String :=
   else b.trait ++ "<" ++ commas (b.args.map ty ++ b.bindings.map fun (n, t) => n ++ " = " ++ ty t) ++ ">"
 
 def tyParam (p : Kernel.TyParam) : String :=
+  if p.lengthParam then "const " ++ p.name ++ ": usize" else
   let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.copy then ["Copy"] else [])
     ++ p.bounds.map bound
   match bounds with

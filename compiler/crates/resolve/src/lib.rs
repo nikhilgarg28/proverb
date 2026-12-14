@@ -16,6 +16,10 @@ mod imports;
 pub mod names;
 pub mod organization;
 pub mod package;
+mod partial;
+mod partial_aggregate;
+mod partial_alias;
+pub use partial_aggregate::PartialPlan;
 mod resolve;
 mod specs;
 
@@ -23,6 +27,7 @@ pub use package::{
     File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
     lang_attr,
 };
+pub use partial::derives_partible;
 pub use resolve::{Def, Local, LocalKind, Use, to_come};
 
 use proverb_syntax::{Diagnostic, Parsed, Source, Span};

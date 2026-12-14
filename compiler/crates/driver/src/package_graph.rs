@@ -146,32 +146,47 @@ impl PackageGraph {
     }
 
     fn check_cycles(&self) -> Result<()> {
-        let mut incoming = vec![0usize; self.units.len()];
-        for edges in &self.edges {
-            for (target, _) in edges.aliases.values() {
-                incoming[target.0 as usize] += 1;
-            }
-        }
-        let mut ready: Vec<_> = (0..self.units.len())
-            .filter(|i| incoming[*i] == 0)
-            .collect();
-        while let Some(source) = ready.pop() {
-            for (target, _) in self.edges[source].aliases.values() {
-                let count = &mut incoming[target.0 as usize];
-                *count -= 1;
-                if *count == 0 {
-                    ready.push(target.0 as usize);
-                }
-            }
-        }
-        if let Some(id) = incoming.iter().position(|count| *count != 0) {
-            return Err(Failure::io(
+        dependency_order(&self.edges).map(|_| ()).map_err(|id| {
+            Failure::io(
                 &self.units[id].manifest,
                 "cycle in selected crate dependencies",
-            ));
-        }
-        Ok(())
+            )
+        })
     }
+}
+
+impl Reachable<'_> {
+    pub fn dependency_order(&self) -> Vec<usize> {
+        dependency_order(&self.edges).expect("the selected package graph has no cycles")
+    }
+}
+
+// Keep package identities in graph order. Only source expansion needs
+// the selected dependencies before a package using their public paths.
+fn dependency_order(edges: &[CrateEdges]) -> std::result::Result<Vec<usize>, usize> {
+    let mut incoming = vec![0usize; edges.len()];
+    for edges in edges {
+        for (target, _) in edges.aliases.values() {
+            incoming[target.0 as usize] += 1;
+        }
+    }
+    let mut ready: Vec<_> = (0..edges.len()).filter(|i| incoming[*i] == 0).collect();
+    let mut order = Vec::with_capacity(edges.len());
+    while let Some(source) = ready.pop() {
+        order.push(source);
+        for (target, _) in edges[source].aliases.values() {
+            let count = &mut incoming[target.0 as usize];
+            *count -= 1;
+            if *count == 0 {
+                ready.push(target.0 as usize);
+            }
+        }
+    }
+    if let Some(id) = incoming.iter().position(|count| *count != 0) {
+        return Err(id);
+    }
+    order.reverse();
+    Ok(order)
 }
 
 impl Selection<'_> {

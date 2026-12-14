@@ -444,8 +444,9 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Array(e, n) => format!(
             "[{}; {}]",
             ty_text(v, w, e),
-            n.map_or("_".to_string(), |n| n.to_string())
+            n.map_or("_".to_string(), |n| ty_text(v, w, n))
         ),
+        Kind::ConstLen(n) => n.to_string(),
         Kind::Slice(e) => format!("[{}]", ty_text(v, w, e)),
         Kind::Adt(id, l) => format!("{}{}", item_key(w, id), args(l)),
         Kind::Std(s, l) => format!("{}{}", s.name(), args(l)),

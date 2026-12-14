@@ -112,6 +112,9 @@ impl Mode {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TyParam {
+    /// `const N: usize` is supplied at specialization, never at runtime.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub length_param: bool,
     pub name: String,
     pub bounds: Vec<TraitRef>,
     pub default: Option<TyId>,
@@ -187,6 +190,10 @@ pub struct Give {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FnAttrs {
+    /// This body was synthesized by the checked partial expansion. It
+    /// consumes arrays as products, never through indexed source moves.
+    #[serde(default)]
+    pub partial_expansion: bool,
     pub erased: bool,
     pub trusted: bool,
     pub c_abi: bool,
@@ -503,6 +510,10 @@ pub enum ImplRef {
 /// implicit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Callee {
+    /// Named record outputs by position in the declaration's `gives`.
+    /// An omitted position enters scope unnamed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub record_binds: Vec<(usize, LocalId)>,
     pub item: PathId,
     pub types: Vec<TyId>,
     pub logical: Vec<Expr>,
@@ -597,6 +608,8 @@ pub enum ExprKind {
         start: Option<Box<Expr>>,
         end: Option<Box<Expr>>,
     },
+    /// The value of a compile-time length, with its binder resolved.
+    ConstLen(LenKey),
     /// `base.len()` on a built-in array, slice or `str`: its length, a
     /// `usize`.
     Len {
@@ -628,9 +641,15 @@ pub enum ExprKind {
     // Construction.
     Tuple(Vec<Expr>),
     Array(Vec<Expr>),
+    PartialEmpty,
+    PartialFull(Box<Expr>),
+    PartialConvert {
+        value: Box<Expr>,
+        opening: bool,
+    },
     Repeat {
         value: Box<Expr>,
-        len: u64,
+        len: LenKey,
     },
     Struct {
         fields: Vec<(String, Expr)>,
@@ -911,7 +930,7 @@ pub enum Entry {
     /// A proposition with nothing written: the callee's proposition at
     /// the call's arguments, proved later (the kernel fills it).
     Hole,
-    /// A proof written at the call (role `Proof`).
+    /// A proof or permission argument explicitly written with `#`.
     Given(Box<Expr>),
     /// A permission, with its exact type at this call: the value consumed
     /// or borrowed is chosen from what is in scope.
@@ -1039,6 +1058,7 @@ pub enum Ty {
     Str,
     Never,
     Tuple(Vec<TyId>),
+    ConstLen(LenKey),
     Array {
         elem: TyId,
         len: LenKey,

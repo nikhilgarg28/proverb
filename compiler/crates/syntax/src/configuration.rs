@@ -743,6 +743,7 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
         diags: selector.diags,
         comments: parsed.comments,
         ordinals: Some(ordinals),
+        expansion_start: parsed.expansion_start,
     }
 }
 

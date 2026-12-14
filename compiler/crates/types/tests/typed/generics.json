@@ -3,7 +3,7 @@
   "paths": [
     "generics::A"
   ],
-  "file": 33,
+  "file": 34,
   "node": 22,
   "tys": [
     {
@@ -36,7 +36,7 @@
   "paths": [
     "generics::W"
   ],
-  "file": 33,
+  "file": 34,
   "node": 35,
   "tys": [
     {
@@ -78,7 +78,7 @@
     "generics::Show",
     "generics::Show::show"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [],
   "terms": [],
@@ -104,7 +104,7 @@
     "generics::A",
     "generics::impl#8dfbef9c::show"
   ],
-  "file": 33,
+  "file": 34,
   "node": 53,
   "tys": [
     {
@@ -142,7 +142,7 @@
     "generics::W",
     "generics::impl#f06e555f::show"
   ],
-  "file": 33,
+  "file": 34,
   "node": 89,
   "tys": [
     {
@@ -196,7 +196,7 @@
     "generics::Show::show",
     "generics::Show"
   ],
-  "file": 33,
+  "file": 34,
   "node": 6,
   "tys": [
     {
@@ -236,6 +236,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -259,7 +260,7 @@
     "generics::impl#8dfbef9c::show",
     "generics::A"
   ],
-  "file": 33,
+  "file": 34,
   "node": 64,
   "tys": [
     {
@@ -290,6 +291,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -347,7 +349,7 @@
     "generics::W",
     "generics::Show::show"
   ],
-  "file": 33,
+  "file": 34,
   "node": 117,
   "tys": [
     {
@@ -396,6 +398,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -503,7 +506,7 @@
     "generics::Show",
     "generics::Show::show"
   ],
-  "file": 33,
+  "file": 34,
   "node": 152,
   "tys": [
     {
@@ -543,6 +546,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -618,7 +622,7 @@
     "generics::Show",
     "generics::total"
   ],
-  "file": 33,
+  "file": 34,
   "node": 195,
   "tys": [
     {
@@ -658,6 +662,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -795,7 +800,7 @@
     "generics::impl#f06e555f",
     "generics::impl#8dfbef9c"
   ],
-  "file": 33,
+  "file": 34,
   "node": 255,
   "tys": [
     {
@@ -829,6 +834,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

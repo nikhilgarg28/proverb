@@ -121,6 +121,8 @@ pub enum Rule {
     SyntaxFunctions,
     #[serde(rename = "core.syntax.places")]
     SyntaxPlaces,
+    #[serde(rename = "core.syntax.types")]
+    SyntaxTypes,
     #[serde(rename = "core.syntax.statements")]
     SyntaxStatements,
     #[serde(rename = "core.syntax.terms")]
@@ -191,6 +193,7 @@ impl Rule {
             Rule::SyntaxDecls => "core.syntax.decls",
             Rule::SyntaxFunctions => "core.syntax.functions",
             Rule::SyntaxPlaces => "core.syntax.places",
+            Rule::SyntaxTypes => "core.syntax.types",
             Rule::SyntaxStatements => "core.syntax.statements",
             Rule::SyntaxTerms => "core.syntax.terms",
             Rule::ElabHole => "elab.hole",

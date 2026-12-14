@@ -4,7 +4,7 @@
     "to_nat::back",
     "std::logical::to_nat"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [
     "nat",
@@ -32,6 +32,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -133,7 +134,7 @@
     "to_nat::literal",
     "std::logical::to_nat"
   ],
-  "file": 33,
+  "file": 34,
   "node": 43,
   "tys": [
     "nat",
@@ -156,6 +157,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -254,7 +256,7 @@
   "paths": [
     "to_nat::widen"
   ],
-  "file": 33,
+  "file": 34,
   "node": 76,
   "tys": [
     "nat",
@@ -277,6 +279,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

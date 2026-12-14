@@ -3,7 +3,7 @@
   "paths": [
     "matching::Shape"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [
     {
@@ -59,7 +59,7 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 33,
+  "file": 34,
   "node": 32,
   "tys": [
     {
@@ -105,7 +105,7 @@
     "matching::area",
     "matching::Shape"
   ],
-  "file": 33,
+  "file": 34,
   "node": 52,
   "tys": [
     {
@@ -137,6 +137,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -503,7 +504,7 @@
   "paths": [
     "matching::classify"
   ],
-  "file": 33,
+  "file": 34,
   "node": 162,
   "tys": [
     {
@@ -542,6 +543,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -724,7 +726,7 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 33,
+  "file": 34,
   "node": 238,
   "tys": [
     {
@@ -762,6 +764,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1088,7 +1091,7 @@
   "paths": [
     "matching::first"
   ],
-  "file": 33,
+  "file": 34,
   "node": 345,
   "tys": [
     {
@@ -1123,6 +1126,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

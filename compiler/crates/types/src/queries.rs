@@ -425,7 +425,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => core::Ty::Ptr(Box::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
             )),
-            Kind::Array(t, Some(n)) => core::Ty::Array(Box::new(self.encode(t, trait_scope)?), n),
+            Kind::Array(t, Some(n)) => {
+                let Kind::ConstLen(n) = self.store.read_kind(n) else {
+                    return Err("symbolic length in a legacy type query".into());
+                };
+                core::Ty::Array(Box::new(self.encode(t, trait_scope)?), n)
+            }
             Kind::Slice(t) => core::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
             Kind::FnPtr(l, r, ext) => {
                 let n = self.store.read_len(l);
@@ -761,7 +766,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let holds_nothing = |f: &crate::items::FieldSig| {
             f.logical && !f.proof && self.sigs.logical_value(self.store.read_kind(f.ty))
         };
-        if a.kind == AdtKind::Union
+        // The generic query needs the declaration of Slot even when
+        // it occurs only in an associated definition. Keep the union
+        // marker when collecting all variant fields. A Drop payload
+        // can be discarded by itself but not through an unknown tag.
+        if (a.kind == AdtKind::Union && !self.reader.std().is_lang(id, "slot"))
             || a.logical
             || a.fields.iter().any(|f| f.logical && !holds_nothing(f))
         {
@@ -790,6 +799,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .flat_map(|b| b.children())
             .filter(|b| b.kind() == K::Bound)
         {
+            // Deriving Partible generates a separate implementation.
+            // It imposes no additional data class on the fields.
+            if b.text(self.reader.text(class_file)) == "Partible"
+                && crate::items::partible_product(self.reader, id)
+            {
+                continue;
+            }
             self.written_bound(class_file, b.index())?;
             let class = b
                 .child(K::PathType)
@@ -812,6 +828,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             }
         }
         self.program.generics.structs.push(core::GenericStructDecl {
+            union: a.kind == AdtKind::Union,
             parameters,
             indices: a
                 .generics
@@ -863,6 +880,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     })
             }
             Dependency::Arrow => self.program.generics.structs.push(core::GenericStructDecl {
+                union: false,
                 parameters: (0..2)
                     .map(|i| core::TypeParameter {
                         name: parameter(false, i),
@@ -875,6 +893,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 definition: structure(ARROW.into(), vec![], true, false),
             }),
             Dependency::Tuple(n) => self.program.generics.structs.push(core::GenericStructDecl {
+                union: false,
                 parameters: (0..n)
                     .map(|i| core::TypeParameter {
                         name: parameter(false, i as u32),
@@ -1020,7 +1039,10 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
                 Kind::Param(if trait_scope { i + 1 } else { i })
             }
         }
-        core::Ty::Array(t, n) => Kind::Array(decode(store, sigs, t, trait_scope)?, Some(*n)),
+        core::Ty::Array(t, n) => Kind::Array(
+            decode(store, sigs, t, trait_scope)?,
+            Some(store.mk(Kind::ConstLen(*n))),
+        ),
         core::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
         core::Ty::FnPtr(ps, r) => {
             let mut params = Vec::with_capacity(ps.len());

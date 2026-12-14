@@ -1,0 +1,14 @@
+#[derive(!Discard)]
+perm Stamp(a: Asset<Piece>) { state: Piece, authority: Deed<Piece>(a, state) }
+logic fn view<a: Asset<Piece>>(s: &Stamp(a)) -> @(Piece::valid(s.state)) {
+    Deed<Piece>::validate(&s.authority)
+}
+logic fn together<a: Asset<Piece>>(s: &Stamp(a), t: &Stamp(a), distinct: @(s.state !== t.state))
+    -> @(Piece::valid(Piece::join(s.state, t.state))) {
+    Deed<Piece>::validate_two(&s.authority, &t.authority, distinct)
+}
+logic fn use_once<a: Asset<Piece>>(s: Stamp(a)) -> Deed<Piece>(a, s.state) {
+    let _valid = Deed<Piece>::validate(&s.authority);
+    let Stamp { state: _state, authority } = s;
+    authority
+}

@@ -1,0 +1,7 @@
+use std::partial::Filling;
+
+pub extern fn grow(x: u32) -> u32 {
+    let mut a: Filling<u32, 2048> = Filling::new();
+    a.push(x);
+    a.get(0)
+}

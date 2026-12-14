@@ -36,6 +36,8 @@ pub mod ops;
 pub mod range;
 #[path = "option/option.prvb"]
 pub mod option;
+#[path = "partial/partial.prvb"]
+pub mod partial;
 #[path = "perm/perm.prvb"]
 pub mod perm;
 #[path = "result/result.prvb"]

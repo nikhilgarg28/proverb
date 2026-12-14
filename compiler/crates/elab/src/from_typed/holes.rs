@@ -95,6 +95,12 @@ pub(super) fn map_shape(
     f: &mut dyn FnMut(&c::TmTree) -> Option<c::TmTree>,
 ) -> Option<c::ShapeTree> {
     Some(match s {
+        c::ShapeTree::Proof { predicate } => c::ShapeTree::Proof {
+            predicate: Box::new(f(predicate)?),
+        },
+        c::ShapeTree::Family { predicate } => c::ShapeTree::Family {
+            predicate: Box::new(f(predicate)?),
+        },
         c::ShapeTree::Scalar { r#type } => c::ShapeTree::Scalar {
             r#type: Box::new(f(r#type)?),
         },
@@ -197,7 +203,7 @@ pub(super) fn fill(
     st: &mut Store,
     t: &c::TmTree,
 ) -> Result<c::TmTree, Unfilled> {
-    fill_in(k, st, &[], t)
+    fill_in(k, st, &[], t, None)
 }
 
 /// [`fill`] in the logical context `l`.
@@ -206,8 +212,11 @@ pub(super) fn fill_in(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     t: &c::TmTree,
+    fills: Option<&mut Vec<(u32, c::TmTree)>>,
 ) -> Result<c::TmTree, Unfilled> {
     Walk {
+        fills,
+        outer: l.len(),
         k,
         st,
         l: l.to_vec(),
@@ -218,6 +227,11 @@ pub(super) fn fill_in(
 }
 
 struct Walk<'a, 'p> {
+    /// Record each solution before eliminating its typed let. A hole
+    /// inside the goal of another hole disappears from the final term.
+    fills: Option<&'a mut Vec<(u32, c::TmTree)>>,
+    /// Locals before this position already had names in the caller.
+    outer: usize,
     k: &'a c::kernel::Kernel<'p>,
     st: &'a mut Store,
     l: Vec<(String, c::LogicalTy)>,
@@ -241,7 +255,18 @@ impl Walk<'_, '_> {
                     unreachable!()
                 };
                 let goal = self.term(ty)?;
-                return self.solve(goal).ok_or(Unfilled::Unproved(id));
+                let proof = self.solve(goal).ok_or(Unfilled::Unproved(id))?;
+                if let Some(fills) = &mut self.fills {
+                    // The index is relative to this hole, including
+                    // binders whose variables do not occur in its proof.
+                    let mut closed = proof.clone();
+                    for (depth, (x, _)) in self.l[self.outer..].iter().rev().enumerate() {
+                        closed =
+                            search::abstract_var(&closed, x, depth as u32).ok_or(Unfilled::Form)?;
+                    }
+                    fills.push((id, closed));
+                }
+                return Ok(proof);
             }
             c::TmTree::Lam { domain, body } => {
                 let domain = self.term(domain)?;
@@ -404,4 +429,16 @@ pub(super) fn constants(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
         }
     }
     out
+}
+
+/// Instantiate a proof or dependent snapshot at the preceding data
+/// projections of the same owner, in declaration order.
+pub(super) fn apply_fields(mut family: c::TmTree, args: &[c::TmTree]) -> Option<c::TmTree> {
+    for arg in args {
+        let c::TmTree::Lam { body, .. } = family else {
+            return None;
+        };
+        family = instantiate(&body, arg);
+    }
+    Some(family)
 }

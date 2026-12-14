@@ -394,7 +394,13 @@ impl Types<'_> {
             }),
             Kind::Bool => Some(CTy::Bool),
             Kind::Str => Some(CTy::Str),
-            Kind::Array(elem, Some(len)) if len <= u64::from(u32::MAX) => {
+            Kind::Array(elem, Some(len)) => {
+                let Kind::ConstLen(len) = self.kind(len) else {
+                    return None;
+                };
+                if len > u64::from(u32::MAX) {
+                    return None;
+                }
                 Some(CTy::Array(Box::new(self.core_ty(elem)?), len))
             }
             Kind::Slice(elem) => Some(CTy::Slice(Box::new(self.core_ty(elem)?))),
@@ -3060,7 +3066,13 @@ impl<'a> Lw<'a> {
     }
 
     fn repeat(&mut self, e: Node<'a>) -> R<RVal> {
-        let Kind::Array(elem, Some(n)) = self.tys.kind(self.ty_of(e)?) else {
+        let Some((elem, n)) = (match self.tys.kind(self.ty_of(e)?) {
+            Kind::Array(elem, Some(n)) => match self.tys.kind(n) {
+                Kind::ConstLen(n) => Some((elem, n)),
+                _ => None,
+            },
+            _ => None,
+        }) else {
             return Err(ny(
                 e.span(),
                 "here",
@@ -5552,8 +5564,10 @@ impl<'a> Lw<'a> {
                 if self.is_len_call(e, name) {
                     match ty.map(|ty| self.tys.kind(ty)) {
                         Some(Kind::Array(_, Some(len))) => {
-                            self.term(recv)?;
-                            return Ok(Term::Nat(len));
+                            if let Kind::ConstLen(len) = self.tys.kind(len) {
+                                self.term(recv)?;
+                                return Ok(Term::Nat(len));
+                            }
                         }
                         Some(Kind::Slice(_) | Kind::Str) => {
                             if let Some(token) = recv.child(K::Str)

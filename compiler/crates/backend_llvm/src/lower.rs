@@ -14,10 +14,12 @@ struct Val {
     v: String,
 }
 struct Lower<'a> {
+    forward: &'a proverb_codegen::forward::Forward,
     p: &'a Program,
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     f: &'a Function,
+    overwrite: crate::overwrite::Plan,
     abi: Abi,
     allocas: String,
     body: String,
@@ -156,7 +158,9 @@ impl Lower<'_> {
     fn element(&mut self, base: &str, t: TypeId, i: Index) -> (String, TypeId) {
         let (base, t) = match self.p.types[t.0] {
             Type::Array(t, _) => (base.into(), t),
-            Type::Slice(t) => (self.expr(format!("load ptr, ptr {base}, align 1")), t),
+            Type::Slice(t) | Type::Pointer(t) => {
+                (self.expr(format!("load ptr, ptr {base}, align 1")), t)
+            }
             _ => unreachable!(),
         };
         let stride = self.layouts[t.0].size;
@@ -355,6 +359,10 @@ impl Lower<'_> {
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
         match v {
+            Value::StorageSlot(o) | Value::SlotArray(o) => Val {
+                ty: expected,
+                v: self.operand(o).v,
+            },
             Value::Use(o) => self.operand(o),
             Value::CharConversion(o) | Value::FloatBitConversion(o) => Val {
                 ty: expected,
@@ -705,7 +713,18 @@ impl Lower<'_> {
                 };
                 let ptr = self.stack(expected);
                 let stride = self.layouts[t.0].size;
-                if stride != 0 {
+                // A repeated integer zero has an all-zero representation.
+                // Avoid feeding a chain of expanding copies to LLVM.
+                if matches!(
+                    o,
+                    Operand::U32(0)
+                        | Operand::Integer {
+                            value: IntegerValue::Signed(0) | IntegerValue::Unsigned(0),
+                            ..
+                        }
+                ) {
+                    self.zero(&ptr, self.layouts[expected.0].size);
+                } else if stride != 0 && count != 0 {
                     let elem = self.operand(o);
                     self.store(&ptr, &elem);
                     let mut filled = 1;
@@ -730,11 +749,10 @@ impl Lower<'_> {
                 let a = self.index(*lo);
                 let b = self.index(*hi);
                 let n = self.expr(format!("sub i64 {b}, {a}"));
-                let n = self.expr(format!("trunc i64 {n} to i32"));
                 let ptr = self.stack(expected);
                 self.ins(format!("store ptr {base}, ptr {ptr}, align 8"));
                 let len = self.offset(&ptr, 8);
-                self.ins(format!("store i32 {n}, ptr {len}, align 4"));
+                self.ins(format!("store i64 {n}, ptr {len}, align 8"));
                 Val {
                     ty: expected,
                     v: ptr,
@@ -746,9 +764,9 @@ impl Lower<'_> {
                     Type::Array(_, n) => n.to_string(),
                     Type::Slice(_) => {
                         let p = self.offset(&address, 8);
-                        let len = self.expr(format!("load i32, ptr {p}, align 4"));
-                        if *bits == 64 {
-                            self.expr(format!("zext i32 {len} to i64"))
+                        let len = self.expr(format!("load i64, ptr {p}, align 8"));
+                        if *bits == 32 {
+                            self.expr(format!("trunc i64 {len} to i32"))
                         } else {
                             len
                         }
@@ -776,15 +794,31 @@ impl Lower<'_> {
                 ));
             }
             Stmt::Block(ss) => {
-                for s in ss {
+                for s in proverb_codegen::emitted_block(self.p, self.f, &ss) {
                     if !self.stmt(s) {
                         return false;
                     }
                 }
             }
+            // A nullary union variant has neither a tag nor a live
+            // payload. Evaluate the destination, but do not clear storage.
+            Stmt::Assign(p, Value::Enum(e, _, fields))
+                if fields.is_empty() && self.p.enums[e].untagged =>
+            {
+                self.place(&p);
+            }
             Stmt::Assign(p, v) => {
+                let v = match self.overwrite.edits.get(&id.0) {
+                    Some(None) => return true,
+                    Some(Some(o)) => Value::Use(o.clone()),
+                    None => v,
+                };
                 let (_, t) = self.place(&p);
-                let v = self.value(&v, t);
+                let v = if let Some(input) = self.forward.input(&v) {
+                    self.operand(input)
+                } else {
+                    self.value(&v, t)
+                };
                 let (ptr, _) = self.place(&p);
                 self.store(&ptr, &v);
             }
@@ -1005,17 +1039,25 @@ pub(crate) fn function(
     layouts: &[Layout],
     type_ids: &HashMap<&Type, TypeId>,
     id: usize,
+    optimize: bool,
+    forward: &proverb_codegen::forward::Forward,
 ) -> Result<String> {
     let p = prepared.program();
     let f = &p.functions[id];
     if f.body.is_none() && !prepared.called().contains(&id) {
         return Ok(String::new());
     }
-    let make = |foreign| Lower {
+    let make = |foreign: bool| Lower {
+        forward,
         p,
         type_ids,
         layouts,
         f,
+        overwrite: if optimize && !foreign {
+            crate::overwrite::plan(p, f)
+        } else {
+            Default::default()
+        },
         abi: Abi::function(p, layouts, id, foreign),
         allocas: String::new(),
         body: String::new(),

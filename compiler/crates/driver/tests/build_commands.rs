@@ -133,6 +133,59 @@ fn root() -> PathBuf {
 }
 
 #[test]
+fn chapter13_library_publishes_only_public_extern_functions() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "pub extern fn decrement(n: u32) -> u32 { if n > 0 { n - 1 } else { 0 } }
+         extern fn hidden() -> u32 { 2 }
+         pub fn ordinary() -> u32 { 3 }",
+    );
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--chapter13",
+        "--emit",
+        "header",
+        "-o",
+        "lib.h",
+    ]));
+    let header = fs::read_to_string(w.0.join("lib.h")).unwrap();
+    assert!(header.contains("decrement("), "{header}");
+    assert!(
+        !header.contains("hidden") && !header.contains("ordinary"),
+        "{header}"
+    );
+    w.write(
+        "call.c",
+        "#include \"lib.h\"\nint main(void) { return decrement(43) != 42 || decrement(0) != 0; }",
+    );
+    for backend in backends() {
+        success(w.run(&[
+            "build",
+            "main.prvb",
+            "--chapter13",
+            "--backend",
+            backend,
+            "--profile",
+            "release",
+            "--emit",
+            "obj",
+            "-o",
+            "lib.o",
+        ]));
+        success(
+            Command::new("cc")
+                .current_dir(&w.0)
+                .args(["call.c", "lib.o", "-o", "call"])
+                .output()
+                .unwrap(),
+        );
+        success(Command::new(w.0.join("call")).output().unwrap());
+    }
+}
+
+#[test]
 fn float_abi_limitation_is_reported_at_the_declaration() {
     let w = Workspace::new();
     for (source, label) in [
@@ -4305,6 +4358,56 @@ fn a_standard_library_directory_replaces_the_built_in_one() {
     assert!(text(&out).contains("missing"), "{}", text(&out));
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_target_cpu_is_opt_in_and_preserved_in_ir() {
+    let w = Workspace::new();
+    w.write("cpu.prvb", "pub extern fn probe(x: u32) -> u32 { x }");
+    let emit = |cpu: &str| {
+        success(w.run(&[
+            "build",
+            "cpu.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--emit=llvm-ir",
+            "-o",
+            "out.ll",
+            "--target-cpu",
+            cpu,
+        ]));
+        fs::read_to_string(w.0.join("out.ll")).unwrap()
+    };
+    for level in ["x86-64-v2", "x86-64-v3", "x86-64-v4"] {
+        assert!(emit(level).contains(&format!(r#""target-cpu"="{level}""#)));
+    }
+    assert!(emit("native").contains("\"target-features\"="));
+    let baseline = emit("x86-64");
+    success(w.run(&[
+        "build",
+        "cpu.prvb",
+        "--chapter13",
+        "--profile",
+        "release",
+        "--emit=llvm-ir",
+        "-o",
+        "out.ll",
+    ]));
+    assert_eq!(baseline, fs::read_to_string(w.0.join("out.ll")).unwrap());
+    for (backend, cpu) in [("cranelift", "native"), ("c", "native"), ("llvm", "bogus")] {
+        let out = w.run(&[
+            "build",
+            "cpu.prvb",
+            "--backend",
+            backend,
+            "--target-cpu",
+            cpu,
+        ]);
+        assert!(!out.status.success());
+        assert!(text(&out).contains("target"), "{}", text(&out));
+    }
+}
+
 #[test]
 fn chapter13_uses_the_selected_library_from_resolution_through_execution() {
     fn copy_sources(from: &std::path::Path, to: &std::path::Path) {
@@ -4619,4 +4722,7661 @@ fn chapter13_requires_consumption_before_automatic_field_cleanup() {
         include_str!("../../../../litmus/values-drop/drop-wraps-linear.accept.prvb"),
     );
     success(w.run(&args));
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn partial_values_run_through_each_backend() {
+    let w = Workspace::new();
+    w.write(
+        "staged.prvb",
+        r#"
+use std::partial::{Partible, Partial, Slot};
+#[derive(Partible)]
+pub struct Point { pub x: u32, pub y: u32 }
+#[derive(Partible)]
+pub struct Line { pub a: Point, pub b: Point }
+fn main() -> u32 {
+    let mut p: Partial<Line> = Line::uninit();
+    p.a.x.write(4);
+    p.b.x.write(3);
+    p.b.y.write(9);
+    let v = p.a.x.get();
+    p.a.y.write(v);
+    let w = p.finish();
+    let q = w.open();
+    let line = q.finish();
+    let mut slots: Partial<[u32; 8]> = [Slot::Empty; 8];
+    slots[2].write(line.a.y);
+    let x = slots[2].take();
+    slots[2].write(x);
+    slots[2].get_mut() = 9;
+    slots[2].get()
+}
+"#,
+    );
+    for backend in ["c", "cranelift", "llvm"] {
+        success(w.run(&[
+            "build",
+            "staged.prvb",
+            "--chapter13",
+            "--backend",
+            backend,
+            "--profile",
+            "release",
+            "-o",
+            "staged",
+        ]));
+        let status = Command::new(w.0.join("staged")).status().unwrap();
+        assert_eq!(status.code(), Some(9), "{backend}");
+    }
+}
+
+#[test]
+fn partial_values_require_the_current_tag_for_every_use() {
+    let w = Workspace::new();
+    for body in [
+        "s.take()",
+        "s.get()",
+        "s.finish()",
+        "s.write(1); s.write(2); s.take()",
+        "s.write(3); let _old = s.take(); s.get()",
+        "s.write(3); s = Slot::Empty; s.get()",
+    ] {
+        w.write(
+            "slot.prvb",
+            format!(
+                "use std::partial::Slot;
+fn main() -> u32 {{ let mut s: Slot<u32> = Slot::Empty; {body} }}"
+            ),
+        );
+        let out = w.run(&["check", "slot.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{body}: {}",
+            text(&out)
+        );
+    }
+    w.write(
+        "hole.prvb",
+        r#"
+use std::partial::{Partial,Partible};
+#[derive(Partible)]
+pub struct Point { pub x: u32, pub y: u32 }
+fn main() -> u32 {
+    let mut p: Partial<Point> = Point::uninit();
+    p.x.write(7);
+    let v = p.finish();
+    v.x
+}
+"#,
+    );
+    let out = w.run(&["check", "hole.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn empty_tag_disposes_no_linear_payload() {
+    let w = Workspace::new();
+    let prefix = r#"
+use std::partial::Slot;
+#[derive(!Discard)]
+pub struct Ticket { pub number: u32 }
+"#;
+    w.write(
+        "linear_slot.prvb",
+        format!(
+            "{prefix}
+pub fn exchange(x: Ticket) -> Ticket {{
+    let mut s: Slot<Ticket> = Slot::Empty;
+    s.write(x);
+    s.take()
+}}"
+        ),
+    );
+    success(w.run(&["check", "linear_slot.prvb", "--chapter13"]));
+    w.write(
+        "linear_slot.prvb",
+        format!(
+            "{prefix}
+pub fn lose(x: Ticket) {{
+    let mut s: Slot<Ticket> = Slot::Empty;
+    s.write(x);
+}}"
+        ),
+    );
+    let out = w.run(&["check", "linear_slot.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success()
+            && text(&out).contains("P0311")
+            && text(&out).contains("a linear payload may be discarded here")
+            && text(&out).contains("let mut s: Slot<Ticket>"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_do_not_expose_private_construction() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"sealed\"\n");
+    w.write(
+        "src/owner.prvb",
+        r#"
+use std::partial::Partible;
+#[derive(Partible)]
+pub struct Seal { key: u32 }
+"#,
+    );
+    w.write(
+        "src/main.prvb",
+        r#"
+mod owner;
+fn main() -> u32 {
+    let mut p = owner::Seal::uninit();
+    p.key.write(7);
+    let _v = p.finish();
+    1
+}
+"#,
+    );
+    let out = w.run(&["check", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success()
+            && why.matches("P0204").count() == 2
+            && why.contains("field `key`")
+            && why.contains("method `finish`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_reject_a_hand_written_lookalike() {
+    let w = Workspace::new();
+    w.write(
+        "forged.prvb",
+        r#"
+use std::partial::{Slot, Partible};
+pub struct Seal { key: u32 }
+pub struct Replica { pub key: Slot<u32> }
+impl Partible for Seal { type Partial = Replica; }
+"#,
+    );
+    let out = w.run(&["check", "forged.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success()
+            && text(&out)
+                .contains("this is not the partial representation of the implementing type"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_can_finish_a_product_with_a_tuple_field() {
+    let w = Workspace::new();
+    w.write(
+        "bounds.prvb",
+        r#"
+use std::partial::{Partible, Partial};
+#[derive(Partible)]
+pub struct Packet { pub bounds: (u32, u32) }
+fn main() -> u32 {
+    let mut p: Partial<Packet> = Packet::uninit();
+    p.bounds.0.write(2);
+    p.bounds.1.write(8);
+    let q = p.finish();
+    let r = q.open();
+    r.bounds.1.get()
+}
+"#,
+    );
+    success(w.run(&["check", "bounds.prvb", "--chapter13"]));
+}
+
+#[test]
+fn partial_values_in_an_array_are_distinct_at_each_index_and_field() {
+    let w = Workspace::new();
+    let program = r#"
+use std::partial::{Partible, Partial};
+#[derive(Partible)]
+pub struct Point { pub x: u32, pub y: u32 }
+fn main() -> u32 {
+    let mut p: Partial<[Point; 2]> = [Point::uninit(), Point::uninit()];
+    p[1].x.write(7);
+    p[1].x.get_mut() = 9;
+    p[1].x.get()
+}
+"#;
+    w.write("points.prvb", program);
+    success(w.run(&["check", "points.prvb", "--chapter13"]));
+    for read in ["p[0].x.get()", "p[1].y.get()"] {
+        w.write("points.prvb", program.replace("p[1].x.get()", read));
+        let out = w.run(&["check", "points.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains(read),
+            "{why}"
+        );
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn partial_values_convert_only_the_declared_pair() {
+    let w = Workspace::new();
+    let program = r#"
+use std::partial::{Partible, Partial, Slot, finish, open};
+#[derive(Partible)]
+struct Point { x: u32, y: u32 }
+fn main() -> u32 {
+    let mut p: Partial<Point> = Point::uninit();
+    p.x.write(2);
+    p.y.write(6);
+    let q = finish<Partial<Point>, Point>(p);
+    let r = open<Partial<Point>, Point>(q);
+    let x = open<Slot<u32>, u32>(r.y.get());
+    let y = finish<Slot<u32>, u32>(x);
+    finish<u32, u32>(open<u32, u32>(y))
+}
+"#;
+    w.write("pair.prvb", program);
+    for backend in ["c", "cranelift", "llvm"] {
+        success(w.run(&[
+            "build",
+            "pair.prvb",
+            "--chapter13",
+            "--backend",
+            backend,
+            "--profile",
+            "release",
+            "-o",
+            "pair",
+        ]));
+        let status = Command::new(w.0.join("pair")).status().unwrap();
+        assert_eq!(status.code(), Some(6), "{backend}");
+    }
+    for (bad, code, detail) in [
+        (
+            program.replace("p.y.write(6);", ""),
+            "P0312",
+            "finish<Partial<Point>, Point>(p)",
+        ),
+        (
+            program.replace("finish<Slot<u32>, u32>", "finish<Slot<Slot<u32>>, u32>"),
+            "P0225",
+            "no conversion to `u32`",
+        ),
+        (
+            program.replace(
+                "finish<Partial<Point>, Point>",
+                "finish<Point, Partial<Point>>",
+            ),
+            "P0225",
+            "no conversion to `Partial<Point>`",
+        ),
+    ] {
+        w.write("pair.prvb", bad);
+        let out = w.run(&["check", "pair.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(code) && why.contains(detail),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_reject_a_lookalike_even_with_a_finish_method() {
+    let w = Workspace::new();
+    w.write(
+        "forged.prvb",
+        r#"
+use std::partial::{Partible, finish};
+#[derive(Partible)]
+struct Point { x: u32, y: u32 }
+struct Other { x: u32, y: u32 }
+impl Other {
+    fn finish(self) -> Point { Point { x: self.x, y: self.y } }
+}
+fn f(v: Other) -> Point { finish<Other, Point>(v) }
+"#,
+    );
+    let out = w.run(&["check", "forged.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success()
+            && why.contains("P0225")
+            && why.contains("no conversion to `Point` from `Other`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_free_conversions_preserve_private_constructors() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"sealed\"\n");
+    w.write(
+        "src/owner.prvb",
+        r#"
+use std::partial::Partible;
+#[derive(Partible)]
+pub struct Seal { key: u32 }
+"#,
+    );
+    w.write(
+        "src/main.prvb",
+        r#"
+mod owner;
+use std::partial::{Partial, finish, open};
+fn unseal(x: owner::Seal) -> Partial<owner::Seal> {
+    open<Partial<owner::Seal>, owner::Seal>(x)
+}
+fn forge(x: Partial<owner::Seal>) -> owner::Seal {
+    finish<Partial<owner::Seal>, owner::Seal>(x)
+}
+"#,
+    );
+    let out = w.run(&["check", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success()
+            && why.matches("P0204").count() == 2
+            && why.contains("method `finish`")
+            && why.contains("method `open`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_array_field_preserves_disjoint_writes() {
+    let w = Workspace::new();
+    let program = r#"
+use std::partial::{Partible, Partial};
+#[derive(Partible)]
+pub struct Packet { pub data: [u32; 2] }
+fn main() -> u32 {
+    let mut p: Partial<Packet> = Packet::uninit();
+    p.data[1].write(4);
+    p.data[0].write(3);
+    let q = p.finish();
+    let r = q.open();
+    r.data[1].get()
+}
+"#;
+    w.write("packet.prvb", program);
+    success(w.run(&["check", "packet.prvb", "--chapter13"]));
+    for (bad, site) in [
+        (program.replace("p.data[0].write(3);", ""), "p.finish()"),
+        (
+            program.replace("p.data[0].write(3);", "p.data[1].write(3);"),
+            "p.data[1].write(3)",
+        ),
+        (
+            program.replace("p.data[0].write(3);", "let _x = p.data[0].get();"),
+            "p.data[0].get()",
+        ),
+    ] {
+        w.write("packet.prvb", bad);
+        let out = w.run(&["check", "packet.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains(site),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_array_fields_can_be_empty_or_contain_copyable_products() {
+    let w = Workspace::new();
+    let program = r#"
+use std::partial::{Partible, Partial};
+#[derive(Copy, Partible)]
+pub struct Point { pub x: u32 }
+#[derive(Partible)]
+pub struct Path { pub points: [Point; 1] }
+fn main() -> u32 {
+    let mut p: Partial<Path> = Path::uninit();
+    p.points[0].x.write(7);
+    let q = p.finish();
+    let r = q.open();
+    r.points[0].x.get()
+}
+"#;
+    w.write("nested.prvb", program);
+    success(w.run(&["check", "nested.prvb", "--chapter13"]));
+    w.write(
+        "empty.prvb",
+        r#"
+use std::partial::Partible;
+#[derive(Partible)]
+pub struct Empty { pub data: [u32; 0] }
+fn f() -> Empty {
+    let x = Empty::uninit().finish();
+    x.open().finish()
+}
+"#,
+    );
+    success(w.run(&["check", "empty.prvb", "--chapter13"]));
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn partial_values_standalone_arrays_and_mixed_tuples() {
+    let w = Workspace::new();
+    let program = r#"
+use std::partial::{Slot, Partial, finish, open};
+fn main() -> u32 {
+    let mut p: Partial<[u32; 2]> = [Slot::Empty; 2];
+    p[1].write(5);
+    p[0].write(3);
+    let xs = finish<Partial<[u32; 2]>, [u32; 2]>(p);
+    let mut q = open<[Slot<u32>; 2], [u32; 2]>(xs);
+    let a = q[1].take();
+    let pair = (Slot::Full(a), 2u32);
+    let x = finish<(Slot<u32>, u32), (u32, u32)>(pair);
+    let y = open<Partial<(u32, u32)>, (u32, u32)>(x);
+    y.0.get().wrapping_add(y.1.get())
+}
+"#;
+    w.write("standalone.prvb", program);
+    for profile in ["dev", "release"] {
+        for backend in ["c", "cranelift", "llvm"] {
+            success(w.run(&[
+                "build",
+                "standalone.prvb",
+                "--chapter13",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+                "-o",
+                "standalone",
+            ]));
+            let status = Command::new(w.0.join("standalone")).status().unwrap();
+            assert_eq!(status.code(), Some(7), "{profile} {backend}");
+        }
+    }
+    for invalid in [
+        program.replace("p[0].write(3);", ""),
+        program.replace("p[0].write(3);", "p[0].write(3); let _x = p[0].take();"),
+    ] {
+        w.write("standalone.prvb", invalid);
+        let out = w.run(&["check", "standalone.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success()
+                && why.contains("P0312")
+                && why.contains("finish<Partial<[u32; 2]>, [u32; 2]>(p)"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_require_matching_shapes_and_standard_slots() {
+    let w = Workspace::new();
+    for program in [
+        r#"
+use std::partial::finish;
+#[derive(Copy)]
+struct Slot<T: Copy> { pub data: T }
+impl<T: Copy> Slot<T> { pub fn finish(self) -> T { self.data } }
+fn attack(p: [Slot<u32>; 2]) -> [u32; 2] { finish<[Slot<u32>; 2], [u32; 2]>(p) }
+"#,
+        r#"
+use std::partial::{Slot, finish};
+fn f(p: [Slot<u32>; 1]) -> [u32; 2] { finish<[Slot<u32>; 1], [u32; 2]>(p) }
+"#,
+        r#"
+use std::partial::{Slot, finish};
+fn f(p: [Slot<Slot<u32>>; 1]) -> [u32; 1] { finish<[Slot<Slot<u32>>; 1], [u32; 1]>(p) }
+"#,
+    ] {
+        w.write("bad.prvb", program);
+        let out = w.run(&["check", "bad.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success()
+                && why.contains("P0225")
+                && why.contains("no conversion to")
+                && why.contains("matching tuples or arrays"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_convert_empty_arrays_without_warnings() {
+    let w = Workspace::new();
+    w.write(
+        "empty.prvb",
+        r#"
+use std::partial::{Slot, Partial, finish, open};
+fn main() -> u32 {
+    let a: [Slot<u32>; 0] = [];
+    let x = finish<Partial<[u32; 0]>, [u32; 0]>(a);
+    let _p = open<[Slot<u32>; 0], [u32; 0]>(x);
+    5
+}
+"#,
+    );
+    let out = w.run(&["check", "empty.prvb", "--chapter13"]);
+    assert!(!text(&out).contains("warning["), "{}", text(&out));
+    success(out);
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn partial_values_consuming_map_preserves_step_order() {
+    let w = Workspace::new();
+    let program = r#"
+use std::partial::{Slot, Partial, finish, open};
+fn step(state: &mut u32, x: u32) -> u32 {
+    state = state.wrapping_mul(10).wrapping_add(x);
+    state
+}
+fn map_pair(xs: [u32; 2], state: &mut u32) -> [u32; 2] {
+    let mut src = open<Partial<[u32; 2]>, [u32; 2]>(xs);
+    let mut dst: [Slot<u32>; 2] = [Slot::Empty; 2];
+    dst[0].write(step(&mut state, src[0].take()));
+    dst[1].write(step(&mut state, src[1].take()));
+    finish<[Slot<u32>; 2], [u32; 2]>(dst)
+}
+fn main() -> u32 {
+    let mut count = 0u32;
+    let ys = map_pair([2, 7], &mut count);
+    count.wrapping_add(ys[0]).wrapping_add(ys[1])
+}
+"#;
+    w.write("ordered.prvb", program);
+    success(w.run(&[
+        "build",
+        "ordered.prvb",
+        "--chapter13",
+        "--backend",
+        "llvm",
+        "--profile",
+        "release",
+        "-o",
+        "ordered",
+    ]));
+    let status = Command::new(w.0.join("ordered")).status().unwrap();
+    // Each step appends a digit to the state. The two outputs are 2 and 27.
+    assert_eq!(status.code(), Some(27 + 2 + 27));
+    w.write(
+        "ordered.prvb",
+        program.replace("src[1].take()", "src[0].take()"),
+    );
+    let out = w.run(&["check", "ordered.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success() && why.contains("P0312") && why.contains("src[0].take()"),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_aggregates_preserve_payloads_and_linearity() {
+    let w = Workspace::new();
+    let points = r#"
+use std::partial::{Partial, Partible, finish, open};
+#[derive(Copy, Partible)]
+pub struct Point { pub x: u32, pub y: u32 }
+fn main() -> u32 {
+    let mut p: Partial<[Point; 1]> = [Point::uninit()];
+    p[0].x.write(3);
+    p[0].y.write(4);
+    let xs = finish<Partial<[Point; 1]>, [Point; 1]>(p);
+    let q = open<Partial<[Point; 1]>, [Point; 1]>(xs);
+    q[0].x.get().wrapping_add(q[0].y.get())
+}
+"#;
+    w.write("points.prvb", points);
+    success(w.run(&["check", "points.prvb", "--chapter13"]));
+    w.write("points.prvb", points.replace("p[0].y.write(4);", ""));
+    let out = w.run(&["check", "points.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success()
+            && why.contains("P0312")
+            && why.contains("finish<Partial<[Point; 1]>"),
+        "{why}"
+    );
+
+    let tickets = r#"
+use std::partial::{Slot, finish, open};
+#[derive(!Discard)]
+struct Ticket { pub x: u32 }
+fn main() -> u32 {
+    let t = Ticket { x: 3 };
+    let a = open<(Slot<Ticket>, u32), (Ticket, u32)>((t, 4));
+    let pair = finish<(Slot<Ticket>, u32), (Ticket, u32)>(a);
+    let Ticket { x } = pair.0;
+    x.wrapping_add(pair.1)
+}
+"#;
+    w.write("tickets.prvb", tickets);
+    success(w.run(&["check", "tickets.prvb", "--chapter13"]));
+    w.write(
+        "tickets.prvb",
+        tickets.replace("let Ticket { x } = pair.0;", "let x = 0u32;"),
+    );
+    let out = w.run(&["check", "tickets.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(!out.status.success() && why.contains("P0311"), "{why}");
+
+    w.write(
+        "array.prvb",
+        r#"
+use std::partial::{Slot, open};
+#[derive(!Discard)]
+struct Ticket { pub x: u32 }
+fn f(a: [Ticket; 2]) -> [Slot<Ticket>; 2] { open<[Slot<Ticket>; 2], [Ticket; 2]>(a) }
+"#,
+    );
+    success(w.run(&["check", "array.prvb", "--chapter13"]));
+}
+
+#[test]
+fn partial_values_symbolic_write_requires_bounds_and_separation() {
+    let w = Workspace::new();
+    let src = r#"
+use std::partial::Slot;
+pub fn put(a: &mut [Slot<u32>; 4], i: usize, j: usize, x: u32)
+    needs(@(i < 4usize), @(j < 4usize), @(i !== j), @(matches!(a[i], Slot::Empty)))
+    gives(@(matches!(final!(a)[i], Slot::Full(_))),
+          @(final!(a)[i] === Slot::Full(x)),
+          @(final!(a)[j] === a[j]))
+{ a[i].write(x); }
+"#;
+    w.write("symbolic.prvb", src);
+    success(w.run(&["check", "symbolic.prvb", "--chapter13"]));
+    for missing in [
+        "@(i !== j), ",
+        "@(i < 4usize), ",
+        "@(j < 4usize), ",
+        ", @(matches!(a[i], Slot::Empty))",
+    ] {
+        w.write("symbolic.prvb", src.replace(missing, ""));
+        let out = w.run(&["check", "symbolic.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains("symbolic.prvb"),
+            "{missing} {why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_generic_products_and_nested_companions() {
+    let w = Workspace::new();
+    let generic = r#"
+use std::partial::{Partible, Partial, open, finish};
+#[derive(Partible)]
+pub struct Packet<T: ?Discard> { pub x: T, pub count: u32 }
+fn main() -> u32 {
+    let mut s: Partial<Packet<u32>> = Packet<u32>::uninit();
+    s.x.write(7);
+    s.count.write(3);
+    let p = s.finish();
+    let a = open<Partial<Packet<u32>>, Packet<u32>>(p);
+    let b = finish<Partial<Packet<u32>>, Packet<u32>>(a);
+    b.x.wrapping_add(b.count)
+}
+"#;
+    let nested = r#"
+use std::partial::{Partible, Partial};
+#[derive(Partible)]
+pub struct Packet<T: Copy> { pub x: T, pub count: u32 }
+#[derive(Partible)]
+pub struct Envelope<T: Copy> { pub packet: Packet<T>, pub seq: u32 }
+fn main() -> u32 {
+    let mut s: Partial<Envelope<u32>> = Envelope<u32>::uninit();
+    s.packet.x.write(7);
+    s.packet.count.write(3);
+    s.seq.write(1);
+    let p = s.finish();
+    p.packet.x.wrapping_add(p.packet.count).wrapping_add(p.seq)
+}
+"#;
+    for (source, missing) in [
+        (generic, "s.count.write(3);"),
+        (nested, "s.packet.x.write(7);"),
+    ] {
+        w.write("packets.prvb", source);
+        success(w.run(&["check", "packets.prvb", "--chapter13"]));
+        w.write("packets.prvb", source.replace(missing, ""));
+        let out = w.run(&["check", "packets.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains("s.finish()"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_cross_module_generic_products_and_opaque_leaves() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"packets\"\n");
+    w.write(
+        "src/owner.prvb",
+        r#"use std::partial::Partible;
+#[derive(Partible)]
+pub struct Pair<T: Copy> { pub x: T, pub y: T }
+pub struct Private { x: u32 }
+pub fn sealed(x: u32) -> Private { Private { x } }
+pub fn get(p: Private) -> u32 { p.x }
+"#,
+    );
+    let program = r#"mod owner;
+use std::partial::{Partial, open, finish};
+fn main() -> u32 {
+    let p: owner::Pair<u32> = owner::Pair { x: 7, y: 9 };
+    let mut s: Partial<owner::Pair<u32>> = open<Partial<owner::Pair<u32>>, owner::Pair<u32>>(p);
+    let x = s.x.take();
+    s.x.write(x.wrapping_add(1));
+    let q = finish<Partial<owner::Pair<u32>>, owner::Pair<u32>>(s);
+    let r: Partial<owner::Private> = open<Partial<owner::Private>, owner::Private>(owner::sealed(q.x));
+    let t = finish<Partial<owner::Private>, owner::Private>(r);
+    owner::get(t).wrapping_add(q.y)
+}
+"#;
+    w.write("src/main.prvb", program);
+    success(w.run(&[
+        "build",
+        "--chapter13",
+        "--profile",
+        "release",
+        "--backend",
+        "cranelift",
+        "-o",
+        "packets",
+    ]));
+    let status = Command::new(w.0.join("packets")).status().unwrap();
+    assert_eq!(status.code(), Some(17));
+    for (bad, error) in [
+        (program.replace("owner::get(t)", "t.x"), "P0204"),
+        (
+            program.replace("s.x.write(x.wrapping_add(1));", "let _gone = x;"),
+            "P0312",
+        ),
+    ] {
+        w.write("src/main.prvb", bad);
+        let out = w.run(&["check", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains(error), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_nested_public_dependency_companions() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    fs::create_dir_all(w.0.join("lib/src")).unwrap();
+    fs::create_dir_all(w.0.join("facade/src")).unwrap();
+    w.write("lib/Proverb.toml", "[package]\nname = \"shape\"\n");
+    let owner = r#"use std::partial::Partible;
+#[derive(Partible)]
+pub struct Pair<T: Copy> { pub x: T, pub y: T }
+"#;
+    w.write("lib/src/lib.prvb", owner);
+    let program = r#"
+use std::partial::{Partible, Partial, finish};
+#[derive(Partible)]
+struct Packet<T: Copy> { pair: owner::Pair<T>, z: u32 }
+fn main() -> u32 {
+    let mut p: Partial<Packet<u32>> = Packet::uninit();
+    p.pair.x.write(6);
+    p.pair.y.write(12);
+    p.z.write(1);
+    let a = p.finish();
+    let mut b = a.open();
+    let x = b.pair.x.take();
+    b.pair.x.write(x.wrapping_add(1));
+    let q = finish<Partial<Packet<u32>>, Packet<u32>>(b);
+    q.pair.x.wrapping_add(q.pair.y).wrapping_add(q.z)
+}
+"#;
+    w.write(
+        "Proverb.toml",
+        r#"[package]
+name = "packets"
+[dependencies]
+owner = { path = "lib" }
+"#,
+    );
+    w.write("src/main.prvb", program);
+    success(w.run(&[
+        "build",
+        "--chapter13",
+        "--profile",
+        "release",
+        "--backend",
+        "llvm",
+        "-o",
+        "packet",
+    ]));
+    assert_eq!(
+        Command::new(w.0.join("packet")).status().unwrap().code(),
+        Some(20)
+    );
+    w.write(
+        "facade/Proverb.toml",
+        r#"[package]
+name = "public_api"
+[dependencies]
+payload = { path = "../lib", public = true }
+"#,
+    );
+    w.write(
+        "facade/src/lib.prvb",
+        "pub use payload::Pair as Coordinates;\n",
+    );
+    w.write(
+        "Proverb.toml",
+        r#"[package]
+name = "packets"
+[dependencies]
+owner = { path = "facade" }
+"#,
+    );
+    let via = program.replace("owner::Pair", "owner::Coordinates");
+    w.write("src/main.prvb", &via);
+    success(w.run(&["check", "--chapter13"]));
+    w.write("src/main.prvb", via.replace("p.pair.y.write(12);", ""));
+    let out = w.run(&["check", "--chapter13"]);
+    let why = text(&out);
+    assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    // Publishing the type does not publish a private constructor. Also
+    // check that a cached expansion cannot outlive the changed owner.
+    w.write("src/main.prvb", &via);
+    w.write("lib/src/lib.prvb", owner.replace("pub y:", "y:"));
+    let out = w.run(&["check", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success() && (why.contains("P0204") || why.contains("P0225")),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_nested_public_child_companions() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"packets\"\n");
+    let owner = r#"use std::partial::Partible;
+#[derive(Partible)]
+pub struct Pair<T: Copy> { pub x: T, pub y: T }
+"#;
+    w.write("src/owner.prvb", owner);
+    let program = r#"mod owner;
+use std::partial::{Partible, Partial, finish};
+#[derive(Partible)]
+struct Packet<T: Copy> { pair: owner::Pair<T>, z: u32 }
+fn main() -> u32 {
+    let mut p: Partial<Packet<u32>> = Packet::uninit();
+    p.pair.x.write(6);
+    p.pair.y.write(12);
+    p.z.write(1);
+    let a = p.finish();
+    let mut b = a.open();
+    let x = b.pair.x.take();
+    b.pair.x.write(x.wrapping_add(1));
+    let q = finish<Partial<Packet<u32>>, Packet<u32>>(b);
+    q.pair.x.wrapping_add(q.pair.y).wrapping_add(q.z)
+}
+"#;
+    w.write("src/main.prvb", program);
+    for backend in ["llvm", "cranelift"] {
+        success(w.run(&[
+            "build",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "packet",
+        ]));
+        let status = Command::new(w.0.join("packet")).status().unwrap();
+        assert_eq!(status.code(), Some(20), "{backend}");
+    }
+    // Derive using all three spellings after reloading the same file.
+    // The owner still decides which fields can participate.
+    let imported = |use_item: &str, path: &str| {
+        program
+            .replace("owner::Pair<T>", path)
+            .replace("mod owner;", &format!("mod owner;\n{use_item}"))
+    };
+    for (use_item, path) in [
+        ("use owner::Pair;", "Pair<T>"),
+        ("use owner as child;", "child::Pair<T>"),
+        ("use owner::{Pair as Coords};", "Coords<T>"),
+    ] {
+        w.write("src/main.prvb", imported(use_item, path));
+        success(w.run(&["check", "--chapter13"]));
+    }
+    let renamed = imported("use owner::{Pair as Coords};", "Coords<T>");
+    for source in [program, &renamed] {
+        w.write("src/main.prvb", source.replace("p.pair.y.write(12);", ""));
+        let out = w.run(&["check", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains("p.finish()"),
+            "{why}"
+        );
+    }
+    // A re-load must not reuse a previously visible field.
+    w.write("src/owner.prvb", owner.replace("pub y: T", "y: T"));
+    for source in [program, &renamed] {
+        w.write("src/main.prvb", source);
+        let out = w.run(&["check", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0203") && why.contains("p.pair.x.write"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_aliases_preserve_resolved_shape() {
+    let w = Workspace::new();
+    let src = r#"
+use std::partial::{Slot, finish, open};
+type Raw = [u32; 2];
+type Alias = Raw;
+type Builder = [Slot<u32>; 2];
+fn main() -> u32 {
+    let xs: Alias = [4, 9];
+    let p = open<Builder, Alias>(xs);
+    let ys = finish<Builder, Alias>(p);
+    ys[1]
+}
+"#;
+    w.write("aliases.prvb", src);
+    success(w.run(&["check", "aliases.prvb", "--chapter13"]));
+    w.write(
+        "aliases.prvb",
+        src.replace("[Slot<u32>; 2]", "[Slot<u32>; 3]"),
+    );
+    let out = w.run(&["check", "aliases.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(!out.status.success() && why.contains("P0225"), "{why}");
+}
+
+#[test]
+fn partial_values_parameterized_aliases_bind_arguments_at_each_use() {
+    let w = Workspace::new();
+    // The two applications of Raw have identical bodies and distinct
+    // arguments. The first component is unchanged, the second is opened.
+    let src = r#"
+use std::partial::{Slot, finish, open};
+type Raw<A, B> = (A, [B; 2]);
+type Whole<B, A> = Raw<A, B>;
+type Builder<B, A> = Raw<A, Slot<B>>;
+fn main() -> u32 {
+    let xs: Whole<u32, u8> = (6, [4, 9]);
+    let mut p = open<Builder<u32, u8>, Whole<u32, u8>>(xs);
+    let x = p.1[0].take();
+    p.1[0].write(x.wrapping_add(1));
+    let ys = finish<Builder<u32, u8>, Whole<u32, u8>>(p);
+    (ys.0 as u32).wrapping_add(ys.1[0]).wrapping_add(ys.1[1])
+}
+"#;
+    w.write("aliases.prvb", src);
+    success(w.run(&["check", "aliases.prvb", "--chapter13"]));
+    for (bad, code) in [
+        (src.replace("Raw<A, Slot<B>>", "(A, [Slot<B>; 3])"), "P0225"),
+        (src.replace("Raw<A, Slot<B>>", "Raw<A, Slot<A>>"), "P0225"),
+        (
+            src.replace("p.1[0].write(x.wrapping_add(1));", "")
+                .replace("let x =", "let _x ="),
+            "P0312",
+        ),
+    ] {
+        w.write("aliases.prvb", bad);
+        let out = w.run(&["check", "aliases.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains(code), "{why}");
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn partial_values_derive_through_nested_aliases() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::{Partible, Partial};
+pub type Duo<X> = Pair<X>;
+pub type Row<V> = [V; 2];
+pub type Data<U, V> = (Duo<V>, Row<U>);
+#[derive(Partible)]
+pub struct Pair<T: Copy> { pub x: T, pub y: T }
+#[derive(Partible)]
+pub struct Packet<T: Copy> { pub data: Data<u32, T> }
+fn main() -> u32 {
+    let mut s: Partial<Packet<u8>> = Packet<u8>::uninit();
+    s.data.0.x.write(7);
+    s.data.0.y.write(3);
+    s.data.1[0].write(1);
+    s.data.1[1].write(8);
+    let p = s.finish().open().finish();
+    (p.data.0.x as u32).wrapping_add(p.data.1[1])
+}
+"#;
+    w.write("packet.prvb", program);
+    for backend in ["llvm", "cranelift"] {
+        success(w.run(&[
+            "build",
+            "packet.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "packet",
+        ]));
+        let status = Command::new(w.0.join("packet")).status().unwrap();
+        assert_eq!(status.code(), Some(15), "{backend}");
+    }
+    for missing in ["s.data.0.x.write(7);", "s.data.1[1].write(8);"] {
+        w.write("packet.prvb", program.replace(missing, ""));
+        let out = w.run(&["check", "packet.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains("s.finish()"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_derive_through_a_facade() {
+    let w = Workspace::new();
+    fs::create_dir_all(w.0.join("src/owner")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"packets\"\n");
+    let pair = r#"use std::partial::Partible;
+#[derive(Partible)]
+pub struct Pair<T: Copy> { pub x: T, pub y: T }
+"#;
+    let facade = "mod inner;\npub use inner::Pair as Position;\n";
+    let program = r#"mod owner;
+use std::partial::{Partible, Partial};
+use owner::Position;
+#[derive(Partible)]
+struct Packet<T: Copy> { pair: Position<T> }
+fn main() -> u32 {
+    let mut p: Partial<Packet<u32>> = Packet::uninit();
+    p.pair.x.write(6);
+    p.pair.y.write(12);
+    let q = p.finish();
+    q.pair.x.wrapping_add(q.pair.y)
+}
+"#;
+    w.write("src/owner/inner.prvb", pair);
+    w.write("src/owner.prvb", facade);
+    w.write("src/main.prvb", program);
+    success(w.run(&["check", "--chapter13"]));
+    for (owner, entry, code) in [
+        (
+            pair.to_string(),
+            program.replace("p.pair.y.write(12);", ""),
+            "P0312",
+        ),
+        (
+            pair.to_string(),
+            program.replace("use owner::Position;", "use owner::*;"),
+            "P0113",
+        ),
+        (
+            pair.replace("pub y: T", "y: T"),
+            program.to_string(),
+            "P0203",
+        ),
+    ] {
+        w.write("src/owner/inner.prvb", owner);
+        w.write("src/main.prvb", entry);
+        let out = w.run(&["check", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains(code), "{why}");
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn partial_values_generic_product_array_restores_sibling_fields() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::{Partible, Partial, open, finish};
+#[derive(Partible)]
+pub struct Pair<T: Copy> { pub x: T, pub y: T }
+type Row<T> = [Pair<T>; 2];
+fn main() -> u32 {
+    let row: Row<u32> = [Pair { x: 5, y: 4 }, Pair { x: 6, y: 8 }];
+    let mut p = open<Partial<Row<u32>>, Row<u32>>(row);
+    let x = p[0].x.take();
+    p[0].x.write(x.wrapping_add(1));
+    let q = finish<Partial<Row<u32>>, Row<u32>>(p);
+    q[0].x.wrapping_add(q[1].y)
+}
+"#;
+    w.write("rows.prvb", program);
+    for backend in ["llvm", "cranelift"] {
+        success(w.run(&[
+            "build",
+            "rows.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "rows",
+        ]));
+        let status = Command::new(w.0.join("rows")).status().unwrap();
+        assert_eq!(status.code(), Some(14), "{backend}");
+    }
+    for (bad, code) in [
+        (
+            program
+                .replace("p[0].x.write(x.wrapping_add(1));", "")
+                .replace("let x =", "let _x ="),
+            "P0312",
+        ),
+        (program.replace("p[0].x.write", "p[0].y.write"), "P0312"),
+        (
+            program.replace(
+                "finish<Partial<Row<u32>>, Row<u32>>",
+                "finish<Partial<Row<u8>>, Row<u32>>",
+            ),
+            "P0225",
+        ),
+    ] {
+        w.write("rows.prvb", bad);
+        let out = w.run(&["check", "rows.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains(code), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_overwrite_only_after_empty_cleanup() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::Slot;
+#[derive(!Discard)]
+pub struct Ticket { pub n: u32 }
+pub fn f(t: Ticket) -> Ticket {
+    let mut a: [[Slot<Ticket>; 2]; 2] = [[Slot::Empty; 2], [Slot::Empty; 2]];
+    a = [[Slot::Empty; 2], [Slot::Empty; 2]];
+    a[1][1].write(t);
+    a[1][1].take()
+}
+"#;
+    let borrowed = r#"use std::partial::Slot;
+pub fn reset<T: ?Discard>(a: &mut [Slot<T>; 2])
+    needs(@(matches!(a[0], Slot::Empty)), @(matches!(a[1], Slot::Empty)))
+    gives(@(matches!(final!(a)[0], Slot::Empty)), @(matches!(final!(a)[1], Slot::Empty)))
+{ a = [Slot::Empty; 2]; }
+"#;
+    for (good, bad) in [
+        (
+            program,
+            program.replace("    a =", "    a[0][1].write(Ticket { n: 3 });\n    a ="),
+        ),
+        (
+            borrowed,
+            borrowed.replace(
+                "matches!(a[1], Slot::Empty)",
+                "matches!(a[1], Slot::Full(_))",
+            ),
+        ),
+    ] {
+        w.write("empty.prvb", good);
+        success(w.run(&["check", "empty.prvb", "--chapter13"]));
+        w.write("empty.prvb", bad);
+        let out = w.run(&["check", "empty.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0311") && why.contains("a ="),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_const_lengths_preserve_layout_and_ownership() {
+    let w = Workspace::new();
+    let lengths = r#"pub struct Holding<T: Copy, const N: usize> { arr: [T; N] }
+pub fn materialize<T: Copy, const M: usize>(a: [T; M]) -> Holding<T,M> {
+    Holding { arr: a }
+}
+pub fn keep<const N: usize>(a: [u32; N]) -> [u32; N] { a }
+pub fn pass<const M: usize>(a: [u32; M]) -> [u32; M] { keep<M>(a) }
+pub fn repeat<const N: usize>(v: u32) -> [u32; N] { [v; N] }
+fn bump(x: &mut u32) -> u32 { x = x.wrapping_add(1); x }
+fn main() -> u32 {
+    let mut count = 0u32;
+    let _a: [u32; 0] = keep<0>(repeat<0>(bump(&mut count)));
+    let b = keep<2>([7u32, 9u32]);
+    let c = pass([1u32, 2u32, 3u32]);
+    let d: Holding<u32, 2> = materialize(repeat<2>(4));
+    b[1].wrapping_add(c[2]).wrapping_add(d.arr[1]).wrapping_add(count)
+}
+"#;
+    let slots = r#"use std::partial::Slot;
+pub fn clear<T: ?Discard, const N: usize>() {
+    let _a: [Slot<T>; N] = [Slot::Empty; N];
+}
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+fn main() -> u32 {
+    clear<Ticket, 0>();
+    clear<Ticket, 2>();
+    clear<Ticket, 2048>();
+    4
+}
+"#;
+    let values = r#"pub type Row<T, const N: usize> = [T; N];
+pub fn count<const N: usize>() -> (r: usize)
+    gives(@(r === N))
+{ N }
+pub fn size<const N: usize>(a: &Row<u32, N>) -> (r: usize)
+    gives(@(r === N))
+{ a.len() }
+pub fn both<const M: usize>(a: &Row<u32, M>) -> (r: usize)
+    gives(@(r === M))
+{ let _x = size(&a); count<M>() }
+fn main() -> u32 {
+    let a: Row<u32, 2> = [3u32; 2];
+    if both(&a) == 2usize { 2 } else { 0 }
+}
+"#;
+    let step = r#"pub fn next<const N: usize>(i: usize) -> usize
+    needs(@(i < N))
+{ i + 1 }
+fn main() -> u32 { if next<2>(1) == 2usize { 2 } else { 0 } }
+"#;
+    // A zero-length member has no C field. The body at N=0 must
+    // still compile, even when a subscript in it cannot execute.
+    let indexed = r#"struct Buffer<const N: usize> { data: [u32; N], next: usize }
+fn write<const N: usize>(b: &mut Buffer<N>, x: u32)
+    needs(@(b.next < N))
+{ let i = b.next; b.data[i] = x; }
+fn first<const N: usize>(x: u32) -> u32 {
+    let mut b = Buffer { data: [0u32; N], next: 0 };
+    let i = b.next;
+    if i < N {
+        write(&mut b, x);
+        return b.data[i];
+    }
+    0
+}
+fn main() -> u32 { first<0>(7).wrapping_add(first<2>(12)) }
+"#;
+    for (program, expected) in [
+        (lengths, 17),
+        (slots, 4),
+        (values, 2),
+        (step, 2),
+        (indexed, 12),
+    ] {
+        w.write("capacities.prvb", program);
+        for backend in ["llvm", "cranelift", "c"] {
+            success(w.run(&[
+                "build",
+                "capacities.prvb",
+                "--chapter13",
+                "--profile",
+                "release",
+                "--backend",
+                backend,
+                "-o",
+                "test-const",
+            ]));
+            assert_eq!(
+                Command::new(w.0.join("test-const"))
+                    .status()
+                    .unwrap()
+                    .code(),
+                Some(expected),
+                "{backend}"
+            );
+        }
+    }
+    for (bad, code) in [
+        (lengths.replace("keep<2>", "keep<3>"), "P0200"),
+        (lengths.replace("keep<2>", "keep<2u8>"), "P0200"),
+        (values.replace("r === M", "r === 2usize"), "P0312"),
+        (step.replace("i < N", "i <= N"), "P0312"),
+        (lengths.replace("keep<M>", "keep<2>"), "P0200"),
+        (
+            lengths.replace("Holding<u32, 2>", "Holding<u32, 0>"),
+            "P0200",
+        ),
+        (
+            slots
+                .split("fn main")
+                .next()
+                .unwrap()
+                .replace("usize>()", "usize>(x: T)")
+                .replace("Slot::Empty; N", "Slot::Full(x); N"),
+            "P0225",
+        ),
+    ] {
+        w.write("capacities.prvb", bad);
+        let out = w.run(&["check", "capacities.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains(code), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_empty_generic_products_preserve_evidence_until_cleanup() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::Slot;
+
+pub struct Empty<T: ?Discard, const N: usize> {
+    data: [Slot<T>; N],
+    empty: @(forall |j: Nat| j < N ==> matches!(data[j], Slot::Empty)),
+}
+pub struct Outer<T: ?Discard, const N: usize> {
+    inner: Empty<T, N>,
+    count: usize,
+}
+
+pub fn end<T: ?Discard, const N: usize>(_value: Empty<T, N>) {}
+pub fn nested<T: ?Discard, const N: usize>(_value: Outer<T, N>) {}
+pub fn pair<T: ?Discard, const N: usize>(_value: (Empty<T, N>, Empty<T, N>)) {}
+"#;
+    w.write("empty.prvb", source);
+    success(w.run(&["check", "empty.prvb", "--chapter13"]));
+    for bad in [
+        source.replace("j < N ==>", "1usize <= j && j < N ==>"),
+        source.replace("    data:", "    other: [Slot<T>; N],\n    data:"),
+        source.replace("    data:", "    ticket: T,\n    data:"),
+        source.replace("pub struct ", "#[derive(!Discard)]\npub struct "),
+    ] {
+        w.write("empty.prvb", bad);
+        let out = w.run(&["check", "empty.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0311"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_empty_generic_grid_checks_every_row_and_column() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::Slot;
+pub struct Grid<T: ?Discard, const M: usize, const N: usize> {
+    data: [[Slot<T>; M]; N],
+    empty: @(forall |i: Nat| i < N ==> forall |j: Nat| j < M ==> matches!(data[i][j], Slot::Empty)),
+}
+pub fn clear<T: ?Discard, const M: usize, const N: usize>(_grid: Grid<T, M, N>) {}
+"#;
+    w.write("grid.prvb", source);
+    success(w.run(&["check", "grid.prvb", "--chapter13"]));
+    for bad in [
+        source.replace("i < N", "1usize <= i && i < N"),
+        source.replace("j < M", "1usize <= j && j < M"),
+        source.replace("    data:", "    other: [[Slot<T>; M]; N],\n    data:"),
+    ] {
+        w.write("grid.prvb", bad);
+        let out = w.run(&["check", "grid.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0311"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_empty_generic_builder_can_end_at_zero_length() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::Filling;
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+pub fn clear<T: ?Discard, const N: usize>(b: Filling<T, N>)
+    needs(@(b.len === 0usize))
+{}
+fn empty<T: ?Discard, const N: usize>() {
+    let _b: Filling<T, N> = Filling::new();
+}
+fn main() -> u32 {
+    empty<Ticket, 0>();
+    empty<Ticket, 2048>();
+    12
+}
+"#;
+    w.write("builder.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "builder.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "builder",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("builder")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    w.write(
+        "builder.prvb",
+        program.replace("    needs(@(b.len === 0usize))", ""),
+    );
+    let out = w.run(&["check", "builder.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0311"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_nested_slot_arrays_require_current_evidence() {
+    let w = Workspace::new();
+    w.write(
+        "nested.prvb",
+        r#"use std::partial::Slot;
+pub fn clear<T: ?Discard, const M: usize, const N: usize>(a: [[Slot<T>; M]; N])
+    needs(@(forall |i: Nat| i < N ==> forall |j: Nat| j < M ==> matches!(a[i][j], Slot::Empty)))
+{}
+"#,
+    );
+    success(w.run(&["check", "nested.prvb", "--chapter13"]));
+    for bad in [
+        r#"use std::partial::Slot;
+pub fn clear<T: ?Discard, const M: usize, const N: usize>(
+    _a: [[Slot<T>; M]; N], b: &[[Slot<T>; M]; N],
+)
+    needs(@(forall |i: Nat| i < N ==> forall |j: Nat| j < M ==> matches!(b[i][j], Slot::Empty)))
+{}
+"#,
+        r#"use std::partial::Slot;
+pub fn fill_one<T: ?Discard, const M: usize, const N: usize>(
+    a: [[Slot<T>; M]; N], i: usize, j: usize, x: T,
+)
+    needs(@(i < N), @(j < M), @(matches!(a[i][j], Slot::Empty)),
+          @(forall |r: Nat| r < N ==> forall |c: Nat| c < M ==> matches!(a[r][c], Slot::Empty)))
+{
+    let mut b = a;
+    b[i][j].write(x);
+}
+"#,
+    ] {
+        w.write("nested.prvb", bad);
+        let out = w.run(&["check", "nested.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0311"), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_filling_checks_capacity_and_prefix_access() {
+    let w = Workspace::new();
+    let read = include_str!("../../../../perf/partial/grow.prvb");
+    let program = format!("{read}\nfn main() -> u32 {{ grow(12) }}\n");
+    w.write("prefix.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "prefix.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "prefix",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("prefix")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    for bad in [
+        r#"use std::partial::Filling;
+
+fn main() -> u32 {
+    let b: Filling<u32, 2> = Filling::new();
+    let a = b.complete(); a[0]
+}
+"#
+        .to_owned(),
+        r#"use std::partial::Filling;
+
+fn main() -> u32 {
+    let mut b: Filling<u32, 0> = Filling::new();
+    b.push(1);
+    0
+}
+"#
+        .to_owned(),
+        read.replace("a.get(0)", "a.get(1)"),
+    ] {
+        w.write("prefix.prvb", bad);
+        let out = w.run(&["check", "prefix.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_filling_checks_preserved_payloads() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::Filling;
+pub fn check(first: u32, second: u32) -> (v: u32)
+    gives(@(v === first))
+{
+    let mut a: Filling<u32, 2> = Filling::new();
+    a.push(first);
+    a.push(second);
+    a.get(0)
+}
+fn main() -> u32 { check(12, 17) }
+"#;
+    for source in [
+        program.to_string(),
+        program.replace("a.get(0)", "let values = a.complete(); values[0]"),
+    ] {
+        w.write("preserve.prvb", source);
+        success(w.run(&["check", "preserve.prvb", "--chapter13"]));
+    }
+    for bad in [
+        program.replace("v === first", "v === second"),
+        program.replace("a.push(second);", "").replace(
+            "a.get(0)",
+            "let mut b: Filling<u32, 1> = Filling::new(); b.push(second); b.get(0)",
+        ),
+    ] {
+        w.write("preserve.prvb", bad);
+        let out = w.run(&["check", "preserve.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_saved_models_survive_moves_and_keep_their_version() {
+    let w = Workspace::new();
+    // Check the public model at every index while the supplying array
+    // has already been moved into its partial representation.
+    w.write(
+        "snapshot.prvb",
+        r#"use std::partial::{open, Slot};
+pub fn slot<T: ?Discard, const N: usize>(values: [T; N]) -> [Slot<T>; N] {
+    let before = model!(values);
+    let a = open<[Slot<T>; N], [T; N]>(values);
+    let _r: @(forall |j: Nat| j < N ==> a[j] === Slot::Full(before[j])) = _;
+    a
+}
+fn main() -> u32 { 12 }
+"#,
+    );
+    success(w.run(&["check", "snapshot.prvb", "--chapter13"]));
+    let swap = r#"pub fn swap(a: &mut [u32; 2], x: u32) -> (out: u32)
+    gives(@(out === a[0]), @(final!(a)[0] === x))
+{
+    let before = model!(a);
+    let v = a[0];
+    a[0] = x;
+    let _correct: @(v === before[0]) = _;
+    v
+}
+fn main() -> u32 {
+    let mut a: [u32;2] = [12, 14];
+    swap(&mut a, 8)
+}
+"#;
+    w.write("snapshot.prvb", swap);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "snapshot.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "snapshot",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("snapshot")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    for bad in [
+        swap.replace("v === before", "a[0] === before"),
+        swap.replace("before[0]", "before[2]"),
+        r#"pub fn wrong(a: [u32; 2], b: [u32; 2]) {
+    let first = model!(a);
+    let second = model!(b);
+    let _eq: @(first[0] === second[0]) = _;
+}
+fn main() -> u32 { 0 }
+"#
+        .to_string(),
+    ] {
+        w.write("snapshot.prvb", bad);
+        let out = w.run(&["check", "snapshot.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_model_capture_requires_a_whole_value() {
+    let w = Workspace::new();
+    for (bad, code) in [
+        (
+            r#"pub struct Item { pub n: u32 }
+pub struct Pair { pub l: Item, pub r: Item }
+fn main() -> u32 {
+    let mut p = Pair { l: Item { n: 12 }, r: Item { n: 5 } };
+    let x = p.l;
+    let _before = model!(p);
+    p.l = x;
+    p.l.n
+}
+"#,
+            "P0304",
+        ),
+        (
+            r#"pub struct Item { pub n: u32 }
+fn main() -> u32 {
+    let x = Item { n: 12 };
+    let y = x;
+    let _before = model!(x);
+    y.n
+}
+"#,
+            "P0310",
+        ),
+    ] {
+        w.write("late.prvb", bad);
+        let out = w.run(&["check", "late.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_saved_models_keep_dynamic_indices() {
+    let w = Workspace::new();
+    let source = r#"pub fn read(a: &[u32; 4], i: usize) -> u32
+    needs(@(i < 4usize))
+{
+    let before = model!(a);
+    let out = a[i];
+    let _p: @(out === before[i]) = _;
+    out
+}
+fn main() -> u32 { let a: [u32;4] = [1, 12, 3, 4]; read(&a, 1) }
+"#;
+    w.write("index.prvb", source);
+    success(w.run(&["check", "index.prvb", "--chapter13"]));
+    w.write("index.prvb", source.replace("before[i]", "before[0]"));
+    let out = w.run(&["check", "index.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_frame_requires_coverage_at_the_read_index() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::Slot;
+pub fn read<T: ?Discard, const N: usize>(a: &[Slot<T>;N], b: &[Slot<T>;N], i: usize, n: usize, x: &T)
+    needs(@(i < n), @(i < N),
+          @(forall |j: Nat| j < n && j < N ==> a[j] === Slot::Full(x)),
+          @(forall |j: Nat| j < n && j < N ==> b[j] === a[j]))
+    gives(@(b[i] === Slot::Full(x)))
+{}
+fn main() -> u32 { 0 }
+"#;
+    w.write("frame.prvb", source);
+    success(w.run(&["check", "frame.prvb", "--chapter13"]));
+    for bad in [
+        source.replace("b[j] === a[j]", "b[j] === b[j]"),
+        source.replace("j < n && j < N ==> b[j]", "j < i && j < N ==> b[j]"),
+    ] {
+        w.write("frame.prvb", bad);
+        let out = w.run(&["check", "frame.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_empty_prefix_requires_an_impossible_index() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::Slot;
+pub fn prefix<T: ?Discard, const N: usize>(a: &[Slot<T>; N], i: usize, x: &T)
+    needs(@(i === 0usize))
+    gives(@(forall |j: Nat| j < i && j < N ==> a[j] === Slot::Full(x)))
+{}
+fn main() -> u32 { 0 }
+"#;
+    w.write("empty.prvb", program);
+    success(w.run(&["check", "empty.prvb", "--chapter13"]));
+    w.write(
+        "empty.prvb",
+        program.replace("i === 0usize", "i === 1usize"),
+    );
+    let out = w.run(&["check", "empty.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_indexed_take_retains_its_payload_model() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::Slot;
+
+pub fn extract<T: ?Discard, const N: usize>(values: &[T; N], a: &mut [Slot<T>; N], i: usize) -> (v: T)
+    needs(@(i < N),
+          @(forall |j: Nat| i <= j && j < N ==> matches!(a[j], Slot::Full(_))),
+          @(forall |j: Nat| i <= j && j < N ==> a[j] === Slot::Full(values[j])))
+    gives(@(v === values[i]))
+{
+    a[i].take()
+}
+"#;
+    w.write("read.prvb", source);
+    success(w.run(&["check", "read.prvb", "--chapter13"]));
+    // Knowing the tag alone never implies a payload equation.
+    w.write("read.prvb",source.replace(
+        "Slot::Full(_))),\n          @(forall |j: Nat| i <= j && j < N ==> a[j] === Slot::Full(values[j]))",
+        "Slot::Full(_)))"));
+    let out = w.run(&["check", "read.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_map_preserves_the_step_at_each_index() {
+    let w = Workspace::new();
+    let caller = r#"use std::partial::{MapStep, map};
+
+pub fn checked_map<T: ?Discard, U: ?Discard, S: MapStep<T, U>, const N: usize>(
+    values: [T; N], step: &S, i: usize, k: usize
+) -> (out: [U; N])
+    needs(@(i < N), @(k < N))
+    gives(@(out[i] === S::result(values[i])))
+{ map<T, U, S, N>(values, &step) }
+"#;
+    w.write("client.prvb", caller);
+    success(w.run(&["check", "client.prvb", "--chapter13"]));
+    w.write("client.prvb", caller.replace("values[i]", "values[k]"));
+    let out = w.run(&["check", "client.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_map_requires_the_right_input_and_step() {
+    let w = Workspace::new();
+    let store = r#"use std::partial::{Slot, MapStep};
+
+pub fn install<T: ?Discard, U: ?Discard, S: MapStep<T, U>, const N: usize>(
+    values: &[T; N], other: &[T; N], a: &mut [Slot<U>; N], i: usize, y: U, _s: &S
+)
+    needs(@(i < N),
+          @(y === S::result(values[i])),
+          @(matches!(a[i], Slot::Empty)),
+          @(forall |j: Nat| j < i && j < N ==> a[j] === Slot::Full(S::result(values[j]))))
+    gives(@(forall |j: Nat| j < i + 1 && j < N ==> final!(a)[j] === Slot::Full(S::result(values[j]))))
+{ a[i].write(y); }
+"#;
+    w.write("store.prvb", store);
+    success(w.run(&["check", "store.prvb", "--chapter13"]));
+    for bad in [
+        store.replace("result(values[i])", "result(other[i])"),
+        store.replace("          @(y === S::result(values[i])),\n", ""),
+    ] {
+        w.write("store.prvb", bad);
+        let out = w.run(&["check", "store.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_const_slot_arrays_preserve_exact_elements() {
+    let w = Workspace::new();
+    let symbolic = r#"use std::partial::{Slot, open, finish};
+
+pub fn split<T: ?Discard, const N: usize>(a: [T; N]) -> (r: [Slot<T>; N])
+    gives(@(forall |j: Nat| j < N ==> matches!(r[j], Slot::Full(_))),
+          @(forall |j: Nat| j < N ==> r[j] === Slot::Full(a[j])))
+{ open<[Slot<T>; N], [T; N]>(a) }
+
+pub fn join<T: ?Discard, const N: usize>(a: [Slot<T>; N]) -> (r: [T; N])
+    needs(@(forall |j: Nat| j < N ==> matches!(a[j], Slot::Full(_))))
+    gives(@(forall |j: Nat| j < N ==> a[j] === Slot::Full(r[j])))
+{ finish<[Slot<T>; N], [T; N]>(a) }
+
+pub fn pass<T: ?Discard, const N: usize>(a: [T; N]) -> [T; N] {
+    finish<[Slot<T>; N], [T; N]>(open<[Slot<T>; N], [T; N]>(a))
+}
+
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+
+fn main() -> u32 {
+    let _empty = pass([0u32; 0]);
+    let a = pass([Ticket { x: 1 }, Ticket { x: 2 }]);
+    let b = join(split(a));
+    let mut slots = open<[Slot<Ticket>; 2], [Ticket; 2]>(b);
+    let Ticket { x: first } = slots[0].take();
+    let Ticket { x: second } = slots[1].take();
+    first.wrapping_mul(10).wrapping_add(second)
+}
+"#;
+    let large = r#"use std::partial::{Slot, open, finish};
+fn main() -> u32 {
+    let a = [7u32; 2048];
+    let mut b = open<[Slot<u32>; 2048], [u32; 2048]>(a);
+    let _x = b[2047].take();
+    b[2047].write(5);
+    let c = finish<[Slot<u32>; 2048], [u32; 2048]>(b);
+    a[2047].wrapping_add(c[2047])
+}
+"#;
+    for program in [symbolic, large] {
+        w.write("convert.prvb", program);
+        for backend in ["llvm", "cranelift", "c"] {
+            success(w.run(&[
+                "build",
+                "convert.prvb",
+                "--chapter13",
+                "--profile",
+                "release",
+                "--backend",
+                backend,
+                "-o",
+                "convert",
+            ]));
+            assert_eq!(
+                Command::new(w.0.join("convert")).status().unwrap().code(),
+                Some(12),
+                "{backend}"
+            );
+        }
+    }
+    for (bad, code) in [
+        (
+            r#"use std::partial::{Slot, finish};
+pub fn gap<T: ?Discard, const N: usize>(a: [Slot<T>; N]) -> [T; N] {
+    finish<[Slot<T>; N], [T; N]>(a)
+}
+"#,
+            "P0312",
+        ),
+        (
+            r#"use std::partial::{Slot, finish};
+pub fn gap<const N: usize>(a: [Slot<u32>; N], i: usize) -> [u32; N]
+    needs(@(i < N), @(forall |j: Nat| j < N ==> matches!(a[j], Slot::Full(_))))
+{
+    let mut data = a;
+    let _x = data[i].take();
+    finish<[Slot<u32>; N], [u32; N]>(data)
+}
+"#,
+            "P0312",
+        ),
+        (
+            r#"use std::partial::{Slot, open, finish};
+
+pub fn split<T: Copy, const N: usize>(a: [T; N], b: [T; N]) -> (r: [Slot<T>; N])
+    gives(@(forall |j: Nat| j < N ==> matches!(r[j], Slot::Full(_))),
+          @(forall |j: Nat| j < N ==> r[j] === Slot::Full(b[j])))
+{ open<[Slot<T>; N], [T; N]>(a) }
+
+"#,
+            "P0312",
+        ),
+        (
+            r#"use std::partial::{Slot, open};
+pub fn wrong<T: ?Discard, const N: usize, const M: usize>(a: [T; N]) -> [Slot<T>; M] {
+    open<[Slot<T>; M], [T; N]>(a)
+}
+"#,
+            "P0225",
+        ),
+        (
+            r#"use std::partial::open;
+pub union Slot<T: ?Discard> { Empty, Full(T) }
+pub fn wrong<T: ?Discard, const N: usize>(a: [T; N]) -> [Slot<T>; N] {
+    open<[Slot<T>; N], [T; N]>(a)
+}
+"#,
+            "P0225",
+        ),
+    ] {
+        w.write("convert.prvb", bad);
+        let out = w.run(&["check", "convert.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains(code), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_require_a_whole_input_to_open() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::{Partible, Partial};
+#[derive(Partible)]
+pub struct Item { pub n: u32 }
+#[derive(Partible)]
+pub struct Pair { pub left: Item, pub right: Item }
+fn main() -> u32 {
+    let mut p = Pair { left: Item { n: 7 }, right: Item { n: 5 } };
+    let a = p.left;
+    let b: Partial<Item> = p.right.open();
+    p.right = b.finish();
+    p.left = a;
+    let q: Partial<Pair> = p.open();
+    let r = q.finish();
+    r.left.n.wrapping_add(r.right.n)
+}
+"#;
+    w.write("pair.prvb", source);
+    success(w.run(&["check", "pair.prvb", "--chapter13"]));
+    let missing = source
+        .replace("let a =", "let _a =")
+        .replace("    p.left = a;\n", "");
+    let nested = missing
+        .replace(
+            "fn main()",
+            "pub struct Outer { pub pair: Pair }\nfn main()",
+        )
+        .replace("let mut p = Pair", "let mut outer = Outer { pair: Pair")
+        .replace("n: 5 } };", "n: 5 } } };")
+        .replace("p.", "outer.pair.");
+    let via = missing
+        .replace(
+            "fn main()",
+            "fn as_slot<T>(x: T) -> std::partial::Slot<T> { std::partial::open<T>(x) }\nfn main()",
+        )
+        .replace("let q: Partial<Pair> = p.open();", "let q = as_slot(p);");
+    let abstract_call = |text: &str| {
+        text.replace(
+            "fn main()",
+            r#"fn staged<T: Partible>(x: T) -> T {
+    let p = std::partial::open<Partial<T>, T>(x);
+    std::partial::finish<Partial<T>, T>(p)
+}
+fn main()"#,
+        )
+        .replace("let q: Partial<Pair> = p.open();", "let q = staged(p);")
+        .replace("let r = q.finish();", "let r = q;")
+    };
+    w.write("pair.prvb", abstract_call(source));
+    success(w.run(&["check", "pair.prvb", "--chapter13"]));
+    for (bad, field) in [
+        (missing.clone(), "p.left"),
+        (
+            missing.replace("p.open()", "std::partial::open<Partial<Pair>, Pair>(p)"),
+            "p.left",
+        ),
+        (
+            missing.replace(
+                "let q: Partial<Pair> = p.open();",
+                "let q = std::partial::open<Pair>(p);",
+            ),
+            "p.left",
+        ),
+        (via, "p.left"),
+        (abstract_call(&missing), "p.left"),
+        (nested, "outer.pair.left"),
+    ] {
+        w.write("pair.prvb", bad);
+        let out = w.run(&["check", "pair.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success()
+                && why.contains("P0304")
+                && why.contains(&format!("Restore `{field}` before using the whole value")),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_open_places_keep_enclosing_drop_and_linear_obligations() {
+    let w = Workspace::new();
+    let destructor = r#"#[derive(!Discard)]
+pub struct Ticket { pub n: u32 }
+pub struct AutoTicket { pub t: Ticket }
+impl Drop for AutoTicket {
+    fn drop(&mut self) { let Ticket { n: _n } = self.t; }
+}
+pub fn test(a: AutoTicket) -> Ticket { a.t }
+"#;
+    let linear = r#"#[derive(!Discard)]
+pub struct Ticket { pub n: u32 }
+#[derive(!Discard)]
+pub struct Wrap { pub t: Ticket }
+pub fn test(a: &mut Wrap, b: Wrap) -> Ticket {
+    let t = a.t;
+    a = b;
+    t
+}
+"#;
+    for bad in [destructor, linear] {
+        w.write("ticket.prvb", bad);
+        let out = w.run(&["check", "ticket.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success()
+                && why.contains("P0304")
+                && why.contains("a field is still moved out"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_check_arguments_of_generic_companions_and_opaque_leaves() {
+    let w = Workspace::new();
+    let mixed = r#"use std::partial::{Partible, Partial, open, finish};
+#[derive(Partible)]
+pub struct Duo<T: Copy> { pub a: T, pub b: T }
+type Two<A, B> = (Duo<A>, Duo<B>);
+fn through<A: Copy, B: Copy>(a: Two<A,B>) -> Two<A,B> {
+    let p: Partial<Two<A,B>> = open<Partial<Two<A,B>>, Two<A,B>>(a);
+    finish<Partial<Two<A,B>>, Two<A,B>>(p)
+}
+fn main() -> u32 { let answer = through((Duo { a: 27u32, b: 4u32 }, Duo { a: 9u8, b: 1u8 })); answer.0.a }
+"#;
+    let opaque = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+pub struct Opaque<T: Copy> { pub x: T }
+impl<T: Copy> Partible for Opaque<T> { type Partial = Slot<Opaque<T>>; }
+fn through<T: Copy>(a: Opaque<T>) -> Opaque<T> {
+    let p: Partial<Opaque<T>> = open<Partial<Opaque<T>>, Opaque<T>>(a);
+    finish<Partial<Opaque<T>>, Opaque<T>>(p)
+}
+fn main() -> u32 { let answer = through(Opaque { x: 27u32 }); answer.x }
+"#;
+    for (good, bad) in [
+        (
+            mixed,
+            mixed.replace("finish<Partial<Two<A,B>>", "finish<Partial<Two<B,A>>"),
+        ),
+        (
+            opaque,
+            opaque.replace(
+                "type Partial = Slot<Opaque<T>>",
+                "type Partial = Slot<Opaque<u8>>",
+            ),
+        ),
+    ] {
+        w.write("generic.prvb", good);
+        success(w.run(&["check", "generic.prvb", "--chapter13"]));
+        w.write("generic.prvb", bad);
+        let out = w.run(&["check", "generic.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0225"), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_full_views_restore_the_final_payload_and_same_storage() {
+    let w = Workspace::new();
+    for program in [
+        r#"
+use std::partial::{Partible, Partial, get, get_mut, open, finish};
+#[derive(Partible)]
+pub struct Pair {pub x: u32, pub y: u32}
+fn loan<T: ?Discard + Partible>(x: T) -> T {
+    let mut s = open<Partial<T>, T>(x);
+    { let _b = &get<Partial<T>, T>(&s); }
+    { let _b = &mut get_mut<Partial<T>, T>(&mut s); }
+    finish<Partial<T>, T>(s)
+}
+fn main() -> u32 {
+    let p = loan(Pair { x: 7, y: 5 });
+    loan(p.x).wrapping_add(p.y)
+}
+"#,
+        r#"
+use std::partial::{Partible, Partial, get_mut, open, finish};
+#[derive(Partible)]
+pub struct Pair {pub x: u32, pub y: u32}
+fn change<T: Partible>(x: T, y: T) -> (z: T)
+    gives(@(z === y))
+{
+    let mut s = open<Partial<T>, T>(x);
+    get_mut<Partial<T>, T>(&mut s) = y;
+    finish<Partial<T>, T>(s)
+}
+fn main() -> u32 {
+    let p = change(Pair { x: 2, y: 4 }, Pair { x: 7, y: 5 });
+    change(1u32, p.x).wrapping_add(p.y)
+}
+"#,
+        r#"
+use std::partial::{Partible, Partial, Slot, get, get_mut, open, finish};
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+impl Partible for Ticket { type Partial = Slot<Ticket>; }
+fn loan<T: ?Discard + Partible>(x: T) -> T {
+    let mut s = open<Partial<T>, T>(x);
+    { let _b = &get<Partial<T>, T>(&s); }
+    { let _b = &mut get_mut<Partial<T>, T>(&mut s); }
+    finish<Partial<T>, T>(s)
+}
+fn main() -> u32 {
+    let Ticket { x } = loan(Ticket { x: 12 });
+    x
+}
+"#,
+        r#"
+use std::partial::{Slot, get_mut};
+fn change(s: &mut [Slot<u32>], i: usize) -> u32
+    needs(@(i < s.len()), @(forall |k: Nat| k < s.len() ==> matches!(s[k], Slot::Full(_))))
+    gives(@(final!(s).len() === s.len()),
+          @(forall |k: Nat| k < final!(s).len() ==> matches!(final!(s)[k], Slot::Full(_))),
+          @(final!(s)[i] === Slot::Full(12)))
+{
+    { let a = &mut get_mut<[Slot<u32>], [u32]>(&mut s); a[i] = 12; }
+    s[i].get()
+}
+fn main() -> u32 {
+    let mut s = [Slot::Full(4u32), Slot::Full(7u32), Slot::Full(9u32)];
+    change(&mut s[1..3], 1)
+}
+"#,
+        r#"
+use std::partial::{Slot, get, get_mut};
+pub fn touch(s: &mut [Slot<u32>]) -> u32
+    needs(@(s.len() > 0), @(forall |i: Nat| i < s.len() ==> matches!(s[i], Slot::Full(_))))
+    gives(@(forall |i: Nat| i < final!(s).len() ==> matches!(final!(s)[i], Slot::Full(_))))
+{
+    get_mut<[Slot<u32>], [u32]>(&mut s)[0] = 12;
+    get<[Slot<u32>], [u32]>(&s)[0]
+}
+fn main() -> u32 {
+    let mut s = [Slot::Full(6u32); 2];
+    touch(&mut s[0..2])
+}
+"#,
+        r#"
+use std::partial::{Slot, get};
+pub fn read(s: &[Slot<u32>]) -> u32
+    needs(@(s.len() > 0), @(forall |i: Nat| i < s.len() ==> matches!(s[i], Slot::Full(_))))
+{ get<[Slot<u32>], [u32]>(&s)[0] }
+fn main() -> u32 {
+    let s = [Slot::Full(12u32);2];
+    read(&s[0..2])
+}
+"#,
+        r#"
+use std::partial::{Slot, get};
+fn main() -> u32 {
+    let s: [Slot<u32>; 0] = [];
+    let a = &get<[Slot<u32>], [u32]>(&s[0..0]);
+    if a.len() == 0 { 12 } else { 0 }
+}
+"#,
+        r#"
+fn main() -> u32 {
+    let mut s = [3u32, 4, 6];
+    { let a = &mut s[1..3]; a[0] = 12; }
+    s[1]
+}
+"#,
+        r#"
+use std::partial::{Partible, Partial, get_mut};
+#[derive(Partible)]
+pub struct Packet { pub data: [u32; 2] }
+fn main() -> u32 {
+    let mut s = Packet { data: [3, 4] }.open();
+    get_mut<Partial<Packet>, Packet>(&mut s).data[1] = 12;
+    let v = s.finish(); v.data[1]
+}
+"#,
+        r#"
+use std::partial::{Partible, Partial, get_mut};
+#[derive(Partible)]
+pub struct Packet { pub data: [u32; 2] }
+fn main() -> u32 {
+    let mut s = Packet::uninit();
+    s.data[0].write(3);
+    s.data[1].write(7);
+    get_mut<Partial<Packet>, Packet>(&mut s).data[1] = 12;
+    let v = s.finish(); v.data[1]
+}
+"#,
+        r#"
+use std::partial::{Slot, get};
+fn main() -> u32 {
+    let s = [Slot::Full(12u32), Slot::Full(7u32)];
+    get<[Slot<u32>; 2], [u32; 2]>(&s)[0]
+}
+"#,
+        r#"
+use std::partial::{Slot, get, get_mut, open, finish};
+fn change(s: &mut [Slot<u32>; 2])
+    needs(@(forall |j: Nat| j < 2 ==> matches!(s[j], Slot::Full(_))))
+    gives(@(forall |j: Nat| j < 2 ==> matches!(final!(s)[j], Slot::Full(_))),
+          @(final!(s)[1] === Slot::Full(12)))
+{
+    let x = get<[Slot<u32>; 2], [u32; 2]>(&s)[0];
+    get_mut<[Slot<u32>; 2], [u32; 2]>(&mut s) = [x,12];
+}
+fn main() -> u32 {
+    let mut s = open<[Slot<u32>; 2], [u32; 2]>([7,8]);
+    change(&mut s);
+    let a = finish<[Slot<u32>; 2], [u32; 2]>(s);
+    a[1]
+}
+"#,
+        r#"
+use std::partial::{Slot, Partible, Partial, get, get_mut};
+#[derive(Partible)]
+pub struct Pair { pub x: u32, pub y: u32 }
+
+fn change(s: &mut Partial<Pair>)
+    needs(@(matches!(s.x, Slot::Full(_))), @(matches!(s.y, Slot::Full(_))))
+    gives(@(matches!(final!(s).x, Slot::Full(_))), @(matches!(final!(s).y, Slot::Full(_))),
+          @(final!(s).y === Slot::Full(12)))
+{
+    get_mut<Partial<Pair>, Pair>(&mut s).y = 12;
+}
+fn main() -> u32 {
+    let mut s = Pair { x: 7, y: 1 }.open();
+    change(&mut s);
+    get<Partial<Pair>, Pair>(&s).y
+}
+"#,
+        r#"
+use std::partial::{Partible, Partial, get, get_mut};
+#[derive(Partible)]
+pub struct Pair<T> { pub x: T, pub y: T }
+#[derive(Partible)]
+pub struct Line<T> { pub a: Pair<T>, pub b: Pair<T> }
+fn main() -> u32 {
+    let mut s = Line { a: Pair { x: 5u32, y: 3u32 }, b: Pair { x: 8u32, y: 4u32 } }.open();
+    let a = get<Partial<Line<u32>>, Line<u32>>(&s).b.x;
+    get_mut<Partial<Line<u32>>, Line<u32>>(&mut s).a.y = a;
+    let r = s.finish();
+    r.a.y.wrapping_add(r.b.y)
+}
+"#,
+        r#"
+use std::partial::{Slot, get, get_mut};
+type A = (Slot<u32>, Slot<u32>);
+type B = (u32, u32);
+fn main() -> u32 {
+    let mut s = (Slot::Full(7u32),Slot::Full(5u32));
+    let _a = get<A, B>(&s).0;
+    get_mut<A, B>(&mut s).1 = 12;
+    s.1.get()
+}
+"#,
+        r#"
+use std::partial::{Slot, get, get_mut};
+fn main() -> u32 {
+    let mut s = [Slot::Full(7u32); 2];
+    get_mut<[Slot<u32>; 2], [u32; 2]>(&mut s)[0] = 12;
+    get<[Slot<u32>; 2], [u32; 2]>(&s)[0]
+}
+"#,
+        r#"
+use std::partial::{Slot, get_mut, get, open, finish};
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+fn demo<T: ?Discard, const N: usize>(a: [T; N]) -> [T; N] {
+    let mut s = open<[Slot<T>; N], [T; N]>(a);
+    { let _p = &get<[Slot<T>; N], [T; N]>(&s); }
+    { let _p = &mut get_mut<[Slot<T>; N], [T; N]>(&mut s); }
+    finish<[Slot<T>; N], [T; N]>(s)
+}
+fn main() -> u32 {
+    let t = demo([Ticket { x: 12u32 }]);
+    let mut s = open<[Slot<Ticket>; 1], [Ticket; 1]>(t);
+    let Ticket { x } = s[0].take();
+    x
+}
+"#,
+        r#"
+use std::partial::{Slot, get_mut, get, open, finish};
+fn demo<T: ?Discard, const N: usize>(a: [T; N]) -> [T; N] {
+    let mut s = open<[Slot<T>; N], [T; N]>(a);
+    { let _p = &get<[Slot<T>; N], [T; N]>(&s); }
+    { let _p = &mut get_mut<[Slot<T>; N], [T; N]>(&mut s); }
+    finish<[Slot<T>; N], [T; N]>(s)
+}
+fn main() -> u32 {
+    let _t: [u32; 0] = demo([]);
+    12
+}
+"#,
+        r#"
+use std::partial::{Slot, get, get_mut};
+fn main() -> u32 {
+    let mut s = Slot::Full(7u32);
+    get_mut(&mut s) = 12;
+    get(&s)
+}
+"#,
+    ] {
+        w.write("borrow.prvb", program);
+        for profile in ["release", "dev"] {
+            for backend in ["llvm", "cranelift", "c"] {
+                success(w.run(&[
+                    "build",
+                    "borrow.prvb",
+                    "--chapter13",
+                    "--backend",
+                    backend,
+                    "--profile",
+                    profile,
+                    "-o",
+                    "borrow",
+                ]));
+                assert_eq!(
+                    Command::new(w.0.join("borrow")).status().unwrap().code(),
+                    Some(12),
+                    "{backend} {profile} {program}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn partial_values_full_views_preserve_an_untouched_element_inside_the_loan() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::{Slot, get_mut};
+fn main() -> u32 {
+    let mut s = [Slot::Full(3u32), Slot::Full(4u32), Slot::Full(6u32), Slot::Full(2u32)];
+    { let a = &mut get_mut<[Slot<u32>], [u32]>(&mut s[1..3]); a[1] = 11; }
+    let _p: @(s[1] === Slot::Full(4)) = _;
+    12
+}
+"#;
+    w.write("inside.prvb", program);
+    success(w.run(&["check", "inside.prvb", "--chapter13"]));
+    w.write("inside.prvb", program.replace("Full(4)", "Full(11)"));
+    let out = w.run(&["check", "inside.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_full_views_preserve_both_sides_of_a_mutable_range() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::{Slot, get_mut};
+fn main() -> u32 {
+    let mut s = [Slot::Full(3u32), Slot::Full(4u32), Slot::Full(6u32), Slot::Full(2u32)];
+    { let a = &mut get_mut<[Slot<u32>], [u32]>(&mut s[1..3]); a[0] = 7; }
+    let _p0: @(s[0] === Slot::Full(3)) = _;
+    let _p1: @(s[1] === Slot::Full(7)) = _;
+    let _p3: @(s[3] === Slot::Full(2)) = _;
+    s[0].get().wrapping_add(s[1].get()).wrapping_add(s[3].get())
+}
+"#;
+    w.write("splice.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "splice.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "splice",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("splice")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    for (old, wrong) in [
+        ("s[1] === Slot::Full(7)", "s[1] === Slot::Full(4)"),
+        ("s[0] === Slot::Full(3)", "s[0] === Slot::Full(7)"),
+        ("s[3] === Slot::Full(2)", "s[3] === Slot::Full(7)"),
+    ] {
+        assert!(program.contains(old));
+        w.write("splice.prvb", program.replace(old, wrong));
+        let out = w.run(&["check", "splice.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_full_views_require_the_right_pair_mode_and_snapshot() {
+    let w = Workspace::new();
+    for (program, code, detail) in [
+        (
+            r#"
+use std::partial::{Partible, Partial, get};
+pub fn unknown<T: Partible>(s: &Partial<T>) {
+    let _b = &get<Partial<T>, T>(&s);
+}
+fn main() -> u32 { 12 }
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Partible, Partial, get_mut, open, finish};
+#[derive(Partible)]
+pub struct Pair {pub x: u32, pub y: u32}
+fn change<T: Partible>(x: T, y: T) -> (z: T)
+    gives(@(z === x))
+{
+    let mut s = open<Partial<T>, T>(x);
+    get_mut<Partial<T>, T>(&mut s) = y;
+    finish<Partial<T>, T>(s)
+}
+fn main() -> u32 {
+    let p = change(Pair { x: 2, y: 4 }, Pair { x: 7, y: 5 });
+    change(1u32, p.x).wrapping_add(p.y)
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get_mut};
+fn change(s: &mut [Slot<u32>], i: usize) -> u32
+    needs(@(i < s.len()), @(forall |k: Nat| k < s.len() ==> matches!(s[k], Slot::Full(_))))
+    gives(@(final!(s).len() === s.len()),
+          @(forall |k: Nat| k < final!(s).len() ==> matches!(final!(s)[k], Slot::Full(_))),
+          @(final!(s)[i] === Slot::Full(11)))
+{
+    { let a = &mut get_mut<[Slot<u32>], [u32]>(&mut s); a[i] = 12; }
+    s[i].get()
+}
+fn main() -> u32 {
+    let mut s = [Slot::Full(4u32), Slot::Full(7u32), Slot::Full(9u32)];
+    change(&mut s[1..3], 1)
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get};
+pub fn read(s: &[Slot<u32>], i: usize) -> u32
+    needs(@(forall |k: Nat| k < s.len() ==> matches!(s[k], Slot::Full(_))))
+{ get<[Slot<u32>], [u32]>(&s)[i] }
+fn main() -> u32 { 12 }
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get, get_mut};
+pub fn touch(s: &mut [Slot<u32>])
+{
+    { let _p = &get<[Slot<u32>], [u32]>(&s); }
+    { let _p = &mut get_mut<[Slot<u32>], [u32]>(&mut s); }
+}
+fn main() -> u32 { 12 }
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get};
+fn main() -> u32 {
+    let s = [Slot::Full(7u32), Slot::Empty, Slot::Full(1u32)];
+    get<[Slot<u32>], [u32]>(&s[1..3])[0]
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot,get_mut};
+pub fn read(s: &mut [Slot<u32>]) -> u32
+    needs(@(s.len() > 0), @(forall |i: Nat| i < s.len() ==> matches!(s[i], Slot::Full(_))))
+{
+    let _a = &mut get_mut<[Slot<u32>], [u32]>(&mut s);
+    s[0].get()
+}
+fn main() -> u32 { 12 }
+"#,
+            "P0307",
+            "held by &mut",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get};
+fn main() -> u32 {
+    let s = [Slot::Full(7u32),Slot::Full(12u32),Slot::Full(1u32)];
+    get<[Slot<u32>], [u64]>(&s[1..3])[0]
+}
+"#,
+            "P0225",
+            "these types do not form a checked view",
+        ),
+        (
+            r#"
+use std::partial::{Partible, Partial, get_mut};
+#[derive(Partible)]
+pub struct Packet { pub data: [u32; 2] }
+fn main() -> u32 {
+    let mut s = Packet::uninit();
+    s.data[0].write(3);
+    get_mut<Partial<Packet>, Packet>(&mut s).data[1] = 12;
+    3
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get, get_mut, open, finish};
+fn change(s: &mut [Slot<u32>; 2])
+    needs(@(forall |j: Nat| j < 2 ==> matches!(s[j], Slot::Full(_))))
+    gives(@(forall |j: Nat| j < 2 ==> matches!(final!(s)[j], Slot::Full(_))),
+          @(final!(s)[1] === Slot::Full(11)))
+{
+    let x = get<[Slot<u32>; 2], [u32; 2]>(&s)[0];
+    get_mut<[Slot<u32>; 2], [u32; 2]>(&mut s) = [x,12];
+}
+fn main() -> u32 {
+    let mut s = open<[Slot<u32>; 2], [u32; 2]>([7,8]);
+    change(&mut s);
+    let a = finish<[Slot<u32>; 2], [u32; 2]>(s);
+    a[1]
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, Partible, Partial, get, get_mut};
+#[derive(Partible)]
+pub struct Pair { pub x: u32, pub y: u32 }
+
+fn change(s: &mut Partial<Pair>)
+    needs(@(matches!(s.x, Slot::Full(_))), @(matches!(s.y, Slot::Full(_))))
+    gives(@(matches!(final!(s).x, Slot::Full(_))), @(matches!(final!(s).y, Slot::Full(_))),
+          @(final!(s).y === Slot::Full(11)))
+{
+    { let b = &mut get_mut<Partial<Pair>, Pair>(&mut s); b.y = 12; }
+}
+fn main() -> u32 {
+    let mut s = Pair { x: 7, y: 1 }.open();
+    change(&mut s);
+    get<Partial<Pair>, Pair>(&s).y
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get};
+fn main() -> u32 {
+    let s: [Slot<u32>; 2] = [Slot::Empty; 2];
+    get<[Slot<u32>; 2], [u32; 2]>(&s)[0]
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Partible, Partial, get};
+#[derive(Partible)]
+pub struct Entry { pub x: u32, pub y: u32 }
+fn main() -> u32 {
+    let mut p = Entry::uninit();
+    p.x.write(3);
+    get<Partial<Entry>, Entry>(&p).x
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get_mut};
+fn main() -> u32 {
+    let mut s = [Slot::Full(1u32); 2];
+    let b = &mut get_mut<[Slot<u32>; 2], [u32; 2]>(&mut s);
+    s[0].take();
+    b[0]
+}
+"#,
+            "P0307",
+            "held",
+        ),
+        (
+            r#"
+use std::partial::{Partible, Partial, get};
+#[derive(Partible)]
+pub struct Entry { pub x: u32, pub y: u32 }
+fn main() -> u32 {
+    let mut p = Entry {x: 4, y: 5}.open();
+    let alias = &get<Partial<Entry>, Entry>(&p);
+    let _x = p.x.take();
+    alias.x
+}
+"#,
+            "P0307",
+            "held",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get_mut};
+fn main() -> u32 {
+    let mut s = [3u32; 2];
+    get_mut<[u32; 2], [Slot<u32>; 2]>(&mut s)
+    [1].get()
+}
+"#,
+            "P0225",
+            "these types do not form a checked view",
+        ),
+    ] {
+        w.write("invalid.prvb", program);
+        let out = w.run(&["check", "invalid.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success()
+                && why.contains(code)
+                && why.contains(detail)
+                && !why.contains("P0900"),
+            "{why}\n{program}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_full_views_preserve_the_defining_scope() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"sealed\"\n");
+    w.write(
+        "src/owner.prvb",
+        r#"
+use std::partial::Partible;
+#[derive(Partible)]
+pub struct Seal { key: u32 }
+"#,
+    );
+    w.write(
+        "src/main.prvb",
+        r#"
+mod owner;
+use std::partial::{Partial, get_mut};
+fn forge(x: &mut Partial<owner::Seal>, s: owner::Seal) {
+    get_mut<Partial<owner::Seal>, owner::Seal>(&mut x) = s;
+}
+"#,
+    );
+    let out = w.run(&["check", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success()
+            && why.contains("P0225")
+            && why.contains("visible here")
+            && !why.contains("P0900"),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_abstract_partible_converts_without_an_associated_equality() {
+    let w = Workspace::new();
+    let nested = r#"use std::partial::{Partible,Partial,Slot,open,finish};
+
+#[derive(Partible)]
+pub struct Pair<T> { pub x: T, pub y: u32 }
+#[derive(Partible)]
+pub struct Packet { pub data: [Pair<u32>; 2], pub count: (u32,u32) }
+pub struct Opaque { pub x: u32 }
+impl Partible for Opaque { type Partial = Slot<Opaque>; }
+
+pub fn round<T: ?Discard + Partible>(x: T) -> (v: T)
+    gives(@(v === x))
+{
+    let p: Partial<T> = open<Partial<T>, T>(x);
+    finish<Partial<T>, T>(p)
+}
+pub fn via<T: ?Discard + Partible>(x: T) -> (v: T)
+    gives(@(v === x))
+{ round<T>(x) }
+
+fn main() -> u32 {
+    let c = via(Packet {
+        data: [Pair { x: 3, y: 0 }, Pair { x: 1, y: 2 }],
+        count: (3, 5),
+    });
+    let a = round(Opaque { x: 4 });
+    c.data[0].x.wrapping_add(a.x).wrapping_add(via(5u32))
+}
+"#;
+    let linear = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+impl Partible for Ticket { type Partial = Slot<Ticket>; }
+pub fn round<T: ?Discard + Partible>(x: T) -> (v: T)
+    gives(@(v === x))
+{
+    let p = open<Partial<T>, T>(x);
+    finish<Partial<T>, T>(p)
+}
+fn main() -> u32 {
+    let a = round(Ticket { x: 12 });
+    let value = a.x;
+    let Ticket {x: _} = a;
+    value
+}
+"#;
+    // Even a shared body needs the slot layout when its payload has a
+    // destructor. There is no runtime tag on which to dispatch a drop.
+    let destructor = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+
+#[derive(!Discard)]
+pub struct Ticket { pub n: u32 }
+pub struct Holder { pub t: Ticket }
+impl Drop for Holder {
+    fn drop(&mut self) { let Ticket { n: _n } = self.t; }
+}
+impl Partible for Holder { type Partial = Slot<Holder>; }
+
+pub fn round<T: ?Discard + Partible>(v: T) -> (w: T)
+    gives(@(v === w))
+{
+    let s = open<Partial<T>, T>(v);
+    finish<Partial<T>, T>(s)
+}
+
+fn main() -> u32 {
+    let h = round(Holder { t: Ticket { n: 12 } });
+    h.t.n
+}
+"#;
+    for program in [nested, linear, destructor] {
+        w.write("abstract.prvb", program);
+        for mode in ["dev", "release"] {
+            for backend in ["llvm", "cranelift", "c"] {
+                success(w.run(&[
+                    "build",
+                    "abstract.prvb",
+                    "--chapter13",
+                    "--profile",
+                    mode,
+                    "--backend",
+                    backend,
+                    "-o",
+                    "program",
+                ]));
+                assert_eq!(
+                    Command::new(w.0.join("program")).status().unwrap().code(),
+                    Some(12),
+                    "{backend} {mode}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn partial_values_full_contract_requires_the_final_snapshot() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+pub fn replace<T: ?Discard + Partible>(p: &mut Partial<T>, y: T) -> T
+    needs(@(T::full(p)))
+    gives(@(T::full(final!(p))))
+{
+    let old = finish<Partial<T>, T>(p);
+    p = open<Partial<T>, T>(y);
+    old
+}
+fn main() -> u32 {
+    let mut p = Slot::Full(8);
+    let _old = replace<u32>(&mut p, 12);
+    p.finish()
+}
+"#;
+    for case in [
+        source.to_string(),
+        source.replace("+ Partible>", "+ Partible<Partial = Slot<T>>>"),
+    ] {
+        w.write("mutable.prvb", case);
+        success(w.run(&["check", "mutable.prvb", "--chapter13"]));
+    }
+    for case in [
+        source.replace("gives(@(T::full(final!(p))))", ""),
+        source
+            .replace("?Discard + Partible", "Partible")
+            .replace("p = open<Partial<T>, T>(y);", "p = T::uninit();"),
+    ] {
+        w.write("mutable.prvb", case);
+        let out = w.run(&["check", "mutable.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && !why.contains("P0900"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_full_contract_tracks_the_supplied_companion() {
+    let w = Workspace::new();
+    let linear = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+impl Partible for Ticket { type Partial = Slot<Ticket>; }
+pub fn close<T: ?Discard + Partible>(p: Partial<T>) -> T
+    needs(@(T::full(p)))
+{ finish<Partial<T>, T>(p) }
+pub fn start<U: ?Discard + Partible>(x: U) -> (p: Partial<U>)
+    gives(@(U::full(p)))
+{ open<Partial<U>, U>(x) }
+fn main() -> u32 {
+    let p = start<Ticket>(Ticket { x: 12 });
+    let Ticket { x } = close<Ticket>(p);
+    x
+}
+"#;
+    let record = r#"use std::partial::{Partible, Partial, finish};
+
+pub fn close<T: ?Discard + Partible>(p: Partial<T>) -> T
+    needs(@(T::full(p)))
+{ finish<Partial<T>, T>(p) }
+
+pub fn relay<U: ?Discard + Partible>(p: Partial<U>) -> U
+    needs(@(U::full(p)))
+{ close<U>(p) }
+#[derive(Partible)]
+pub struct Packet { pub left: u32, pub right: [u32; 2] }
+fn main() -> u32 {
+    let mut p = Packet::uninit();
+    p.left.write(12);
+    p.right[0].write(4);
+    p.right[1].write(5);
+    let value = relay<Packet>(p);
+    value.left
+}
+"#;
+    for source in [linear, record] {
+        w.write("contract.prvb", source);
+        for profile in ["release", "dev"] {
+            for backend in ["llvm", "cranelift", "c"] {
+                success(w.run(&[
+                    "build",
+                    "contract.prvb",
+                    "--chapter13",
+                    "--profile",
+                    profile,
+                    "--backend",
+                    backend,
+                    "-o",
+                    "contract",
+                ]));
+                assert_eq!(
+                    Command::new(w.0.join("contract")).status().unwrap().code(),
+                    Some(12),
+                    "{backend} {profile}"
+                );
+            }
+        }
+    }
+    for (bad, code) in [
+        (record.replace("p.right[1].write(5);", ""), "P0312"),
+        (record.replace("needs(@(U::full(p)))", ""), "P0312"),
+        (linear.replace("gives(@(U::full(p)))", ""), "P0312"),
+        (
+            linear.replace(
+                "let p = start<Ticket>(Ticket { x: 12 });",
+                "let p = Ticket::uninit();",
+            ),
+            "P0312",
+        ),
+        (
+            linear.replace(
+                "let p = start<Ticket>(Ticket { x: 12 });",
+                "let mut p = start<Ticket>(Ticket { x: 12 }); let Ticket { x: _old } = p.take();",
+            ),
+            "P0312",
+        ),
+        (linear.replace("T::full(p)", "T::full(p, p)"), "P0203"),
+        (linear.replace("T::full(p)", "T::full<u32>(p)"), "P0203"),
+        (
+            linear.replace("{ finish<", "{ let _test = T::full(p); finish<"),
+            "P0203",
+        ),
+        (
+            r#"use std::partial::{Partible, Partial, finish, Slot};
+
+pub fn close<T: ?Discard + Partible, U: ?Discard + Partible>(p: Partial<T>) -> T
+    needs(@(U::full(p)))
+{ finish<Partial<T>, T>(p) }
+
+fn main() -> u32 { close<u32,u32>(Slot::Full(12)) }
+"#
+            .to_string(),
+            "P0200",
+        ),
+    ] {
+        w.write("contract.prvb", bad);
+        let out = w.run(&["check", "contract.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(code) && !why.contains("P0900"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_concrete_uninit_preserves_method_selection() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::{Partial, Slot};
+#[derive(!Discard)]
+pub struct Ticket<T> { pub x: T }
+pub struct Custom { pub x: u32 }
+impl Custom { pub fn uninit() -> u32 { 12 } }
+fn main() -> u32 {
+    let mut a: Partial<u32> = u32::uninit();
+    let mut b = bool::uninit();
+    let mut p: Slot<Ticket<u32>> = Ticket<u32>::uninit();
+    a.write(Custom::uninit());
+    b.write(true);
+    p.write(Ticket { x: a.take() });
+    let Ticket { x } = p.take();
+    if b.take() { x } else { 0 }
+}
+"#;
+    w.write("leaf.prvb", source);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "leaf.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "leaf",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("leaf")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    w.write(
+        "leaf.prvb",
+        source.replace("Ticket<u32>::uninit()", "Ticket::uninit()"),
+    );
+    success(w.run(&["check", "leaf.prvb", "--chapter13"]));
+    for (bad, code) in [
+        (
+            source.replace("Slot<Ticket<u32>>", "Slot<Ticket<u8>>"),
+            "P0200",
+        ),
+        (source.replace("u32::uninit()", "u32::uninit(1)"), "P0203"),
+        (
+            source.replace("u32::uninit()", "u32::uninit<u32>()"),
+            "P0203",
+        ),
+        (source.replace("a.write(Custom::uninit());", ""), "P0312"),
+        (
+            r#"use std::partial::Partial;
+mod owner {
+    pub struct Wrapped { x: u32 }
+    impl Wrapped { fn uninit() -> u32 { 1 } }
+}
+fn main() -> u32 {
+    let _x: Partial<owner::Wrapped> = owner::Wrapped::uninit();
+    12
+}
+"#
+            .to_string(),
+            "P0204",
+        ),
+    ] {
+        w.write("leaf.prvb", bad);
+        let out = w.run(&["check", "leaf.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(code) && !why.contains("P0900"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_empty_companions_under_a_bound() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+impl Partible for Ticket { type Partial = Slot<Ticket>; }
+
+#[derive(Partible)]
+pub struct Packet { pub left: u32, pub right: [u32; 2] }
+
+pub fn via<T: ?Discard + Partible>(x: T) -> (out: T)
+    gives(@(out === x))
+{
+    let mut p: Partial<T> = T::uninit();
+    let _other = T::uninit();
+    p = open<Partial<T>, T>(x);
+    finish<Partial<T>, T>(p)
+}
+
+pub fn vacant<T: ?Discard + Partible<Partial = Slot<T>>>() -> (p: Partial<T>)
+    gives(@(matches!(p, Slot::Empty)))
+{ T::uninit() }
+
+fn main() -> u32 {
+    let mut a = vacant<Ticket>();
+    let packet = via(Packet { left: 12, right: [3, 4] });
+    a.write(Ticket { x: packet.left });
+    let Ticket { x } = via(a.take());
+    x
+}
+"#;
+    w.write("empty.prvb", source);
+    for mode in ["dev", "release"] {
+        for backend in ["llvm", "cranelift", "c"] {
+            success(w.run(&[
+                "build",
+                "empty.prvb",
+                "--chapter13",
+                "--profile",
+                mode,
+                "--backend",
+                backend,
+                "-o",
+                "program",
+            ]));
+            assert_eq!(
+                Command::new(w.0.join("program")).status().unwrap().code(),
+                Some(12),
+                "{backend} {mode}"
+            );
+        }
+    }
+    for (bad, code) in [
+        (
+            source.replace("let _other = T::uninit();", "let _other = T::uninit(x);"),
+            "P0203",
+        ),
+        (
+            source.replace(
+                "let _other = T::uninit();",
+                "let _other = T::uninit<u32>();",
+            ),
+            "P0203",
+        ),
+        (
+            source.replace("gives(@(matches!(p, Slot::Empty)))", ""),
+            "P0312",
+        ),
+        (
+            r#"use std::partial::{Partible, Partial, finish};
+pub fn bad<T: ?Discard + Partible>() -> T {
+    let p: Partial<T> = T::uninit();
+    finish<Partial<T>, T>(p)
+}
+fn main() -> u32 { bad<u32>() }
+"#
+            .to_string(),
+            "P0312",
+        ),
+        (
+            r#"use std::partial::{Partible, Partial, open};
+pub fn bad<T: ?Discard + Partible>(x: T) {
+    let _a: Partial<T> = T::uninit();
+    let _b = open<Partial<T>, T>(x);
+}
+fn main() -> u32 { bad<u32>(10); 12 }
+"#
+            .to_string(),
+            "P0311",
+        ),
+    ] {
+        w.write("empty.prvb", bad);
+        let out = w.run(&["check", "empty.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(code) && !why.contains("P0900"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_abstract_partible_needs_the_exact_snapshot() {
+    let w = Workspace::new();
+    let bad = [
+        (
+            r#"use std::partial::{Partible, Partial, Slot, open};
+#[derive(!Discard)]
+pub struct Ticket { pub n: u32 }
+pub struct Holder { pub t: Ticket }
+impl Drop for Holder {
+    fn drop(&mut self) { let Ticket { n: _n } = self.t; }
+}
+impl Partible for Holder { type Partial = Slot<Holder>; }
+pub fn leak(x: Holder) { let _p = open<Partial<Holder>, Holder>(x); }
+"#,
+            "P0311",
+        ),
+        (
+            r#"use std::partial::{Partible, Partial, open, finish};
+pub fn wrong<T: Partible, U: Partible>(x: T) -> Partial<U> {
+    open<Partial<U>, T>(x)
+}
+"#,
+            "P0225",
+        ),
+        (
+            r#"use std::partial::{Partible, Partial, open, finish};
+pub fn wrong<T: Partible>(x: T, p: Partial<T>) -> (T, Partial<T>) {
+    let b = open<Partial<T>, T>(x);
+    let a = finish<Partial<T>, T>(p);
+    (a,b)
+}
+"#,
+            "P0312",
+        ),
+        (
+            r#"use std::partial::{Partible, Partial, open, finish};
+pub fn wrong<T: Partible>(x: T, p: Partial<T>) -> (T, Partial<T>) {
+    let mut q = open<Partial<T>, T>(x);
+    let b = q;
+    q = p;
+    let a = finish<Partial<T>, T>(q);
+    (a,b)
+}
+"#,
+            "P0312",
+        ),
+        (
+            r#"use std::partial::{Partible, Partial, Slot, open, finish};
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+impl Partible for Ticket { type Partial = Slot<Ticket>; }
+pub fn round<T: ?Discard + Partible>(x: T, y: &T) -> (v: T)
+    gives(@(v === y))
+{
+    let p = open<Partial<T>, T>(x);
+    finish<Partial<T>, T>(p)
+}
+"#,
+            "P0312",
+        ),
+    ];
+    for (program, code) in bad {
+        w.write("bad.prvb", program);
+        let out = w.run(&["check", "bad.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_floating_point_evidence_uses_opaque_snapshots() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+pub fn round<T: Partible>(x: T) -> (out: T)
+    gives(@(out === x))
+{
+    let s = open<Partial<T>, T>(x);
+    finish<Partial<T>, T>(s)
+}
+pub fn small(x: f32) -> (y: f32) gives(@(y === x)) { round(x) }
+pub fn large(x: f64) -> (y: f64) gives(@(y === x)) { round(x) }
+fn main() -> u32 {
+    let _left: Partial<f32> = Slot::Empty;
+    let _right: Partial<f64> = Slot::Empty;
+    12
+}
+"#;
+    w.write("float.prvb", program);
+    success(w.run(&["check", "float.prvb", "--chapter13"]));
+    let product = r#"use std::partial::{Partible, Partial};
+#[derive(Partible)]
+pub struct Coordinates { pub x: f32, pub y: f64 }
+pub fn restore(x: f32, y: f64) -> Coordinates {
+    let mut p: Partial<Coordinates> = Coordinates::uninit();
+    p.x.write(x);
+    p.y.write(y);
+    p.finish()
+}
+fn main() -> u32 { let _p = Coordinates::uninit(); 12 }
+"#;
+    w.write("float.prvb", product);
+    success(w.run(&["check", "float.prvb", "--chapter13"]));
+    for (bad, code) in [
+        (
+            program
+                .replace("small(x: f32)", "small(other: f32, x: f32)")
+                .replacen("{ round(x) }", "{ round(other) }", 1),
+            "P0312",
+        ),
+        (product.replace("p.y.write(y);", ""), "P0312"),
+        (
+            r#"use std::partial::{Partible, Slot};
+fn only<T: Partible<Partial = Slot<f32>>>(x: T) -> T { x }
+pub fn wrong(x: f64) -> f64 { only(x) }
+"#
+            .to_string(),
+            "P0225",
+        ),
+    ] {
+        w.write("float.prvb", bad);
+        let out = w.run(&["check", "float.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(code) && !why.contains("P0900"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_primitive_evidence_for_generic_calls() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::{Slot, Partial, Partible, open, finish};
+pub fn round<T: Partible<Partial = Slot<T>>>(v: T) -> T {
+    let p: Partial<T> = open<Partial<T>, T>(v);
+    finish<Partial<T>, T>(p)
+}
+pub fn pass<T: Partible>(v: Partial<T>) -> Partial<T> { v }
+fn main() -> u32 {
+    let _x = pass<u32>(Slot::Full(92u32));
+    let _b = round(true);
+    let _c = round('a');
+    let _n = round(10usize);
+    let _i8 = round(1i8);
+    let _i16 = round(1i16);
+    let _i32 = round(1i32);
+    let _i64 = round(1i64);
+    let _i128 = round(1i128);
+    let _isize = round(1isize);
+    let _u8 = round(1u8);
+    let _u16 = round(1u16);
+    let _u64 = round(1u64);
+    let _u128 = round(1u128);
+    round(12u32)
+}
+"#;
+    w.write("primitive.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "primitive.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "primitive",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("primitive")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    w.write(
+        "primitive.prvb",
+        program.replace("Partial = Slot<T>", "Partial = Slot<bool>"),
+    );
+    let out = w.run(&["check", "primitive.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0225"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_resolve_associated_equalities_after_call_substitution() {
+    let w = Workspace::new();
+    let leaf = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+
+pub struct Duo<T: Copy> { pub a: T, pub b: T }
+impl<T: Copy> Partible for Duo<T> { type Partial = Slot<Duo<T>>; }
+fn through<T: Partible<Partial = Slot<T>>>(a: T) -> T {
+    let p: Partial<T> = open<Partial<T>, T>(a);
+    finish<Partial<T>, T>(p)
+}
+fn main() -> u32 { let answer = through(Duo { a: 27u32, b: 4u32 }); answer.a }
+"#;
+    let product = r#"use std::partial::Partible;
+#[derive(Partible)]
+pub struct Duo<T: Copy> { pub a: T, pub b: T }
+fn pass<T: Partible<Partial = PartialDuo<u32>>>(a: T) -> T { a }
+fn main() -> u32 { let answer = pass(Duo { a: 27u32, b: 4u32 }); answer.a }
+"#;
+    for good in [leaf, product] {
+        w.write("equal.prvb", good);
+        success(w.run(&["check", "equal.prvb", "--chapter13"]));
+    }
+    // The generic product has exactly one representation. An equality
+    // written by a caller cannot replace it or change its argument.
+    for bad in [
+        leaf.replace(
+            "impl<T: Copy> Partible for Duo<T> { type Partial = Slot<Duo<T>>; }",
+            "",
+        )
+        .replace("pub struct Duo", "#[derive(Partible)]\npub struct Duo"),
+        product.replace("PartialDuo<u32>", "PartialDuo<u8>"),
+    ] {
+        w.write("equal.prvb", bad);
+        let out = w.run(&["check", "equal.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0225") && why.contains("PartialDuo"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_require_the_actual_implementation_bounds() {
+    let w = Workspace::new();
+    w.write("bound.prvb", r#"use std::partial::{Partible, Slot};
+pub struct Item { pub n: u32 }
+pub struct Duo<T> { pub a: T, pub b: T }
+impl<T: Copy> Partible for Duo<T> { type Partial = Slot<Duo<T>>; }
+fn pass<T: Partible<Partial = Slot<T>>>(a: T) -> T { a }
+fn main() -> u32 { let answer = pass(Duo { a: Item { n: 27u32 }, b: Item { n: 4u32 } }); answer.a.n }
+"#);
+    let out = w.run(&["check", "bound.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success() && why.contains("P0225") && why.contains("Duo<Item>"),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_cannot_supply_discard_through_an_unknown_union_tag() {
+    let w = Workspace::new();
+    let declarations = r#"use std::partial::Slot;
+pub struct Auto {}
+impl Drop for Auto { fn drop(&mut self) {} }
+#[derive(!Discard)]
+pub struct Linear {}
+fn discard<T>(_x: T) {}
+"#;
+    for good in [
+        "pub fn ok(x: Slot<u32>) { discard(x); }",
+        "pub fn ok<T: Copy>(x: Slot<T>) { discard(x); }",
+        "pub fn ok(x: Auto) { discard(x); }",
+    ] {
+        w.write("class.prvb", format!("{declarations}{good}"));
+        success(w.run(&["check", "class.prvb", "--chapter13"]));
+    }
+    for bad in [
+        "pub fn bad<T>(x: Slot<T>) { discard(x); }",
+        "pub fn bad(x: Slot<Linear>) { discard(x); }",
+        "pub fn bad(x: Slot<Auto>) { discard(x); }",
+        "pub fn bad(x: (u32, Slot<Auto>)) { discard(x); }",
+        "pub fn bad(x: [Slot<Auto>; 2]) { discard(x); }",
+    ] {
+        w.write("class.prvb", format!("{declarations}{bad}"));
+        let out = w.run(&["check", "class.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0225") && why.contains("Discard"),
+            "{bad}: {why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_require_every_linear_element_to_be_consumed() {
+    let w = Workspace::new();
+    let src = r#"
+use std::partial::Slot;
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+pub fn f(t: Ticket) -> Ticket {
+    let mut a: [Slot<Ticket>; 2] = [Slot::Empty; 2];
+    a[0].write(t);
+    a[0].take()
+}
+"#;
+    w.write("exchange.prvb", src);
+    success(w.run(&["check", "exchange.prvb", "--chapter13"]));
+    for mutation in [
+        src.replace("a[0].take()", "Ticket { x: 0 }"),
+        src.replace("a[0].take()", "a[1].take()"),
+        src.replace("a[0].take()", "let x = a[0].take(); a[0].take()"),
+        src.replace("a[0].take()", "a[0].write(Ticket { x: 0 }); a[0].take()"),
+    ] {
+        w.write("exchange.prvb", mutation);
+        let out = w.run(&["check", "exchange.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && (why.contains("P0311") || why.contains("P0312")),
+            "{why}"
+        );
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn partial_values_linear_array_round_trip() {
+    let w = Workspace::new();
+    let src = r#"
+use std::partial::{Slot, open, finish};
+#[derive(!Discard)]
+struct Ticket { pub x: u32 }
+fn main() -> u32 {
+    let a = [Ticket { x: 5 }, Ticket { x: 9 }];
+    let mut s = open<[Slot<Ticket>; 2], [Ticket; 2]>(a);
+    let x = s[1].take();
+    let y = s[0].take();
+    s[1].write(y);
+    s[0].write(x);
+    let t = finish<[Slot<Ticket>; 2], [Ticket; 2]>(s);
+    let mut q = open<[Slot<Ticket>; 2], [Ticket; 2]>(t);
+    let Ticket { x: first } = q[0].take();
+    let Ticket { x: second } = q[1].take();
+    first.wrapping_mul(10).wrapping_add(second)
+}
+"#;
+    w.write("tokens.prvb", src);
+    for backend in ["c", "cranelift", "llvm"] {
+        for profile in ["dev", "release"] {
+            success(w.run(&[
+                "build",
+                "tokens.prvb",
+                "--chapter13",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+                "-o",
+                "tokens",
+            ]));
+            let status = Command::new(w.0.join("tokens")).status().unwrap();
+            assert_eq!(status.code(), Some(95), "{backend} {profile}");
+        }
+    }
+    // Consume x separately so the missing write is caught by finish.
+    w.write(
+        "tokens.prvb",
+        src.replace("s[0].write(x);", "let Ticket { x: _spent } = x;"),
+    );
+    let out = w.run(&["check", "tokens.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(!out.status.success() && why.contains("P0312"), "{why}");
+}
+
+#[test]
+fn partial_values_recursive_empty_cleanup_preserves_linear_obligations() {
+    let w = Workspace::new();
+    let nested = r#"use std::partial::Slot;
+#[derive(!Discard)]
+pub struct Ticket { pub n: u32 }
+pub fn exchange(t: Ticket) -> Ticket {
+    let mut a: [[Slot<Ticket>; 2]; 2] = [[Slot::Empty; 2], [Slot::Empty; 2]];
+    a[0][1].write(t);
+    a[0][1].take()
+}
+"#;
+    let zst = r#"use std::partial::Slot;
+#[derive(!Discard)]
+pub struct Z { }
+pub fn exchange(t: Z) -> Z {
+    let mut a: [Slot<Z>; 2] = [Slot::Empty; 2];
+    a[1].write(t);
+    a[1].take()
+}
+"#;
+    for program in [nested, zst] {
+        w.write("linear.prvb", program);
+        success(w.run(&["check", "linear.prvb", "--chapter13"]));
+    }
+    for (program, error) in [
+        (
+            nested.replace("a[0][1].take()", "Ticket { n: 42 }"),
+            "P0311",
+        ),
+        (zst.replace("a[1].take()", "a[0].take()"), "P0312"),
+    ] {
+        w.write("linear.prvb", program);
+        let out = w.run(&["check", "linear.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains(error), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_large_empty_disposal_checks_the_exact_snapshot() {
+    let w = Workspace::new();
+    let all = r#"use std::partial::Slot;
+pub fn consume<T: ?Discard>(a: [Slot<T>; 2048], b: &[Slot<T>; 2048])
+    needs(@(forall |j: Nat| j < 2048 ==> matches!(a[j], Slot::Empty)))
+{}
+"#;
+    w.write("end.prvb", all);
+    success(w.run(&["check", "end.prvb", "--chapter13"]));
+    for bad in [
+        all.replace("a[j]", "b[j]"),
+        all.replace("j < 2048", "j < 2047"),
+        all.replace("Slot::Empty", "Slot::Full(_)"),
+        all.replace("b: &", "x: T, b: &")
+            .replace("{}", "{ let mut data = a; data[0].write(x); }"),
+    ] {
+        w.write("end.prvb", bad);
+        let out = w.run(&["check", "end.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success()
+                && why.contains("P0311")
+                && why.contains("still needs to be consumed"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_large_repeated_empty_slots_are_checked_as_a_whole() {
+    let w = Workspace::new();
+    let construction = r#"use std::partial::Slot;
+#[derive(!Discard)]
+pub struct Ticket { pub n: u32 }
+pub fn empty<T: ?Discard>() {
+    let _xs: [Slot<T>; 1000000] = [Slot::Empty; 1000000];
+    let _rows: [[Slot<T>; 2]; 2048] = [[Slot::Empty; 2]; 2048];
+}
+pub fn test() {
+    let mut a: [Slot<Ticket>; 2048] = [Slot::Empty; 2048];
+    a = [Slot::Empty; 2048];
+}
+fn main() -> u32 { test(); 42 }
+"#;
+    w.write("empty.prvb", construction);
+    success(w.run(&["check", "empty.prvb", "--chapter13"]));
+    for backend in ["cranelift", "llvm", "c"] {
+        success(w.run(&[
+            "build",
+            "empty.prvb",
+            "--chapter13",
+            "--backend",
+            backend,
+            "--profile",
+            "release",
+            "-o",
+            "empty",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("empty")).status().unwrap().code(),
+            Some(42)
+        );
+    }
+    for bad in [
+        construction.replace(
+            "    a = [Slot::Empty; 2048];",
+            "    a = [Slot::Full(Ticket { n: 1 }); 2048];",
+        ),
+        construction.replace(
+            "    a = [Slot::Empty; 2048];",
+            "    let x: Slot<Ticket> = Slot::Empty; a = [x; 2048];",
+        ),
+    ] {
+        w.write("empty.prvb", bad);
+        let out = w.run(&["check", "empty.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success()
+                && why.contains("P0225")
+                && why.contains("repeating this value requires Copy"),
+            "{why}"
+        );
+    }
+    for bad in [
+        construction.replace("    a =", "    a[2].write(Ticket { n: 1 });\n    a ="),
+        construction.replace(
+            "    a = [Slot::Empty; 2048];",
+            "    a[5].write(Ticket { n: 2 });",
+        ),
+        construction
+            .replace("    a = [Slot::Empty; 2048];", "")
+            .replace(
+                "pub fn test() {",
+                "pub fn unknown(a: [Slot<Ticket>; 2048]) {}\npub fn test() {",
+            ),
+    ] {
+        w.write("empty.prvb", bad);
+        let out = w.run(&["check", "empty.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0311"), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_array_decomposition_cannot_be_requested_by_name() {
+    let w = Workspace::new();
+    w.write(
+        "forged.prvb",
+        r#"use std::partial::Slot;
+#[derive(!Discard)]
+pub struct Ticket { pub n: u32 }
+pub fn __partial_open_a2_s(xs: [Ticket; 2]) -> [Slot<Ticket>; 2] {
+    [Slot::Full(xs[0]), Slot::Full(xs[1])]
+}
+"#,
+    );
+    let out = w.run(&["check", "forged.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success() && why.contains("moving out of this place"),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_dependent_snapshots_keep_the_proof_with_the_data() {
+    let w = Workspace::new();
+    let source = r#"
+pub struct Bounded { len: usize, small: @(len <= 4usize), spare: usize }
+pub fn new() -> (b: Bounded) gives(@(b.len === 0usize)) {
+    Bounded { len: 0, small: _, spare: 0 }
+}
+pub fn read(b: &Bounded, len: usize) -> (r: usize) gives(@(r <= 4usize)) {
+    b.len
+}
+pub fn set(b: &mut Bounded) { b.spare = 5; }
+"#;
+    w.write("bounded.prvb", source);
+    success(w.run(&["check", "bounded.prvb", "--chapter13"]));
+    for bad in [
+        source
+            .replace("len: 0,", "len: 5,")
+            .replace("=== 0usize", "=== 5usize"),
+        source.replace("=== 0usize", "=== 1usize"),
+        source.replace("    b.len", "    len"),
+    ] {
+        w.write("bounded.prvb", bad);
+        let out = w.run(&["check", "bounded.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+    // No postcondition forces the new value to be used. The write
+    // itself has to reject a stale proof, including through a call.
+    for bad in [
+        source.replace("b.spare = 5", "b.len = 5"),
+        source.replace("b.spare = 5", "overwrite(&mut b.len)")
+            + "\nfn overwrite(x: &mut usize) { x = 5; }\n",
+    ] {
+        w.write("bounded.prvb", bad);
+        let out = w.run(&["check", "bounded.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0313") && why.contains("stale"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_repaired_field_preserves_final_tag_and_linear_payload() {
+    let w = Workspace::new();
+    let program = r#"
+use std::partial::Slot;
+pub struct Boxed<T: ?Discard> { slot: Slot<T>, x: usize, small: @(x <= 4usize) }
+pub fn put<T: ?Discard>(b: &mut Boxed<T>, t: T)
+    needs(@(matches!(b.slot, Slot::Empty)))
+    gives(@(matches!(final!(b).slot, Slot::Full(_))), @(final!(b).slot === Slot::Full(t)))
+{
+    b.slot.write(t);
+    b.x = 1;
+    b.small = _;
+}
+#[derive(!Discard)]
+pub struct Ticket { pub n: u32 }
+fn main() -> u32 {
+    let mut b: Boxed<Ticket> = Boxed { slot: Slot::Empty, x: 0, small: _ };
+    put(&mut b, Ticket { n: 12 });
+    let Ticket { n: x } = b.slot.take();
+    x
+}
+"#;
+    w.write("ticket.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "ticket.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "ticket",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("ticket")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    for (bad, code) in [
+        (
+            program.replace(
+                "matches!(final!(b).slot, Slot::Full(_))",
+                "matches!(final!(b).slot, Slot::Empty)",
+            ),
+            "P0312",
+        ),
+        (program.replace("b.x = 1;", "b.x = 5;"), "P0312"),
+        (
+            program.replace("    let Ticket { n: x } = b.slot.take();\n    x", "    12"),
+            "P0311",
+        ),
+    ] {
+        w.write("ticket.prvb", bad);
+        let out = w.run(&["check", "ticket.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains(code), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_repair_preserves_the_enclosing_obligation() {
+    let w = Workspace::new();
+    let linear = r#"
+#[derive(!Discard)]
+pub struct Limited { pub n: u32, pub small: @(n <= 4u32) }
+pub fn set(b: &mut Limited) {
+    b.n = 3;
+    b.small = _;
+}
+fn main() -> u32 {
+    let mut b = Limited { n: 1, small: _ };
+    set(&mut b);
+    let Limited { n: x, .. } = b;
+    x
+}
+"#;
+    let destructor = r#"
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+pub struct Limited { pub t: Ticket, pub n: u32, pub small: @(n <= 4u32) }
+impl Drop for Limited {
+    fn drop(&mut self) { let Ticket { x: _x } = self.t; }
+}
+pub fn set(b: &mut Limited) {
+    b.n = 3;
+    b.small = _;
+}
+fn main() -> u32 {
+    let mut b = Limited { t: Ticket { x: 9 }, n: 1, small: _ };
+    set(&mut b);
+    b.t.x.wrapping_add(b.n)
+}
+"#;
+    for (program, expected) in [(linear, 3), (destructor, 12)] {
+        w.write("repack.prvb", program);
+        for backend in ["llvm", "cranelift", "c"] {
+            success(w.run(&[
+                "build",
+                "repack.prvb",
+                "--chapter13",
+                "--profile",
+                "release",
+                "--backend",
+                backend,
+                "-o",
+                "repack",
+            ]));
+            assert_eq!(
+                Command::new(w.0.join("repack")).status().unwrap().code(),
+                Some(expected),
+                "{backend}"
+            );
+        }
+    }
+    for (bad, code) in [
+        (
+            linear.replace("let Limited { n: x, .. } = b;\n    x", "b.n"),
+            "P0311",
+        ),
+        (destructor.replace("b.n = 3;", "b.n = 5;"), "P0312"),
+    ] {
+        w.write("repack.prvb", bad);
+        let out = w.run(&["check", "repack.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_repair_starts_with_an_owned_result() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::Slot;
+pub struct Ready { pub item: Slot<u32>, pub full: @(matches!(item, Slot::Full(_))) }
+pub fn swap(b: &mut Ready, v: u32) -> u32 {
+    let old = b.item.take();
+    b.item.write(v);
+    b.full = _;
+    old
+}
+fn main() -> u32 {
+    let mut b = Ready { item: Slot::Full(5), full: _ };
+    let v = swap(&mut b, 7);
+    v.wrapping_add(b.item.get())
+}
+"#;
+    w.write("repair-take.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "repair-take.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "repair-take",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("repair-take"))
+                .status()
+                .unwrap()
+                .code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    w.write("repair-take.prvb", program.replace("b.item.write(v);", ""));
+    let out = w.run(&["check", "repair-take.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_repair_each_continuing_branch_after_a_borrow() {
+    let w = Workspace::new();
+    let program = r#"pub struct Bounded { pub len: usize, pub fits: @(len <= 4usize) }
+fn watch(b: &Bounded) -> bool { b.len == 0usize }
+pub fn change(b: &mut Bounded, choose: bool) {
+    b.len = 10;
+    let _n = { let seen = &b.len; seen };
+    if choose { b.len = 3; } else { b.len = 4; }
+    b.fits = _;
+}
+fn main() -> u32 {
+    let mut b = Bounded { len: 0, fits: _ };
+    change(&mut b, true);
+    let x = b.len as u32;
+    change(&mut b, false);
+    x.wrapping_mul(10).wrapping_add(b.len as u32)
+}
+"#;
+    w.write("repair.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "repair.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "repair",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("repair")).status().unwrap().code(),
+            Some(34),
+            "{backend}"
+        );
+    }
+
+    for (bad, code) in [
+        (program.replace("b.len = 4;", "b.len = 5;"), "P0312"),
+        (program.replace("b.len = 4;", "return;"), "P0304"),
+        (
+            program.replace("b.len = 4;", "let _x = watch(&b); b.len = 4;"),
+            "P0304",
+        ),
+        // Naming the field outside the inner block keeps it borrowed.
+        (
+            program.replace(
+                "let _n = { let seen = &b.len; seen };",
+                "let seen = &b.len; let _n = seen;",
+            ),
+            "P0307",
+        ),
+    ] {
+        w.write("repair.prvb", bad);
+        let out = w.run(&["check", "repair.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_repair_uses_the_final_value_of_a_field_loan() {
+    let w = Workspace::new();
+    let program = r#"pub struct Bounded { pub len: usize, pub fits: @(len <= 4usize) }
+pub fn set(b: &mut Bounded) {
+    b.len = 10;
+    { let x = &mut b.len; x = 2; }
+    b.fits = _;
+}
+"#;
+    w.write("loan.prvb", program);
+    success(w.run(&["check", "loan.prvb", "--chapter13"]));
+    w.write("loan.prvb", program.replace("x = 2;", "x = 5;"));
+    let out = w.run(&["check", "loan.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_repair_opens_the_record_after_the_condition() {
+    let w = Workspace::new();
+    let program = r#"pub struct Bounded { pub len: usize, pub fits: @(len <= 4usize) }
+fn ready(b: &Bounded) -> bool { b.len == 0usize }
+pub fn set(b: &mut Bounded) {
+    if ready(&b) { b.len = 3; } else { b.len = 4; }
+    b.fits = _;
+}
+"#;
+    for good in [
+        program.to_string(),
+        program.replace("b.len = 4;", "return;"),
+        program.replace("b.len = 3;", "let _old = ready(&b);"),
+        program
+            .replace("b.len = 3;", "let _old = ready(&b);")
+            .replace("b.len = 4;", ""),
+    ] {
+        w.write("arm.prvb", good);
+        success(w.run(&["check", "arm.prvb", "--chapter13"]));
+    }
+    w.write("arm.prvb", program.replace("b.len = 3;", "b.len = 5;"));
+    let out = w.run(&["check", "arm.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_repair_keeps_local_computations_in_order() {
+    let w = Workspace::new();
+    let program = r#"
+pub struct Bounded { pub len: usize, pub full: @(len <= 4usize) }
+fn step(count: &mut u32, n: usize) -> (result: usize)
+    gives(@(result === n)) { count = count.wrapping_add(1); n }
+pub fn set(b: &mut Bounded, count: &mut u32) -> usize {
+    b.len = 3;
+    let x = step(&mut count, b.len);
+    b.len = x;
+    b.full = _;
+    x
+}
+fn main() -> u32 {
+    let mut b = Bounded { len: 0, full: _ };
+    let mut count: u32 = 0;
+    let x = set(&mut b, &mut count);
+    if x == 3usize && b.len == 3usize { count.wrapping_add(6) } else { 0 }
+}
+"#;
+    w.write("repair-let.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "repair-let.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "repair-let",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("repair-let"))
+                .status()
+                .unwrap()
+                .code(),
+            Some(7),
+            "{backend}"
+        );
+    }
+    w.write(
+        "repair-let.prvb",
+        program.replace("b.len = x;", "b.len = 5;"),
+    );
+    let out = w.run(&["check", "repair-let.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_repair_checks_the_new_values_and_preserves_independent_proofs() {
+    let w = Workspace::new();
+    let program = r#"
+pub struct Bounds {
+    pub a: usize,
+    pub b: usize,
+    pub small: @(a <= 4usize),
+    pub big: @(b >= 2usize),
+}
+pub fn set(x: &mut Bounds) { x.a = 3; x.small = _; }
+fn main() -> u32 {
+    let mut x = Bounds { a: 0, b: 4, small: _, big: _ };
+    set(&mut x);
+    x.b = 2;
+    x.big = _;
+    (x.a as u32).wrapping_add(x.b as u32)
+}
+"#;
+    w.write("repair.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "repair.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "repair",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("repair")).status().unwrap().code(),
+            Some(5),
+            "{backend}"
+        );
+    }
+    for (bad, code, message) in [
+        (
+            program.replace("x.a = 3;", "x.a = 5;"),
+            "P0312",
+            "no fact in scope",
+        ),
+        (
+            program.replace("x.a = 3;", "x.a = 3; x.b = 0;"),
+            "P0313",
+            "stale",
+        ),
+        (program.replace("x.small = _;", ""), "P0313", "stale"),
+        // A whole use cannot observe the original proof after a write.
+        (
+            program
+                .replace(
+                    "pub fn set",
+                    "fn read(x: &Bounds) -> usize { x.a }\npub fn set",
+                )
+                .replace("x.a = 3;", "x.a = 3; let _n = read(&x);"),
+            "P0313",
+            "stale",
+        ),
+    ] {
+        w.write("repair.prvb", bad);
+        let out = w.run(&["check", "repair.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(code) && why.contains(message),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_builder_carries_its_own_prefix() {
+    let w = Workspace::new();
+    let source = include_str!("../../../../perf/partial/stored-prefix.prvb");
+    w.write("stored-prefix.prvb", source);
+    for backend in ["llvm", "cranelift"] {
+        success(w.run(&[
+            "build",
+            "stored-prefix.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "filling",
+        ]));
+        let status = Command::new(w.0.join("filling")).status().unwrap();
+        assert_eq!(status.code(), Some(31), "{backend}");
+    }
+    let (builder, _) = source.split_once("fn main").unwrap();
+    // Isolate the invariant check from the postcondition about the new
+    // element. A skipped write fails even if the caller never reads it.
+    let missed = builder
+        .replace(
+            ",\n              @(final!(self).data[self.len] === Slot::Full(x))",
+            "",
+        )
+        .replace("data[i] = Slot::Full(x);", "let _unused = x;");
+    let early = format!(
+        "{builder}fn main() -> u32 {{
+        let b: Filling<u32> = Filling::new();
+        let xs = b.complete();
+        xs[0]
+    }}"
+    );
+    for bad in [missed, early] {
+        w.write("stored-prefix.prvb", bad);
+        let out = w.run(&["check", "stored-prefix.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_stored_invariants_cover_empty_suffix_and_zero_capacity() {
+    let w = Workspace::new();
+    let source = include_str!("../../../../perf/partial/stored-invariants.prvb");
+    // Separating the constructor isolates the suffix obligation. At
+    // length zero the prefix is vacuous for either initializer.
+    let (ctor, rest) = source.split_once("    pub fn push").unwrap();
+    let (_, finish) = rest.split_once("    pub fn complete").unwrap();
+    let (complete, _) = finish.split_once("fn main").unwrap();
+    let ctor_only = format!("{ctor}}}\n");
+    w.write("init.prvb", &ctor_only);
+    success(w.run(&["check", "init.prvb", "--chapter13"]));
+    let invalid = ctor_only
+        .replace("fn new()", "fn invalid(x: T)")
+        .replace("[Slot::Empty; 4]", "[Slot::Full(x); 4]");
+    w.write("init.prvb", invalid);
+    let out = w.run(&["check", "init.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    let zero = format!(
+        "{ctor}    pub fn complete{complete}
+fn main() -> u32 {{
+    let b: Filling<u32> = Filling::new();
+    let _data = b.complete();
+    7
+}}"
+    )
+    .replace('4', "0");
+    w.write("zero.prvb", zero);
+    success(w.run(&["check", "zero.prvb", "--chapter13"]));
+}
+
+#[test]
+fn partial_values_quantified_proof_field_checks_the_bound() {
+    let w = Workspace::new();
+    let example = r#"
+struct Bounded { n: usize, small: @(forall |j: Nat| j < n ==> j < 4) }
+fn main() -> u32 {
+    let _b = Bounded { n: 4, small: _ };
+    7
+}
+"#;
+    w.write("field.prvb", example);
+    success(w.run(&["check", "field.prvb", "--chapter13"]));
+    w.write("field.prvb", example.replace("n: 4", "n: 5"));
+    let out = w.run(&["check", "field.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(!out.status.success() && why.contains("P0312"), "{why}");
+}
+
+#[test]
+fn partial_values_quantified_field_requires_bounds_and_contents() {
+    let w = Workspace::new();
+    let example = r#"
+use std::partial::Slot;
+struct Blank {
+    data: [Slot<u32>; 4],
+    empty: @(forall |j: Nat| j < 4 ==> matches!(data[j], Slot::Empty)),
+}
+fn main() -> u32 {
+    let _b = Blank { data: [Slot::Empty; 4], empty: _ };
+    0
+}
+"#;
+    w.write("blank.prvb", example);
+    success(w.run(&["check", "blank.prvb", "--chapter13"]));
+    for bad in [
+        example.replace("j < 4", "j < 5"),
+        example.replace("Slot::Empty))", "Slot::Full(_)))"),
+    ] {
+        w.write("blank.prvb", bad);
+        let out = w.run(&["check", "blank.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_loop_checks_bounds_at_entry_and_after_each_write() {
+    let w = Workspace::new();
+    let source = include_str!("../../../../perf/partial/prefix-loop.prvb");
+    w.write("prefix.prvb", source);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "prefix.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "prefix",
+        ]));
+        let status = Command::new(w.0.join("prefix")).status().unwrap();
+        assert_eq!(status.code(), Some(31), "{backend}");
+    }
+    for (bad, site) in [
+        (source.replace("data[i].write(i as u32);", ""), "full = _"),
+        (
+            source.replace("i = i + 1;", "data[i].write(8); i = i + 1;"),
+            "data[i].write(8)",
+        ),
+        (source.replace("j < 4 ==>", "j < 5 ==>"), "let mut empty"),
+        (source.replace("j < i ==>", "j < i + 1 ==>"), "let mut full"),
+    ] {
+        w.write("prefix.prvb", bad);
+        let out = w.run(&["check", "prefix.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains(site),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_wrapping_arithmetic_does_not_hide_the_prefix() {
+    let w = Workspace::new();
+    let source = include_str!("../../../../perf/partial/prefix-loop.prvb")
+        .replace("fn main()", "fn fill(x: u32)")
+        .replace(
+            "data[i].write(i as u32);",
+            "let v = x.wrapping_add(i as u32); data[i].write(v);",
+        )
+        + "\nfn main() -> u32 { fill(4294967295u32) }\n";
+    w.write("wrap.prvb", &source);
+    for backend in ["llvm", "cranelift"] {
+        success(w.run(&[
+            "build",
+            "wrap.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "wrap",
+        ]));
+        // The stored values are [MAX, 0, 1, 2]. The checksum uses indices 3 and 1.
+        let status = Command::new(w.0.join("wrap")).status().unwrap();
+        assert_eq!(status.code(), Some(20), "{backend}");
+    }
+    let skipped = source
+        .replace("data[i].write(v);", "")
+        .replace("let v =", "let _v =");
+    w.write("wrap.prvb", skipped);
+    let out = w.run(&["check", "wrap.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success() && why.contains("P0312") && why.contains("full = _"),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_copy_arrays_remain_independent_after_a_loop() {
+    let w = Workspace::new();
+    let source = include_str!("../../../../perf/partial/prefix-loop.prvb");
+    let (before, _) = source.split_once("    ys[3].wrapping_mul").unwrap();
+    // The source is Copy. Whichever array is updated, the other must
+    // keep the old value 3. A shared stack slot would give 198.
+    for (start, write) in [
+        (before.to_owned(), "data[3] = Slot::Full(99);"),
+        (before.replace("let ys =", "let mut ys ="), "ys[3] = 99;"),
+    ] {
+        let example = format!("{start}    {write}\n    ys[3].wrapping_add(data[3].finish())\n}}\n");
+        w.write("independent.prvb", example);
+        success(w.run(&[
+            "build",
+            "independent.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            "cranelift",
+            "-o",
+            "independent",
+        ]));
+        let status = Command::new(w.0.join("independent")).status().unwrap();
+        assert_eq!(status.code(), Some(102), "{write}");
+    }
+}
+
+#[test]
+fn partial_values_copy_builder_can_leave_the_suffix_unspecified() {
+    let w = Workspace::new();
+    let source = include_str!("../../../../perf/partial/copy-prefix.prvb");
+    w.write("copy.prvb", source);
+    for backend in ["cranelift", "llvm"] {
+        success(w.run(&[
+            "build",
+            "copy.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "copy",
+        ]));
+        let status = Command::new(w.0.join("copy")).status().unwrap();
+        assert_eq!(status.code(), Some(31), "{backend}");
+    }
+    // Replacing a Copy slot needs no tag proof. Calling write would
+    // require Empty. Omitting the store cannot establish the new prefix.
+    for change in ["self.data[i].write(x);", "let _v = x;"] {
+        w.write(
+            "copy.prvb",
+            source.replace("self.data[i] = Slot::Full(x);", change),
+        );
+        let out = w.run(&["check", "copy.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_quantified_push_preserves_the_prefix_and_suffix() {
+    let w = Workspace::new();
+    let program = include_str!("../../../../perf/partial/quantified.prvb");
+    w.write("prefix.prvb", program);
+    success(w.run(&["check", "prefix.prvb", "--chapter13"]));
+    for bad in [
+        program.replace("j < b.len ==>", "j < b.len + 1 ==>"),
+        program.replace("b.len <= j && j < 4 ==>", "b.len <= j && j < 5 ==>"),
+        program.replace("self.len <= j", "self.len < j"),
+        program.replace("j < self.len + 1", "j < self.len + 2"),
+        program.replace("self.len === 4usize", "self.len === 3usize"),
+    ] {
+        w.write("prefix.prvb", bad);
+        let out = w.run(&["check", "prefix.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_quantified_calls_reuse_only_the_current_bounds() {
+    let w = Workspace::new();
+    let mut program = include_str!("../../../../perf/partial/quantified.prvb").to_owned();
+    program.push_str(
+        r#"
+fn main() -> u32 {
+    let mut b: Filling<u32> = Filling::new();
+    b.push(1);
+    b.push(2);
+    b.push(3);
+    b.push(4);
+    let a = b.complete();
+    let left = a[0].wrapping_mul(3).wrapping_add(a[1]);
+    let right = a[2].wrapping_mul(3).wrapping_add(a[3]);
+    left.wrapping_mul(9).wrapping_add(right)
+}
+"#,
+    );
+    w.write("sequence.prvb", &program);
+    for backend in ["llvm", "cranelift"] {
+        success(w.run(&[
+            "build",
+            "sequence.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "sequence",
+        ]));
+        // A positional checksum exercises both ends of the array.
+        let status = Command::new(w.0.join("sequence")).status().unwrap();
+        assert_eq!(status.code(), Some(58), "{backend}");
+    }
+    for (bad, site) in [
+        (
+            program.replace("    b.push(3);\n    b.push(4);", ""),
+            "b.complete()",
+        ),
+        (
+            program.replace("    b.push(4);", "    b.push(4);\n    b.push(5);"),
+            "b.push(5)",
+        ),
+    ] {
+        w.write("sequence.prvb", bad);
+        let out = w.run(&["check", "sequence.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains(site),
+            "{why}"
+        );
+    }
+}
+
+fn quantified_filling(n: usize) -> String {
+    include_str!("../../../../perf/partial/quantified.prvb")
+        .replace("4usize", &format!("{n}usize"))
+        .replace("; 4]", &format!("; {n}]"))
+        .replace("j < 4", &format!("j < {n}"))
+}
+
+#[test]
+fn partial_values_quantified_push_moves_linear_payloads_once() {
+    let w = Workspace::new();
+    let methods = quantified_filling(2).replace("T: Copy", "T: ?Discard");
+    let program = methods.clone()
+        + r#"
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+
+pub fn pair<T: ?Discard>(a: T, c: T) -> [T; 2] {
+    let mut b: Filling<T> = Filling::new();
+    b.push(a);
+    b.push(c);
+    b.complete()
+}
+
+fn main() -> u32 {
+    let a = pair(Ticket { x: 3 }, Ticket { x: 1 });
+    let mut slots = std::partial::open<[Slot<Ticket>; 2], [Ticket; 2]>(a);
+    let Ticket { x: first } = slots[0].take();
+    let Ticket { x: second } = slots[1].take();
+    first.wrapping_mul(10).wrapping_add(second)
+}
+"#;
+    w.write("tickets.prvb", &program);
+    for (backend, profile) in [
+        ("cranelift", "dev"),
+        ("cranelift", "release"),
+        ("llvm", "release"),
+    ] {
+        success(w.run(&[
+            "build",
+            "tickets.prvb",
+            "--chapter13",
+            "--backend",
+            backend,
+            "--profile",
+            profile,
+            "-o",
+            "tickets",
+        ]));
+        let status = Command::new(w.0.join("tickets")).status().unwrap();
+        assert_eq!(status.code(), Some(31), "{backend} {profile}");
+    }
+
+    // Here each push instantiates the payload equality with a concrete
+    // record. Its model must still be well typed when proving the next
+    // call's preconditions, just as it was under the generic binder.
+    let direct = program.replace(
+        "let a = pair(Ticket { x: 3 }, Ticket { x: 1 });",
+        r#"let mut b: Filling<Ticket> = Filling::new();
+    b.push(Ticket { x: 3 });
+    b.push(Ticket { x: 1 });
+    let a = b.complete();"#,
+    );
+    w.write("direct.prvb", direct);
+    success(w.run(&["check", "direct.prvb", "--chapter13"]));
+
+    for (bad, code, site) in [
+        (
+            methods.replace("fn new()", "fn new(x: T)").replace(
+                "data: [Slot::Empty; 2]",
+                "data: [Slot::Empty, Slot::Full(x)]",
+            ),
+            "P0312",
+            "Slot::Full(x)",
+        ),
+        (
+            program
+                .replace("a: T, c: T", "a: T")
+                .replace("    b.push(c);", "")
+                .replace("Ticket { x: 3 }, Ticket { x: 1 }", "Ticket { x: 3 }"),
+            "P0312",
+            "b.complete()",
+        ),
+        (
+            program.replace(
+                "let Ticket { x: second } = slots[1].take();",
+                "let second = 0;",
+            ),
+            "P0311",
+            "linear payload",
+        ),
+    ] {
+        w.write("tickets.prvb", bad);
+        let out = w.run(&["check", "tickets.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(code) && why.contains(site),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_linear_loop_checks_the_cursor_and_each_take() {
+    let w = Workspace::new();
+    let src = include_str!("../../../../perf/partial/linear-loop.prvb");
+    w.write("tickets.prvb", src);
+    success(w.run(&["check", "tickets.prvb", "--chapter13"]));
+    // The same prefix should work with a copyable record. In both
+    // cases the domain of the tag test comes from generic substitution.
+    w.write(
+        "tickets.prvb",
+        src.replace("!Discard", "Copy").replace("?Discard", "Copy"),
+    );
+    success(w.run(&["check", "tickets.prvb", "--chapter13"]));
+    for (bad, site) in [
+        (
+            src.replace("while b.len < 2usize", "while b.len <= 2usize"),
+            "b.push(",
+        ),
+        (
+            src.replace("slots[1].take()", "slots[0].take()"),
+            "second } = slots[0].take()",
+        ),
+        (
+            src.replace("slots[1].take()", "slots[2].take()"),
+            "slots[2].take()",
+        ),
+        (
+            src.replace("self.data[i].write(x);", "self.data[0].write(x);"),
+            "self.data[0].write(x)",
+        ),
+    ] {
+        w.write("tickets.prvb", bad);
+        let out = w.run(&["check", "tickets.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains(site),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_lengths_beyond_the_linear_fact_budget() {
+    let w = Workspace::new();
+    let mut program = quantified_filling(16);
+    program.push_str("fn main() -> u32 {\n    let mut b: Filling<u32> = Filling::new();\n");
+    for i in 1..=16 {
+        program.push_str(&format!("    b.push({i});\n"));
+    }
+    program.push_str("    let ys = b.complete();\n    ys[15]\n}\n");
+    w.write("sixteen.prvb", program);
+    success(w.run(&["check", "sixteen.prvb", "--chapter13"]));
+}
+
+#[test]
+fn partial_values_zero_length_repeats_evaluate_the_operand_once() {
+    let w = Workspace::new();
+    let mut empty = quantified_filling(0);
+    empty.push_str(
+        r#"
+fn main() -> u32 {
+    let b: Filling<u32> = Filling::new();
+    let _values = b.complete();
+    0
+}
+"#,
+    );
+    let effects = r#"fn next(n: &mut u32) -> u32 {
+    n = n.wrapping_add(1);
+    n
+}
+fn empty<T: Copy>(x: T) -> [T; 0] { [x; 0] }
+fn main() -> u32 {
+    let mut n = 6u32;
+    let _xs = [next(&mut n); 0];
+    let _ys = empty(next(&mut n));
+    n
+}
+"#;
+    // The first program uses an empty union and a vacuous prefix.
+    // The second also tests the generic path with an ordinary integer.
+    for (program, expected) in [(empty.as_str(), 0), (effects, 8)] {
+        w.write("zero.prvb", program);
+        for (backend, profile) in [("cranelift", "dev"), ("llvm", "release"), ("c", "release")] {
+            success(w.run(&[
+                "build",
+                "zero.prvb",
+                "--chapter13",
+                "--profile",
+                profile,
+                "--backend",
+                backend,
+                "-o",
+                "zero",
+            ]));
+            let status = Command::new(w.0.join("zero")).status().unwrap();
+            assert_eq!(status.code(), Some(expected), "{backend} {profile}");
+        }
+    }
+}
+
+#[test]
+fn partial_values_repeated_empty_slot_in_a_shared_generic_body() {
+    let w = Workspace::new();
+    let methods = include_str!("../../../../perf/partial/quantified.prvb");
+    // Instantiate a one-element builder to exercise both shared and
+    // specialized erasure, including the final read of the payload.
+    let mut program = methods
+        .replace("4usize", "1usize")
+        .replace("; 4]", "; 1]")
+        .replace("j < 4", "j < 1");
+    program.push_str(
+        r#"
+fn main() -> u32 {
+    let mut b: Filling<u32> = Filling::new();
+    b.push(7);
+    let ys = b.complete();
+    ys[0]
+}
+"#,
+    );
+    w.write("one.prvb", program);
+    for (backend, profile) in [("cranelift", "dev"), ("llvm", "release")] {
+        success(w.run(&[
+            "build",
+            "one.prvb",
+            "--chapter13",
+            "--profile",
+            profile,
+            "--backend",
+            backend,
+            "-o",
+            "one",
+        ]));
+        let status = Command::new(w.0.join("one")).status().unwrap();
+        assert_eq!(status.code(), Some(7));
+    }
+}
+
+#[test]
+fn partial_values_prefix_builder_preserves_contents_and_order() {
+    let w = Workspace::new();
+    let program = include_str!("../../../../perf/partial/filling.prvb");
+    w.write("filling.prvb", program);
+    success(w.run(&["check", "filling.prvb", "--chapter13"]));
+    for bad in [
+        program.replace("prefix.second(7)", "prefix.first(7)"),
+        program.replace("empty.first(2)", "empty.second(2)"),
+        program.replace("let full = prefix.second(7);", "let full = prefix;"),
+        program.replace("b.data[0] === self.data[0]", "b.data[0] === Slot::Empty"),
+        program.replace("b.data[1] === Slot::Full(x)", "b.data[1] === Slot::Empty"),
+    ] {
+        w.write("filling.prvb", bad);
+        let out = w.run(&["check", "filling.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_final_array_keeps_the_bound_and_the_other_element() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::Slot;
+fn set<T: Copy>(data: &mut [Slot<T>; 2], x: T)
+    needs(@(matches!(data[0], Slot::Empty)))
+    gives(@(matches!(final!(data)[0], Slot::Full(_))),
+          @(final!(data)[0] === Slot::Full(x)),
+          @(final!(data)[1] === data[1]))
+{
+    data[0].write(x);
+}
+fn main() -> u32 {
+    let mut a: [Slot<u32>; 2] = [Slot::Empty, Slot::Full(7)];
+    set(&mut a, 2);
+    a[0].get()
+}
+"#;
+    w.write("set.prvb", program);
+    success(w.run(&["check", "set.prvb", "--chapter13"]));
+    for bad in [
+        program.replace("final!(data)[1]", "final!(data)[2]"),
+        program.replace(
+            "final!(data)[1] === data[1]",
+            "final!(data)[1] === Slot::Full(x)",
+        ),
+        program.replace(
+            "final!(data)[0] === Slot::Full(x)",
+            "final!(data)[0] === Slot::Empty",
+        ),
+        program.replace("data[0].write(x);", ""),
+    ] {
+        assert_ne!(bad, program);
+        w.write("set.prvb", bad);
+        let out = w.run(&["check", "set.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+    // A final projection does not turn a shared parameter into an
+    // exclusive one. Remove the write too so only the contract is bad.
+    let shared = program
+        .replace("&mut [Slot", "&[Slot")
+        .replace("&mut a, ", "&a, ")
+        .replace("data[0].write(x);", "");
+    w.write("set.prvb", shared);
+    let out = w.run(&["check", "set.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success() && why.contains("`final!` outside the signature"),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_in_place_prefix_builder_preserves_contents_and_order() {
+    let w = Workspace::new();
+    let program = include_str!("../../../../perf/partial/in_place.prvb");
+    w.write("fill.prvb", program);
+    success(w.run(&["check", "fill.prvb", "--chapter13"]));
+    for bad in [
+        program.replace("b.push(7);", "b.push(7); b.push(9);"),
+        program.replace("b.push(2);", "b.second(2);"),
+        program.replace("b.push(7);", ""),
+        program.replace("self.second(x);", "self.first(x);"),
+        program.replace(
+            "final!(self).len === self.len + 1",
+            "final!(self).len === self.len",
+        ),
+        program.replace("self.len = 2;", "self.len = 1;"),
+        program.replace(
+            "final!(self).data[0] === self.data[0]",
+            "final!(self).data[0] === Slot::Empty",
+        ),
+        program.replace(
+            "final!(self).data[1] === Slot::Full(x)",
+            "final!(self).data[1] === Slot::Empty",
+        ),
+    ] {
+        assert_ne!(bad, program);
+        w.write("fill.prvb", bad);
+        let out = w.run(&["check", "fill.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn partial_values_generic_array_stride_includes_padding() {
+    let w = Workspace::new();
+    w.write(
+        "padding.prvb",
+        r#"
+use std::partial::{Slot, finish, open};
+#[derive(Copy)]
+struct Entry { tag: u8, charge: u64 }
+fn round_trip(xs: [Entry; 2]) -> [Entry; 2] {
+    let a = open<[Slot<Entry>; 2], [Entry; 2]>(xs);
+    finish<[Slot<Entry>; 2], [Entry; 2]>(a)
+}
+fn reverse<T: Copy>(a: [T; 2]) -> [T; 2] { [a[1], a[0]] }
+fn main() -> u32 {
+    let xs = [Entry { tag: 3, charge: 7 }, Entry { tag: 5, charge: 11 }];
+    let c = reverse(round_trip(xs));
+    let t: [Slot<u32>; 0] = [];
+    let _empty = finish<[Slot<u32>; 0], [u32; 0]>(t);
+    if c[0].tag == 5 { 19 } else { 1 }
+}
+"#,
+    );
+    for backend in ["c", "cranelift", "llvm"] {
+        success(w.run(&[
+            "build",
+            "padding.prvb",
+            "--chapter13",
+            "--backend",
+            backend,
+            "--profile",
+            "dev",
+            "-o",
+            "padding",
+        ]));
+        let status = Command::new(w.0.join("padding")).status().unwrap();
+        assert_eq!(status.code(), Some(19), "{backend}");
+    }
+}
+
+#[test]
+fn partial_values_prove_the_payload_and_the_untouched_index() {
+    let w = Workspace::new();
+    let update = r#"
+fn update(src: [u32; 2], n: u32) -> (dst: [u32; 2])
+    gives(@(dst[0] === n), @(dst[1] === src[1]))
+{
+    let mut data = src;
+    data[0] = n;
+    data
+}
+"#;
+    let slots = r#"
+use std::partial::Slot;
+fn update(src: [Slot<u32>; 2], n: u32) -> (dst: [Slot<u32>; 2])
+    needs(@(matches!(src[0], Slot::Empty)))
+    gives(@(dst[0] === Slot::Full(n)), @(dst[1] === src[1]))
+{
+    let mut data = src;
+    data[0].write(n);
+    data
+}
+"#;
+    for program in [update, slots] {
+        w.write("update.prvb", program);
+        success(w.run(&["check", "update.prvb", "--chapter13"]));
+        for bad in [
+            program.replace("dst[0]", "dst[1]"),
+            program.replace("dst[1]", "dst[0]"),
+            program.replace("src[1]", "src[0]"),
+        ] {
+            w.write("update.prvb", bad);
+            let out = w.run(&["check", "update.prvb", "--chapter13"]);
+            let why = text(&out);
+            assert!(!out.status.success() && why.contains("P0312"), "{why}");
+        }
+    }
+}
+
+#[test]
+fn partial_values_storage_record_distinguishes_snapshot_identity_and_borrow_mode() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::Slot;
+#[derive(!Discard)]
+perm Storage(id: Nat, addr: Nat) { value: Snap<Slot<u32>> }
+fn inspect(s: &Storage(1, 0)) -> u32
+    needs(@(matches!(s.value, Slot::Full(_))))
+{ 12 }
+fn relay(s: &Storage(1, 0)) -> u32
+    needs(@(matches!(s.value, Slot::Full(_))))
+{ inspect(&s) }
+fn preserve(t: &mut Storage(2, 0))
+    gives(@(final!(t).value === t.value))
+{}
+fn twice(t: &mut Storage(2, 0))
+    gives(@(final!(t).value === t.value))
+{ preserve(&mut t); preserve(&mut t); }
+"#;
+    let check = |source: &str| {
+        w.write("storage.prvb", source);
+        w.run(&["check", "storage.prvb", "--chapter13"])
+    };
+    let good = check(source);
+    assert!(good.status.success(), "{}", text(&good));
+    for (bad, error) in [
+        (
+            source.replace("relay(s: &Storage(1", "relay(s: &Storage(2"),
+            "P0224",
+        ),
+        (
+            source.replace("relay(s: &Storage(1, 0", "relay(s: &Storage(1, 1"),
+            "P0224",
+        ),
+        (source.replacen("Slot::Full(_)", "Slot::Empty", 1), "P0312"),
+        (
+            source.replace("relay(s: &Storage", "relay(s: Storage"),
+            "P0311",
+        ),
+        (
+            source.replace("relay(s: &Storage(1, 0)", "relay(s: &Storage"),
+            "P0201",
+        ),
+        (
+            source.replace("relay(s: &Storage(1", "relay(s: &Storage(true"),
+            "P0200",
+        ),
+    ] {
+        let out = check(&bad);
+        let required = match error {
+            "P0224" => "matching logical indices",
+            "P0311" => "a linear permission still needs to be consumed",
+            "P0201" => "missing logical indices for `Storage`",
+            _ => error,
+        };
+        assert!(
+            !out.status.success() && text(&out).contains(error) && text(&out).contains(required),
+            "{error} for {bad}\n{}",
+            text(&out)
+        );
+    }
+}
+
+fn storage_charter() -> String {
+    include_str!("../../elab/tests/charter-laws.prvb")
+        .split("logic fn empty_is_valid")
+        .next()
+        .unwrap()
+        .replace(
+            "use std::perm::Charter;",
+            "use std::perm::{Asset, Charter, Deed};",
+        )
+        .replace("Piece::Empty => _", "Piece::Empty => { _ }")
+}
+
+#[test]
+fn partial_values_storage_state_can_index_an_owned_deed() {
+    let w = Workspace::new();
+    let charter = storage_charter();
+    let source = format!(
+        r#"{charter}
+#[derive(!Discard)]
+perm Stamp(a: Asset<Piece>) {{ state: Piece, authority: Deed<Piece>(a, state) }}
+fn inspect<a: Asset<Piece>>(s: &Stamp(a))
+    needs(@(s.state === Piece::Empty))
+    gives(@(s.state === Piece::Empty))
+{{}}
+"#
+    );
+    let check = |source: &str| {
+        w.write("stamp.prvb", source);
+        w.run(&["check", "stamp.prvb", "--chapter13"])
+    };
+    let good = check(&source);
+    assert!(good.status.success(), "{}", text(&good));
+    let bad = check(&source.replace("(a, state)", "(a, a)"));
+    assert!(
+        !bad.status.success() && text(&bad).contains("P0200"),
+        "{}",
+        text(&bad)
+    );
+}
+
+#[test]
+fn partial_values_storage_forwards_payload_identity_and_the_slot_tag() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::Slot;
+#[derive(!Discard)]
+perm Storage<T: ?Discard>(id: Nat, addr: Nat) { value: Snap<Slot<T>> }
+fn inspect<T: ?Discard>(s: &Storage<T>(1, 0)) -> u32
+    needs(@(matches!(s.value, Slot::Full(_))))
+{ 12 }
+fn relay(s: &Storage<u64>(1, 0)) -> u32
+    needs(@(matches!(s.value, Slot::Full(_))))
+{ inspect<u64>(&s) }
+"#;
+    let check = |source: &str| {
+        w.write("payload.prvb", source);
+        w.run(&["check", "payload.prvb", "--chapter13"])
+    };
+    for good in [
+        source.to_owned(),
+        source.replace("inspect<u64>", "inspect"),
+        source
+            .replace("relay(", "relay<U: ?Discard>(")
+            .replace("u64", "U"),
+        source
+            .replace("relay(", "relay<U: ?Discard>(")
+            .replace("u64", "[U; 2]"),
+        source.replace("u64", "(u32, bool)"),
+        source.replace("u64", "Ticket") + "\n#[derive(!Discard)]\nstruct Ticket { id: u32 }\n",
+    ] {
+        let out = check(&good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    for (bad, code) in [
+        (source.replace("inspect<u64>", "inspect<usize>"), "P0200"),
+        (source.replace("Storage<u64>(1", "Storage<u64>(2"), "P0224"),
+        (source.replacen("Slot::Full(_)", "Slot::Empty", 1), "P0312"),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{bad}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_steps_transfer_the_deed_and_its_state_together() {
+    let w = Workspace::new();
+    let charter = storage_charter();
+    let check = |source: &str| {
+        w.write("authority.prvb", format!("{charter}\n{source}"));
+        w.run(&["check", "authority.prvb", "--chapter13"])
+    };
+    let stamp = r#"
+#[derive(!Discard)]
+perm Stamp(a: Asset<Piece>) { state: Piece, authority: Deed<Piece>(a, state) }
+logic fn wrap<a: Asset<Piece>>(state: Piece, d: Deed<Piece>(a, state)) -> Stamp(a) {
+    Stamp { state: state, authority: d }
+}
+logic fn unpack<a: Asset<Piece>>(s: Stamp(a)) -> (state: Piece, asset: Deed<Piece>(a, state)) {
+    let Stamp { state, authority } = s;
+    (state, authority)
+}
+logic fn round<a: Asset<Piece>>(s: Stamp(a)) -> Stamp(a) {
+    let (old, deed) = unpack(s);
+    wrap(old, deed)
+}
+logic fn reverse<a: Asset<Piece>>(s: Stamp(a)) -> Stamp(a) {
+    let Stamp { authority: deed, state: old } = s;
+    Stamp { authority: deed, state: old }
+}
+"#;
+    let generic = r#"
+#[derive(!Discard)]
+perm Stamp<T: ?Discard>(a: Asset<Piece>) {
+    slot: Snap<T>, state: Piece, authority: Deed<Piece>(a, state)
+}
+logic fn wrap<T: ?Discard, a: Asset<Piece>>(slot: Snap<T>, state: Piece, d: Deed<Piece>(a, state)) -> Stamp<T>(a) {
+    Stamp { slot: slot, state: state, authority: d }
+}
+logic fn relay<T: ?Discard, a: Asset<Piece>>(s: Stamp<T>(a)) -> Stamp<T>(a) { s }
+logic fn twice<T: ?Discard, a: Asset<Piece>>(s: Stamp<T>(a)) -> Stamp<T>(a) {
+    let t = relay(s);
+    relay(t)
+}
+logic fn forward<a: Asset<Piece>>(s: Stamp<u64>(a)) -> Stamp<u64>(a) { twice(s) }
+"#;
+    for source in [
+        stamp.to_owned(),
+        generic.to_owned(),
+        generic.replace("u64", "(u64, bool)"),
+    ] {
+        let out = check(&source);
+        assert!(out.status.success(), "{source}\n{}", text(&out));
+    }
+    let declaration = stamp.split("logic fn wrap").next().unwrap();
+    let wrap = stamp.split("logic fn unpack").next().unwrap();
+    for (bad, code, reason) in [
+        (
+            wrap.replace("wrap<a:", "wrap<b: Asset<Piece>, a:")
+                .replace("-> Stamp(a)", "-> Stamp(b)"),
+            "P0224",
+            "deed for that state",
+        ),
+        (
+            wrap.replace("(state: Piece, d:", "(other: Piece, state: Piece, d:")
+                .replace("state: state", "state: other"),
+            "P0224",
+            "deed for that state",
+        ),
+        (
+            stamp.split("logic fn round").next().unwrap().replacen(
+                "(s: Stamp(a))",
+                "(s: &Stamp(a))",
+                1,
+            ),
+            "P0224",
+            "ownership of a borrowed permission",
+        ),
+        (
+            generic.replace("relay(t)", "relay(s)"),
+            "P0310",
+            "already been moved",
+        ),
+        (
+            generic.replace("-> Stamp<u64>(a)", "-> Stamp<usize>(a)"),
+            "P0200",
+            "Stamp<usize>",
+        ),
+        (
+            generic
+                .replace("forward<a:", "forward<b: Asset<Piece>, a:")
+                .replace("-> Stamp<u64>(a)", "-> Stamp<u64>(b)"),
+            "P0224",
+            "matching logical indices",
+        ),
+        (
+            format!("{declaration}\nlogic fn missing<a: Asset<Piece>>(s: Stamp(a)) {{}}"),
+            "P0311",
+            "still needs to be consumed",
+        ),
+    ] {
+        let out = check(&bad);
+        let message = text(&out);
+        assert!(
+            !out.status.success()
+                && message.contains(code)
+                && message.contains(reason)
+                && !message.contains("$given")
+                && !message.contains("$record"),
+            "{code} for {bad}\n{message}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_pointer_address_is_logical_and_keeps_its_owner() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("pointer.prvb", s);
+        w.run(&["check", "pointer.prvb", "--chapter13"])
+    };
+    let copy = r#"use std::mem::Ptr;
+fn copy_addr<T: ?Discard>(p: Ptr<T>) -> (q: Ptr<T>)
+    gives(@(q.addr === p.addr))
+{ p }
+"#;
+    let indexed = r#"use std::mem::{Ptr, Addr};
+#[derive(!Discard)]
+perm Receipt(index: Addr) { held: Nat }
+fn read<T: ?Discard>(p: Ptr<T>, r: &Receipt(p.addr)) -> u32 { 1 }
+fn f(p: Ptr<u64>, r: &Receipt(p.addr)) -> u32 { read(p, &r) }
+"#;
+    let concrete = copy
+        .replace("<T: ?Discard>", "")
+        .replace("Ptr<T>", "Ptr<u64>");
+    for s in [
+        copy.to_string(),
+        concrete.clone(),
+        concrete.replace("u64", "()"),
+        indexed.to_string(),
+    ] {
+        let out = check(&s);
+        assert!(out.status.success(), "{s}\n{}", text(&out));
+    }
+    for access in [
+        "fn bad(p: Ptr<u32>) -> Addr { p.addr }",
+        "fn bad(p: Ptr<u32>) { let _a = p.addr; }",
+    ] {
+        let out = check(&format!("use std::mem::{{Addr, Ptr}};\n{access}"));
+        let why = text(&out);
+        assert!(
+            !out.status.success()
+                && why.contains("P0213")
+                && why.contains("a pointer's `addr` is available only in logical code")
+                && why.contains("compare pointers directly at runtime")
+                && !why.contains("P0900"),
+            "{why}"
+        );
+    }
+    for (s, code) in [
+        (
+            copy.replace("(p: Ptr<T>)", "(p: Ptr<T>, other: Ptr<T>)")
+                .replace("{ p }", "{ other }"),
+            "P0312",
+        ),
+        (
+            indexed.replace(
+                "fn f(p: Ptr<u64>, r: &Receipt(p.addr))",
+                "fn f(p: Ptr<u64>, q: Ptr<u64>, r: &Receipt(q.addr))",
+            ),
+            "P0224",
+        ),
+        (indexed.replace("Addr", "CellId"), "P0200"),
+        (
+            "use std::mem::Addr;\nlogic fn key(a: Addr) -> Nat { a.key }".to_owned(),
+            "P0204",
+        ),
+        (
+            "use std::mem::CellId;\nlogic fn make() -> CellId { CellId { key: 1 } }".to_owned(),
+            "P0204",
+        ),
+    ] {
+        let out = check(&s);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{s}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_borrowed_child_carries_its_own_state() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("read.prvb", s);
+        w.run(&["check", "read.prvb", "--chapter13"])
+    };
+    let cell = include_str!("../../elab/tests/borrowed-slot.prvb");
+    let contract = include_str!("../../elab/tests/borrowed-wrapper.prvb");
+    for good in [contract, cell] {
+        let out = check(good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    let stale = cell.replace(
+        "matches!(w.storage.state, Slot::Empty)",
+        "matches!(w.storage.state, Slot::Full(_))",
+    );
+    let moved = cell.to_owned()
+        + r#"
+logic fn forward<T: ?Discard, id: CellId, addr: Addr>(w: Wrapper<T>(id, addr))
+    -> Wrapper<T>(id, addr) {
+    let transferred = w;
+    let _known = see(&w.storage);
+    transferred
+}
+"#;
+    for (bad, code) in [(stale, "P0312"), (moved, "P0310")] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{bad}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_keeps_the_deed_and_both_shares_in_sync() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("stake.prvb", s);
+        w.run(&["check", "stake.prvb", "--chapter13"])
+    };
+    // The isolated elaboration fixture uses two different natural indices.
+    // Here use the real libstd shares and exercise the very same calls.
+    let src = include_str!("../../elab/tests/permission-charter.prvb")
+        .replace("CellId, Addr}", "CellId, Addr, Frac}")
+        .replace("Nat", "Frac")
+        .replace(", 2,", ", Frac::half(),");
+    for good in [
+        &src,
+        &src.replace("to(id, addr, 1, next), frame", "to(id, addr, 1, next), _"),
+    ] {
+        let out = check(good);
+        assert!(out.status.success(), "{}", text(&out));
+    }
+    for (bad, code) in [
+        (
+            src.replace("state, deed: a }, Storage", "state, deed: b }, Storage"),
+            "P0310",
+        ),
+        (
+            src.replace(
+                "==> C::valid(C::join(cell(id, addr, 1, next), r))",
+                "==> C::valid(C::join(cell(id, addr, 1, s.state), r))",
+            ),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "s: Storage<C, T>(asset, id, addr, 1, from)",
+                "s: Storage<C, T>(asset, id, addr, Frac::half(), from)",
+            ),
+            "P0224",
+        ),
+        (
+            src.replace(
+                "addr: Addr>(\n    from:",
+                "addr: Addr, other: CellId>(\n    from:",
+            )
+            .replace(
+                "out: Storage<C, U>(asset, id,",
+                "out: Storage<C, U>(asset, other,",
+            ),
+            "P0321",
+        ),
+        (
+            src.replace("state: next, deed: updated", "state: next, deed: deed"),
+            "P0310",
+        ),
+        (
+            src.replace(
+                "C::valid(cell(id, addr, f, s.state))",
+                "C::valid(cell(id, addr, 1, s.state))",
+            ),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "s: Storage<C, T>(asset, id, addr, 1, cell)",
+                "s: Storage<C, T>(asset, id, addr, Frac::half(), cell)",
+            ),
+            "P0224",
+        ),
+        (
+            src.replace(
+                "f, l.state) !== cell(id, addr, g, r.state)",
+                "f, l.state) !== cell(id, addr, g, l.state)",
+            ),
+            "two borrowed stakes differ",
+        ),
+        (
+            src.replace(
+                "same: @(left.state === right.state)",
+                "same: @(left.state === left.state)",
+            ),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "id, addr, 1, to), proof",
+                "id, addr, Frac::half(), to), proof",
+            ),
+            "P0224",
+        ),
+        (
+            src.replace(
+                "C::valid(C::join(to(id, addr, 1, next), r))",
+                "C::valid(C::join(from(id, addr, 1, s.state), r))",
+            ),
+            "permission requirement at this call",
+        ),
+        (
+            src.replace(
+                "update(deed, C::join(half, half), frame)",
+                "update(deed, half, frame)",
+            ),
+            "change to the deed's stake",
+        ),
+        (
+            src.replace(
+                "update(deed, C::join(half, half), frame)",
+                "update(deed, half, _)",
+            ),
+            "P0312",
+        ),
+        (
+            "use std::mem::CellStorage;\nfn main() {}".to_owned(),
+            "P0103",
+        ),
+    ] {
+        assert_ne!(bad, src);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && !msg.contains("P0900") && msg.contains(code),
+            "wanted {code} for {bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_full_cell_can_hold_an_empty_payload() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("cell.prvb", s);
+        w.run(&["check", "cell.prvb", "--chapter13"])
+    };
+    // Exercise the checked library definitions as ordinary user code
+    // so that each deliberately bad variant is checked in isolation.
+    let library = include_str!("../../../../std/mem/mem.prvb");
+    let storage = library
+        .split_once("perm CellStorage<")
+        .unwrap()
+        .1
+        .split_once("logic fn valid_cell_stake")
+        .unwrap()
+        .0;
+    let wrappers = library
+        .split_once("perm VacantStake<")
+        .unwrap()
+        .1
+        .split_once("logic fn split_live_stake")
+        .unwrap()
+        .0;
+    let nested = r#"logic fn empty_inside<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<Slot<T>>> -> C,
+    s: CellStorage<C, Slot<T>>(asset, id, addr, 1, cell),
+    payload: Snap<Slot<T>>,
+    inner: @(matches!(payload, Slot::Empty)),
+    outer: @(s.state === Slot::Full(payload))
+) -> (out: LiveStake<C, Slot<T>>(asset, id, addr, 1, cell), stored: @(matches!(out.value, Slot::Empty))) {
+    let (out, _exact) = mark_live_stake(cell, s, payload, outer);
+    (out, _)
+}
+"#;
+    let src = format!(
+        r#"use std::mem::{{CellId, Addr, Frac}};
+use std::partial::Slot;
+use std::perm::{{Asset, Charter, Deed}};
+#[derive(!Discard)]
+perm CellStorage<{storage}
+#[derive(!Discard)]
+perm VacantStake<{wrappers}
+{nested}
+"#
+    );
+    for good in [
+        &src,
+        &src.replace("storage: s, empty: clear", "storage: s, empty: _"),
+    ] {
+        let out = check(good);
+        assert!(out.status.success(), "{}", text(&out));
+    }
+    for (bad, code) in [
+        (
+            src.replace("cell, s, payload, outer", "cell, s, payload, inner"),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "outer: @(s.state === Slot::Full(payload))",
+                "outer: @(matches!(s.state, Slot::Empty))",
+            ),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "full: @(storage.state === Slot::Full(value))",
+                "full: @(matches!(storage.state, Slot::Empty))",
+            ),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "clear: @(matches!(s.state, Slot::Empty))",
+                "clear: @(matches!(s.state, Slot::Full(_)))",
+            ),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "s: CellStorage<C, T>(asset, id, addr, 1, cell),\n    clear:",
+                "s: CellStorage<C, T>(asset, id, addr, Frac::half(), cell),\n    clear:",
+            ),
+            "P0224",
+        ),
+        (
+            src.replace(
+                "out: CellStorage<C, T>(asset, id, addr, f, cell)",
+                "out: CellStorage<C, T>(asset, id, addr, 1, cell)",
+            ),
+            "P0224",
+        ),
+    ] {
+        assert_ne!(bad, src);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && !msg.contains("P0900") && msg.contains(code),
+            "wanted {code} for {bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_intervals_preserve_origin_and_order() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("interval.prvb", s);
+        w.run(&["check", "interval.prvb", "--chapter13"])
+    };
+    let library = include_str!("../../../../std/mem/mem.prvb");
+    let (_, interval) = library.split_once("perm RangeStake<").unwrap();
+    let (body, join) = interval.split_once("logic fn join_range_stake").unwrap();
+    let (join, _) = join.split_once("\n}\n").unwrap();
+    let src = format!(
+        r#"use std::logical::{{List, len, append, len_append}};
+use std::perm::{{Charter, Asset, Deed}};
+use std::partial::Slot;
+use std::mem::{{Addr, CellId, Frac}};
+
+#[derive(!Discard)]
+perm RangeStake<{body}logic fn join_range_stake{join}
+}}
+"#
+    );
+    let ok = check(&src);
+    assert!(ok.status.success(), "{}", text(&ok));
+    // Change one of the two input deeds, keeping the justification
+    // for their original combination. Address alone is insufficient.
+    let right = |params: &str| {
+        src.replace(
+            "h: RangeStake<C, T>(asset, origin, base, mid, hi, f, region),\n    frame",
+            &format!("{params},\n    frame"),
+        )
+    };
+    for (bad, code) in [
+        (src.replace("span: cut", "span: end"), "P0312"),
+        (
+            src.replace(
+                "in_order: @(r.state === append(l.state, h.state))",
+                "in_order: @(r.state === append(h.state, l.state))",
+            ),
+            "P0312",
+        ),
+        (
+            src.replace("a: @(l.state === before)", "a: @(l.state === after)"),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "let state = append(before, after)",
+                "let state = append(after, before)",
+            ),
+            "P0312",
+        ),
+        (
+            right("h: RangeStake<C, T>(asset, origin, base, lo, hi, f, region)"),
+            "P0312",
+        ),
+        (
+            right("h: RangeStake<C, T>(asset, origin, base, mid, hi, Frac::half(), region)"),
+            "P0312",
+        ),
+        (
+            right("other: CellId, h: RangeStake<C, T>(asset, other, base, mid, hi, f, region)"),
+            "P0312",
+        ),
+        (
+            right("other: Addr, h: RangeStake<C, T>(asset, origin, other, mid, hi, f, region)"),
+            "P0312",
+        ),
+        (
+            src.replace("Deed<C>::join(a, b)", "Deed<C>::join(b, a)"),
+            "P0312",
+        ),
+        (
+            src.replace("Deed<C>::join(a, b)", "Deed<C>::join(a, a)"),
+            "P0310",
+        ),
+        (
+            src.replace(
+                "order: @(out.state === append(l.state, h.state))",
+                "order: @(out.state === append(h.state, l.state))",
+            ),
+            "P0312",
+        ),
+        ("use std::mem::RangeStake;\nfn main() {}\n".into(), "P0103"),
+    ] {
+        assert_ne!(bad, src);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && !msg.contains("P0900") && msg.contains(code),
+            "wanted {code} for {bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_commit_accounts_for_the_entire_spare_range() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("commit.prvb", s);
+        w.run(&["check", "commit.prvb", "--chapter13"])
+    };
+    let library = include_str!("../../../../std/mem/mem.prvb");
+    let (_, range) = library.split_once("perm RangeStake<").unwrap();
+    let (range, _) = range.split_once("logic fn full_append").unwrap();
+    let src = format!(
+        r#"use std::logical::{{List, len, append, len_append, map_list, len_map}};
+use std::perm::{{Charter, Asset, Deed}};
+use std::partial::Slot;
+use std::mem::{{Addr, CellId, Frac}};
+
+#[derive(!Discard)]
+perm RangeStake<{range}"#
+    );
+    let ok = check(&src);
+    assert!(ok.status.success(), "{}", text(&ok));
+    for (before, after, code) in [
+        (
+            "clear: @(vacant<T>(tail))",
+            "clear: @(vacant<T>(occupied<T>(values)))",
+            "P0312",
+        ),
+        (
+            "ready: @(r.state === append(occupied<T>(values), tail))",
+            "ready: @(r.state === append(tail, occupied<T>(values)))",
+            "P0312",
+        ),
+        (
+            "r: RangeStake<C, T>(asset, origin, base, lo, hi, 1, region)",
+            "r: RangeStake<C, T>(asset, origin, base, lo, hi, Frac::half(), region)",
+            "P0312",
+        ),
+        (
+            "let mid = lo + len(values);",
+            "let mid = lo + len(values) + 1;",
+            "P0312",
+        ),
+        (
+            "let before = occupied<T>(values);",
+            "let before = tail;",
+            "P0312",
+        ),
+        (
+            "let spare = mark_vacant_range(region, h, _);",
+            "let spare = mark_vacant_range(region, l, _);",
+            "P0310",
+        ),
+        (
+            "let occupied_len = full_length<T>(values);",
+            "let occupied_len = len_append(tail, tail);",
+            "P0312",
+        ),
+        (
+            "exact: @(added.values === values)",
+            "exact: @(added.values === append(values, values))",
+            "P0312",
+        ),
+        (
+            "empty: @(vacant<T>(storage.state))\n) -> VacantRangeStake",
+            "empty: @(0 === 0)\n) -> VacantRangeStake",
+            "P0312",
+        ),
+    ] {
+        let bad = src.replace(before, after);
+        assert_ne!(bad, src);
+        let out = check(&bad);
+        let msg = text(&out);
+        if before.starts_with("let occupied_len") || before.starts_with("let before") {
+            assert!(msg.contains("the proof bound to `cut`"), "{msg}");
+        } else if before.starts_with("ready:") {
+            assert!(msg.contains("the proof bound to `end`"), "{msg}");
+        }
+
+        assert!(
+            !out.status.success() && !msg.contains("P0900") && msg.contains(code),
+            "wanted {code} after changing {before} to {after}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_spare_suffix_checks_every_outer_slot() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("suffix.prvb", s);
+        w.run(&["check", "suffix.prvb", "--chapter13"])
+    };
+    let library = include_str!("../../../../std/mem/mem.prvb");
+    let (_, body) = library.split_once("logic fn vacant<T:").unwrap();
+    let (body, _) = body.split_once("\n}\n").unwrap();
+    let cases = r#"
+logic fn vacant_nil<T: ?Discard>() -> @(vacant<T>(List::Nil)) {
+    let end = prove!(vacant<T>(List::Nil) <==> unfold!(vacant<T>(List::Nil)));
+    _
+}
+
+logic fn unused<T: ?Discard>(slot: Snap<Slot<Slot<T>>>, payload: Snap<Slot<T>>,
+    empty: @(matches!(slot, Slot::Empty)), nested: @(matches!(payload, Slot::Empty)))
+    -> @(vacant<Slot<T>>(List::Cons(slot, List::Nil))) {
+    let rest = vacant_nil<Slot<T>>();
+    let step = prove!(vacant<Slot<T>>(List::Cons(slot, List::Nil)) <==>
+        unfold!(vacant<Slot<T>>(List::Cons(slot, List::Nil))));
+    _
+}
+
+logic fn suffix<T: ?Discard>(slot: Snap<Slot<T>>, tail: List<Snap<Slot<T>>>,
+    empty: @(matches!(slot, Slot::Empty)), rest: @(vacant<T>(tail)))
+    -> @(vacant<T>(List::Cons(slot, tail))) {
+    let step = prove!(vacant<T>(List::Cons(slot, tail)) <==> unfold!(vacant<T>(List::Cons(slot, tail))));
+    _
+}
+"#;
+    let src = format!(
+        r#"use std::logical::List;
+use std::partial::Slot;
+logic fn vacant<T:{body}
+}}
+{cases}"#
+    );
+    let ok = check(&src);
+    assert!(ok.status.success(), "{}", text(&ok));
+    for bad in [
+        src.replace(
+            "empty: @(matches!(slot, Slot::Empty)), nested:",
+            "live: @(slot === Slot::Full(payload)), nested:",
+        ),
+        src.replace(", rest: @(vacant<T>(tail))", ""),
+    ] {
+        assert_ne!(bad, src);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && !msg.contains("P0900") && msg.contains("P0312"),
+            "{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_reservation_holds_the_original_block_and_prefix() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("reserve.prvb", s);
+        w.run(&["check", "reserve.prvb", "--chapter13"])
+    };
+    let library = include_str!("../../../../std/mem/mem.prvb");
+    let section = |start: &str, end: &str| {
+        let a = library.find(start).unwrap();
+        let b = a + library[a..].find(end).unwrap();
+        &library[a..b]
+    };
+    let range = section("perm RangeStake<", "logic fn joined_span");
+    let states = section("logic fn snap_full<", "logic fn mark_live_range");
+    let reserve = section("perm ReservedStake<", "logic fn commit_stake");
+    let src = format!(
+        r#"use std::logical::{{List, len, append, map_list, len_map}};
+use std::perm::{{Charter, Asset, Deed}};
+use std::partial::Slot;
+use std::mem::{{Addr, CellId, Frac}};
+use std::alloc::AllocId;
+#[derive(!Discard)]
+{range}
+{states}
+#[derive(!Discard)]
+{reserve}"#
+    );
+    let ok = check(&src);
+    assert!(ok.status.success(), "{}", text(&ok));
+    let modified = src.replace(
+        "    v: VectorStake",
+        "    other: AllocId, alternate: Asset<A>, elsewhere: Addr, another: CellId,\n    v: VectorStake"
+    );
+    let indices = "owner, allocator, heap, origin, base, used, capacity, stride";
+    for (index, replacement, field) in [
+        ("owner", "other", None),
+        ("allocator", "alternate", None),
+        ("origin", "another", None),
+        ("base", "elsewhere", None),
+        ("used", "used + 1", Some("prefix")),
+        ("capacity", "capacity + 1", Some("spare")),
+        ("stride", "stride + 1", None),
+    ] {
+        let changed = indices.replace(index, replacement);
+        let bad = modified.replace(
+            &format!("r: ReservedStake<A, C, T>({indices},"),
+            &format!("r: ReservedStake<A, C, T>({changed},"),
+        );
+        assert_ne!(modified, bad);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success()
+                && msg.contains("P0224")
+                && !msg.contains("P0900")
+                && !msg.contains("$snapshot:"),
+            "changed {index}\n{msg}"
+        );
+        if let Some(child) = field {
+            assert!(
+                msg.contains(&format!("the permission for `{child}`")),
+                "{msg}"
+            );
+        }
+    }
+    let reordered = src.replace(
+        "r.prefix.values === v.prefix.values",
+        "r.prefix.values === append(v.prefix.values, v.prefix.values)",
+    );
+    let out = check(&reordered);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+
+    let (_, slots) = library.split_once("perm BackedPrefix<").unwrap();
+    let (slots, _) = slots.split_once("logic fn restore_slots").unwrap();
+    let restore = section("logic fn restore_slots", "\n}\n");
+    let loan = format!("{src}\n#[derive(!Discard)]\nperm BackedPrefix<{slots}{restore}\n}}\n");
+    let ok = check(&loan);
+    assert!(ok.status.success(), "{}", text(&ok));
+    let returned = "slots: RangeStake<C, T>(heap, origin, base, used, capacity, 1, region)\n)";
+    for (bad, code) in [
+        (
+            loan.replace(returned, &returned.replace("base, used", "base, 0")),
+            "P0224",
+        ),
+        (
+            loan.replace(
+                returned,
+                &returned.replace("capacity, 1", "capacity, Frac::half()"),
+            ),
+            "P0224",
+        ),
+        (
+            loan.replace(
+                "r.spare.state === slots.state",
+                "r.spare.state === append(slots.state, slots.state)",
+            ),
+            "P0312",
+        ),
+        (
+            loan.replace(
+                "used + len(slots.state) === capacity",
+                "used + len(slots.state) === capacity + 1",
+            ),
+            "P0312",
+        ),
+    ] {
+        assert_ne!(bad, loan);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains(code) && !msg.contains("P0900"),
+            "wanted {code}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_named_evidence_must_come_from_the_same_child() {
+    let w = Workspace::new();
+    let src = include_str!("../../elab/tests/permission-interval.prvb");
+    let check = |s: &str| {
+        w.write("child.prvb", s);
+        w.run(&["check", "child.prvb", "--chapter13"])
+    };
+    let ok = check(src);
+    assert!(ok.status.success(), "{}", text(&ok));
+    for bad in [
+        src.replace(
+            "let proof = out.left.right;",
+            "let proof = out.right.right;",
+        ),
+        src.replace("let proof = p.left.right;", "let proof = p.right.right;"),
+    ] {
+        assert_ne!(bad, src);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains("P0312") && !msg.contains("P0900"),
+            "{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_exclusive_cell_conversion_preserves_the_payload() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("cell.prvb", s);
+        w.run(&["check", "cell.prvb", "--chapter13"])
+    };
+    let library = include_str!("../../../../std/mem/mem.prvb");
+    let definition = |start: &str| {
+        let a = library.find(start).unwrap();
+        let b = a + library[a..].find("\n}\n").unwrap();
+        &library[a..b + 3]
+    };
+    let mut src = String::from(
+        "use std::perm::{Charter, Asset, Deed};\nuse std::partial::Slot;\nuse std::mem::{Addr, CellId, Frac};\n",
+    );
+    for name in [
+        "perm CellStorage<",
+        "logic fn exchange_cell_stake<",
+        "perm LiveStake<",
+        "logic fn mark_live_stake<",
+    ] {
+        if name.starts_with("perm ") {
+            src.push_str("#[derive(!Discard)]\n");
+        }
+        src.push_str(definition(name));
+    }
+    src.push_str(
+        library
+            .lines()
+            .find(|l| l.starts_with("logic fn snap_full<"))
+            .unwrap(),
+    );
+    src.push('\n');
+    src.push_str(definition("logic fn open_slot_cell<"));
+    src.push_str(definition("logic fn finish_slot_cell<"));
+    let ok = check(&src);
+    assert!(ok.status.success(), "{}", text(&ok));
+    for (before, after, code) in [
+        (
+            "_full: @(s.value === snap_full<T>(value))",
+            "_full: @(matches!(s.value, Slot::Empty))",
+            "P0312",
+        ),
+        (
+            "s: LiveStake<C, T>(asset, id, addr, 1, cell)",
+            "s: LiveStake<C, T>(asset, id, addr, Frac::half(), cell)",
+            "P0224",
+        ),
+        (
+            "s: LiveStake<C, Slot<T>>(asset, id, addr, 1, slots)",
+            "s: LiveStake<C, Slot<T>>(asset, id, addr, Frac::half(), slots)",
+            "P0224",
+        ),
+        (
+            "value: Snap<T>, _full: @(s.value === snap_full<T>(value)),",
+            "value: Snap<T>,",
+            "P0312",
+        ),
+        (
+            "value: Snap<T>, _full: @(s.value === snap_full<T>(value))",
+            "value: Snap<T>, other: Snap<T>, _full: @(s.value === snap_full<T>(other))",
+            "P0312",
+        ),
+        (
+            "s: LiveStake<C, Slot<T>>(asset, id, addr, 1, slots),",
+            "other: CellId, s: LiveStake<C, Slot<T>>(asset, other, addr, 1, slots),",
+            "P0312",
+        ),
+    ] {
+        let bad = src.replace(before, after);
+        assert_ne!(bad, src);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && !msg.contains("P0900") && msg.contains(code),
+            "wanted {code} for {after}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_projects_only_its_own_proof() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("evidence.prvb", s);
+        w.run(&["check", "evidence.prvb", "--chapter13"])
+    };
+    let source = include_str!("../../elab/tests/borrowed-evidence.prvb");
+    let out = check(source);
+    assert!(out.status.success(), "{}", text(&out));
+    let two = source.replace(
+        "(w: &Live<T>(id, addr))",
+        "(w: &Live<T>(id, addr), other: &Live<T>(id, addr))",
+    );
+    let siblings = source.replace(
+        "(w: &Vacant<T>(id, addr))",
+        "(w: &Vacant<T>(id, addr), other: &Vacant<T>(id, addr))",
+    );
+    for bad in [
+        siblings.replace("# (w.tag)", "# (other.tag)"),
+        siblings.replace(
+            "read_empty(&w.storage, w.tag)",
+            "read_empty(&w.storage, other.tag)",
+        ),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success()
+                && msg.contains("P0312")
+                && msg.contains("same permission")
+                && !msg.contains("P0900"),
+            "{bad}\n{msg}"
+        );
+    }
+    for bad in [
+        two.replace("    w.full", "    other.full"),
+        two.replace("Slot::Full(w.value)", "Slot::Full(other.value)"),
+        source.replace("Slot::Full(w.value)", "Slot::Empty"),
+        source.replace(
+            "matches!(s.state, Slot::Empty)",
+            "matches!(s.state, Slot::Full(_))",
+        ),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains("P0312") && !msg.contains("P0900"),
+            "{bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_wrappers_keep_the_inner_permission() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("wrapped.prvb", s);
+        w.run(&["check", "wrapped.prvb", "--chapter13"])
+    };
+    let source = storage_charter()
+        + r#"
+#[derive(!Discard)]
+perm Stamp<T: ?Discard>(a: Asset<Piece>) {
+    slot: Snap<T>, state: Piece, authority: Deed<Piece>(a, state)
+}
+#[derive(!Discard)]
+perm Shell<T: ?Discard>(a: Asset<Piece>) { storage: Stamp<T>(a) }
+logic fn seal<T: ?Discard, a: Asset<Piece>>(s: Stamp<T>(a)) -> Shell<T>(a) {
+    Shell { storage: s }
+}
+logic fn reveal<T: ?Discard, a: Asset<Piece>>(r: Shell<T>(a)) -> Stamp<T>(a) {
+    let Shell { storage } = r;
+    storage
+}
+logic fn relay<T: ?Discard, a: Asset<Piece>>(r: Shell<T>(a)) -> Shell<T>(a) { r }
+#[derive(!Discard)]
+perm Envelope<T: ?Discard>(a: Asset<Piece>) { inner: Shell<T>(a) }
+logic fn pass<T: ?Discard, a: Asset<Piece>>(e: Envelope<T>(a)) -> Envelope<T>(a) {
+    let Envelope { inner } = e;
+    let forwarded = relay(inner);
+    Envelope { inner: forwarded }
+}
+logic fn send<a: Asset<Piece>>(s: Envelope<u64>(a)) -> Envelope<u64>(a) { pass(s) }
+"#;
+    let storage = r#"use std::mem::{CellId, Addr};
+use std::partial::Slot;
+#[derive(!Discard)]
+perm Storage<T: ?Discard>(id: CellId, addr: Addr) { value: Snap<Slot<T>> }
+#[derive(!Discard)]
+perm Wrapper<T: ?Discard>(id: CellId, addr: Addr) { storage: Storage<T>(id, addr) }
+logic fn wrap<T: ?Discard, id: CellId, addr: Addr>(s: Storage<T>(id,addr)) -> Wrapper<T>(id,addr) {
+    Wrapper { storage: s }
+}
+logic fn unwrap<T: ?Discard, id: CellId, addr: Addr>(s: Wrapper<T>(id,addr)) -> Storage<T>(id,addr) {
+    let Wrapper { storage } = s;
+    storage
+}
+"#;
+    let recovery = format!(
+        "{storage}{}",
+        r#"
+logic fn recover<T: ?Discard, id: CellId, addr: Addr>(
+    s: Wrapper<T>(id,addr), other: &Wrapper<T>(id,addr)
+) -> (p: Storage<T>(id,addr), saved: @(snap!(p) === snap!(s.storage))) {
+    let Wrapper { storage } = s;
+    (storage, _)
+}
+"#
+    );
+    for good in [source.as_str(), storage, &recovery] {
+        let out = check(good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    for (bad, code) in [
+        (
+            recovery.replace("snap!(s.storage)", "snap!(other.storage)"),
+            "P0312",
+        ),
+        (
+            source
+                .replace(
+                    "fn seal<T: ?Discard,",
+                    "fn seal<T: ?Discard, b: Asset<Piece>,",
+                )
+                .replacen("-> Shell<T>(a)", "-> Shell<T>(b)", 1),
+            "P0224",
+        ),
+        (
+            source.replace(
+                "let Shell { storage } = r;",
+                "let Shell { storage } = r; let Shell { storage: spare } = r;",
+            ),
+            "P0310",
+        ),
+        (
+            source.replace("-> Envelope<u64>(a)", "-> Envelope<usize>(a)"),
+            "P0200",
+        ),
+        (
+            storage
+                .replace("fn wrap<T: ?Discard,", "fn wrap<T: ?Discard, j: CellId,")
+                .replace("-> Wrapper<T>(id,addr)", "-> Wrapper<T>(j,addr)"),
+            "P0224",
+        ),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{code}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_rewrite_keeps_the_bound_on_the_same_index() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("bounds.prvb", s);
+        w.run(&["check", "bounds.prvb", "--chapter13"])
+    };
+    let src = r#"use std::logical::{List, get_at, len};
+logic fn head<T>(x: T, xs: List<T>, h: @(0 < len(List::Cons(x, xs))))
+    -> @(get_at(List::Cons(x, xs), 0, h) === x) { _ }
+
+logic fn first<T>(x: T, xs: List<T>, i: Nat, h: @(i === 0))
+    -> @(forall |p: @(i < len(List::Cons(x, xs)))| get_at(List::Cons(x, xs), i, p) === x) {
+    rewrite i => 0 using h;
+    |p: @(i < len(List::Cons(x, xs)))| { _ }
+}
+"#;
+    for good in [
+        src.to_owned(),
+        src.replace(
+            "|p: @(i < len(List::Cons(x, xs)))| { _ }",
+            "|p| head(x, xs, p)",
+        ),
+    ] {
+        let out = check(&good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    let wrong = src.replace("i === 0", "i === 1");
+    for bad in [
+        wrong.replace("rewrite i => 0 using h", "rewrite i => 0"),
+        wrong.replace("i => 0", "i => 1"),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{bad}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_closure_checks_bounds_inside_the_goal() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("closure.prvb", s);
+        w.run(&["check", "closure.prvb", "--chapter13"])
+    };
+    let src = r#"fn identity<T: ?Discard>(a: &[T]) {
+    let same: @(forall |i: Nat| i < a.len() ==> snap!(a[i]) === snap!(a[i])) =
+        |i: Nat, h: @(i < a.len())| {
+            let current = prove!(snap!(a[i]) === snap!(a[i]));
+            _
+        };
+}
+"#;
+    success(check(src));
+    // Reflexivity does not excuse either out-of-bounds subscript.
+    // A bound for a second slice also cannot prove equal contents.
+    for bad in [
+        src.replace("i < a.len()", "i <= a.len()"),
+        src.replace(
+            "(a: &[T])",
+            "(a: &[T], b: &[T]) needs(@(a.len() === b.len()))",
+        )
+        .replace("=== snap!(a", "=== snap!(b"),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{bad}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_proofs_retain_the_goal_in_both_if_branches() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("choice.prvb", s);
+        w.run(&["check", "choice.prvb", "--chapter13"])
+    };
+    let src = r#"logic fn pick(n: Nat, x: Nat, y: Nat) -> Nat {
+    if n === 0 { x } else { y }
+}
+
+logic fn selected(n: Nat, x: Nat, y: Nat) -> @(pick(n, x, y) === x || pick(n, x, y) === y) {
+    let definition = prove!(pick(n, x, y) === unfold!(pick(n, x, y)));
+    if n === 0 { _ } else { _ }
+}
+logic fn nonnegative(n: Nat) -> @(0 <= n) {
+    if n === 0 { _ } else {
+        let positive = prove(0 < n);
+        _
+    }
+}
+"#;
+    let out = check(src);
+    assert!(out.status.success(), "{}", text(&out));
+    for wrong in ["n === 0", "0 < n"] {
+        let out = check(&src.replace("0 <= n", wrong));
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_empty_intervals_keep_both_endpoints() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("interval.prvb", s);
+        w.run(&["check", "interval.prvb", "--chapter13"])
+    };
+    let src = r#"use std::mem::{Ptr, UninitRange};
+fn carry<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize)
+    needs(UninitRange<T>(p.addr, lo, hi))
+    gives(UninitRange<T>(p.addr, lo, hi)) {}
+fn relay(p: Ptr<u32>)
+    needs(UninitRange<u32>(p.addr, 1, 3))
+    gives(UninitRange<u32>(p.addr, 1, 3)) { carry<u32>(p, 1, 3); }
+"#;
+    for good in [
+        src.to_owned(),
+        src.replace(
+            "carry<u32>(p, 1, 3);",
+            "let start: usize = 1; let x = start; let y: usize = 3; carry<u32>(p, x, y);",
+        ),
+        src.replace("1, 3", "1, 1"),
+        src.replace(
+            "relay(p: Ptr<u32>)",
+            "relay(p: Ptr<u32>, x: usize, y: usize)",
+        )
+        .replace("1, 3", "x, y"),
+    ] {
+        let out = check(&good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    for bad in [
+        src.replace(
+            "carry<u32>(p, 1, 3);",
+            "let x: usize = 2; let y: usize = 4; carry<u32>(p, x, y);",
+        ),
+        src.replace("carry<u32>(p, 1, 3)", "carry<u32>(p, 2, 4)"),
+        src.replace("carry<u32>(p, 1, 3)", "carry<u32>(p, 1, 4)"),
+        src.replace("relay(p:", "relay(q: Ptr<u32>, p:")
+            .replace("carry<u32>(p,", "carry<u32>(q,"),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains("P0224"),
+            "{bad}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_owner_keeps_the_permission_with_the_pointer() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("owner.prvb", s);
+        w.run(&["check", "owner.prvb", "--chapter13"])
+    };
+    let owner = r#"use std::mem::{Ptr, Uninit};
+#[derive(!Discard)]
+struct Owner<T: ?Discard> { ptr: Ptr<T>, empty: Uninit<T>(ptr.addr) }
+fn wrap<T: ?Discard>(p: Ptr<T>, s: Uninit<T>(p.addr)) -> Owner<T> {
+    Owner { empty: s, ptr: p }
+}
+fn relay<T: ?Discard>(v: Owner<T>) -> Owner<T> {
+    let Owner { ptr: q, empty: c } = v;
+    wrap<T>(q, c)
+}
+"#;
+    success(check(owner));
+    let implicit = r#"fn claim(p: Ptr<u32>) -> Owner<u32> needs(cell: Uninit<u32>(p.addr)) {
+    Owner { ptr: p, empty: cell }
+}"#;
+    success(check(&format!("{owner}{implicit}")));
+    let loans = r#"fn see(p: Ptr<u32>, c: &Uninit<u32>(p.addr)) {}
+fn edit(p: Ptr<u32>, c: &mut Uninit<u32>(p.addr)) {}
+fn use_owner(v: &mut Owner<u32>) {
+    see(v.ptr, &v.empty);
+    edit(v.ptr, &mut v.empty);
+    see(v.ptr, &v.empty);
+}"#;
+    success(check(&format!("{owner}{loans}")));
+    for (bad, expected) in [
+        (
+            r#"fn change(v: &mut Owner<u32>, q: Ptr<u32>) { v.ptr = q; }"#,
+            "P0313",
+        ),
+        (
+            r#"fn see(p: Ptr<u32>, c: &Uninit<u32>(p.addr)) {}
+fn wrong(v: &Owner<u32>, q: Ptr<u32>) { see(q, &v.empty); }"#,
+            "P0224",
+        ),
+        (
+            r#"fn conflict(p: Ptr<u32>, c: &mut Uninit<u32>(p.addr), d: &Uninit<u32>(p.addr)) {}
+fn overlap(v: &mut Owner<u32>) { conflict(v.ptr, &mut v.empty, &v.empty); }"#,
+            "P0307",
+        ),
+        (
+            r#"fn twice(p: Ptr<u32>, s: Uninit<u32>(p.addr)) -> (Owner<u32>, Owner<u32>) {
+    let a = Owner { ptr: p, empty: s };
+    let b = Owner { ptr: p, empty: s };
+    (a, b)
+}"#,
+            "P0310",
+        ),
+        (
+            r#"fn steal(p: Ptr<u32>, s: &Uninit<u32>(p.addr)) -> Owner<u32> {
+    Owner { ptr: p, empty: s }
+}"#,
+            "P0224",
+        ),
+        (
+            r#"fn swap(p: Ptr<u32>, q: Ptr<u32>, s: Uninit<u32>(p.addr)) -> Owner<u32>
+    needs(@(p.addr === q.addr)) {
+    Owner { ptr: q, empty: s }
+}"#,
+            "P0224",
+        ),
+        (
+            r#"fn replace(v: Owner<u32>, q: Ptr<u32>) -> Owner<u32> {
+    let Owner { ptr: p, empty: c } = v;
+    Owner { ptr: q, empty: c }
+}"#,
+            "P0224",
+        ),
+        (
+            r#"fn again(v: Owner<u32>) -> (Owner<u32>, Owner<u32>) {
+    let Owner { ptr, empty } = v;
+    (Owner { ptr, empty }, Owner { ptr, empty })
+}"#,
+            "P0310",
+        ),
+    ] {
+        let out = check(&format!("{owner}{bad}"));
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(expected) && !why.contains("P09"),
+            "{bad}\n{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_proofs_follow_their_owners_and_fields() {
+    let w = Workspace::new();
+    let owner = r#"#[derive(!Discard)]
+perm Claim<T: ?Discard>(row: Nat) { saved: Nat, data: Snap<T>, check: @(saved === row) }
+#[derive(!Discard)]
+struct Header<T: ?Discard> { n: u32, first: Claim<T>(n), m: u32, second: Claim<T>(m) }
+"#;
+    let check = |body: &str| {
+        w.write("proof.prvb", format!("{owner}{body}"));
+        w.run(&["check", "proof.prvb", "--chapter13"])
+    };
+    success(check(
+        r#"fn same<T: ?Discard>(h: &Header<T>)
+    gives(@(h.first.saved === h.n), @(h.second.saved === h.m), @(snap!(h) === snap!(h))) {
+    let proof = h.first.check;
+}
+fn specialized(h: &Header<u32>) gives(@(h.second.saved === h.m)) {}"#,
+    ));
+    for other in ["h.m", "another.n"] {
+        let out = check(&format!(
+            "fn wrong(h: &Header<u32>, another: &Header<u32>) gives(@(h.first.saved === {other})) {{}}"
+        ));
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && !why.contains("P09"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_cell_permissions_preserve_identity_and_privacy() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("cell.prvb", s);
+        w.run(&["check", "cell.prvb", "--chapter13"])
+    };
+    let out = check(
+        r#"use std::mem::{Ptr, Uninit, PointsTo, Frac};
+fn carry<T: ?Discard>(p: Ptr<T>) needs(Uninit<T>(p.addr)) gives(Uninit<T>(p.addr)) {}
+fn relay(p: Ptr<u32>) needs(Uninit<u32>(p.addr)) gives(Uninit<u32>(p.addr)) { carry<u32>(p); }
+logic fn observe<T: ?Discard, f: Frac>(p: Ptr<T>, c: &PointsTo<T>(p.addr, f)) -> Snap<T> { c.value }
+"#,
+    );
+    assert!(out.status.success(), "{}", text(&out));
+
+    // Even if two addresses are equal, their logical cells can differ.
+    for (source, code) in [
+        (
+            r#"use std::mem::{Ptr, Uninit};
+fn switch(p: Ptr<u32>, q: Ptr<u32>) needs(s: Uninit<u32>(p.addr), @(p.addr === q.addr))
+    gives(Uninit<u32>(q.addr)) {}
+"#,
+            "P0224",
+        ),
+        (
+            r#"use std::mem::{Ptr, Uninit};
+fn duplicate(p: Ptr<u32>) needs(Uninit<u32>(p.addr))
+    gives(Uninit<u32>(p.addr), Uninit<u32>(p.addr)) {}
+"#,
+            "P0224",
+        ),
+        (
+            r#"use std::mem::{Ptr, PointsTo};
+logic fn lose(p: Ptr<u32>, cell: PointsTo<u32>(p.addr, 1)) {}
+"#,
+            "P0311",
+        ),
+        (
+            r#"use std::mem::{Ptr, PointsTo};
+logic fn expose(p: Ptr<u32>, cell: PointsTo<u32>(p.addr, 1)) -> PointsTo<u32>(p.addr, 1) {
+    let PointsTo {value, storage, full} = cell;
+    PointsTo {value, storage, full}
+}
+"#,
+            "P0204",
+        ),
+        (
+            r#"use std::mem::{Ptr, PointsTo};
+logic fn swap(p: Ptr<u32>, q: Ptr<u32>, cell: PointsTo<u32>(p.addr, 1)) -> PointsTo<u32>(q.addr, 1) {
+    cell
+}
+"#,
+            "P0224",
+        ),
+    ] {
+        let out = check(source);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{source}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_generic_pointer_in_logic_and_permission_steps() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("address.prvb", s);
+        w.run(&["check", "address.prvb", "--chapter13"])
+    };
+    let proof = r#"use std::mem::{Ptr, Addr};
+logic fn address<T: ?Discard>(p: Ptr<T>) -> Addr { p.addr }
+fn copy(p: Ptr<u32>) -> (q: Ptr<u32>)
+   gives(@(address<u32>(p) === address<u32>(q)))
+{ p }
+"#;
+    let steps = r#"use std::mem::{Ptr, Addr};
+#[derive(!Discard)]
+perm Receipt(index: Addr) { held: Nat }
+logic fn step<T: ?Discard>(p: Ptr<T>, r: Receipt(p.addr)) -> Receipt(p.addr) { r }
+logic fn relay(p: Ptr<u32>, r: Receipt(p.addr)) -> Receipt(p.addr) {
+    step(p, r)
+}
+"#;
+    for good in [
+        proof.to_owned(),
+        proof
+            .replace("fn copy(", "fn copy<U: ?Discard>(")
+            .replace("u32", "U"),
+        proof
+            .replace("Ptr<T>", "Ptr<(T, bool)>")
+            .replace("Ptr<u32>", "Ptr<(u32, bool)>"),
+        steps.to_owned(),
+        steps
+            .replace("fn relay(", "fn relay<U: ?Discard>(")
+            .replace("u32", "U"),
+    ] {
+        let out = check(&good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    for (bad, code) in [
+        (
+            steps
+                .replace("fn relay(", "fn relay(q: Ptr<u32>, ")
+                .replace("step(p, r)", "step(q, r)"),
+            "P0224",
+        ),
+        (
+            proof
+                .replace("fn copy(", "fn copy(other: Ptr<u32>, ")
+                .replace("{ p }", "{ other }"),
+            "P0312",
+        ),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{bad}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_cannot_hide_a_linear_field_in_a_discardable_wrapper() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("ticket.prvb", s);
+        w.run(&["check", "ticket.prvb", "--chapter13"])
+    };
+    let good = r#"#[derive(!Discard)]
+perm Ticket() { value: Nat }
+#[derive(!Discard)]
+perm Boxed() { held: Ticket }
+logic fn pass(t: Boxed) -> Boxed { t }
+"#;
+    for ok in [good.to_owned(), good.replace("#[derive(!Discard)]\n", "")] {
+        let out = check(&ok);
+        assert!(out.status.success(), "{ok}\n{}", text(&out));
+    }
+    let weak = good.replace("#[derive(!Discard)]\nperm Boxed", "perm Boxed");
+    for bad in [
+        weak.split("logic fn").next().unwrap().to_owned(),
+        weak + "logic fn seal(t: Ticket) -> Boxed { Boxed { held: t } }\nfn lose(_b: Boxed) {}",
+    ] {
+        let out = check(&bad);
+        let why = text(&out);
+        assert!(
+            !out.status.success()
+                && why.contains("P0216")
+                && why.contains("`Boxed` holds the linear permission `held`")
+                && why.contains("add `#[derive(!Discard)]` to `Boxed`")
+                && !why.contains("P0900"),
+            "{bad}\n{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_proofs_follow_the_owned_state() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("proof.prvb", s);
+        w.run(&["check", "proof.prvb", "--chapter13"])
+    };
+    let source = r#"#[derive(!Discard)]
+perm Storage(i: Nat) { value: Nat }
+#[derive(!Discard)]
+perm Live(i: Nat) { val: Nat, storage: Storage(i), full: @(storage.value === val) }
+logic fn certify(s: Storage(2), h: @(s.value === 1)) -> Live(2) {
+    Live { val: 1, storage: s, full: h }
+}
+logic fn same(live: Live(2)) -> Live(2) {
+    let Live { full: evidence, storage: held, val: state } = live;
+    Live { val: state, storage: held, full: evidence }
+}
+logic fn expose(live: Live(2)) -> (s: Storage(2), h: @(s.value === live.val)) {
+    let Live { storage, full, val } = live;
+    (storage, full)
+}
+logic fn again(l: Live(2)) -> Live(2) {
+    let a = l;
+    let saved = a.val;
+    let (storage, full) = expose(a);
+    Live { val: saved, storage: storage, full: full }
+}
+"#;
+    for good in [source.to_owned(), source.replace("full: h", "full: _")] {
+        let out = check(&good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    for (bad, why) in [
+        (source.replace("val: 1,", "val: 0,"), "proof for `full`"),
+        (source.replace("val: state,", "val: 1,"), "proof for `full`"),
+        (source.replace("val: saved,", "val: 2,"), "proof for `full`"),
+        (source.replace("=== live.val", "=== 0"), "promised result"),
+        (
+            source
+                .replace("full: h", "full: _")
+                .replace(", h: @(s.value === 1)", ""),
+            "no fact in scope",
+        ),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success()
+                && msg.contains("P0312")
+                && msg.contains(why)
+                && !msg.contains("P0900")
+                && !msg.contains("::new")
+                && !msg.contains("::open"),
+            "{bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_proof_distinguishes_empty_and_full_slots() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("tag.prvb", s);
+        w.run(&["check", "tag.prvb", "--chapter13"])
+    };
+    let source = r#"use std::partial::Slot;
+#[derive(!Discard)]
+perm Storage<T: ?Discard>(id: Nat) { value: Snap<Slot<T>> }
+#[derive(!Discard)]
+perm Wrapped<T: ?Discard>(id: Nat) {
+    storage: Storage<T>(id),
+    tag: @(matches!(storage.value, Slot::Empty))
+}
+logic fn wrap<T: ?Discard, id: Nat>(s: Storage<T>(id), h: @(matches!(s.value, Slot::Empty))) -> Wrapped<T>(id) {
+    Wrapped { storage: s, tag: h }
+}
+logic fn relay<T: ?Discard, id: Nat>(v: Wrapped<T>(id)) -> Wrapped<T>(id) {
+    let Wrapped { storage, tag } = v;
+    Wrapped { storage: storage, tag: tag }
+}
+"#;
+    for good in [
+        source.to_owned(),
+        source.replace("Slot::Empty", "Slot::Full(_)"),
+    ] {
+        let out = check(&good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    for bad in [
+        source.replace("s.value, Slot::Empty", "s.value, Slot::Full(_)"),
+        source.replace("storage.value, Slot::Empty", "storage.value, Slot::Full(_)"),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success()
+                && msg.contains("P0312")
+                && msg.contains("proof for `tag`")
+                && msg.contains("Wrapped { storage: s, tag: h }")
+                && !msg.contains("P0900"),
+            "{bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_proof_checks_exact_slot_payloads() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("cell.prvb", s);
+        w.run(&["check", "cell.prvb", "--chapter13"])
+    };
+    let source = r#"use std::partial::Slot;
+use std::mem::{CellId, Addr};
+#[derive(!Discard)]
+perm Storage<T: ?Discard>(id: CellId, a: Addr) { state: Snap<Slot<T>> }
+#[derive(!Discard)]
+perm Live<T: ?Discard>(id: CellId, a: Addr) {
+    value: Snap<T>,
+    storage: Storage<T>(id, a),
+    full: @(storage.state === Slot::Full(value))
+}
+logic fn wrap<T: ?Discard, id: CellId, a: Addr>(s: Storage<T>(id, a), v: Snap<T>, h: @(s.state === Slot::Full(v))) -> Live<T>(id, a) {
+    Live { value: v, storage: s, full: h }
+}
+logic fn unwrap<T: ?Discard, id: CellId, a: Addr>(l: Live<T>(id, a))
+  -> (s: Storage<T>(id, a), h: @(s.state === Slot::Full(l.value))) {
+    let Live { value, storage, full } = l;
+    (storage, full)
+}
+"#;
+    let out = check(source);
+    assert!(out.status.success(), "{}", text(&out));
+    for bad in [
+        source.replace(
+            "h: @(s.state === Slot::Full(v))",
+            "h: @(matches!(s.state, Slot::Full(_)))",
+        ),
+        source
+            .replace(" v: Snap<T>, h:", " v: Snap<T>, other: Snap<T>, h:")
+            .replace("value: v, storage", "value: other, storage"),
+        source.replace("Slot::Full(l.value)", "Slot::Empty"),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success()
+                && msg.contains("P0312")
+                && !msg.contains("P0900")
+                && !msg.contains("::new")
+                && !msg.contains("::open"),
+            "{bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_memory_shares_are_exact_checked_indices() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("shares.prvb", s);
+        w.run(&["check", "shares.prvb", "--chapter13"])
+    };
+    let source = r#"use std::mem::Frac;
+#[derive(!Discard)]
+perm Right(f: Frac) { state: Nat }
+logic fn full(x: Right(1)) -> Right(1) { x }
+logic fn read(x: Right(Frac::half())) -> Right(Frac::half()) { x }
+"#;
+    let out = check(source);
+    assert!(out.status.success(), "{}", text(&out));
+    let reject = |bad: &str, code: &str| {
+        let out = check(bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains(code) && !msg.contains("P09"),
+            "{bad}\n{msg}"
+        );
+    };
+    for bad in [
+        source.replace("-> Right(Frac::half())", "-> Right(1)"),
+        source.replace("-> Right(1)", "-> Right(Frac::half())"),
+    ] {
+        reject(&bad, "P0224");
+    }
+    for value in ["0", "2", "-1", "1u32"] {
+        reject(
+            &source.replace("Right(1)", &format!("Right({value})")),
+            "P0200",
+        );
+    }
+    reject(
+        &source.replace("Frac::half()", "Frac { numerator: 1, denominator: 2 }"),
+        "P0204",
+    );
+    reject(
+        r#"#[derive(Logical, Copy)]
+struct Frac { n: Nat }
+#[derive(!Discard)]
+perm Right(f: Frac) { state: Nat }
+logic fn own(x: Right(1)) -> Right(1) { x }
+"#,
+        "P0200",
+    );
+}
+
+#[test]
+fn partial_values_storage_agreement_requires_the_actual_borrowed_pair() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("agreement.prvb", s);
+        w.run(&["check", "agreement.prvb", "--chapter13"])
+    };
+    let source = r#"use std::perm::Fungible;
+#[derive(!Discard)]
+pub perm Seat(row: Nat) { fixed: @(true) }
+impl<row: Nat> Fungible for Seat(row) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+"#;
+    let out = check(source);
+    assert!(out.status.success(), "{}", text(&out));
+    for bad in [
+        source.replace("snap!(b)", "snap!(a)"),
+        source.replace("snap!(a) === snap!(b)", "true"),
+        source.replace("&Self", "&Seat(0)"),
+        source.replace("fixed: @(true)", "stored: Nat"),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains("P0312") && !msg.contains("P09"),
+            "{bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_borrows_only_a_matching_agreed_record() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("borrow.prvb", s);
+        w.run(&["check", "borrow.prvb", "--chapter13"])
+    };
+    let ticket = r#"use std::perm::Fungible;
+use std::mem::{Ptr, Addr};
+#[derive(!Discard)]
+pub perm Ticket<T: ?Discard>(at: Addr) { fixed: @(true) }
+"#;
+    let law = r#"impl<T: ?Discard, at: Addr> Fungible for Ticket<T>(at) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+"#;
+    let client = r#"fn inspect<T: ?Discard>(p: Ptr<T>) needs(&Ticket<T>(p.addr)) {}
+fn relay(x: Ptr<u32>, y: Ptr<u32>)
+    needs(first: &Ticket<u32>(x.addr), second: &Ticket<u32>(y.addr))
+{ inspect(x); }
+"#;
+    let good = format!("{ticket}{law}{client}");
+    let out = check(&good);
+    assert!(out.status.success(), "{}", text(&out));
+    for (bad, expected) in [
+        (format!("{ticket}{client}"), "P0224"),
+        (
+            good.replace("Ticket<u32>(x.addr)", "Ticket<u64>(x.addr)"),
+            "P0224",
+        ),
+        (
+            good.replace("Ticket<u32>(x.addr)", "Ticket<u32>(y.addr)"),
+            "P0224",
+        ),
+        (good.replace("fixed: @(true)", "state: Nat"), "P0312"),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains(expected) && !msg.contains("P09"),
+            "{bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_fixes_the_share_before_search() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("fraction.prvb", s);
+        w.run(&["check", "fraction.prvb", "--chapter13"])
+    };
+    let source = r#"use std::perm::Fungible;
+use std::mem::Frac;
+#[derive(!Discard)]
+pub perm Share(f: Frac) { fixed: @(true) }
+impl<f: Frac> Fungible for Share(f) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+fn inspect<f: Frac>() needs(&Share(f)) {}
+fn relay() needs(&Share(1)) { inspect<1>(); }
+fn half() needs(&Share(Frac::half())) { inspect<{Frac::half()}>(); }
+fn forward<q: Frac>() needs(&Share(q)) { inspect<q>(); }
+"#;
+    let out = check(source);
+    assert!(out.status.success(), "{}", text(&out));
+    for (bad, expected) in [
+        (
+            source.replace("inspect<1>", "inspect"),
+            "write the generic argument f",
+        ),
+        (source.replace("&Share(1)", "&Share(Frac::half())"), "P0224"),
+        (source.replace("inspect<1>", "inspect<2>"), "P0200"),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains(expected) && !msg.contains("P09"),
+            "{bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_conserves_indexed_ownership_across_control_flow() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("transfer.prvb", s);
+        w.run(&["check", "transfer.prvb", "--chapter13"])
+    };
+    let source = r#"use std::perm::Fungible;
+use std::mem::{Ptr, Addr};
+#[derive(!Discard)]
+pub perm Ticket<T: ?Discard>(at: Addr) { fixed: @(true) }
+impl<T: ?Discard, at: Addr> Fungible for Ticket<T>(at) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+logic fn transfer(a: Addr) needs(Ticket<u32>(a)) gives(Ticket<u32>(a)) {}
+logic fn forward(at: Addr) needs(Ticket<u32>(at)) gives(Ticket<u32>(at)) {
+    transfer(at);
+    transfer(at);
+}
+fn pass<T: ?Discard>(p: Ptr<T>) needs(Ticket<T>(p.addr)) gives(Ticket<T>(p.addr)) {}
+fn relay(x: Ptr<u32>, y: Ptr<u32>, flag: bool)
+    needs(first: Ticket<u32>(x.addr), second: Ticket<u32>(y.addr))
+    gives(Ticket<u32>(x.addr), Ticket<u32>(y.addr))
+{
+    if flag { pass(x); } else { pass(y); }
+    while flag { pass(x); }
+    loop {
+        pass(y);
+        if flag { continue; }
+        break;
+    }
+}
+"#;
+    let out = check(source);
+    assert!(out.status.success(), "{}", text(&out));
+    for bad in [
+        source
+            .replace("transfer(at);", "transfer(at); transfer(at);")
+            .replace("needs(Ticket<u32>(at))", "needs(&Ticket<u32>(at))"),
+        source.replace("first: Ticket", "first: &Ticket"),
+        source.replace("gives(Ticket<u32>(x.addr)", "gives(Ticket<u32>(y.addr)"),
+        source.replace("second: Ticket<u32>", "second: Ticket<u64>"),
+        source.replace(
+            "needs(Ticket<T>(p.addr))",
+            "needs(&Ticket<T>(p.addr), Ticket<T>(p.addr))",
+        ),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains("P0224") && !msg.contains("P09"),
+            "{bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_explicit_arguments_fix_indices_and_named_outputs() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("tickets.prvb", s);
+        w.run(&["check", "tickets.prvb", "--chapter13"])
+    };
+    let source = r#"use std::perm::Fungible;
+#[derive(!Discard)]
+pub perm Ticket(row: Nat) { fixed: @(true) }
+impl<row: Nat> Fungible for Ticket(row) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+fn forward() -> u32 needs(Ticket(1), Ticket(2)) gives(left: Ticket(1), right: Ticket(2)) { 7u32 }
+fn inspect<r: Nat>() needs(at: &Ticket(r)) {}
+fn relay() -> u32 needs(Ticket(1), Ticket(2)) gives(Ticket(1), Ticket(2)) {
+    let n # {right: kept} = forward();
+    inspect() # {at: &kept};
+    inspect<2>() # (&kept);
+    n
+}
+"#;
+    for good in [
+        source.to_owned(),
+        source.replace("{right: kept}", "(_, kept)"),
+    ] {
+        let out = check(&good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    for bad in [
+        source.replace("{right: kept}", "{left: kept}"),
+        source.replace("{right: kept}", "(kept, _)"),
+        source.replace("inspect<2>", "inspect<1>"),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains("P0224") && !msg.contains("P09"),
+            "{bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_erases_steps_among_runtime_statements() {
+    let w = Workspace::new();
+    let source = include_str!("../../../../perf/partial/steps.prvb");
+    let executable = format!("{source}\nfn main() -> u32 {{ erased_step(5) }}\n");
+    w.write("steps.prvb", executable);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "steps.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "steps",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("steps")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    w.write(
+        "steps.prvb",
+        source.replace("settle(1, fresh)", "settle(1, r)"),
+    );
+    let out = w.run(&["check", "steps.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0310"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_storage_borrowed_deeds_keep_their_parent() {
+    let w = Workspace::new();
+    let source = format!(
+        "{}\n{}",
+        storage_charter(),
+        include_str!("../../elab/tests/borrowed-storage.prvb")
+    );
+    let check = |program: &str| {
+        w.write("stamp.prvb", program);
+        w.run(&["check", "stamp.prvb", "--chapter13"])
+    };
+    success(check(&source));
+    let moved = source.replace(
+        "    authority\n}",
+        "    let _late = Deed<Piece>::validate(&s.authority);\n    authority\n}",
+    );
+    let out = check(&moved);
+    let why = text(&out);
+    assert!(
+        !out.status.success()
+            && why.contains("P0310")
+            && why.contains("already been moved")
+            && !why.contains("P09"),
+        "{why}"
+    );
+}
+
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn partial_values_storage_slot_borrows_the_cell_address() {
+    use proverb_core::chapter13 as c;
+    use proverb_elab::{from_source, from_typed};
+    use proverb_erase::chapter13::{Checked13, Specialization, erase_with};
+    use proverb_resolve::PackageSource;
+    // Compile clients in the memory module, where the sealed names are
+    // visible. The harness supplies the storage after checking and
+    // erasure. No source operation manufactures a heap permission.
+    let mut packages = proverb_resolve::with_std(PackageSource::from_example("fn test() {}"));
+    let mem = packages
+        .iter_mut()
+        .find(|p| p.standard)
+        .unwrap()
+        .files
+        .iter_mut()
+        .find(|(_, t)| t.contains("mem.heap_deed"))
+        .unwrap();
+    mem.1.push_str(
+        r#"
+
+#[derive(!Discard)]
+struct HeldCell<T: ?Discard> {
+    ptr: Ptr<T>,
+    authority: PointsTo<T>(ptr.addr, 1)
+}
+
+fn probe_cycle<T: ?Discard>(p: Ptr<T>, value: T)
+    -> (out: T)
+    needs(s: Uninit<T>(p.addr))
+    gives(Uninit<T>(p.addr), @(snap!(out) === snap!(value))) {
+    let (mut storage, clear) = unpack_empty(s);
+    let saved = snap!(value);
+    write_slot<T>(p, value, &mut storage);
+    let (filled, proof) = pack_full(storage, saved, _);
+    let cell = HeldCell { ptr: p, authority: filled };
+    let HeldCell { ptr: q, authority: live } = cell;
+    take_owned<T>(q, live)
+}
+
+fn cycle_number(p: Ptr<u32>, value: u32) -> (out: u32)
+    needs(Uninit<u32>(p.addr))
+    gives(Uninit<u32>(p.addr), @(snap!(out) === snap!(value)))
+{ probe_cycle<u32>(p, value) }
+
+fn store_number(p: Ptr<u32>, v: u32, s: &mut Storage<u32>(p.addr, 1))
+    needs(@(matches!(s.state, Slot::Empty)))
+{ write_slot<u32>(p, v, &mut s); }
+
+fn load_number<f: Frac>(p: Ptr<u32>, s: &Storage<u32>(p.addr, f)) -> u32
+    needs(@(matches!(s.state, Slot::Full(_))))
+{ read_slot<u32, f>(p, &s) }
+
+fn edit_number(p: Ptr<u32>, v: u32, s: &mut Storage<u32>(p.addr, 1))
+    needs(@(matches!(s.state, Slot::Full(_))))
+    gives(@(final!(s).state === Slot::Full(snap!(v))))
+{ edit_slot<u32>(p, &mut s) = v; }
+
+fn take_number(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1)) -> u32
+    needs(@(matches!(s.state, Slot::Full(_))))
+{ take_slot<u32>(p, &mut s) }
+
+fn probe_shared<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &StorageRange<T>(p.addr, lo, hi, f)) -> (r: &[Slot<T>])
+    needs(@(lo <= hi))
+    gives(@(lo + r.len() === hi), @(r.len() === len(s.state)),
+          @(forall |i: Nat| i < len(s.state) ==> snap!(r[i]) === s.state[i]))
+{ storage_slice<T, f>(p, lo, hi, &s) }
+
+fn probe_exclusive<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &mut StorageRange<T>(p.addr, lo, hi, 1)) -> (r: &mut [Slot<T>])
+    needs(@(lo <= hi))
+    gives(@(lo + r.len() === hi), @(r.len() === len(s.state)),
+          @(forall |i: Nat| i < len(s.state) ==> snap!(r[i]) === s.state[i]),
+          @(final!(r).len() === r.len()), @(final!(r).len() === len(final!(s).state)),
+          @(forall |i: Nat| i < len(final!(s).state) ==> final!(s).state[i] === snap!(final!(r)[i])))
+{ storage_slice_mut<T>(p, lo, hi, &mut s) }
+fn probe_offset(p: Ptr<u32>, s: &mut StorageRange<u32>(p.addr, 1, 2, 1)) -> (r: &mut [Slot<u32>])
+    gives(@(1 + r.len() === 2), @(r.len() === len(s.state)),
+          @(forall |i: Nat| i < len(s.state) ==> snap!(r[i]) === s.state[i]),
+          @(final!(r).len() === r.len()), @(final!(r).len() === len(final!(s).state)),
+          @(forall |i: Nat| i < len(final!(s).state) ==> final!(s).state[i] === snap!(final!(r)[i])))
+{ probe_exclusive<u32>(p, 1, 2, &mut s) }
+
+fn probe_load<f: Frac>(p: Ptr<u32>, s: &StorageRange<u32>(p.addr, 1, 2, f)) -> (r: &[Slot<u32>])
+    gives(@(1 + r.len() === 2), @(r.len() === len(s.state)),
+          @(forall |i: Nat| i < len(s.state) ==> snap!(r[i]) === s.state[i]))
+{ probe_shared<u32, f>(p, 1, 2, &s) }
+
+fn probe_write<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &mut StorageRange<T>(p.addr, lo, hi, 1), i: usize, x: T)
+    needs(@(lo <= hi), @(i < len(s.state)), @(matches!(s.state[i], Slot::Empty)))
+    gives(@(i < len(final!(s).state)), @(final!(s).state[i] === Slot::Full(snap!(x))))
+{
+    let slots = &mut storage_slice_mut<T>(p, lo, hi, &mut s);
+    slots[i].write(x);
+}
+
+fn probe_take<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &mut StorageRange<T>(p.addr, lo, hi, 1), i: usize) -> (x: T)
+    needs(@(lo <= hi), @(i < len(s.state)), @(matches!(s.state[i], Slot::Full(_))))
+    gives(@(i < len(final!(s).state)), @(matches!(final!(s).state[i], Slot::Empty)),
+          @(s.state[i] === Slot::Full(snap!(x))))
+{
+    let slots = &mut storage_slice_mut<T>(p, lo, hi, &mut s);
+    slots[i].take()
+}
+
+fn probe_read<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &StorageRange<T>(p.addr, lo, hi, f), i: usize) -> (x: &T)
+    needs(@(lo <= hi), @(i < len(s.state)), @(matches!(s.state[i], Slot::Full(_))))
+    gives(@(s.state[i] === Slot::Full(snap!(x))))
+{
+    storage_slice<T, f>(p, lo, hi, &s)[i].get()
+}
+
+// The actual callers start from the descriptions of the entire
+// interval. Neither caller supplies a pointwise slot tag.
+fn store_at(p: Ptr<u32>, s: &mut StorageRange<u32>(p.addr, 1, 2, 1), i: usize, x: u32)
+    needs(@(i < len(s.state)), @(s.state === empty_slots<u32>(len(s.state))))
+{ write_empty_slot_at<u32>(p, 1, 2, i, x, &mut s); }
+
+fn load_at<f: Frac>(p: Ptr<u32>, s: &Range<u32>(p.addr, 1, 2, f), i: usize) -> u32
+    needs(@(i < len(s.values)))
+{ read_live_slot_at<u32, f>(p, 1, 2, i, &s) }
+
+fn live_view<f: Frac>(p: Ptr<u32>, s: &Range<u32>(p.addr, 1, 2, f)) -> (r: &[u32])
+    gives(@(r.len() === len(s.values)),
+          @(forall |i: Nat| i < len(s.values) ==> snap!(r[i]) === s.values[i]))
+{ read_live_slice<u32, f>(p, 1, 2, &s) }
+
+fn edit_by_index(p: Ptr<u32>, s: &mut StorageRange<u32>(p.addr, 1, 2, 1), i: usize, x: u32)
+    needs(@(i < len(s.state)),
+          @(forall |j: Nat| j < len(s.state) ==> matches!(s.state[j], Slot::Full(_))))
+    gives(@(i < len(final!(s).state)), @(final!(s).state[i] === Slot::Full(snap!(x)))) {
+    edit_full_slice<u32>(p, 1, 2, &mut s)[i] = x;
+}
+
+fn take_at(p: Ptr<u32>, s: &mut StorageRange<u32>(p.addr, 1, 2, 1), i: usize) -> u32
+    needs(@(i < len(s.state)), @(matches!(s.state[i], Slot::Full(_))))
+{ probe_take<u32>(p, 1, 2, &mut s, i) }
+
+fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p.addr, lo, hi, f)) -> usize
+    needs(@(lo <= hi))
+{ probe_shared<(), f>(p, lo, hi, &s).len() }
+"#,
+    );
+    let resolved = proverb_resolve::resolve(packages);
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    for (file, info) in resolved.world.files.iter().zip(&checked.files) {
+        if file.text.contains("mem.heap_deed") {
+            assert!(info.diags.is_empty(), "{:?}", info.diags);
+        }
+    }
+    let mut st = c::new_store();
+    let env = from_source::std_env(&mut st, &resolved, &checked, 64).unwrap();
+    let declarations = proverb_types::typed_out::emit_std_named(&resolved, &checked)
+        .into_iter()
+        .filter_map(|(_, _, d)| d.ok())
+        .filter(|d| {
+            d.path_of(d.path).starts_with("std::mem::impl#")
+                || matches!(
+                    d.path_of(d.path),
+                    "std::logical::List"
+                        | "std::logical::len"
+                        | "std::logical::get"
+                        | "std::mem::Uninit"
+                        | "std::logical::map_list"
+                        | "std::mem::UninitRange"
+                        | "std::logical::len_map"
+                        | "std::logical::len_cons"
+                        | "std::logical::map_cons"
+                        | "std::logical::to_nat"
+                        | "std::logical::get_at"
+                        | "std::logical::get_map"
+                        | "std::logical::predecessor"
+                        | "std::logical::get_cons_succ"
+                        | "std::logical::get_cons_at_succ"
+                        | "std::logical::get_cons_positive"
+                        | "std::logical::get_cons_zero"
+                        | "std::logical::get_cons_first"
+                        | "std::mem::Range"
+                        | "std::mem::snap_full"
+                        | "std::mem::occupied"
+                        | "std::mem::full_length"
+                        | "std::mem::occupied_at"
+                        | "std::mem::empty_slots_at"
+                        | "std::mem::empty_state_at"
+                        | "std::mem::occupied_state_at"
+                        | "std::mem::empty_slot_at"
+                        | "std::mem::full_slot_at"
+                        | "std::mem::write_empty_slot_at"
+                        | "std::mem::read_slot_at"
+                        | "std::mem::read_live_slot_at"
+                        | "std::mem::read_live_slice"
+                        | "std::mem::edit_full_slice"
+                        | "std::partial::get_mut"
+                        | "std::partial::get"
+                        | "std::mem::empty_slots"
+                        | "std::mem::snap_empty"
+                        | "std::mem::countdown"
+                        | "std::mem::matching_empty_slots"
+                        | "std::mem::pack_empty_range"
+                        | "std::mem::unpack_empty_range"
+                        | "std::mem::PointsTo"
+                        | "std::mem::pack_empty"
+                        | "std::mem::pack_full"
+                        | "std::mem::unpack_empty"
+                        | "std::mem::unpack_full"
+                        | "std::mem::read_owned"
+                        | "std::mem::take_owned"
+                        | "std::mem::HeapDeed"
+                        | "std::mem::Frac"
+                        | "std::mem::whole_share"
+                        | "std::mem::Storage"
+                        | "std::mem::storage_ref"
+                        | "std::mem::storage_slice"
+                        | "std::mem::storage_slice_mut"
+                        | "std::mem::StorageRange"
+                        | "std::mem::HeapRangeDeed"
+                        | "std::mem::probe_shared"
+                        | "std::mem::probe_exclusive"
+                        | "std::mem::probe_offset"
+                        | "std::mem::probe_load"
+                        | "std::mem::probe_large"
+                        | "std::mem::probe_write"
+                        | "std::mem::probe_read"
+                        | "std::mem::probe_take"
+                        | "std::mem::store_at"
+                        | "std::mem::load_at"
+                        | "std::mem::live_view"
+                        | "std::mem::edit_by_index"
+                        | "std::mem::take_at"
+                        | "std::mem::storage_mut"
+                        | "std::mem::write_slot"
+                        | "std::mem::take_slot"
+                        | "std::mem::read_slot"
+                        | "std::mem::edit_slot"
+                        | "std::mem::edit_number"
+                        | "std::partial::Slot::get_mut"
+                        | "std::partial::Slot"
+                        | "std::partial::Slot::write"
+                        | "std::partial::Slot::take"
+                        | "std::partial::Slot::finish"
+                        | "std::partial::Slot::get"
+                        | "std::mem::cycle_number"
+                        | "std::mem::HeldCell"
+                        | "std::mem::probe_cycle"
+                        | "std::mem::store_number"
+                        | "std::mem::load_number"
+                        | "std::mem::take_number"
+                )
+        })
+        .collect::<Vec<_>>();
+    let (p, _) = from_typed::elaborate_program_with_origins(&mut st, &env, &declarations).unwrap();
+    let mut p = p.after(c::prelude());
+    from_typed::fill_holes(&mut st, &mut p).unwrap();
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    let w = Workspace::new();
+    for policy in [
+        Specialization::AlwaysSpecialize,
+        Specialization::AlwaysShare,
+    ] {
+        let mut ir = erase_with(&checked, proverb_target::Target::host(), policy, 1).unwrap();
+        // The external test only needs a scalar ABI. Provide one local
+        // backing array in the test IR. Its middle cell starts empty.
+        use proverb_erase::{
+            Arg, Function, Index, Local, LocalId, Mode, Op, Operand, Overflow, Param, Place, Proj,
+            Stmt, StmtId, Type, TypeId, Value,
+        };
+        let id = |name: &str| {
+            ir.functions
+                .iter()
+                .position(|f| f.name == format!("std::mem::{name}"))
+                .unwrap()
+        };
+        let (store, load, take) = (id("store_number"), id("load_number"), id("take_number"));
+        let edit = id("edit_number");
+        let cycle = id("cycle_number");
+        let (put, get, pop) = (id("store_at"), id("load_at"), id("take_at"));
+        let whole = id("live_view");
+        let change = id("edit_by_index");
+        // The slice needs just the pointer. Indexed clients also pass
+        // an index and the write passes its payload.
+        // A mapped list or bound proof must not survive specialization.
+        for (func, count) in [(put, 3), (get, 2), (pop, 2), (whole, 1), (change, 3)] {
+            assert_eq!(
+                ir.functions[func].params.len(),
+                count,
+                "{}",
+                ir.functions[func].name
+            );
+        }
+        for name in [
+            "std::logical::get_map",
+            "std::logical::map_list",
+            "std::mem::empty_slots",
+            "std::mem::occupied",
+        ] {
+            assert!(ir.functions.iter().all(|f| f.name != name), "{name}");
+        }
+        let (region, view, large) = (id("probe_offset"), id("probe_load"), id("probe_large"));
+        let slice = ir.functions[region].result;
+        assert_eq!(slice, ir.functions[view].result);
+        let Type::Slice(element) = ir.types[slice.0] else {
+            panic!("the slice descriptor must outlive its callee")
+        };
+        let Type::Enum(slot) = ir.types[element.0] else {
+            panic!("expected Slot")
+        };
+        let word = ir.functions[large].result;
+        let zptr = ir.functions[large].locals[ir.functions[large].params[0].local.0].ty;
+        let Type::Pointer(zero) = ir.types[zptr.0] else {
+            panic!("expected pointer")
+        };
+        let u = ir.functions[load].result;
+        let live = ir.functions[whole].result;
+        assert_eq!(ir.types[live.0], Type::Slice(u));
+        let pointer = ir.functions[store].locals[ir.functions[store].params[0].local.0].ty;
+        let mut intern = |ty: Type| {
+            if let Some(i) = ir.types.iter().position(|t| *t == ty) {
+                return TypeId(i);
+            }
+            let i = TypeId(ir.types.len());
+            ir.types.push(ty);
+            i
+        };
+        let a = intern(Type::Array(u, 3));
+        let b = intern(Type::Bool);
+        let locals = [
+            u,
+            a,
+            pointer,
+            ir.functions[store].result,
+            u,
+            u,
+            b,
+            pointer,
+            slice,
+            slice,
+            u,
+            word,
+            zero,
+            zptr,
+            word,
+            u,
+            u,
+            u,
+            live,
+            word,
+            u,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, ty)| Local {
+            name: format!("local{i}"),
+            ty,
+        })
+        .collect();
+        let l = |i| Place::local(LocalId(i));
+        let elem = |i| l(1).then(Proj::Element(Index::Literal(i)));
+        let ptr = || Arg::Value(Operand::Read(l(2)));
+        let at = |i| l(i).then(Proj::Element(Index::Literal(0)));
+        let size = |n| Operand::Integer {
+            bits: 64,
+            signed: false,
+            value: proverb_erase::IntegerValue::Unsigned(n),
+        };
+        let base = || Arg::Value(Operand::Read(l(7)));
+        let mut body = vec![
+            Stmt::Assign(elem(0), Value::Use(Operand::U32(77))),
+            Stmt::Assign(elem(2), Value::Use(Operand::U32(88))),
+            Stmt::Assign(l(2), Value::Address(elem(1))),
+            Stmt::Assign(
+                l(17),
+                Value::Call(cycle, vec![ptr(), Arg::Value(Operand::Read(l(0)))]),
+            ),
+            Stmt::Assign(
+                l(3),
+                Value::Call(store, vec![ptr(), Arg::Value(Operand::Read(l(0)))]),
+            ),
+            Stmt::Assign(l(4), Value::Call(load, vec![ptr()])),
+            Stmt::Assign(
+                l(3),
+                Value::Call(edit, vec![ptr(), Arg::Value(Operand::U32(1234567))]),
+            ),
+            Stmt::Assign(l(5), Value::Call(take, vec![ptr()])),
+            // A returned slice must still point into the middle cell
+            // after the callee's frame is gone. It spans only [1,2).
+            Stmt::Assign(l(7), Value::Address(elem(0))),
+            // First exercise only source-checked indexed clients.
+            // Taking the value empties the cell for the descriptor test.
+            Stmt::Assign(
+                l(3),
+                Value::Call(
+                    put,
+                    vec![base(), Arg::Value(size(0)), Arg::Value(Operand::Read(l(0)))],
+                ),
+            ),
+            Stmt::Assign(l(15), Value::Call(get, vec![base(), Arg::Value(size(0))])),
+            // Inspect the descriptor after its callee returns and
+            // before the middle cell is emptied.
+            Stmt::Assign(l(18), Value::Call(whole, vec![base()])),
+            Stmt::Assign(l(19), Value::Len(l(18), 64)),
+            Stmt::Assign(l(20), Value::Use(Operand::Read(at(18)))),
+            Stmt::Assign(
+                l(3),
+                Value::Call(
+                    change,
+                    vec![
+                        base(),
+                        Arg::Value(size(0)),
+                        Arg::Value(Operand::U32(456789)),
+                    ],
+                ),
+            ),
+            Stmt::Assign(l(16), Value::Call(pop, vec![base(), Arg::Value(size(0))])),
+            Stmt::Assign(l(8), Value::Call(region, vec![base()])),
+            Stmt::Assign(l(11), Value::Len(l(8), 64)),
+            Stmt::Assign(at(8), Value::Enum(slot, 1, vec![Operand::Read(l(0))])),
+            Stmt::Assign(l(9), Value::Call(view, vec![base()])),
+            Stmt::Assign(
+                l(10),
+                Value::Use(Operand::Read(at(9).then(Proj::Payload {
+                    variant: 1,
+                    field: 0,
+                }))),
+            ),
+            Stmt::Assign(l(13), Value::Address(l(12))),
+        ];
+        // At stride zero these lengths need no backing bytes. Exercise
+        // the full target width, including an empty interval at a high index.
+        for count in [0, (1u128 << 32) + 5] {
+            let lo = (1u128 << 32) + 2;
+            body.push(Stmt::Assign(
+                l(14),
+                Value::Call(
+                    large,
+                    vec![
+                        Arg::Value(Operand::Read(l(13))),
+                        Arg::Value(size(lo)),
+                        Arg::Value(size(lo + count)),
+                    ],
+                ),
+            ));
+            body.push(Stmt::Assign(
+                l(6),
+                Value::Prim(Op::Eq, Overflow::Checked, Operand::Read(l(14)), size(count)),
+            ));
+            body.push(Stmt::Assert(Operand::Read(l(6))));
+        }
+        for (place, expected) in [
+            (l(4), Operand::Read(l(0))),
+            (l(10), Operand::Read(l(0))),
+            (l(11), size(1)),
+            (l(15), Operand::Read(l(0))),
+            (l(16), Operand::U32(456789)),
+            (l(17), Operand::Read(l(0))),
+            (l(19), size(1)),
+            (l(20), Operand::Read(l(0))),
+            (elem(1), Operand::Read(l(0))),
+            (elem(0), Operand::U32(77)),
+            (elem(2), Operand::U32(88)),
+        ] {
+            body.push(Stmt::Assign(
+                l(6),
+                Value::Prim(Op::Eq, Overflow::Checked, Operand::Read(place), expected),
+            ));
+            body.push(Stmt::Assert(Operand::Read(l(6))));
+        }
+        body.push(Stmt::Return(Operand::Read(l(5))));
+        let block = StmtId(body.len());
+        body.push(Stmt::Block((0..body.len()).map(StmtId).collect()));
+        ir.functions.push(Function {
+            name: "probe".into(),
+            linkage: proverb_core::Linkage::Export("test_cell".into()),
+            params: vec![Param {
+                local: LocalId(0),
+                mode: Mode::Value,
+            }],
+            result: u,
+            locals,
+            statements: body,
+            body: Some(block),
+        });
+        w.write(
+            "probe.c",
+            r#"#include <stdint.h>
+extern uint32_t test_cell(uint32_t);
+int main(void) {
+    for (uint32_t i=0; i<100; ++i) {
+        uint32_t v = i * 2654435761u;
+        if (test_cell(v)!=1234567u) return 1;
+    }
+    return 0;
+}
+"#,
+        );
+        let options = proverb_codegen::Options::default();
+        let c_source = proverb_backend_c::emit(&ir, &options).unwrap();
+        w.write("slots.c", c_source);
+        for optimize in [false, true] {
+            let level = if optimize { "-O2" } else { "-O0" };
+            success(
+                Command::new("cc")
+                    .current_dir(&w.0)
+                    .args([level, "probe.c", "slots.c", "-o", "probe"])
+                    .output()
+                    .unwrap(),
+            );
+            success(Command::new(w.0.join("probe")).output().unwrap());
+
+            let llvm = proverb_backend_llvm::emit(
+                &ir,
+                &options,
+                &proverb_backend_llvm::NativeOptions {
+                    optimize,
+                    retain_ir: false,
+                },
+            )
+            .unwrap();
+            let cl = proverb_backend_cranelift::emit(
+                &ir,
+                &options,
+                &proverb_backend_cranelift::NativeOptions {
+                    optimize,
+                    retain_ir: false,
+                },
+            )
+            .unwrap();
+            for object in [llvm.object, cl.object] {
+                w.write("slots.o", object);
+                success(
+                    Command::new("cc")
+                        .current_dir(&w.0)
+                        .args(["-no-pie", "probe.c", "slots.o", "-o", "probe"])
+                        .output()
+                        .unwrap(),
+                );
+                success(Command::new(w.0.join("probe")).output().unwrap());
+            }
+        }
+    }
 }

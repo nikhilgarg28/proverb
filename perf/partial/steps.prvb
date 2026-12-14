@@ -1,0 +1,22 @@
+// A linear receipt exercises erased construction, borrowing, transfer
+// and consumption inside a runtime function. It grants no memory access.
+#[derive(!Discard)]
+perm Receipt(row: Nat) { fixed: @(true) }
+
+logic fn issue(row: Nat) -> Receipt(row) {
+    Receipt { fixed: _ }
+}
+logic fn observe(row: Nat, r: &Receipt(row)) {}
+logic fn transfer(row: Nat, r: Receipt(row)) -> Receipt(row) { r }
+logic fn settle(row: Nat, r: Receipt(row)) {
+    let Receipt { fixed: _proof } = r;
+}
+pub extern fn erased_step(x: u32) -> u32 {
+    let r = issue(1);
+    observe(1, &r);
+    let result = x.wrapping_add(7u32);
+    let fresh = transfer(1, r);
+    settle(1, fresh);
+    result
+}
+pub extern fn erased_step_direct(x: u32) -> u32 { x.wrapping_add(7u32) }

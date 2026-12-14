@@ -44,6 +44,8 @@ pub(crate) enum RTy {
     Never,
     /// A logical type: nothing at run time.
     Erased,
+    /// A length contributes to a specialization key, never to its ABI.
+    ConstLen(u64),
     /// The member table of a trait: a function pointer per runtime member,
     /// of the shared ABI (`body::thunk_abi`).
     Table(String),
@@ -59,7 +61,7 @@ impl RTy {
     }
 
     pub(crate) fn is_runtime(&self) -> bool {
-        !matches!(self, RTy::Erased)
+        !matches!(self, RTy::Erased | RTy::ConstLen(_))
     }
 }
 
@@ -117,6 +119,7 @@ impl fmt::Display for RTy {
                 write!(f, ") -> {r}")
             }
             RTy::Never => f.write_str("!"),
+            RTy::ConstLen(n) => write!(f, "{n}"),
             RTy::Erased => f.write_str("_"),
             RTy::Table(t) => write!(f, "table {t}"),
             RTy::Record(n) => write!(f, "record {n}"),
@@ -272,6 +275,14 @@ impl Cx<'_> {
         .impl_at_types(recv, i, args)
     }
 
+    /// A union with no declared destructor has no runtime tag to
+    /// dispatch on. Core requires explicit selection of any non-plain
+    /// payload. A generic type record still carries its layout.
+    pub(crate) fn untagged_no_drop(&self, t: &Ty) -> bool {
+        matches!(t, Ty::Named { name, .. }
+            if self.enums.get(name.as_str()).is_some_and(|d| d.union && d.drop.is_none()))
+    }
+
     /// Core's classes over the program's declarations, at closed types.
     pub(crate) fn classes(&self) -> c::kernel::Classes<'_> {
         c::kernel::Classes {
@@ -339,6 +350,10 @@ impl Cx<'_> {
             // Erasure with member tables (`core.any.dyn`, `gen.any.compile`)
             // is a later slice.
             Ty::Any { .. } => return Err(unsupported("a trait value")),
+            Ty::ConstLen {
+                len: Len::Lit { n },
+            } => RTy::ConstLen(*n),
+            Ty::ConstLen { .. } => return Err(unsupported("an open length argument")),
             Ty::Logical { .. } => RTy::Erased,
         })
     }

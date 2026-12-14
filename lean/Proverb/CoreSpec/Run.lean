@@ -238,6 +238,68 @@ def dropFnOf (P : Kernel.Program) : Kernel.Ty → Option (String × List Kernel.
     | _, _ => none
   | _ => none
 
+/-- No payload bytes are read. Only the interpreter represents Empty
+with a tag. A nested slot gets one outer tag, never a live inner slot. -/
+partial def emptyCells (P : Kernel.Program) (a : Kernel.Ty) : M (List Cell) := do
+  if let .named "std::partial::Slot" [t] [] := a then
+    return .tag 0 :: List.replicate (← sizeM P t) .empty
+  if let .array x (.lit n) := a then
+    if n == 0 then return []
+    return (List.replicate n (← emptyCells P x)).flatten
+  let some xs := fieldsOf P a | stuck "an unknown companion"
+  return (← xs.mapM (fun f => emptyCells P f.2)).flatten
+
+/-- The source interpreter keeps the logical union tag. Unlike the
+native representation it must insert or check each tag, in field order.
+The result includes the cells after the converted subobject. -/
+partial def convertCells (P : Kernel.Program) (opening : Bool) (a b : Kernel.Ty)
+    (cs : List Cell) : M (List Cell × List Cell) := do
+  if let .named "std::partial::Slot" [t] [] := a then
+    unless t == b do stuck "slot of a different payload"
+    let n ← sizeM P b
+    if opening then return (.tag 1 :: cs.take n, cs.drop n)
+    let .tag 1 :: rest := cs | stuck "an empty slot at finish"
+    return (rest.take n, rest.drop n)
+  let children ← match a, b with
+    | .array x (.lit n), .array y (.lit m) => do
+      unless n == m do stuck "different array lengths"
+      pure (List.replicate n (x,y))
+    | _, _ => do
+      let some xs := fieldsOf P a | stuck "an unknown companion"
+      let some ys := fieldsOf P b | stuck "an unknown product"
+      unless xs.map Prod.fst == ys.map Prod.fst do stuck "different fields"
+      pure ((xs.map Prod.snd).zip (ys.map Prod.snd))
+  let mut rows := []
+  let mut rest := cs
+  for (x,y) in children do
+    let (part, tail) ← convertCells P opening x y rest
+    rest := tail
+    rows := part :: rows
+  return (rows.reverse.flatten, rest)
+
+/-- Logical union tags occupy cells in the interpreter. Bind the
+payloads in the original block without copying, in declaration order. -/
+partial def viewAt (P : Kernel.Program) (l : Loc) (a b : Kernel.Ty) : M Binding := do
+  if let some [("Empty", []), ("Full", [t])] := variantsOf P a then
+    unless t == b do stuck "view of a different payload"
+    let [.tag 1] ← readCells l 1 | stuck "a hole in a view"
+    return .at ⟨l.block, l.off+1⟩ b none
+  let pairs ← match a, b with
+    | .array x (.lit m), .array y (.lit n) => do
+      unless m == n do stuck "view changed the length"
+      pure (List.replicate n (x,y))
+    | _, _ => do
+      let some xs := fieldsOf P a | stuck "no companion fields"
+      let some ys := fieldsOf P b | stuck "no product fields"
+      unless xs.map Prod.fst == ys.map Prod.fst do stuck "view changed the field order"
+      pure ((xs.map Prod.snd).zip (ys.map Prod.snd))
+  let mut off := l.off
+  let mut bs := []
+  for (x,y) in pairs do
+    bs := (← viewAt P ⟨l.block, off⟩ x y) :: bs
+    off := off + (← sizeM P x)
+  return .parts bs.reverse b
+
 mutual
 
 /-- The location a place P denotes, with its type (`core.dyn.steps`: an
@@ -252,16 +314,30 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
     | none => stuck s!"{x} is not a static"
   | .field p f => do
     match ← place P fr p with
+    | .at l (.array U (.lit n)) _ => do
+      let some i := f.toNat? | stuck "invalid array component"
+      if i ≥ n then stuck "array component out of bounds"
+      let stride ← sizeM P U
+      pure (.at ⟨l.block, l.off + i * stride⟩ U none)
     | .at l T _ => do
       let (off, U) ← component P T f
       pure (.at ⟨l.block, l.off + off⟩ U none)
-    | .parts bs _ =>
+    | .parts bs T =>
+      if let .named .. := T then
+        let some fs := fieldsOf P T | stuck "unknown record"
+        let some b := ((fs.map Prod.fst).zip bs).lookup f | stuck "unknown field"
+        return b
       match f.toNat?.bind (bs[·]?) with
       | some b => pure b
       | none => stuck s!"no component P {f}"
   | .elem p o _ => do
-    let .at l T len ← place P fr p | stuck "an element of a tuple of places"
+    let b ← place P fr p
     let i ← asNat (← operand P fr o)
+    if let .parts bs T := b then
+      unless T matches .array .. | .slice .. do stuck "an element of a tuple of places"
+      let some item := bs[i]? | stuck "an element out of bounds"
+      return item
+    let .at l T len := b | stuck "an element of a tuple of places"
     let (U, n) ← match T, len with
       | .array U (.lit n), _ => pure (U, n)
       | .slice U, some n => pure (U, n)
@@ -271,9 +347,16 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
     let s ← sizeM P U
     pure (.at ⟨l.block, l.off + i * s⟩ U none)
   | .range p lo hi _ => do
-    let .at l T len ← place P fr p | stuck "a range of a tuple of places"
+    let base ← place P fr p
     let a ← asNat (← operand P fr lo)
     let b ← asNat (← operand P fr hi)
+    if let .parts bs T := base then
+      let U ← match T with
+        | .array U _ | .slice U => pure U
+        | _ => stuck "a range of a tuple of places"
+      if a > b || b > bs.length then stuck "a range out of bounds"
+      return .parts ((bs.drop a).take (b-a)) (.slice U)
+    let .at l T len := base | stuck "a range of a tuple of places"
     let (U, n, slice) ← match T, len with
       | .array U (.lit n), _ => pure (U, n, CTy.slice U)
       | .slice U, some n => pure (U, n, CTy.slice U)
@@ -310,8 +393,7 @@ partial def write (P : Kernel.Program) : Binding → List Cell → M Unit
     let mut rest := cs
     for b in bs do
       let n ← match b with
-        | .at _ T _ => sizeM P T
-        | .parts .. => stuck "a tuple of places inside one"
+        | .at _ T _ | .parts _ T => sizeM P T
       write P b (rest.take n)
       rest := rest.drop n
 
@@ -465,12 +547,43 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     let n ← sizeM P ty
     pure ((.tag i :: payload) ++ List.replicate (n - 1 - payload.length) .empty)
   | .tuple os | .array _ os => do return (← os.mapM (operand P fr)).flatten
+  | .partialEmpty ty => emptyCells P (close P fr ty)
+  | .partible o ty proof => do
+    let t ← match ty with
+      | .param _ => pure ty
+      | .assoc _ _ [t] _ => pure t
+      | _ => stuck "a missing Partible parameter"
+    let a := close P fr (.assoc partibleTrait "Partial" [t] [])
+    let b := close P fr t
+    let (converted, rest) ← convertCells P proof.isNone a b (← operand P fr o)
+    unless rest.isEmpty do stuck "unconsumed cells after conversion"
+    pure converted
+  | .slotArray o ty proof => do
+    let cs ← operand P fr o
+    let .array elem (.lit count) := close P fr ty | stuck "an open slot array"
+    let width ← sizeM P elem
+    let mut rest := cs
+    let mut parts := []
+    for _ in [:count] do
+      if proof.isSome then
+        let .tag 1 :: payload := rest | stuck "an empty slot at finish"
+        parts := payload.take width :: parts
+        rest := payload.drop width
+      else
+        parts := (.tag 1 :: rest.take (width - 1)) :: parts
+        rest := rest.drop (width - 1)
+    pure parts.reverse.flatten
   | .repeated o n => do
     let cs ← operand P fr o
-    pure ((List.replicate n cs).flatten)
+    let .lit count := n.subst fr.types | stuck "an open array length"
+    pure ((List.replicate count cs).flatten)
+  | .constLen n => do
+    let .lit count := n.subst fr.types | stuck "an open const usize"
+    pure [.int count]
   | .len p => do
     match ← place P fr p with
-    | .at _ (.array _ (.lit n)) _ => pure [.int n]
+    | .at _ (.array _ (.lit n)) _ | .parts _ (.array _ (.lit n)) => pure [.int n]
+    | .parts bs (.slice _) => pure [.int bs.length]
     | .at _ _ (some n) => pure [.int n]
     | _ => stuck "the length of a value P that is not an array"
   | .replace p o => do
@@ -498,7 +611,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     exec P fr s
   | .anyHold _ _ _ _ _ s => exec P fr s
   | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s => exec P fr s
+  | .repack _ _ s | .pack _ _ s | .select _ _ _ s => exec P fr s
   -- `clear p` (RFC 0032) ends a plain value: nothing to do at run time.
   | .clear _ s => exec P fr s
   | .release x _ s => exec P { fr with names := fr.names.filter (·.1 != x) } s
@@ -510,6 +623,16 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
   | .hold x _ p _ s => do
     let b ← place P fr p
     exec P { fr with names := (x, b) :: fr.names } s
+  | .view x _ p ty _ _ s => do
+    let .at l a len ← place P fr p | stuck "view of a split place"
+    let b := close P fr ty
+    let view ← match a,b,len with
+      | .slice x, .slice y, some n => do
+        let .parts bs _ ← viewAt P l (.array x (.lit n)) (.array y (.lit n))
+          | stuck "expected elements of a slice"
+        pure (.parts bs b)
+      | _,_,_ => viewAt P l a b
+    exec P { fr with names := (x, view) :: fr.names } s
   | .holdCall x f args _ _ _ s => do
     match ← call P fr f args with
     | some (.retPlaces [b]) => exec P { fr with names := (x, b) :: fr.names } s

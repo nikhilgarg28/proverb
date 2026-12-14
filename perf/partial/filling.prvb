@@ -1,0 +1,49 @@
+use std::partial::{Slot, finish};
+
+struct Filling<T: Copy> { data: [Slot<T>; 2], len: usize }
+
+impl<T: Copy> Filling<T> {
+    fn new() -> (b: Filling<T>)
+        gives(@(b.len === 0usize), @(matches!(b.data[0], Slot::Empty)),
+              @(matches!(b.data[1], Slot::Empty)))
+    { Filling { data: [Slot::Empty, Slot::Empty], len: 0 } }
+
+    fn first(self, x: T) -> (b: Filling<T>)
+        needs(@(self.len === 0usize), @(matches!(self.data[0], Slot::Empty)),
+              @(matches!(self.data[1], Slot::Empty)))
+        gives(@(b.len === 1usize), @(matches!(b.data[0], Slot::Full(_))),
+              @(b.data[0] === Slot::Full(x)), @(matches!(b.data[1], Slot::Empty)))
+    {
+        let mut data = self.data;
+        data[0].write(x);
+        Filling { data, len: 1 }
+    }
+
+    fn second(self, x: T) -> (b: Filling<T>)
+        needs(@(self.len === 1usize), @(matches!(self.data[0], Slot::Full(_))),
+              @(matches!(self.data[1], Slot::Empty)))
+        gives(@(b.len === 2usize), @(matches!(b.data[0], Slot::Full(_))),
+              @(b.data[0] === self.data[0]),
+              @(matches!(b.data[1], Slot::Full(_))),
+              @(b.data[1] === Slot::Full(x)))
+    {
+        let mut data = self.data;
+        data[1].write(x);
+        Filling { data, len: 2 }
+    }
+
+    fn complete(self) -> (xs: [T; 2])
+        needs(@(self.len === 2usize), @(matches!(self.data[0], Slot::Full(_))),
+              @(matches!(self.data[1], Slot::Full(_))))
+        gives(@(self.data[0] === Slot::Full(xs[0])),
+              @(self.data[1] === Slot::Full(xs[1])))
+    { finish<[Slot<T>; 2], [T; 2]>(self.data) }
+}
+
+fn main() -> u32 {
+    let empty: Filling<u32> = Filling::new();
+    let prefix = empty.first(2);
+    let full = prefix.second(7);
+    let ys = full.complete();
+    ys[0].wrapping_mul(10).wrapping_add(ys[1])
+}

@@ -1,3 +1,4 @@
+use super::placement::{aggregate_views, copy_input, direct_scalars, unused_copies};
 use super::{Decl, Job, Kind, Shared};
 use crate::abi::{self, Abi, Pass};
 use cranelift_codegen::ir::condcodes::IntCC;
@@ -12,12 +13,237 @@ struct Value {
     ty: TypeId,
     value: ir::Value,
 }
+/// The verified helper constructs a one-field untagged value, writes
+/// the whole destination and returns unit. Forward checks that the
+/// field occupies the entire representation. A scalar argument is read
+/// before the store, even when it came from the same address.
+fn payload_write(p: &Program, forward: &proverb_codegen::forward::Forward, f: &Function) -> bool {
+    if f.linkage.is_internal()
+        && let [
+            Param {
+                local: dst,
+                mode: Mode::Mutable,
+            },
+            Param {
+                local: src,
+                mode: Mode::Value,
+            },
+        ] = f.params.as_slice()
+        && let Some(id) = f.body
+        && let Stmt::Block(block) = &f.statements[id.0]
+        && let [pack, write, end, ret] = block.as_slice()
+        && let Stmt::Assign(tmp, value @ proverb_erase::Value::Enum(..)) = &f.statements[pack.0]
+        && let Some(Operand::Read(field)) = forward.input(value)
+        && let Stmt::Assign(out, proverb_erase::Value::Use(Operand::Read(input))) =
+            &f.statements[write.0]
+        && let Stmt::End(ended) = &f.statements[end.0]
+        && let Stmt::Return(Operand::Unit) = &f.statements[ret.0]
+        && let Some(local) = tmp.as_local()
+    {
+        local == *ended
+            && local != *src
+            && local != *dst
+            && tmp == input
+            && field.as_local() == Some(*src)
+            && out.as_local() == Some(*dst)
+            && abi::scalar(p, f.locals[src.0].ty).is_some()
+    } else {
+        false
+    }
+}
+
+/// A wrapper that only passes the indexed destination and scalar
+/// payload to a verified store. Require the complete block, including
+/// the fate of the call's unit result, so checks and effects stay live.
+fn indexed_payload_write(
+    p: &Program,
+    forward: &proverb_codegen::forward::Forward,
+    f: &Function,
+) -> bool {
+    let [
+        Param {
+            local: dst,
+            mode: Mode::Mutable,
+        },
+        Param {
+            local: ix,
+            mode: Mode::Value,
+        },
+        Param {
+            local: src,
+            mode: Mode::Value,
+        },
+    ] = f.params.as_slice()
+    else {
+        return false;
+    };
+    if !f.linkage.is_internal() || p.types[f.result.0] != Type::Unit {
+        return false;
+    }
+    let Some(body) = f.body else { return false };
+    let Stmt::Block(block) = &f.statements[body.0] else {
+        return false;
+    };
+    let [write, tail @ ..] = block.as_slice() else {
+        return false;
+    };
+    let Stmt::Assign(out, proverb_erase::Value::Call(id, args)) = &f.statements[write.0] else {
+        return false;
+    };
+    let Some(tmp) = out.as_local() else {
+        return false;
+    };
+    if f.params.iter().any(|a| a.local == tmp) {
+        return false;
+    }
+    let [Arg::Mutable(a), Arg::Value(Operand::Read(x))] = args.as_slice() else {
+        return false;
+    };
+    if a.root != Root::Local(*dst)
+        || a.path.as_slice() != [Proj::Element(Index::Local(*ix))]
+        || x.as_local() != Some(*src)
+        || !payload_write(p, forward, &p.functions[*id])
+    {
+        return false;
+    }
+    match tail {
+        [end, ret] => {
+            matches!(f.statements[end.0], Stmt::End(x) if x == tmp)
+                && matches!(f.statements[ret.0], Stmt::Return(Operand::Unit))
+        }
+        [ret] => {
+            matches!(&f.statements[ret.0], Stmt::Return(Operand::Unit))
+                || matches!(&f.statements[ret.0], Stmt::Return(Operand::Read(r)) if r == out)
+        }
+        _ => false,
+    }
+}
+
+/// A parameterless, effect-free constructor of a record whose fields
+/// are literals or arrays of empty untagged union alternatives. Track
+/// only whole locals in one straight-line block. The returned writes
+/// are precisely the fields with live bytes, in declaration order.
+/// The proof depends on the verified body, never on the callee's name.
+fn sparse_record<'a>(p: &Program, f: &'a Function) -> Option<Vec<(usize, &'a Operand)>> {
+    use proverb_erase::Value as V;
+    if !f.linkage.is_internal()
+        || !f.params.is_empty()
+        || !matches!(p.types[f.result.0], Type::Struct(_))
+    {
+        return None;
+    }
+    let Stmt::Block(ids) = &f.statements[f.body?.0] else {
+        return None;
+    };
+    let (last, init) = ids.split_last()?;
+    let Stmt::Return(Operand::Read(out)) = &f.statements[last.0] else {
+        return None;
+    };
+    let out = out.as_local()?;
+    let mut empty = None;
+    let mut array = None;
+    let mut fields = None;
+    for id in init {
+        match &f.statements[id.0] {
+            Stmt::End(x) if *x != out => {
+                if Some(*x) == empty {
+                    empty = None;
+                }
+                if Some(*x) == array {
+                    array = None;
+                }
+            }
+            Stmt::Assign(dst, V::Enum(e, _, values))
+                if values.is_empty() && p.enums[*e].untagged && fields.is_none() =>
+            {
+                empty = Some(dst.as_local()?);
+            }
+            Stmt::Assign(dst, V::ArrayRepeat(Operand::Read(src)))
+                if Some(src.as_local()?) == empty && fields.is_none() =>
+            {
+                array = Some(dst.as_local()?);
+            }
+            Stmt::Assign(dst, V::Struct(_, args))
+                if dst.as_local() == Some(out) && fields.is_none() =>
+            {
+                let mut live = vec![];
+                for (i, arg) in args.iter().enumerate() {
+                    match arg {
+                        Operand::Read(src) if Some(src.as_local()?) == array => (),
+                        Operand::Integer { .. }
+                        | Operand::U32(_)
+                        | Operand::Bool(_)
+                        | Operand::Char(_) => live.push((i, arg)),
+                        _ => return None,
+                    }
+                }
+                if live.len() == args.len() {
+                    return None;
+                }
+                fields = Some(live);
+            }
+            _ => return None,
+        }
+    }
+    fields
+}
+
+/// Recognize only a complete, effect-free wrapper. Match the verified body
+/// rather than a library name. Any additional statement (including a check),
+/// projection, reference parameter or change of operand order keeps the call.
+fn wrapping_op(f: &Function) -> Option<Op> {
+    if !f.linkage.is_internal() {
+        return None;
+    }
+    let [
+        Param {
+            local: x,
+            mode: Mode::Value,
+        },
+        Param {
+            local: y,
+            mode: Mode::Value,
+        },
+    ] = f.params.as_slice()
+    else {
+        return None;
+    };
+    let Stmt::Block(block) = &f.statements[f.body?.0] else {
+        return None;
+    };
+    let [assign, ret] = block.as_slice() else {
+        return None;
+    };
+    let Stmt::Assign(
+        dst,
+        proverb_erase::Value::Prim(
+            op @ (Op::Add | Op::Sub | Op::Mul | Op::Shl | Op::Shr),
+            Overflow::Wrapping,
+            Operand::Read(a),
+            Operand::Read(b),
+        ),
+    ) = &f.statements[assign.0]
+    else {
+        return None;
+    };
+    let Stmt::Return(Operand::Read(result)) = &f.statements[ret.0] else {
+        return None;
+    };
+    (dst.as_local().is_some()
+        && dst == result
+        && a.as_local() == Some(*x)
+        && b.as_local() == Some(*y))
+    .then_some(*op)
+}
+
 struct Lower<'a, 'b> {
     b: FunctionBuilder<'b>,
     shared: &'a Shared<'a>,
     f: &'a Function,
     abi: &'a Abi,
-    locals: Vec<ir::Value>,
+    locals: Vec<Option<ir::Value>>,
+    direct: Vec<Option<TypeId>>,
+    unused: Vec<bool>,
     sret: Option<ir::Value>,
     refs: HashMap<cranelift_module::FuncId, ir::FuncRef>,
     loops: HashMap<usize, (ir::Block, ir::Block)>,
@@ -29,6 +255,29 @@ impl Lower<'_, '_> {
     }
     fn type_id(&self, t: Type) -> TypeId {
         self.shared.type_ids[&t]
+    }
+    fn direct(&self, l: LocalId) -> bool {
+        matches!(self.direct.get(l.0), Some(Some(_)))
+    }
+    fn local(&self, l: LocalId) -> ir::Value {
+        self.locals[l.0].expect("local storage or SSA value assigned before use")
+    }
+    // An alias group can include a by-value parameter whose representative
+    // is an earlier temporary. Whichever is bound first owns the slot.
+    fn allocate(&mut self, l: LocalId, aliases: &[Option<LocalId>]) -> Result<ir::Value> {
+        let mut root = l;
+        while self.locals[root.0].is_none()
+            && let Some(Some(parent)) = aliases.get(root.0)
+        {
+            root = *parent;
+        }
+        let ptr = match self.locals[root.0] {
+            Some(ptr) => ptr,
+            None => self.stack(self.f.locals[root.0].ty)?,
+        };
+        self.locals[root.0] = Some(ptr);
+        self.locals[l.0] = Some(ptr);
+        Ok(ptr)
     }
     fn stack(&mut self, t: TypeId) -> Result<ir::Value> {
         if self.shared.layouts[t.0].size == 0 {
@@ -97,11 +346,22 @@ impl Lower<'_, '_> {
     }
     /// The address of a place and its type.
     fn place(&mut self, place: &Place) -> (ir::Value, TypeId) {
+        let mut path = place.path.as_slice();
         let (mut base, mut ty) = match place.root {
+            Root::Local(l) if self.direct(l) => {
+                let Some((Proj::Deref, rest)) = path.split_first() else {
+                    unreachable!("address of promoted pointer")
+                };
+                path = rest;
+                let Type::Pointer(target) = self.shared.p.types[self.f.locals[l.0].ty.0] else {
+                    unreachable!()
+                };
+                (self.local(l), target)
+            }
             Root::Static(id) => (self.static_address(id), self.shared.p.statics[id].ty),
-            Root::Local(l) => (self.locals[l.0], self.f.locals[l.0].ty),
+            Root::Local(l) => (self.local(l), self.f.locals[l.0].ty),
         };
-        for &proj in &place.path {
+        for &proj in path {
             (base, ty) = match proj {
                 Proj::Deref => {
                     let Type::Pointer(t) = self.shared.p.types[ty.0] else {
@@ -151,8 +411,7 @@ impl Lower<'_, '_> {
                 } else {
                     Place::local(l)
                 };
-                let (address, ty) = self.place(&place);
-                let v = self.load(address, ty).value;
+                let v = self.operand(&Operand::Read(place)).value;
                 if self.b.func.dfg.value_type(v) == types::I64 {
                     v
                 } else {
@@ -164,7 +423,7 @@ impl Lower<'_, '_> {
     fn element(&mut self, base: ir::Value, ty: TypeId, ix: Index) -> (ir::Value, TypeId) {
         let (base, t) = match self.shared.p.types[ty.0] {
             Type::Array(t, _) => (base, t),
-            Type::Slice(t) => (
+            Type::Slice(t) | Type::Pointer(t) => (
                 self.b.ins().load(types::I64, MemFlagsData::new(), base, 0),
                 t,
             ),
@@ -575,6 +834,14 @@ impl Lower<'_, '_> {
                 }
             }
             Operand::Read(ref p) => {
+                if let Some(l) = p.as_local()
+                    && let Some(&Some(ty)) = self.direct.get(l.0)
+                {
+                    return Value {
+                        ty,
+                        value: self.local(l),
+                    };
+                }
                 let (ptr, ty) = self.place(p);
                 self.load(ptr, ty)
             }
@@ -760,6 +1027,13 @@ impl Lower<'_, '_> {
         };
         Ok(value)
     }
+    fn write_record(&mut self, dst: ir::Value, ty: TypeId, fields: &[(usize, &Operand)]) {
+        for &(i, arg) in fields {
+            let value = self.operand(arg);
+            let ptr = self.offset(dst, self.shared.layouts[ty.0].fields[i]);
+            self.store(ptr, value);
+        }
+    }
     fn return_(&mut self, value: Value) -> Result<()> {
         let returned = match self.abi.result {
             Pass::Scalar(_) => vec![value.value],
@@ -781,11 +1055,11 @@ impl Lower<'_, '_> {
             .map(|a| {
                 let ty = self.f.locals[a.local.0].ty;
                 if a.mode == Mode::Value {
-                    self.load(self.locals[a.local.0], ty)
+                    self.load(self.local(a.local), ty)
                 } else {
                     Value {
                         ty,
-                        value: self.locals[a.local.0],
+                        value: self.local(a.local),
                     }
                 }
             })
@@ -848,7 +1122,6 @@ impl Lower<'_, '_> {
                 let a = self.index(*lo);
                 let b = self.index(*hi);
                 let len = self.b.ins().isub(b, a);
-                let len = self.b.ins().ireduce(types::I32, len);
                 let ptr = self.stack(expected)?;
                 self.b.ins().store(MemFlagsData::new(), base, ptr, 0);
                 self.b.ins().store(MemFlagsData::new(), len, ptr, 8);
@@ -860,12 +1133,12 @@ impl Lower<'_, '_> {
             proverb_erase::Value::Len(p, bits) => {
                 let (ptr, ty) = self.place(p);
                 let value = match self.shared.p.types[ty.0] {
-                    Type::Array(_, n) => self.b.ins().iconst(types::I32, n as i64),
-                    Type::Slice(_) => self.b.ins().load(types::I32, MemFlagsData::new(), ptr, 8),
+                    Type::Array(_, n) => self.b.ins().iconst(types::I64, n as i64),
+                    Type::Slice(_) => self.b.ins().load(types::I64, MemFlagsData::new(), ptr, 8),
                     _ => unreachable!(),
                 };
-                let value = if *bits == 64 {
-                    self.b.ins().uextend(types::I64, value)
+                let value = if *bits == 32 {
+                    self.b.ins().ireduce(types::I32, value)
                 } else {
                     value
                 };
@@ -911,7 +1184,9 @@ impl Lower<'_, '_> {
                 }
             }
             proverb_erase::Value::Use(o) => self.operand(o),
-            proverb_erase::Value::CharConversion(o)
+            proverb_erase::Value::StorageSlot(o)
+            | proverb_erase::Value::SlotArray(o)
+            | proverb_erase::Value::CharConversion(o)
             | proverb_erase::Value::FloatBitConversion(o) => Value {
                 ty: expected,
                 value: self.operand(o).value,
@@ -1064,16 +1339,55 @@ impl Lower<'_, '_> {
                 Value { ty, value }
             }
             proverb_erase::Value::Call(id, args) => {
-                let values = args
-                    .iter()
-                    .map(|a| match a {
-                        Arg::Value(o) => self.operand(o),
-                        Arg::Shared(p) | Arg::Mutable(p) => {
-                            let (value, ty) = self.place(p);
-                            Value { ty, value }
-                        }
-                    })
-                    .collect::<Vec<_>>();
+                if let Some(place) = self
+                    .shared
+                    .forward
+                    .borrowed_place(&self.shared.p.functions[*id], args)
+                {
+                    let (value, _) = self.place(&place);
+                    return Ok(Value {
+                        ty: expected,
+                        value,
+                    });
+                }
+                if let [Arg::Mutable(dst), Arg::Value(src)] = args.as_slice()
+                    && payload_write(
+                        self.shared.p,
+                        &self.shared.forward,
+                        &self.shared.p.functions[*id],
+                    )
+                {
+                    let (ptr, _) = self.place(dst);
+                    let value = self.operand(src);
+                    self.store(ptr, value);
+                    return Ok(self.operand(&Operand::Unit));
+                }
+                if let [
+                    Arg::Mutable(dst),
+                    Arg::Value(Operand::Read(index)),
+                    Arg::Value(src),
+                ] = args.as_slice()
+                    && let Some(ix) = Index::of_place(index)
+                    && indexed_payload_write(
+                        self.shared.p,
+                        &self.shared.forward,
+                        &self.shared.p.functions[*id],
+                    )
+                {
+                    let (ptr, _) = self.place(&dst.clone().element(ix));
+                    let value = self.operand(src);
+                    self.store(ptr, value);
+                    return Ok(self.operand(&Operand::Unit));
+                }
+                if let [Arg::Value(a), Arg::Value(b)] = args.as_slice()
+                    && let Some(op) = wrapping_op(&self.shared.p.functions[*id])
+                {
+                    return self.value(
+                        &proverb_erase::Value::Prim(op, Overflow::Wrapping, a.clone(), b.clone()),
+                        expected,
+                    );
+                }
+                let values = self.call_args(args);
                 self.call(
                     self.shared.functions[*id].as_ref().unwrap(),
                     self.shared.p.functions[*id].result,
@@ -1115,7 +1429,7 @@ impl Lower<'_, '_> {
                 }
             }
             proverb_erase::Value::Load(l) => {
-                let ptr = self.load(self.locals[l.0], self.f.locals[l.0].ty);
+                let ptr = self.load(self.local(*l), self.f.locals[l.0].ty);
                 let Type::Pointer(t) = self.shared.p.types[ptr.ty.0] else {
                     unreachable!()
                 };
@@ -1191,14 +1505,89 @@ impl Lower<'_, '_> {
                 self.b.call_memcpy(self.shared.target, dst, src, n);
             }
             Stmt::Block(ss) => {
-                for &s in ss {
+                for s in proverb_codegen::emitted_block(self.shared.p, self.f, ss) {
                     if !self.stmt(s)? {
                         return Ok(false);
                     }
                 }
             }
+            // Literal zero cannot alias the destination or run code. Emit the
+            // fill there, avoiding a second array on the stack and a copy.
+            Stmt::Assign(
+                p,
+                proverb_erase::Value::ArrayRepeat(
+                    Operand::U32(0)
+                    | Operand::Integer {
+                        value: IntegerValue::Signed(0) | IntegerValue::Unsigned(0),
+                        ..
+                    },
+                ),
+            ) => {
+                let (ptr, ty) = self.place(p);
+                self.zero(ptr, self.shared.layouts[ty.0].size);
+            }
+            // A nullary union variant has neither a tag nor a live
+            // payload. Evaluate the destination, but do not clear storage.
+            Stmt::Assign(p, proverb_erase::Value::Enum(e, _, fields))
+                if fields.is_empty() && self.shared.p.enums[*e].untagged =>
+            {
+                self.place(p);
+            }
             Stmt::Assign(p, v) => {
-                let value = self.value(v, self.place_type(p))?;
+                if p.as_local()
+                    .is_some_and(|x| self.unused.get(x.0) == Some(&true))
+                {
+                    return Ok(true);
+                }
+                if let Some(dst) = p.as_local()
+                    && self.direct(dst)
+                {
+                    let ty = self.direct[dst.0].unwrap();
+                    let value = if let Some(input) = self.shared.forward.input(v) {
+                        let src = self.operand(input);
+                        // A transparent aggregate used as a scalar arrives
+                        // as an address. Read its payload at the conversion.
+                        if self.scalar(src.ty).is_none() {
+                            self.load(src.value, ty).value
+                        } else {
+                            src.value
+                        }
+                    } else {
+                        self.value(v, ty)?.value
+                    };
+                    self.locals[dst.0] = Some(value);
+                    return Ok(true);
+                }
+                if let proverb_erase::Value::Call(id, args) = v
+                    && args.is_empty()
+                    && let Some(fields) =
+                        sparse_record(self.shared.p, &self.shared.p.functions[*id])
+                {
+                    let (ptr, ty) = self.place(p);
+                    self.write_record(ptr, ty, &fields);
+                    return Ok(true);
+                }
+                let value = if let Some(input) = copy_input(&self.shared.forward, v) {
+                    // Placement leaves this single-definition result
+                    // unallocated until the source projection is reached.
+                    if let Some(dst) = p.as_local()
+                        && self.locals[dst.0].is_none()
+                        && let Some(place) = input.as_place()
+                    {
+                        self.locals[dst.0] = Some(self.place(place).0);
+                        return Ok(true);
+                    }
+                    if let Some(a) = input.as_place().and_then(Place::as_local)
+                        && let Some(b) = p.as_local()
+                        && !self.direct(a)
+                        && self.locals[a.0] == self.locals[b.0]
+                    {
+                        return Ok(true);
+                    }
+                    self.operand(input)
+                } else {
+                    self.value(v, self.place_type(p))?
+                };
                 let (ptr, _) = self.place(p);
                 self.store(ptr, value);
             }
@@ -1275,7 +1664,7 @@ impl Lower<'_, '_> {
                         } else {
                             self.load(ptr, field)
                         };
-                        self.store(self.locals[l.0], value);
+                        self.store(self.local(l), value);
                     }
                     if self.stmt(arm.body)? {
                         falls = true;
@@ -1331,7 +1720,7 @@ impl Lower<'_, '_> {
                 self.require(value.value, 3);
             }
             Stmt::Store(l, o) => {
-                let ptr = self.load(self.locals[l.0], self.f.locals[l.0].ty).value;
+                let ptr = self.load(self.local(*l), self.f.locals[l.0].ty).value;
                 let value = self.operand(o);
                 self.store(ptr, value);
             }
@@ -1383,7 +1772,9 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         shared,
         f,
         abi: &job.decl.abi,
-        locals: Vec::new(),
+        locals: vec![None; f.locals.len()],
+        direct: vec![],
+        unused: vec![],
         sret: job.decl.abi.sret.then(|| params[0]),
         refs: HashMap::new(),
         loops: HashMap::new(),
@@ -1399,24 +1790,43 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             })
             .collect(),
     };
-    if !matches!(job.kind, Kind::Entry(_)) {
-        for l in &f.locals {
-            let ptr = lower.stack(l.ty)?;
-            lower.locals.push(ptr);
+    let (mut aliases, mut views) = (vec![], vec![]);
+    if matches!(job.kind, Kind::Core(_)) {
+        (aliases, views) = shared.forward.placement(shared.p, f);
+        if aliases.is_empty() {
+            aliases = shared.forward.after_loop(shared.p, f, |id| {
+                payload_write(shared.p, &shared.forward, &shared.p.functions[id])
+            });
+        }
+        if shared.forward.enabled() {
+            lower.direct = direct_scalars(shared.p, f, &shared.forward);
+            if !lower.direct.is_empty() {
+                lower.unused = unused_copies(f);
+                if aliases.is_empty() {
+                    views = aggregate_views(shared.p, f, &shared.forward);
+                }
+                // Each member of a shared storage group must keep using
+                // its common address, including the group's representative.
+                for (i, parent) in aliases.iter().enumerate() {
+                    if let Some(x) = parent {
+                        lower.direct[i] = None;
+                        lower.direct[x.0] = None;
+                    }
+                }
+            }
         }
     }
     let mut next = usize::from(job.decl.abi.sret);
     for (a, pass) in f.params.iter().zip(&job.decl.abi.args) {
-        if matches!(pass, Pass::Void) {
-            continue;
-        }
-        let ptr = lower.locals[a.local.0];
-        let ty = f.locals[a.local.0].ty;
-        if a.mode != Mode::Value {
-            lower.locals[a.local.0] = params[next];
+        // A borrow already comes with an address. Allocating its entire
+        // pointee before replacing the address reserves dead stack space.
+        if a.mode != Mode::Value && !matches!(pass, Pass::Void) {
+            lower.locals[a.local.0] = Some(params[next]);
             next += 1;
             continue;
         }
+        let ptr = lower.allocate(a.local, &aliases)?;
+        let ty = f.locals[a.local.0].ty;
         match pass {
             Pass::Scalar(_) => {
                 lower.store(
@@ -1441,11 +1851,29 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
                 }
                 next += n;
             }
-            Pass::Void => unreachable!(),
+            Pass::Void => (),
         }
     }
     match job.kind {
+        Kind::Core(_)
+            if lower.sret.is_some()
+                && let Some(fields) = sparse_record(shared.p, f) =>
+        {
+            lower.write_record(lower.sret.unwrap(), f.result, &fields);
+            lower.b.ins().return_(&[]);
+        }
         Kind::Core(_) => {
+            // ABI adapters only touch their arguments. Reserve body
+            // temporaries once, in the actual implementation's entry block.
+            for i in 0..f.locals.len() {
+                if lower.locals[i].is_none()
+                    && lower.unused.get(i) != Some(&true)
+                    && !lower.direct(LocalId(i))
+                    && !views.get(i).copied().unwrap_or(false)
+                {
+                    lower.allocate(LocalId(i), &aliases)?;
+                }
+            }
             if lower.stmt(f.body.unwrap())? {
                 lower.abort(7);
             }
@@ -1470,4 +1898,438 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
     lower.b.seal_all_blocks();
     lower.b.finalize(shared.target);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sparse_record_keeps_live_fields_and_requires_a_fresh_empty_array() {
+        use proverb_erase::Value as V;
+        let mut p = Program {
+            types: vec![
+                Type::U32,
+                Type::Enum(0),
+                Type::Array(TypeId(1), 2048),
+                Type::Struct(0),
+            ],
+            enums: vec![Enum {
+                name: "State".into(),
+                linkage: Linkage::Internal,
+                untagged: true,
+                variants: vec![
+                    Variant {
+                        name: "Blank".into(),
+                        fields: vec![],
+                    },
+                    Variant {
+                        name: "Live".into(),
+                        fields: vec![TypeId(0)],
+                    },
+                ],
+            }],
+            structs: vec![Struct {
+                name: "Record".into(),
+                linkage: Linkage::Internal,
+                copy: false,
+                discard: true,
+                has_erased_fields: true,
+                fields: vec![
+                    Field {
+                        name: "items".into(),
+                        ty: TypeId(2),
+                    },
+                    Field {
+                        name: "index".into(),
+                        ty: TypeId(0),
+                    },
+                ],
+            }],
+            ..Default::default()
+        };
+        let loc = |i| Place::local(LocalId(i));
+        let mut f = Function {
+            name: "make".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: TypeId(3),
+            locals: [1, 2, 3]
+                .map(|i| Local {
+                    name: String::new(),
+                    ty: TypeId(i),
+                })
+                .to_vec(),
+            body: Some(StmtId(4)),
+            statements: vec![
+                Stmt::Assign(loc(0), V::Enum(0, 0, vec![])),
+                Stmt::Assign(loc(1), V::ArrayRepeat(Operand::Read(loc(0)))),
+                Stmt::Assign(
+                    loc(2),
+                    V::Struct(0, vec![Operand::Read(loc(1)), Operand::U32(23)]),
+                ),
+                Stmt::Return(Operand::Read(loc(2))),
+                Stmt::Block((0..4).map(StmtId).collect()),
+            ],
+        };
+        assert_eq!(sparse_record(&p, &f), Some(vec![(1, &Operand::U32(23))]));
+        p.enums[0].untagged = false;
+        assert!(sparse_record(&p, &f).is_none());
+        p.enums[0].untagged = true;
+        let init = f.statements[0].clone();
+        f.statements[0] = Stmt::Assign(loc(0), V::Enum(0, 1, vec![Operand::U32(7)]));
+        assert!(sparse_record(&p, &f).is_none());
+        f.statements[0] = init;
+        f.statements.push(Stmt::End(LocalId(1)));
+        f.statements[4] = Stmt::Block([0, 1, 5, 2, 3].map(StmtId).to_vec());
+        assert!(sparse_record(&p, &f).is_none());
+        f.statements[5] = Stmt::Assign(loc(1), V::Call(1, vec![]));
+        assert!(sparse_record(&p, &f).is_none());
+    }
+
+    fn payload_fixture() -> (Program, Function) {
+        use proverb_erase::Value as V;
+        let types = [Type::Enum(0), Type::U32, Type::Unit];
+        let p = Program {
+            types: types.to_vec(),
+            enums: vec![Enum {
+                name: "Wrapper".into(),
+                linkage: Linkage::Internal,
+                untagged: true,
+                variants: vec![
+                    Variant {
+                        name: "Absent".into(),
+                        fields: vec![],
+                    },
+                    Variant {
+                        name: "Present".into(),
+                        fields: vec![TypeId(1)],
+                    },
+                ],
+            }],
+            ..Default::default()
+        };
+        let local = |i| Place::local(LocalId(i));
+        let f = Function {
+            name: "arbitrary".into(),
+            linkage: Linkage::Internal,
+            params: vec![
+                Param {
+                    local: LocalId(0),
+                    mode: Mode::Mutable,
+                },
+                Param {
+                    local: LocalId(1),
+                    mode: Mode::Value,
+                },
+            ],
+            result: TypeId(2),
+            locals: [0, 1, 0]
+                .into_iter()
+                .map(|i| Local {
+                    name: String::new(),
+                    ty: TypeId(i),
+                })
+                .collect(),
+            body: Some(StmtId(4)),
+            statements: vec![
+                Stmt::Assign(local(2), V::Enum(0, 1, vec![Operand::Read(local(1))])),
+                Stmt::Assign(local(0), V::Use(Operand::Read(local(2)))),
+                Stmt::End(LocalId(2)),
+                Stmt::Return(Operand::Unit),
+                Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2), StmtId(3)]),
+            ],
+        };
+        (p, f)
+    }
+
+    #[test]
+    fn pointer_promotion_distinguishes_the_pointer_from_its_pointee() {
+        use proverb_erase::Value as V;
+        let (mut p, mut f) = payload_fixture();
+        p.types.push(Type::Pointer(TypeId(1)));
+        f.locals[2].ty = TypeId(3);
+        let ptr = Place::local(LocalId(2));
+        f.statements[0] = Stmt::Assign(ptr.clone(), V::Address(Place::local(LocalId(1))));
+        f.statements[1] = Stmt::Assign(ptr.clone().deref(), V::Use(Operand::U32(3)));
+        let plan = proverb_codegen::forward::Forward::default();
+        assert_eq!(direct_scalars(&p, &f, &plan), [None, None, Some(TypeId(3))]);
+        for v in [
+            V::Address(ptr.clone()),
+            V::Call(0, vec![Arg::Shared(ptr.clone())]),
+            V::CallPtr(Operand::Read(ptr.clone()), vec![Arg::Mutable(ptr.clone())]),
+            V::Load(LocalId(2)),
+        ] {
+            f.statements[1] = Stmt::Assign(Place::local(LocalId(0)), v);
+            assert!(direct_scalars(&p, &f, &plan)[2].is_none());
+        }
+        f.statements[1] = Stmt::Loop(0, StmtId(2));
+        assert!(direct_scalars(&p, &f, &plan).is_empty());
+    }
+
+    #[test]
+    fn discarded_copy_chain_keeps_observed_values_and_dynamic_indices() {
+        use proverb_erase::Value as V;
+        let (_, mut f) = payload_fixture();
+        f.locals.push(f.locals[1].clone());
+        let local = |id| Place::local(LocalId(id));
+        let copy = |i, j| Stmt::Assign(local(i), V::Use(Operand::Read(local(j))));
+        f.statements = vec![
+            copy(2, 1),
+            copy(3, 2),
+            Stmt::End(LocalId(3)),
+            Stmt::Return(Operand::Unit),
+        ];
+        assert_eq!(unused_copies(&f), [false, false, true, true]);
+        for use_ in [
+            Stmt::Return(Operand::Read(local(3))),
+            Stmt::Assign(local(0), V::Address(local(3))),
+            Stmt::Assign(local(0), V::Call(0, vec![Arg::Shared(local(3))])),
+            Stmt::Assign(
+                local(0),
+                V::Range(local(1), Index::Local(LocalId(3)), Index::Literal(5)),
+            ),
+            Stmt::Assign(
+                local(0).element(Index::Deref(LocalId(3))),
+                V::Use(Operand::U32(0)),
+            ),
+            Stmt::Return(Operand::Read(local(0).element(Index::Local(LocalId(3))))),
+            Stmt::Assign(local(3), V::Use(Operand::U32(5))),
+        ] {
+            f.statements[2] = use_;
+            assert_eq!(unused_copies(&f), [false; 4]);
+        }
+        f.statements[2] = Stmt::Loop(0, StmtId(0));
+        assert!(unused_copies(&f).is_empty());
+    }
+
+    #[test]
+    fn aggregate_transfer_and_immediate_read_have_different_escape_rules() {
+        use proverb_codegen::forward::Forward;
+        use proverb_erase::Value as V;
+        let (mut p, mut f) = payload_fixture();
+        let a = TypeId(p.types.len());
+        p.types.push(Type::Array(TypeId(1), 2));
+        let ptr = TypeId(p.types.len());
+        p.types.push(Type::Pointer(a));
+        f.params.clear();
+        f.locals[0].ty = a;
+        f.locals[1].ty = a;
+        f.locals[2].ty = ptr;
+        let plan = Forward::default();
+        let place = |i| Place::local(LocalId(i));
+        let borrow = |i| Stmt::Assign(place(2), V::Address(place(i)));
+        let copy = Stmt::Assign(place(1), V::SlotArray(Operand::Read(place(0))));
+        let read = |i| {
+            Stmt::Assign(
+                place(2),
+                V::Call(
+                    1,
+                    vec![Arg::Value(Operand::Read(
+                        place(i).element(Index::Literal(0)),
+                    ))],
+                ),
+            )
+        };
+        let init = Stmt::Assign(place(0), V::ArrayRepeat(Operand::U32(7)));
+        let can_share = |mut f: Function, mut body: Vec<Stmt>| {
+            f.body = Some(StmtId(body.len()));
+            body.push(Stmt::Block((0..body.len()).map(StmtId).collect()));
+            f.statements = body;
+            aggregate_views(&p, &f, &plan)[1]
+        };
+        // An unexposed source hands storage to a fresh owner.
+        assert!(can_share(
+            f.clone(),
+            vec![init.clone(), copy.clone(), borrow(1)]
+        ));
+        // The original must stay independent if either address escapes.
+        for which in [0, 1] {
+            assert!(!can_share(
+                f.clone(),
+                vec![init.clone(), borrow(which), copy.clone(), borrow(1)]
+            ));
+        }
+        assert!(!can_share(
+            f.clone(),
+            vec![init.clone(), copy.clone(), borrow(1), read(0)]
+        ));
+        // Previously borrowed storage can be read before anyone calls
+        // out or writes through another address.
+        assert!(can_share(
+            f.clone(),
+            vec![init.clone(), borrow(0), copy.clone(), read(1)]
+        ));
+        assert!(!can_share(
+            f.clone(),
+            vec![init.clone(), borrow(0), copy.clone(), read(0), read(1)]
+        ));
+        assert!(!can_share(f, vec![init, borrow(0), copy, read(1), read(1)]));
+    }
+
+    #[test]
+    fn scalar_wrapper_must_be_full_and_used_only_for_array_elements() {
+        use proverb_codegen::{forward::Forward, native_layout::layouts};
+        use proverb_erase::Value as V;
+        let (mut p, mut f) = payload_fixture();
+        p.types.push(Type::Array(TypeId(0), 3));
+        let plan = Forward::analyze(&p, &layouts(&p).unwrap());
+        f.locals[0].ty = TypeId(3);
+        let src = Place::local(LocalId(2));
+        let dst = Place::local(LocalId(0));
+        for v in [
+            V::ArrayRepeat(Operand::Read(src.clone())),
+            V::Array(vec![Operand::Read(src.clone()); 3]),
+        ] {
+            f.statements[1] = Stmt::Assign(dst.clone(), v);
+            assert_eq!(direct_scalars(&p, &f, &plan)[2], Some(TypeId(1)));
+        }
+        for v in [
+            V::Address(src.clone()),
+            V::Use(Operand::Read(src.clone())),
+            V::Call(0, vec![Arg::Shared(src.clone())]),
+        ] {
+            f.statements[2] = Stmt::Assign(dst.clone(), v);
+            assert_eq!(direct_scalars(&p, &f, &plan)[2], None);
+        }
+        f.statements[2] = Stmt::Assign(src, V::Enum(0, 0, vec![]));
+        assert_eq!(direct_scalars(&p, &f, &plan)[2], None);
+    }
+
+    #[test]
+    fn indexed_store_requires_the_right_index_and_no_other_effects() {
+        use proverb_codegen::{forward::Forward, native_layout::layouts};
+        use proverb_erase::Value as V;
+        let (mut p, store) = payload_fixture();
+        p.functions.push(store);
+        p.types.push(Type::Array(TypeId(0), 8));
+        p.types.push(p.usize_type());
+        let local = |i| Place::local(LocalId(i));
+        let assign = |i| {
+            Stmt::Assign(
+                local(3),
+                V::Call(
+                    0,
+                    vec![
+                        Arg::Mutable(local(0).element(i)),
+                        Arg::Value(Operand::Read(local(2))),
+                    ],
+                ),
+            )
+        };
+        let mut f = Function {
+            name: "store_at".into(),
+            linkage: Linkage::Internal,
+            params: vec![
+                Param {
+                    local: LocalId(0),
+                    mode: Mode::Mutable,
+                },
+                Param {
+                    local: LocalId(1),
+                    mode: Mode::Value,
+                },
+                Param {
+                    local: LocalId(2),
+                    mode: Mode::Value,
+                },
+            ],
+            result: TypeId(2),
+            locals: [3, 4, 1, 2]
+                .into_iter()
+                .map(|i| Local {
+                    name: String::new(),
+                    ty: TypeId(i),
+                })
+                .collect(),
+            body: Some(StmtId(3)),
+            statements: vec![
+                assign(Index::Local(LocalId(1))),
+                Stmt::End(LocalId(3)),
+                Stmt::Return(Operand::Unit),
+                Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]),
+            ],
+        };
+        let plan = Forward::analyze(&p, &layouts(&p).unwrap());
+        assert!(indexed_payload_write(&p, &plan, &f));
+        assert!(!indexed_payload_write(&p, &Forward::default(), &f));
+        f.statements[0] = assign(Index::Literal(0));
+        assert!(!indexed_payload_write(&p, &plan, &f));
+        f.statements[0] = assign(Index::Local(LocalId(1)));
+        f.statements[1] = Stmt::Assert(Operand::Bool(false));
+        assert!(!indexed_payload_write(&p, &plan, &f));
+        f.statements[3] = Stmt::Block(vec![StmtId(0), StmtId(2)]);
+        assert!(indexed_payload_write(&p, &plan, &f));
+        p.functions[0].statements[2] = Stmt::Assert(Operand::Bool(false));
+        assert!(!indexed_payload_write(&p, &plan, &f));
+    }
+
+    #[test]
+    fn payload_write_requires_a_complete_single_store() {
+        use proverb_codegen::{forward::Forward, native_layout::layouts};
+        use proverb_erase::Value as V;
+        let (mut p, mut f) = payload_fixture();
+        let local = |i| Place::local(LocalId(i));
+        let plan = Forward::analyze(&p, &layouts(&p).unwrap());
+        assert!(payload_write(&p, &plan, &f));
+        assert!(!payload_write(&p, &Forward::default(), &f));
+        let original = f.clone();
+        f.statements.push(Stmt::Assert(Operand::Bool(false)));
+        f.statements[4] = Stmt::Block(vec![StmtId(0), StmtId(5), StmtId(1), StmtId(2), StmtId(3)]);
+        assert!(!payload_write(&p, &plan, &f));
+        f = original.clone();
+        f.statements[1] = Stmt::Assign(local(2), V::Use(Operand::Read(local(2))));
+        assert!(!payload_write(&p, &plan, &f));
+        f = original.clone();
+        f.statements[0] = Stmt::Assign(local(2), V::Enum(0, 1, vec![Operand::U32(9)]));
+        assert!(!payload_write(&p, &plan, &f));
+        p.enums[0].untagged = false;
+        let tagged = Forward::analyze(&p, &layouts(&p).unwrap());
+        assert!(!payload_write(&p, &tagged, &original));
+    }
+
+    #[test]
+    fn wrapping_forwarder_requires_the_whole_body_in_order() {
+        let read = |i| Operand::Read(Place::local(LocalId(i)));
+        let mut f = Function {
+            name: "arbitrary".into(),
+            linkage: Linkage::Internal,
+            params: (0..2)
+                .map(|i| Param {
+                    local: LocalId(i),
+                    mode: Mode::Value,
+                })
+                .collect(),
+            result: TypeId(0),
+            locals: vec![
+                Local {
+                    name: String::new(),
+                    ty: TypeId(0)
+                };
+                3
+            ],
+            body: Some(StmtId(2)),
+            statements: vec![
+                Stmt::Assign(
+                    Place::local(LocalId(2)),
+                    proverb_erase::Value::Prim(Op::Sub, Overflow::Wrapping, read(0), read(1)),
+                ),
+                Stmt::Return(read(2)),
+                Stmt::Block(vec![StmtId(0), StmtId(1)]),
+            ],
+        };
+        assert_eq!(wrapping_op(&f), Some(Op::Sub));
+        f.params.swap(0, 1);
+        assert_eq!(wrapping_op(&f), None);
+        f.params.swap(0, 1);
+        f.statements.push(Stmt::Assert(Operand::Bool(false)));
+        f.statements[2] = Stmt::Block(vec![StmtId(3), StmtId(0), StmtId(1)]);
+        assert_eq!(wrapping_op(&f), None);
+        f.statements[2] = Stmt::Block(vec![StmtId(0), StmtId(1)]);
+        f.statements[0] = Stmt::Assign(
+            Place::local(LocalId(2)),
+            proverb_erase::Value::Prim(Op::Sub, Overflow::Checked, read(0), read(1)),
+        );
+        assert_eq!(wrapping_op(&f), None);
+    }
 }

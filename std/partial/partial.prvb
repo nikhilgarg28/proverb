@@ -1,0 +1,215 @@
+use std::logical::ModelOf;
+
+// Construction in stages (RFC 0075). A Partible implementation names a
+// representation. Only checked code can construct or extract its payloads.
+#[attr(Lang { item: "partible" })]
+pub trait Partible {
+    type Partial: ?Discard;
+}
+
+pub type Partial<T: Partible> = <T as Partible>::Partial;
+
+// The discriminant is logical. A runtime test cannot recover it.
+#[attr(Lang { item: "slot" })]
+#[derive(Copy)]
+pub union Slot<T: ?Discard> { Empty, Full(T) }
+
+// Concrete evidence for generic callers. Each primitive implementation
+// uses the checked one-slot case.
+impl Partible for i8 { type Partial = Slot<i8>; }
+impl Partible for i16 { type Partial = Slot<i16>; }
+impl Partible for i32 { type Partial = Slot<i32>; }
+impl Partible for i64 { type Partial = Slot<i64>; }
+impl Partible for i128 { type Partial = Slot<i128>; }
+impl Partible for isize { type Partial = Slot<isize>; }
+impl Partible for u8 { type Partial = Slot<u8>; }
+impl Partible for u16 { type Partial = Slot<u16>; }
+impl Partible for u32 { type Partial = Slot<u32>; }
+impl Partible for u64 { type Partial = Slot<u64>; }
+impl Partible for u128 { type Partial = Slot<u128>; }
+impl Partible for usize { type Partial = Slot<usize>; }
+impl Partible for bool { type Partial = Slot<bool>; }
+impl Partible for char { type Partial = Slot<char>; }
+impl Partible for f32 { type Partial = Slot<f32>; }
+impl Partible for f64 { type Partial = Slot<f64>; }
+
+impl<T: ?Discard> Slot<T> {
+    pub fn write(&mut self, value: T)
+        needs(@(matches!(self, Slot::Empty)))
+        gives(@(matches!(final!(self), Slot::Full(_))), @(final!(self) === Slot::Full(value)),
+              @(snap!(final!(self)) === Slot::Full(snap!(value))))
+    {
+        self = Slot::Full(value);
+    }
+
+    pub fn take(&mut self) -> (v: T)
+        needs(@(matches!(self, Slot::Full(_))))
+        gives(@(matches!(final!(self), Slot::Empty)), @(self === Slot::Full(v)),
+              @(snap!(self) === Slot::Full(snap!(v))), @(snap!(final!(self)) === Slot::Empty))
+    {
+        let old = self;
+        self = Slot::Empty;
+        old.finish()
+    }
+
+    pub fn finish(self) -> (v: T)
+        needs(@(matches!(self, Slot::Full(_))))
+        gives(@(self === Slot::Full(v)),
+              @(snap!(self) === Slot::Full(snap!(v))))
+    { match self { Slot::Full(x) => x, Slot::Empty => unreachable(_) } }
+
+    pub fn get(&self) -> (v: &T)
+        needs(@(matches!(self, Slot::Full(_))))
+        gives(@(self === Slot::Full(v)), @(snap!(self) === Slot::Full(snap!(v))))
+    {
+        match &self { Slot::Full(x) => x, Slot::Empty => unreachable(_) }
+    }
+
+    pub fn get_mut(&mut self) -> (v: &mut T)
+        needs(@(matches!(self, Slot::Full(_))))
+        gives(@(self === Slot::Full(v)), @(matches!(final!(self), Slot::Full(_))),
+              @(final!(self) === Slot::Full(final!(v))),
+              @(snap!(self) === Slot::Full(snap!(v))),
+              @(snap!(final!(self)) === Slot::Full(snap!(final!(v)))))
+    { match &mut self { Slot::Full(x) => x, Slot::Empty => unreachable(_) } }
+}
+
+// The one-layer case of partial.finish. With both types written, an
+// identical pair selects the identity below and a designated product
+// selects its own checked method. Tuples and fixed arrays use checked
+// functions that convert the components in order. These are ordinary calls.
+#[attr(Lang { item: "partial.finish" })]
+pub fn finish<T: ?Discard>(slot: Slot<T>) -> (value: T)
+    needs(@(matches!(slot, Slot::Full(_))))
+    gives(@(slot === Slot::Full(value)))
+{ slot.finish() }
+
+#[attr(Lang { item: "partial.open" })]
+pub fn open<T: ?Discard>(value: T) -> (slot: Slot<T>)
+    gives(@(matches!(slot, Slot::Full(_))), @(slot === Slot::Full(value)))
+{ Slot::Full(value) }
+
+// The one-argument forms project a single slot. With both types
+// written a loan may also project every slot of a full array.
+#[attr(Lang { item: "partial.get" })]
+pub fn get<T: ?Discard>(slot: &Slot<T>) -> (v: &T)
+    needs(@(matches!(slot, Slot::Full(_))))
+    gives(@(slot === Slot::Full(v)))
+{ slot.get() }
+
+#[attr(Lang { item: "partial.get_mut" })]
+pub fn get_mut<T: ?Discard>(slot: &mut Slot<T>) -> (v: &mut T)
+    needs(@(matches!(slot, Slot::Full(_))))
+    gives(@(slot === Slot::Full(v)), @(matches!(final!(slot), Slot::Full(_))),
+          @(final!(slot) === Slot::Full(final!(v))))
+{ slot.get_mut() }
+
+#[attr(Lang { item: "partial.identity" })]
+fn identity<T: ?Discard>(value: T) -> (result: T)
+    gives(@(result === value))
+{ value }
+
+// Establish the frame condition on the buffer itself. The caller can
+// reuse the result after changing the cursor and repairing the record.
+fn insert<T: ?Discard, const N: usize>(a: &mut [Slot<T>; N], i: usize, x: T)
+    needs(@(i < N),
+          @(forall |j: Nat| j < i && j < N ==> matches!(a[j], Slot::Full(_))),
+          @(forall |j: Nat| i <= j && j < N ==> matches!(a[j], Slot::Empty)))
+    gives(@(final!(a)[i] === Slot::Full(x)),
+          @(forall |j: Nat| j < i && j < N ==> final!(a)[j] === a[j]),
+          @(forall |j: Nat| j < i + 1 && j < N ==> matches!(final!(a)[j], Slot::Full(_))),
+          @(forall |j: Nat| i + 1 <= j && j < N ==> matches!(final!(a)[j], Slot::Empty)))
+{ a[i].write(x); }
+
+// A sequential builder. The first len slots own payloads and the rest
+// are empty. A push repairs both proofs before giving the borrow back.
+// The length is visible so the caller can test the push and completion
+// conditions. The buffer and its proof fields stay private.
+pub struct Filling<T: ?Discard, const N: usize> {
+    data: [Slot<T>; N],
+    pub len: usize,
+    limit: @(len <= N),
+    empty: @(forall |j: Nat| len <= j && j < N ==> matches!(data[j], Slot::Empty)),
+    full: @(forall |j: Nat| j < len && j < N ==> matches!(data[j], Slot::Full(_))),
+}
+
+impl<T: ?Discard, const N: usize> Filling<T, N> {
+    pub fn new() -> (b: Filling<T, N>)
+        gives(@(b.len === 0usize))
+    { Filling { data: [Slot::Empty; N], len: 0, limit: _, empty: _, full: _ } }
+
+    pub fn push(&mut self, x: T)
+        needs(@(self.len < N))
+        gives(@(final!(self).len === self.len + 1),
+              @(final!(self).data[self.len] === Slot::Full(x)),
+              @(forall |j: Nat| j < self.len && j < N ==> final!(self).data[j] === self.data[j]))
+    {
+        let i = self.len;
+        insert<T, N>(&mut self.data, i, x);
+        self.len = i + 1;
+        self.limit = _;
+        self.full = _;
+        self.empty = _;
+    }
+
+    pub fn get(&self, i: usize) -> (v: &T)
+        needs(@(i < self.len))
+        gives(@(self.data[i] === Slot::Full(v)))
+    { self.data[i].get() }
+
+    pub fn complete(self) -> (values: [T; N])
+        needs(@(self.len === N))
+        gives(@(forall |j: Nat| j < N ==> self.data[j] === Slot::Full(values[j])))
+    { finish<[Slot<T>; N], [T; N]>(self.data) }
+}
+
+// A checked step relates its result to the model of the owned input.
+pub trait MapStep<T: ?Discard, U: ?Discard> {
+    logic fn result(value: ModelOf<T>) -> ModelOf<U>;
+    fn run(&self, x: T) -> (y: U)
+        gives(@(y === Self::result(x)));
+}
+
+// State the pointwise model equation separately from the exact
+// representation equality that the conversion itself supplies.
+fn finish_mapped<U: ?Discard, const N: usize>(b: [Slot<U>; N]) -> (out: [U; N])
+    needs(@(forall |j: Nat| j < N ==> matches!(b[j], Slot::Full(_))))
+    gives(@(forall |j: Nat| j < N ==> b[j] === Slot::Full(out[j])))
+{ finish<[Slot<U>; N], [U; N]>(b) }
+
+// Consume the input once, in index order. The two content invariants
+// refer to the same logical input, even after its storage has moved.
+pub fn map<T: ?Discard, U: ?Discard, S: MapStep<T, U>, const N: usize>(
+    values: [T; N], step: &S
+) -> (out: [U; N])
+    gives(@(forall |j: Nat| j < N ==> out[j] === S::result(values[j])))
+{
+    let before = model!(values);
+    let mut slots = open<[Slot<T>; N], [T; N]>(values);
+    let mut output: [Slot<U>; N] = [Slot::Empty; N];
+    let mut i: usize = 0;
+    let mut limit: @(i <= N) = _;
+    let mut filled: @(forall |j: Nat| j < i && j < N ==> matches!(output[j], Slot::Full(_))) = _;
+    let mut free: @(forall |j: Nat| i <= j && j < N ==> matches!(output[j], Slot::Empty)) = _;
+    let mut empty: @(forall |j: Nat| j < i && j < N ==> matches!(slots[j], Slot::Empty)) = _;
+    let mut full: @(forall |j: Nat| i <= j && j < N ==> matches!(slots[j], Slot::Full(_))) = _;
+    let mut remaining: @(forall |j: Nat| i <= j && j < N ==> slots[j] === Slot::Full(before[j])) = _;
+    let mut done: @(forall |j: Nat| j < i && j < N ==> output[j] === Slot::Full(S::result(before[j]))) = _;
+    while i < N gives(@(i === N)) {
+        let v = slots[i].take();
+        let _same: @(v === before[i]) = _;
+        let y = step.run(v);
+        let _expected: @(y === S::result(before[i])) = _;
+        output[i].write(y);
+        i = i + 1;
+        limit = _;
+        filled = _;
+        free = _;
+        empty = _;
+        full = _;
+        remaining = _;
+        done = _;
+    }
+    let _cleared: @(forall |j: Nat| j < N ==> matches!(slots[j], Slot::Empty)) = _;
+    finish_mapped<U, N>(output)
+}

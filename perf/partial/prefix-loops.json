@@ -1,0 +1,432 @@
+{
+  "compiler": "41b92f8c83293a08d29aa34c2a96a9ed3e71124e1638673ab233383d932f21f0",
+  "flags": [
+    "--chapter13",
+    "--profile",
+    "release",
+    "--backend",
+    "llvm"
+  ],
+  "cases": [
+    {
+      "mode": "loop",
+      "length": 4,
+      "source": "24242e5746fbdc8999a6a4528403d439c6f9544abf04ac00a20a47a1145a0b0f",
+      "samples": [
+        {
+          "wall_s": 1.940533629996935,
+          "cpu_s": 1.8482759999999998,
+          "stages_ms": {
+            "package-resolution": 1.99803,
+            "package-graph": 0.09327,
+            "cache-context": 16.063762999999998,
+            "load-modules": 0.66101,
+            "parse-files": 0.0,
+            "dependency-trust": 0.001142,
+            "std-prefix": 57.7132,
+            "resolve": 13.574146,
+            "typecheck": 992.080967,
+            "std-load": 153.212946,
+            "chapter13-frontend": 59.916597,
+            "generic-growth": 9.035774,
+            "chapter13-check": 599.368366,
+            "chapter13-erase": 3.712236,
+            "backend-prepare": 0.235102
+          }
+        },
+        {
+          "wall_s": 0.9184921659980319,
+          "cpu_s": 0.9139870000000001,
+          "stages_ms": {
+            "package-resolution": 0.572957,
+            "package-graph": 0.056594,
+            "cache-context": 16.838613,
+            "load-modules": 0.309133,
+            "parse-files": 0.0,
+            "dependency-trust": 0.000911,
+            "std-prefix": 33.869972999999995,
+            "resolve": 2.146252,
+            "typecheck": 166.18048399999998,
+            "std-load": 96.494855,
+            "chapter13-frontend": 65.73076,
+            "generic-growth": 8.941322999999999,
+            "chapter13-check": 511.617906,
+            "chapter13-erase": 3.2873720000000004,
+            "backend-prepare": 0.170435
+          }
+        },
+        {
+          "wall_s": 1.7402333279969753,
+          "cpu_s": 1.6648260000000001,
+          "stages_ms": {
+            "package-resolution": 0.367781,
+            "package-graph": 0.055773,
+            "cache-context": 13.708397000000001,
+            "load-modules": 0.266689,
+            "parse-files": 0.0,
+            "dependency-trust": 0.000861,
+            "std-prefix": 32.437611,
+            "resolve": 2.026365,
+            "typecheck": 591.9227000000001,
+            "std-load": 304.435079,
+            "chapter13-frontend": 75.739901,
+            "generic-growth": 13.25639,
+            "chapter13-check": 648.052668,
+            "chapter13-erase": 5.7091590000000005,
+            "backend-prepare": 0.546138
+          }
+        }
+      ]
+    },
+    {
+      "mode": "loop",
+      "length": 16,
+      "source": "def95b2cc5ebfe32bf778ae86b547adec60a682fd0f31ad5672b8dc9953dbb68",
+      "samples": [
+        {
+          "wall_s": 2.1810404200004996,
+          "cpu_s": 2.12348,
+          "stages_ms": {
+            "package-resolution": 0.30165200000000003,
+            "package-graph": 0.055964,
+            "cache-context": 16.95632,
+            "load-modules": 1.125806,
+            "parse-files": 0.0,
+            "dependency-trust": 0.000912,
+            "std-prefix": 55.776183,
+            "resolve": 2.8582,
+            "typecheck": 200.147361,
+            "std-load": 69.666837,
+            "chapter13-frontend": 59.194146,
+            "generic-growth": 9.911349999999999,
+            "chapter13-check": 1714.591201,
+            "chapter13-erase": 11.901952,
+            "backend-prepare": 0.326709
+          }
+        },
+        {
+          "wall_s": 1.3730142780041206,
+          "cpu_s": 1.3324510000000007,
+          "stages_ms": {
+            "package-resolution": 0.655832,
+            "package-graph": 0.075954,
+            "cache-context": 30.380035,
+            "load-modules": 0.872566,
+            "parse-files": 0.0,
+            "dependency-trust": 0.001252,
+            "std-prefix": 69.617333,
+            "resolve": 5.3233109999999995,
+            "typecheck": 164.490525,
+            "std-load": 70.89138100000001,
+            "chapter13-frontend": 55.532073000000004,
+            "generic-growth": 9.939682999999999,
+            "chapter13-check": 908.9202899999999,
+            "chapter13-erase": 3.8772860000000002,
+            "backend-prepare": 0.257766
+          }
+        },
+        {
+          "wall_s": 1.9774896590024582,
+          "cpu_s": 1.892562999999999,
+          "stages_ms": {
+            "package-resolution": 0.284636,
+            "package-graph": 0.054832,
+            "cache-context": 14.502496,
+            "load-modules": 0.417165,
+            "parse-files": 0.0,
+            "dependency-trust": 0.000821,
+            "std-prefix": 35.392826,
+            "resolve": 2.145652,
+            "typecheck": 624.9023940000001,
+            "std-load": 168.263143,
+            "chapter13-frontend": 51.598362,
+            "generic-growth": 9.034377999999998,
+            "chapter13-check": 1003.8779769999999,
+            "chapter13-erase": 3.498999,
+            "backend-prepare": 0.16699
+          }
+        }
+      ]
+    },
+    {
+      "mode": "loop",
+      "length": 32,
+      "source": "a18c7743622b92bdf7e7eb025ed83c597c34b0eed7cbb61f29cf441beda2d4ac",
+      "samples": [
+        {
+          "wall_s": 2.8632918189978227,
+          "cpu_s": 2.810892000000001,
+          "stages_ms": {
+            "package-resolution": 0.586969,
+            "package-graph": 0.057756,
+            "cache-context": 15.769703999999999,
+            "load-modules": 1.179997,
+            "parse-files": 0.0,
+            "dependency-trust": 0.000941,
+            "std-prefix": 52.439781999999994,
+            "resolve": 3.7293439999999998,
+            "typecheck": 221.931034,
+            "std-load": 97.62361999999999,
+            "chapter13-frontend": 52.24114,
+            "generic-growth": 8.771811,
+            "chapter13-check": 2369.529353,
+            "chapter13-erase": 3.6869229999999997,
+            "backend-prepare": 0.162003
+          }
+        },
+        {
+          "wall_s": 2.619966218000627,
+          "cpu_s": 2.5511989999999987,
+          "stages_ms": {
+            "package-resolution": 0.31979,
+            "package-graph": 0.12653999999999999,
+            "cache-context": 15.796914,
+            "load-modules": 0.582002,
+            "parse-files": 0.0,
+            "dependency-trust": 0.0009220000000000001,
+            "std-prefix": 32.869581000000004,
+            "resolve": 2.118754,
+            "typecheck": 143.283358,
+            "std-load": 77.941341,
+            "chapter13-frontend": 100.561147,
+            "generic-growth": 158.822631,
+            "chapter13-check": 1861.107815,
+            "chapter13-erase": 3.268777,
+            "backend-prepare": 0.389413
+          }
+        },
+        {
+          "wall_s": 2.978200042998651,
+          "cpu_s": 2.9148069999999997,
+          "stages_ms": {
+            "package-resolution": 0.582182,
+            "package-graph": 0.14844200000000002,
+            "cache-context": 14.893742,
+            "load-modules": 0.42731,
+            "parse-files": 0.0,
+            "dependency-trust": 0.000761,
+            "std-prefix": 57.255582,
+            "resolve": 15.131307999999999,
+            "typecheck": 557.988742,
+            "std-load": 206.533095,
+            "chapter13-frontend": 55.320533999999995,
+            "generic-growth": 9.921953,
+            "chapter13-check": 2014.4403510000002,
+            "chapter13-erase": 5.9877020000000005,
+            "backend-prepare": 0.208803
+          }
+        }
+      ]
+    },
+    {
+      "mode": "calls",
+      "length": 4,
+      "source": "860f55baa1a1c075fa32e5317656da147c0b91cada7893dfca6fb25595f93f2d",
+      "samples": [
+        {
+          "wall_s": 0.820500494002772,
+          "cpu_s": 0.7849320000000013,
+          "stages_ms": {
+            "package-resolution": 0.345468,
+            "package-graph": 0.060281,
+            "cache-context": 16.802097,
+            "load-modules": 0.632989,
+            "parse-files": 0.0,
+            "dependency-trust": 0.0008320000000000001,
+            "std-prefix": 36.97831,
+            "resolve": 3.107066,
+            "typecheck": 139.977911,
+            "std-load": 69.533863,
+            "chapter13-frontend": 42.1034,
+            "generic-growth": 9.972403,
+            "chapter13-check": 452.785669,
+            "chapter13-erase": 3.6967800000000004,
+            "backend-prepare": 0.221612
+          }
+        },
+        {
+          "wall_s": 0.8197190630016848,
+          "cpu_s": 0.7958069999999999,
+          "stages_ms": {
+            "package-resolution": 0.27079600000000004,
+            "package-graph": 0.050967,
+            "cache-context": 13.860689,
+            "load-modules": 0.28007,
+            "parse-files": 0.0,
+            "dependency-trust": 0.001062,
+            "std-prefix": 32.157046,
+            "resolve": 1.891575,
+            "typecheck": 143.97484,
+            "std-load": 64.056256,
+            "chapter13-frontend": 44.857186,
+            "generic-growth": 9.151032,
+            "chapter13-check": 473.630885,
+            "chapter13-erase": 3.204342,
+            "backend-prepare": 0.155864
+          }
+        },
+        {
+          "wall_s": 0.9718348159949528,
+          "cpu_s": 0.9416959999999968,
+          "stages_ms": {
+            "package-resolution": 0.383986,
+            "package-graph": 0.055804000000000006,
+            "cache-context": 15.971151999999998,
+            "load-modules": 0.335904,
+            "parse-files": 0.0,
+            "dependency-trust": 0.000731,
+            "std-prefix": 34.638554,
+            "resolve": 1.961009,
+            "typecheck": 244.73461899999998,
+            "std-load": 95.62147399999999,
+            "chapter13-frontend": 48.858353,
+            "generic-growth": 10.711419999999999,
+            "chapter13-check": 477.00674300000003,
+            "chapter13-erase": 3.4649020000000004,
+            "backend-prepare": 0.15926800000000002
+          }
+        }
+      ]
+    },
+    {
+      "mode": "calls",
+      "length": 16,
+      "source": "c7c07ccb0be758ecf1f17bc95e53df20db0aff7480cd8c47d58882f6fceceb27",
+      "samples": [
+        {
+          "wall_s": 3.1677432879951084,
+          "cpu_s": 3.104816000000003,
+          "stages_ms": {
+            "package-resolution": 0.278567,
+            "package-graph": 0.05296,
+            "cache-context": 14.905244999999999,
+            "load-modules": 0.603344,
+            "parse-files": 0.0,
+            "dependency-trust": 0.000761,
+            "std-prefix": 33.846737000000005,
+            "resolve": 2.0921350000000003,
+            "typecheck": 180.376457,
+            "std-load": 91.83595199999999,
+            "chapter13-frontend": 50.121074,
+            "generic-growth": 9.567766,
+            "chapter13-check": 2716.759801,
+            "chapter13-erase": 8.7094,
+            "backend-prepare": 0.291206
+          }
+        },
+        {
+          "wall_s": 3.352140846000111,
+          "cpu_s": 3.3288500000000028,
+          "stages_ms": {
+            "package-resolution": 3.167766,
+            "package-graph": 0.132579,
+            "cache-context": 55.262098,
+            "load-modules": 2.421929,
+            "parse-files": 0.0,
+            "dependency-trust": 0.001021,
+            "std-prefix": 89.30154499999999,
+            "resolve": 14.135202,
+            "typecheck": 246.00385599999998,
+            "std-load": 192.55274699999998,
+            "chapter13-frontend": 60.269045,
+            "generic-growth": 9.671391999999999,
+            "chapter13-check": 2631.53037,
+            "chapter13-erase": 8.361597,
+            "backend-prepare": 0.35309
+          }
+        },
+        {
+          "wall_s": 3.2834051829995587,
+          "cpu_s": 3.165848999999998,
+          "stages_ms": {
+            "package-resolution": 1.576786,
+            "package-graph": 0.056816,
+            "cache-context": 37.277415,
+            "load-modules": 0.762674,
+            "parse-files": 0.0,
+            "dependency-trust": 0.000901,
+            "std-prefix": 58.563344,
+            "resolve": 4.545751,
+            "typecheck": 147.95075999999997,
+            "std-load": 81.30049,
+            "chapter13-frontend": 52.820877,
+            "generic-growth": 15.728711999999998,
+            "chapter13-check": 2845.324607,
+            "chapter13-erase": 4.700321000000001,
+            "backend-prepare": 0.32810100000000003
+          }
+        }
+      ]
+    },
+    {
+      "mode": "calls",
+      "length": 32,
+      "source": "7969621bbf96e15d25cf0199152f1129b7b6c99bb45d326f7b47e34eca04f1aa",
+      "samples": [
+        {
+          "wall_s": 13.779141989994969,
+          "cpu_s": 13.083391000000002,
+          "stages_ms": {
+            "package-resolution": 0.30763999999999997,
+            "package-graph": 0.330916,
+            "cache-context": 17.873072,
+            "load-modules": 1.1777140000000001,
+            "parse-files": 0.0,
+            "dependency-trust": 0.000701,
+            "std-prefix": 37.27321,
+            "resolve": 3.775996,
+            "typecheck": 151.63906899999998,
+            "std-load": 70.414413,
+            "chapter13-frontend": 68.773735,
+            "generic-growth": 15.094148,
+            "chapter13-check": 13361.207824,
+            "chapter13-erase": 8.123718,
+            "backend-prepare": 0.229353
+          }
+        },
+        {
+          "wall_s": 12.498917249002261,
+          "cpu_s": 11.972069999999995,
+          "stages_ms": {
+            "package-resolution": 0.652607,
+            "package-graph": 0.063235,
+            "cache-context": 19.061380999999997,
+            "load-modules": 0.532207,
+            "parse-files": 0.0,
+            "dependency-trust": 0.000951,
+            "std-prefix": 36.044119,
+            "resolve": 3.1105490000000002,
+            "typecheck": 174.58506100000002,
+            "std-load": 70.532046,
+            "chapter13-frontend": 51.152389,
+            "generic-growth": 9.044708,
+            "chapter13-check": 12085.06243,
+            "chapter13-erase": 5.499396999999999,
+            "backend-prepare": 0.470555
+          }
+        },
+        {
+          "wall_s": 12.051416619004158,
+          "cpu_s": 11.705002999999998,
+          "stages_ms": {
+            "package-resolution": 1.030894,
+            "package-graph": 0.076635,
+            "cache-context": 22.000543,
+            "load-modules": 0.770624,
+            "parse-files": 0.0,
+            "dependency-trust": 0.000721,
+            "std-prefix": 40.181324999999994,
+            "resolve": 2.951401,
+            "typecheck": 159.156442,
+            "std-load": 70.765135,
+            "chapter13-frontend": 56.064957,
+            "generic-growth": 10.123443,
+            "chapter13-check": 11623.098569,
+            "chapter13-erase": 4.627250999999999,
+            "backend-prepare": 0.162373
+          }
+        }
+      ]
+    }
+  ]
+}

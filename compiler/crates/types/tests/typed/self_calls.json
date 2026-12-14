@@ -3,7 +3,7 @@
   "paths": [
     "self_calls::P"
   ],
-  "file": 33,
+  "file": 34,
   "node": 76,
   "tys": [
     {
@@ -36,7 +36,7 @@
   "paths": [
     "self_calls::E"
   ],
-  "file": 33,
+  "file": 34,
   "node": 484,
   "tys": [],
   "terms": [],
@@ -68,7 +68,7 @@
     "self_calls::Same::same",
     "self_calls::Same::differs"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [],
   "terms": [],
@@ -97,7 +97,7 @@
     "self_calls::Sum::ok",
     "self_calls::Sum::sum"
   ],
-  "file": 33,
+  "file": 34,
   "node": 143,
   "tys": [],
   "terms": [],
@@ -126,7 +126,7 @@
     "self_calls::Join::join",
     "self_calls::Join::comm"
   ],
-  "file": 33,
+  "file": 34,
   "node": 386,
   "tys": [],
   "terms": [],
@@ -155,7 +155,7 @@
     "self_calls::Plus::plus_ok",
     "self_calls::Plus::plus"
   ],
-  "file": 33,
+  "file": 34,
   "node": 744,
   "tys": [
     {
@@ -197,7 +197,7 @@
     "self_calls::P",
     "self_calls::impl#881c6519::same"
   ],
-  "file": 33,
+  "file": 34,
   "node": 90,
   "tys": [
     {
@@ -236,7 +236,7 @@
     "self_calls::impl#5cc9a101::ok",
     "self_calls::impl#5cc9a101::sum"
   ],
-  "file": 33,
+  "file": 34,
   "node": 223,
   "tys": [
     {
@@ -276,7 +276,7 @@
     "self_calls::P",
     "self_calls::P::twice"
   ],
-  "file": 33,
+  "file": 34,
   "node": 347,
   "tys": [
     {
@@ -312,7 +312,7 @@
     "self_calls::impl#8f0005fb::join",
     "self_calls::impl#8f0005fb::comm"
   ],
-  "file": 33,
+  "file": 34,
   "node": 497,
   "tys": [
     {
@@ -352,7 +352,7 @@
     "self_calls::E",
     "self_calls::E::left"
   ],
-  "file": 33,
+  "file": 34,
   "node": 650,
   "tys": [
     {
@@ -385,7 +385,7 @@
     "self_calls::Same::same",
     "self_calls::Same"
   ],
-  "file": 33,
+  "file": 34,
   "node": 8,
   "tys": [
     {
@@ -428,6 +428,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -458,7 +459,7 @@
     "self_calls::Same",
     "self_calls::Same::same"
   ],
-  "file": 33,
+  "file": 34,
   "node": 32,
   "tys": [
     {
@@ -501,6 +502,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -611,7 +613,7 @@
     "self_calls::Sum::ok",
     "self_calls::Sum"
   ],
-  "file": 33,
+  "file": 34,
   "node": 150,
   "tys": [
     "nat",
@@ -652,6 +654,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -682,7 +685,7 @@
     "self_calls::Sum",
     "self_calls::Sum::ok"
   ],
-  "file": 33,
+  "file": 34,
   "node": 176,
   "tys": [
     {
@@ -787,6 +790,7 @@
         }
       ],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -822,7 +826,7 @@
     "self_calls::Join::join",
     "self_calls::Join"
   ],
-  "file": 33,
+  "file": 34,
   "node": 393,
   "tys": [
     {
@@ -864,6 +868,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -894,7 +899,7 @@
     "self_calls::Join",
     "self_calls::Join::join"
   ],
-  "file": 33,
+  "file": 34,
   "node": 419,
   "tys": [
     {
@@ -1083,6 +1088,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1112,7 +1118,7 @@
     "self_calls::Plus::plus_ok",
     "self_calls::Plus"
   ],
-  "file": 33,
+  "file": 34,
   "node": 760,
   "tys": [
     {
@@ -1168,6 +1174,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1198,7 +1205,7 @@
     "self_calls::Plus",
     "self_calls::Plus::plus_ok"
   ],
-  "file": 33,
+  "file": 34,
   "node": 786,
   "tys": [
     {
@@ -1318,6 +1325,7 @@
         }
       ],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1353,7 +1361,7 @@
     "self_calls::impl#881c6519::same",
     "self_calls::P"
   ],
-  "file": 33,
+  "file": 34,
   "node": 101,
   "tys": [
     {
@@ -1390,6 +1398,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1490,7 +1499,7 @@
   "paths": [
     "self_calls::impl#5cc9a101::ok"
   ],
-  "file": 33,
+  "file": 34,
   "node": 234,
   "tys": [
     "nat",
@@ -1518,6 +1527,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1581,7 +1591,7 @@
     "self_calls::Sum::ok",
     "self_calls::impl#5cc9a101"
   ],
-  "file": 33,
+  "file": 34,
   "node": 271,
   "tys": [
     {
@@ -1725,6 +1735,7 @@
         }
       ],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1841,7 +1852,7 @@
     "self_calls::Same::same",
     "self_calls::impl#881c6519"
   ],
-  "file": 33,
+  "file": 34,
   "node": 354,
   "tys": [
     {
@@ -1870,6 +1881,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1961,7 +1973,7 @@
     "self_calls::E",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 34,
   "node": 508,
   "tys": [
     {
@@ -2003,6 +2015,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -2063,7 +2076,7 @@
     "self_calls::Join::join",
     "self_calls::impl#8f0005fb"
   ],
-  "file": 33,
+  "file": 34,
   "node": 540,
   "tys": [
     {
@@ -2380,6 +2393,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -2560,7 +2574,7 @@
     "self_calls::Join::join",
     "self_calls::impl#8f0005fb"
   ],
-  "file": 33,
+  "file": 34,
   "node": 657,
   "tys": [
     {
@@ -2754,6 +2768,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

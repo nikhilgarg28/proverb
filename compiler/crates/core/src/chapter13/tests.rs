@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 787;
+const CORPUS_SIZE: usize = 884;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -539,10 +539,50 @@ fn models_of_struct_and_enum_values_reduce() {
             &mut st,
             &[],
             &refl(pair_nat.clone(), want.clone()),
-            &eq(pair_nat.clone(), model(v, pair_nat.clone()), want)
+            &eq(
+                pair_nat.clone(),
+                model(v.clone(), pair_nat.clone()),
+                want.clone()
+            )
         ),
         Ok(())
     );
+    // The shape after substituting Pair for the scalar T in Opt<T>.
+    let mut applied = opt;
+    let Shape::Enum { variants, .. } = &mut applied else {
+        unreachable!()
+    };
+    variants[1].1 = record(
+        "Opt::Some",
+        vec![(
+            "0",
+            Shape::Scalar {
+                r#type: Box::new(Tm::ShapeTy { s: pair.clone() }),
+            },
+        )],
+    );
+    let wrapped = Tm::Variant {
+        s: applied,
+        v: "Some".into(),
+        values: vec![v],
+    };
+    let opt_pair = app(con("Opt.model", &[]), pair_nat.clone());
+    let want_pair = app(app(con("Opt.model.Some", &[]), pair_nat.clone()), want);
+    assert_eq!(
+        check(
+            &k,
+            &mut st,
+            &[],
+            &refl(opt_pair.clone(), want_pair.clone()),
+            &eq(
+                opt_pair.clone(),
+                model(wrapped.clone(), opt_pair),
+                want_pair
+            )
+        ),
+        Ok(())
+    );
+    assert!(check(&k, &mut st, &[], &model(wrapped, opt_nat.clone()), &opt_nat).is_err());
     // On a variable, a term of the model type; at the wrong type, refused.
     let l = vec![("o".to_string(), snap(&mut st, &pair))];
     let on_var = model(Tm::Var { x: "o".into() }, pair_nat.clone());
@@ -581,5 +621,248 @@ fn check(
 fn snap(st: &mut Store, s: &super::ShapeTree) -> super::LogicalTy {
     super::LogicalTy::Snap {
         s: terms::intern_shape(st, s).unwrap(),
+    }
+}
+
+#[test]
+fn a_stored_permission_uses_the_key_under_the_same_binder() {
+    use super::tree::{bool_ty, bound, eq, family_shape, lam, proof_shape, var};
+    use super::{ShapeTree as Shape, TmTree as Tm, kernel::Kernel};
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
+    let flag = Shape::Scalar {
+        r#type: Box::new(bool_ty()),
+    };
+    let mut owner = vec![("key".into(), flag.clone())];
+    let mut data = vec![("saved".into(), flag)];
+    let proof = proof_shape(&data, &eq(bool_ty(), var("saved"), var("key"))).unwrap();
+    data.push(("same".into(), proof));
+    let family = family_shape(
+        &owner,
+        Shape::Record {
+            name: "Receipt".into(),
+            fields: data,
+        },
+    );
+    owner.push(("receipt".into(), family));
+    let s = Shape::Record {
+        name: "Owner".into(),
+        fields: owner,
+    };
+    let field = |t, f: &str| Tm::Field {
+        t: Box::new(t),
+        f: f.into(),
+    };
+    let evidence = |x| field(field(x, "receipt"), "same");
+    let goal = |x, y| {
+        eq(
+            bool_ty(),
+            field(field(x, "receipt"), "saved"),
+            field(y, "key"),
+        )
+    };
+    let locals = vec![
+        ("key".into(), snap(&mut st, &s)),
+        ("t".into(), snap(&mut st, &s)),
+    ];
+    let p = evidence(var("t"));
+    assert_eq!(
+        check(&k, &mut st, &locals, &p, &goal(var("t"), var("t"))),
+        Ok(())
+    );
+    assert!(check(&k, &mut st, &locals, &p, &goal(var("t"), var("key"))).is_err());
+    let ty = Tm::ShapeTy { s };
+    let pi = Tm::Pi {
+        domain: Box::new(ty.clone()),
+        body: Box::new(goal(bound(0), bound(0))),
+    };
+    assert_eq!(
+        check(&k, &mut st, &[], &lam(ty, evidence(bound(0))), &pi),
+        Ok(())
+    );
+}
+
+#[test]
+fn dependent_proof_belongs_to_the_selected_snapshot() {
+    use super::tree::{apps, bool_ty, bound, c, eq, lam, proof_shape, var};
+    use super::{ShapeTree as Shape, TmTree as Tm, kernel::Kernel};
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
+    let scalar = || Shape::Scalar {
+        r#type: Box::new(bool_ty()),
+    };
+    let mut fields = vec![("a".into(), scalar()), ("b".into(), scalar())];
+    let proof = proof_shape(&fields, &eq(bool_ty(), var("a"), var("b"))).unwrap();
+    fields.push(("same".into(), proof));
+    fields.push(("c".into(), scalar()));
+    let s = Shape::Record {
+        name: "Same".into(),
+        fields,
+    };
+    let field = |t: Tm, f: &str| Tm::Field {
+        t: Box::new(t),
+        f: f.into(),
+    };
+    let l = vec![
+        ("a".into(), snap(&mut st, &scalar())),
+        ("t".into(), snap(&mut st, &s)),
+    ];
+    let goal = |t: Tm, f: &str| eq(bool_ty(), field(t.clone(), "a"), field(t, f));
+    let pf = field(var("t"), "same");
+    assert_eq!(check(&k, &mut st, &l, &pf, &goal(var("t"), "b")), Ok(()));
+    assert!(check(&k, &mut st, &l, &pf, &goal(var("t"), "c")).is_err());
+    let ty = Tm::ShapeTy { s: s.clone() };
+    let f = lam(ty.clone(), field(bound(0), "same"));
+    let pi = Tm::Pi {
+        domain: Box::new(ty.clone()),
+        body: Box::new(goal(bound(0), "b")),
+    };
+    assert_eq!(check(&k, &mut st, &[], &f, &pi), Ok(()));
+    let yes = c("Bool.true", &[]);
+    let no = c("Bool.false", &[]);
+    let value = Tm::Record {
+        s,
+        values: vec![
+            yes.clone(),
+            yes.clone(),
+            apps(c("Eq.refl", &[1]), [bool_ty(), yes]),
+            no.clone(),
+        ],
+    };
+    assert_eq!(check(&k, &mut st, &[], &value, &ty), Ok(()));
+    let stale = Tm::SetField {
+        t: Box::new(value),
+        f: "b".into(),
+        v: Box::new(no),
+    };
+    assert!(check(&k, &mut st, &[], &stale, &ty).is_err());
+}
+
+#[test]
+fn lengths_have_a_kind_and_use_the_targets_usize_range() {
+    use super::{Len, Ty, TyParam, kernel::Kernel};
+    let mut st = super::new_store();
+    let program = Program {
+        pointer_width: Some(32),
+        ..Program::default()
+    };
+    let mut k = Kernel::new(&mut st, &program);
+    k.scope = ["T", "N"]
+        .into_iter()
+        .map(|name| TyParam {
+            name: name.into(),
+            length_param: name == "N",
+            bounds: vec![],
+            maybe_linear: false,
+            copy: false,
+        })
+        .collect();
+    let array = |len| Ty::Array {
+        elem: Box::new(Ty::Bool),
+        len,
+    };
+    let param = |name: &str| Len::Param { name: name.into() };
+    assert!(k.valid_layout(&array(Len::Lit { n: 0 })));
+    assert!(k.valid_layout(&array(Len::Lit { n: u32::MAX.into() })));
+    assert!(!k.valid_layout(&array(Len::Lit { n: 1 << 32 })));
+    assert!(k.valid_layout(&array(param("N"))));
+    assert!(!k.valid_layout(&array(param("Unknown"))));
+    assert!(!k.valid_layout(&array(param("T"))));
+    assert!(!k.valid_layout(&Ty::Param { name: "N".into() }));
+    assert!(!k.valid_layout(&Ty::Tuple {
+        elems: vec![Ty::Bool, Ty::ConstLen { len: param("N") }]
+    }));
+
+    // A caller's M must not be captured by an unrelated M in the callee.
+    let args = [
+        ("N".into(), Ty::ConstLen { len: param("M") }),
+        (
+            "M".into(),
+            Ty::ConstLen {
+                len: Len::Lit { n: 2 },
+            },
+        ),
+    ];
+    let ty = array(param("N"));
+    assert_eq!(ty.subst_types(&args), array(param("M")));
+    assert_eq!(ty.subst(&mut st, &args, &[]), array(param("M")));
+
+    use super::kernel::{match_ty, unify_ty};
+    let two = array(Len::Lit { n: 2 });
+    let three = array(Len::Lit { n: 3 });
+    let mut subst = vec![];
+    match_ty(&["N"], &mut subst, &ty, &two).unwrap();
+    assert_eq!(ty.subst_types(&subst), two);
+    assert!(match_ty(&["N"], &mut subst, &ty, &three).is_none());
+    let vars = ["N".to_string()];
+    subst.clear();
+    unify_ty(&vars, &mut subst, &two, &ty).unwrap();
+    assert_eq!(ty.subst_types(&subst), two);
+    assert!(unify_ty(&vars, &mut subst, &three, &ty).is_none());
+    assert!(
+        unify_ty(
+            &vars,
+            &mut vec![],
+            &Ty::Param { name: "N".into() },
+            &Ty::ConstLen {
+                len: Len::Lit { n: 2 }
+            }
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn permission_indices_keep_nested_payload_identity() {
+    use super::{
+        Len, LogicalTy, Ty,
+        kernel::{Kernel, permission_identity},
+    };
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
+    let payload = |seed: u32| {
+        let word = Ty::Int {
+            width: 64,
+            signed: seed & 1 != 0,
+            size: seed & 2 != 0,
+        };
+        let inner = Ty::Named {
+            name: if seed & 4 != 0 {
+                "left::Item"
+            } else {
+                "right::Item"
+            }
+            .into(),
+            args: vec![word],
+            indices: vec![],
+        };
+        let elem = if seed & 8 == 0 {
+            inner
+        } else {
+            Ty::Tuple { elems: vec![inner] }
+        };
+        Ty::Array {
+            elem: Box::new(elem),
+            len: Len::Lit {
+                n: (seed >> 4).into(),
+            },
+        }
+    };
+    let mut seed = 17_u32;
+    for _ in 0..32 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let index = |st: &mut Store, n| LogicalTy::Perm {
+            name: "Storage".into(),
+            indices: vec![permission_identity(st, &payload(n)).unwrap()],
+        };
+        let cell = index(&mut st, seed);
+        for bit in [0, 1, 2, 4, 8, 16] {
+            let other = index(&mut st, seed ^ bit);
+            assert_eq!(
+                k.conv(&mut st, &[], &cell, &other),
+                bit == 0,
+                "seed {seed} bit {bit}"
+            );
+        }
     }
 }

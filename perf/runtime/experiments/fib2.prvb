@@ -1,0 +1,13 @@
+fn fib(n: u32) -> u32 {
+    if n < 2 { n }
+    else { fib1(n - 1).wrapping_add(fib1(n - 2)) }
+}
+
+fn fib1(n: u32) -> u32 {
+    if n < 2 { n }
+    else { fib(n - 1).wrapping_add(fib(n - 2)) }
+}
+
+pub extern fn bench(n: u32) -> u32 {
+    if n <= 46 { fib(n) } else { 4294967295 }
+}

@@ -1,0 +1,30 @@
+// The same two products, built field by field and consumed as a whole.
+use std::partial::{Partible, Partial};
+
+#[derive(Partible)]
+pub struct Tile { a0: u32, b0: u32, a1: u32, b1: u32 }
+
+pub extern fn bench(n: u32) -> u32 {
+    let mut seed = n;
+    let mut i = 0usize;
+    let mut s0 = 0u32;
+    let mut s1 = 0u32;
+    while i < 1023 {
+        let mut t: Partial<Tile> = Tile::uninit();
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        t.a0.write(seed >> 16);
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        t.b0.write(seed >> 16);
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        t.a1.write(seed >> 16);
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        t.b1.write(seed >> 16);
+        let tile = t.finish();
+        let v0 = tile.a0.wrapping_mul(tile.b0);
+        let v1 = tile.a1.wrapping_mul(tile.b1);
+        s0 = s0.wrapping_add(v0);
+        s1 = s1.wrapping_add(v1);
+        i = i + 2;
+    }
+    s0.wrapping_add(s1)
+}

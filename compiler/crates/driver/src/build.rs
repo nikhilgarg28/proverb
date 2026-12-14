@@ -254,6 +254,88 @@ fn build(
     emit(ir, entry, loaded, options, timings, toolchain)
 }
 
+enum PermissionProof<'a> {
+    Child(&'a str),
+    Field(&'a str),
+    Argument,
+    Frame,
+    Distinct,
+}
+
+/// Resolve a failed proof at the call. Generated record constructors
+/// also have ordinary data arguments, which are not proof obligations.
+fn permission_proof<'a>(
+    source: &Chapter13,
+    error: &'a proverb_core::chapter13::error::CoreError,
+) -> Option<PermissionProof<'a>> {
+    use proverb_core::chapter13::{Callee, LogicalTy, RVal, Stmt, error::Rule};
+    if error.rule != Rule::CheckCall {
+        return None;
+    }
+    let field = error
+        .detail
+        .strip_prefix("the term for ")?
+        .strip_suffix(" does not check")?;
+    let [position] = error.path.as_slice() else {
+        return None;
+    };
+    let (_, body) = source
+        .program
+        .bodies
+        .iter()
+        .find(|(name, _)| *name == error.decl)?;
+    let mut stmt = body;
+    // Erased steps consist of a straight chain of bindings and calls.
+    for _ in 0..*position {
+        stmt = match stmt {
+            Stmt::Var { rest, .. } | Stmt::Assign { rest, .. } | Stmt::LetE { rest, .. } => rest,
+            _ => return None,
+        };
+    }
+    let Stmt::Assign {
+        r: RVal::Call { f, .. },
+        ..
+    } = stmt
+    else {
+        return None;
+    };
+    let Callee::Fn { g } = &f.callee else {
+        return None;
+    };
+    if let Some(record) = g.strip_suffix("::new")
+        && let Some(definition) = source.program.records.iter().find(|r| r.name == record)
+    {
+        // A child permission transfers its saved snapshot before its
+        // authority. Changing an index can already fail at that snapshot.
+        if let Some(child) = field.strip_prefix("$snapshot:")
+            && definition.values.iter().any(|(name, _)| name == field)
+            && definition.fields.iter().any(|(name, _)| name == child)
+        {
+            return Some(PermissionProof::Child(child));
+        }
+        return definition
+            .fields
+            .iter()
+            .any(|(name, ty)| name == field && matches!(ty, LogicalTy::Ty { .. }))
+            .then(|| PermissionProof::Field(field.strip_prefix("$evidence:").unwrap_or(field)));
+    }
+    // These are proof parameters of bound deed rules. Distinguish
+    // them from ordinary functions with similarly named arguments.
+    if source.program.trusted.iter().any(|(name, _)| name == g) {
+        return match (g.as_str(), field) {
+            ("Deed::update", "frame") => Some(PermissionProof::Frame),
+            ("Deed::validate_two", "ne") => Some(PermissionProof::Distinct),
+            _ => None,
+        };
+    }
+    // The ordinary logical parameters of a source step are in its
+    // generic arguments. Its non-permission needs are proofs, as are
+    // the corresponding needs of a runtime source function.
+    let (_, sig) = source.program.fns.iter().find(|(name, _)| name == g)?;
+    (sig.needs.iter().any(|q| q.perm) && sig.needs.iter().any(|q| !q.perm && q.name == field))
+        .then_some(PermissionProof::Argument)
+}
+
 /// Build from a chapter 13 program: the chapter 13 checker, erasure, then
 /// the same backends as the old path.
 fn build_chapter13(
@@ -294,8 +376,134 @@ fn build_chapter13(
                     "no fact in scope proves what this needs",
                     "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
                 )
+            } else if e.rule == proverb_core::chapter13::error::Rule::SyntaxTerms
+                && e.detail.ends_with(" is not whole where its value is read")
+            {
+                Failure::new(
+                    proverb_elab::codes::USED_OPEN.0,
+                    "reading the model or snapshot requires the whole value",
+                    "Save it before moving or destructuring the value, or restore the missing fields first.",
+                )
+            } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckCall
+                | proverb_core::chapter13::error::Rule::CheckJoin)
+                && e.detail.ends_with(" is not whole")
+            {
+                Failure::new(
+                    proverb_elab::codes::USED_OPEN.0,
+                    "the value must be whole at this point",
+                    "Restore missing fields and update their dependent proofs before passing the whole value or leaving this path.",
+                )
+            } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckCallPart
+                | proverb_core::chapter13::error::Rule::CheckConstruct)
+            {
+                Failure::new(
+                    proverb_elab::codes::STALE_FIELD.0,
+                    "this change would leave a dependent field stale",
+                    "Supply each affected proof after the write, or rebuild the enclosing value with its new proofs.",
+                )
             } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckHold | proverb_core::chapter13::error::Rule::CheckApart) {
                 Failure::new(307, e.detail.clone(), "Use the alias, or end its block before accessing an overlapping place.")
+            } else if let Some(proof) = permission_proof(source, &e) {
+                match proof {
+                    PermissionProof::Child(field) => Failure::new(
+                        proverb_elab::codes::PERMISSION_NOT_IN_SCOPE.0,
+                        format!("the permission for `{field}` does not match the record's indices"),
+                        "Check the indices of this field against those of the record you are constructing.",
+                    ),
+                    PermissionProof::Field(field) => Failure::new(
+                        proverb_elab::codes::PROOF_NOT_FOUND.0,
+                        format!("the proof for `{field}` does not match the permission's state"),
+                        "Provide a proof about the permission being transferred and its current state.",
+                    ),
+                    PermissionProof::Frame => Failure::new(
+                        proverb_elab::codes::PROOF_NOT_FOUND.0,
+                        "this proof does not justify the change to the deed's stake",
+                        "Show that every other stake compatible with the old stake remains compatible with the new one.",
+                    ),
+                    PermissionProof::Distinct => Failure::new(
+                        proverb_elab::codes::PROOF_NOT_FOUND.0,
+                        "this proof does not show that the two borrowed stakes differ",
+                        "Prove inequality for the exact stakes described by the two deeds.",
+                    ),
+                    PermissionProof::Argument => Failure::new(
+                        proverb_elab::codes::PROOF_NOT_FOUND.0,
+                        "this proof does not establish the permission requirement at this call",
+                        "Pass a proof about the same permission and its current state.",
+                    ),
+                }
+            } else if e.rule == proverb_core::chapter13::error::Rule::SyntaxTerms
+                && let Some(binding) = e.detail.strip_prefix("the term bound to ")
+                    .and_then(|s| s.strip_suffix(" does not check"))
+                && source.program.fns.iter().any(|(name, sig)| *name == e.decl && sig.erased)
+            {
+                // Of a permission step's lets, only named proofs use
+                // LetE. Logical values are substituted at their uses.
+                Failure::new(
+                    proverb_elab::codes::PROOF_NOT_FOUND.0,
+                    format!("the proof bound to `{binding}` does not match the lemma's arguments"),
+                    "Check that each proof is about the same values as the arguments to the lemma.",
+                )
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckJoin
+                && e.detail.starts_with("the proof for ") && e.detail.ends_with(" does not check")
+                && source.program.fns.iter().any(|(name, sig)| *name == e.decl && sig.erased)
+            {
+                Failure::new(
+                    proverb_elab::codes::PROOF_NOT_FOUND.0,
+                    "this proof does not establish the permission step's promised result",
+                    "Return a proof about the state of the permission you are returning.",
+                )
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckPack
+                && e.detail == "a field's type is not its declared type at the fields' values"
+            {
+                Failure::new(
+                    proverb_elab::codes::PERMISSION_NOT_IN_SCOPE.0,
+                    "a field's indices do not match the other fields",
+                    "Use a field with the indices declared for the values stored in this struct.",
+                )
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckCall
+                && e.detail.starts_with("the permission ")
+                && e.detail.ends_with(" has another type")
+            {
+                Failure::new(
+                    proverb_elab::codes::PERMISSION_NOT_IN_SCOPE.0,
+                    "this permission does not match the required type or state",
+                    "Pass a permission with the required type and matching logical indices. When constructing a record, use the deed for that state.",
+                )
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckCall
+                && e.detail.starts_with("the permission ")
+                && e.detail.ends_with(" is borrowed and is not passed by value")
+            {
+                Failure::new(
+                    proverb_elab::codes::PERMISSION_NOT_IN_SCOPE.0,
+                    "this step needs ownership of a borrowed permission",
+                    "Pass the permission by value to consume it, or borrow it for an operation that only inspects its state.",
+                )
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckReturn && e.detail.starts_with("a linear permission is left in L") {
+                Failure::new(
+                    proverb_elab::codes::UNCONSUMED_LINEAR.0,
+                    "a linear permission still needs to be consumed",
+                    "Pass the permission to its consumer or return it to the caller before leaving this scope.",
+                )
+            } else if matches!(e.rule,
+                proverb_core::chapter13::error::Rule::CheckClear
+                | proverb_core::chapter13::error::Rule::CheckEnd
+                | proverb_core::chapter13::error::Rule::CheckReturn)
+                && e.detail.contains("neither moved-out nor plain")
+                || e.rule == proverb_core::chapter13::error::Rule::CtxDrop && e.detail == "no drop exists for the type"
+            {
+                Failure::new(
+                    proverb_elab::codes::UNCONSUMED_LINEAR.0,
+                    "a value still needs to be consumed or cleaned up",
+                    "Consume the remaining payloads before leaving the scope or overwriting this place.",
+                )
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckTrait
+                && e.detail.contains("required Copy or Discard evidence")
+            {
+                Failure::new(
+                    225,
+                    "a type argument does not satisfy the required Copy or Discard bound",
+                    "Supply a type that meets the bound. For a possibly linear value, declare the parameter with ?Discard and consume the value explicitly.",
+                )
             } else if e.rule == proverb_core::chapter13::error::Rule::CheckTrait
                 && e.detail.contains("does not have the signature of")
             {
@@ -349,7 +557,7 @@ fn build_chapter13(
         loaded.report_chapter13(&e, failure, options.json)
     };
     let executable;
-    let ordinary;
+    let mut ordinary;
     let (ir, entry) = if options.needs_entry() {
         let main = source.main.as_deref().ok_or_else(|| {
             Failure::new(
@@ -375,6 +583,16 @@ fn build_chapter13(
                 erase_with(&checked, options.target, policy, options.threads)
             })
             .map_err(unsupported)?;
+        // Only publish checked definitions. Backend preparation still
+        // validates the C interface, including duplicate and reserved names.
+        for f in &mut ordinary.functions {
+            if f.linkage == proverb_erase::Linkage::C
+                && f.body.is_some()
+                && let Some(name) = source.exports.get(&f.name)
+            {
+                f.linkage = proverb_erase::Linkage::Export(name.clone());
+            }
+        }
         (&ordinary, None)
     };
     let artifact = emit(ir, entry, loaded, options, timings, toolchain)?;
@@ -585,12 +803,12 @@ fn emit(
                         retain_ir: options.emit == Emit::LlvmIr,
                     };
                     let started = std::time::Instant::now();
-                    let result = match entry {
-                        Some(entry) => proverb_backend_llvm::emit_executable_prepared(
-                            &prepared, &native, entry,
-                        ),
-                        None => proverb_backend_llvm::emit_prepared(&prepared, &native),
-                    }
+                    let result = proverb_backend_llvm::emit_for_cpu(
+                        &prepared,
+                        &native,
+                        entry,
+                        options.target_cpu.unwrap_or_default(),
+                    )
                     .map_err(|error| {
                         timings.add("codegen-llvm", started.elapsed().as_secs_f64() * 1000.0);
                         backend_error(error)

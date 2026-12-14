@@ -3,7 +3,7 @@
   "paths": [
     "runtime_models::Opt"
   ],
-  "file": 33,
+  "file": 34,
   "node": 9,
   "tys": [
     {
@@ -51,7 +51,7 @@
   "paths": [
     "runtime_models::R"
   ],
-  "file": 33,
+  "file": 34,
   "node": 31,
   "tys": [
     {
@@ -97,7 +97,7 @@
   "paths": [
     "runtime_models::Pair"
   ],
-  "file": 33,
+  "file": 34,
   "node": 354,
   "tys": [
     {
@@ -146,7 +146,7 @@
     "runtime_models::R",
     "runtime_models::Opt"
   ],
-  "file": 33,
+  "file": 34,
   "node": 55,
   "tys": [
     {
@@ -213,6 +213,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -358,7 +359,7 @@ no tree: node 186: a pattern of a variant this stage did not find
     "std::logical::Model",
     "runtime_models::R"
   ],
-  "file": 33,
+  "file": 34,
   "node": 210,
   "tys": [
     "nat",
@@ -401,6 +402,7 @@ no tree: node 186: a pattern of a variant this stage did not find
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -487,7 +489,7 @@ no tree: node 186: a pattern of a variant this stage did not find
     "runtime_models::get",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 34,
   "node": 267,
   "tys": [
     {
@@ -681,6 +683,7 @@ no tree: node 186: a pattern of a variant this stage did not find
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

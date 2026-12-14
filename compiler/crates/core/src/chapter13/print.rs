@@ -102,6 +102,8 @@ fn t_closed(t: &TTm) -> bool {
 
 fn shape_closed(s: &TShape) -> bool {
     match s {
+        TShape::Proof { predicate } => t_closed(predicate),
+        TShape::Family { predicate } => t_closed(predicate),
         TShape::Scalar { r#type } => t_closed(r#type),
         TShape::Record { fields, .. }
         | TShape::Enum {
@@ -182,6 +184,8 @@ fn t_atom(t: &TTm) -> String {
 /// A snapshot type: the term of a scalar's type, or a declaration's name.
 fn t_shape(s: &TShape) -> String {
     match s {
+        TShape::Proof { predicate } => format!("proof({})", t_atom(predicate)),
+        TShape::Family { predicate } => format!("family({})", t_atom(predicate)),
         TShape::Scalar { r#type } => t_atom(r#type),
         TShape::Record { name, .. } | TShape::Enum { name, .. } => name.clone(),
     }
@@ -390,7 +394,13 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             )
         ),
         Ty::Never => "!".into(),
-        Ty::Param { name } => name.clone(),
+        Ty::ConstLen {
+            len: Len::Lit { n },
+        } => n.to_string(),
+        Ty::ConstLen {
+            len: Len::Param { name },
+        }
+        | Ty::Param { name } => name.clone(),
         Ty::Logical { ty: a } => logical_ty(st, a),
     }
 }
@@ -593,7 +603,23 @@ pub fn rval(st: &Store, r: &RVal) -> String {
                 commas(elems.iter().map(|x| operand(st, x)))
             )
         }
-        RVal::Repeated { o, n } => format!("[{}; {n}]", operand(st, o)),
+        RVal::PartialEmpty { ty: t } => format!("uninit {}", ty(st, t)),
+        RVal::Partible { o, ty: t, proof } | RVal::SlotArray { o, ty: t, proof } => format!(
+            "{} {} as {}{}",
+            if proof.is_some() { "finish" } else { "open" },
+            operand(st, o),
+            ty(st, t),
+            proof
+                .as_ref()
+                .map(|p| format!(" by {}", term(st, p)))
+                .unwrap_or_default()
+        ),
+        RVal::Repeated { o, n } => format!(
+            "[{}; {}]",
+            operand(st, o),
+            ty(st, &Ty::ConstLen { len: n.clone() })
+        ),
+        RVal::ConstLen { n } => ty(st, &Ty::ConstLen { len: n.clone() }),
         RVal::Len { p } => format!("len(&{})", place(st, p)),
         RVal::Replace { p, o } => format!("replace(&mut {}, {})", place(st, p), operand(st, o)),
         RVal::AnyMk {
@@ -674,6 +700,18 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
             Stmt::Put { p, k, rest } => (format!("put {} := {k};", place(st, p)), rest),
             Stmt::Unpack { p, rest } => (format!("unpack {};", place(st, p)), rest),
             Stmt::Destruct { p, rest } => (format!("destruct {};", place(st, p)), rest),
+            Stmt::Repack { p, logical, rest } => (
+                format!(
+                    "repack {} {{ {} }};",
+                    place(st, p),
+                    commas(
+                        logical
+                            .iter()
+                            .map(|(f, x)| format!("{f} = {}", term(st, x)))
+                    )
+                ),
+                rest,
+            ),
             Stmt::Pack { p, proofs, rest } if proofs.is_empty() => {
                 (format!("pack {};", place(st, p)), rest)
             }
@@ -833,6 +871,27 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
             }
             Stmt::EndE { x, rest } => (format!("end {x};"), rest),
             Stmt::Clear { p, rest } => (format!("clear {};", place(st, p)), rest),
+            Stmt::View {
+                x,
+                exclusive,
+                p,
+                ty: t,
+                proof,
+                apart: ap,
+                rest,
+            } => {
+                let m = if *exclusive { "&mut " } else { "&" };
+                (
+                    format!(
+                        "view {x} = {m}{} as {} by {}{};",
+                        place(st, p),
+                        ty(st, t),
+                        term(st, proof),
+                        apart(st, ap)
+                    ),
+                    rest,
+                )
+            }
             Stmt::Hold {
                 x,
                 exclusive,
@@ -929,6 +988,9 @@ pub fn bound(st: &Store, b: &Bound) -> String {
 }
 
 fn ty_param(st: &Store, p: &TyParam) -> String {
+    if p.length_param {
+        return format!("const {}: usize", p.name);
+    }
     let mut bounds: Vec<&str> = Vec::new();
     if p.maybe_linear {
         bounds.push("?Discard");

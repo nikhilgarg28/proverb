@@ -33,7 +33,8 @@ inductive Ty where
   | char
   | str
   | tuple (parts : List Ty)
-  | array (elem : Ty) (len : Option Nat)
+  | constLen (n : Nat)
+  | array (elem : Ty) (len : Option Ty)
   | slice (elem : Ty)
   /-- a struct, enum or union, by the key of its declaration -/
   | adt (key : String) (args : List Ty)
@@ -96,6 +97,10 @@ def hiddenCopy : Nat := 2
 /-- A type binder's bound includes `Logical`. -/
 def hiddenLogical : Nat := 4
 
+def Ty.literalLength : Ty → Option Nat
+  | .constLen n => some n
+  | _ => none
+
 def unit : Ty := .tuple []
 
 def intNames : List String :=
@@ -133,7 +138,8 @@ partial def Ty.text : Ty → String
   | .str => "str"
   | .tuple [t] => s!"({t.text},)"
   | .tuple ts => "(" ++ ", ".intercalate (ts.map Ty.text) ++ ")"
-  | .array t n => s!"[{t.text}; {match n with | some n => toString n | none => "_"}]"
+  | .constLen n => toString n
+  | .array t n => s!"[{t.text}; {match n with | some n => n.text | none => "_"}]"
   | .slice t => s!"[{t.text}]"
   | .adt k [] => k
   | .adt k as => k ++ "<" ++ ", ".intercalate (as.map Ty.text) ++ ">"
@@ -169,7 +175,7 @@ only the parameters around a trait value type are replaced. -/
 partial def Ty.subst (args : Array Ty) : Ty → Ty
   | .param i => args[i]?.getD .error
   | .tuple ts => .tuple (ts.map (Ty.subst args))
-  | .array t n => .array (t.subst args) n
+  | .array t n => .array (t.subst args) (n.map (·.subst args))
   | .slice t => .slice (t.subst args)
   | .adt k as => .adt k (as.map (Ty.subst args))
   | .assoc k m as => .assoc k m (as.map (Ty.subst args))
@@ -880,6 +886,14 @@ private def aliveTy (w : World) (sc : TyScope) (path args : Nat) : Option Ty := 
       | some binder => .adt "Alive" [.param binder]
       | none => .unknown
 
+/-- Only the memory permissions in chapter 9 may omit the initial
+cell index at a pointer address. An unrelated declaration of the same
+name still takes every index. Core retains and checks both observations. -/
+def shortCellIndices (w : World) (declaration : RDef) (count supplied : Nat) : Bool :=
+  count ≥ 2 && supplied + 1 == count &&
+    ["PointsTo", "Uninit", "Range", "UninitRange", "UninitCells", "Storage", "StorageRange"].any
+      (standardItem w declaration "mem" "StructItem" ·)
+
 private def logicalStructIndices (w : World) (declaration : RDef) : Option Nat := do
   let .item key := declaration | none
   let (fi, node) ← w.locate key
@@ -898,6 +912,31 @@ def modelMember (w : World) (key : String) : Option String := do
 
 def traitGenerics (w : World) (key : String) : Array Generic :=
   ((w.locate key).map fun (file, decl) => genericsOf w file decl).getD #[]
+
+/-- Only a resolved const usize can supply an array length. -/
+def lengthParam (tf : TFile) (g : Generic) : Bool := Id.run do
+  if g.kind != .const then return false
+  let f := tf.src
+  let some p := (List.range g.decl).reverse.find? (fun j =>
+      f.kind j == "ConstParam" && f.elems[j]!.next > g.decl) | return false
+  let some t := f.child p "PathType" | return false
+  let some last := (segments f t).1.back? | return false
+  return tf.names[last]? == some (.builtin "prim" "usize")
+
+def readLength (w : World) (sc : TyScope) (n : Nat) : Option Ty := do
+  let tf := w.files[sc.file]!
+  let f := tf.src
+  if f.kind n == "Lit" then
+    let raw := f.text (← (f.children n)[0]?)
+    guard ((suffix raw).all (· == "usize"))
+    let v ← intValue raw
+    guard (literalFits "usize" v false w.pointerBits)
+    return .constLen v
+  let tok ← (segments f n).1.back?
+  let .loc decl "generic" ← tf.names[tok]? | none
+  let i ← sc.generics.findIdx? (·.decl == decl)
+  guard (lengthParam tf sc.generics[i]!)
+  return .param i
 
 /-- The associated types a trait declares, by name. -/
 def declaredAssociated (w : World) (key : String) : Array String := Id.run do
@@ -925,7 +964,9 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
       | _, _ => .error
     else match f.child n "ValueArgs" with
       | some args => match logicalStructIndices w declaration with
-        | some count => if (f.nodes args).size == count then pathTy w sc n busy else .error
+        | some count =>
+          let size := (f.nodes args).size
+          if size == count || shortCellIndices w declaration count size then pathTy w sc n busy else .error
         | none => (aliveTy w sc n args).getD .unknown
       | none => pathTy w sc n busy
   | "QualifiedType" => Id.run do
@@ -953,8 +994,7 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
   | "ArrayType" =>
     let parts := f.nodes n
     let elem := readTy w sc parts[0]! busy
-    let len := parts[1]? >>= fun e =>
-      if f.kind e == "Lit" then (f.children e)[0]? >>= fun t => intValue (f.text t) else none
+    let len := parts[1]? >>= readLength w sc
     .array elem len
   | "SliceType" => .slice (readTy w sc (f.nodes n)[0]! busy)
   -- `fn(P1, .., Pn) -> R` (`fn.pointer`): a parameter keeps its mode, and
@@ -1107,17 +1147,10 @@ where
     match segs.back? with
     | none => .error
     | some last =>
-      -- a type argument; a constant one is not a type this stage follows
       let arg (a : Nat) : Ty :=
-        if isType (f.kind a) then
-          match f.kind a, (segments f a).1.back? with
-          | "PathType", some t => match tf.names[t]? with
-            | some (.loc d "generic") =>
-              if (sc.generics.find? (·.decl == d)).map (·.kind) == some .const then .unknown
-              else readTy w sc a busy
-            | _ => readTy w sc a busy
-          | _, _ => readTy w sc a busy
-        else .unknown
+        match readLength w sc a with
+        | some t => t
+        | none => if isType (f.kind a) then readTy w sc a busy else .unknown
       let args : List Ty := match gargs with
         | some g => (f.nodes g).toList.map arg
         | none => []
@@ -1262,7 +1295,8 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
             let required := (a.generics.filter (·.default.isNone)).size
             if given > a.generics.size || given < required then acc := acc.push ("P0201", n)
           if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
-            if (f.nodes arguments).size != count then acc := acc.push ("P0201", n)
+            let size := (f.nodes arguments).size
+            if size != count && !shortCellIndices w (.item key) count size then acc := acc.push ("P0201", n)
           if isLang w (.item key) "deed" &&
               ((argNodes f gargs).size != 1 ||
                 ((f.child n "ValueArgs" |>.map f.nodes).getD #[]).size != 2) then

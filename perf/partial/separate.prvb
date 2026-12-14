@@ -1,0 +1,69 @@
+// Keep the original live and change it after copying. The old value must survive.
+use std::partial::{Slot, open, finish};
+
+fn do_open<T: ?Discard, const N: usize>(a: [T; N]) -> (s: [Slot<T>; N])
+    gives(@(forall |i: Nat| i < N ==> matches!(s[i], Slot::Full(_))))
+{ open<[Slot<T>; N], [T; N]>(a) }
+
+fn do_finish<T: ?Discard, const N: usize>(s: [Slot<T>; N]) -> [T; N]
+    needs(@(forall |i: Nat| i < N ==> matches!(s[i], Slot::Full(_))))
+{ finish<[Slot<T>; N], [T; N]>(s) }
+
+fn do_round<T: ?Discard, const N: usize>(a: [T; N]) -> [T; N] {
+    let s = open<[Slot<T>; N], [T; N]>(a);
+    finish<[Slot<T>; N], [T; N]>(s)
+}
+
+fn direct<T: ?Discard, const N: usize>(a: [T; N]) -> [T; N] { a }
+
+pub extern fn opening(x: u32, y: u32) -> u32 {
+    let mut a = [x; 2];
+    let b = do_open(a);
+    a[0] = y;
+    a[0].wrapping_add(b[0].finish())
+}
+
+pub extern fn closing(x: u32, y: u32) -> u32 {
+    let mut a = [Slot::Full(x); 2];
+    let b = do_finish(a);
+    a[0] = Slot::Full(y);
+    a[0].finish().wrapping_add(b[0])
+}
+
+pub extern fn both(x: u32, y: u32) -> u32 {
+    let mut a = [x; 2];
+    let b = do_round(a);
+    a[0] = y;
+    a[0].wrapping_add(b[0])
+}
+
+pub extern fn control(x: u32, y: u32) -> u32 {
+    let mut a = [x; 2];
+    let b = direct(a);
+    a[0] = y;
+    a[0].wrapping_add(b[0])
+}
+
+pub extern fn split_round(x: u32, y: u32) -> u32 {
+    let mut a = [x; 2];
+    let b = do_open(a);
+    a[0] = y;
+    let c = do_finish(b);
+    a[0].wrapping_add(c[0])
+}
+
+// A conversion before an overlapping write has to preserve the old input.
+// A conversion after the write can read that exact element in place.
+pub extern fn before_write(x: u32, y: u32) -> u32 {
+    let mut a = [Slot::Full(x); 2];
+    let old = a[1].finish();
+    a[1] = Slot::Full(y);
+    old.wrapping_add(a[1].finish())
+}
+
+pub extern fn before_write_direct(x: u32, y: u32) -> u32 {
+    let mut a = [x; 2];
+    let old = a[1];
+    a[1] = y;
+    old.wrapping_add(a[1])
+}

@@ -1,0 +1,18 @@
+use std::partial::Slot;
+use std::mem::{CellId, Addr};
+#[derive(!Discard)]
+perm Storage<T: ?Discard>(id: CellId, addr: Addr) { state: Snap<Slot<T>> }
+#[derive(!Discard)]
+perm Wrapper<T: ?Discard>(id: CellId, addr: Addr) { storage: Storage<T>(id, addr) }
+logic fn see<T: ?Discard, id: CellId, addr: Addr>(s: &Storage<T>(id, addr))
+    -> @(s.state === s.state) { _ }
+logic fn observe<T: ?Discard, id: CellId, addr: Addr>(owner: &Wrapper<T>(id, addr))
+    -> @(owner.storage.state === owner.storage.state) {
+    see(&owner.storage)
+}
+fn read<T: ?Discard, id: CellId, addr: Addr>(s: &Storage<T>(id, addr))
+    needs(@(matches!(s.state, Slot::Empty))) {}
+fn lend_storage<T: ?Discard, id: CellId, addr: Addr>(w: &Wrapper<T>(id, addr))
+    needs(@(matches!(w.storage.state, Slot::Empty))) {
+    read(&w.storage);
+}

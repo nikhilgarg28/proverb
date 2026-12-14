@@ -88,6 +88,63 @@ fn runtime_position(rts: &[RTy], i: usize) -> usize {
     rts[..i].iter().filter(|t| t.is_runtime()).count()
 }
 
+/// Erase only the fresh temporary used to recheck a record's proof
+/// fields. The checker has already validated the reconstruction. With
+/// the exact same runtime fields in the same places and no intervening
+/// step, the old and new representations are identical. Mirrors
+/// `CoreSpec.Erase.repairRest`.
+fn repaired_record(s: &c::Stmt) -> Option<&c::Stmt> {
+    use c::Operand::{Copy, Move};
+    use c::Place::{Field, Loc};
+    use c::Stmt::{Assign, Clear, EndE, Var};
+
+    let Var { x, rest, .. } = s else { return None };
+    let Assign {
+        p: Loc { x: tmp },
+        r: c::RVal::Struct {
+            fields, logical, ..
+        },
+        rest,
+    } = rest.as_ref()
+    else {
+        return None;
+    };
+    let Clear {
+        p: Loc { x: root },
+        rest,
+    } = rest.as_ref()
+    else {
+        return None;
+    };
+    let Assign {
+        p: Loc { x: dst },
+        r:
+            c::RVal::Use {
+                o: Copy { p: Loc { x: src } } | Move { p: Loc { x: src } },
+            },
+        rest,
+    } = rest.as_ref()
+    else {
+        return None;
+    };
+    let EndE { x: last, rest } = rest.as_ref() else {
+        return None;
+    };
+    (x == tmp
+        && x == last
+        && x == src
+        && x != root
+        && root == dst
+        && !logical.is_empty()
+        && fields.iter().all(|(name, op)| match op {
+            Copy { p: Field { p, f } } | Move { p: Field { p, f } } => {
+                f == name && matches!(p.as_ref(), Loc { x } if x == root)
+            }
+            _ => false,
+        }))
+    .then_some(rest.as_ref())
+}
+
 impl Fx<'_, '_> {
     fn emit(&mut self, s: Stmt) -> StmtId {
         self.stmts.push(s);
@@ -192,6 +249,32 @@ impl Fx<'_, '_> {
                 }
             }
             c::Place::Field { p, f } => match self.place(p)? {
+                PlaceL::Whole(
+                    path,
+                    Ty::Array {
+                        elem,
+                        len: c::Len::Lit { n },
+                    },
+                ) => {
+                    let i = tuple_index(f)? as u64;
+                    if i >= n {
+                        return Err(unsupported("array component out of range"));
+                    }
+                    PlaceL::Whole(path.then(Proj::Element(Index::Literal(i))), *elem)
+                }
+                PlaceL::Dyn(
+                    l,
+                    Ty::Array {
+                        elem,
+                        len: c::Len::Lit { n },
+                    },
+                ) => {
+                    let i = tuple_index(f)? as u64;
+                    if i >= n {
+                        return Err(unsupported("array component out of range"));
+                    }
+                    self.dyn_element(l, *elem, self.cx.usize_const(i))?
+                }
                 PlaceL::Whole(path, t) => self.field(path, &t, f)?,
                 PlaceL::Dyn(l, t) => self.dyn_field(l, &t, f)?,
                 PlaceL::Split(parts, t) => {
@@ -249,13 +332,7 @@ impl Fx<'_, '_> {
                         Index::Deref(x) => Operand::Read(Place::local(x).deref()),
                         Index::Literal(n) => self.cx.usize_const(n),
                     };
-                    let (size, _) = self.witness(&elem)?;
-                    let off = self.temp(self.cx.usize_rty());
-                    self.emit(Stmt::Assign(
-                        Place::local(off),
-                        Value::Prim(Op::Mul, Overflow::Proved, ix, size),
-                    ));
-                    return self.dyn_part(l, Operand::Read(Place::local(off)), elem);
+                    return self.dyn_element(l, elem, ix);
                 }
                 let PlaceL::Whole(path, t) = base else {
                     return Err(unsupported("an element of a place that is not whole"));
@@ -340,6 +417,16 @@ impl Fx<'_, '_> {
         } else {
             PlaceL::Erased(ti)
         })
+    }
+
+    fn dyn_element(&mut self, l: LocalId, elem: Ty, ix: Operand) -> Result<PlaceL> {
+        let (size, _) = self.witness(&elem)?;
+        let off = self.temp(self.cx.usize_rty());
+        self.emit(Stmt::Assign(
+            Place::local(off),
+            Value::Prim(Op::Mul, Overflow::Proved, ix, size),
+        ));
+        self.dyn_part(l, Operand::Read(Place::local(off)), elem)
     }
 
     fn index(&mut self, o: &c::Operand) -> Result<Index> {
@@ -636,6 +723,9 @@ impl Fx<'_, '_> {
     /// element that has cleanup, in order; for an enum, that of the fields of
     /// the variant it holds.
     fn glue_body(&mut self, p: Place, t: &Ty) -> Result<StmtId> {
+        if self.cx.untagged_no_drop(t) {
+            return Ok(self.emit(Stmt::Block(vec![])));
+        }
         let unit = self.type_id(RTy::Tuple(vec![]));
         let call = |fx: &mut Self, f: usize, q: Place| {
             let u = fx.new_local(&format!("$u{}", fx.locals.len()), fx.types[unit.0].clone());
@@ -1092,6 +1182,46 @@ impl Fx<'_, '_> {
     fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
         Ok(match r {
             c::RVal::AnyMk { .. } => return Err(unsupported("a trait value")),
+            // The companion contains only empty slots. No payload to read
+            // or store, including when the destination already exists.
+            c::RVal::PartialEmpty { .. } => None,
+            c::RVal::Partible { o, ty, proof } => {
+                let a = if proof.is_some() {
+                    self.close(&Ty::Assoc {
+                        r#trait: c::kernel::PARTIBLE.to_string(),
+                        name: "Partial".into(),
+                        args: vec![ty.clone()],
+                        indices: vec![],
+                    })
+                } else {
+                    self.close(ty)
+                };
+                if matches!(&a,Ty::Named{name,..} if name == c::kernel::SLOT) {
+                    // Scalar payloads need the normal variant lowering,
+                    // including when the payload has zero runtime fields.
+                    if proof.is_none() {
+                        let ops = self.operands(std::slice::from_ref(o))?;
+                        let rt = self.rty(&a)?;
+                        Some(Value::Enum(self.type_id(rt).0, 1, ops))
+                    } else {
+                        let (c::Operand::Copy { p } | c::Operand::Move { p }) = o else {
+                            return Err(unsupported("a slot without a place"));
+                        };
+                        let payload = c::Place::Payload {
+                            p: Box::new(p.clone()),
+                            variant: "Full".into(),
+                        };
+                        let p = c::Place::Field {
+                            p: Box::new(payload),
+                            f: "0".to_string(),
+                        };
+                        self.operand(&c::Operand::Move { p })?.map(Value::Use)
+                    }
+                } else {
+                    self.operand(o)?.map(Value::SlotArray)
+                }
+            }
+            c::RVal::SlotArray { o, .. } => self.operand(o)?.map(Value::SlotArray),
             c::RVal::Use { o } => self.operand(o)?.map(Value::Use),
             c::RVal::Call { f, args, .. } => match self.call(f, args)? {
                 Some(v) => Some(v),
@@ -1155,18 +1285,49 @@ impl Fx<'_, '_> {
                 }
             }
             c::RVal::Array { elems, .. } => Some(Value::Array(self.operands(elems)?)),
+            // The operand was evaluated even at length zero. Runtime
+            // repetition starts by writing element zero, so use the
+            // existing empty array literal when there are no elements.
             c::RVal::Repeated { o, .. } => match self.operand(o)? {
+                Some(_)
+                    if matches!(
+                        t,
+                        Ty::Array {
+                            len: c::Len::Lit { n: 0 },
+                            ..
+                        }
+                    ) =>
+                {
+                    Some(Value::Array(vec![]))
+                }
                 Some(o) => Some(Value::ArrayRepeat(o)),
                 None => return Err(unsupported("an array of logical values")),
             },
+            c::RVal::ConstLen { n } => {
+                let Ty::ConstLen {
+                    len: c::Len::Lit { n },
+                } = self.close(&Ty::ConstLen { len: n.clone() })
+                else {
+                    return Err(unsupported("an open const usize"));
+                };
+                Some(Value::Use(self.cx.usize_const(n)))
+            }
             c::RVal::Len { p } => {
-                let PlaceL::Whole(path, _) = self.place(p)? else {
+                let PlaceL::Whole(path, arr) = self.place(p)? else {
                     return Err(unsupported("the length of a place that is not whole"));
                 };
                 let Ty::Int { width, .. } = t else {
                     return Err(unsupported("a length that is not an integer"));
                 };
-                Some(Value::Len(path.clone(), *width))
+                if let Ty::Array {
+                    len: c::Len::Lit { n },
+                    ..
+                } = arr
+                {
+                    Some(Value::Use(self.cx.usize_const(n)))
+                } else {
+                    Some(Value::Len(path.clone(), *width))
+                }
             }
             // `core.check.replace`: `o` first, then the old cells out and
             // `o`'s in.
@@ -1281,8 +1442,21 @@ impl Fx<'_, '_> {
         let mut out: Vec<StmtId> = vec![];
         let mut n = 0;
         loop {
+            if let Some(rest) = repaired_record(s) {
+                (s, n) = (rest, n + 5);
+                continue;
+            }
             match self.step(s, &mut out) {
-                Ok(Some(rest)) => (s, n) = (rest, n + 1),
+                Ok(Some(rest)) => {
+                    if self.shared.is_some()
+                        && let c::Stmt::Assign { rest: after, .. } = rest
+                        && self.empty_repeat(s, rest)
+                    {
+                        (s, n) = (after.as_ref(), n + 2);
+                    } else {
+                        (s, n) = (rest, n + 1);
+                    }
+                }
                 Ok(None) => break,
                 Err(e) => {
                     let mut e = e.here();
@@ -1322,7 +1496,7 @@ impl Fx<'_, '_> {
                 | c::Stmt::Put { rest, .. }
                 | c::Stmt::Unpack { rest, .. }
                 | c::Stmt::Destruct { rest, .. }
-                | c::Stmt::Pack { rest, .. }
+                | c::Stmt::Repack { rest, .. } | c::Stmt::Pack { rest, .. }
                 | c::Stmt::Select { rest, .. }
                 // `clear p` (RFC 0032) ends a plain value: no run-time effect.
                 | c::Stmt::Clear { rest, .. } => rest,
@@ -1337,6 +1511,25 @@ impl Fx<'_, '_> {
                         let id = self.emit(Stmt::End(l));
                         out.push(id);
                     }
+                    rest
+                }
+                c::Stmt::View {x,p,ty,rest,..} => {
+                    let b=self.close(ty);
+                    let bind=match self.place(p)? {
+                        PlaceL::Whole(path,t)=>{
+                            let rt=self.rty(&t)?;
+                            let src=self.address_of(path,rt);
+                            let rt=self.rty(&b)?;
+                            let dest=self.temp(RTy::Ptr(Box::new(rt)));
+                            self.emit(Stmt::Assign(Place::local(dest),Value::SlotArray(Operand::Read(src))));
+                            Bind::Place(Place::local(dest).deref(),b)
+                        }
+                        PlaceL::Dyn(l,_)=>Bind::Dyn(l,b),
+                        PlaceL::Erased(_)=>Bind::Erased(b),
+                        _=>return Err(unsupported("view of a split place"))
+                    };
+                    self.names.insert(x.clone(),bind);
+                    self.flush(start,out);
                     rest
                 }
                 c::Stmt::Hold { x, p, rest, .. } => {
@@ -1503,6 +1696,86 @@ impl Fx<'_, '_> {
         Ok(())
     }
 
+    /// Lower only the sealed library accessors. The permissions and
+    /// snapshot equations are erased. With one cell only the pointer
+    /// survives. A slice also keeps the element offsets and length.
+    fn storage_slot(
+        &mut self,
+        x: &str,
+        f: &c::Target,
+        args: &[CArg],
+        out: &mut Vec<StmtId>,
+    ) -> Result<bool> {
+        let Callee::Fn { g } = &f.callee else {
+            return Ok(false);
+        };
+        let (exclusive, range) = match g.as_str() {
+            "std::mem::storage_ref" => (false, false),
+            "std::mem::storage_mut" => (true, false),
+            "std::mem::storage_slice" => (false, true),
+            "std::mem::storage_slice_mut" => (true, true),
+            _ => return Ok(false),
+        };
+        let Some((_, _, sig)) = self.target(f)? else {
+            return Err(unsupported("missing storage accessor"));
+        };
+        let FnResult::Places { components } = &sig.ret else {
+            return Err(unsupported("a storage accessor returning a value"));
+        };
+        let ([(_, (CMode::Val, Ty::Ptr { target })), rest @ ..], [(mode, result)]) =
+            (sig.params.as_slice(), components.as_slice())
+        else {
+            return Err(unsupported("invalid storage accessor signature"));
+        };
+        let slot = match (result, range) {
+            (Ty::Slice { elem }, true) => elem.as_ref(),
+            (t, false) => t,
+            _ => return Err(unsupported("a storage slice without a slice result")),
+        };
+        if self.cx.bodies.contains_key(g.as_str())
+            || *mode != exclusive
+            || !matches!(slot, Ty::Named { name, args: types, .. }
+              if name == "std::partial::Slot" && matches!(types.as_slice(), [t] if t == target.as_ref()))
+        {
+            return Err(unsupported(
+                "storage accessor does not lend its pointer's slot",
+            ));
+        }
+        let start = self.stmts.len();
+        let [CArg::Val { o }, indices @ ..] = args else {
+            return Err(unsupported("a storage accessor without a pointer"));
+        };
+        let Some(base) = self.operand(o)? else {
+            return Err(unsupported("an erased storage address"));
+        };
+        let slot_type = self.rty(slot)?;
+        let ptr = self.temp(RTy::Ptr(Box::new(slot_type)));
+        self.emit(Stmt::Assign(Place::local(ptr), Value::StorageSlot(base)));
+        let place = match (range, rest, indices) {
+            (false, [], []) => Place::local(ptr).deref(),
+            (
+                true,
+                [(_, (CMode::Val, a)), (_, (CMode::Val, b))],
+                [CArg::Val { o: lo }, CArg::Val { o: hi }],
+            ) if a == b && self.rty(a)? == self.cx.usize_rty() => {
+                let lo = self.index(lo)?;
+                let hi = self.index(hi)?;
+                let slice = self.rty(result)?;
+                let local = Place::local(self.temp(slice));
+                self.emit(Stmt::Assign(
+                    local.clone(),
+                    Value::Range(Place::local(ptr), lo, hi),
+                ));
+                local
+            }
+            _ => return Err(unsupported("invalid storage range indices")),
+        };
+        self.flush(start, out);
+        self.names
+            .insert(x.to_string(), Bind::Place(place, result.clone()));
+        Ok(true)
+    }
+
     /// `hold x = f(..)`: the accessor returns a pointer per yielded place.
     fn hold_call(
         &mut self,
@@ -1511,7 +1784,7 @@ impl Fx<'_, '_> {
         args: &[CArg],
         out: &mut Vec<StmtId>,
     ) -> Result<()> {
-        if self.hold_shared(x, f, args, out)? {
+        if self.storage_slot(x, f, args, out)? || self.hold_shared(x, f, args, out)? {
             return Ok(());
         }
         let start = self.stmts.len();
@@ -1527,15 +1800,13 @@ impl Fx<'_, '_> {
         self.emit(Stmt::Assign(Place::local(tmp), Value::Call(id, args)));
         self.flush(start, out);
         let bind = match components.as_slice() {
-            [(_, t)] => Bind::Place(Place::local(tmp).then(Proj::Deref), t.clone()),
+            [(_, t)] => Bind::Place(loan_place(Place::local(tmp), t), t.clone()),
             _ => {
                 let mut parts = vec![];
                 let mut i = 0;
                 for (_, t) in components {
                     if self.rty(t)?.is_runtime() {
-                        parts.push(Some(
-                            Place::local(tmp).then(Proj::Field(i)).then(Proj::Deref),
-                        ));
+                        parts.push(Some(loan_place(Place::local(tmp).then(Proj::Field(i)), t)));
                         i += 1;
                     } else {
                         parts.push(None);
@@ -1563,9 +1834,13 @@ impl Fx<'_, '_> {
                     if !rt.is_runtime() {
                         continue;
                     }
-                    let place = path.clone();
-                    let tmp = self.temp(RTy::Ptr(Box::new(rt)));
-                    self.emit(Stmt::Assign(Place::local(tmp), Value::Address(place)));
+                    let tmp = self.temp(loan_repr(rt));
+                    let value = if descriptor(&t) {
+                        Value::Use(Operand::Read(path))
+                    } else {
+                        Value::Address(path)
+                    };
+                    self.emit(Stmt::Assign(Place::local(tmp), value));
                     addrs.push((tmp, self.locals[tmp.0].ty));
                 }
                 PlaceL::Erased(_) => {}
@@ -1615,7 +1890,9 @@ impl Fx<'_, '_> {
             c::Operand::Copy { p } | c::Operand::Move { p } => p,
             _ => return Err(unsupported("a select of a constant")),
         };
-        let PlaceL::Whole(_, t) = self.place(p)? else {
+        // Shared generic bodies locate the payload with the dictionary's
+        // dynamic layout. The field move below handles both representations.
+        let (PlaceL::Whole(_, t) | PlaceL::Dyn(_, t)) = self.place(p)? else {
             return Err(unsupported("a select of a place that is not whole"));
         };
         let variants = self.cx.enum_variants(&t)?;
@@ -1829,6 +2106,25 @@ pub(crate) fn close_sig_in(
 
 /// The runtime result of a function: its value, or a pointer per yielded
 /// place (a tuple of them for more than one).
+// A slice place includes its length. A range expression builds a fresh
+// descriptor in the callee, so returning its address would leave a
+// dangling pointer. Return the two words by value, keeping the loan on
+// the original elements. Sized places still return their address.
+fn descriptor(t: &Ty) -> bool {
+    matches!(t, Ty::Slice { .. } | Ty::Str)
+}
+
+fn loan_repr(rt: RTy) -> RTy {
+    match rt {
+        RTy::Slice(_) | RTy::Str => rt,
+        _ => RTy::Ptr(Box::new(rt)),
+    }
+}
+
+fn loan_place(p: Place, ty: &Ty) -> Place {
+    if descriptor(ty) { p } else { p.deref() }
+}
+
 pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
     Ok(match r {
         FnResult::Owned { ty } => match cx.rty(ty)? {
@@ -1840,7 +2136,7 @@ pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
             for (_, t) in components {
                 let rt = cx.rty(t)?;
                 if rt.is_runtime() {
-                    ptrs.push(RTy::Ptr(Box::new(rt)));
+                    ptrs.push(loan_repr(rt));
                 }
             }
             match ptrs.len() {
@@ -2084,4 +2380,84 @@ pub(crate) fn constant(c: &Const) -> Result<Operand> {
         // Checked Core holds text only as a static's initializer.
         Const::Str { .. } => return Err(unsupported("a string constant as an operand")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{c, repaired_record};
+    use c::Stmt::{Assign, Clear, EndE, Ret, Var};
+    use proverb_store::terms::Store;
+
+    #[test]
+    fn proof_only_repair_requires_the_exact_fields_and_temporary() {
+        let mut store = Store::new();
+        let proof = c::terms::mk::var(&mut store, "evidence");
+        let local = |x: &str| c::Place::Loc { x: x.into() };
+        let field = |x: &str, f: &str| c::Place::Field {
+            p: Box::new(local(x)),
+            f: f.into(),
+        };
+        let temp_ty = c::Ty::Named {
+            name: "Pair".into(),
+            args: vec![],
+            indices: vec![],
+        };
+        let reconstruction = |root, first, second, last: &str| {
+            let tail = Ret {
+                o: c::Operand::Const { c: c::Const::Unit },
+                gives: vec![],
+            };
+            let end = EndE {
+                x: last.into(),
+                rest: Box::new(tail),
+            };
+            let put = Assign {
+                p: local("a"),
+                r: c::RVal::Use {
+                    o: c::Operand::Move { p: local("tmp") },
+                },
+                rest: Box::new(end),
+            };
+            let clear = Clear {
+                p: local("a"),
+                rest: Box::new(put),
+            };
+            let pack = Assign {
+                p: local("tmp"),
+                r: c::RVal::Struct {
+                    ty: temp_ty.clone(),
+                    fields: vec![
+                        (
+                            "x".into(),
+                            c::Operand::Copy {
+                                p: field(root, first),
+                            },
+                        ),
+                        (
+                            "y".into(),
+                            c::Operand::Move {
+                                p: field(root, second),
+                            },
+                        ),
+                    ],
+                    logical: vec![("invariant".into(), proof)],
+                },
+                rest: Box::new(clear),
+            };
+            Var {
+                x: "tmp".into(),
+                ty: temp_ty.clone(),
+                rest: Box::new(pack),
+            }
+        };
+        let good = reconstruction("a", "x", "y", "tmp");
+        assert!(matches!(repaired_record(&good), Some(Ret { .. })));
+        for bad in [
+            reconstruction("a", "y", "x", "tmp"),
+            reconstruction("b", "x", "y", "tmp"),
+            reconstruction("a", "x", "y", "a"),
+        ] {
+            assert!(repaired_record(&bad).is_none());
+        }
+    }
 }

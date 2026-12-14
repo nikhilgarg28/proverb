@@ -3,7 +3,7 @@
   "paths": [
     "methods::Counter"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [
     {
@@ -37,7 +37,7 @@
     "methods::Size",
     "methods::Size::size"
   ],
-  "file": 33,
+  "file": 34,
   "node": 136,
   "tys": [],
   "terms": [],
@@ -64,7 +64,7 @@
     "methods::Counter::bump",
     "methods::Counter::into_inner"
   ],
-  "file": 33,
+  "file": 34,
   "node": 14,
   "tys": [
     {
@@ -111,7 +111,7 @@
     "methods::Counter",
     "methods::impl#d5f54fd5::size"
   ],
-  "file": 33,
+  "file": 34,
   "node": 157,
   "tys": [
     {
@@ -147,7 +147,7 @@
     "methods::Size::size",
     "methods::Size"
   ],
-  "file": 33,
+  "file": 34,
   "node": 141,
   "tys": [
     {
@@ -187,6 +187,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -210,7 +211,7 @@
     "methods::Counter::new",
     "methods::Counter"
   ],
-  "file": 33,
+  "file": 34,
   "node": 21,
   "tys": [
     {
@@ -235,6 +236,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -280,7 +282,7 @@
     "methods::Counter::get",
     "methods::Counter"
   ],
-  "file": 33,
+  "file": 34,
   "node": 47,
   "tys": [
     {
@@ -311,6 +313,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -366,7 +369,7 @@
     "methods::Counter::bump",
     "methods::Counter"
   ],
-  "file": 33,
+  "file": 34,
   "node": 71,
   "tys": [
     {
@@ -405,6 +408,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -527,7 +531,7 @@
     "methods::Counter::into_inner",
     "methods::Counter"
   ],
-  "file": 33,
+  "file": 34,
   "node": 112,
   "tys": [
     {
@@ -558,6 +562,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -614,7 +619,7 @@
     "methods::Counter",
     "methods::Counter::get"
   ],
-  "file": 33,
+  "file": 34,
   "node": 168,
   "tys": [
     {
@@ -645,6 +650,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -713,7 +719,7 @@
     "methods::impl#d5f54fd5",
     "methods::Counter::into_inner"
   ],
-  "file": 33,
+  "file": 34,
   "node": 196,
   "tys": [
     {
@@ -747,6 +753,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

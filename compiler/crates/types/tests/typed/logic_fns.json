@@ -4,7 +4,7 @@
     "logic_fns::Grow",
     "logic_fns::Grow::grow"
   ],
-  "file": 33,
+  "file": 34,
   "node": 323,
   "tys": [],
   "terms": [],
@@ -37,7 +37,7 @@
     "logic_fns::Grow",
     "logic_fns::impl#564fd0e4::grow"
   ],
-  "file": 33,
+  "file": 34,
   "node": 355,
   "tys": [
     "nat"
@@ -69,7 +69,7 @@
     "logic_fns::Grow::grow",
     "logic_fns::Grow"
   ],
-  "file": 33,
+  "file": 34,
   "node": 335,
   "tys": [
     {
@@ -118,6 +118,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -140,7 +141,7 @@
   "paths": [
     "logic_fns::double"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [
     "nat"
@@ -162,6 +163,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -217,7 +219,7 @@
     "logic_fns::count",
     "std::logical::to_nat"
   ],
-  "file": 33,
+  "file": 34,
   "node": 31,
   "tys": [
     "intLogic",
@@ -254,6 +256,7 @@
         }
       },
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -656,7 +659,7 @@
   "paths": [
     "logic_fns::pick"
   ],
-  "file": 33,
+  "file": 34,
   "node": 163,
   "tys": [
     "bool",
@@ -690,6 +693,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -827,7 +831,7 @@
   "paths": [
     "logic_fns::negate"
   ],
-  "file": 33,
+  "file": 34,
   "node": 219,
   "tys": [
     "bool"
@@ -849,6 +853,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -902,7 +907,7 @@
   "paths": [
     "logic_fns::positive"
   ],
-  "file": 33,
+  "file": 34,
   "node": 246,
   "tys": [
     "intLogic",
@@ -925,6 +930,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -982,7 +988,7 @@
     "logic_fns::caller",
     "logic_fns::double"
   ],
-  "file": 33,
+  "file": 34,
   "node": 275,
   "tys": [
     {
@@ -1073,6 +1079,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1123,7 +1130,7 @@
   "paths": [
     "logic_fns::impl#564fd0e4::grow"
   ],
-  "file": 33,
+  "file": 34,
   "node": 372,
   "tys": [
     "nat"
@@ -1145,6 +1152,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1191,7 +1199,7 @@
     "logic_fns::Grow",
     "logic_fns::Grow::grow"
   ],
-  "file": 33,
+  "file": 34,
   "node": 398,
   "tys": [
     {
@@ -1240,6 +1248,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1318,7 +1327,7 @@
     "logic_fns::grow",
     "logic_fns::impl#564fd0e4"
   ],
-  "file": 33,
+  "file": 34,
   "node": 455,
   "tys": [
     {
@@ -1423,6 +1432,7 @@
         }
       ],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1474,7 +1484,7 @@
     "logic_fns::double_eq",
     "logic_fns::double"
   ],
-  "file": 33,
+  "file": 34,
   "node": 504,
   "tys": [
     "nat",
@@ -1581,6 +1591,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1613,7 +1624,7 @@
   "paths": [
     "logic_fns::always"
   ],
-  "file": 33,
+  "file": 34,
   "node": 557,
   "tys": [
     "nat",
@@ -1637,6 +1648,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1695,7 +1707,7 @@
   "paths": [
     "logic_fns::zero_or"
   ],
-  "file": 33,
+  "file": 34,
   "node": 581,
   "tys": [
     "nat",
@@ -1724,6 +1736,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1882,7 +1895,7 @@
     "logic_fns::halvings",
     "std::logical::to_nat"
   ],
-  "file": 33,
+  "file": 34,
   "node": 633,
   "tys": [
     "intLogic",
@@ -1919,6 +1932,7 @@
         }
       },
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

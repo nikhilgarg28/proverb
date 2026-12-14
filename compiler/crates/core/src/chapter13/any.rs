@@ -91,6 +91,8 @@ pub fn key(st: &Store, t: Tm) -> String {
 
 fn shape_key(st: &Store, s: Shape) -> String {
     match st.shape_view(s) {
+        ShapeView::Proof { predicate } => format!("(proof {})", key(st, predicate)),
+        ShapeView::Family { predicate } => format!("(family {})", key(st, predicate)),
         ShapeView::Scalar { r#type } => format!("(scalar {})", key(st, r#type)),
         ShapeView::Record { name, fields } => format!(
             "(record {}{})",
@@ -203,6 +205,12 @@ fn abstr_shape(st: &mut Store, s: Shape, p: &dyn Fn(&str) -> bool, holes: &mut V
         st.parts(&items)
     };
     let v = match st.shape_view(s) {
+        ShapeView::Proof { predicate } => ShapeView::Proof {
+            predicate: abstr(st, predicate, p, holes),
+        },
+        ShapeView::Family { predicate } => ShapeView::Family {
+            predicate: abstr(st, predicate, p, holes),
+        },
         ShapeView::Scalar { r#type } => ShapeView::Scalar {
             r#type: abstr(st, r#type, p, holes),
         },
@@ -369,6 +377,13 @@ impl Ty {
         let is = |x: &str| x == a;
         let all = |ts: &[Ty]| ts.iter().any(|t| t.mentions(st, a));
         match self {
+            Ty::ConstLen {
+                len: super::Len::Param { name },
+            } => name == a,
+            Ty::Array {
+                len: super::Len::Param { name },
+                ..
+            } if name == a => true,
             Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
                 t.mentions(st, a)
             }
@@ -441,6 +456,7 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
         })
         .chain(bs.iter().enumerate().map(|(i, (bounds, maybe_linear))| {
             TyParam {
+                length_param: false,
                 name: any_binder(0, i),
                 bounds: bounds
                     .iter()
@@ -809,12 +825,17 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
             | Stmt::Put { rest, .. }
             | Stmt::Unpack { rest, .. }
             | Stmt::Destruct { rest, .. }
+            | Stmt::Repack { rest, .. }
             | Stmt::Pack { rest, .. }
             | Stmt::Select { rest, .. }
             | Stmt::EndE { rest, .. }
             | Stmt::Clear { rest, .. }
             | Stmt::Hold { rest, .. }
             | Stmt::Release { rest, .. } => rest,
+            Stmt::View { ty, rest, .. } => {
+                out.push(ty);
+                rest
+            }
             Stmt::HoldCall { f, rest, .. } | Stmt::Enter { f, rest, .. } => {
                 target_tys(f, out);
                 rest
@@ -947,6 +968,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
             | Stmt::Put { rest, .. }
             | Stmt::Unpack { rest, .. }
             | Stmt::Destruct { rest, .. }
+            | Stmt::Repack { rest, .. }
             | Stmt::Pack { rest, .. }
             | Stmt::Select { rest, .. }
             | Stmt::EndE { rest, .. }
@@ -956,6 +978,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
             | Stmt::Assign { rest, .. }
             | Stmt::HoldCall { rest, .. }
             | Stmt::Enter { rest, .. }
+            | Stmt::View { rest, .. }
             | Stmt::AnyHold { rest, .. } => rest,
             Stmt::Case { arms, .. } => {
                 arms.iter().for_each(|a| opened_scope(st, &a.1.1, out));
@@ -983,6 +1006,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                         .collect();
                     let ts: Vec<Tm> = logicals.iter().map(|x| mk::var(st, x)).collect();
                     out.extend(types.iter().zip(binders).map(|(x, b)| TyParam {
+                        length_param: false,
                         name: x.clone(),
                         bounds: bounds_at(st, &cs, &ts, &b.0),
                         maybe_linear: b.1,

@@ -1715,10 +1715,20 @@ pub(super) fn prove(
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
 ) -> Result<c::TmTree, GaveUp> {
-    let candidates: Vec<Fact> = super::search::facts_in_scope(st, l)
+    let mut candidates: Vec<Fact> = super::search::facts_in_scope(k, st, l)
         .into_iter()
         .flat_map(|(h, p)| comparisons(&h, &p))
         .collect();
+    // A const usize contributes its checked range witness even though
+    // it is a generic parameter, outside the local proof environment.
+    // This lets i < N justify i + 1 in the target's usize.
+    for q in k.scope.iter().filter(|q| q.length_param) {
+        candidates.push(Fact::Le(
+            var(&q.name),
+            c::tree::nat((1u128 << k.usize()) - 1),
+            var(&format!("{}::fits", q.name)),
+        ));
+    }
     let candidates: Vec<Fact> = candidates.into_iter().map(|f| f.normal(k, st, l)).collect();
     let goal = &normal(k, st, l, goal);
     let mut fresh = 0;

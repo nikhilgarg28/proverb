@@ -143,6 +143,14 @@ pub enum TmTree {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ShapeTree {
+    /// A predicate over the preceding data fields in declaration order.
+    Proof {
+        predicate: Box<TmTree>,
+    },
+    /// A data field whose type is a family over previous independent data.
+    Family {
+        predicate: Box<TmTree>,
+    },
     Scalar {
         r#type: Box<TmTree>,
     },
@@ -235,6 +243,10 @@ pub enum Ty {
     },
     Ptr {
         target: Box<Ty>,
+    },
+    /// A const argument of a generic declaration. It never has storage.
+    ConstLen {
+        len: Len,
     },
     Array {
         elem: Box<Ty>,
@@ -523,9 +535,30 @@ pub enum RVal {
         elem: Ty,
         elems: Vec<Operand>,
     },
+    /// The unique empty snapshot of a checked associated companion.
+    PartialEmpty {
+        ty: Ty,
+    },
+    /// A conversion under an abstract Partible bound. The proof
+    /// belongs to the consumed snapshot, and only to finish.
+    Partible {
+        o: Operand,
+        ty: Ty,
+        proof: Option<Tm>,
+    },
+    /// Exactly one slot per element, proved full when finishing.
+    SlotArray {
+        o: Operand,
+        ty: Ty,
+        proof: Option<Tm>,
+    },
     Repeated {
         o: Operand,
-        n: u64,
+        n: Len,
+    },
+    /// The value of a const usize in a specialization.
+    ConstLen {
+        n: Len,
     },
     Len {
         p: Place,
@@ -586,6 +619,12 @@ pub enum Stmt {
     },
     Destruct {
         p: Place,
+        rest: Box<Stmt>,
+    },
+    /// Update checked logical fields in place, then pack the record.
+    Repack {
+        p: Place,
+        logical: Vec<(String, Tm)>,
         rest: Box<Stmt>,
     },
     Pack {
@@ -685,6 +724,16 @@ pub enum Stmt {
         x: String,
         exclusive: bool,
         p: Place,
+        apart: Vec<Tm>,
+        rest: Box<Stmt>,
+    },
+    /// Loan of a proved-full representation in the original mode.
+    View {
+        x: String,
+        exclusive: bool,
+        p: Place,
+        ty: Ty,
+        proof: Tm,
         apart: Vec<Tm>,
         rest: Box<Stmt>,
     },
@@ -914,6 +963,9 @@ impl<'de> Deserialize<'de> for Bound {
 #[serde(rename_all = "camelCase")]
 pub struct TyParam {
     pub name: String,
+    /// A const binder for an array length, distinct from a type binder.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub length_param: bool,
     pub bounds: Vec<Bound>,
     /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
     #[serde(default)]

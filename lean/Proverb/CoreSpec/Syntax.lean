@@ -49,6 +49,8 @@ inductive CTy (Tm LT : Type) where
   | float (width : Nat)
   | ptr (target : CTy Tm LT)
   | array (elem : CTy Tm LT) (len : Len)
+  /-- An array length in a generic argument list, never a runtime value. -/
+  | constLen (len : Len)
   | slice (elem : CTy Tm LT)
   | str
   | tuple (elems : List (CTy Tm LT))
@@ -200,8 +202,18 @@ inductive RVal (Tm LT : Type) where
   | tuple (elems : List (Operand Tm LT))
   /-- `[o, ..]`, with the element type, which an empty array does not show. -/
   | array (elem : CTy Tm LT) (elems : List (Operand Tm LT))
+  /-- A whole, empty associated companion. No caller-provided witness
+  or payload (partial.partible). -/
+  | partialEmpty (ty : CTy Tm LT)
+  /-- An abstract conversion through a checked Partible bound. Only
+  finishing requires a proof, for the exact consumed snapshot. -/
+  | partible (o : Operand Tm LT) (ty : CTy Tm LT) (proof : Option Tm)
+  /-- One layer of slots. A proof is required exactly in the finishing direction. -/
+  | slotArray (o : Operand Tm LT) (ty : CTy Tm LT) (proof : Option Tm)
   /-- `[o; n]` -/
-  | repeated (o : Operand Tm LT) (n : Nat)
+  | repeated (o : Operand Tm LT) (n : Len)
+  /-- The target usize value of a known length (`types.param.const`). -/
+  | constLen (n : Len)
   /-- `len(&p)` (`core.check.len`). -/
   | len (p : Place Tm LT)
   /-- `replace(&mut p, o)`: the value at `p`, which `o` then replaces
@@ -227,6 +239,10 @@ inductive Stmt (Tm LT : Type) where
   | unpack (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `destruct p; s` -/
   | destruct (p : Place Tm LT) (rest : Stmt Tm LT)
+  /-- Install checked pure terms in fields of an open record and pack it
+  in place (core.check.construct, core.check.pack). No runtime field or
+  permission is transferred and no enclosing obligation is consumed. -/
+  | repack (p : Place Tm LT) (logical : List (String × Tm)) (rest : Stmt Tm LT)
   /-- `pack p using (t..); s`; with no proofs it also closes an open trait
   value place (`core.any.close`). -/
   | pack (p : Place Tm LT) (proofs : List Tm) (rest : Stmt Tm LT)
@@ -284,6 +300,10 @@ inductive Stmt (Tm LT : Type) where
   | clear (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `hold x = M p apart (t..); s` -/
   | hold (x : String) (exclusive : Bool) (p : Place Tm LT) (apart : List Tm) (rest : Stmt Tm LT)
+  /-- A hold of a proved-full representation. Its access mode and
+  original path stay fixed until release. -/
+  | view (x : String) (exclusive : Bool) (p : Place Tm LT) (ty : CTy Tm LT)
+      (proof : Tm) (apart : List Tm) (rest : Stmt Tm LT)
   /-- `hold x = f(arg..; a..) -> (y..) apart (t..); s` -/
   | holdCall (x : String) (f : Target Tm LT) (args : List (Arg Tm LT)) (largs : List (LArg Tm LT))
       (binds : List String) (apart : List Tm) (rest : Stmt Tm LT)
@@ -325,6 +345,8 @@ structure TyParam (Tm LT : Type) where
   /-- Bounded `Copy` (`types.param.copy`): its values may be copied
   (`core.check.generic`). -/
   copy : Bool := false
+  /-- This binder takes a target-sized array length. -/
+  lengthParam : Bool := false
 
 /-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
 owned result, or the places an accessor yields, each with its mode. `& T` is

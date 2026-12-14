@@ -1,0 +1,45 @@
+error[P0200]: expected `Nat`, found `bool`
+ --> app/main.prvb:7:48
+  |
+4 | struct Ratio { num: Nat, den: Nat }
+  |                --- the field `num` is `Nat`
+...
+7 | logic fn wrong_field() -> Ratio { Ratio { num: true, den: 3 } }
+  |                                                ^^^^ this is `bool`
+
+error[P0200]: expected `Frac`, found `{integer}`
+  --> app/main.prvb:14:24
+   |
+10 | perm Right(f: Frac) { state: Nat }
+   |            - the parameter `f` is `Frac`
+...
+14 | logic fn zero(x: Right(0)) -> Right(1) { x }
+   |                        ^ this is `{integer}`
+
+error[P0200]: expected `Frac`, found `{integer}`
+  --> app/main.prvb:15:23
+   |
+10 | perm Right(f: Frac) { state: Nat }
+   |            - the parameter `f` is `Frac`
+...
+15 | logic fn two(x: Right(2)) -> Right(1) { x }
+   |                       ^ this is `{integer}`
+
+error[P0200]: expected `Frac`, found `u32`
+  --> app/main.prvb:16:28
+   |
+10 | perm Right(f: Frac) { state: Nat }
+   |            - the parameter `f` is `Frac`
+...
+16 | logic fn suffixed(x: Right(1u32)) -> Right(1) { x }
+   |                            ^^^^ this is `u32`
+
+error[P0200]: expected `Frac`, found `{integer}`
+  --> app/main.prvb:17:28
+   |
+10 | perm Right(f: Frac) { state: Nat }
+   |            - the parameter `f` is `Frac`
+...
+17 | logic fn negative(x: Right(-1)) -> Right(1) { x }
+   |                            ^^ this is `{integer}`
+

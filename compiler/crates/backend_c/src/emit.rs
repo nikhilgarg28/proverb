@@ -41,6 +41,16 @@ impl Emit<'_> {
             out = match (proj, &self.p.types[ty.0]) {
                 (Proj::Deref, _) => format!("(*({out}))"),
                 (Proj::Field(f), Type::Struct(s)) => format!("{out}.{}", field_name(self.p, *s, f)),
+                // Specializing a generic loop at N = 0 can leave a
+                // provably unreachable subscript. Neither the array
+                // nor its enclosing field exists in C. Keep a typed
+                // lvalue for subsequent projections and borrows.
+                (Proj::Element(_), Type::Array(elem, 0)) if !self.p.zero_sized(*elem) => {
+                    format!(
+                        "(*(({} *)(pv_abort(\"index into empty array\"), (void *)0)))",
+                        c_type(*elem)
+                    )
+                }
                 (Proj::Element(ix), _) => format!("{out}.data[{}]", self.index(ix)),
                 (Proj::Payload { variant, field }, _) => {
                     format!("({out}).payload.v{variant}.f{field}")
@@ -140,6 +150,9 @@ impl Emit<'_> {
             Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o) => {
                 self.operand(o)
             }
+            Value::StorageSlot(_) | Value::SlotArray(_) => {
+                unreachable!("a slot conversion is emitted at its assignment")
+            }
             Value::ArrayRepeat(_) => unreachable!("repetition is emitted at its assignment"),
             Value::Array(os) => format!(
                 "{{ .data = {{{}}} }}",
@@ -151,7 +164,7 @@ impl Emit<'_> {
             Value::Range(place, lo, hi) => {
                 let root = self.p.place_ty(self.f, place);
                 let t = match self.p.types[root.0] {
-                    Type::Array(t, _) | Type::Slice(t) => t,
+                    Type::Array(t, _) | Type::Slice(t) | Type::Pointer(t) => t,
                     _ => unreachable!(),
                 };
                 let lo = self.index(*lo);
@@ -159,7 +172,11 @@ impl Emit<'_> {
                 let address = if self.p.zero_sized(t) || self.p.zero_sized(root) {
                     "((void *)0)".into()
                 } else {
-                    let data = format!("({}).data", self.place(place));
+                    let data = if matches!(self.p.types[root.0], Type::Pointer(_)) {
+                        format!("({})", self.place(place))
+                    } else {
+                        format!("({}).data", self.place(place))
+                    };
                     // Checked Core only lends immutable statics by shared reference.
                     let data = if place.path.is_empty() && matches!(place.root, Root::Static(_)) {
                         format!("(({} *){data})", c_type(t))
@@ -169,7 +186,7 @@ impl Emit<'_> {
                     // An empty slice may carry a null data pointer.
                     format!("({lo} == 0 ? {data} : {data} + {lo})")
                 };
-                format!("{{ .data = {address}, .len = (uint32_t)({hi} - {lo}) }}")
+                format!("{{ .data = {address}, .len = (uintptr_t)({hi} - {lo}) }}")
             }
             Value::Len(p, bits) => match self.p.types[self.p.place_ty(self.f, p).0] {
                 Type::Array(_, n) => format!("UINT{bits}_C({n})"),
@@ -279,7 +296,12 @@ impl Emit<'_> {
                     .map(|(i, o)| format!(".f{i} = {}", self.operand(o)))
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("(pv_e{id}){{.payload.v{v} = {{{fs}}}}}")
+                if fs.is_empty() {
+                    // An empty alternative has no corresponding C member.
+                    format!("(pv_e{id}){{0}}")
+                } else {
+                    format!("(pv_e{id}){{.payload.v{v} = {{{fs}}}}}")
+                }
             }
             Value::Enum(id, v, fields) => {
                 if self.p.enums[*id].variants[*v]
@@ -352,8 +374,8 @@ impl Emit<'_> {
         let s = &self.f.statements[id.0];
         match s {
             Stmt::Block(ss) => {
-                for s in ss {
-                    self.stmt(*s);
+                for s in proverb_codegen::emitted_block(self.p, self.f, ss) {
+                    self.stmt(s);
                 }
             }
             Stmt::Assign(p, v) => {
@@ -361,6 +383,10 @@ impl Emit<'_> {
                     if matches!(v, Value::Call(..) | Value::CallPtr(..)) {
                         self.line(format!("{};", self.value(v)));
                     }
+                } else if let Value::StorageSlot(o) | Value::SlotArray(o) = v {
+                    let dst = self.place(p);
+                    let src = self.operand(o);
+                    self.line(format!("memmove(&({dst}), &({src}), sizeof({dst}));"));
                 } else if let Value::ArrayRepeat(o) = v {
                     let Type::Array(t, n) = self.p.types[self.p.place_ty(self.f, p).0] else {
                         unreachable!()

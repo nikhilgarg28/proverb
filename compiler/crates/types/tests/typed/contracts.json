@@ -4,7 +4,7 @@
     "contracts::f",
     "std::perm::Abort"
   ],
-  "file": 33,
+  "file": 34,
   "node": 12,
   "tys": [
     {
@@ -427,6 +427,7 @@
         }
       ],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -545,7 +546,7 @@
   "paths": [
     "contracts::neg"
   ],
-  "file": 33,
+  "file": 34,
   "node": 176,
   "tys": [
     {
@@ -671,6 +672,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -734,7 +736,7 @@
     "contracts::bump",
     "std::perm::Abort"
   ],
-  "file": 33,
+  "file": 34,
   "node": 236,
   "tys": [
     {
@@ -821,6 +823,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -879,7 +882,7 @@
     "std::perm::Abort",
     "contracts::bump"
   ],
-  "file": 33,
+  "file": 34,
   "node": 284,
   "tys": [
     {
@@ -911,6 +914,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

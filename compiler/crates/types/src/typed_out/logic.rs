@@ -191,6 +191,28 @@ impl<'a> Emit<'a> {
                 .ok()
                 .map(|i| uses[i].def)
         };
+        // A record keeps its stable value indices in the permission
+        // type. The other fields belong to the current snapshot.
+        if let Some(arguments) = syntax.child(K::ValueArgs)
+            && let Some(Def::Item(item)) =
+                crate::items::last_segment(syntax).and_then(|n| names(n.index()))
+            && self.sigs.has_permission_indices(item)
+            && let t::Ty::Adt { path, args, .. } = self.tys[id.0 as usize].clone()
+        {
+            let mut indices = Vec::new();
+            for arg in arguments.children().filter(|n| !n.is_token()) {
+                let was = std::mem::replace(&mut self.logic, true);
+                let term = self.term(arg);
+                self.logic = was;
+                indices.push(t::TermId(self.terms.len() as u32));
+                self.terms.push(term?);
+            }
+            return Ok(self.intern(t::Ty::Adt {
+                path,
+                args,
+                indices,
+            }));
+        }
         let Some(blocks) = crate::check::index_terms(syntax, &names) else {
             return Ok(id);
         };
@@ -221,7 +243,7 @@ impl<'a> Emit<'a> {
     }
 
     /// `{e}`: the term `e`; a bare name `p`: the term `p`.
-    fn index_term(&mut self, block: Node<'a>) -> R<t::Expr> {
+    pub(super) fn index_term(&mut self, block: Node<'a>) -> R<t::Expr> {
         if block.kind() == K::PathType {
             return self.read(block);
         }
@@ -319,6 +341,7 @@ impl<'a> Emit<'a> {
             role: t::Role::Term,
             kind: t::ExprKind::Call {
                 callee: t::Callee {
+                    record_binds: vec![],
                     item,
                     types: Vec::new(),
                     logical: Vec::new(),
@@ -330,11 +353,45 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// A structural field path rooted in `final!(x)`. Keep the checked
+    /// array type at the subscript so its length survives until elaboration.
+    /// A custom model need not represent the fields of the original value.
+    fn final_path(&self, e: &t::Expr) -> bool {
+        match &e.kind {
+            t::ExprKind::Final(_) => true,
+            t::ExprKind::Field { base, .. } => {
+                self.body.exprs.get(&base.node.0).is_some_and(|&ty| {
+                    !crate::projection::replaced_model(self.sigs, self.view.kind(ty))
+                }) && self.final_path(base)
+            }
+            _ => false,
+        }
+    }
+
+    fn indexed_snapshot(&mut self, base: Node<'a>, list: &t::Expr) -> R<Option<Box<t::Expr>>> {
+        if let t::ExprKind::Model(array) = &list.kind {
+            return Ok(Some(array.clone()));
+        }
+        if self.final_path(list)
+            && let Some(&ty) = self.body.exprs.get(&base.index())
+            && matches!(self.view.kind(ty), Kind::Array(..) | Kind::Slice(_))
+        {
+            return Ok(Some(Box::new(t::Expr {
+                ty: self.ty(base, ty)?,
+                ..list.clone()
+            })));
+        }
+        Ok(None)
+    }
+
     /// `a[i]` in logical code: a call of std's `List::get` on the list `a`
     /// is, or an array's or slice's model, at a `Nat`, its proof that `i`
     /// is within the list to be found (`logic.index`).
     fn logic_index(&mut self, n: Node<'a>) -> R<t::Expr> {
-        let parts: Vec<Node<'a>> = n.children().filter(|c| super::is_expr(c.kind())).collect();
+        let parts: Vec<Node<'a>> = n
+            .children()
+            .filter(|c| super::is_expr(c.kind()) || c.kind() == K::FinalExpr)
+            .collect();
         let [base, idx] = parts[..] else {
             return unsupported(n, "an index with no base or no index");
         };
@@ -355,6 +412,75 @@ impl<'a> Emit<'a> {
             _ => return unsupported(base, "an index of something other than a list"),
         };
         let index = self.term(idx)?;
+        // A fixed, in-bounds subscript of a runtime array can project
+        // the snapshot before taking its model. This retains the union
+        // tag used by place selection, including under a field path.
+        // Project first on both sides of a symbolic array conversion.
+        // For an unknown index, getting a value from the mapped list
+        // cannot reduce to the model of the underlying element. Both
+        // projections still have to prove the index is in bounds.
+        // Keep each dimension of a nested slot array as a snapshot.
+        // Modeling the outer row first would lose the bounds and
+        // variant information needed at the innermost subscript.
+        let slots = self.body.exprs.get(&base.index()).is_some_and(|&ty| {
+            let (Kind::Array(mut elem, _) | Kind::Slice(mut elem)) = self.view.kind(ty) else {return false};
+            while let Kind::Array(child, _) = self.view.kind(elem) {
+                elem = child;
+            }
+            matches!(self.view.kind(elem), Kind::Adt(id, _) if self.resolved.world.is_lang(id,"slot"))
+        });
+        // Sibling snapshots in a proof field have the same slot tags
+        // as parameters of a run-time function.
+        let mut at = &list;
+        while let t::ExprKind::Use { place, .. } = &at.kind {
+            at = place;
+        }
+        let captured = if let t::ExprKind::Local(x) = &at.kind {
+            self.captured_arrays.get(x).map(|&(saved, ty)| {
+                Box::new(t::Expr {
+                    node: at.node,
+                    ty,
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Local(saved),
+                })
+            })
+        } else {
+            None
+        };
+        let saved = captured.is_some();
+        if (saved || self.returning.is_some() || slots)
+            && let Some(array) = captured.or(self.indexed_snapshot(base, &list)?)
+            && let Some(element) = match &self.tys[array.ty.0 as usize] {
+                t::Ty::Slice(element) if slots => Some(*element),
+                t::Ty::Array { elem: element, len } => {
+                    let direct = match (&index.kind, len) {
+                        (t::ExprKind::Lit(t::Lit::Int(raw)), t::LenKey::Lit(n_elems)) => {
+                            raw.parse::<u128>().is_ok_and(|i| i < u128::from(*n_elems))
+                        }
+                        _ => saved || slots || matches!(len, t::LenKey::Param(_)),
+                    };
+                    direct.then_some(*element)
+                }
+                _ => None,
+            }
+        {
+            let node = t::NodeId(n.index());
+            return Ok(t::Expr {
+                node,
+                ty: elem,
+                role: t::Role::Term,
+                kind: t::ExprKind::Model(Box::new(t::Expr {
+                    node,
+                    ty: element,
+                    role: t::Role::Runtime,
+                    kind: t::ExprKind::Index {
+                        base: array,
+                        index: Box::new(index),
+                        via: None,
+                    },
+                })),
+            });
+        }
         let item = self.path(fn_path(self.resolved, self.sigs, function));
         Ok(t::Expr {
             node: t::NodeId(n.index()),
@@ -362,6 +488,7 @@ impl<'a> Emit<'a> {
             role: self.role(elem),
             kind: t::ExprKind::Call {
                 callee: t::Callee {
+                    record_binds: vec![],
                     item,
                     types: vec![elem],
                     logical: Vec::new(),
@@ -396,6 +523,29 @@ impl<'a> Emit<'a> {
                 None => return self.read(n),
             },
             K::FieldExpr => return self.read(n),
+            K::CallExpr
+                if matches!(
+                    self.body.partial_conversions.get(&n.index()),
+                    Some(crate::PartialOp::Full)
+                ) =>
+            {
+                let Some(arg) = n
+                    .child(K::Args)
+                    .and_then(|a| a.children().find(|c| !c.is_token()))
+                else {
+                    return unsupported(n, "a fullness predicate with no argument");
+                };
+                // Fullness belongs to the snapshot, even if the type
+                // supplies a coarser model. This read never moves a value.
+                let place = if arg.kind() == K::FinalExpr {
+                    let mut place = self.final_value(arg)?;
+                    place.ty = self.expr_ty(arg)?;
+                    place
+                } else {
+                    self.snapshot_place(arg)?
+                };
+                t::ExprKind::PartialFull(Box::new(place))
+            }
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr if self.applies_function(n) => self.apply_function(n)?,
@@ -416,9 +566,11 @@ impl<'a> Emit<'a> {
             }
             K::MethodCall if self.builtin_len(n).is_some() => {
                 let recv = self.builtin_len(n).expect("checked above");
-                t::ExprKind::Len {
-                    base: Box::new(self.term(recv)?),
-                }
+                let list = self.term(recv)?;
+                let base = self
+                    .indexed_snapshot(recv, &list)?
+                    .unwrap_or_else(|| Box::new(list));
+                t::ExprKind::Len { base }
             }
             K::CallExpr | K::MethodCall => {
                 let kind = self.logic_call(n)?;
@@ -453,6 +605,12 @@ impl<'a> Emit<'a> {
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
             K::UnfoldExpr => return self.unfold(n),
             K::FinalExpr => return self.final_value(n),
+            K::ModelExpr => {
+                let Some(place) = n.children().find(|c| !c.is_token()) else {
+                    return unsupported(n, "a model capture with no place");
+                };
+                return self.term(place);
+            }
             K::SnapExpr => return self.snap_value(n),
             K::Hole => return self.hole(n),
             K::IndexExpr => return self.logic_index(n),
@@ -476,7 +634,7 @@ impl<'a> Emit<'a> {
     }
 
     /// Whether the typer typed `n` a proof.
-    fn is_proof(&self, n: Node<'a>) -> bool {
+    pub(super) fn is_proof(&self, n: Node<'a>) -> bool {
         self.body
             .exprs
             .get(&n.index())
@@ -484,7 +642,7 @@ impl<'a> Emit<'a> {
     }
 
     /// Whether `n` applies a term of a logical function type.
-    fn applies_function(&self, n: Node<'a>) -> bool {
+    pub(super) fn applies_function(&self, n: Node<'a>) -> bool {
         n.children()
             .find(|c| super::is_expr(c.kind()))
             .and_then(|callee| self.body.exprs.get(&callee.index()))
@@ -588,7 +746,7 @@ impl<'a> Emit<'a> {
 
     /// A proof type whose proposition is a hole at `Prop`, to be read
     /// from the callee's signature or from where it stands.
-    pub(super) fn proof_from_callee(&mut self, n: Node<'a>) -> t::TyId {
+    pub(super) fn proof_from_callee(&mut self, n: Node<'_>) -> t::TyId {
         let prop = self.intern(t::Ty::Prop);
         let id = t::TermId(self.terms.len() as u32);
         self.terms.push(t::Expr {
@@ -716,8 +874,14 @@ impl<'a> Emit<'a> {
         let Some(&checked) = self.body.exprs.get(&n.index()) else {
             return unsupported(n, "an expression this stage did not type");
         };
-        let Some(model) = self.model_ty(n, checked)? else {
-            return unsupported(n, "a value whose model is not computed yet");
+        let model = match self.view.kind(checked) {
+            Kind::Adt(item, _) if self.sigs.has_permission_indices(item) => {
+                self.locals[id.0 as usize].ty
+            }
+            _ => match self.model_ty(n, checked)? {
+                Some(model) => model,
+                None => return unsupported(n, "a value whose model is not computed yet"),
+            },
         };
         Ok(t::Expr {
             node: t::NodeId(n.index()),
@@ -839,6 +1003,46 @@ impl<'a> Emit<'a> {
         })
     }
 
+    fn snapshot_place(&mut self, place: Node<'a>) -> R<t::Expr> {
+        // A final value is a place version in a signature. Keep the
+        // version for snapshot lowering, before applying any Model.
+        if place.kind() == K::FinalExpr {
+            return self.final_value(place);
+        }
+        // Snapshot the indexed place itself. The index remains a
+        // logical Nat, even in snap!(final!(xs)[i]). Modeling the
+        // element first could discard data that is not in its Model.
+        if place.kind() == K::IndexExpr {
+            let mut parts = place.children().filter(|c| !c.is_token());
+            if let (Some(base), Some(index)) = (parts.next(), parts.next())
+                && index.kind() != K::RangeExpr
+                && let Some(&ty) = self.body.exprs.get(&base.index())
+                && matches!(self.view.kind(ty), Kind::Slice(_) | Kind::Array(..))
+            {
+                let mut parent = self.snapshot_place(base)?;
+                parent.ty = self.ty(base, ty)?;
+                let element = match &self.tys[parent.ty.0 as usize] {
+                    t::Ty::Slice(t) | t::Ty::Array { elem: t, .. } => *t,
+                    _ => return unsupported(base, "an unsupported indexed snapshot"),
+                };
+                return Ok(t::Expr {
+                    node: t::NodeId(place.index()),
+                    ty: element,
+                    role: t::Role::Runtime,
+                    kind: t::ExprKind::Index {
+                        base: Box::new(parent),
+                        index: Box::new(self.term(index)?),
+                        via: None,
+                    },
+                });
+            }
+        }
+        let was = std::mem::replace(&mut self.logic, false);
+        let inner = self.expr(place);
+        self.logic = was;
+        inner
+    }
+
     /// `snap!(x)`: the snapshot of the place `x`, which is the place as
     /// run-time code reads it (`logic.capture`).
     fn snap_value(&mut self, n: Node<'a>) -> R<t::Expr> {
@@ -846,14 +1050,12 @@ impl<'a> Emit<'a> {
             return unsupported(n, "`snap!` with no place");
         };
         let ty = self.expr_ty(n)?;
-        let was = std::mem::replace(&mut self.logic, false);
-        let inner = self.expr(place);
-        self.logic = was;
+        let inner = self.snapshot_place(place)?;
         Ok(t::Expr {
             node: t::NodeId(n.index()),
             ty,
             role: t::Role::Term,
-            kind: t::ExprKind::Snap(Box::new(inner?)),
+            kind: t::ExprKind::Snap(Box::new(inner)),
         })
     }
 
@@ -879,6 +1081,38 @@ impl<'a> Emit<'a> {
         let Some(&ty) = self.body.exprs.get(&n.index()) else {
             return unsupported(n, "an expression this stage did not type");
         };
+        // A whole share uses the ordinary checked body in std. Emit a
+        // real call for dependency tracking and for Core type checking.
+        if let Kind::Adt(id, _) = self.view.kind(ty)
+            && self.resolved.world.is_std_item(id, "mem", "Frac")
+        {
+            let Some(function) = self
+                .resolved
+                .world
+                .lang_item("mem.frac.one")
+                .and_then(|i| self.sigs.fn_of_item.get(&i).copied())
+                .filter(|_| matches!(&lit, t::Lit::Int(v) if v == "1"))
+            else {
+                return unsupported(n, "a fraction without its standard constructor");
+            };
+            let item = self.path(fn_path(self.resolved, self.sigs, function));
+            return Ok(t::Expr {
+                node: t::NodeId(n.index()),
+                ty: self.ty(n, ty)?,
+                role: t::Role::Term,
+                kind: t::ExprKind::Call {
+                    callee: t::Callee {
+                        record_binds: vec![],
+                        item,
+                        types: Vec::new(),
+                        logical: Vec::new(),
+                        impls: Vec::new(),
+                    },
+                    args: Vec::new(),
+                    needs: Vec::new(),
+                },
+            });
+        }
         let ty = match self.model_ty(n, ty)? {
             Some(m) => m,
             None => self.ty(n, ty)?,
@@ -898,6 +1132,18 @@ impl<'a> Emit<'a> {
             return unsupported(n, "an expression this stage did not type");
         };
         if let Some(Def::Local(l)) = self.def_of_path(n) {
+            if let Some(g) = self
+                .generics
+                .iter()
+                .find(|g| g.kind == super::GenericKind::Length && g.decl == l.decl)
+            {
+                return Ok(t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty: self.intern(t::Ty::Nat),
+                    role: t::Role::Term,
+                    kind: t::ExprKind::ConstLen(t::LenKey::Param(g.name.clone())),
+                });
+            }
             let Some(&id) = self.local_index.get(&l.decl) else {
                 return unsupported(n, "a name bound outside this declaration");
             };
@@ -931,11 +1177,13 @@ impl<'a> Emit<'a> {
 
     /// The model of a runtime type, where this stage computes it: `Nat`
     /// for an unsigned integer and `char`, `Int` for a signed integer,
-    /// `bool` for `bool`. `None` for a logical type.
+    /// `bool` for `bool`, and the exact snapshot for a float.
+    /// `None` for a logical type.
     fn model_ty(&mut self, at: Node<'a>, ty: crate::ty::Ty) -> R<Option<t::TyId>> {
         let m = match self.view.kind(ty) {
             Kind::Int(i) if i.signed() => t::Ty::IntLogic,
             Kind::Int(_) | Kind::Char => t::Ty::Nat,
+            Kind::Float(_) => t::Ty::Snap(self.ty(at, ty)?),
             Kind::Bool => t::Ty::Bool,
             k if k.logical() => return Ok(None),
             Kind::Adt(id, _) if self.sigs.adts.get(&id).is_some_and(|a| a.logical) => {
@@ -1011,17 +1259,58 @@ impl<'a> Emit<'a> {
         let Some(&checked) = self.body.exprs.get(&n.index()) else {
             return unsupported(n, "an expression this stage did not type");
         };
-        let ty = match self.model_ty(n, checked)? {
+        let model = self.model_ty(n, checked)?;
+        let node = t::NodeId(n.index());
+        let field = field.text(self.text).to_string();
+        // Project a final slot before computing its model, just like a
+        // subscript into an array of slots. This exposes its actual tag.
+        // Scalar fields of records containing arrays also use this path
+        // to avoid modeling every unrelated array.
+        let slot = matches!(self.view.kind(checked), Kind::Adt(id, _)
+            if self.resolved.world.is_lang(id, "slot"));
+        let scalar = matches!(
+            self.view.kind(checked),
+            Kind::Int(_) | Kind::Bool | Kind::Char
+        );
+        if let Some(ty) = model
+            && (slot || scalar)
+            && self.final_path(&base)
+            && let Some(&parent) = self.body.exprs.get(&base.node.0)
+            && let Kind::Adt(id, _) = self.view.kind(parent)
+            && !crate::projection::replaced_model(self.sigs, self.view.kind(parent))
+            && (slot
+                || self.sigs.adts.get(&id).is_some_and(|adt| {
+                    adt.fields
+                        .iter()
+                        .any(|f| matches!(self.view.kind(f.ty), Kind::Array(..)))
+                }))
+        {
+            return Ok(t::Expr {
+                node,
+                ty,
+                role: self.role(ty),
+                kind: t::ExprKind::Model(Box::new(t::Expr {
+                    node,
+                    ty: self.ty(n, checked)?,
+                    role: t::Role::Runtime,
+                    kind: t::ExprKind::Field {
+                        base: Box::new(base),
+                        field,
+                    },
+                })),
+            });
+        }
+        let ty = match model {
             Some(m) => m,
             None => self.ty(n, checked)?,
         };
         Ok(t::Expr {
-            node: t::NodeId(n.index()),
+            node,
             ty,
             role: self.role(ty),
             kind: t::ExprKind::Field {
                 base: Box::new(base),
-                field: field.text(self.text).to_string(),
+                field,
             },
         })
     }
@@ -1100,10 +1389,11 @@ impl<'a> Emit<'a> {
             // is all that is asked of it here; a type parameter is what
             // the call instantiates it with
             // a model, `ModelOf<T>`, is a logical value
-            let model = self.sigs.model_trait;
-            let logical = |k: Kind| match k {
-                Kind::Associated(id, ..) => Some(id) == model,
-                k => k.logical(),
+            // Declared logical types such as List can be read from
+            // final snapshots. Permission arguments still carry a mode.
+            let logical = |k: Kind| {
+                self.sigs.logical_value(k)
+                    && !matches!(k, Kind::Adt(id, _) if self.sigs.has_permission_indices(id))
             };
             let logical = match self.view.kind(p) {
                 Kind::Param(i) => instance
@@ -1370,7 +1660,12 @@ impl<'a> Emit<'a> {
             let Some(local) = self.body.locals.get(&name.index()).copied() else {
                 return unsupported(name, "a binding this stage did not type");
             };
-            let ty = self.ty(name, local.ty)?;
+            // A quantified proof binds its proposition, which can
+            // depend on the preceding binders of the same quantifier.
+            let ty = match p.child(K::ProofType) {
+                Some(prop) => self.proof_ty(prop)?,
+                None => self.ty(name, local.ty)?,
+            };
             binders.push(self.declare(name, name.text(self.text), ty, false));
         }
         let Some(body) = n

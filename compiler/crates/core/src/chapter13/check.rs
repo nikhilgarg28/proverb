@@ -236,6 +236,31 @@ fn perm_finals(s: &State) -> Vec<(String, Tm)> {
 type Uses = Vec<(RPlace, Mode)>;
 type Writes = Vec<(RPlace, Tm)>;
 
+/// Uses of a copied value count for overlap at the call only.
+/// ArgsOk records one use for each copy or move and each borrowed
+/// place, including each component of a tuple. The remaining entries
+/// are the places used by logical arguments (CoreSpec.heldArguments).
+fn held_arguments(args: &[Arg], mut used: Uses) -> Uses {
+    let mut args = args.iter();
+    let mut parts = 0;
+    used.retain(|(_, mode)| {
+        while parts == 0 {
+            match args.next() {
+                Some(Arg::Val {
+                    o: Operand::Copy { .. } | Operand::Move { .. },
+                }) => return false,
+                Some(Arg::Val { .. }) => continue,
+                Some(Arg::Shr { .. } | Arg::Mut { .. }) => return true,
+                Some(Arg::Shrs { ps } | Arg::Muts { ps }) => parts = ps.len(),
+                None => return *mode != Mode::Val,
+            }
+        }
+        parts -= 1;
+        true
+    });
+    used
+}
+
 /// The checker of one function: the kernel instance, the next fresh name,
 /// and for each join point being checked the locals found to differ at a
 /// jump to it (newest first).
@@ -324,7 +349,25 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// A type written in a statement, with its current values filled in.
     fn ty_here(&mut self, s: &State, a: &LogicalTy) -> Chk<LogicalTy> {
         let vs = self.nows_here(s, a.holes(self.st))?;
-        Ok(a.fill(self.st, &vs))
+        let a = a.fill(self.st, &vs);
+        self.complete_prop(s, a)
+    }
+
+    /// A proof's proposition can itself contain proofs, for example
+    /// the bound on a quantified array access. Fill these under their
+    /// binders before requesting a proof of the outer proposition.
+    fn complete_prop(&mut self, s: &State, a: LogicalTy) -> Chk<LogicalTy> {
+        if let LogicalTy::Ty { r#type } = a
+            && self.st.info(r#type.0).has_hole()
+        {
+            let prop = LogicalTy::Ty {
+                r#type: mk::sort(self.st, 0),
+            };
+            return Ok(LogicalTy::Ty {
+                r#type: self.term_here(s, &r#type, &prop)?,
+            });
+        }
+        Ok(a)
     }
 
     /// A join point's or loop's parameters, their current values read
@@ -355,7 +398,25 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .collect();
             self.fills.extend(vs.iter().cloned());
             vs.extend(self.nows_here(s, rest)?);
-            out.push((x.clone(), a.fill(self.st, &vs)));
+            let mut a = a.fill(self.st, &vs);
+            if let LogicalTy::Ty { r#type } = &a
+                && self.st.info(r#type.0).has_hole()
+            {
+                // Use symbolic loop values, never their initial contents.
+                // Earlier proof parameters are available in this telescope.
+                let mut scope = s.clone();
+                for (place, name) in listed {
+                    let Some(local) = s.lookup(place) else {
+                        fail!(Rule::CheckJoin, "no local {place}");
+                    };
+                    scope
+                        .logic
+                        .push((name.clone(), self.k.snap(self.st, &local.ty)));
+                }
+                scope.logic.extend(out.iter().cloned());
+                a = self.complete_prop(&scope, a)?;
+            }
+            out.push((x.clone(), a));
         }
         Ok(out)
     }
@@ -775,7 +836,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         match j {
             RProj::Field(f) => match self.k.fields_of(self.st, t) {
                 Some(fs) => match lookup(&fs, f.as_str()) {
-                    Some(u) => !self.k.depended_on(t, f) && self.through(u, rest),
+                    // A whole update cannot silently reuse a proof about
+                    // the old field. Require unpack and pack in this case.
+                    Some(u) => {
+                        !fs.iter().any(|(g, ty)| g != f && ty.mentions(self.st, f))
+                            && self.through(u, rest)
+                    }
                     None => false,
                 },
                 None => false,
@@ -963,6 +1029,30 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             params: type_params.to_vec(),
         };
         let inst = self.indices(l, inst, &f.indices, generic)?;
+        // Class bounds are independent of the trait dictionaries.
+        // In particular a Slot's known tag belongs to a place, not to
+        // a type argument. It cannot justify an unconditional drop.
+        need!(
+            type_params.iter().zip(&f.types).all(|(q, t)| {
+                match t {
+                    Ty::ConstLen { len } => q.length_param && self.k.valid_length(len),
+                    _ => !q.length_param && self.k.valid_layout(t),
+                }
+            }),
+            Rule::CheckTrait,
+            "expected an in-scope const usize for each length and a type for each type parameter"
+        );
+        need!(
+            type_params.iter().zip(&f.types).all(|(q, t)| {
+                q.length_param
+                    || ((!q.copy || self.k.copy(self.st, t))
+                        && (q.maybe_linear
+                            || self.k.plain(self.st, t)
+                            || self.k.droppable(self.st, t)))
+            }),
+            Rule::CheckTrait,
+            "a type argument lacks the required Copy or Discard evidence"
+        );
         // a bound's indices may name the logical parameters, so it is read
         // under the whole instantiation (`Logic.substBound`)
         need!(
@@ -1646,6 +1736,36 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::CheckCall,
                         "{name} is not a permission taken by that mode"
                     );
+                    // Read through the live parent in L. Reserve its
+                    // name, so no other argument can move or mutate it.
+                    if !exclusive
+                        && let Place::Field { p: base, f } = p
+                        && let Place::Loc { x } = &**base
+                        && let Some(pv) = lookup(&s.perms, x.as_str())
+                    {
+                        let Some((ty, snap)) = k.borrowed_field(self.st, &pv.ty, pv.snap, f) else {
+                            fail!(Rule::CheckCall, "{x}.{f} is not a deed field")
+                        };
+                        let wanted = k.subst(self.st, &inst, &q.ty);
+                        need!(
+                            k.conv(self.st, &s.logic, &ty, &wanted),
+                            Rule::CheckCall,
+                            "the deed for {name} has another type"
+                        );
+                        need!(
+                            !erased || !s.pinned(x),
+                            Rule::CheckEnterPinned,
+                            "the permission {x} is pinned"
+                        );
+                        need!(
+                            !s.perm_held(x, true),
+                            Rule::CheckHold,
+                            "the permission {x} is held by &mut"
+                        );
+                        inst = inst.bind(name, snap);
+                        pu.push((x.clone(), Mode::Shr));
+                        continue;
+                    }
                     let (rp, t, c) = self.place(&s, p)?;
                     let Ty::Logical { ty: a } = t else {
                         fail!(Rule::CheckCall, "the place does not hold a permission")
@@ -1747,6 +1867,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         };
         let fs = self.k.settle_sig(self.st, &fs, &f.types);
         let f = &self.target_here(s, &fs, f)?;
+        need!(
+            fs.intrinsic != Some(super::Intrinsic::Drop)
+                || f.types.iter().all(|t| self.k.droppable(self.st, t)),
+            Rule::CtxDrop,
+            "no drop exists for the type"
+        );
         let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
         self.closed_args(s, &fs, f)?;
         need!(
@@ -1759,12 +1885,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }),
             Rule::AnyWitness,
             "the term for a Closed parameter is not closed"
-        );
-        need!(
-            fs.intrinsic != Some(super::Intrinsic::Drop)
-                || f.types.iter().all(|t| self.k.droppable(self.st, t)),
-            Rule::CtxDrop,
-            "no drop exists for the type"
         );
         let (s1, inst1, mut ws, mut used) = self.args(s.clone(), args, &fs.params, inst0)?;
         let (s2, inst2, lws, lused, pu) = self.largs(fs.erased, s1, largs, &fs.needs, inst1)?;
@@ -2462,21 +2582,85 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     s1,
                 ))
             }
+            RVal::PartialEmpty { ty } => {
+                let Some(t) = k.partial_empty(self.st, ty) else {
+                    fail!(
+                        Rule::CheckTrait,
+                        "expected the associated companion of a Partible parameter"
+                    );
+                };
+                Ok((ty.clone(), t, s.clone()))
+            }
+            RVal::Partible { o, ty, proof } | RVal::SlotArray { o, ty, proof } => {
+                let (from, snapshot, s1) = self.operand(s, o)?;
+                let result = self.fresh(&s1)?;
+                let v = var(self.st, &result);
+                let convert = if matches!(r, RVal::Partible { .. }) {
+                    Kernel::partible
+                } else {
+                    Kernel::slot_array
+                };
+                let pair = if proof.is_some() {
+                    convert(k, self.st, &from, ty, snapshot, v)
+                } else {
+                    convert(k, self.st, ty, &from, v, snapshot)
+                };
+                let Some((full, exact)) = pair else {
+                    fail!(
+                        Rule::CheckSelect,
+                        "no checked structural conversion for these types"
+                    );
+                };
+                // The result and its facts must be unavailable until the
+                // proof is checked against the consumed snapshot.
+                if let Some(p) = proof {
+                    let p = self.term_here(&s1, p, &full)?;
+                    need!(
+                        k.has_type(self.st, &s1.logic, &p, &full),
+                        Rule::CheckSelect,
+                        "every slot must be full before finish"
+                    );
+                }
+                let s2 = s1.add_logic([(result, k.snap(self.st, ty))]);
+                let h = self.fresh(&s2)?;
+                let s3 = s2.add_logic([(h, full)]);
+                let e = self.fresh(&s3)?;
+                Ok((ty.clone(), v, s3.add_logic([(e, exact)])))
+            }
             RVal::Repeated { o, n } => {
                 let (t, v, s1) = self.operand(s, o)?;
                 need!(
-                    k.copy(self.st, &t) || *n == 1,
+                    k.valid_length(n),
+                    Rule::SyntaxStatements,
+                    "invalid array repetition length"
+                );
+                need!(
+                    k.copy(self.st, &t)
+                        || matches!(n, super::Len::Lit { n: 1 })
+                        || k.empty_construction(self.st, &t, v),
                     Rule::SyntaxStatements,
                     "[o; n] copies a value that is not Copy"
                 );
-                let v = k.repeated(self.st, &t, &v, *n);
+                let v = k.repeated(self.st, &t, &v, n);
                 Ok((
                     Ty::Array {
                         elem: Box::new(t),
-                        len: super::Len::Lit { n: *n },
+                        len: n.clone(),
                     },
                     v,
                     s1,
+                ))
+            }
+            RVal::ConstLen { n } => {
+                need!(k.valid_length(n), Rule::CheckLen, "invalid const usize");
+                Ok((
+                    Ty::Int {
+                        width: k.usize(),
+                        signed: false,
+                        size: true,
+                    },
+                    k.length_value(self.st, n),
+                    s.clone(),
                 ))
             }
             RVal::Len { p } => {
@@ -2484,7 +2668,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Content::Whole(w) = c else {
                     fail!(Rule::CheckLen, "the place is not whole")
                 };
-                need!(t.unsized_(), Rule::CheckLen, "not a slice or text");
+                let value = if let Ty::Array { len, .. } = &t {
+                    need!(k.valid_length(len), Rule::CheckLen, "invalid const usize");
+                    k.length_value(self.st, len)
+                } else {
+                    need!(t.unsized_(), Rule::CheckLen, "not an array, slice or text");
+                    k.len(self.st, &t, &w)
+                };
                 need!(
                     self.can_read(s, &rp),
                     Rule::CheckHold,
@@ -2496,7 +2686,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         signed: false,
                         size: true,
                     },
-                    k.len(self.st, &t, &w),
+                    value,
                     s.clone(),
                 ))
             }
@@ -2614,6 +2804,26 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 );
                 Ok(s.drop_hold(x))
             }
+            (HoldKind::View(a), [(rp, Mode::Mut)]) => {
+                need!(zs.is_empty(), Rule::CheckRelease, "a view binds nothing");
+                let Content::Whole(t) = l.content else {
+                    fail!(Rule::CheckRelease, "the view is not whole")
+                };
+                let r = self.fresh(&s)?;
+                let v = var(self.st, &r);
+                let Some((full, exact)) = self.k.slot_view(self.st, a, &l.ty, v, t) else {
+                    fail!(Rule::CheckRelease, "cannot restore the representation")
+                };
+                let s1 = s.add_logic([(r, self.k.snap(self.st, a))]);
+                let u = self.fresh(&s1)?;
+                let s2 = s1.add_logic([(u, full)]);
+                let e = self.fresh(&s2)?;
+                self.writes(
+                    s2.add_logic([(e, exact)]).drop_hold(x),
+                    rp,
+                    Content::Whole(v),
+                )
+            }
             (HoldKind::Path, [(rp, Mode::Mut)]) => {
                 need!(
                     zs.is_empty(),
@@ -2714,7 +2924,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let holds = s.holds.clone();
         for h in holds.iter().rev() {
             let zs = match &h.kind {
-                HoldKind::Path => vec![],
+                HoldKind::Path | HoldKind::View(_) => vec![],
                 HoldKind::Accessor { finals, .. } => self.fresh_names(&s, finals.len())?,
             };
             let s1 = self.releases(s, &h.name, &zs)?;
@@ -2885,16 +3095,20 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     // -- Statements -----------------------------------------------------------
 
     /// `Discardable`.
-    fn discardable(&mut self, t: &Ty, c: &Content) -> bool {
+    fn discardable(&mut self, s: &State, t: &Ty, c: &Content) -> bool {
         match c {
             Content::Moved => true,
-            Content::Whole(_) => self.k.plain(self.st, t),
+            Content::Whole(v) => {
+                self.k.plain(self.st, t)
+                    || self.k.partial_empty(self.st, t) == Some(*v)
+                    || self.k.empty_array(self.st, &s.logic, t, *v)
+            }
             // with owned access, an open trait value whose payload is moved
             // out is moved-out (`core.any.exit`)
             Content::AnyOpen(m, _, _, c) => *m == Mode::Val && **c == Content::Moved,
             Content::Opened(fs, ob) => {
                 self.k.plain(self.st, t)
-                    || (!*ob && fs.iter().all(|e| self.discardable(&e.1, &e.2)))
+                    || (!*ob && fs.iter().all(|e| self.discardable(s, &e.1, &e.2)))
             }
         }
     }
@@ -2952,7 +3166,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     fn locals_discardable(&mut self, s: &State) -> bool {
         s.locals
             .iter()
-            .all(|e| e.1.access != Access::Owned || self.discardable(&e.1.ty, &e.1.content))
+            .all(|e| e.1.access != Access::Owned || self.discardable(s, &e.1.ty, &e.1.content))
     }
 
     /// `Checks`.
@@ -2973,6 +3187,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 }
             }
         }
+    }
+
+    /// A permission taken from a field can carry a let-bound copy
+    /// of a sibling index. Check the same conversion as at a call
+    /// against the actual fields, including every identity index.
+    fn field_matches(&mut self, s: &State, actual: &Ty, expected: &Ty) -> bool {
+        self.k.conv_ty(self.st, actual, expected)
+            || matches!((actual, expected),
+                (Ty::Logical { ty: a }, Ty::Logical { ty: b })
+                    if self.k.is_perm(a) && self.k.is_perm(b)
+                        && self.k.conv(self.st, &s.logic, a, b))
     }
 
     /// One statement of `Checks`: `None` when the statement ends its chain,
@@ -2996,6 +3221,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     !ty.unsized_(),
                     Rule::CtxUnsized,
                     "a local of an unsized type"
+                );
+                need!(
+                    k.valid_layout(ty),
+                    Rule::SyntaxTypes,
+                    "ill-kinded array length or const argument"
                 );
                 let s = s.add_local(
                     x.clone(),
@@ -3225,14 +3455,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Content::Whole(w) = c else {
                     fail!(Rule::CheckDestruct, "the place is not whole")
                 };
-                let Some(fs) = k.fields_of(self.st, &t) else {
-                    fail!(Rule::CheckDestruct, "not a struct")
-                };
-                need!(
-                    k.destructible(&t),
-                    Rule::CheckDestruct,
-                    "the fields may not be taken apart here"
-                );
                 let owned = match &rp.root {
                     Root::Loc(x) => s.lookup(x).is_some_and(|l| l.access == Access::Owned),
                     Root::Stat(_) => false,
@@ -3242,6 +3464,48 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     self.can_write(&s, &rp),
                     Rule::CheckHold,
                     "the place is held"
+                );
+                // Whole-array destruction creates exactly one owned field
+                // per element. No projected move from a whole array and no
+                // access through a loan can produce these fields.
+                if let Ty::Array {
+                    elem,
+                    len: super::Len::Lit { n },
+                } = &t
+                {
+                    use super::tree::{apps, c, id, nat};
+                    need!(
+                        *n <= 1024,
+                        Rule::CheckDestruct,
+                        "array decomposition exceeds the expansion limit"
+                    );
+                    let mut parts = Vec::new();
+                    for i in 0..*n {
+                        let h = id(
+                            self.st,
+                            &apps(
+                                c("Nat.ble.sound", &[]),
+                                [
+                                    nat(u128::from(i) + 1),
+                                    nat(u128::from(*n)),
+                                    apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+                                ],
+                            ),
+                        );
+                        let index = super::kernel::nat(self.st, i.into());
+                        let value = k.elem(self.st, &t, &w, &index, h);
+                        parts.push((i.to_string(), (**elem).clone(), Content::Whole(value)));
+                    }
+                    let s1 = self.writes(s, &rp, Content::Opened(parts, false))?;
+                    return Ok(Some((s1, rest)));
+                }
+                let Some(fs) = k.fields_of(self.st, &t) else {
+                    fail!(Rule::CheckDestruct, "not a struct")
+                };
+                need!(
+                    k.destructible(&t),
+                    Rule::CheckDestruct,
+                    "the fields may not be taken apart here"
                 );
                 let sib = self.siblings(&w, &fs);
                 let opened = Content::Opened(
@@ -3257,6 +3521,80 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     false,
                 );
                 let s1 = self.writes(s, &rp, opened)?;
+                Ok(Some((s1, rest)))
+            }
+            Stmt::Repack { p, logical, rest } => {
+                let (rp, t, c) = self.place(&s, p)?;
+                let Content::Opened(cs, _) = c else {
+                    fail!(Rule::CheckPack, "the place is not open")
+                };
+                let Some(fs) = k.fields_of(self.st, &t) else {
+                    fail!(Rule::CheckPack, "not a struct")
+                };
+                need!(
+                    cs.iter().map(|e| &e.0).eq(fs.iter().map(|e| &e.0)),
+                    Rule::CheckPack,
+                    "the open fields are not the struct's"
+                );
+                need!(
+                    cs.iter()
+                        .filter(|c| lookup(logical, c.0.as_str()).is_some())
+                        .map(|e| &e.0)
+                        .eq(logical.iter().map(|e| &e.0)),
+                    Rule::CheckConstruct,
+                    "the proof fields are repeated, unknown or out of order"
+                );
+                // Capture all current values, then fill holes in declaration
+                // order, as for a struct literal. The final pass checks the
+                // whole record at the resulting substitution.
+                let mut inst = Inst {
+                    types: vec![],
+                    terms: vec![],
+                    params: vec![],
+                };
+                for (f, _, content) in &cs {
+                    let Content::Whole(v) = content else {
+                        fail!(Rule::CheckPack, "the field {f} is not whole")
+                    };
+                    inst.terms.push((f.clone(), *v));
+                }
+                for (i, (f, u)) in fs.iter().enumerate() {
+                    if let Some(x) = lookup(logical, f.as_str())
+                        && let Ty::Logical { ty: a } = u
+                        && !k.is_perm(a)
+                    {
+                        let want = k.subst(self.st, &inst, a);
+                        inst.terms[i].1 = self.term_here(&s, x, &want)?;
+                    }
+                }
+                need!(
+                    cs.iter().zip(&fs).zip(&inst.terms).all(
+                        |(((_, actual, _), (f, declared)), (_, term))| {
+                            if lookup(logical, f.as_str()).is_none() {
+                                let want = k.subst_ty(self.st, &inst, declared);
+                                return self.field_matches(&s, actual, &want);
+                            }
+                            let (Ty::Logical { ty: old }, Ty::Logical { ty: new }) =
+                                (actual, declared)
+                            else {
+                                return false;
+                            };
+                            !k.is_perm(old) && !k.is_perm(new) && {
+                                let want = k.subst(self.st, &inst, new);
+                                k.has_type(self.st, &s.logic, term, &want)
+                            }
+                        }
+                    ),
+                    Rule::CheckConstruct,
+                    "a field is stale or its new term does not check"
+                );
+                need!(
+                    self.can_write(&s, &rp),
+                    Rule::CheckHold,
+                    "the place is held, or is not exclusive"
+                );
+                let v = k.struct_(self.st, &t, &inst.terms);
+                let s1 = self.writes(s, &rp, Content::Whole(v))?;
                 Ok(Some((s1, rest)))
             }
             Stmt::Pack { p, proofs, rest } => {
@@ -3315,7 +3653,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     cs.iter().all(|e| match lookup(&fs, e.0.as_str()) {
                         Some(u) => {
                             let w = k.subst_ty(self.st, &inst, u);
-                            k.conv_ty(self.st, &e.1, &w)
+                            self.field_matches(&s, &e.1, &w)
                         }
                         None => true,
                     }),
@@ -3660,11 +3998,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(vs) = k.union(self.st, &t) else {
                     fail!(Rule::CheckSelect, "not a union")
                 };
-                need!(
-                    vs.iter().any(|e| e.0 == *v),
-                    Rule::CheckSelect,
-                    "no variant {v}"
-                );
+                let Some(us) = lookup(&vs, v.as_str()) else {
+                    fail!(Rule::CheckSelect, "no variant {v}")
+                };
                 let a = k.is_variant(self.st, &t, &w, v);
                 let proof = self.term_here(&s, proof, &a)?;
                 need!(
@@ -3672,8 +4008,22 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckSelect,
                     "the proof does not fix the variant"
                 );
-                let mut s1 = s;
-                s1.known.insert(0, (rp, v.clone()));
+                // The proved tag identifies one possible case. Give this
+                // selection the same logical payload as that case, without
+                // moving it or introducing any permission variables.
+                let h = self.fresh(&s)?;
+                let ys = payload_names(&h, us.len());
+                need!(
+                    ys.iter().all(|y| !s.has_name(y)),
+                    Rule::CheckSelect,
+                    "the payload names of {h} are not fresh"
+                );
+                let facts = arm_facts(k, self.st, &t, &w, &h, v, us);
+                let args = ys.iter().map(|y| var(self.st, y)).collect();
+                let value = k.variant(self.st, &t, v, args);
+                let mut s1 = s.add_logic(facts);
+                s1.known.insert(0, (rp.clone(), v.clone()));
+                s1.payloads.insert(0, (rp, v.clone(), value));
                 Ok(Some((s1, rest)))
             }
             Stmt::Join {
@@ -3928,7 +4278,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "{x} is not an owned local"
                 );
                 need!(
-                    self.discardable(&l.ty, &l.content),
+                    self.discardable(&s, &l.ty, &l.content),
                     Rule::CheckEnd,
                     "{x} is neither moved-out nor plain"
                 );
@@ -3947,7 +4297,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the place is not a local or a field of one"
                 );
                 need!(
-                    self.discardable(&t, &c),
+                    self.discardable(&s, &t, &c),
                     Rule::CheckClear,
                     "the place is neither moved-out nor plain"
                 );
@@ -3959,7 +4309,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let s1 = self.writes(s, &rp, Content::Moved)?;
                 Ok(Some((s1, rest)))
             }
-            Stmt::Hold {
+            Stmt::View {
+                x,
+                exclusive,
+                p,
+                apart,
+                rest,
+                ..
+            }
+            | Stmt::Hold {
                 x,
                 exclusive,
                 p,
@@ -3987,8 +4345,35 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckApart,
                     "a proof is given for no pair"
                 );
-                need!(!s.has_name(x), Rule::CheckHold, "the name {x} is not fresh");
-                let mut s1 = s;
+                let mut hold = Hold::new(x.clone(), vec![(rp, mode_of(*exclusive))]);
+                let (t, v, mut s1) = if let Stmt::View { ty, proof, .. } = st {
+                    let r = self.fresh(&s)?;
+                    let y = var(self.st, &r);
+                    let Some((full, exact)) = k.slot_view(self.st, &t, ty, v, y) else {
+                        fail!(Rule::CheckSelect, "no checked view for these types")
+                    };
+                    let pr = self.term_here(&s, proof, &full)?;
+                    need!(
+                        k.has_type(self.st, &s.logic, &pr, &full),
+                        Rule::CheckSelect,
+                        "every slot must be full before borrowing"
+                    );
+                    let s1 = s.add_logic([(r, k.snap(self.st, ty))]);
+                    let h = self.fresh(&s1)?;
+                    let s2 = s1.add_logic([(h, full)]);
+                    let e = self.fresh(&s2)?;
+                    if *exclusive {
+                        hold.kind = HoldKind::View(t);
+                    }
+                    (ty.clone(), y, s2.add_logic([(e, exact)]))
+                } else {
+                    (t, v, s)
+                };
+                need!(
+                    !s1.has_name(x),
+                    Rule::CheckHold,
+                    "the name {x} is not fresh"
+                );
                 s1.locals.push((
                     x.clone(),
                     Local {
@@ -3997,8 +4382,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         content: Content::Whole(v),
                     },
                 ));
-                s1.holds
-                    .push(Hold::new(x.clone(), vec![(rp, mode_of(*exclusive))]));
+                s1.holds.push(hold);
                 Ok(Some((s1, rest)))
             }
             Stmt::HoldCall {
@@ -4058,7 +4442,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 s3.locals
                     .push((x.clone(), self.yielded_local(&inst, cs, &es)));
                 s3.holds.push(Hold {
-                    held: used.into_iter().filter(|e| e.1 != Mode::Val).collect(),
+                    held: held_arguments(args, used),
                     perms: pu.into_iter().filter(|e| e.1 != Mode::Val).collect(),
                     kind: HoldKind::Accessor {
                         inst: inst2,
@@ -4477,6 +4861,11 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                     i.r#trait
                 )
             }
+        }
+        if i.r#trait == super::kernel::PARTIBLE
+            && !matches!(i.assoc_tys.as_slice(),[(name,a)] if name=="Partial"
+                && k.scoped(i.type_params.clone()).companion_pair(st,a,&i.ty,64)) {
+            fail!(Rule::CheckTrait, "invalid Partible representation")
         }
         // The witness has the trait's interface type at the implementation's
         // receiver, arguments and associated types, under its parameters.
@@ -5917,6 +6306,61 @@ fn bound_ok(p: &Program, st: &mut Store) -> Chk<()> {
     Ok(())
 }
 
+/// Check every declaration, including unused generics and trusted
+/// signatures, in its own scope before checking function bodies.
+fn lengths_ok(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
+    let bad = |name: &str| {
+        CoreError::new(
+            Rule::SyntaxTypes,
+            "ill-kinded array length or const argument",
+        )
+        .in_decl(name)
+    };
+    let p = k.program;
+    for d in &p.structs {
+        let under = k.scoped(d.type_params.clone());
+        if !d.fields.iter().all(|(_, t)| under.valid_layout(t)) {
+            return Err(bad(&d.name));
+        }
+    }
+    for d in &p.enums {
+        let under = k.scoped(d.type_params.clone());
+        if !d
+            .variants
+            .iter()
+            .flat_map(|(_, ts)| ts)
+            .all(|t| under.valid_layout(t))
+        {
+            return Err(bad(&d.name));
+        }
+    }
+    let records: Vec<_> = p
+        .records
+        .iter()
+        .flat_map(|r| super::kernel::record_fns(st, r))
+        .collect();
+    for (name, sig) in p
+        .fns
+        .iter()
+        .chain(&p.trusted)
+        .chain(&records)
+        .map(|(n, s)| (n, s))
+        .chain(p.erased_fns.iter().map(|(n, (s, _))| (n, s)))
+    {
+        let under = k.scoped(sig.type_params.clone());
+        let valid = match &sig.ret {
+            FnResult::Owned { ty } => under.valid_layout(ty),
+            FnResult::Places { components } => {
+                components.iter().all(|(_, t)| under.valid_layout(t))
+            }
+        };
+        if !valid || !sig.params.iter().all(|(_, (_, t))| under.valid_layout(t)) {
+            return Err(bad(name));
+        }
+    }
+    Ok(())
+}
+
 /// A Copy type has no cleanup: no `Drop`, not `!Discard`
 /// (`types.class.copy`); a type parameter bounded `Copy` is not `?Discard`.
 fn copy_decls_ok(p: &Program) -> Chk<()> {
@@ -5957,12 +6401,7 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
         };
         let this = Ty::Named {
             name: name.clone(),
-            args: ps
-                .iter()
-                .map(|q| Ty::Param {
-                    name: q.name.clone(),
-                })
-                .collect(),
+            args: ps.iter().map(|q| q.argument("")).collect(),
             indices: vec![],
         };
         let unit =
@@ -5994,6 +6433,15 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
         .chain(p.trusted.iter().map(|(n, s)| (n, &s.type_params)))
         .chain(p.erased_fns.iter().map(|(n, (s, _))| (n, &s.type_params)));
     for (name, ps) in params {
+        if ps
+            .iter()
+            .any(|q| q.length_param && (q.copy || q.maybe_linear || !q.bounds.is_empty()))
+        {
+            return Err(
+                CoreError::new(Rule::CheckTrait, "a length parameter has type bounds")
+                    .in_decl(name),
+            );
+        }
         if ps.iter().any(|q| q.copy && q.maybe_linear) {
             return Err(CoreError::new(
                 Rule::CheckCopy,
@@ -6223,7 +6671,47 @@ fn check_program_bodies(
     super::founded::founded_ok(p)?;
     super::founded::finite_ok(p)?;
     bound_ok(p, st)?;
+    // An erased wrapper has no runtime destructor to discharge its
+    // fields. Require explicit linearity even if no function uses it.
+    for r in &p.records {
+        if !r.linear && r.fields.iter().any(|(_, ty)| k.is_linear(ty)) {
+            return Err(CoreError::new(
+                Rule::SyntaxDecls,
+                "a discardable permission record has a linear field",
+            )
+            .in_decl(&r.name));
+        }
+        // Proof fields can mention the record state and earlier
+        // owned fields. A value hidden here would escape the snapshot.
+        if r.fields.iter().any(|(_, ty)| !k.is_perm(ty)) {
+            let mut scope: Vec<_> = r
+                .indices
+                .iter()
+                .chain(&r.values)
+                .map(|(x, t)| (x.clone(), LogicalTy::Ty { r#type: *t }))
+                .collect();
+            let prop = LogicalTy::Ty {
+                r#type: mk::sort(st, 0),
+            };
+            for (name, ty) in &r.fields {
+                let value = if k.is_perm(ty) {
+                    k.perm_snap(st, ty)
+                } else if matches!(ty, LogicalTy::Ty { r#type } if k.has_type(st, &scope, r#type, &prop))
+                {
+                    ty.clone()
+                } else {
+                    return Err(CoreError::new(
+                        Rule::SyntaxDecls,
+                        "a permission record's proof field must state a proposition",
+                    )
+                    .in_decl(&r.name));
+                };
+                scope.push((name.clone(), value));
+            }
+        }
+    }
     copy_decls_ok(p)?;
+    lengths_ok(&k, st)?;
     for (name, sig) in &p.fns {
         if let Some(i) = sig.intrinsic {
             if !intrinsic_ok(i, sig) {
@@ -6261,13 +6749,7 @@ fn check_program_bodies(
         let under = k.scoped(d.type_params.clone());
         let me = Ty::Named {
             name: d.name.clone(),
-            args: d
-                .type_params
-                .iter()
-                .map(|a| Ty::Param {
-                    name: a.name.clone(),
-                })
-                .collect(),
+            args: d.type_params.iter().map(|a| a.argument("")).collect(),
             indices: d.indices.iter().map(|i| mk::var(st, i)).collect(),
         };
         let Some(shape) = under.shape_of_ty(st, &me) else {

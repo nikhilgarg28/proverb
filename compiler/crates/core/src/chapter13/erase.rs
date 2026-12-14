@@ -126,7 +126,10 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
         RVal::Variant { fields: os, .. }
         | RVal::Tuple { elems: os }
         | RVal::Array { elems: os, .. } => no_static(os.iter().all(operand_ok)),
-        RVal::Repeated { o, .. } => no_static(operand_ok(o)),
+        RVal::Partible { o, .. } | RVal::SlotArray { o, .. } | RVal::Repeated { o, .. } => {
+            no_static(operand_ok(o))
+        }
+        RVal::PartialEmpty { .. } | RVal::ConstLen { .. } => Ok(()),
         RVal::Len { p } => no_static(place_ok(p)),
         RVal::Replace { p, o } => no_static(place_ok(p) && operand_ok(o)),
         RVal::AnyMk { .. } => Err(CoreError::new(
@@ -163,9 +166,11 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
         | Stmt::Put { p, rest, .. }
         | Stmt::Unpack { p, rest }
         | Stmt::Destruct { p, rest }
+        | Stmt::Repack { p, rest, .. }
         | Stmt::Pack { p, rest, .. }
         | Stmt::Select { p, rest, .. }
-        | Stmt::Hold { p, rest, .. } => {
+        | Stmt::Hold { p, rest, .. }
+        | Stmt::View { p, rest, .. } => {
             no_static(place_ok(p))?;
             erased_body(k, st, rest)
         }
@@ -229,12 +234,14 @@ pub(crate) fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u
                 | Stmt::Put { rest, .. }
                 | Stmt::Unpack { rest, .. }
                 | Stmt::Destruct { rest, .. }
+                | Stmt::Repack { rest, .. }
                 | Stmt::Pack { rest, .. }
                 | Stmt::Select { rest, .. }
                 | Stmt::SelectVal { rest, .. }
                 | Stmt::EndE { rest, .. }
                 | Stmt::Clear { rest, .. }
                 | Stmt::Hold { rest, .. }
+                | Stmt::View { rest, .. }
                 | Stmt::Release { rest, .. }
                 | Stmt::HoldCall { rest, .. }
                 | Stmt::Enter { rest, .. }

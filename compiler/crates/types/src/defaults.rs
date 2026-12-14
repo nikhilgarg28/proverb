@@ -144,7 +144,7 @@ fn default_error(
     let text = reader.text(d.file);
     let written = default.text(text);
     match p.kind {
-        GenericKind::Const => {
+        GenericKind::Const | GenericKind::Length => {
             let declared = tree.node(p.decl);
             const_default_error(reader, sigs, d.file, declared, default, written)
         }

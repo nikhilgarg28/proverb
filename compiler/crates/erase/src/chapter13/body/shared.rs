@@ -69,7 +69,14 @@ pub(crate) fn byte_ptr() -> RTy {
 /// Whether a type mentions a type parameter.
 fn mentions_param(t: &Ty) -> bool {
     match t {
-        Ty::Param { .. } => true,
+        Ty::Param { .. }
+        | Ty::ConstLen {
+            len: c::Len::Param { .. },
+        }
+        | Ty::Array {
+            len: c::Len::Param { .. },
+            ..
+        } => true,
         Ty::Ptr { target } => mentions_param(target),
         Ty::Array { elem, .. } | Ty::Slice { elem } => mentions_param(elem),
         Ty::Tuple { elems } => elems.iter().any(mentions_param),
@@ -133,8 +140,9 @@ pub(crate) fn thunk_abi(cx: &Cx<'_>, sig: &c::FnSig) -> Result<RTy> {
 
 /// The run-time result of a shared body that yields places declared
 /// `components`: per place, a byte pointer where its declared type is
-/// generic, a typed pointer where it is concrete and has bytes; one bare,
-/// several in a tuple.
+/// generic, a descriptor for a concrete slice or string, and
+/// a typed pointer for other concrete types with bytes. Several
+/// components are returned together in a tuple.
 pub(crate) fn shared_places_rty(cx: &Cx<'_>, components: &[(bool, Ty)]) -> Result<RTy> {
     let mut ptrs = vec![];
     for (_, t) in components {
@@ -144,7 +152,7 @@ pub(crate) fn shared_places_rty(cx: &Cx<'_>, components: &[(bool, Ty)]) -> Resul
         }
         let rt = cx.rty(t)?;
         if rt.is_runtime() {
-            ptrs.push(RTy::Ptr(Box::new(rt)));
+            ptrs.push(loan_repr(rt));
         }
     }
     Ok(match ptrs.len() {
@@ -155,7 +163,7 @@ pub(crate) fn shared_places_rty(cx: &Cx<'_>, components: &[(bool, Ty)]) -> Resul
 
 /// One place yielded through the shared ABI, as its caller sees it.
 enum Yielded {
-    /// A typed pointer to it.
+    /// A typed pointer or a slice descriptor.
     Typed(LocalId),
     /// A byte pointer to it: its type is dynamic for the caller.
     Dyn(LocalId),
@@ -327,12 +335,73 @@ impl Fx<'_, '_> {
             if self.cx.enums.get(name.as_str()).is_some_and(|d| d.union))
     }
 
+    /// Dynamic repetitions are erased before codegen can see the
+    /// adjacent empty-union pattern in emitted_block. It is sound to
+    /// skip just this write: the constructor has no live bytes, both
+    /// places are whole locals, and no intervening code can alias them.
+    pub(super) fn empty_repeat(&self, prev: &c::Stmt, next: &c::Stmt) -> bool {
+        let c::Stmt::Assign {
+            p: c::Place::Loc { x },
+            r: c::RVal::Variant { ty, fields, .. },
+            ..
+        } = prev
+        else {
+            return false;
+        };
+        let c::Stmt::Assign {
+            p: c::Place::Loc { x: dest },
+            r:
+                c::RVal::Repeated {
+                    o:
+                        c::Operand::Copy {
+                            p: c::Place::Loc { x: src },
+                        }
+                        | c::Operand::Move {
+                            p: c::Place::Loc { x: src },
+                        },
+                    ..
+                },
+            ..
+        } = next
+        else {
+            return false;
+        };
+        x == src
+            && fields.is_empty()
+            && self.is_union(ty)
+            && matches!(self.names.get(dest), Some(Bind::Dyn(_, Ty::Array { .. })))
+    }
+
     /// The layout of a dynamic struct, tuple or enum, computed on entry once.
     fn layout(&mut self, t: &Ty) -> Result<Rc<Layout>> {
         if let Some((_, l)) = self.sh().layouts.iter().find(|(u, _)| u == t) {
             return Ok(l.clone());
         }
         let l = match t {
+            Ty::Array {
+                elem,
+                len: c::Len::Lit { n },
+            } => {
+                // A fixed array has one stride for all indices. Derive it
+                // from this instance even for a zero-sized payload. Avoid
+                // allocating an offset table proportional to its length.
+                if self.cx.target.pointer_width.bits() == 32 && *n > u64::from(u32::MAX) {
+                    return Err(unsupported("an array length outside the target's usize"));
+                }
+                let (stride, align) = self.witness(elem)?;
+                let size = self.entry_u64(Value::Prim(
+                    Op::Mul,
+                    Overflow::Checked,
+                    stride,
+                    self.cx.usize_const(*n),
+                ));
+                Layout {
+                    size,
+                    align,
+                    fields: vec![],
+                    variants: vec![],
+                }
+            }
             Ty::Tuple { elems } => self.tuple_layout(elems)?,
             Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
                 let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
@@ -543,7 +612,8 @@ impl Fx<'_, '_> {
         out: &mut Vec<StmtId>,
     ) -> Result<()> {
         match r {
-            c::RVal::Use { o } => {
+            c::RVal::PartialEmpty { .. } => {}
+            c::RVal::Partible { o, .. } | c::RVal::SlotArray { o, .. } | c::RVal::Use { o } => {
                 let src = self.dyn_source(o)?;
                 let (size, _) = self.witness(t)?;
                 self.emit(Stmt::CopyBytes(
@@ -590,6 +660,39 @@ impl Fx<'_, '_> {
                     if let Some(at) = layout.variants[vi][j].clone() {
                         self.write_part(l, at, ft, o)?;
                     }
+                }
+            }
+            // The operand's evaluation precedes this assignment. An
+            // empty array needs no element witness or dynamic copy.
+            c::RVal::Repeated { .. }
+                if matches!(
+                    t,
+                    Ty::Array {
+                        len: c::Len::Lit { n: 0 },
+                        ..
+                    }
+                ) => {}
+            c::RVal::Array { elems, .. } => {
+                let Ty::Array {
+                    elem,
+                    len: c::Len::Lit { n },
+                } = t
+                else {
+                    return Err(unsupported("an array value without a fixed length"));
+                };
+                if *n != elems.len() as u64 {
+                    return Err(unsupported("an array value with a different length"));
+                }
+                let (stride, _) = self.witness(elem)?;
+                for (i, o) in elems.iter().enumerate() {
+                    // The checked total size above bounds each offset.
+                    let at = self.entry_u64(Value::Prim(
+                        Op::Mul,
+                        Overflow::Proved,
+                        self.cx.usize_const(i as u64),
+                        stride.clone(),
+                    ));
+                    self.write_part(l, at, elem, o)?;
                 }
             }
             c::RVal::Tuple { elems } => {
@@ -932,15 +1035,15 @@ impl Fx<'_, '_> {
         self.flush(start, out);
         let bind = match (yielded.as_slice(), components.as_slice()) {
             ([y], [(_, t)]) => match y {
-                Yielded::Typed(p) => Bind::Place(Place::local(*p).deref(), t.clone()),
+                Yielded::Typed(p) => Bind::Place(loan_place(Place::local(*p), t), t.clone()),
                 Yielded::Dyn(l) => Bind::Dyn(*l, t.clone()),
                 Yielded::Erased => Bind::Erased(t.clone()),
             },
             _ => {
                 let mut parts = vec![];
-                for y in &yielded {
+                for (y, (_, t)) in yielded.iter().zip(components) {
                     parts.push(match y {
-                        Yielded::Typed(p) => Some(Place::local(*p).deref()),
+                        Yielded::Typed(p) => Some(loan_place(Place::local(*p), t)),
                         Yielded::Erased => None,
                         Yielded::Dyn(_) => {
                             return Err(unsupported(
@@ -989,7 +1092,7 @@ impl Fx<'_, '_> {
             i += 1;
             if !mentions_param(d) {
                 let rt = self.rty(t)?;
-                let l = self.temp(RTy::Ptr(Box::new(rt)));
+                let l = self.temp(loan_repr(rt));
                 self.emit(Stmt::Assign(
                     Place::local(l),
                     Value::Use(Operand::Read(field)),
@@ -1007,7 +1110,15 @@ impl Fx<'_, '_> {
                 continue;
             }
             let rt = self.rty(t)?;
-            out.push(if rt.is_runtime() {
+            out.push(if descriptor(t) {
+                let ptr = self.typed_pointer(b, rt.clone());
+                let tmp = self.temp(rt);
+                self.emit(Stmt::Assign(
+                    Place::local(tmp),
+                    Value::Use(Operand::Read(Place::local(ptr).deref())),
+                ));
+                Yielded::Typed(tmp)
+            } else if rt.is_runtime() {
                 Yielded::Typed(self.typed_pointer(b, rt))
             } else {
                 Yielded::Erased
@@ -1430,7 +1541,7 @@ impl Fx<'_, '_> {
     /// bound's member table; for a struct, enum or tuple, the shared glue of
     /// its constructor, which reads its arguments' records from the record.
     fn record_drop_dyn(&mut self, t: &Ty) -> Result<Operand> {
-        if self.cx.classes().plain(t) {
+        if self.cx.classes().plain(t) || self.cx.untagged_no_drop(t) {
             return Ok(Operand::Function(self.record_drop_none()));
         }
         match t {
@@ -1542,6 +1653,9 @@ impl Fx<'_, '_> {
     /// body; else the end of each part that may have cleanup, in order; for
     /// an enum, those of the variant it holds.
     fn glue_dyn(&mut self, x: LocalId, t: &Ty) -> Result<StmtId> {
+        if self.cx.untagged_no_drop(t) {
+            return Ok(self.emit(Stmt::Block(vec![])));
+        }
         let decl_drop = match t {
             Ty::Named { name, args, .. } => self
                 .cx
@@ -1728,7 +1842,7 @@ impl Fx<'_, '_> {
     }
 
     /// `&p` for a concrete local place, as a typed pointer.
-    fn address_of(&mut self, p: Place, rt: RTy) -> Place {
+    pub(super) fn address_of(&mut self, p: Place, rt: RTy) -> Place {
         let tmp = self.temp(RTy::Ptr(Box::new(rt)));
         self.emit(Stmt::Assign(Place::local(tmp), Value::Address(p)));
         Place::local(tmp)
@@ -2387,12 +2501,14 @@ fn body_targets<'s>(st: &'s c::Stmt, out: &mut Vec<&'s c::Target>) {
         | S::Put { rest, .. }
         | S::Unpack { rest, .. }
         | S::Destruct { rest, .. }
+        | S::Repack { rest, .. }
         | S::Pack { rest, .. }
         | S::Select { rest, .. }
         | S::SelectVal { rest, .. }
         | S::EndE { rest, .. }
         | S::Clear { rest, .. }
         | S::Hold { rest, .. }
+        | S::View { rest, .. }
         | S::Release { rest, .. }
         | S::OpenAny { body: rest, .. }
         | S::AnyHold { rest, .. } => body_targets(rest, out),
@@ -2494,7 +2610,18 @@ fn needs_specializing(cx: &Cx<'_>, forced: &HashSet<String>, f: &c::Target) -> b
         return false;
     };
     let dynamic = ts.iter().any(mentions_param);
-    if dynamic && g.as_ref().is_some_and(|g| forced.contains(g)) {
+    if dynamic
+        && g.as_ref().is_some_and(|g| {
+            forced.contains(g)
+                || matches!(
+                    g.as_str(),
+                    "std::mem::storage_ref"
+                        | "std::mem::storage_mut"
+                        | "std::mem::storage_slice"
+                        | "std::mem::storage_slice_mut"
+                )
+        })
+    {
         return true;
     }
     (dynamic || g.is_none())
@@ -2525,7 +2652,17 @@ pub(crate) fn forced_specialize(cx: &Cx<'_>) -> HashSet<String> {
                 (n.as_str(), out)
             })
             .collect();
-    let mut forced = HashSet::new();
+    let mut forced: HashSet<String> = generic
+        .iter()
+        .filter(|(name, _)| {
+            cx.fns.get(*name).is_some_and(|sig| {
+                sig.type_params.iter().any(|q| q.length_param)
+                    || matches!(&sig.ret, FnResult::Places {components}
+                        if components.iter().any(|(_,ty)| descriptor(ty) && mentions_param(ty)))
+            })
+        })
+        .map(|(name, _)| name.to_string())
+        .collect();
     loop {
         let more: Vec<String> = generic
             .iter()

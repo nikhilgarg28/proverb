@@ -73,16 +73,18 @@ inductive Lowered where
   /-- A scalar, with the model function of its type when that is a type
   variable (`a::model_of`). -/
   | scalar (ty : Term) (modelOf : Option Term := none)
+  | sequence (ty : Term) (elem : Lowered) (range : Term)
   | record (ty : Term) (fields : List Lowered) (tail : Term)
   | enum (ty : Term) (variants : List (List Lowered))
   deriving Inhabited
 
 def Lowered.ty : Lowered → Term
-  | .scalar t _ | .record t _ _ | .enum t _ => t
+  | .scalar t _ | .sequence t .. | .record t _ _ | .enum t _ => t
 
 /-- The same shape under `n` more binders. -/
 partial def Lowered.shift (n : Nat) : Lowered → Lowered
   | .scalar t f => .scalar (RuntimeModel.shift n t) (f.map (RuntimeModel.shift n))
+  | .sequence t e range => .sequence (RuntimeModel.shift n t) (e.shift n) (RuntimeModel.shift n range)
   | .record t fs tail => .record (RuntimeModel.shift n t) (fs.map (·.shift n)) (RuntimeModel.shift n tail)
   | .enum t vs => .enum (RuntimeModel.shift n t) (vs.map (·.map (·.shift n)))
 
@@ -142,6 +144,19 @@ partial def modelTerm (inds : List ProofKernel.Inductive) : Lowered → Term →
     | (.constant "PSigma" [1, 0], [a, b]) =>
       pure (if a == r then apps (.constant "PSigma.fst" [1, 0]) [a, b, v] else v)
     | _ => pure v
+  -- A sequence field carries a bounded list of snapshots. Project the
+  -- list and model each element, just as for an outer array. The step
+  -- binds the head, tail and result of the recursive call.
+  | .sequence _ elem range, v, r => do
+    let (.constant "List" [], [m]) := spine r | return v
+    let xsTy : Term := .app (c "List") elem.ty
+    let xs := apps (.constant "PSigma.fst" [1, 0]) [xsTy, range, v]
+    if elem.ty == m then return xs
+    let head ← modelTerm inds (elem.shift 3) (.bound 2) (RuntimeModel.shift 3 m)
+    let cons := apps (c "List.Cons") [RuntimeModel.shift 3 m, head, .bound 0]
+    let step : Term := .lam elem.ty (.lam (RuntimeModel.shift 1 xsTy) (.lam (RuntimeModel.shift 2 r) cons))
+    return apps (.constant "List.rec" [1])
+      [elem.ty, .lam xsTy (RuntimeModel.shift 1 r), .app (c "List.Nil") m, step, xs]
   | .record _ fields tail, v, r => do
     let (ctors, args) ← ctorsAt inds r
     let [(ctor, rs)] := ctors | throw "the model of a struct at a type with other than one constructor"

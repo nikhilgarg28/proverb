@@ -452,3 +452,35 @@ fn resolving_beside_the_prefix_is_resolving_with_the_library() {
         }
     }
 }
+
+#[test]
+fn partial_array_aliases_expand_in_the_scope_of_the_argument() {
+    use proverb_resolve::PartialPlan;
+    use proverb_syntax::Kind;
+
+    fn plan(aliases: &str) -> Option<PartialPlan> {
+        let source = format!("{aliases}\nfn f() {{ open<Builder<u32>, Whole<u32>>(xs); }}");
+        let parsed = proverb_syntax::parse(&source);
+        assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+        let written = parsed
+            .tree
+            .all()
+            .find(|n| n.kind() == Kind::GenericArgs && n.text(&source).starts_with("<Builder"))
+            .unwrap();
+        PartialPlan::request(written, &source, parsed.tree.root())
+    }
+
+    let base = "type Raw<T> = [T; 2]; type Whole<T> = Raw<T>;";
+    let result = plan(&format!("{base} type Builder<T> = Raw<Slot<T>>;"));
+    assert!(
+        matches!(result, Some(PartialPlan::Array(t, 2)) if matches!(*t, PartialPlan::Slot(None)))
+    );
+    // Incomplete and cyclic references must not expand indefinitely or
+    // make the expander supply a conversion for an unrelated pair.
+    for rhs in ["Raw", "Raw<T, T>", "Builder<Slot<T>>", "[Slot<T>; 3]"] {
+        assert!(
+            plan(&format!("{base} type Builder<T> = {rhs};")).is_none(),
+            "{rhs}"
+        );
+    }
+}

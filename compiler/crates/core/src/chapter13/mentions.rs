@@ -81,6 +81,9 @@ fn params(ps: &[(String, LogicalTy)], p: Is<'_>) -> bool {
 impl RVal {
     fn mentions(&self, p: Is<'_>) -> bool {
         match self {
+            RVal::Partible { o, proof, .. } | RVal::SlotArray { o, proof, .. } => {
+                o.mentions(p) || proof.as_ref().is_some_and(|t| p.tm(t))
+            }
             RVal::Use { o } | RVal::Repeated { o, .. } => o.mentions(p),
             RVal::Call {
                 f,
@@ -99,6 +102,7 @@ impl RVal {
             RVal::Tuple { elems } | RVal::Array { elems, .. } => {
                 elems.iter().any(|o| o.mentions(p))
             }
+            RVal::PartialEmpty { .. } | RVal::ConstLen { .. } => false,
             RVal::Len { p: q } => q.mentions(p),
             RVal::Replace { p: q, o } => q.mentions(p) || o.mentions(p),
             RVal::AnyMk { logical, o, .. } => terms(logical, p) || o.mentions(p),
@@ -143,10 +147,32 @@ impl Stmt {
                     }
                     rest
                 }
+                Stmt::View {
+                    p: q,
+                    proof,
+                    apart,
+                    rest,
+                    ..
+                } => {
+                    if q.mentions(p) || p.tm(proof) || terms(apart, p) {
+                        return true;
+                    }
+                    rest
+                }
                 Stmt::Hold {
                     p: q, apart, rest, ..
                 } => {
                     if q.mentions(p) || terms(apart, p) {
+                        return true;
+                    }
+                    rest
+                }
+                Stmt::Repack {
+                    p: q,
+                    logical,
+                    rest,
+                } => {
+                    if q.mentions(p) || logical.iter().any(|(_, t)| p.tm(t)) {
                         return true;
                     }
                     rest

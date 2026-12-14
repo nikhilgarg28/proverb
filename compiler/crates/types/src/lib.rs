@@ -18,6 +18,7 @@ pub mod identity;
 pub mod items;
 pub mod keys;
 mod members;
+mod partial;
 mod projection;
 mod queries;
 pub mod record;
@@ -26,7 +27,7 @@ mod specs;
 pub mod ty;
 pub mod typed_out;
 
-pub use check::{Body, BodyCall, BodyLocal, BodyOpened, Lending};
+pub use check::{Body, BodyCall, BodyLocal, BodyOpened, Lending, PartialOp};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
@@ -1008,7 +1009,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut adts: Vec<&AdtSig> = sigs.adts.values().collect();
     adts.sort_by_key(|a| a.item.0);
     for adt in adts {
-        if adt.logical || adt.kind == AdtKind::Union {
+        if (adt.logical && !sigs.has_permission_indices(adt.item)) || adt.kind == AdtKind::Union {
             continue;
         }
         let parts: Vec<(&str, Span, Ty, bool)> = adt
@@ -1097,6 +1098,22 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         }
         match (linear_parts.first(), adt.not_discard, drops) {
             (Some((name, span, ty, _)), false, None) => {
+                if adt.logical {
+                    out.push((
+                        adt.file,
+                        Diagnostic::new(
+                            codes::LINEAR_FIELD,
+                            format!("`{}` holds the linear permission `{name}`", adt.name),
+                            *span,
+                            format!("`{}` must be consumed exactly once", shown(*ty)),
+                        )
+                        .help(format!(
+                            "add `#[derive(!Discard)]` to `{}` to keep the permission linear",
+                            adt.name
+                        )),
+                    ));
+                    continue;
+                }
                 let what = if adt.kind == AdtKind::Enum {
                     "variant"
                 } else {
@@ -1184,6 +1201,21 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
             let Some(declared) = tr.associated.iter().find(|d| d.name == a.name) else {
                 continue;
             };
+            if reader.std().is_lang(*interface, "partible")
+                && !partial::representation(reader, sigs, value, imp.self_ty)
+            {
+                out.push((
+                    imp.file,
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        "this is not the partial representation of the implementing type",
+                        reader.node(imp.file, a.node).span(),
+                        "the associated type must preserve its declared fields and slot payloads",
+                    )
+                    .help("derive Partible on a product, or use Slot<Self> for an opaque leaf"),
+                ));
+                continue;
+            }
             let missing = queries::associated_value_classes(
                 reader,
                 sigs,
@@ -1351,7 +1383,12 @@ pub(crate) fn show_in(
         Kind::Char => "char".to_string(),
         Kind::Str => "str".to_string(),
         Kind::Tuple(l) => format!("({})", list(l).join(", ")),
-        Kind::Array(e, Some(n)) => format!("[{}; {n}]", show_in(reader, i, generics, e)),
+        Kind::ConstLen(n) => n.to_string(),
+        Kind::Array(e, Some(n)) => format!(
+            "[{}; {}]",
+            show_in(reader, i, generics, e),
+            show_in(reader, i, generics, n)
+        ),
         Kind::Array(e, None) => format!("[{}; _]", show_in(reader, i, generics, e)),
         Kind::Slice(e) => format!("[{}]", show_in(reader, i, generics, e)),
         Kind::Adt(id, l) => {

@@ -138,6 +138,35 @@ def concreteSelfCall (receiver : String) : IO Unit := do
   unless errors.isEmpty do throw (IO.userError s!"concrete Self {receiver}: {errors}")
 
 def run : IO Unit := do
+  let slots : Ty := .array (.adt "slot" [.param 0]) (some (.param 1))
+  let whole : Ty := .array (.param 0) (some (.param 1))
+  assertThat "finish keeps the symbolic array length"
+    (slotArrayConversion "slot" false slots whole == some (slots, whole))
+  assertThat "open reverses the pair"
+    (slotArrayConversion "slot" true slots whole == some (whole, slots))
+  assertThat "a view of the payload cannot expose holes"
+    (slotArrayConversion "slot" false whole slots).isNone
+  assertThat "a different length parameter is not equal"
+    (slotArrayConversion "slot" false slots (.array (.param 0) (some (.param 2)))).isNone
+  assertThat "a different payload is not a conversion"
+    (slotArrayConversion "slot" true slots (.array .bool (some (.param 1)))).isNone
+  assertThat "a different declaration is not a slot"
+    (slotArrayConversion "other" false slots whole).isNone
+  let t := Ty.param 0
+  let a := Ty.assoc "partible" "Partial" [t]
+  let bound : TraitApplication := { key := "partible", receiver := t }
+  assertThat "abstract open"
+    (partibleConversion "partible" #[bound] true a t == some (t,a))
+  assertThat "abstract finish"
+    (partibleConversion "partible" #[bound] false a t == some (a,t))
+  assertThat "a projection needs its bound"
+    (partibleConversion "partible" #[] true a t).isNone
+  assertThat "a different receiver gives no evidence"
+    (partibleConversion "partible" #[{bound with receiver := .param 1}] false a t).isNone
+  assertThat "a different trait gives no evidence"
+    (partibleConversion "other" #[bound] true a t).isNone
+  assertThat "a different projection gives no evidence"
+    (partibleConversion "partible" #[bound] true (.assoc "other" "Partial" [t]) t).isNone
   concreteSelfCall "Number"
   concreteSelfCall "u32"
   associatedMethod true "u32" []

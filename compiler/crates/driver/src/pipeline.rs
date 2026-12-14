@@ -82,6 +82,9 @@ pub struct Chapter13 {
     pub origins: Vec<proverb_elab::from_typed::FnOrigins>,
     /// The name of the root package's `main`, when it has one.
     pub main: Option<String>,
+    /// Source visibility is separate from Core's C calling convention.
+    /// Map each public extern function's full path to its C name.
+    pub exports: std::collections::HashMap<String, String>,
 }
 pub struct Loaded {
     pub core: Core,
@@ -115,7 +118,19 @@ impl Loaded {
         let file = &self.files[f.file as usize];
         // The statement's own node where the origins map it, else the
         // function's declaration.
-        let node = f.origins.node_at(&error.path).unwrap_or(f.decl);
+        let origin = f.origins.origin_at(&error.path);
+        let node = origin.map_or(f.decl, |o| o.node);
+        // A selection inserted for cleanup is a consumption obligation.
+        // An explicit read or match keeps its original proof diagnostic.
+        let failure = if failure.code == 312 && origin.is_some_and(|o| o.implicit_drop) {
+            Failure::new(
+                311,
+                "a linear payload may be discarded here",
+                "Consume the payload before leaving this scope, or prove the value is empty.",
+            )
+        } else {
+            failure
+        };
         let span = file.tree.node(node.0).span();
         let d =
             Diagnostic::new(Code(failure.code), failure.message, span, "here").help(failure.help);
@@ -278,12 +293,22 @@ fn read_manifest_sources(
     let mut parse_reused = 0;
     let mut parse_recomputed = 0;
     let mut trusted = Vec::with_capacity(graph.units.len());
-    for (index, selected) in graph.units.iter().enumerate() {
+    use proverb_resolve::organization::CompanionPaths;
+    let mut exports: Vec<CompanionPaths> = (0..graph.units.len())
+        .map(|_| CompanionPaths::default())
+        .collect();
+    let mut loaded = vec![None; graph.units.len()];
+    for index in graph.dependency_order() {
+        let selected = graph.units[index];
+        let mut paths = CompanionPaths::default();
+        for (alias, (dependency, _)) in &graph.edges[index].aliases {
+            paths.dependency(alias, &exports[dependency.0 as usize]);
+        }
         let dir = selected
             .manifest
             .parent()
             .expect("absolute manifest has a parent");
-        let mut crate_input = timings
+        let crate_input = timings
             .measure("load-modules", || {
                 let parse = |file: &Path, text: &str| {
                     let (parsed, hit) =
@@ -293,23 +318,30 @@ fn read_manifest_sources(
                     parsed
                 };
                 if crate::manifest::is_script(&selected.manifest) {
-                    proverb_resolve::organization::read_script_with_parser(
+                    proverb_resolve::organization::read_script_with_dependencies(
                         &selected.manifest,
                         &selected.name,
                         &selected.configuration,
+                        &mut paths,
                         parse,
                     )
                 } else {
-                    proverb_resolve::organization::read_crate_with_parser(
+                    proverb_resolve::organization::read_crate_with_dependencies(
                         dir,
                         &selected.root,
                         &selected.name,
                         &selected.configuration,
+                        &mut paths,
                         parse,
                     )
                 }
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
+        exports[index] = paths;
+        loaded[index] = Some(crate_input);
+    }
+    for (index, (selected, input)) in graph.units.iter().zip(loaded).enumerate() {
+        let mut crate_input = input.expect("every reachable crate was loaded");
         trusted.push(crate::dependency_trust::Declaration::first(&crate_input));
         if index == 0 && options.test_build {
             report_wrappers = crate::testing::add_report_wrappers(&mut crate_input)?;
@@ -760,6 +792,27 @@ pub fn load(
     if options.chapter13 {
         let main = root_main(&resolved, &checked)
             .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
+        let world = &resolved.world;
+        let exports = checked
+            .sigs
+            .fn_of_item
+            .iter()
+            .filter_map(|(&id, _)| {
+                let item = world.item(id);
+                if item.kind != proverb_resolve::ItemKind::Fn
+                    || item.vis != proverb_resolve::Vis::Public
+                    || world.module(item.module).package != world.root_package()
+                {
+                    return None;
+                }
+                let decl = world.file(item.file).parsed.tree.node(item.node);
+                decl.child(proverb_syntax::Kind::Extern)?;
+                Some((
+                    proverb_types::typed_out::item_path(&resolved, id),
+                    item.name.clone(),
+                ))
+            })
+            .collect();
         let width = options.target.pointer_width.bits();
         // An override was resolved and type checked together with the
         // user package. Elaborate those same trees, including their bodies.
@@ -862,6 +915,7 @@ pub fn load(
                 library_kernel: library.and_then(|l| l.kernel.clone()),
                 origins,
                 main,
+                exports,
             })),
             files: source_files(resolved),
             locations: vec![],

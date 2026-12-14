@@ -69,6 +69,8 @@ inductive RTy where
   | fnPtr (ps : List (IMode × RTy)) (r : RTy)
   | never
   | erased
+  /-- An instance key component. A length takes no runtime argument. -/
+  | constLen (n : Nat)
   /-- The member table of a trait: a function pointer per runtime member,
   of the shared ABI (`thunkAbi`), then a size and an alignment per
   associated type. -/
@@ -80,7 +82,7 @@ inductive RTy where
   deriving BEq, Inhabited
 
 def RTy.isRuntime : RTy → Bool
-  | .erased => false
+  | .erased | .constLen _ => false
   | _ => true
 
 partial def RTy.show : RTy → String
@@ -101,6 +103,7 @@ partial def RTy.show : RTy → String
       | .value => "" | .shared => "&" | .mutable => "&mut ") ++ RTy.show t
     "fn(" ++ ", ".intercalate (ps.map p) ++ ") -> " ++ r.show
   | .never => "!"
+  | .constLen n => toString n
   | .erased => "_"
   | .table t => s!"table {t}"
   | .record n => s!"record {n}"
@@ -114,6 +117,8 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .char => pure .char
   | .float w => pure (.float w)
   | .ptr t => return .ptr (← rty P t)
+  | .constLen (.lit n) => pure (.constLen n)
+  | .constLen (.param _) => throw (unsupported "an open length argument")
   | .array t (.lit n) => return .array (← rty P t) n
   | .array _ (.param _) => throw (unsupported "an array whose length is a parameter")
   | .slice t => return .slice (← rty P t)
@@ -147,6 +152,7 @@ partial def RTy.toTy : RTy → Kernel.Ty
   | .fnPtr ps r => .fnPtr (ps.map fun p => match p.1 with
       | .value => .val | .shared => .shr | .mutable => .mut) (ps.map (·.2.toTy)) r.toTy
   | .never => .never
+  | .constLen n => .constLen (.lit n)
   | .erased => .logical .none
   | .table _ | .record _ => panic! "a member table or a record is no type argument"
 
@@ -251,6 +257,7 @@ inductive IValue where
   | enum (name : String) (v : Nat) (os : List IOperand)
   | address (p : IPlace)
   | array (os : List IOperand)
+  | slotArray (o : IOperand)
   | arrayRepeat (o : IOperand)
   | range (p : IPlace) (lo hi : Index)
   | len (p : IPlace) (bits : Nat)
@@ -397,8 +404,8 @@ mutual
 with the statements nested in it. -/
 def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s
-  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
-  | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
+  | .unpack _ s | .destruct _ s | .repack _ _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
+  | .clear _ s | .hold _ _ _ _ s | .view _ _ _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
   | .enter _ _ _ _ _ s | .openAny _ _ _ _ s | .anyHold _ _ _ _ _ s => 1 + statementCount s
   | .case _ _ arms => 1 + armsCount arms
   | .casePlace _ _ _ arms => 1 + placeArmsCount arms
@@ -418,8 +425,8 @@ mutual
 def bodyTargets {Tm LT : Type} : Stmt Tm LT → List (Target Tm LT)
   | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => f :: bodyTargets s
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s
-  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
-  | .clear _ s | .hold _ _ _ _ s | .release _ _ s
+  | .unpack _ s | .destruct _ s | .repack _ _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
+  | .clear _ s | .hold _ _ _ _ s | .view _ _ _ _ _ _ s | .release _ _ s
   | .openAny _ _ _ _ s | .anyHold _ _ _ _ _ s => bodyTargets s
   | .case _ _ arms => armsTargets arms
   | .casePlace _ _ _ arms => placeArmsTargets arms
@@ -638,6 +645,15 @@ def dropFn : Kernel.Ty → Option (String × List Kernel.Ty)
     | _, _ => none
   | _ => none
 
+/-- An untagged union without its own destructor has no run-time
+variant dispatch. A non-plain payload is consumed via a proved selection
+in checked code. Its type record is still needed for size and alignment,
+even when no caller is allowed to invoke a destructor on the union. -/
+def untaggedNoDrop (t : Kernel.Ty) : Bool :=
+  match t with
+  | .named n _ _ => P.enums.any fun d => d.name == n && d.union && d.drop.isNone
+  | _ => false
+
 /-- `f(&mut q)` into a fresh unit local. -/
 def glueCall (f : String) (q : IPlace) : FxM IStmt := do
   let u ← newLocal s!"$u{(← get).locals.size}" (.tuple [])
@@ -661,6 +677,7 @@ function, which ends what of the value is left (`core.check.drop-def`);
 else the glue of each field or element that has cleanup, in order; for an
 enum, that of the fields of the variant it holds. -/
 def glueBody (p : IPlace) (t : Kernel.Ty) : FxM IStmt := do
+  if untaggedNoDrop P t then return .block []
   if let some (f, args) := dropFn P t then
     return ← glueCall (← callee P f args) p
   if let .array elem len := t then
@@ -712,7 +729,7 @@ variable (P : Kernel.Program)
 
 /-- Whether a type mentions a type parameter. -/
 partial def mentionsParam : Kernel.Ty → Bool
-  | .param _ => true
+  | .param _ | .constLen (.param _) | .array _ (.param _) => true
   | .ptr t | .array t _ | .slice t => mentionsParam t
   | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.any mentionsParam
   | .fnPtr _ ps r | .externFn ps r => ps.any mentionsParam || mentionsParam r
@@ -725,6 +742,8 @@ partial def tyKey : Kernel.Ty → String
   | .char => "char"
   | .float w => s!"float {w}"
   | .ptr t => s!"ptr ({tyKey t})"
+  | .constLen (.lit n) => s!"const {n}"
+  | .constLen (.param n) => s!"const {n}"
   | .array t (.lit n) => s!"array ({tyKey t}) {n}"
   | .array t (.param n) => s!"array ({tyKey t}) {n}"
   | .slice t => s!"slice ({tyKey t})"
@@ -876,7 +895,9 @@ partial def forcedSpecialize : List String :=
     let more := generic.filterMap fun (n, b) =>
       if !forced.contains n && (bodyTargets b).any (needsSpecializing P forced) then some n else none
     if more.isEmpty then forced else go (forced ++ more)
-  go []
+  -- Const binders affect layout even when there is no type dictionary.
+  go (generic.filterMap fun (n, _) =>
+    if (runtimeSig P n).any (fun sig => sig.typeParams.any (·.lengthParam)) then some n else none)
 
 /-- The structs and enums of the program, as they are first met. -/
 structure Reg where
@@ -900,7 +921,7 @@ def needed : Option IType → RM IType
 mutual
 /-- The IR type of a runtime type; none for a logical one. -/
 partial def itype : RTy → RM (Option IType)
-  | .erased => pure none
+  | .erased | .constLen _ => pure none
   | .int 32 false => pure (some .u32)
   | .int b s => pure (some (.int b s))
   | .bool => pure (some .bool)
@@ -1235,7 +1256,7 @@ parameter: none for a plain type; an associated type's from its bound's
 member table; for a struct, enum or tuple, the shared glue of its
 constructor, which reads its arguments' records from the record. -/
 def recordDropDyn (t : Kernel.Ty) : FxM IOperand := do
-  if isPlain P t then return .function (← recordDropNoneCallee)
+  if isPlain P t || untaggedNoDrop P t then return .function (← recordDropNoneCallee)
   match t with
   | .assoc I name (.param p :: _) _ => do
     let (table, off) ← assocEntry P p I name
@@ -1421,6 +1442,18 @@ partial def place : Place KTm KTy → LM PlaceL
     | _ => pure (.whole ⟨.static x, []⟩ d.ty)
   | .field p f => do
     match ← place p with
+    | .whole path (.array e (.lit n)) => do
+      let i ← liftE (tupleIndex f)
+      if i ≥ n then throwE (unsupported "array component out of range")
+      pure (.whole (path.then (.element (.literal i))) e)
+    | .dyn l (.array e (.lit n)) => do
+      let i ← liftE (tupleIndex f)
+      if i ≥ n then throwE (unsupported "array component out of range")
+      let ix ← liftM (wordC i)
+      let (size, _) ← liftM (witness P e)
+      let off ← liftM (temp (← liftM wordR))
+      emit (.assign ⟨off, []⟩ (.prim .mul .proved ix size))
+      dynPart P l (.read ⟨off, []⟩) e
     | .whole path t => field path t f
     | .dyn l t => dynField P l t f
     | .split parts t => do
@@ -1934,6 +1967,7 @@ type `t`: its `Drop` implementation's function, through its shared body;
 else the end of each part that may have cleanup, in order; for an enum,
 those of the variant it holds. -/
 def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
+  if untaggedNoDrop P t then return .block []
   if let some (f, args) := dropFn P t then
     let some sig := runtimeSig P f
       | throwE (unsupported "a call of a function the program does not declare")
@@ -2165,14 +2199,35 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     if elems.isEmpty then pure (some (.use .unit))
     else pure (some (.struct rt.show (← operands P elems)))
   | .array _ elems => return some (.array (← operands P elems))
+  | .partialEmpty _ => pure none
+  | .partible o ty proof => do
+    let projected := if proof.isSome then CTy.assoc partibleTrait "Partial" [ty] [] else ty
+    let a ← liftM (closeTy P projected)
+    if let .named "std::partial::Slot" [_] [] := a then
+      if proof.isNone then
+        let rt ← liftE (rty P a)
+        return some (.enum rt.show 1 (← operands P [o]))
+      let p ← match o with
+        | .copy p | .move p => pure p
+        | _ => throwE (unsupported "a slot without a place")
+      return (← operand P (.move (.field (.payload p "Full") "0"))).map IValue.use
+    return (← operand P o).map IValue.slotArray
+  | .slotArray o _ _ => return (← operand P o).map IValue.slotArray
   | .repeated o _ => do
     match ← operand P o with
-    | some o => pure (some (.arrayRepeat o))
+    | some o => match t with
+      | .array _ (.lit 0) => pure (some (.array []))
+      | _ => pure (some (.arrayRepeat o))
     | none => throwE (unsupported "an array of logical values")
+  | .constLen n => do
+    let .constLen (.lit count) ← liftM (closeTy P (.constLen n))
+      | throwE (unsupported "an open const usize")
+    pure (some (.use (usizeC P.usize count)))
   | .len p => do
-    let .whole path _ ← place P p
+    let .whole path arr ← place P p
       | throwE (unsupported "the length of a place that is not whole")
     let .int w _ _ := t | throwE (unsupported "a length that is not an integer")
+    if let .array _ (.lit n) := arr then return some (.use (usizeC w n))
     pure (some (.len path.ir w))
   | .replace p o => do
     -- `core.check.replace`: `o` first, then the old cells out and `o`'s in.
@@ -2201,7 +2256,8 @@ def writePart (l : Nat) (off : IOperand) (t : Kernel.Ty) (o : Operand KTm KTy) :
 
 /-- `p := r` where `p` is dynamic, its address in `l`. -/
 def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
-  | .use o => do
+  | .partialEmpty _ => pure ()
+  | .partible o _ _ | .slotArray o _ _ | .use o => do
     let src ← dynSource P o
     let (size, _) ← liftM (witness P t)
     emit (.copyBytes (.read ⟨l, []⟩) (.read ⟨src, []⟩) size)
@@ -2436,6 +2492,24 @@ def retShared (o : Operand KTm KTy) : LM Unit := do
 def names : LM (List (String × Bind)) := do pure (← getThe Fx).names
 def setNames (ns : List (String × Bind)) : LM Unit := modifyThe Fx fun fx => { fx with names := ns }
 
+/-- Reclosing a record with new proofs leaves its bytes in place. Core
+has checked the reconstruction, including all moved fields and proofs.
+Only remove the entire lifetime of a fresh temporary, and only if every
+runtime field goes back to its original place, with no intervening step. -/
+def repairRest (x : String) (s : Stmt KTm KTy) : Option (Stmt KTm KTy) := do
+  let .assign (.loc tmp) (.struct _ fields proofs) s := s | none
+  let .clear (.loc root) s := s | none
+  let .assign (.loc dst) (.use o) s := s | none
+  let .endE last s := s | none
+  guard (x == tmp && x == last && x != root && root == dst && !proofs.isEmpty)
+  guard ((match o with
+    | .copy (.loc y) | .move (.loc y) => y == x
+    | _ => false) : Bool)
+  guard (fields.all fun (f, op) => match op with
+    | .copy (.field (.loc y) g) | .move (.field (.loc y) g) => y == root && g == f
+    | _ => false)
+  return s
+
 mutual
 
 /-- The statements of a block, up to the statement that ends it. -/
@@ -2456,12 +2530,14 @@ partial def chain (s : Stmt KTm KTy) : LM Unit :=
 
 partial def step : Stmt KTm KTy → LM Unit
   | .var x ty rest => do
+    if let some afterRepair := repairRest x rest then
+      return ← tryCatch (next afterRepair) fun e => throw e.next.next.next.next
     let t ← liftM (closeTy P ty)
     let _ ← liftM (bindLocal P x t)
     next rest
   | .assign p r rest => do assign P p r; next rest
   | .letE _ _ _ rest | .take _ _ rest | .put _ _ rest | .unpack _ rest | .destruct _ rest
-  | .pack _ _ rest | .select _ _ _ rest | .clear _ rest => next rest
+  | .repack _ _ rest | .pack _ _ rest | .select _ _ _ rest | .clear _ rest => next rest
   | .release x _ rest => do
     setNames ((← names).filter (·.1 != x))
     next rest
@@ -2470,6 +2546,18 @@ partial def step : Stmt KTm KTy → LM Unit
       if let (.local l, []) := (path.root, path.proj) then emit (.endE l)
     next rest
   | .hold x _ p _ rest => do hold P x p; next rest
+  | .view x _ p ty _ _ rest => do
+    let b ← liftM (closeTy P ty)
+    match ← place P p with
+    | .whole path a =>
+      let src ← addressOf path.ir (← liftE (rty P a))
+      let dest ← liftM (temp (.ptr (← liftE (rty P b))))
+      emit (.assign ⟨dest, []⟩ (.slotArray (.read src)))
+      setName x (.place ⟨.local dest, [.deref]⟩ b)
+    | .dyn l _ => setName x (.dyn l b)
+    | .erased _ => setName x (.erased b)
+    | _ => throwE (unsupported "view of a split place")
+    next rest
   | .holdCall x f as _ _ _ rest => do holdCall P x f as; next rest
   | .enter v f x _ _ rest => do
     assign P (.loc v) (.call f [.shr (.loc x)] [] [] [])
@@ -2521,8 +2609,8 @@ partial def step : Stmt KTm KTy → LM Unit
     let p ← match o with
       | .copy p | .move p => pure p
       | _ => throwE (unsupported "a select of a constant")
-    let (_, t) ← match ← place P p with
-      | .whole path t => pure (path, t)
+    let t ← match ← place P p with
+      | .whole _ t | .dyn _ t => pure t
       | _ => throwE (unsupported "a select of a place that is not whole")
     let vs ← liftE (enumVariants P t)
     let some (_, us) := vs.find? (·.1 == v)
@@ -3123,7 +3211,7 @@ def unbounded (f : String) : String :=
 `rt`: its drop glue, or the entry that does nothing when `t` has no
 cleanup. -/
 def recordDropInst (P : Kernel.Program) (t : Kernel.Ty) (rt : RTy) : Instance :=
-  if rt.isRuntime && !isPlain P t then
+  if rt.isRuntime && !isPlain P t && !untaggedNoDrop P t then
     { name := recordDropName, types := [t], key := instanceName recordDropName [rt], kind := .recordDrop }
   else { name := recordDropNone, types := [], key := recordDropNone, kind := .recordDrop }
 
@@ -3292,6 +3380,7 @@ def IValue.json : IValue → Json
   | .enum n v os => tagged "enum" (arr [toJson n, toJson v, arr (os.map IOperand.json)])
   | .address p => tagged "address" p.json
   | .array os => tagged "array" (arr (os.map IOperand.json))
+  | .slotArray o => tagged "slotArray" o.json
   | .arrayRepeat o => tagged "arrayRepeat" o.json
   | .range p lo hi => tagged "range" (arr [p.json, lo.json, hi.json])
   | .len p b => tagged "len" (arr [p.json, toJson b])

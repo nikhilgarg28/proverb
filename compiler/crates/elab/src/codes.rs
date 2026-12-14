@@ -18,6 +18,7 @@ pub const ALIAS_NOT_WHOLE: Code = Code(309);
 pub const USED_MOVED: Code = Code(310);
 pub const UNCONSUMED_LINEAR: Code = Code(311);
 pub const PROOF_NOT_FOUND: Code = Code(312);
+pub const STALE_FIELD: Code = Code(313);
 // P0319 is retired: type checking reports an opening its declaration may
 // not make as P0250 first. The old logical path still names it until it
 // is deleted.
@@ -28,7 +29,7 @@ pub const PERMISSION_ON_ONE_PATH: Code = Code(322);
 
 /// Only the Chapter 13 path emits these. Its diagnostic examples run
 /// in xtask and the CLI suite, outside the default pipeline UI tests.
-pub const CHAPTER13_ONLY: &[Code] = &[GROWING_RECURSION, UNCONSUMED_LINEAR];
+pub const CHAPTER13_ONLY: &[Code] = &[GROWING_RECURSION, UNCONSUMED_LINEAR, STALE_FIELD];
 
 /// Every code emitted by this stage of the default pipeline.
 pub const ALL: &[Code] = &[

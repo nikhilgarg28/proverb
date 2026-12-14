@@ -2,6 +2,7 @@
 mod abi;
 mod layout;
 mod lower;
+mod placement;
 
 use abi::Abi;
 use cranelift_codegen::{
@@ -95,6 +96,7 @@ struct Imports {
     external: BTreeMap<usize, Decl>,
 }
 struct Shared<'a> {
+    forward: proverb_codegen::forward::Forward,
     p: &'a Program,
     type_ids: HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
@@ -556,6 +558,13 @@ fn emit_impl(
         None
     };
     let shared = Shared {
+        // A separately cached object cannot depend on the body of
+        // a callee compiled in another partition.
+        forward: if native.optimize && part.is_none() {
+            proverb_codegen::forward::Forward::analyze(p, &layouts)
+        } else {
+            Default::default()
+        },
         slot_stack,
         p,
         type_ids: p

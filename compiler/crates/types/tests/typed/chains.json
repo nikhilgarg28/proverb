@@ -3,7 +3,7 @@
   "paths": [
     "chains::within"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [
     {
@@ -38,6 +38,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -196,7 +197,7 @@
   "paths": [
     "chains::descending"
   ],
-  "file": 33,
+  "file": 34,
   "node": 49,
   "tys": [
     {
@@ -236,6 +237,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -472,7 +474,7 @@
   "paths": [
     "chains::next"
   ],
-  "file": 33,
+  "file": 34,
   "node": 108,
   "tys": [
     {
@@ -496,6 +498,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -563,7 +566,7 @@
     "chains::once",
     "chains::next"
   ],
-  "file": 33,
+  "file": 34,
   "node": 136,
   "tys": [
     {
@@ -593,6 +596,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -808,7 +812,7 @@
     "chains::calls",
     "chains::next"
   ],
-  "file": 33,
+  "file": 34,
   "node": 183,
   "tys": [
     {
@@ -838,6 +842,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1109,7 +1114,7 @@
   "paths": [
     "chains::fields"
   ],
-  "file": 33,
+  "file": 34,
   "node": 236,
   "tys": [
     {
@@ -1161,6 +1166,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -1395,7 +1401,7 @@
   "paths": [
     "chains::ordered"
   ],
-  "file": 33,
+  "file": 34,
   "node": 310,
   "tys": [
     {
@@ -1579,6 +1585,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

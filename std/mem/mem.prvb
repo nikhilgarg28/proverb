@@ -3,13 +3,29 @@
 // `Ptr`, `size_of` and `align_of` are declared by `mod.std.builtin` and
 // have no source.
 //
-// Still to be written here: the primitives of `mem.trusted`, `PointsTo`,
-// `Uninit`, `UninitRange`, `Range`, `Cell`, `init`, `take`, `cell_ref`,
+// Still to be written here: the rest of `mem.trusted`,
+// `Range`, `Cell`, `init`, `take`, `cell_ref`,
 // `cell_mut`, `range_at`, `range_at_mut`, `range_slice`, `range_slice_mut`,
 // `move_range`, `offset`, `cast`, `with_cell`, `free` and `leak`; and the logic
 // functions `as_bytes` and `as_cells`. Until then
 // the compiler finds these names here with no declaration
 // (`issues/compiler-reads-std.md`).
+
+use std::alloc::AllocId;
+use std::perm::{Asset, Charter, Deed, Fungible};
+use std::partial::{Slot, get, get_mut};
+use std::logical::{List, len, append, len_append, map_list, len_map, map_append, get_at, get_map};
+
+// Logical observations of a pointer. Equality of addresses is
+// insufficient to identify a cell, for instance at stride zero.
+// The prelude checks both declarations and keeps both keys private.
+#[derive(Logical, Copy)]
+#[attr(Lang { item: "mem.addr" })]
+pub struct Addr { key: Nat }
+
+#[derive(Logical, Copy)]
+#[attr(Lang { item: "mem.cell_id" })]
+pub struct CellId { key: Nat }
 
 // Exchanging values through `&mut` (`values.element.move`). Ordinary
 // functions, not trusted: a `&mut` place may be moved out of if it is given
@@ -31,4 +47,978 @@ pub fn swap<T: ?Discard>(a: &mut T, b: &mut T)
     let x = a;
     a = b;
     b = x;
+}
+
+// The named shares of mem.frac. Having a fraction alone conveys no
+// authority. Access requires a deed for that share of the same cell.
+#[derive(Logical, Copy)]
+pub struct Frac { numerator: Nat, denominator: Nat }
+
+impl Frac {
+    pub logic fn half() -> Frac {
+        Frac { numerator: 1, denominator: 2 }
+    }
+}
+
+#[attr(Lang { item: "mem.frac.one" })]
+logic fn whole_share() -> Frac {
+    Frac { numerator: 1, denominator: 1 }
+}
+
+// Sealed view of one deed of the heap asset, indexed by both the
+// nominal type and its snapshot. The interpretation is Heap.deed in
+// Proverb/HeapCharter.lean. No constructor or unpacking step is
+// generated for this declaration.
+#[derive(!Discard)]
+#[attr(Lang { item: "mem.heap_deed" })]
+perm HeapDeed<T: ?Discard>(id: CellId, a: Addr, f: Frac, state: Snap<Slot<T>>) {}
+
+#[derive(!Discard)]
+perm Storage<T: ?Discard>(id: CellId, a: Addr, f: Frac) {
+    state: Snap<Slot<T>>,
+    deed: HeapDeed<T>(id, a, f, state)
+}
+
+#[attr(Lang { item: "mem.storage_ref" })]
+trusted "Lend the exact stored slot for the duration of the shared heap deed borrow"
+fn storage_ref<T: ?Discard, f: Frac>(p: Ptr<T>, s: &Storage<T>(p.addr, f)) -> (r: &Slot<T>)
+    gives(@(snap!(r) === s.state), @(s.state === snap!(r)));
+
+#[attr(Lang { item: "mem.storage_mut" })]
+trusted "Lend the exact stored slot exclusively and restore the returned slot to the same cell"
+fn storage_mut<T: ?Discard>(p: Ptr<T>, s: &mut Storage<T>(p.addr, 1)) -> (r: &mut Slot<T>)
+    gives(@(snap!(r) === s.state), @(s.state === snap!(r)),
+          @(final!(s).state === snap!(final!(r))));
+
+fn write_slot<T: ?Discard>(p: Ptr<T>, value: T, s: &mut Storage<T>(p.addr, 1))
+    needs(@(matches!(s.state, Slot::Empty)))
+    gives(@(final!(s).state === Slot::Full(snap!(value))))
+{
+    storage_mut<T>(p, &mut s).write(value);
+}
+
+fn take_slot<T: ?Discard>(p: Ptr<T>, s: &mut Storage<T>(p.addr, 1)) -> (value: T)
+    needs(@(matches!(s.state, Slot::Full(_))))
+    gives(@(matches!(final!(s).state, Slot::Empty)), @(final!(s).state === Slot::Empty),
+          @(s.state === Slot::Full(snap!(value))))
+{
+    storage_mut<T>(p, &mut s).take()
+}
+
+// The returned loan is rooted in s. The pointer is a copy used
+// to locate the cell. Only a whole share can return a mutable loan.
+fn read_slot<T: ?Discard, f: Frac>(p: Ptr<T>, s: &Storage<T>(p.addr, f)) -> (r: &T)
+    needs(@(matches!(s.state, Slot::Full(_))))
+    gives(@(s.state === Slot::Full(snap!(r))))
+{ storage_ref<T, f>(p, &s).get() }
+
+fn edit_slot<T: ?Discard>(p: Ptr<T>, s: &mut Storage<T>(p.addr, 1)) -> (r: &mut T)
+    needs(@(matches!(s.state, Slot::Full(_))))
+    gives(@(s.state === Slot::Full(snap!(r))),
+          @(matches!(final!(s).state, Slot::Full(_))),
+          @(final!(s).state === Slot::Full(snap!(final!(r)))))
+{ storage_mut<T>(p, &mut s).get_mut() }
+
+// Only the empty wrapper's state is determined by its fields alone.
+// For a live cell, two borrows must also agree by the heap charter.
+#[derive(!Discard)]
+pub perm Uninit<T: ?Discard>(id: CellId, a: Addr) {
+    storage: Storage<T>(id, a, 1),
+    empty: @(storage.state === Slot::Empty),
+}
+
+#[derive(!Discard)]
+pub perm PointsTo<T: ?Discard>(id: CellId, a: Addr, f: Frac) {
+    pub value: Snap<T>,
+    storage: Storage<T>(id, a, f),
+    full: @(storage.state === Slot::Full(value)),
+}
+
+impl<T: ?Discard, id: CellId, a: Addr> Fungible for Uninit<T>(id, a) {
+    logic fn same(x: &Self, y: &Self) -> @(snap!(x) === snap!(y)) { _ }
+}
+
+logic fn unpack_empty<T: ?Discard, id: CellId, a: Addr>(s: Uninit<T>(id, a))
+    -> (w: Storage<T>(id, a, 1), clear: @(matches!(w.state, Slot::Empty))) {
+    let Uninit { storage, empty: _proof } = s;
+    (storage, _)
+}
+
+logic fn pack_empty<T: ?Discard, id: CellId, a: Addr>(w: Storage<T>(id, a, 1),
+    clear: @(w.state === Slot::Empty)) -> Uninit<T>(id, a) {
+    Uninit { storage: w, empty: clear }
+}
+
+logic fn pack_full<T: ?Discard, id: CellId, a: Addr>(w: Storage<T>(id, a, 1),
+    value: Snap<T>, exact: @(w.state === Slot::Full(value))) ->
+    (out: PointsTo<T>(id, a, 1), h: @(out.value === value)) {
+    (PointsTo { value, storage: w, full: exact }, _)
+}
+
+logic fn unpack_full<T: ?Discard, id: CellId, a: Addr>(s: PointsTo<T>(id, a, 1))
+    -> (w: Storage<T>(id, a, 1), full: @(matches!(w.state, Slot::Full(_))),
+        exact: @(w.state === Slot::Full(s.value))) {
+    let PointsTo { value: _v, storage, full: proof } = s;
+    (storage, _, proof)
+}
+
+// Pass the live permission explicitly until its agreement law can
+// invoke the common-identity proof on its two borrowed heap deeds.
+fn read_owned<T: ?Discard, f: Frac>(p: Ptr<T>, s: &PointsTo<T>(p.addr, f)) -> (r: &T)
+    gives(@(snap!(r) === s.value))
+{ read_slot<T, f>(p, &s.storage) }
+
+fn take_owned<T: ?Discard>(p: Ptr<T>, s: PointsTo<T>(p.addr, 1)) -> (x: T)
+    gives(Uninit<T>(p.addr), @(snap!(x) === s.value)) {
+    let (mut storage, full, exact) = unpack_full(s);
+    let x = take_slot<T>(p, &mut storage);
+    let empty = pack_empty(storage, _);
+    x
+}
+
+// The ordered observations belong to the original slot identities.
+#[derive(!Discard)]
+#[attr(Lang { item: "mem.heap_range_deed" })]
+perm HeapRangeDeed<T: ?Discard>(
+    origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac, state: List<Snap<Slot<T>>>
+) {}
+
+#[derive(!Discard)]
+perm StorageRange<T: ?Discard>(origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac) {
+    state: List<Snap<Slot<T>>>,
+    span: @(lo + len(state) === hi),
+    deed: HeapRangeDeed<T>(origin, base, lo, hi, f, state)
+}
+
+#[attr(Lang { item: "mem.storage_slice" })]
+trusted "Lend the ordered slots described by this exact region of the heap"
+fn storage_slice<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &StorageRange<T>(p.addr, lo, hi, f)) -> (r: &[Slot<T>])
+    needs(@(lo <= hi))
+    gives(@(lo + r.len() === hi), @(r.len() === len(s.state)),
+          @(forall |i: Nat| i < len(s.state) ==> snap!(r[i]) === s.state[i]));
+
+#[attr(Lang { item: "mem.storage_slice_mut" })]
+trusted "Lend the ordered slots exclusively and restore their final states at the same identities"
+fn storage_slice_mut<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &mut StorageRange<T>(p.addr, lo, hi, 1)) -> (r: &mut [Slot<T>])
+    needs(@(lo <= hi))
+    gives(@(lo + r.len() === hi), @(r.len() === len(s.state)),
+          @(forall |i: Nat| i < len(s.state) ==> snap!(r[i]) === s.state[i]),
+          @(final!(r).len() === r.len()), @(final!(r).len() === len(final!(s).state)),
+          @(forall |i: Nat| i < len(final!(s).state) ==> final!(s).state[i] === snap!(final!(r)[i])));
+
+// Repeat the exact Empty snapshot. The countdown depends only on
+// the length and is mapped to slots in logic. No list is allocated at
+// runtime. In particular there is no dependence on the size of T.
+logic fn snap_empty<T: ?Discard>() -> Snap<Slot<T>> { Slot::Empty }
+
+#[decreases(n)]
+logic fn countdown(n: Nat) -> List<Nat> {
+    if n === 0 { List::Nil }
+    else { List::Cons(n, countdown(n - 1)) }
+}
+
+logic fn empty_slots<T: ?Discard>(n: Nat) -> List<Snap<Slot<T>>> {
+    map_list(|_i: Nat| snap_empty<T>(), countdown(n))
+}
+
+logic fn matching_empty_slots<T: ?Discard>(
+    x: List<Snap<Slot<T>>>, y: List<Snap<Slot<T>>>, n: Nat, m: Nat,
+    a: @(x === empty_slots<T>(n)), b: @(y === empty_slots<T>(m)), same: @(n === m)
+) -> @(x === y) {
+    let eq = prove(empty_slots<T>(n) === empty_slots<T>(m));
+    let mapped = prove(x === empty_slots<T>(m));
+    _
+}
+
+#[derive(!Discard)]
+pub perm UninitRange<T: ?Discard>(origin: CellId, base: Addr, lo: Nat, hi: Nat) {
+    storage: StorageRange<T>(origin, base, lo, hi, 1),
+    empty: @(storage.state === empty_slots<T>(len(storage.state)))
+}
+
+impl<T: ?Discard, origin: CellId, base: Addr, lo: Nat, hi: Nat>
+    Fungible for UninitRange<T>(origin, base, lo, hi) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        let first = a.storage.span;
+        let second = b.storage.span;
+        let size = prove(len(a.storage.state) === len(b.storage.state));
+        let same = matching_empty_slots<T>(a.storage.state, b.storage.state,
+            len(a.storage.state), len(b.storage.state), a.empty, b.empty, size);
+        _
+    }
+}
+
+logic fn unpack_empty_range<T: ?Discard, o: CellId, base: Addr, lo: Nat, hi: Nat>(
+    spare: UninitRange<T>(o, base, lo, hi)
+) -> (slots: StorageRange<T>(o, base, lo, hi, 1),
+    clear: @(slots.state === empty_slots<T>(len(slots.state)))) {
+    let UninitRange { storage, empty } = spare;
+    (storage, empty)
+}
+
+logic fn pack_empty_range<T: ?Discard, o: CellId, base: Addr, lo: Nat, hi: Nat>(
+    slots: StorageRange<T>(o, base, lo, hi, 1),
+    clear: @(slots.state === empty_slots<T>(len(slots.state)))
+) -> UninitRange<T>(o, base, lo, hi) {
+    UninitRange { storage: slots, empty: clear }
+}
+
+// The ledger operations of RFC 0076. The same description function
+// determines the stake before and after an update. These helpers
+// transform deeds only. The memory accessors need the particular
+// heap asset and charter, never an arbitrary caller's charter.
+#[derive(!Discard)]
+perm CellStorage<C: ?Discard + Charter, T: ?Discard>(
+    asset: Asset<C>, id: CellId, addr: Addr, share: Frac,
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+) {
+    state: Snap<Slot<T>>,
+    deed: Deed<C>(asset, cell(id, addr, share, state)),
+}
+
+logic fn valid_cell_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr, f: Frac>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    s: &CellStorage<C, T>(asset, id, addr, f, cell)
+) -> @(C::valid(cell(id, addr, f, s.state))) {
+    Deed<C>::validate(&s.deed)
+}
+
+logic fn update_cell_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    s: CellStorage<C, T>(asset, id, addr, 1, cell),
+    next: Snap<Slot<T>>,
+    frame: @(forall |r: C| C::valid(C::join(cell(id, addr, 1, s.state), r))
+        ==> C::valid(C::join(cell(id, addr, 1, next), r)))
+) -> (out: CellStorage<C, T>(asset, id, addr, 1, cell), proof: @(out.state === next)) {
+    exchange_cell_stake(cell, cell, s, next, frame)
+}
+
+// Splitting and joining repackage the stake. Each direction requires
+// the charter proof for the exact two observations being transferred.
+logic fn split_cell_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    s: CellStorage<C, T>(asset, id, addr, 1, cell),
+    frame: @(forall |r: C| C::valid(C::join(cell(id, addr, 1, s.state), r))
+        ==> C::valid(C::join(C::join(
+            cell(id, addr, Frac::half(), s.state), cell(id, addr, Frac::half(), s.state)), r)))
+) -> (
+    left: CellStorage<C, T>(asset, id, addr, Frac::half(), cell),
+    right: CellStorage<C, T>(asset, id, addr, Frac::half(), cell),
+    l: @(left.state === s.state), r: @(right.state === s.state)
+) {
+    let CellStorage { state, deed } = s;
+    let half = cell(id, addr, Frac::half(), state);
+    let combined = Deed<C>::update(deed, C::join(half, half), frame);
+    let (a, b) = Deed<C>::split(half, half, combined);
+    (CellStorage { state, deed: a }, CellStorage { state, deed: b }, _, _)
+}
+
+logic fn join_cell_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    left: CellStorage<C, T>(asset, id, addr, Frac::half(), cell),
+    right: CellStorage<C, T>(asset, id, addr, Frac::half(), cell),
+    same: @(left.state === right.state),
+    frame: @(forall |r: C| C::valid(C::join(C::join(
+            cell(id, addr, Frac::half(), left.state), cell(id, addr, Frac::half(), right.state)), r))
+        ==> C::valid(C::join(cell(id, addr, 1, left.state), r)))
+) -> (out: CellStorage<C, T>(asset, id, addr, 1, cell),
+    l: @(out.state === left.state), r: @(out.state === right.state)) {
+    let CellStorage { state, deed: a } = left;
+    let CellStorage { state: _other, deed: b } = right;
+    let combined = Deed<C>::join(a, b);
+    let whole = Deed<C>::update(combined, cell(id, addr, 1, state), frame);
+    (CellStorage { state, deed: whole }, _, _)
+}
+
+logic fn valid_cell_pair<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr, f: Frac, g: Frac>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    l: &CellStorage<C, T>(asset, id, addr, f, cell),
+    r: &CellStorage<C, T>(asset, id, addr, g, cell),
+    different: @(cell(id, addr, f, l.state) !== cell(id, addr, g, r.state))
+) -> @(C::valid(C::join(cell(id, addr, f, l.state), cell(id, addr, g, r.state)))) {
+    Deed<C>::validate_two(&l.deed, &r.deed, different)
+}
+
+// This changes the ledger description only. A physical conversion
+// also needs the checked layout relation and a proof about the bytes.
+logic fn exchange_cell_stake<C: ?Discard + Charter, T: ?Discard, U: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    from: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    to: CellId -> Addr -> Frac -> Snap<Slot<U>> -> C,
+    s: CellStorage<C, T>(asset, id, addr, 1, from),
+    next: Snap<Slot<U>>,
+    frame: @(forall |r: C| C::valid(C::join(from(id, addr, 1, s.state), r))
+        ==> C::valid(C::join(to(id, addr, 1, next), r)))
+) -> (out: CellStorage<C, U>(asset, id, addr, 1, to), proof: @(out.state === next)) {
+    let CellStorage { state: _old, deed } = s;
+    let updated = Deed<C>::update(deed, to(id, addr, 1, next), frame);
+    (CellStorage { state: next, deed: updated }, _)
+}
+
+// Exclusive empty state. A filled slot containing an empty partial
+// payload is still a live cell, with a different outer tag.
+#[derive(!Discard)]
+perm VacantStake<C: ?Discard + Charter, T: ?Discard>(
+    asset: Asset<C>, id: CellId, addr: Addr,
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+) {
+    storage: CellStorage<C, T>(asset, id, addr, 1, cell),
+    empty: @(matches!(storage.state, Slot::Empty)),
+}
+
+#[derive(!Discard)]
+perm LiveStake<C: ?Discard + Charter, T: ?Discard>(
+    asset: Asset<C>, id: CellId, addr: Addr, f: Frac,
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+) {
+    value: Snap<T>,
+    storage: CellStorage<C, T>(asset, id, addr, f, cell),
+    full: @(storage.state === Slot::Full(value)),
+}
+
+logic fn mark_live_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr, f: Frac>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    s: CellStorage<C, T>(asset, id, addr, f, cell),
+    value: Snap<T>, ready: @(s.state === Slot::Full(value))
+) -> (out: LiveStake<C, T>(asset, id, addr, f, cell), exact: @(out.value === value)) {
+    (LiveStake { value, storage: s, full: ready }, _)
+}
+
+logic fn mark_vacant_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    s: CellStorage<C, T>(asset, id, addr, 1, cell),
+    clear: @(matches!(s.state, Slot::Empty))
+) -> VacantStake<C, T>(asset, id, addr, cell) {
+    VacantStake { storage: s, empty: clear }
+}
+
+logic fn live_stake_value<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr, f: Frac>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    w: &LiveStake<C, T>(asset, id, addr, f, cell)
+) -> @(w.storage.state === Slot::Full(w.value)) {
+    w.full
+}
+
+logic fn vacant_stake_state<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    w: &VacantStake<C, T>(asset, id, addr, cell)
+) -> @(matches!(w.storage.state, Slot::Empty)) {
+    w.empty
+}
+
+logic fn open_live_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr, f: Frac>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    w: LiveStake<C, T>(asset, id, addr, f, cell)
+) -> (out: CellStorage<C, T>(asset, id, addr, f, cell), exact: @(out.state === Slot::Full(w.value))) {
+    let LiveStake { storage, value: _v, full: _full } = w;
+    (storage, _)
+}
+
+logic fn open_vacant_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    w: VacantStake<C, T>(asset, id, addr, cell)
+) -> (out: CellStorage<C, T>(asset, id, addr, 1, cell), clear: @(matches!(out.state, Slot::Empty))) {
+    let VacantStake { storage, empty } = w;
+    (storage, empty)
+}
+
+// Unpacking the wrappers relates each fresh storage name to the
+// original snapshot by equality. At the calls below, proof search
+// transports the frame and tag proofs across those equalities.
+logic fn split_live_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    s: LiveStake<C, T>(asset, id, addr, 1, cell),
+    _frame: @(forall |r: C| C::valid(C::join(cell(id, addr, 1, s.storage.state), r))
+        ==> C::valid(C::join(C::join(
+            cell(id, addr, Frac::half(), s.storage.state), cell(id, addr, Frac::half(), s.storage.state)), r)))
+) -> (
+    l: LiveStake<C, T>(asset, id, addr, Frac::half(), cell),
+    r: LiveStake<C, T>(asset, id, addr, Frac::half(), cell),
+    a: @(l.value === s.value), b: @(r.value === s.value)
+) {
+    let LiveStake { storage, value, full: _full } = s;
+    let (x, y, _vx, _vy) = split_cell_stake(cell, storage, _);
+    let (left, _l) = mark_live_stake(cell, x, value, _);
+    let (right, _r) = mark_live_stake(cell, y, value, _);
+    (left, right, _, _)
+}
+
+logic fn join_live_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    l: LiveStake<C, T>(asset, id, addr, Frac::half(), cell),
+    r: LiveStake<C, T>(asset, id, addr, Frac::half(), cell),
+    _same: @(l.value === r.value),
+    _frame: @(forall |x: C| C::valid(C::join(C::join(
+            cell(id, addr, Frac::half(), l.storage.state), cell(id, addr, Frac::half(), r.storage.state)), x))
+        ==> C::valid(C::join(cell(id, addr, 1, l.storage.state), x)))
+) -> (out: LiveStake<C, T>(asset, id, addr, 1, cell),
+    a: @(out.value === l.value), b: @(out.value === r.value)) {
+    let LiveStake { storage: x, value, full: _fx } = l;
+    let LiveStake { storage: y, value: _other, full: _fy } = r;
+    let (s, _a, _b) = join_cell_stake(cell, x, y, _, _);
+    let (out, _v) = mark_live_stake(cell, s, value, _);
+    (out, _, _)
+}
+
+// RangeStake uses block-relative indices. A cut splits the ordered
+// observations at the same index as the stake. Both pieces keep the
+// original base and origin, including at zero stride.
+#[derive(!Discard)]
+perm RangeStake<C: ?Discard + Charter, T: ?Discard>(
+    asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+) {
+    state: List<Snap<Slot<T>>>,
+    span: @(lo + len(state) === hi),
+    deed: Deed<C>(asset, region(origin, base, lo, hi, f, state))
+}
+
+logic fn range_extent<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac>(
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    r: &RangeStake<C, T>(asset, origin, base, lo, hi, f, region)
+) -> @(lo + len(r.state) === hi) {
+    r.span
+}
+
+logic fn joined_span<A>(lo: Nat, mid: Nat, hi: Nat, l: List<A>, h: List<A>,
+    first: @(lo + len(l) === mid), second: @(mid + len(h) === hi))
+    -> @(lo + len(append(l, h)) === hi) {
+    let total = len_append(l, h);
+    _
+}
+
+// The caller supplies the two sublists and a proof of their order.
+// The result exposes the exact partition, including when one is empty.
+logic fn split_range_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac>(
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    r: RangeStake<C, T>(asset, origin, base, lo, hi, f, region),
+    mid: Nat, before: List<Snap<Slot<T>>>, after: List<Snap<Slot<T>>>,
+    cut: @(lo + len(before) === mid), end: @(mid + len(after) === hi),
+    ordered: @(r.state === append(before, after)),
+    frame: @(forall |x: C| C::valid(C::join(region(origin, base, lo, hi, f, r.state), x))
+        ==> C::valid(C::join(C::join(region(origin, base, lo, mid, f, before), region(origin, base, mid, hi, f, after)), x)))
+) -> (
+    l: RangeStake<C, T>(asset, origin, base, lo, mid, f, region),
+    h: RangeStake<C, T>(asset, origin, base, mid, hi, f, region),
+    a: @(l.state === before), b: @(h.state === after),
+    in_order: @(r.state === append(l.state, h.state))
+) {
+    let RangeStake { state: _saved, span: _span, deed } = r;
+    let first = region(origin, base, lo, mid, f, before);
+    let second = region(origin, base, mid, hi, f, after);
+    let both = Deed<C>::update(deed, C::join(first, second), frame);
+    let (a, b) = Deed<C>::split(first, second, both);
+    (RangeStake { state: before, span: cut, deed: a }, RangeStake { state: after, span: end, deed: b }, _, _, _)
+}
+
+logic fn join_range_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, mid: Nat, hi: Nat, f: Frac>(
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    l: RangeStake<C, T>(asset, origin, base, lo, mid, f, region),
+    h: RangeStake<C, T>(asset, origin, base, mid, hi, f, region),
+    frame: @(forall |x: C| C::valid(C::join(C::join(
+        region(origin, base, lo, mid, f, l.state), region(origin, base, mid, hi, f, h.state)), x))
+        ==> C::valid(C::join(region(origin, base, lo, hi, f, append(l.state, h.state)), x)))
+) -> (out: RangeStake<C, T>(asset, origin, base, lo, hi, f, region),
+    order: @(out.state === append(l.state, h.state))) {
+    let RangeStake { state: before, span: _ls, deed: a } = l;
+    let RangeStake { state: after, span: _hs, deed: b } = h;
+    let state = append(before, after);
+    let parts = Deed<C>::join(a, b);
+    let deed = Deed<C>::update(parts, region(origin, base, lo, hi, f, state), frame);
+    (RangeStake { state, span: joined_span(lo, mid, hi, before, after, _ls, _hs), deed }, _)
+}
+
+// Only the outer tag decides whether a slot is vacant. In particular,
+// a live element may itself be an empty Slot.
+logic fn snap_full<T: ?Discard>(v: Snap<T>) -> Snap<Slot<T>> { Slot::Full(v) }
+
+logic fn occupied<T: ?Discard>(values: List<Snap<T>>) -> List<Snap<Slot<T>>> {
+    map_list(|v: Snap<T>| snap_full<T>(v), values)
+}
+
+logic fn full_length<T: ?Discard>(values: List<Snap<T>>) -> @(len(occupied<T>(values)) === len(values)) {
+    let same = prove!(occupied<T>(values) === unfold!(occupied<T>(values)));
+    let lengths = len_map(|v: Snap<T>| snap_full<T>(v), values);
+    _
+}
+
+logic fn vacant<T: ?Discard>(slots: List<Snap<Slot<T>>>) -> Prop {
+    match slots {
+        List::Nil => 0 === 0,
+        List::Cons(s, ss) => matches!(s, Slot::Empty) && vacant<T>(ss)
+    }
+}
+
+#[derive(!Discard)]
+perm LiveRangeStake<C: ?Discard + Charter, T: ?Discard>(
+    asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+) {
+    values: List<Snap<T>>,
+    storage: RangeStake<C, T>(asset, origin, base, lo, hi, f, region),
+    full: @(storage.state === occupied<T>(values))
+}
+
+#[derive(!Discard)]
+perm VacantRangeStake<C: ?Discard + Charter, T: ?Discard>(
+    asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+) {
+    storage: RangeStake<C, T>(asset, origin, base, lo, hi, 1, region),
+    empty: @(vacant<T>(storage.state))
+}
+
+logic fn mark_live_range<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac>(
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    storage: RangeStake<C, T>(asset, origin, base, lo, hi, f, region),
+    values: List<Snap<T>>, full: @(storage.state === occupied<T>(values))
+) -> (out: LiveRangeStake<C, T>(asset, origin, base, lo, hi, f, region),
+    same: @(out.values === values),
+    fact: @(out.storage.state === occupied<T>(values))) {
+    (LiveRangeStake { values, storage, full }, _, _)
+}
+
+logic fn mark_vacant_range<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat>(
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    storage: RangeStake<C, T>(asset, origin, base, lo, hi, 1, region),
+    empty: @(vacant<T>(storage.state))
+) -> VacantRangeStake<C, T>(asset, origin, base, lo, hi, region) {
+    VacantRangeStake { storage, empty }
+}
+
+logic fn cut_size<A>(lo: Nat, n: Nat, xs: List<A>, size: @(len(xs) === n))
+    -> @(lo + len(xs) === lo + n) {
+    _
+}
+
+logic fn suffix_size<A>(lo: Nat, hi: Nat, n: Nat, left: List<A>, right: List<A>, state: List<A>,
+    span: @(lo + len(state) === hi), ready: @(state === append(left, right)), size: @(len(left) === n))
+    -> @(lo + n + len(right) === hi) {
+    let same = prove!(len(state) === len(append(left, right)));
+    let total = len_append(left, right);
+    let size_left = prove!(lo + (len(left) + len(right)) === hi);
+    _
+}
+
+// Partition the spare storage at the number of payloads supplied.
+// The two lengths and the upper bound follow from the original extent
+// and the equation for the entire list. Even a zero-length commit
+// accounts for every slot of the remaining tail.
+logic fn commit_parts<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat>(
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    r: RangeStake<C, T>(asset, origin, base, lo, hi, 1, region),
+    values: List<Snap<T>>, tail: List<Snap<Slot<T>>>,
+    ready: @(r.state === append(occupied<T>(values), tail)), clear: @(vacant<T>(tail)),
+    frame: @(forall |x: C| C::valid(C::join(region(origin, base, lo, hi, 1, r.state), x))
+        ==> C::valid(C::join(C::join(region(origin, base, lo, lo + len(values), 1, occupied<T>(values)),
+            region(origin, base, lo + len(values), hi, 1, tail)), x)))
+) -> (
+    added: LiveRangeStake<C, T>(asset, origin, base, lo, lo + len(values), 1, region),
+    spare: VacantRangeStake<C, T>(asset, origin, base, lo + len(values), hi, region),
+    exact: @(added.values === values),
+    stored: @(added.storage.state === occupied<T>(values))
+) {
+    let mid = lo + len(values);
+    let before = occupied<T>(values);
+    let span = range_extent(region, &r);
+    let occupied_len = full_length<T>(values);
+    let cut = cut_size(lo, len(values), before, occupied_len);
+    let end = suffix_size(lo, hi, len(values), before, tail, r.state, span, ready, occupied_len);
+    let (l, h, a, _b, _order) = split_range_stake(region, r, mid, before, tail, cut, end, ready, frame);
+    let (added, exact, stored) = mark_live_range(region, l, values, a);
+    let spare = mark_vacant_range(region, h, _);
+    (added, spare, exact, stored)
+}
+
+logic fn full_append<T: ?Discard>(xs: List<Snap<T>>, ys: List<Snap<T>>)
+    -> @(occupied<T>(append(xs, ys)) === append(occupied<T>(xs), occupied<T>(ys))) {
+    let before = prove!(occupied<T>(xs) === unfold!(occupied<T>(xs)));
+    let after = prove!(occupied<T>(ys) === unfold!(occupied<T>(ys)));
+    let combined = prove!(occupied<T>(append(xs, ys)) === unfold!(occupied<T>(append(xs, ys))));
+    let mapped = map_append(|v: Snap<T>| snap_full<T>(v), xs, ys);
+    _
+}
+
+// Extend the live prefix with the newly committed payloads in order.
+logic fn append_live_range<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, mid: Nat, hi: Nat, f: Frac>(
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    first: LiveRangeStake<C, T>(asset, origin, base, lo, mid, f, region),
+    second: LiveRangeStake<C, T>(asset, origin, base, mid, hi, f, region),
+    _frame: @(forall |x: C| C::valid(C::join(C::join(
+        region(origin, base, lo, mid, f, first.storage.state), region(origin, base, mid, hi, f, second.storage.state)), x))
+        ==> C::valid(C::join(region(origin, base, lo, hi, f, append(first.storage.state, second.storage.state)), x)))
+) -> (out: LiveRangeStake<C, T>(asset, origin, base, lo, hi, f, region),
+    ordered: @(out.values === append(first.values, second.values))) {
+    let LiveRangeStake { values: xs, storage: l, full: _left } = first;
+    let LiveRangeStake { values: ys, storage: h, full: _right } = second;
+    let (storage, _order) = join_range_stake(region, l, h, _);
+    let _both = full_append<T>(xs, ys);
+    let (out, exact, _state) = mark_live_range(region, storage, append(xs, ys), _);
+    (out, exact)
+}
+
+// The allocator and the heap have separate ledgers. Both forms keep
+// the original block and initialized prefix. Only the reservation
+// permits its exclusive suffix to hold arbitrary slot states.
+#[derive(!Discard)]
+perm ReservedStake<A: ?Discard + Charter, C: ?Discard + Charter, T: ?Discard>(
+    owner: AllocId, allocator: Asset<A>, heap: Asset<C>, origin: CellId, base: Addr,
+    used: Nat, capacity: Nat, stride: Nat,
+    block: AllocId -> Addr -> Nat -> A,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+) {
+    allocation: Deed<A>(allocator, block(owner, base, capacity * stride)),
+    prefix: LiveRangeStake<C, T>(heap, origin, base, 0, used, 1, region),
+    spare: RangeStake<C, T>(heap, origin, base, used, capacity, 1, region)
+}
+
+#[derive(!Discard)]
+perm VectorStake<A: ?Discard + Charter, C: ?Discard + Charter, T: ?Discard>(
+    owner: AllocId, allocator: Asset<A>, heap: Asset<C>, origin: CellId, base: Addr,
+    used: Nat, capacity: Nat, stride: Nat,
+    block: AllocId -> Addr -> Nat -> A,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+) {
+    allocation: Deed<A>(allocator, block(owner, base, capacity * stride)),
+    prefix: LiveRangeStake<C, T>(heap, origin, base, 0, used, 1, region),
+    spare: VacantRangeStake<C, T>(heap, origin, base, used, capacity, region)
+}
+
+logic fn reserve_stake<A: ?Discard + Charter, C: ?Discard + Charter, T: ?Discard, owner: AllocId, allocator: Asset<A>, heap: Asset<C>, origin: CellId, base: Addr, used: Nat, capacity: Nat, stride: Nat>(
+    block: AllocId -> Addr -> Nat -> A,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    v: VectorStake<A, C, T>(owner, allocator, heap, origin, base, used, capacity, stride, block, region)
+) -> (
+    r: ReservedStake<A, C, T>(owner, allocator, heap, origin, base, used, capacity, stride, block, region),
+    saved: @(r.prefix.values === v.prefix.values),
+    clear: @(vacant<T>(r.spare.state))
+) {
+    let VectorStake { allocation, prefix, spare } = v;
+    let VacantRangeStake { storage, empty: _empty } = spare;
+    (ReservedStake { allocation, prefix, spare: storage }, _, _)
+}
+
+logic fn appended_payloads<A>(xs: List<A>, ys: List<A>, old: List<A>, values: List<A>, out: List<A>,
+    a: @(xs === old), b: @(ys === values), c: @(out === append(xs, ys)))
+    -> @(out === append(old, values)) {
+    _
+}
+
+// The allocation passes through unchanged. The first transfer accounts
+// for the entire suffix and the second grows the initialized prefix.
+// Neither the length nor the capacity is supplied as a new assertion.
+logic fn commit_stake<A: ?Discard + Charter, C: ?Discard + Charter, T: ?Discard, owner: AllocId, allocator: Asset<A>, heap: Asset<C>, origin: CellId, base: Addr, used: Nat, capacity: Nat, stride: Nat>(
+    block: AllocId -> Addr -> Nat -> A,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    r: ReservedStake<A, C, T>(owner, allocator, heap, origin, base, used, capacity, stride, block, region),
+    values: List<Snap<T>>, tail: List<Snap<Slot<T>>>,
+    ready: @(r.spare.state === append(occupied<T>(values), tail)), clear: @(vacant<T>(tail)),
+    split: @(forall |x: C| C::valid(C::join(region(origin, base, used, capacity, 1, r.spare.state), x))
+        ==> C::valid(C::join(C::join(region(origin, base, used, used + len(values), 1, occupied<T>(values)),
+            region(origin, base, used + len(values), capacity, 1, tail)), x))),
+    merge: @(forall |x: C| C::valid(C::join(C::join(
+        region(origin, base, 0, used, 1, r.prefix.storage.state),
+        region(origin, base, used, used + len(values), 1, occupied<T>(values))), x))
+        ==> C::valid(C::join(region(origin, base, 0, used + len(values), 1,
+            append(r.prefix.storage.state, occupied<T>(values))), x)))
+) -> (
+    v: VectorStake<A, C, T>(owner, allocator, heap, origin, base, used + len(values), capacity, stride, block, region),
+    saved: @(v.prefix.values === append(r.prefix.values, values))
+) {
+    let old = r.prefix.values;
+    let ReservedStake { allocation, prefix, spare } = r;
+    let (added, rest, added_values, _stored) = commit_parts(region, spare, values, tail, _, clear, _);
+
+    let xs = prefix.values;
+    let ys = added.values;
+    let (next, ordered) = append_live_range(region, prefix, added, _);
+    let _saved = appended_payloads(xs, ys, old, values, next.values, _, added_values, ordered);
+    (VectorStake { allocation, prefix: next, spare: rest }, _)
+}
+
+// The part of a reservation held back while the slots are on loan.
+// The borrower receives only the exclusive range after the prefix.
+#[derive(!Discard)]
+perm BackedPrefix<A: ?Discard + Charter, C: ?Discard + Charter, T: ?Discard>(
+    owner: AllocId, allocator: Asset<A>, heap: Asset<C>, origin: CellId, base: Addr,
+    used: Nat, capacity: Nat, stride: Nat,
+    block: AllocId -> Addr -> Nat -> A,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+) {
+    allocation: Deed<A>(allocator, block(owner, base, capacity * stride)),
+    prefix: LiveRangeStake<C, T>(heap, origin, base, 0, used, 1, region)
+}
+
+logic fn release_slots<A: ?Discard + Charter, C: ?Discard + Charter, T: ?Discard, owner: AllocId, allocator: Asset<A>, heap: Asset<C>, origin: CellId, base: Addr, used: Nat, capacity: Nat, stride: Nat>(
+    block: AllocId -> Addr -> Nat -> A,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    r: ReservedStake<A, C, T>(owner, allocator, heap, origin, base, used, capacity, stride, block, region)
+) -> (
+    held: BackedPrefix<A, C, T>(owner, allocator, heap, origin, base, used, capacity, stride, block, region),
+    slots: RangeStake<C, T>(heap, origin, base, used, capacity, 1, region),
+    kept: @(held.prefix.values === r.prefix.values), exact: @(slots.state === r.spare.state),
+    extent: @(used + len(slots.state) === capacity)
+) {
+    let ReservedStake { allocation, prefix, spare } = r;
+    let extent = range_extent(region, &spare);
+    (BackedPrefix { allocation, prefix }, spare, _, _, extent)
+}
+
+// Reattach the final slot list, which can still contain holes.
+// Only commit requires a contiguous occupied prefix.
+logic fn restore_slots<A: ?Discard + Charter, C: ?Discard + Charter, T: ?Discard, owner: AllocId, allocator: Asset<A>, heap: Asset<C>, origin: CellId, base: Addr, used: Nat, capacity: Nat, stride: Nat>(
+    block: AllocId -> Addr -> Nat -> A,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    held: BackedPrefix<A, C, T>(owner, allocator, heap, origin, base, used, capacity, stride, block, region),
+    slots: RangeStake<C, T>(heap, origin, base, used, capacity, 1, region)
+) -> (
+    r: ReservedStake<A, C, T>(owner, allocator, heap, origin, base, used, capacity, stride, block, region),
+    kept: @(r.prefix.values === held.prefix.values), exact: @(r.spare.state === slots.state)
+) {
+    let BackedPrefix { allocation, prefix } = held;
+    (ReservedStake { allocation, prefix, spare: slots }, _, _)
+}
+
+// The one-layer case of partial.cell, on ledger descriptions. Both
+// transfers consume the whole share, retain the same cell and address,
+// and prove the correspondence of the payloads. The physical operation
+// still has to use the closed layout relation for the selected pair.
+logic fn open_slot_cell<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    slots: CellId -> Addr -> Frac -> Snap<Slot<Slot<T>>> -> C,
+    s: LiveStake<C, T>(asset, id, addr, 1, cell),
+    frame: @(forall |r: C| C::valid(C::join(cell(id, addr, 1, s.storage.state), r))
+        ==> C::valid(C::join(slots(id, addr, 1, snap_full<Slot<T>>(snap_full<T>(s.value))), r)))
+) -> (out: LiveStake<C, Slot<T>>(asset, id, addr, 1, slots),
+    exact: @(out.value === snap_full<T>(s.value))) {
+    let LiveStake { value, storage, full: _full } = s;
+    let payload = snap_full<T>(value);
+    let next = snap_full<Slot<T>>(payload);
+    let (updated, _stored) = exchange_cell_stake(cell, slots, storage, next, _);
+    let (out, _same) = mark_live_stake(slots, updated, payload, _);
+    (out, _)
+}
+
+logic fn finish_slot_cell<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    slots: CellId -> Addr -> Frac -> Snap<Slot<Slot<T>>> -> C,
+    s: LiveStake<C, Slot<T>>(asset, id, addr, 1, slots),
+    value: Snap<T>, _full: @(s.value === snap_full<T>(value)),
+    frame: @(forall |r: C| C::valid(C::join(slots(id, addr, 1, s.storage.state), r))
+        ==> C::valid(C::join(cell(id, addr, 1, snap_full<T>(value)), r)))
+) -> (out: LiveStake<C, T>(asset, id, addr, 1, cell),
+    exact: @(out.value === value), original: @(s.value === snap_full<T>(out.value))) {
+    let LiveStake { value: _slot, storage, full: _outer } = s;
+    let next = snap_full<T>(value);
+    let (updated, _stored) = exchange_cell_stake(slots, cell, storage, next, _);
+    let (out, _same) = mark_live_stake(cell, updated, value, _);
+    (out, _, _)
+}
+
+// Open the two canonical list descriptions at a runtime index. The
+// map lemmas and index proofs have no runtime representation.
+logic fn empty_slots_at<T: ?Discard>(n: Nat, i: Nat, bound: @(i < len(empty_slots<T>(n))))
+    -> @(get_at(empty_slots<T>(n), i, bound) === snap_empty<T>()) {
+    let same = prove!(empty_slots<T>(n) === unfold!(empty_slots<T>(n)));
+    let size = len_map(|_i: Nat| snap_empty<T>(), countdown(n));
+    let length = prove(len(empty_slots<T>(n)) === len(countdown(n)));
+    let limit = prove(i < len(countdown(n)));
+    get_map(|_i: Nat| snap_empty<T>(), countdown(n), i, limit, bound)
+}
+
+logic fn occupied_at<T: ?Discard>(values: List<Snap<T>>, i: Nat, bound: @(i < len(values)),
+    in_range: @(i < len(occupied<T>(values))))
+    -> @(get_at(occupied<T>(values), i, in_range) === Slot::Full(get_at(values, i, bound))) {
+    get_map(|x: Snap<T>| snap_full<T>(x), values, i, bound, in_range)
+}
+
+logic fn empty_state_at<T: ?Discard>(xs: List<Snap<Slot<T>>>, n: Nat, i: Nat,
+    empty: @(xs === empty_slots<T>(n)))
+    -> @(forall |bound: @(i < len(xs))|
+        get_at(xs, i, bound) === snap_empty<T>()) {
+    rewrite xs => empty_slots<T>(n) using empty;
+    |bound| empty_slots_at<T>(n, i, bound)
+}
+
+logic fn occupied_state_at<T: ?Discard>(xs: List<Snap<Slot<T>>>, values: List<Snap<T>>, i: Nat,
+    full: @(xs === occupied<T>(values)), in_values: @(i < len(values)))
+    -> @(forall |bound: @(i < len(xs))|
+        get_at(xs, i, bound) === Slot::Full(get_at(values, i, in_values))) {
+    rewrite xs => occupied<T>(values) using full;
+    |bound| occupied_at<T>(values, i, in_values, bound)
+}
+
+logic fn empty_slot_at<T: ?Discard>(xs: List<Snap<Slot<T>>>, i: Nat, bound: @(i < len(xs)),
+    empty: @(xs === empty_slots<T>(len(xs))))
+    -> @(get_at(xs, i, bound) === Slot::Empty) {
+    empty_state_at<T>(xs, len(xs), i, empty)(bound)
+}
+
+fn write_empty_slot_at<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize, i: usize, v: T,
+    s: &mut StorageRange<T>(p.addr, lo, hi, 1))
+    needs(bound: @(i < len(s.state)), clear: @(s.state === empty_slots<T>(len(s.state))))
+    gives(@(i < len(final!(s).state)), @(final!(s).state[i] === Slot::Full(snap!(v)))) {
+    let empty = empty_slot_at<T>(s.state, i, bound, clear);
+    let exact = prove!(s.state[i] === Slot::Empty);
+    let tag = prove!(matches!(s.state[i], Slot::Empty));
+    storage_slice_mut<T>(p, lo, hi, &mut s)[i].write(v);
+}
+
+logic fn full_slot_at<T: ?Discard>(xs: List<Snap<Slot<T>>>, values: List<Snap<T>>,
+    i: Nat, bound: @(i < len(xs)), in_values: @(i < len(values)),
+    full: @(xs === occupied<T>(values)))
+    -> @(get_at(xs, i, bound) === Slot::Full(get_at(values, i, in_values))) {
+    occupied_state_at<T>(xs, values, i, full, in_values)(bound)
+}
+
+// This internal record keeps the payload list private while T7
+// (the public type of range contents) is open.
+#[derive(!Discard)]
+perm Range<T: ?Discard>(origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac) {
+    values: List<Snap<T>>,
+    storage: StorageRange<T>(origin, base, lo, hi, f),
+    full: @(storage.state === occupied<T>(values))
+}
+
+fn read_slot_at<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize, i: usize,
+    s: &StorageRange<T>(p.addr, lo, hi, f)) -> (r: &T)
+    needs(@(i < len(s.state)), @(matches!(s.state[i], Slot::Full(_))))
+    gives(@(s.state[i] === Slot::Full(snap!(r)))) {
+    storage_slice<T, f>(p, lo, hi, &s)[i].get()
+}
+
+fn read_live_slot_at<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize, i: usize,
+    s: &Range<T>(p.addr, lo, hi, f)) -> (r: &T)
+    needs(in_values: @(i < len(s.values)))
+    gives(@(snap!(r) === s.values[i])) {
+    let size = full_length<T>(s.values);
+    let n = prove!(len(s.storage.state) === len(s.values));
+    let bound = prove!(i < len(s.storage.state));
+    let full = full_slot_at<T>(s.storage.state, s.values, i, bound, in_values, s.full);
+    let exact = prove!(s.storage.state[i] === Slot::Full(s.values[i]));
+    let tag = prove!(matches!(s.storage.state[i], Slot::Full(_)));
+    read_slot_at<T, f>(p, lo, hi, i, &s.storage)
+}
+
+// The first proof licenses the whole view. The second identifies
+// each payload by its snapshot, including fields its model omits.
+fn read_live_slice<T: ?Discard, f: Frac>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &Range<T>(p.addr, lo, hi, f)) -> (r: &[T])
+    gives(@(r.len() === len(s.values)),
+          @(forall |i: Nat| i < len(s.values) ==> snap!(r[i]) === s.values[i])) {
+    let span = s.storage.span;
+    let size = full_length<T>(s.values);
+    let n = prove!(len(s.storage.state) === len(s.values));
+    let slots = &storage_slice<T, f>(p, lo, hi, &s.storage);
+    let initialized: @(forall |i: Nat| i < slots.len() ==> matches!(slots[i], Slot::Full(_))) =
+        |i: Nat, valid: @(i < slots.len())| {
+            let bound = prove!(i < len(s.storage.state));
+            let in_values = prove!(i < len(s.values));
+            let full = full_slot_at<T>(s.storage.state, s.values, i, bound, in_values, s.full);
+            let exact = prove!(s.storage.state[i] === Slot::Full(s.values[i]));
+            let tag = prove!(matches!(s.storage.state[i], Slot::Full(_)));
+            _
+        };
+    let view = &get<[Slot<T>], [T]>(&slots);
+    let len_view = prove!(view.len() === len(s.values));
+    let observations: @(forall |j: Nat| j < len(s.values) ==> snap!(view[j]) === s.values[j]) =
+        |j: Nat, in_values: @(j < len(s.values))| {
+            let bound = prove!(j < len(s.storage.state));
+            let full = full_slot_at<T>(s.storage.state, s.values, j, bound, in_values, s.full);
+            let exact = prove!(s.storage.state[j] === Slot::Full(s.values[j]));
+            let projected = prove!(snap!(slots[j]) === Slot::Full(snap!(view[j])));
+            let stored = prove!(s.storage.state[j] === Slot::Full(snap!(view[j])));
+            _
+        };
+    view
+}
+
+// Open a full interval of exclusive storage. Its owner gets back
+// the actual final payloads at the same positions, even if the
+// caller changed them through the returned slice.
+fn edit_full_slice<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize,
+    s: &mut StorageRange<T>(p.addr, lo, hi, 1)) -> (r: &mut [T])
+    needs(all: @(forall |i: Nat| i < len(s.state) ==> matches!(s.state[i], Slot::Full(_))))
+    gives(@(r.len() === len(s.state)), @(final!(r).len() === r.len()),
+          @(final!(r).len() === len(final!(s).state)),
+          @(forall |i: Nat| i < len(s.state) ==> s.state[i] === Slot::Full(snap!(r[i]))),
+          @(forall |i: Nat| i < len(final!(s).state) ==> final!(s).state[i] === Slot::Full(snap!(final!(r)[i])))) {
+    let span = s.span;
+    let slots = &mut storage_slice_mut<T>(p, lo, hi, &mut s);
+    let initialized: @(forall |i: Nat| i < slots.len() ==> matches!(slots[i], Slot::Full(_))) =
+        |i: Nat, valid: @(i < slots.len())| {
+            let bound = prove!(i < len(s.state));
+            let tag = all(i)(bound);
+            _
+        };
+    get_mut<[Slot<T>], [T]>(&mut slots)
+}
+
+// The caller retaining the live prefix and allocator needs a linear
+// owner for exactly the uncommitted region while filling it.
+#[derive(!Discard)]
+struct Spare<T: ?Discard> {
+    buf: Ptr<T>,
+    used: usize,
+    capacity: usize,
+    slots: StorageRange<T>(buf.addr, used, capacity, 1),
+}
+
+fn begin_spare<T: ?Discard>(p: Ptr<T>, used: usize, capacity: usize,
+    vacant: UninitRange<T>(p.addr, used, capacity)) -> (s: Spare<T>)
+    gives(@(snap!(s.buf) === snap!(p)), @(s.used === used), @(s.capacity === capacity),
+          @(s.slots.state === empty_slots<T>(len(s.slots.state)))) {
+    let (slots, clear) = unpack_empty_range(vacant);
+    Spare { buf: p, used, capacity, slots }
+}
+
+fn spare_slots<T: ?Discard>(s: &mut Spare<T>) -> (r: &mut [Slot<T>])
+    gives(@(r.len() === len(s.slots.state)), @(s.used + r.len() === s.capacity),
+          @(forall |i: Nat| i < len(s.slots.state) ==> snap!(r[i]) === s.slots.state[i]),
+          @(final!(r).len() === r.len()), @(final!(r).len() === len(final!(s).slots.state)),
+          @(forall |i: Nat| i < len(final!(s).slots.state) ==> final!(s).slots.state[i] === snap!(final!(r)[i]))) {
+    storage_slice_mut<T>(s.buf, s.used, s.capacity, &mut s.slots)
+}
+
+// Keep the pointer with the vacant interval after a zero-count
+// commit. A borrow of another empty region cannot discharge this
+// owner's obligation. The endpoints come from the consumed owner.
+#[derive(!Discard)]
+struct VacantSpare<T: ?Discard> {
+    buf: Ptr<T>,
+    used: usize,
+    capacity: usize,
+    vacant: UninitRange<T>(buf.addr, used, capacity),
+}
+
+fn cancel_spare<T: ?Discard>(s: Spare<T>) -> (out: VacantSpare<T>)
+    needs(clear: @(s.slots.state === empty_slots<T>(len(s.slots.state))))
+    gives(@(snap!(out.buf) === snap!(s.buf)), @(out.used === s.used), @(out.capacity === s.capacity)) {
+    let Spare { buf, used, capacity, slots } = s;
+    let vacant = pack_empty_range(slots, clear);
+    VacantSpare { buf, used, capacity, vacant }
+}
+
+// The caller still owns the old live prefix and the allocator block.
+// Seal the entire returned interval with the number actually written.
+// Keeping the very same storage preserves its order and all holdings,
+// including those of zero-sized payloads. Only the proofs erase.
+#[derive(!Discard)]
+struct CommittedSpare<T: ?Discard> {
+    spare: Spare<T>,
+    count: usize,
+    fits: @(count <= len(spare.slots.state)),
+    live: @(forall |i: Nat| i < count && i < len(spare.slots.state) ==> matches!(spare.slots.state[i], Slot::Full(_))),
+    clear: @(forall |i: Nat| count <= i && i < len(spare.slots.state) ==> matches!(spare.slots.state[i], Slot::Empty)),
+}
+
+fn commit_spare<T: ?Discard>(s: Spare<T>, n: usize) -> (out: CommittedSpare<T>)
+    needs(fits: @(n <= len(s.slots.state)),
+          live: @(forall |i: Nat| i < n && i < len(s.slots.state) ==> matches!(s.slots.state[i], Slot::Full(_))),
+          clear: @(forall |i: Nat| n <= i && i < len(s.slots.state) ==> matches!(s.slots.state[i], Slot::Empty)))
+    gives(@(out.count === n), @(snap!(out.spare) === snap!(s)),
+          @(out.spare.used + out.count <= out.spare.capacity)) {
+    let span = s.slots.span;
+    CommittedSpare { spare: s, count: n, fits, live, clear }
 }

@@ -1,0 +1,28 @@
+// Identical two-element tile using plain locals.
+
+pub extern fn bench(n: u32) -> u32 {
+    let mut seed = n;
+    let mut i = 0usize;
+    let mut s0 = 0u32;
+    let mut s1 = 0u32;
+    while i < 1023 {
+        let mut a0 = 0u32;
+        let mut a1 = 0u32;
+        let mut b0 = 0u32;
+        let mut b1 = 0u32;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        a0 = seed >> 16;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        b0 = seed >> 16;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        a1 = seed >> 16;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        b1 = seed >> 16;
+        let v0 = a0.wrapping_mul(b0);
+        let v1 = a1.wrapping_mul(b1);
+        s0 = s0.wrapping_add(v0);
+        s1 = s1.wrapping_add(v1);
+        i = i + 2;
+    }
+    s0.wrapping_add(s1)
+}

@@ -3,7 +3,7 @@
   "paths": [
     "unit_needs::quiet"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [
     {
@@ -37,6 +37,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -88,7 +89,7 @@
     "unit_needs::caller",
     "unit_needs::quiet"
   ],
-  "file": 33,
+  "file": 34,
   "node": 35,
   "tys": [
     {
@@ -122,6 +123,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

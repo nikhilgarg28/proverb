@@ -3,7 +3,7 @@
   "paths": [
     "proofs::small"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [
     {
@@ -195,6 +195,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -453,7 +454,7 @@
   "paths": [
     "proofs::flag"
   ],
-  "file": 33,
+  "file": 34,
   "node": 83,
   "tys": [
     "bool",
@@ -517,6 +518,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

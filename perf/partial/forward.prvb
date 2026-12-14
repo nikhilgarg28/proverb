@@ -1,0 +1,323 @@
+use std::partial::{Slot, Partible, Partial, finish, open};
+#[derive(Partible, Copy)]
+pub struct Pair { pub x: u32, pub y: u32 }
+pub extern fn record(x: u32, y: u32) -> u32 {
+    let p = Pair { x, y };
+    let s = p.open();
+    let q = s.finish();
+    q.x.wrapping_add(q.y)
+}
+pub extern fn array(x: u32, y: u32) -> u32 {
+    let a = [x, y];
+    let s = open<[Slot<u32>; 2], [u32; 2]>(a);
+    let b = finish<[Slot<u32>; 2], [u32; 2]>(s);
+    b[0].wrapping_add(b[1])
+}
+pub extern fn leaf(x: u32) -> u32 {
+    let s = open<u32>(x);
+    finish<u32>(s)
+}
+pub extern fn record_direct(x: u32, y: u32) -> u32 {
+    let q = Pair { x, y };
+    q.x.wrapping_add(q.y)
+}
+pub extern fn array_direct(x: u32, y: u32) -> u32 {
+    let b = [x, y];
+    b[0].wrapping_add(b[1])
+}
+pub extern fn leaf_direct(x: u32) -> u32 { x }
+
+// An actual by-value consumer keeps the opened value observable. Its
+// arithmetic prevents the identity proof from eliminating the consumer.
+fn consume(s: Slot<u32>) -> u32
+    needs(@(matches!(s, Slot::Full(_))))
+{ s.get().wrapping_add(7) }
+
+pub extern fn open_only(x: u32) -> u32 {
+    let s = open<u32>(x);
+    consume(s)
+}
+pub extern fn open_only_direct(x: u32) -> u32 {
+    let s = Slot::Full(x);
+    consume(s)
+}
+
+pub extern fn finish_only(x: u32) -> u32 {
+    let s = Slot::Full(x);
+    finish<u32>(s)
+}
+pub extern fn finish_only_direct(x: u32) -> u32 { x }
+
+#[derive(Partible, Copy)]
+pub struct Generic<T: Copy> { pub head: T, pub tail: T }
+fn through<T: Copy>(p: Generic<T>) -> Generic<T> { p.open().finish() }
+pub extern fn generic(x: u32, y: u32) -> u32 {
+    let p = Generic { head: x, tail: y };
+    let q = through(p);
+    q.head.wrapping_add(q.tail)
+}
+pub extern fn generic_direct(x: u32, y: u32) -> u32 {
+    let q = Generic { head: x, tail: y };
+    q.head.wrapping_add(q.tail)
+}
+pub extern fn vacant(x: u32) -> u32 {
+    let a: [u32; 0] = [];
+    let s = open<[Slot<u32>; 0], [u32; 0]>(a);
+    let _b = finish<[Slot<u32>; 0], [u32; 0]>(s);
+    x
+}
+pub extern fn vacant_direct(x: u32) -> u32 { x }
+
+pub extern fn wider(x: u32, y: u32) -> u32 {
+    let a = [x, y, x, y, x, y, x, y];
+    let p = open<[Slot<u32>; 8], [u32; 8]>(a);
+    let b = finish<[Slot<u32>; 8], [u32; 8]>(p);
+    b[0].wrapping_add(b[7])
+}
+pub extern fn wider_direct(x: u32, y: u32) -> u32 {
+    let b = [x, y, x, y, x, y, x, y];
+    b[0].wrapping_add(b[7])
+}
+
+fn consumer(s: PartialPair) -> u32
+    needs(@(matches!(s.x, Slot::Full(_))), @(matches!(s.y, Slot::Full(_))))
+{ s.x.get().wrapping_add(s.y.get()) }
+pub extern fn open_only_pair(x: u32, y: u32) -> u32 {
+    let p = Pair { x, y };
+    consumer(p.open())
+}
+pub extern fn open_only_pair_direct(x: u32, y: u32) -> u32 {
+    let s = PartialPair { x: Slot::Full(x), y: Slot::Full(y) };
+    consumer(s)
+}
+pub extern fn finish_only_pair(x: u32, y: u32) -> u32 {
+    let s = PartialPair { x: Slot::Full(x), y: Slot::Full(y) };
+    let p = s.finish();
+    p.x.wrapping_add(p.y)
+}
+pub extern fn finish_only_pair_direct(x: u32, y: u32) -> u32 {
+    let p = Pair { x, y };
+    p.x.wrapping_add(p.y)
+}
+
+// A 128-byte value also exercises the native bulk-copy path.
+pub extern fn thirty_two(x: u32, y: u32) -> u32 {
+    let a = [x, y, x, y, x, y, x, y, x, y, x, y, x, y, x, y,
+             x, y, x, y, x, y, x, y, x, y, x, y, x, y, x, y];
+    let p = open<[Slot<u32>; 32], [u32; 32]>(a);
+    let b = finish<[Slot<u32>; 32], [u32; 32]>(p);
+    b[0].wrapping_add(b[31])
+}
+pub extern fn thirty_two_direct(x: u32, y: u32) -> u32 {
+    let b = [x, y, x, y, x, y, x, y, x, y, x, y, x, y, x, y,
+             x, y, x, y, x, y, x, y, x, y, x, y, x, y, x, y];
+    b[0].wrapping_add(b[31])
+}
+
+// Compare finishing the array after the loop with finishing just the two
+// scalar slots read by the consumer. Both inputs remain observable.
+pub extern fn prefix(x: u32) -> u32 {
+    let mut data: [Slot<u32>; 4] = [Slot::Empty; 4];
+    let mut i = 0usize;
+    let mut limit: @(i <= 4usize) = _;
+    let mut full: @(forall |j: Nat| j < i ==> matches!(data[j], Slot::Full(_))) = _;
+    let mut empty: @(forall |j: Nat| i <= j && j < 4 ==> matches!(data[j], Slot::Empty)) = _;
+    while i < 4usize gives(@(i === 4usize)) {
+        data[i].write(x);
+        i = i + 1;
+        limit = _;
+        full = _;
+        empty = _;
+    }
+    let ys = finish<[Slot<u32>; 4], [u32; 4]>(data);
+    let a = ys[3];
+    let b = ys[1];
+    a.wrapping_mul(10).wrapping_add(b)
+}
+pub extern fn prefix_direct(x: u32) -> u32 {
+    let mut data: [Slot<u32>; 4] = [Slot::Empty; 4];
+    let mut i = 0usize;
+    let mut limit: @(i <= 4usize) = _;
+    let mut full: @(forall |j: Nat| j < i ==> matches!(data[j], Slot::Full(_))) = _;
+    let mut empty: @(forall |j: Nat| i <= j && j < 4 ==> matches!(data[j], Slot::Empty)) = _;
+    while i < 4usize gives(@(i === 4usize)) {
+        data[i].write(x);
+        i = i + 1;
+        limit = _;
+        full = _;
+        empty = _;
+    }
+    let a = data[3].finish();
+    let b = data[1].finish();
+    a.wrapping_mul(10).wrapping_add(b)
+}
+
+// Each slot now gets a different value. The proof of the slot tags
+// does not depend on the modular arithmetic fact about its payload.
+pub extern fn arithmetic_prefix(x: u32) -> u32 {
+    let mut data: [Slot<u32>; 4] = [Slot::Empty; 4];
+    let mut i = 0usize;
+    let mut limit: @(i <= 4usize) = _;
+    let mut full: @(forall |j: Nat| j < i ==> matches!(data[j], Slot::Full(_))) = _;
+    let mut empty: @(forall |j: Nat| i <= j && j < 4 ==> matches!(data[j], Slot::Empty)) = _;
+    while i < 4usize gives(@(i === 4usize)) {
+        data[i].write(x.wrapping_add(i as u32));
+        i = i + 1;
+        limit = _;
+        full = _;
+        empty = _;
+    }
+    let ys = finish<[Slot<u32>; 4], [u32; 4]>(data);
+    let a = ys[3];
+    let b = ys[1];
+    a.wrapping_mul(10).wrapping_add(b)
+}
+pub extern fn arithmetic_prefix_direct(x: u32) -> u32 {
+    let mut data: [Slot<u32>; 4] = [Slot::Empty; 4];
+    let mut i = 0usize;
+    let mut limit: @(i <= 4usize) = _;
+    let mut full: @(forall |j: Nat| j < i ==> matches!(data[j], Slot::Full(_))) = _;
+    let mut empty: @(forall |j: Nat| i <= j && j < 4 ==> matches!(data[j], Slot::Empty)) = _;
+    while i < 4usize gives(@(i === 4usize)) {
+        data[i].write(x.wrapping_add(i as u32));
+        i = i + 1;
+        limit = _;
+        full = _;
+        empty = _;
+    }
+    let a = data[3].finish();
+    let b = data[1].finish();
+    a.wrapping_mul(10).wrapping_add(b)
+}
+
+// The element type and the array each have a checked conversion. Keep
+// both input order and field order observable in the result.
+type Records<T> = [Generic<T>; 2];
+type Staged<T> = [PartialGeneric<T>; 2];
+
+pub extern fn rows(x: u32, y: u32) -> u32 {
+    let a = [Generic { head: x, tail: y }, Generic { head: y, tail: x }];
+    let p = open<Staged<u32>, Records<u32>>(a);
+    let b = finish<Staged<u32>, Records<u32>>(p);
+    b[0].head.wrapping_sub(b[1].head)
+}
+pub extern fn rows_direct(x: u32, y: u32) -> u32 {
+    let b = [Generic { head: x, tail: y }, Generic { head: y, tail: x }];
+    b[0].head.wrapping_sub(b[1].head)
+}
+
+fn read_rows(p: Staged<u32>) -> u32
+    needs(@(matches!(p[0].head, Slot::Full(_))), @(matches!(p[1].head, Slot::Full(_))))
+{ p[0].head.get().wrapping_sub(p[1].head.get()) }
+
+pub extern fn open_only_rows(x: u32, y: u32) -> u32 {
+    let a = [Generic { head: x, tail: y }, Generic { head: y, tail: x }];
+    let p = open<Staged<u32>, Records<u32>>(a);
+    read_rows(p)
+}
+pub extern fn open_only_rows_direct(x: u32, y: u32) -> u32 {
+    let p = [PartialGeneric { head: Slot::Full(x), tail: Slot::Full(y) },
+             PartialGeneric { head: Slot::Full(y), tail: Slot::Full(x) }];
+    read_rows(p)
+}
+pub extern fn finish_only_rows(x: u32, y: u32) -> u32 {
+    let p = [PartialGeneric { head: Slot::Full(x), tail: Slot::Full(y) },
+             PartialGeneric { head: Slot::Full(y), tail: Slot::Full(x) }];
+    let b = finish<Staged<u32>, Records<u32>>(p);
+    b[0].head.wrapping_sub(b[1].head)
+}
+pub extern fn finish_only_rows_direct(x: u32, y: u32) -> u32 {
+    let b = [Generic { head: x, tail: y }, Generic { head: y, tail: x }];
+    b[0].head.wrapping_sub(b[1].head)
+}
+
+// Nested calls allocate the outer result before its argument. Keep
+// the same by-value consumer on both sides of each comparison.
+pub struct Opaque<T: Copy> { pub first: T, pub second: T }
+impl<T: Copy> Partible for Opaque<T> { type Partial = Slot<Opaque<T>>; }
+
+fn start<T: Partible<Partial = Slot<T>>>(x: T) -> (p: Slot<T>)
+    gives(@(matches!(p, Slot::Full(_))), @(p === Slot::Full(x)))
+{ open<Partial<T>, T>(x) }
+
+fn end<T: Partible<Partial = Slot<T>>>(p: Slot<T>) -> (x: T)
+    needs(@(matches!(p, Slot::Full(_))))
+    gives(@(p === Slot::Full(x)))
+{ finish<Partial<T>, T>(p) }
+
+fn result(x: Opaque<u32>) -> u32 { x.first.wrapping_sub(x.second) }
+fn read(p: Slot<Opaque<u32>>) -> u32
+    needs(@(matches!(p, Slot::Full(_))))
+{ result(p.finish()) }
+
+pub extern fn associated(x: u32, y: u32) -> u32 {
+    result(end(start(Opaque { first: x, second: y })))
+}
+pub extern fn associated_direct(x: u32, y: u32) -> u32 {
+    result(Opaque { first: x, second: y })
+}
+pub extern fn open_associated(x: u32, y: u32) -> u32 {
+    read(start(Opaque { first: x, second: y }))
+}
+pub extern fn open_associated_direct(x: u32, y: u32) -> u32 {
+    read(Slot::Full(Opaque { first: x, second: y }))
+}
+pub extern fn finish_associated(x: u32, y: u32) -> u32 {
+    result(end(Slot::Full(Opaque { first: x, second: y })))
+}
+pub extern fn finish_associated_direct(x: u32, y: u32) -> u32 {
+    result(Opaque { first: x, second: y })
+}
+
+// The conversion bodies are checked once, before the capacity is known.
+// The wrappers force specialization and keep the results observable.
+fn open_row<T: ?Discard, const N: usize>(a: [T; N]) -> (r: [Slot<T>; N])
+    gives(@(forall |j: Nat| j < N ==> matches!(r[j], Slot::Full(_))))
+{ open<[Slot<T>; N], [T; N]>(a) }
+fn finish_row<T: ?Discard, const N: usize>(s: [Slot<T>; N]) -> [T; N]
+    needs(@(forall |j: Nat| j < N ==> matches!(s[j], Slot::Full(_))))
+{ finish<[Slot<T>; N], [T; N]>(s) }
+fn round_row<T: ?Discard, const N: usize>(a: [T; N]) -> [T; N] {
+    let s = open<[Slot<T>; N], [T; N]>(a);
+    finish<[Slot<T>; N], [T; N]>(s)
+}
+
+pub extern fn symbolic(x: u32, y: u32) -> u32 {
+    let b = round_row([x, y]);
+    b[0].wrapping_add(b[1])
+}
+pub extern fn symbolic_direct(x: u32, y: u32) -> u32 {
+    let b = [x, y];
+    b[0].wrapping_add(b[1])
+}
+pub extern fn open_only_symbolic(x: u32, y: u32) -> u32 {
+    let b = open_row([x, y]);
+    consume(b[1])
+}
+pub extern fn open_only_symbolic_direct(x: u32, y: u32) -> u32 {
+    let b = [Slot::Full(x), Slot::Full(y)];
+    consume(b[1])
+}
+pub extern fn finish_only_symbolic(x: u32) -> u32 {
+    let b = finish_row([Slot::Full(x); 2]);
+    b[0].wrapping_add(b[1])
+}
+pub extern fn finish_only_symbolic_direct(x: u32) -> u32 {
+    let b = [x; 2];
+    b[0].wrapping_add(b[1])
+}
+
+// The assertion uses the saved array model at the source level. Both the
+// saved list and the evidence for the index must disappear at erasure.
+pub extern fn saved_model(x: u32, y: u32) -> u32 {
+    let a: [u32; 2] = [x, y];
+    let before = model!(a);
+    let out = a[0];
+    let _same: @(before[0] === out) = _;
+    out
+}
+pub extern fn saved_model_direct(x: u32, y: u32) -> u32 {
+    let a: [u32; 2] = [x, y];
+    let out = a[0];
+    out
+}

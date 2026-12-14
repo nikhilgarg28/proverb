@@ -365,6 +365,20 @@ def addrSig : Sig :=
 def addrBody : S :=
   .ret (.copy (loc "p")) [.term (refl (c "Addr" []) (apps (c "Ptr.addr" []) [boolTy, v "q"]))]
 
+/-- Even when two addresses agree, the cell index of the returned
+pointer is the one on the copied pointer. -/
+def cellAt (x : String) : KTm := apps (c "Ptr.cell") [boolTy, v x]
+
+def cellSig (which : String) : Sig :=
+  let addrAt x := apps (c "Ptr.addr") [boolTy, v x]
+  { params := [("p", .val, ptrBool), ("q", .val, ptrBool)], ret := .owned ptrBool
+    needs := [{ name := "sameAddr", ty := .ty (eq (c "Addr") (addrAt "p") (addrAt "q")) }]
+    gives := [("pf", .ty (eq (c "CellId") (cellAt "result") (cellAt which)))] }
+
+def cellBody : S :=
+  .var "copy" ptrBool (.assign (loc "copy") (.use (.copy (loc "p")))
+    (.ret (.copy (loc "copy")) [.term (refl (c "CellId") (cellAt "p"))]))
+
 /-! ## Trait members (`core.check.trait`) -/
 
 /-- `trait Flag { type Out; fn get(x: &Self) -> bool; }`; its logical
@@ -418,6 +432,7 @@ structure TraitCase where
   impls : List Impl := [flagImpl]
   fns : List (String × Sig) := [("pair_get", pairGetSig)]
   bodies : List (String × S) := [("pair_get", pairGetBody)]
+  records : List PermRecord := []
   statics : List StaticDecl := []
   /-- Traits after `Flag`. -/
   traits : List TraitDecl := []
@@ -962,6 +977,7 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
   { P with
     traits := P.traits ++ [flagTrait] ++ t.traits, impls := P.impls ++ t.impls
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
+    records := P.records ++ t.records
     statics := P.statics ++ t.statics
     definitions := P.definitions ++ t.definitions
     inductives := P.inductives ++ t.inductives, bound := t.bound
@@ -1942,7 +1958,25 @@ def fieldPartSig (ex : Bool) : Sig :=
   { params := [("t", .mut, .named "Same" [] [])], ret := .places [(ex, .bool)] }
 def fieldPartBody (f : String) : S := .retPlaces [.field (loc "t") f] []
 
+/-- Repair the proof of a = b after replacing both with c. The value
+before the edits remains in the logic context, but its proof is stale. -/
+def repackCase (label : String) (lf : List (String × KTm)) (expect : String) : Case :=
+  let sig : Sig := { params := [("t", .mut, .named "Same" [] [])], ret := .owned .bool }
+  let field := fun f => Place.field (loc "t") f
+  let body : S := .var "x" .bool (.var "y" .bool (.unpack (loc "t")
+    (.assign (loc "x") (.replace (field "a") (.copy (field "c")))
+      (.assign (loc "y") (.replace (field "b") (.copy (field "c")))
+        (.repack (loc "t") lf (retBool true))))))
+  ⟨"repack " ++ label, sig, body, expect⟩
+
 def tupleCases : List Case := [
+  repackCase "fresh proof" [("same", refl boolTy (.field (v "t") "c"))] "ok",
+  repackCase "stale proof" [("same", .field (v "t") "same")] "core.check.construct",
+  repackCase "missing repair" [] "core.check.construct",
+  repackCase "runtime field" [("a", .field (v "t") "c"),
+    ("same", refl boolTy (.field (v "t") "c"))] "core.check.construct",
+  repackCase "duplicate field" [("same", refl boolTy (.field (v "t") "c")),
+    ("same", refl boolTy (.field (v "t") "c"))] "core.check.construct",
   ⟨"an accessor yields by &mut a field another field depends on", fieldPartSig true, fieldPartBody "a",
     "core.check.accessor-def"⟩,
   ⟨"an accessor yields by & a field another field depends on", fieldPartSig false, fieldPartBody "a", "ok"⟩,
@@ -2038,6 +2072,8 @@ def cases : List Case := [
   ⟨"an erased function that aborts", erasedRoundSig, erasedAborts, "fn.erase.body"⟩,
   ⟨"the address of an erased function", addressSig, addressBody, "fn.erase.signature"⟩,
   ⟨"a pointer is copied and returned", samePtrSig (v "p"), samePtrBody, "ok"⟩,
+  ⟨"a pointer copy preserves cell identity", cellSig "p", cellBody, "ok"⟩,
+  ⟨"a shared address cannot substitute cell identity", cellSig "q", cellBody, "core.check.join"⟩,
   ⟨"two pointers are not known to share an address", addrSig, addrBody, "core.check.join"⟩,
   ⟨"a payload read in its arm", peekSig, peekBody false, "ok"⟩,
   ⟨"a payload read in another variant's arm", peekSig, peekBody true, "core.check.select"⟩,
@@ -2326,7 +2362,18 @@ def boundCases : List TraitCase :=
                              ty := Deeds.deed C w (.var "x") (.var "a") }] }
   let fewerGives : FnSig KTm KTy := { split with gives := split.gives.take 1 }
   let T := Deeds.charterTrait
-  [case "the library's split declared as the prelude's" [("Deed::split", .trusted split)] "ok",
+  let key := Pointers.observationType "CellId"
+  let location := Pointers.observationType "Addr"
+  [case "pointer observations bind to the library" [("Addr", .inductive location),
+     ("CellId", .inductive key)] "ok",
+   case "pointer observations cannot exchange types" [("Addr", .inductive key)] "core.check.bound",
+   { case "pointer observations have no public cell constructor" [] "core.syntax.decls" with
+     definitions := [{ name := "madeUp", type := .constant "CellId" []
+                       value := .app (.constant "CellId.mk" []) (.nat "1") }] },
+   { case "pointer observations have no public address constructor" [] "core.syntax.decls" with
+     definitions := [{ name := "madeUp", type := .constant "Addr" []
+                       value := .app (.constant "Addr.mk" []) (.nat "1") }] },
+   case "the library's split declared as the prelude's" [("Deed::split", .trusted split)] "ok",
    case "the library's split with binders of its own names" [("Deed::split", .trusted renamed)] "ok",
    case "the library's split taking a deed of another stake" [("Deed::split", .trusted otherNeed)] "core.check.bound",
    case "the library's split giving one deed" [("Deed::split", .trusted fewerGives)] "core.check.bound",
@@ -2391,7 +2438,18 @@ def seqCases : List TraitCase :=
       (.call { callee := .fn "put" } [.mut (.elem (loc "a") (ixc i) (embed (numeralLe (i + 1) 3)))] [] ["h"] []) rest)
   let case (name : String) (sig : Sig) (body : S) (expect : String) : TraitCase :=
     { name, sig, body, expect }
-  [case "a slice's len is its list's length" (lenSig (listLen E8 sList))
+  let restore (i want : Nat) : S :=
+    let sub := Place.range (loc "a") (ixc 1) (ixc 3)
+      (apps (c "And.intro") [natLe (.nat 1) (.nat 3), natLe (.nat 3) (.nat 3),
+        embed (numeralLe 1 3), embed (numeralLe 3 3)])
+    let index := Place.elem (loc "b") (ixc 0) (embed (numeralLe 1 2))
+    withArray 3 lit (.hold "b" true sub [] (.var "old" u32
+      (.assign (loc "old") (.replace index (u32c 12))
+        (.release "b" [] (readAt i (refl E32 (intConst want 32 false)))))))
+  [case "a range write updates its parent" (u32Main 12) (restore 1 12) "ok",
+   case "a range write preserves its neighbor" (u32Main 1) (restore 0 1) "ok",
+   case "a range write invalidates the old payload" (u32Main 2) (restore 1 2) "core.check.join",
+   case "a slice's len is its list's length" (lenSig (listLen E8 sList))
      (lenBody (loc "s") (refl (c "Nat") (listLen E8 sList))) "ok",
    case "a slice's len said to be zero" (lenSig (.nat 0))
      (lenBody (loc "s") (refl (c "Nat") (.nat 0))) "core.check.join",
@@ -2400,7 +2458,7 @@ def seqCases : List TraitCase :=
    case "another element of an array literal" (u32Main 3)
      (withArray 3 lit (readAt 1 (refl E32 (intConst 3 32 false)))) "core.check.join",
    case "an element of a repeated value" (u32Main 7)
-     (withArray 3 (.repeated (u32c 7) 3) (readAt 2 (refl E32 (intConst 7 32 false)))) "ok",
+     (withArray 3 (.repeated (u32c 7) (.lit 3)) (readAt 2 (refl E32 (intConst 7 32 false)))) "ok",
    case "the len of a range of an array, computed"
      { params := [], ret := .owned usz, gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") (.nat 2)))] }
      (.var "a" (.array u32 (.lit 4)) (.assign (loc "a") (.array u32 [u32c 1, u32c 2, u32c 3, u32c 4])
@@ -2477,13 +2535,519 @@ def slot (t : Ty) : Ty := .named "Slot" [t] []
 
 /-- `@(s === Full(..))` at a `Slot` of payload snapshot type `A`: its
 `cases` into `Bool` is `true` (`isVariant`). -/
-def slotIs (A : KTm) (s : KTm) (want : String) : KTy :=
-  let shape : Shape := .enum "Slot" (.ofList
-    [("Empty", positional "Slot::Empty" []), ("Full", positional "Slot::Full" [.scalar A])])
+def slotShape (A : KTm) (name : String) : Shape :=
+  .enum name (.ofList
+    [("Empty", positional (name ++ "::Empty") []), ("Full", positional (name ++ "::Full") [.scalar A])])
+
+def slotIs (A : KTm) (s : KTm) (want : String) (name := "Slot") : KTy :=
+  let shape := slotShape A name
   let arm (w : String) (fields : List KTm) : KTm :=
     fields.foldr (fun d body => .lam d body) (c (if w == want then "Bool.true" else "Bool.false"))
   .ty (eq (c "Bool") (.cases shape s (c "Bool") (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
     (c "Bool.true"))
+
+/-- A wrapper owns its inner permission even when it has no state of
+its own. Opening it once returns the same Box at the same asset. -/
+def wrappedBox (name : String) (changeAsset reopen : Bool) (expect : String) : TraitCase :=
+  let shell : PermRecord :=
+    { name := "Shell", linear := true
+      indices := [("a", Deeds.asset U)], fields := [("storage", box.type [v "a"])] }
+  let sig : Sig :=
+    { generic := [("x", .ty (Deeds.asset U)), ("y", .ty (Deeds.asset U))]
+      needs := [{ name := "owned", ty := boxTy, perm := true }]
+      ret := .owned .bool, gives := [("out", boxTy)] }
+  let openShell (r : String) (rest : S) : S :=
+    .erasedCall [r] {callee := .fn "Shell::open", indices := [v "x"]} [k "sealed"] rest
+  let finish := retTrue [k "returned"]
+  let body : S :=
+    .erasedCall ["sealed", "state"] {callee := .fn "Shell::new", indices := [v (if changeAsset then "y" else "x")]}
+      [k "owned"] (openShell "returned" (if reopen then openShell "again" finish else finish))
+  { name, expect, records := [shell], impls := [], sig, body }
+
+/-- Even an unused declaration cannot hide a linear permission.
+The inner field may be a permission record or an opaque permission. -/
+def linearWrapper (name : String) (nested outer inner : Bool) (expect : String) : TraitCase :=
+  let ticket : PermRecord := { name := "Ticket", linear := inner, values := [("value", boolTy)] }
+  let held := if nested then ticket.type [] else KTy.perm "Token" .nil
+  let envelope : PermRecord := { name := "Envelope", linear := outer, fields := [("held", held)] }
+  { name, expect, records := [ticket, envelope], impls := [], sig := addressSig, body := retTrue [] }
+
+/-- A wrapper exposes the value described by its inner permission.
+Its proof must mention that permission and the stored state. -/
+def certifiedBox (name : String) (opening stale : Bool) (expect : String) : TraitCase :=
+  let tag (record : String) (value : KTm) : KTy :=
+    .ty (eq boolTy (.field (v record) "tag") value)
+  let live : PermRecord :=
+    { name := "Live", linear := true, indices := [("x", Deeds.asset U)]
+      values := [("state", boolTy)]
+      fields := [("storage", boxTy), ("matches", tag "storage" (v "state"))] }
+  let wrapper := live.type [v "x"]
+  let packSig : Sig :=
+    { generic := [("x", .ty (Deeds.asset U)), ("a", .ty boolTy), ("b", .ty boolTy)]
+      needs := [{ name := "owned", ty := boxTy, perm := true },
+                { name := "proof", ty := tag "owned" (v "a") }]
+      ret := .owned .bool, gives := [("out", wrapper)] }
+  let unpackSig : Sig :=
+    { generic := [("x", .ty (Deeds.asset U)), ("b", .ty boolTy)]
+      needs := [{ name := "incoming", ty := wrapper, perm := true }]
+      ret := .owned .bool, gives := [("out", boxTy),
+        ("same", tag "out" (if stale then v "b" else .field (v "incoming") "state"))] }
+  let body : S := if opening then
+      .erasedCall ["returned", "witness"] {callee := .fn "Live::open", indices := [v "x"]}
+        [k "incoming"] (retTrue [k "returned", .term (v "witness")])
+    else
+      .erasedCall ["sealed", "stateEq"] {callee := .fn "Live::new", indices := [v "x"]}
+        [.term (v (if stale then "b" else "a")), k "owned", .term (v "proof")]
+        (retTrue [k "sealed"])
+  { name, expect, records := [live], impls := [], sig := if opening then unpackSig else packSig, body }
+
+/-- A full slot must contain the advertised payload. The right tag
+alone cannot justify a different value. -/
+def certifiedPayload (name : String) (stale : Bool) (expect : String) : TraitCase :=
+  let shape := slotShape boolTy "Slot"
+  let payload (r : String) (t : KTm) :=
+    KTy.ty (eq (.shapeTy shape) (.field (v r) "slot") (.variant shape "Full" (.ofList [t])))
+  let store : PermRecord :=
+    { name := "Store", linear := true, values := [("slot", .shapeTy shape)] }
+  let live : PermRecord :=
+    { name := "Live", linear := true, values := [("state", boolTy)]
+      fields := [("storage", store.type []), ("full", payload "storage" (v "state"))] }
+  let sig : Sig :=
+    { generic := [("a", .ty boolTy), ("b", .ty boolTy)]
+      needs := [{name := "owned", ty := store.type [], perm := true},
+                {name := "evidence", ty := payload "owned" (v "a")}]
+      ret := .owned .bool, gives := [("out", live.type [])] }
+  let body : S := .erasedCall ["sealed", "eqn"] {callee := .fn "Live::new"}
+    [.term (v (if stale then "b" else "a")), k "owned", .term (v "evidence")] (retTrue [k "sealed"])
+  {name, expect, impls := [], sig, body, records := [store, live]}
+
+/-- Hold the address index fixed. Even a proof of address equality
+does not authorize changing the suppressed cell index. -/
+def cellReceipt (name which expect : String) : TraitCase :=
+  let store : PermRecord :=
+    { name := "Store", linear := true, indices := [("id", c "CellId"), ("addr", c "Addr")]
+      values := [("slot", boolTy)] }
+  let addrAt x := apps (c "Ptr.addr") [boolTy, v x]
+  let receipt x := store.type [cellAt x, addrAt "p"]
+  let sig : Sig :=
+    { generic := [("p", .ty ptrSnap), ("q", .ty ptrSnap)]
+      needs := [{ name := "owned", ty := receipt "p", perm := true },
+                { name := "same", ty := .ty (eq (c "Addr") (addrAt "p") (addrAt "q")) }]
+      ret := .owned .bool, gives := [("out", receipt which)] }
+  { name, expect, impls := [], sig, body := retTrue [k "owned"], records := [store] }
+
+/-- State in a permission field survives projection from the runtime
+owner. A second owner of the same type need not have that state. -/
+def receiptField (name rhs expect : String) : TraitCase :=
+  let r : PermRecord := { name := "Receipt", linear := true, values := [("saved", boolTy)] }
+  let holder : StructDecl :=
+    { name := "Holder", linear := true, fields := [("receipt", .logical (r.type []))] }
+  let h : Ty := .named "Holder" [] []
+  let read x := KTm.field (.field (v x) "receipt") "saved"
+  let sig : Sig :=
+    { params := [("a", .shr, h), ("b", .shr, h)], ret := .owned .bool
+      gives := [("same", .ty (eq boolTy (read "a") (read rhs)))] }
+  let body := retTrue [.term (apps (c "Eq.refl" [1]) [boolTy, read "a"])]
+  { name, expect, impls := [], sig, body, records := [r], structs := [holder] }
+
+/-- The evidence in a permission can depend on a runtime sibling.
+The outer index and the inner saved value must come from one owner. -/
+def indexedReceipt (name rhs expect : String) : TraitCase :=
+  let r : PermRecord :=
+    { name := "Receipt", linear := true, indices := [("row", boolTy)], values := [("saved", boolTy)]
+      fields := [("same", .ty (eq boolTy (v "saved") (v "row")))] }
+  let holder : StructDecl :=
+    { name := "Holder", linear := true,
+      fields := [("key", .bool), ("receipt", .logical (r.type [v "key"]))] }
+  let h : Ty := .named "Holder" [] []
+  let read f := KTm.field (.field (v "a") "receipt") f
+  let sig : Sig :=
+    { params := [("a", .shr, h), ("b", .shr, h)], ret := .owned .bool
+      gives := [("same", .ty (eq boolTy (read "saved") (.field (v rhs) "key")))] }
+  { name, expect, impls := [], sig, body := retTrue [.term (read "same")],
+    records := [r], structs := [holder] }
+
+/-- Packing compares a permission with the declared field at the
+actual sibling value, including reduction of the saved index. -/
+def packReceipt (name rhs expect : String) : TraitCase :=
+  let r : PermRecord := { name := "Receipt", linear := true, indices := [("row", boolTy)] }
+  let holder : StructDecl :=
+    { name := "Holder", linear := true,
+      fields := [("key", .bool), ("receipt", .logical (r.type [v "key"]))] }
+  let h : Ty := .named "Holder" [] []
+  let saved := KTm.app (.lam boolTy (.bound 0)) (v rhs)
+  let sig : Sig :=
+    { params := [("a", .val, .bool), ("b", .val, .bool)], ret := .owned h
+      needs := [{name := "ticket", ty := r.type [saved], perm := true}] }
+  let p : Place KTm KTy := .loc "holder"
+  let body := Stmt.var "holder" h <| .unpack p <|
+    .assign (.field p "key") (.use (.copy (.loc "a"))) <|
+    .put (.field p "receipt") "ticket" <| .pack p [] <| .ret (.move p) []
+  { name, expect, impls := [], sig, body, records := [r], structs := [holder] }
+
+/-- A proof-only receipt has no observable state beyond its indices.
+Reading even that snapshot checks the binding before constructing
+the unique empty value. A stateful receipt keeps its actual fields. -/
+def receiptEquality (name : String) (stateful : Bool) (rhs expect : String) : TraitCase :=
+  let r : PermRecord :=
+    { name := "Receipt", linear := true
+      indices := [("id", boolTy)]
+      values := if stateful then [("value", boolTy)] else []
+      fields := [("evidence", .ty (eq boolTy (v "id") (v "id")))] }
+  let shape := r.shape [v "id"]
+  let state := KTm.shapeTy shape
+  let read := fun x => if stateful then v x else KTm.letE state (v x) (.record shape .nil)
+  let sig : Sig :=
+    { generic := [("id", .ty boolTy)]
+      needs := [{name := "a", mode := .shr, ty := r.type [v "id"], perm := true},
+                {name := "b", mode := .shr, ty := r.type [v "id"], perm := true}]
+      ret := .owned .bool, gives := [("same", .ty (eq state (read "a") (read rhs)))] }
+  let body := retTrue [.term (apps (c "Eq.refl" [1]) [state, read "a"])]
+  {name, expect, impls := [], sig, body, records := [r]}
+
+/-- A deed depends on both its record's index and current value.
+A successful shared read still permits a later owned open. -/
+def readDeedField (name expect : String) (field : String := "authority")
+    (assetName : String := "id") (old moved : Bool := false) : TraitCase :=
+  let r : PermRecord :=
+    { name := "Stamp", linear := true, indices := [("id", Deeds.asset U)]
+      values := [("value", boolTy)], fields := [("authority", deedOf (v "id") (v "value"))] }
+  let state := KTm.field (v "receipt") "value"
+  let sig : Sig :=
+    { generic := [("id", .ty (Deeds.asset U)), ("other", .ty (Deeds.asset U))]
+      needs := [{name := "receipt", ty := r.type [v "id"], perm := true}]
+      ret := .owned .bool, gives := [("out", deedOf (v "id") state)] }
+  let read (rest : S) := Stmt.erasedCall ["valid"]
+    (rule "validate" [v assetName, if old then no else state])
+    [.place (.field (.loc "receipt") field) false] rest
+  let unpack (rest : S) := Stmt.erasedCall ["d"]
+    {callee := .fn "Stamp::open", indices := [v "id"]} [k "receipt"] rest
+  let result := retTrue [k "d"]
+  let body := if moved then unpack (read result) else read (unpack result)
+  {name, expect, impls := [], sig, body, records := [r]}
+
+/-- The child and the parent are two uses of the same permission.
+Only two shared uses can coexist. -/
+def deedAndParent (name : String) (mode : Mode) (expect : String) : TraitCase :=
+  let loan : Sig :=
+    { erased := true, generic := [("x", .ty (Deeds.asset U))]
+      needs := [{name := "d", mode := .shr, ty := deedOf (v "x") star, perm := true},
+                {name := "r", mode, ty := boxTy, perm := true}]
+      ret := .owned (.tuple []) }
+  let sig : Sig :=
+    { generic := loan.generic, needs := [{name := "owner", ty := boxTy, perm := true}]
+      ret := .owned .bool }
+  let body := Stmt.erasedCall [] {callee := .fn "useBoth", indices := [v "x"]}
+    [.place (.field (.loc "owner") "d") false, .perm "owner" mode] (retTrue [])
+  { name, expect, impls := [], sig, body, fns := [("useBoth", loan)]
+    bodies := [("useBoth", retUnit [])] }
+
+/-- A stored snapshot is duplicable and the owned field is linear.
+The equation checked at construction comes back with the field.
+A different receipt at the same index cannot supply that equation. -/
+def savedInner (name : String) (opening stale : Bool) (expect : String) : TraitCase :=
+  let ty := KTm.shapeTy (box.shape [v "x"])
+  let agree (a b : KTm) := KTy.ty (eq ty a b)
+  let r : PermRecord :=
+    { name := "Envelope", linear := true, indices := [("x", Deeds.asset U)]
+      values := [("saved", ty)]
+      fields := [("held", boxTy), ("same", agree (v "held") (v "saved"))] }
+  let wrapper := r.type [v "x"]
+  let shared : NeedsParam KTy := { name := "other", ty := boxTy, mode := .shr, perm := true }
+  let owned : NeedsParam KTy := { name := "owned", ty := if opening then wrapper else boxTy, perm := true }
+  let saved := KTm.field (v "owned") "saved"
+  let sig : Sig :=
+    { generic := [("x", .ty (Deeds.asset U))]
+      needs := [owned, shared], ret := .owned .bool
+      gives := if opening then [("child", boxTy),
+        ("proof", agree (v "child") (if stale then v "other" else saved))] else [("out", wrapper)] }
+  let body := if opening then
+      Stmt.erasedCall ["child", "h"] {callee := .fn "Envelope::open", indices := [v "x"]}
+        [k "owned"] (retTrue [k "child", .term (v "h")])
+    else Stmt.erasedCall ["out", "state"] {callee := .fn "Envelope::new", indices := [v "x"]}
+        [.term (v (if stale then "other" else "owned")), k "owned", .term (refl ty (v "owned"))]
+        (retTrue [k "out"])
+  {name, expect, impls := [], sig, body, records := [r]}
+
+/-- A borrowed permission record exposes its *own* saved state to
+the callee. The two children of the same type may disagree. -/
+def borrowInner (name expect : String) (field : String := "held")
+    (linked : Bool := true) (stale : Bool := false) (assetName : String := "x")
+    (runtime : Bool := false) : TraitCase :=
+  let ty := KTm.shapeTy (box.shape [v "x"])
+  let agree (a b : KTm) := KTy.ty (eq ty a b)
+  let r : PermRecord :=
+    { name := "Envelope", linear := true, indices := [("x", Deeds.asset U)]
+      values := [("saved", ty), ("old", ty)]
+      fields := [("held", boxTy), ("second", boxTy)] ++
+        if linked then [("same", agree (v "held") (v "saved"))] else [] }
+  let tag (t : KTm) := KTm.field t "tag"
+  let reports (t : KTm) := KTy.ty (eq boolTy (tag t) (tag t))
+  let loan : Sig :=
+    { erased := !runtime, generic := [("x", .ty (Deeds.asset U))]
+      needs := [{name := "b", mode := .shr, ty := boxTy, perm := true}]
+      ret := .owned (if runtime then .bool else .tuple []), gives := [("seen", reports (v "b"))] }
+  let saved := KTm.field (v "owner") (if stale then "old" else "saved")
+  let sig : Sig :=
+    { generic := loan.generic ++ [("other", .ty (Deeds.asset U))]
+      needs := [{name := "owner", ty := r.type [v "x"], mode := .shr, perm := true}]
+      ret := .owned .bool, gives := [("seen", reports saved)] }
+  let target : Target KTm KTy := {callee := .fn "read", indices := [v assetName]}
+  let args : List (LArg KTm KTy) := [.place (.field (.loc "owner") field) false]
+  let result := retTrue [.term (v "proof")]
+  let body := if runtime then Stmt.var "out" .bool
+      (.assign (loc "out") (.call target [] args ["proof"] []) result)
+    else Stmt.erasedCall ["proof"] target args result
+  let give : List (LArg KTm KTy) := [.term (refl boolTy (tag (v "b")))]
+  { name, expect, impls := [], sig, body, records := [r], fns := [("read", loan)]
+    bodies := [("read", if runtime then retTrue give else retUnit give)] }
+
+/-- A borrowed record carries its proof about its own stored state.
+The caller deliberately uses the field name as an index variable. -/
+def certifiedBorrow (name field source index expect : String) (nested := false) : TraitCase :=
+  let ty := if nested then KTm.shapeTy (.record "Child" (.ofList [("live", .scalar boolTy)])) else boolTy
+  let tag (t : KTm) := if nested then KTm.field t "live" else t
+  let r : PermRecord :=
+    { name := "Certified", linear := true, indices := [("wanted", boolTy)]
+      values := [("tag", ty)]
+      fields := [("evidence", .ty (eq boolTy (tag (v "tag")) (v "wanted")))] }
+  let sig : Sig :=
+    { generic := [("tag", .ty boolTy), ("other", .ty boolTy)]
+      needs := [{name := "a", mode := .shr, ty := r.type [v "tag"], perm := true},
+                {name := "b", mode := .shr, ty := r.type [v "tag"], perm := true}]
+      ret := .owned .bool
+      gives := [("same", .ty (eq boolTy (tag (.field (v source) "tag")) (v index)))] }
+  {name, expect, impls := [], sig, body := retTrue [.term (.field (v "a") field)], records := [r]}
+
+/-- The exact charter implementation is part of a deed index even
+when another implementation has the same carrier. -/
+def borrowCarrier (name witness expect : String) : TraitCase :=
+  let C := v "C"
+  let w := v "w"
+  let r : PermRecord :=
+    { name := "Receipt", linear := true
+      indices := [("C", .sort 1), ("w", Deeds.charter C), ("id", Deeds.asset C)]
+      values := [("stake", C)]
+      fields := [("held", Deeds.deed C w (v "id") (v "stake"))] }
+  let sig : Sig :=
+    { generic := [("C", .ty (.sort 1)), ("w", .ty (Deeds.charter C)),
+                  ("other", .ty (Deeds.charter C)), ("id", .ty (Deeds.asset C))]
+      needs := [{name := "r1", mode := .shr, ty := r.type [C, w, v "id"], perm := true}]
+      ret := .owned .bool
+      gives := [("out", .ty (Deeds.valid C w (.field (v "r1") "stake")))] }
+  let body := Stmt.erasedCall ["valid"]
+    {callee := .fn "Deed::validate", indices := [C, v witness, v "id", .field (v "r1") "stake"]}
+    [.place (.field (.loc "r1") "held") false] (retTrue [.term (v "valid")])
+  {name, expect, impls := [], sig, body, records := [r]}
+
+def wrappedCases : List TraitCase := [
+  packReceipt "pack reduces a permission index at the stored key" "a" "ok",
+  packReceipt "pack rejects a different key after reduction" "b" "core.check.pack",
+  indexedReceipt "a permission proof refers to its owner's key" "a" "ok",
+  indexedReceipt "a permission proof cannot borrow another key" "b" "core.check.join",
+  receiptField "a runtime owner retains its permission state" "a" "ok",
+  receiptField "a different owner has its own permission state" "b" "core.check.join",
+  borrowCarrier "a borrowed deed keeps its generic charter witness" "w" "ok",
+  borrowCarrier "a borrowed deed rejects a different charter on the same carrier" "other" "core.check.call",
+  certifiedBorrow "a borrowed proof can read a saved child" "evidence" "a" "tag" "ok" true,
+  certifiedBorrow "a saved child proof cannot certify its sibling" "evidence" "b" "tag" "core.check.join" true,
+  certifiedBorrow "a borrowed record carries evidence about its state" "evidence" "a" "tag" "ok",
+  certifiedBorrow "borrowed evidence belongs to its own state" "evidence" "b" "tag" "core.check.join",
+  certifiedBorrow "borrowed evidence keeps the supplied index" "evidence" "a" "other" "core.check.join",
+  certifiedBorrow "a borrowed value cannot serve as evidence" "tag" "a" "tag" "core.check.join",
+  borrowInner "a runtime call reads the owned child" "ok" (runtime := true),
+  borrowInner "a runtime call rejects a sibling equation" "core.check.call" (field := "second") (runtime := true),
+  borrowInner "a borrowed child exposes its saved snapshot" "ok",
+  borrowInner "a saved description without its equation cannot stand for a child" "core.check.call" (linked := false),
+  borrowInner "a sibling equation cannot authorize a child" "core.check.call" (field := "second"),
+  borrowInner "a shared child retains its asset" "core.check.call" (assetName := "other"),
+  borrowInner "a shared child cannot supply an unrelated snapshot" "core.check.join" (stale := true),
+  savedInner "a wrapper records its owned child snapshot" false false "ok",
+  savedInner "a wrapper cannot record a different child" false true "core.check.call",
+  savedInner "an opened child retains its own snapshot" true false "ok",
+  savedInner "an opened child is not a different receipt" true true "core.check.join",
+  deedAndParent "a deed and its parent can both be read" .shr "ok",
+  deedAndParent "a deed loan blocks moving its parent" .val "core.check.call",
+  deedAndParent "a deed loan blocks exclusive access to its parent" .mut "core.check.call",
+  readDeedField "a borrowed deed leaves its parent available" "ok",
+  readDeedField "a deed field keeps its asset" "core.check.call" (assetName := "other"),
+  readDeedField "a deed field keeps its state" "core.check.call" (old := true),
+  readDeedField "a state field grants no deed" "core.check.call" (field := "value"),
+  readDeedField "an opened record cannot lend a deed" "core.ctx" (moved := true),
+  receiptEquality "agreement of proof-only receipts" false "b" "ok",
+  receiptEquality "agreement still checks a missing receipt" false "gone" "core.check.join",
+  receiptEquality "agreement of a snapshot with itself" true "a" "ok",
+  receiptEquality "agreement needs evidence for different snapshots" true "b" "core.check.join",
+  certifiedPayload "a wrapper keeps the exact full payload" false "ok",
+  certifiedPayload "a wrapper rejects a different full payload" true "core.check.call",
+  cellReceipt "a wrapper keeps the logical cell" "p" "ok",
+  cellReceipt "a wrapper cannot change cell at equal addresses" "q" "core.check.call",
+  certifiedBox "a wrapper accepts proof of its stored state" false false "ok",
+  certifiedBox "a wrapper rejects proof of another state" false true "core.check.call",
+  certifiedBox "a wrapper opens with proof of its state" true false "ok",
+  certifiedBox "a wrapper cannot prove an unrelated state" true true "core.check.join",
+  { name := "a wrapper cannot hide a snapshot as proof", expect := "core.syntax.decls",
+    records := [{ name := "Wrong", fields := [("proof", .snap (.scalar boolTy))] }],
+    impls := [], sig := addressSig, body := retTrue [] },
+  { name := "a wrapper cannot hide data as proof", expect := "core.syntax.decls",
+    records := [{ name := "Wrong", fields := [("proof", .ty boolTy)] }],
+    impls := [], sig := addressSig, body := retTrue [] },
+  linearWrapper "a wrapper declared linear keeps its ticket" true true true "ok",
+  linearWrapper "a wrapper can discard a discardable field" true false false "ok",
+  linearWrapper "a wrapper cannot hide a linear ticket" true false true "core.syntax.decls",
+  linearWrapper "a wrapper cannot hide an opaque token" false false false "core.syntax.decls",
+  wrappedBox "a wrapper returns its inner permission" false false "ok",
+  wrappedBox "a wrapper keeps its inner asset" true false "core.check.call",
+  wrappedBox "a wrapper opens only once" false true "core.check.call"]
+
+/-- A record carries both type identity and snapshot. Substituting
+only the latter would authorize an unrelated cell of the same width. -/
+def storageArgument (name : String) (received wanted : Ty) (expect : String) : TraitCase :=
+  let r : PermRecord :=
+    { name := "Storage", linear := true
+      indices := [(identityName "A", .sort 1), ("A", .sort 1), ("id", c "Nat")]
+      values := [("value", v "A")] }
+  let need (t : Ty) (snap : KTm) : NeedsParam KTy :=
+    { name := "s", mode := .shr, perm := true
+      ty := r.type [(permissionIdentity t).getD (.unrepresented "identity"), snap, .nat 1] }
+  let sig : Sig := { typeParams := [{ name := "T", maybeLinear := true }]
+                     needs := [need (.param "T") (v "T")], ret := .owned .bool }
+  let me : Sig := { needs := [need received (intTy 64 false)], ret := .owned .bool }
+  let body : S := .var "x" .bool (.assign (loc "x")
+    (.call {callee := .fn "read", types := [wanted]} [] [.perm "s" .shr] [] [])
+    (.ret (.copy (loc "x")) []))
+  { name, expect, records := [r], impls := [], sig := me, body, fns := [("read", sig)]
+    bodies := [("read", retTrue [])] }
+
+/-- The same abstract function runs in the source interpreter and after
+both shared and specialized erasure. The second proof names an equation
+about the payload, which cannot establish fullness. -/
+def partibleRoundTrip (name h expect : String) (loan : Option Bool := none) : TraitCase :=
+  let t : Ty := .param "T"
+  let a : Ty := .assoc partibleTrait "Partial" [t] []
+  let tr : TraitDecl :=
+    { name := partibleTrait, assocs := ["Partial"]
+      interface := .lam (.sort 1) (.lam (.sort 1) boolTy) }
+  let d := {slotDecl true with name := "std::partial::Slot"}
+  let i : Impl :=
+    { ty := u32, trait := partibleTrait, witness := star
+      assocTys := [("Partial", .named d.name [u32] [])] }
+  let sig : Sig :=
+    { typeParams := [{name := "T", maybeLinear := true, bounds := [{trait := partibleTrait}]}]
+      params := [("x", .val, t)], ret := .owned t }
+  let endProof := match loan with
+    | some true => "%7"
+    | some false => "%1"
+    | none => h
+  let finish : S := .var "out" t (.assign (loc "out")
+    (.partible (.move (loc "staged")) t (some (v endProof))) (.ret (.move (loc "out")) []))
+  let finish : S := match loan with
+    | none => finish
+    | some ex => .view "b" ex (loc "staged") t (v h) [] (.release "b" [] finish)
+  let convert : S := .var "staged" a (.assign (loc "staged")
+    (.partible (.move (loc "x")) a none) finish)
+  let call : S := .var "r" u32 (.assign (loc "r")
+    (.call {callee := .fn "convert", types := [u32]} [.val (u32c 12)] [] [] [])
+    (.ret (.copy (loc "r")) []))
+  { name, expect, traits := [tr], enums := [d], impls := [i]
+    fns := [("convert", sig)], bodies := [("convert", convert)]
+    sig := {ret := .owned u32}, body := call }
+
+/-- The caller has to prove the specialized tag. The callee knows
+only its own parameter and the evidence named by the contract. -/
+def abstractFull (name : String) (full : Bool) (expect : String) : TraitCase :=
+  let base := partibleRoundTrip name "%1" expect
+  let t : Ty := .param "T"
+  let a : Ty := .assoc partibleTrait "Partial" [t] []
+  let pred := v (assocName "T" partibleTrait "Partial" ++ "::full")
+  let convert : S := .var "out" t (.assign (loc "out")
+    (.partible (.move (loc "staged")) t (some (v "h"))) (.ret (.move (loc "out")) []))
+  let sig : Sig :=
+    { typeParams := [{name := "T", maybeLinear := true, bounds := [{trait := partibleTrait}]}]
+      params := [("staged", .val, a)], ret := .owned t
+      needs := [{name := "h", ty := .ty (.app pred (v "staged"))}] }
+  let slots : Ty := .named "std::partial::Slot" [u32] []
+  let init : RVal KTm KTy := if full then .variant slots "Full" [u32c 12] [] else .variant slots "Empty" [] []
+  let call : S := .var "r" u32 (.assign (loc "r")
+    (.call {callee := .fn "convert", types := [u32]} [.val (.move (loc "p"))]
+      [.term (refl boolTy (c "Bool.true"))] [] []) (.ret (.copy (loc "r")) []))
+  { base with fns := [("convert", sig)], bodies := [("convert", convert)]
+              body := .var "p" slots (.assign (loc "p") init call) }
+
+/-- Constructing an associated companion gives only its empty
+snapshot. The same parameter's opened value cannot be discarded. -/
+def abstractEmpty (name : String) (useWhole opened : Bool) (expect : String) : TraitCase :=
+  let t := partibleRoundTrip name "%1" expect
+  let a : Ty := .assoc partibleTrait "Partial" [.param "T"] []
+  let dest := if useWhole then CTy.param "T" else a
+  let op : RVal KTm KTy := if opened then .partible (.move (loc "x")) a none else .partialEmpty dest
+  let ret : S := if opened then .ret (u32c 12) [] else .ret (.move (loc "x")) []
+  let body : S := .var "p" dest (.assign (loc "p") op (.endE "p" ret))
+  let fns := if opened then t.fns.map (fun (n, f) => (n, { f with ret := .owned u32 })) else t.fns
+  { t with fns, bodies := [("convert", body)] }
+
+/-- A floating-point leaf may use the generic conversion with its
+own opaque snapshot. The witness must still name the right payload. -/
+def floatLeaf (name : String) (w payload : Nat) (expect : String) : TraitCase :=
+  let t := partibleRoundTrip name "%1" expect
+  let i : Impl :=
+    { ty := .float w, trait := partibleTrait, witness := star
+      assocTys := [("Partial", .named "std::partial::Slot" [.float payload] [])] }
+  let sig : Sig := {params := [("a", .val, .float w)], ret := .owned (.float w)}
+  let call : S := .var "r" (.float w) (.assign (loc "r")
+    (.call {callee := .fn "convert", types := [.float w]} [.val (.copy (loc "a"))] [] [] [])
+    (.ret (.copy (loc "r")) []))
+  {t with impls := i :: t.impls, fns := t.fns ++ [("pass", sig)], bodies := t.bodies ++ [("pass", call)]}
+
+/-- Read back an array field after replacing the record through its
+view. An unrelated record with the same fields has no such authority. -/
+def recordView (name : String) (designated : Bool) (h expect : String) : TraitCase :=
+  let d := {slotDecl true with name := "std::partial::Slot"}
+  let tr : TraitDecl :=
+    { name := partibleTrait, assocs := ["Partial"]
+      interface := .lam (.sort 1) (.lam (.sort 1) boolTy) }
+  let a := CTy.array u32 (.lit 2)
+  let slots := CTy.array (.named d.name [u32] []) (.lit 2)
+  let stage : StructDecl := {name := "Stage", fields := [("row",slots)], plain := true}
+  let whole : StructDecl := {name := "Whole", fields := [("row",a)], plain := true}
+  let s : Ty := .named "Stage" [] []
+  let t : Ty := .named "Whole" [] []
+  let i : Impl :=
+    { ty := t, trait := partibleTrait, witness := star, assocTys := [("Partial",s)] }
+  let read : S := .var "out" u32 (.assign (loc "out") (.use (.copy
+    (.elem (.field (loc "q") "row") (ixc 1) (embed (numeralLe 2 2)))))
+    (.release "q" [] (.ret (.copy (loc "out")) [])))
+  let again := Stmt.view "q" false (loc "p") t (v h) [] read
+  let write := Stmt.clear (loc "b") (.assign (loc "b")
+    (.struct t [("row",.copy (loc "new"))] []) (.release "b" [] again))
+  let view := Stmt.view "b" true (loc "p") t (v "%1") [] write
+  let init := Stmt.var "p" s (.assign (loc "p") (.struct s [("row",.move (loc "slots"))] []) view)
+  let body := withArray 2 (.array u32 [u32c 7, u32c 8]) (.var "slots" slots
+    (.assign (loc "slots") (.slotArray (.copy (loc "a")) slots none)
+      (.var "new" a (.assign (loc "new") (.array u32 [u32c 3, u32c 12]) init))))
+  { name, expect, traits := [tr], enums := [d], structs := [stage, whole]
+    impls := if designated then [i] else []
+    sig := {ret := .owned u32}, body }
+
+/-- A borrowed slice has a dynamic bound. Its caller supplies each
+tag at exactly that bound, even when the body only reads the length. -/
+def sliceView (name : String) (ex : Bool) (want expect : String) : TraitCase :=
+  let d := {slotDecl true with name := "std::partial::Slot"}
+  let t : Ty := .slice (.named d.name [u32] [])
+  let A := intTy 32 false
+  let E := Shape.asType (some (slotShape A d.name))
+  let xs := seqList E (sliceRange 64 E) (v "s")
+  let x := apps (c "List.get") [E, xs, .bound 1, .bound 0]
+  let tag := match slotIs A x want d.name with
+    | .ty t => t
+    | _ => c "False"
+  let full := KTm.pi (c "Nat") (.pi (natLt (.bound 0) (listLen E xs)) tag)
+  let body : S := .view "b" ex (loc "s") (.slice u32) (v "h") []
+    (.var "n" usz (.assign (loc "n") (.len (loc "b"))
+      (.release "b" [] (.ret (.copy (loc "n")) []))))
+  { name, expect, enums := [d], body
+    sig := { params := [("s", if ex then .mut else .shr, t)]
+             needs := [{name := "h", ty := .ty full}], ret := .owned usz } }
 
 def unionCases : List TraitCase :=
   let readSig (want : String) : Sig :=
@@ -2496,7 +3060,59 @@ def unionCases : List TraitCase :=
       needs := [{ name := "h", ty := slotIs (.var "T") (v "s") "Full" }], ret := .owned (.param "T") }
   let case_ (name : String) (decl : EnumDecl) (sig : Sig) (body : S) (expect : String) : TraitCase :=
     { name, enums := [decl], fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], sig, body, expect }
-  [ case_ "a union's variant fixed by select, its payload read" (slotDecl true) (readSig "Full")
+  let roundTrip (name h expect : String) : TraitCase :=
+    let a := CTy.array u32 (.lit 2)
+    let slots := CTy.array (slot u32) (.lit 2)
+    let out : S := .ret (.copy (.elem (loc "r") (ixc 1) (embed (numeralLe 2 2)))) []
+    let finish : S := .var "r" a (.assign (loc "r")
+      (.slotArray (.move (loc "s")) a (some (v h))) out)
+    let body := withArray 2 (.array u32 [u32c 7, u32c 12]) (.var "s" slots
+      (.assign (loc "s") (.slotArray (.copy (loc "a")) slots none) finish))
+    case_ name (slotDecl true) { ret := .owned u32 } body expect
+  let loan (name : String) (ex : Bool) (h : String) (conflict : Bool) (expect : String) : TraitCase :=
+    let a := CTy.array u32 (.lit 2)
+    let slots := CTy.array (slot u32) (.lit 2)
+    let elt := fun x => Place.elem (loc x) (ixc 1) (embed (numeralLe 2 2))
+    let finish : S := .var "r" a (.assign (loc "r")
+      (.slotArray (.move (loc "s")) a (some (v (if ex then "%7" else "%1"))))
+      (.ret (.copy (elt "r")) []))
+    let release := Stmt.release "b" [] finish
+    let body : S :=
+      if conflict then .hold "other" true (loc "s") [] (.release "other" [] release)
+      else if ex then .clear (loc "b") (.assign (loc "b") (.array u32 [u32c 7, u32c 12]) release)
+      else .var "v" u32 (.assign (loc "v") (.use (.copy (elt "b"))) (.release "b" [] (.ret (.copy (loc "v")) [])))
+    let prog := withArray 2 (.array u32 [u32c 7, u32c 8]) (.var "s" slots
+      (.assign (loc "s") (.slotArray (.copy (loc "a")) slots none)
+        (.view "b" ex (loc "s") a (v h) [] body)))
+    case_ name (slotDecl true) { ret := .owned u32 } prog expect
+  [ storageArgument "storage accepts its exact integer type" (.int 64 false false) (.int 64 false false) "ok",
+    storageArgument "storage rejects same width usize" (.int 64 false false) (.int 64 false true) "core.check.call",
+    abstractFull "full contract accepts the matching tag" true "ok",
+    abstractFull "full contract rejects an empty argument" false "core.check.call",
+    abstractEmpty "empty companion may end" false false "ok",
+    abstractEmpty "empty companion cannot construct a payload" true false "core.check.trait",
+    abstractEmpty "empty companion does not authorize ending an opened value" false true "core.check.end",
+    floatLeaf "floating leaf preserves single precision" 32 32 "ok",
+    floatLeaf "floating leaf preserves double precision" 64 64 "ok",
+    floatLeaf "floating leaf rejects a different width" 64 32 "core.check.trait",
+    partibleRoundTrip "abstract shared view keeps the payload" "%1" "ok" (some false),
+    partibleRoundTrip "abstract mutable view restores fullness" "%1" "ok" (some true),
+    partibleRoundTrip "abstract view requires fullness" "%2" "core.check.select" (some true),
+    sliceView "shared slice view reads its length" false "Full" "ok",
+    sliceView "mutable slice view restores its elements" true "Full" "ok",
+    sliceView "slice view rejects empty elements" true "Empty" "core.check.select",
+    recordView "record view restores the final field" true "%7" "ok",
+    recordView "record view rejects a lookalike" false "%7" "core.check.select",
+    recordView "record view rejects stale fullness" true "%1" "core.check.select",
+    loan "mutable array view restores the changed payload" true "%1" false "ok",
+    loan "shared array view reads the original payload" false "%1" false "ok",
+    loan "array view requires fullness" true "%2" false "core.check.select",
+    loan "array view excludes a competing hold" false "%1" true "core.check.apart",
+    partibleRoundTrip "abstract conversion keeps the payload" "%1" "ok",
+    partibleRoundTrip "abstract conversion requires fullness" "%2" "core.check.select",
+    roundTrip "slot array conversion preserves element order" "%1" "ok",
+    roundTrip "slot array conversion needs fullness evidence" "%2" "core.check.select",
+    case_ "a union's variant fixed by select, its payload read" (slotDecl true) (readSig "Full")
       (.select (loc "s") "Full" (v "h") read) "ok",
     case_ "a union's payload read with no variant fixed" (slotDecl true) (readSig "Full") read
       "core.check.select",
@@ -2523,6 +3139,23 @@ def unionCases : List TraitCase :=
         (.assign (loc "u") (.call { callee := .fn "drop", types := [slot (.param "T")] } [.val (.move (loc "s"))] [] [] [])
           (.ret (.const .unit) [])))) "core.ctx.drop" ]
 
+/-- A copied argument is a read at the call. The loan comes from
+the other argument. Switching them would lend a local. -/
+def accessorCopyCases : List TraitCase :=
+  let borrow : Sig := { params := [("byValue", .val, .bool), ("place", .shr, .bool)]
+                        ret := .places [(false, .bool)] }
+  let wrapper : Sig := { params := [("x", .val, .bool), ("v", .shr, .bool)]
+                         ret := .places [(false, .bool)] }
+  let call := fun val src =>
+    Stmt.holdCall "held" { callee := .fn "borrow" }
+      [.val (.copy (loc val)), .shr (loc src)] [] [] [] (.retPlaces [loc "held"] [])
+  let scenario := fun name val src expect => ({
+    name, impls := [], fns := [("borrow", borrow)]
+    bodies := [("borrow", .retPlaces [loc "place"] [])]
+    sig := wrapper, body := call val src, expect } : TraitCase)
+  [scenario "a copy does not root the returned place" "x" "v" "ok",
+   scenario "the borrowed argument must itself be rooted" "v" "x" "core.check.accessor-def"]
+
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
@@ -2530,6 +3163,7 @@ def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
   (cases ++ filledCases ++ arithCases ++ elemCases).map (fun t =>
     (s!"kernel proofs, {t.name}", { P with fns := P.fns ++ [("main", t.sig)], bodies := [("main", t.body)] })) ++
+  wrappedCases.map (fun t => (s!"kernel proofs, {t.name}", traitProgram P t)) ++
   traitCases.map (fun t => (s!"trait members, {t.name}", traitProgram P t)) ++
   staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++
   primCases.map (fun t => (s!"primitive operations, {t.name}", traitProgram P t)) ++
@@ -2543,6 +3177,7 @@ def programs (base : Program) : List (String × Program) :=
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
   replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++
+  accessorCopyCases.map (fun t => (s!"accessor arguments, {t.name}", traitProgram P t)) ++
   unionCases.map fun t => (s!"unions, {t.name}", traitProgram P t)
 
 /-- Each fill case as a program of its own, its function `main`. -/

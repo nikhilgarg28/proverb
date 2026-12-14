@@ -69,9 +69,14 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
                 _ => None,
             };
             let value = value.or_else(|| {
-                (Some(id) == sigs.model_trait && !replaced_model(sigs, store, receiver))
-                    .then(|| structural_model(sigs, store, own, depth, member, receiver))
-                    .flatten()
+                if Some(id) != sigs.model_trait || !arguments.is_empty() {
+                    return None;
+                }
+                if replaced_model(sigs, store.kind(receiver)) {
+                    uniform_model(sigs, store, receiver, name?)
+                } else {
+                    structural_model(sigs, store, own, depth, member, receiver)
+                }
             });
             match value {
                 Some(v) => walk(sigs, store, own, v, depth + 1),
@@ -162,6 +167,48 @@ fn structural_model(
     }
 }
 
+/// An unconstrained Model implementation covering every instantiation
+/// of one declaration, including its logical indices. For instance,
+/// Ref<k, T> has T's model for every k. Require the implementation's
+/// parameters once each in declaration order. A specialized head or
+/// any extra obligation needs ordinary trait selection.
+fn uniform_model(sigs: &Sigs, store: &mut impl Store, receiver: Ty, name: &str) -> Option<Ty> {
+    let Kind::Adt(id, args) = store.kind(receiver) else {
+        return None;
+    };
+    let mut candidates = sigs
+        .impls_of_trait
+        .get(&sigs.model_trait?)?
+        .iter()
+        .map(|i| &sigs.impls[i.0 as usize])
+        .filter_map(|imp| match store.kind(imp.self_ty) {
+            Kind::Adt(head, formal) if head == id => Some((imp, formal)),
+            _ => None,
+        });
+    let (imp, formal) = candidates.next()?;
+    if candidates.next().is_some()
+        || imp.generics.is_empty()
+        || imp.generics.len() != store.len(args)
+        || store.len(formal) != store.len(args)
+        || !imp.bounds.is_empty()
+        || !imp.equalities.is_empty()
+        || imp.generics.iter().enumerate().any(|(i, g)| {
+            store.kind(store.at(formal, i)) != Kind::Param(i as u32)
+                || g.copy
+                || g.logical
+                || g.closed
+                || (g.kind == crate::items::GenericKind::Type && !g.maybe_linear)
+        })
+    {
+        return None;
+    }
+    let ty = imp.associated.iter().find(|a| a.name == name)?.value?;
+    let actual = (0..store.len(args))
+        .map(|i| store.at(args, i))
+        .collect::<Vec<_>>();
+    Some(store.subst(ty, &actual))
+}
+
 /// A part's model: its written `Model` implementation's `M`, else its
 /// structural model, else the projection itself.
 fn model_of(
@@ -175,7 +222,7 @@ fn model_of(
     let model = sigs.model_trait?;
     let args = store.mk_list(&[t]);
     let projection = store.mk(Kind::Associated(model, member, args));
-    if replaced_model(sigs, store, t) {
+    if replaced_model(sigs, store.kind(t)) {
         return Some(walk(sigs, store, own, projection, depth + 1));
     }
     // a part whose model is not known here, as a parameter's, is its
@@ -186,11 +233,11 @@ fn model_of(
 /// Whether some implementation of `Model` is written for the type's head:
 /// the same struct or enum, or the same built-in type. Its structural
 /// model then does not apply.
-fn replaced_model(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
+pub(super) fn replaced_model(sigs: &Sigs, kind: Kind) -> bool {
     let Some(model) = sigs.model_trait else {
         return false;
     };
-    let Some(mine) = model_head(store.kind(t)) else {
+    let Some(mine) = model_head(kind) else {
         return false;
     };
     // among `Model`'s implementations alone (RFC 0056)
@@ -201,7 +248,8 @@ fn replaced_model(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
         .filter_map(|&i| sigs.impls.get(i.0 as usize))
         .any(|imp| {
             imp.application().is_some_and(|a| {
-                a.interface == model && model_head(store.kind(a.receiver)) == Some(mine)
+                a.interface == model
+                    && model_head(crate::ty::Store::kind(&sigs.interner, a.receiver)) == Some(mine)
             })
         })
 }

@@ -1,0 +1,29 @@
+use std::partial::{Slot, finish};
+pub struct Filling<T: Copy> { data: [Slot<T>; 4], len: usize }
+
+impl<T: Copy> Filling<T> {
+    pub fn new() -> (b: Filling<T>)
+        gives(@(b.len === 0usize),
+              @(forall |j: Nat| j < b.len ==> matches!(b.data[j], Slot::Full(_))),
+              @(forall |j: Nat| b.len <= j && j < 4 ==> matches!(b.data[j], Slot::Empty)))
+    { Filling { data: [Slot::Empty; 4], len: 0 } }
+
+    pub fn push(&mut self, x: T)
+        needs(@(self.len < 4usize),
+              @(forall |j: Nat| j < self.len ==> matches!(self.data[j], Slot::Full(_))),
+              @(forall |j: Nat| self.len <= j && j < 4 ==> matches!(self.data[j], Slot::Empty)))
+        gives(@(final!(self).len === self.len + 1),
+              @(forall |j: Nat| j < self.len + 1 ==> matches!(final!(self).data[j], Slot::Full(_))),
+              @(forall |j: Nat| self.len < j && j < 4 ==> matches!(final!(self).data[j], Slot::Empty)),
+              @(final!(self).data[self.len] === Slot::Full(x)))
+    {
+        let i = self.len;
+        self.data[i].write(x);
+        self.len = i + 1;
+    }
+
+    pub fn complete(self) -> [T; 4]
+        needs(@(self.len === 4usize),
+              @(forall |j: Nat| j < self.len ==> matches!(self.data[j], Slot::Full(_))))
+    { finish<[Slot<T>; 4], [T; 4]>(self.data) }
+}

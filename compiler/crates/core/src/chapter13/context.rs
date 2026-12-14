@@ -233,6 +233,7 @@ pub struct PermVar {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HoldKind {
     Path,
+    View(Ty),
     Accessor {
         inst: Inst,
         finals: Vec<(String, LogicalTy)>,

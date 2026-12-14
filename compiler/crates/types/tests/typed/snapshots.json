@@ -3,7 +3,7 @@
   "paths": [
     "snapshots::P"
   ],
-  "file": 33,
+  "file": 34,
   "node": 9,
   "tys": [
     {
@@ -37,7 +37,7 @@
     "snapshots::same",
     "snapshots::P"
   ],
-  "file": 33,
+  "file": 34,
   "node": 21,
   "tys": [
     {
@@ -74,6 +74,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -149,7 +150,7 @@
     "snapshots::keep",
     "snapshots::P"
   ],
-  "file": 33,
+  "file": 34,
   "node": 72,
   "tys": [
     {
@@ -180,6 +181,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -224,7 +226,7 @@
   "paths": [
     "snapshots::never"
   ],
-  "file": 33,
+  "file": 34,
   "node": 109,
   "tys": [
     "prop"
@@ -240,6 +242,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,
@@ -269,7 +272,7 @@
   "paths": [
     "snapshots::main"
   ],
-  "file": 33,
+  "file": 34,
   "node": 128,
   "tys": [
     {
@@ -287,6 +290,7 @@
       "result": null,
       "gives": [],
       "attrs": {
+        "partial_expansion": false,
         "erased": false,
         "trusted": false,
         "c_abi": false,

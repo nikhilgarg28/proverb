@@ -141,6 +141,15 @@ inductive LArgsOk (erased : Bool) : State Tm LT → Inst Tm LT → List (LArg Tm
           [(v, K.permSnap ((q.after.map (K.subst σ)).getD pv.ty))])
         ((σ.bind q.name pv.snap).bind (finalName q.name) (K.var v)) as qs S2 σ2 ws used pu →
       LArgsOk erased S σ (.perm k .mut :: as) (q :: qs) S2 σ2 ws used ((k, .mut) :: pu)
+  /-- Lending a permission field does not open the record or introduce an owned
+  name. Charge the use against the entire parent in `PermsApart`. -/
+  | recordFieldShr {S S2 σ σ2 k f pv A t q as qs ws used pu} :
+      q.perm = true → q.mode = .shr → S.perms.lookup k = some pv →
+      K.borrowedField pv.ty pv.snap f = some (A, t) → K.conv S.logic [] A (K.subst σ q.ty) →
+      (erased = true → ¬ S.pinned k) → ¬ S.permHeld k true →
+      LArgsOk erased S (σ.bind q.name t) as qs S2 σ2 ws used pu →
+      LArgsOk erased S σ (.place (.field (.loc k) f) false :: as) (q :: qs)
+        S2 σ2 ws used ((k, .shr) :: pu)
   | placeShr {S S2 σ σ2 p rp A t q as qs ws used pu} :
       q.perm = true → q.mode = .shr → PlaceOk K D S p rp (.logical A) (.whole t) →
       S.canRead K rp → K.conv S.logic [] A (K.subst σ q.ty) →
@@ -197,6 +206,22 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
       LArgsOk K D fs.erased S1 σ1 largs fs.needs S2 σ2 lws lused pu →
       ApartAll K S.logic (used ++ lused) us → PermsApart pu →
       Passes S f args largs us fs σ2 S2 (ws ++ lws) (used ++ lused) pu
+
+/-- Uses participate in the call's overlap check. Only the borrowed
+arguments, including each part of a tuple, stay held by the result
+(core.check.accessor). A copied value is read at the call. Its source
+is not one of the roots of a returned place (fn.accessor.origin).
+The remaining uses come from logical place arguments. -/
+def heldArguments : List (Arg Tm LT) → List (RPlace Tm × Mode) → List (RPlace Tm × Mode)
+  | [], used => used.filter (·.2 ≠ .val)
+  | .val (.copy _) :: args, used
+  | .val (.move _) :: args, used => heldArguments args used.tail
+  | .val _ :: args, used => heldArguments args used
+  | .shr _ :: args, used
+  | .mut _ :: args, used => used.take 1 ++ heldArguments args used.tail
+  | .shrs ps :: args, used
+  | .muts ps :: args, used =>
+    used.take ps.length ++ heldArguments args (used.drop ps.length)
 
 /-- The arguments of a `jump`, `continue`, `break` or `return` against
 logical parameters: terms checked by the kernel, permissions passed by value
@@ -419,12 +444,39 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   | array {S S1 U os Ts ts} :
       OperandsOk K D S os Ts ts S1 → (∀ T ∈ Ts, K.convTy S.logic [] T U) →
       RValOk S (.array U os) (.array U (.lit os.length)) (K.array U ts) S1
+  | partialEmpty {S T t} :
+      D.partialEmpty T = some t → RValOk S (.partialEmpty T) T t S
+  | partible {S S1 S2 S3 o T R t r h e full exact pr} :
+      OperandOk K D S o T t S1 →
+      (match pr with
+       | none => D.partible R T (K.var r) t = some (full, exact)
+       | some p => D.partible T R t (K.var r) = some (full, exact) ∧ K.hasType S1.logic p full) →
+      S1.fresh r → S2 = S1.addLogic [(r, K.snap R)] →
+      S2.fresh h → S3 = S2.addLogic [(h, full)] → S3.fresh e →
+      RValOk S (.partible o R pr) R (K.var r) (S3.addLogic [(e, exact)])
+  /-- One-to-one element conversion. The proof is checked before the
+  result snapshot or any of its facts enter the context. -/
+  | slotArray {S S1 S2 S3 o T R t r h e full exact pr} :
+      OperandOk K D S o T t S1 →
+      (match pr with
+       | none => D.slotArray R T (K.var r) t = some (full, exact)
+       | some p => D.slotArray T R t (K.var r) = some (full, exact) ∧ K.hasType S1.logic p full) →
+      S1.fresh r → S2 = S1.addLogic [(r, K.snap R)] →
+      S2.fresh h → S3 = S2.addLogic [(h, full)] → S3.fresh e →
+      RValOk S (.slotArray o R pr) R (K.var r) (S3.addLogic [(e, exact)])
   /-- `[o; n]`: more than one copy needs a `Copy` operand, and no copy at
-  all would lose a value that is not. -/
+  all would lose a value that is not. A payload-free construction
+  can be reproduced independently, even at length zero. -/
   | repeated {S S1 o T t n} :
-      OperandOk K D S o T t S1 → (D.copy T ∨ n = 1) →
-      RValOk S (.repeated o n) (.array T (.lit n)) (K.repeated T t n) S1
+      OperandOk K D S o T t S1 → D.validLength n →
+      (D.copy T ∨ n = .lit 1 ∨ D.emptyConstruction T t) →
+      RValOk S (.repeated o n) (.array T n) (K.repeated T t (K.lenOf n)) S1
   /-- `core.check.len`. -/
+  | constLen {S n} : D.validLength n →
+      RValOk S (.constLen n) (.int D.usize false true) (K.lengthValue n) S
+  | arrayLen {S p rp U n t} :
+      PlaceOk K D S p rp (.array U n) (.whole t) → D.validLength n → S.canRead K rp →
+      RValOk S (.len p) (.int D.usize false true) (K.lengthValue n) S
   | len {S p rp T t} :
       PlaceOk K D S p rp T (.whole t) → T.unsized = true → S.canRead K rp →
       RValOk S (.len p) (.int D.usize false true) (K.len T t) S
@@ -484,6 +536,14 @@ inductive Releases : State Tm LT → String → List String → State Tm LT → 
       S.lookup x = some l → l.content = .whole t →
       Writes K D (S.dropHold x) rp (.whole t) S1 →
       Releases S x [] S1
+  | view {S S1 S2 S3 x h rp l t A r u e full exact} :
+      h ∈ S.holds → h.name = x → h.kind = .view A → h.held = [(rp, .mut)] → Free S x h →
+      S.lookup x = some l → l.content = .whole t →
+      D.slotView A l.ty (K.var r) t = some (full, exact) →
+      S.fresh r → S1 = S.addLogic [(r, K.snap A)] →
+      S1.fresh u → S2 = S1.addLogic [(u, full)] → S2.fresh e →
+      Writes K D ((S2.addLogic [(e, exact)]).dropHold x) rp (.whole (K.var r)) S3 →
+      Releases S x [] S3
   | accessor {S S1 S2 x h l σ σ' finals ws res ts zs} :
       h ∈ S.holds → h.name = x → h.kind = .accessor σ finals ws res → Free S x h →
       S.lookup x = some l → YieldedWhole l.content ts →
@@ -560,7 +620,11 @@ inductive ErasedRVal : RVal Tm LT → Prop
   | variant {T v os ts} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.variant T v os ts)
   | tuple {os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.tuple os)
   | array {T os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.array T os)
+  | partialEmpty {T} : ErasedRVal (.partialEmpty T)
+  | partible {o R pr} : o.noStatic = true → ErasedRVal (.partible o R pr)
+  | slotArray {o R pr} : o.noStatic = true → ErasedRVal (.slotArray o R pr)
   | repeated {o n} : o.noStatic = true → ErasedRVal (.repeated o n)
+  | constLen {n} : ErasedRVal (.constLen n)
   | len {p} : p.noStatic = true → ErasedRVal (.len p)
   | replace {p o} : p.noStatic = true → o.noStatic = true → ErasedRVal (.replace p o)
 
@@ -579,6 +643,7 @@ inductive ErasedBody : Stmt Tm LT → Prop
   | put {p k s} : p.noStatic = true → ErasedBody s → ErasedBody (.put p k s)
   | unpack {p s} : p.noStatic = true → ErasedBody s → ErasedBody (.unpack p s)
   | destruct {p s} : p.noStatic = true → ErasedBody s → ErasedBody (.destruct p s)
+  | repack {p lf s} : p.noStatic = true → ErasedBody s → ErasedBody (.repack p lf s)
   | pack {p ts s} : p.noStatic = true → ErasedBody s → ErasedBody (.pack p ts s)
   | case {o h arms} : o.noStatic = true → (∀ a ∈ arms, ErasedBody a.2.2) →
       ErasedBody (.case o h arms)
@@ -593,6 +658,7 @@ inductive ErasedBody : Stmt Tm LT → Prop
   | endE {x s} : ErasedBody s → ErasedBody (.endE x s)
   | clear {p s} : p.noStatic = true → ErasedBody s → ErasedBody (.clear p s)
   | hold {x e p us s} : p.noStatic = true → ErasedBody s → ErasedBody (.hold x e p us s)
+  | view {x e p T h us s} : p.noStatic = true → ErasedBody s → ErasedBody (.view x e p T h us s)
   | release {x zs s} : ErasedBody s → ErasedBody (.release x zs s)
 
 /-- The signature of an erased function (`fn.erase.signature`): runtime
@@ -608,8 +674,8 @@ def ErasedSig (fs : FnSig Tm LT) : Prop :=
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
-  | .hold _ _ _ _ s | .release _ _ s =>
+  | .repack _ _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .hold _ _ _ _ s | .view _ _ _ _ _ _ s | .release _ _ s =>
     s.callees
   | .assign _ (.call f ..) s => f.callee :: s.callees
   | .assign _ _ s => s.callees
@@ -628,8 +694,8 @@ declarations answer for as for its own type parameters (`Decls`,
 `core.any.open`). -/
 partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
   | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
-  | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
+  | .repack _ _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .hold _ _ _ _ s | .view _ _ _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.openedScope
   | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => b.openedScope ++ s.openedScope
@@ -698,13 +764,18 @@ inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm L
 /-- `core.check.end`, `core.check.return`, `core.check.drop-def`: the
 content may be discarded with no action. It is moved-out, or of a plain
 type, or open with its enclosing obligation consumed and every field so. -/
-inductive Discardable : CTy Tm LT → Content Tm LT → Prop
-  | plain {T c} : D.plain T → Discardable T c
-  | moved {T} : Discardable T .moved
+inductive Discardable (L : List (String × LT)) : CTy Tm LT → Content Tm LT → Prop
+  | partialEmpty {I N ts is t} :
+      D.emptyConstruction (.assoc I N ts is) t →
+      Discardable L (.assoc I N ts is) (.whole t)
+  | emptyArray {T n t} : (D.emptyConstruction (.array T n) t ∨ D.emptyArray L (.array T n) t) →
+      Discardable L (.array T n) (.whole t)
+  | plain {T c} : D.plain T → Discardable L T c
+  | moved {T} : Discardable L T .moved
   /-- `core.any.exit`: with owned access, an open trait value whose payload
   is moved out is moved-out. -/
-  | anyGone {T t U} : Discardable T (.anyOpen .val t U .moved)
-  | opened {T fs} : (∀ e ∈ fs, Discardable e.2.1 e.2.2) → Discardable T (.opened fs false)
+  | anyGone {T t U} : Discardable L T (.anyOpen .val t U .moved)
+  | opened {T fs} : (∀ e ∈ fs, Discardable L e.2.1 e.2.2) → Discardable L T (.opened fs false)
 
 /-- The parameters that must be whole at a return, each with the name of
 its final content. The `self` of a `Drop` implementation's `drop` is not
@@ -762,12 +833,20 @@ def armState (S S1 : State Tm LT) (T : CTy Tm LT) (t : Tm) (h v : String)
       logic := S1.logic ++ armFacts K T t h v Us
       perms := S1.perms ++ armPerms K h Us }
 
+/-- When restoring a permission field, its logical indices can
+refer to a definition of the value in another field. Compare the
+permission in the same context as a transfer at a call. -/
+def FieldMatches (S : State Tm LT) (proofs : List Tm) (A B : CTy Tm LT) : Prop :=
+  K.convTy S.logic proofs A B ∨
+  ∃ X Y, A = .logical X ∧ B = .logical Y ∧ K.isPerm X = true ∧ K.isPerm Y = true ∧
+    K.conv S.logic [] X Y
+
 /-- The judgement `D; J; G; L |- s : R` (chapter 13, "Checking
 statements"); `R` is the current function's signature. -/
 inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `var x: T; s`; never of an unsized type (`core.ctx.unsized`). -/
   | var {J S x T s} :
-      S.fresh x → T.unsized = false →
+      S.fresh x → T.unsized = false → D.validLayout T →
       Checks J (S.addLocal x { ty := T, content := .moved }) s →
       Checks J S (.var x T s)
   /-- `core.check.assign`: the place is moved-out, and assignment never
@@ -874,6 +953,37 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
           (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) false) S1 →
       Checks J S1 s →
       Checks J S (.destruct p s)
+  /-- RFC 0075. Decompose the entire owned array at once. The
+  components use decimal field names only while open. A normal element
+  place still requires a whole array and cannot move out of it. -/
+  | destructArray {J S S1 p rp E n t s} :
+      PlaceOk K D S p rp (.array E (.lit n)) (.whole t) → n ≤ 1024 →
+      S.owned rp → S.canWrite K rp →
+      Writes K D S rp
+        (.opened ((List.range n).map fun i =>
+          (toString i, E, .whole (K.elem (.array E (.lit n)) t
+            (K.lenOf (.lit i)) (K.literalBound i n)))) false) S1 →
+      Checks J S1 s →
+      Checks J S (.destruct p s)
+  /-- A sequence of pure field assignments followed by pack. Only the
+  proof fields named in lf change. Preserve every other field's actual
+  type, including the indices of any permission. -/
+  | repack {J S S1 p rp T cs ob fs ts lf σ s} :
+      PlaceOk K D S p rp T (.opened cs ob) → D.fieldsOf T = some fs →
+      cs.map Prod.fst = fs.map Prod.fst →
+      (cs.filter (fun e => (lf.lookup e.1).isSome)).map Prod.fst = lf.map Prod.fst →
+      Forall₂ (fun (c : String × CTy Tm LT × Content Tm LT) t => c.2.2 = .whole t) cs ts →
+      σ = ({ terms := ((cs.map Prod.fst).zip ts).map fun (f, t) =>
+        (f, (lf.lookup f).getD t) } : Inst Tm LT) →
+      (∀ c ∈ cs, ∀ U, fs.lookup c.1 = some U →
+        match lf.lookup c.1 with
+        | none => FieldMatches K S [] c.2.1 (K.substTy σ U)
+        | some t => ∃ A B, c.2.1 = .logical A ∧ U = .logical B ∧
+          K.isPerm A = false ∧ K.isPerm B = false ∧ K.hasType S.logic t (K.subst σ B)) →
+      S.canWrite K rp →
+      Writes K D S rp (.whole (K.struct T σ.terms)) S1 →
+      Checks J S1 s →
+      Checks J S (.repack p lf s)
   /-- `core.check.pack`: no field is moved-out, and each field's type equals
   its declared type at the fields' values, given the proofs. -/
   | pack {J S S1 p rp T cs ob fs ts proofs s} :
@@ -881,7 +991,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       cs.map Prod.fst = fs.map Prod.fst →
       Forall₂ (fun (c : String × CTy Tm LT × Content Tm LT) t => c.2.2 = .whole t) cs ts →
       (∀ c ∈ cs, ∀ U, fs.lookup c.1 = some U →
-        K.convTy S.logic proofs c.2.1
+        FieldMatches K S proofs c.2.1
           (K.substTy { terms := (cs.map Prod.fst).zip ts } U)) →
       S.canWrite K rp →
       Writes K D S rp (.whole (K.struct T ((cs.map Prod.fst).zip ts))) S1 →
@@ -949,11 +1059,16 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
           payloads := (rp, a.1, K.variant T a.1 ((payloadNames h Us.length).map K.var)) ::
             S2.payloads } a.2) →
       Checks J S (.casePlace ex p h arms)
-  /-- `core.check.select`: there is no `case` on a union. -/
-  | select {J S p rp T t vs v pr s} :
-      PlaceOk K D S p rp T (.whole t) → D.union T = some vs → v ∈ vs.map Prod.fst →
-      K.hasType S.logic pr (K.isVariant T t v) →
-      Checks J { S with known := (rp, v) :: S.known } s →
+  /-- `core.check.select`: a proved tag gives exactly the corresponding
+  arm's snapshot equation. This never transfers payload ownership. -/
+  | select {J S p rp T t vs v Us pr h s} :
+      PlaceOk K D S p rp T (.whole t) → D.union T = some vs → vs.lookup v = some Us →
+      K.hasType S.logic pr (K.isVariant T t v) → S.fresh h →
+      (∀ y ∈ payloadNames h Us.length, S.fresh y) →
+      (let S2 := S.addLogic (armFacts K T t h v Us)
+       Checks J { S2 with known := (rp, v) :: S2.known
+                          payloads := (rp, v, K.variant T v ((payloadNames h Us.length).map K.var)) ::
+                            S2.payloads } s) →
       Checks J S (.select p v pr s)
   /-- `core.check.select`, by value: the union is moved whole, as by a
   `case` arm with a binder list, and its runtime payload is the new locals;
@@ -999,7 +1114,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | ret {J S S1 S2 o T R t gives σ} :
       sig.ret = .owned R → OperandOk K D S o T t S1 → K.convTy S1.logic [] T R →
       ListedWhole S1 (mutParams sig) { terms := permFinals S1 } σ →
-      (∀ e ∈ S1.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
+      (∀ e ∈ S1.locals, e.2.access = .owned → Discardable D S1.logic e.2.ty e.2.content) →
       (∀ e ∈ S1.locals, e.2.content.hasAnyOpen = false) →
       DropSelf D sig S1 → S1.holds = [] →
       JumpArgsOk K S1 (σ.bind sig.result t) gives sig.gives S2 →
@@ -1016,7 +1131,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | retPlaces {J S S1 S2 S3 ps cs ts rps hs fvs gives σ} :
       sig.ret = .places cs → Yields K D sig S ps cs ts rps hs →
       (∀ h ∈ S.holds, h.name ∈ hs) →
-      (∀ e ∈ S.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
+      (∀ e ∈ S.locals, e.2.access = .owned → Discardable D S.logic e.2.ty e.2.content) →
       (∀ e ∈ S.locals, e.2.access = .owned → e.2.content.hasAnyOpen = false) →
       (∀ e ∈ S2.locals, e.2.content.hasAnyOpen = false) →
       fvs.length = cs.length → fvs.Nodup → (∀ v ∈ fvs, S.fresh v) →
@@ -1039,14 +1154,14 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | absurd {J S t} : K.hasType S.logic t K.falseProp → Checks J S (.absurd t)
   /-- `core.check.end`. -/
   | endE {J S x l s} :
-      S.lookup x = some l → l.access = .owned → Discardable D l.ty l.content →
+      S.lookup x = some l → l.access = .owned → Discardable D S.logic l.ty l.content →
       (∀ e ∈ S.held, e.1.root ≠ .loc x) →
       Checks J (S.removeLocal x) s →
       Checks J S (.endE x s)
   /-- `core.check.clear` (RFC 0032): a clearable, writable place whose
   content `end` would accept becomes moved-out. -/
   | clear {J S p rp T c S1 s} :
-      PlaceOk K D S p rp T c → rp.clearable = true → Discardable D T c →
+      PlaceOk K D S p rp T c → rp.clearable = true → Discardable D S.logic T c →
       S.canWrite K rp → Writes K D S rp .moved S1 → Checks J S1 s →
       Checks J S (.clear p s)
   /-- `core.check.hold`: `p` is whole, and apart from every hold in force by
@@ -1059,6 +1174,20 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
           locals := S.locals ++ [(x, { ty := T, access := .lent ex, content := .whole t })]
           holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s →
       Checks J S (.hold x ex p us s)
+  /-- A view borrows the same path, with all tag evidence checked
+  before the payload snapshot becomes available. -/
+  | view {J S S1 S2 x ex p rp A t B pr us r h e full exact s} :
+      PlaceOk K D S p rp A (.whole t) → (ex = true → S.exclusive rp) →
+      ApartFrom K S.logic (rp, modeOf ex) S.held us [] →
+      D.slotView A B t (K.var r) = some (full, exact) → K.hasType S.logic pr full →
+      S.fresh r → S1 = S.addLogic [(r, K.snap B)] →
+      S1.fresh h → S2 = S1.addLogic [(h, full)] → S2.fresh e →
+      (S2.addLogic [(e, exact)]).fresh x →
+      Checks J
+        { (S2.addLogic [(e, exact)]) with
+          locals := S.locals ++ [(x, { ty := B, access := .lent ex, content := .whole (K.var r) })]
+          holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)], kind := if ex then .view A else .path }] } s →
+      Checks J S (.view x ex p B pr us s)
   /-- `core.check.accessor`: the accessor is called as a call is, and its
   arguments stay held until the release. The entries of `gives` that do not
   mention `final` are bound now. -/
@@ -1075,7 +1204,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
           locals := S3.locals ++ [(x, yieldedLocal K σ cs es)]
           holds := S3.holds ++
             [{ name := x
-               held := used.filter (·.2 ≠ .val)
+               held := heldArguments args used
                perms := pu.filter (·.2 ≠ .val)
                kind := .accessor σ' (fs.gives.filter fun g => K.mentionsFinal g.2) ws fs.result }] }
         s →

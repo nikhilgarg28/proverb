@@ -128,6 +128,8 @@ pub enum View {
 /// A shape's head. The variants and fields are those of [`Shape`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShapeView {
+    Proof { predicate: TmId },
+    Family { predicate: TmId },
     Scalar { r#type: TmId },
     Record { name: Sym, fields: Parts },
     Enum { name: Sym, variants: Parts },
@@ -274,6 +276,8 @@ impl Terms for Store {
 
     fn shape(&mut self, v: ShapeView) -> ShapeId {
         let n = match v {
+            ShapeView::Proof { predicate } => node(tag::SHAPE_PROOF, [predicate.0.0, 0, 0]),
+            ShapeView::Family { predicate } => node(tag::SHAPE_FAMILY, [predicate.0.0, 0, 0]),
             ShapeView::Scalar { r#type } => node(tag::SHAPE_SCALAR, [r#type.0.0, 0, 0]),
             ShapeView::Record { name, fields } => node(tag::SHAPE_RECORD, [name.0, fields.0.0, 0]),
             ShapeView::Enum { name, variants } => node(tag::SHAPE_ENUM, [name.0, variants.0.0, 0]),
@@ -285,6 +289,12 @@ impl Terms for Store {
         let n = self.node(s.0);
         let [a, b, _] = n.ops;
         match n.tag {
+            tag::SHAPE_PROOF => ShapeView::Proof {
+                predicate: TmId(Id(a)),
+            },
+            tag::SHAPE_FAMILY => ShapeView::Family {
+                predicate: TmId(Id(a)),
+            },
             tag::SHAPE_SCALAR => ShapeView::Scalar {
                 r#type: TmId(Id(a)),
             },
@@ -587,6 +597,14 @@ fn intern_all(s: &mut Store, ts: &[Tm]) -> Result<Tms, String> {
 /// The id of shape `sh` in `s`, putting in what `s` lacks.
 pub fn intern_shape(s: &mut Store, sh: &Shape) -> Result<ShapeId, String> {
     Ok(match sh {
+        Shape::Proof { predicate } => {
+            let predicate = intern(s, predicate)?;
+            s.shape(ShapeView::Proof { predicate })
+        }
+        Shape::Family { predicate } => {
+            let predicate = intern(s, predicate)?;
+            s.shape(ShapeView::Family { predicate })
+        }
         Shape::Scalar { r#type } => {
             let r#type = intern(s, r#type)?;
             s.shape(ShapeView::Scalar { r#type })
@@ -686,6 +704,12 @@ pub fn unfold_shape(s: &Store, sh: ShapeId) -> Shape {
             .collect()
     };
     match s.shape_view(sh) {
+        ShapeView::Proof { predicate } => Shape::Proof {
+            predicate: Box::new(unfold(s, predicate)),
+        },
+        ShapeView::Family { predicate } => Shape::Family {
+            predicate: Box::new(unfold(s, predicate)),
+        },
         ShapeView::Scalar { r#type } => Shape::Scalar {
             r#type: Box::new(unfold(s, r#type)),
         },
