@@ -226,34 +226,40 @@ fn comparison_laws_require_evidence() {
     let cases = [
         (
             "struct Bare { value: u32 } logic fn compare(a: ModelOf<Bare>, b: ModelOf<Bare>) -> Prop { a == b }",
+            "P0206",
             "PartialEquiv",
         ),
         (
             "struct Bare {} impl PartialEq for Bare { fn eq(&self, other: &Self) -> bool { true } }",
+            "P0225",
             "PartialEquiv",
         ),
         (
             "#[derive(Model, PartialEq, Eq)] #[model(derive(PartialEquiv))] struct Bare { flag: bool }",
+            "P0225",
             "Equiv",
         ),
         (
             "#[derive(Logical, Copy)] enum Bare { A, B } impl Equiv for Bare {}",
+            "P0225",
             "PartialEquiv",
         ),
         (
             "#[derive(Logical, Copy)] enum Bare { A, B } #[derive(Logical, Copy, PartialEquiv)] struct Outer { inner: Bare }",
+            "P0206",
             "PartialEquiv",
         ),
         (
             "#[derive(Logical, Copy)] enum Bare { A, B } impl PartialEquiv for Bare { logic fn equiv(a: Self, b: Self) -> Prop { 0 !== 0 } } impl Equiv for Bare {}",
+            "P0225",
             "reflexive",
         ),
     ];
-    for (case, message) in cases {
+    for (case, code, message) in cases {
         let d = errors(&format!(
             "use std::logical::{{PartialEquiv, Equiv, ModelOf}}; {case}"
         ));
-        assert!(d.contains("P0225") && d.contains(message), "{case}: {d}");
+        assert!(d.contains(code) && d.contains(message), "{case}: {d}");
     }
     let d = errors(
         r#"
@@ -265,4 +271,18 @@ fn comparison_laws_require_evidence() {
     "#,
     );
     assert!(d.contains("symmetry and transitivity"), "{d}");
+}
+
+#[test]
+fn comparison_derives_use_the_standard_model_bounds() {
+    let source = r#"
+        use std::logical::ModelOf;
+        trait PartialEq {}
+        trait Eq {}
+        #[model(derive(PartialEquiv, Equiv))]
+        struct Wrap<T> { value: T }
+        logic fn compare(a: ModelOf<Wrap<u32>>, b: ModelOf<Wrap<u32>>) -> Prop { a == b }
+    "#;
+    let diagnostics = errors(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
 }
