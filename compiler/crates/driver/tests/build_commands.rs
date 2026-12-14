@@ -5158,6 +5158,59 @@ fn failing_reports_with(w: &Workspace, opts: &[&str], harness: &[&str]) -> (Outp
 
 #[cfg(feature = "jitter")]
 #[test]
+fn chapter13_jitter_reports_child_aborts_and_continues_without_fallback() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"
+        use std::perm::Abort;
+        fn stop() needs(&Abort) { abort!(); }
+        #[test] fn a_nested() needs(Abort) { stop(); }
+        #[test] fn b_assert() needs(Abort) { assert(false); }
+        #[test] fn c_passes() {}
+        #[test] fn d_reports() -> Result<(),u32> { Err(37u32) }
+    "#,
+    );
+    let run = |mode: &str, jobs: &str| {
+        failing_reports_with(
+            &w,
+            &[mode, "--release", "-j", jobs],
+            &["--test-threads", jobs],
+        )
+    };
+    let (_, eager) = run("--chapter13", "1");
+    let aborts = eager
+        .iter()
+        .filter(|r| {
+            r["event"] == "finished"
+                && r["diagnostic"]
+                    .as_str()
+                    .is_some_and(|d| d.contains("SIGABRT"))
+                && r["stderr"]["text"] == "proverb: explicit abort\n"
+        })
+        .count();
+    assert_eq!(aborts, 2, "{eager:?}");
+    assert!(
+        eager
+            .iter()
+            .any(|r| r["name"] == "c_passes" && r["status"] == "ok")
+    );
+    assert!(eager.iter().any(|r| r["code"] == 37));
+    for jobs in ["1", "2"] {
+        let (out, lazy) = run("--jitter", jobs);
+        let log = text(&out);
+        assert!(
+            log.contains("jitter-object") && !log.contains("jitter-fallback"),
+            "{log}"
+        );
+        assert_eq!(lazy, eager, "{log}");
+    }
+}
+
+#[cfg(feature = "jitter")]
+#[test]
 fn chapter13_jitter_and_aot_report_timeout_and_run_the_next_test() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

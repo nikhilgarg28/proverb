@@ -89,7 +89,6 @@ struct Job {
 }
 struct Imports {
     fputs: Decl,
-    abort: Decl,
     malloc: Decl,
     free: Decl,
     wide_div_rem: Option<[Decl; 4]>,
@@ -101,6 +100,7 @@ struct Shared<'a> {
     layouts: &'a [Layout],
     functions: &'a [Option<Decl>],
     imports: Option<&'a Imports>,
+    abort: Decl,
     messages: &'a [(DataId, usize)],
     stderr: Option<DataId>,
     statics: &'a [Option<DataId>],
@@ -126,6 +126,12 @@ const MESSAGES: &[&str] = &[
     "proverb: negative shift count\n",
     "proverb: slot stack overflow\n",
 ];
+
+/// The same diagnostics as the AOT abort path. The isolated process
+/// reports a message index, which never addresses memory in another image.
+pub fn abort_message(payload: u64) -> Option<&'static str> {
+    MESSAGES.get(usize::try_from(payload).ok()?).copied()
+}
 
 pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Output> {
     emit_prepared(&Prepared::new(p, options)?, native)
@@ -488,25 +494,28 @@ fn emit_input(
             kind: Kind::Report(0),
         });
     }
+    let mut imported = |name: &str, args: &[ir::Type], result: Option<ir::Type>| -> Result<Decl> {
+        let mut sig = module.make_signature();
+        sig.params
+            .extend(args.iter().copied().map(ir::AbiParam::new));
+        sig.returns.extend(result.map(ir::AbiParam::new));
+        let abi = Abi {
+            sig,
+            args: args.iter().copied().map(abi::Pass::Scalar).collect(),
+            result: result.map_or(abi::Pass::Void, abi::Pass::Scalar),
+            sret: false,
+        };
+        declare(&mut module, name, abi, NativeLinkage::Import)
+    };
+    use ir::types::{I32, I64, I128};
+    let abort = if prepared.is_some() {
+        imported("abort", &[], None)?
+    } else {
+        imported("jitter_abort", &[I64], None)?
+    };
     let (imports, stderr, messages) = if let Some(prepared) = prepared {
-        let mut imported =
-            |name: &str, args: &[ir::Type], result: Option<ir::Type>| -> Result<Decl> {
-                let mut sig = module.make_signature();
-                sig.params
-                    .extend(args.iter().copied().map(ir::AbiParam::new));
-                sig.returns.extend(result.map(ir::AbiParam::new));
-                let abi = Abi {
-                    sig,
-                    args: args.iter().copied().map(abi::Pass::Scalar).collect(),
-                    result: result.map_or(abi::Pass::Void, abi::Pass::Scalar),
-                    sret: false,
-                };
-                declare(&mut module, name, abi, NativeLinkage::Import)
-            };
-        use ir::types::{I32, I64, I128};
         let mut imports = Imports {
             fputs: imported("fputs", &[I64, I64], Some(I32))?,
-            abort: imported("abort", &[], None)?,
             malloc: imported("malloc", &[I64], Some(I64))?,
             free: imported("free", &[I64], None)?,
             wide_div_rem: if p
@@ -679,6 +688,7 @@ fn emit_input(
         layouts: &layouts,
         functions: &functions,
         imports: imports.as_ref(),
+        abort,
         messages: &messages,
         stderr,
         statics: &statics,

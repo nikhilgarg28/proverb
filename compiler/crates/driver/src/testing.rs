@@ -1030,7 +1030,10 @@ fn run_target(
                                     Err(e) if e.is::<jitter::isolate::TestTimeout>() => {
                                         Ok(Some(TestFailure::Process("timeout".into())))
                                     }
-                                    Err(e) => Err(backend_error(format!("Jitter test: {e:#}"))),
+                                    Err(e) => match e.downcast::<jitter::isolate::TestAbort>() {
+                                        Ok(abort) => guest_abort(abort, flags.nocapture),
+                                        Err(e) => Err(backend_error(format!("Jitter test: {e:#}"))),
+                                    },
                                 };
                                 timings.execution += start.elapsed();
                                 result
@@ -1078,7 +1081,7 @@ fn run_target(
             image
                 .finish(timings)
                 .map_err(|e| backend_error(format!("finishing Jitter image: {e:#}")))?;
-            false // the pure subset cannot write stdout or stderr
+            false // isolated diagnostics arrive with the outcome
         }
     };
     results.sort_by_key(|(i, _, _)| *i);
@@ -1093,8 +1096,19 @@ fn run_target(
         if failure.is_some() {
             failures += 1;
         }
-        let captures = if !captured && !flags.nocapture && flags.json {
-            Some((Capture::default(), Capture::default()))
+        let captures = if !captured && !flags.nocapture {
+            match &outcome {
+                #[cfg(feature = "jitter")]
+                Ok(Some(TestFailure::Abort(_, message))) => Some((
+                    Capture::default(),
+                    Capture {
+                        text: (*message).into(),
+                        truncated: false,
+                    },
+                )),
+                _ if flags.json => Some((Capture::default(), Capture::default())),
+                _ => None,
+            }
         } else if captured && (flags.json || flags.show_output || failure.is_some()) {
             let read = |stream| capture(&capture_path(&scratch.path, i, stream));
             match (read("stdout"), read("stderr")) {
@@ -1344,13 +1358,27 @@ int main(int argc, char **argv) {
 
 #[derive(Debug)]
 enum TestFailure {
+    #[cfg(feature = "jitter")]
+    Abort(jitter::isolate::TestAbort, &'static str),
     Code(u32),
     Process(String),
+}
+
+#[cfg(feature = "jitter")]
+fn guest_abort(abort: jitter::isolate::TestAbort, nocapture: bool) -> Result<Option<TestFailure>> {
+    let message = proverb_backend_cranelift::abort_message(abort.0)
+        .ok_or_else(|| backend_error(format!("unknown Jitter abort message {}", abort.0)))?;
+    if nocapture {
+        eprint!("{message}");
+    }
+    Ok(Some(TestFailure::Abort(abort, message)))
 }
 
 impl TestFailure {
     fn message(&self) -> String {
         match self {
+            #[cfg(feature = "jitter")]
+            Self::Abort(reason, _) => reason.to_string(),
             Self::Code(code) => format!("error code {code}"),
             Self::Process(reason) => reason.clone(),
         }

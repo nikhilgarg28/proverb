@@ -698,23 +698,19 @@ impl Lower<'_, '_> {
         self.b.ins().symbol_value(types::I64, global)
     }
     fn abort(&mut self, message: usize) {
-        // Explicit abort, fallible arithmetic and assertions are excluded
-        // from units. An impossible tag remains a trap in the test child.
-        if self.shared.imports.is_none() {
-            self.b.ins().trap(ir::TrapCode::user(1).unwrap());
-            return;
+        if let Some(imports) = self.shared.imports {
+            let addr = self.data_address(self.shared.messages[message].0, true);
+            let stderr = self.data_address(self.shared.stderr.unwrap(), false);
+            let stream = self
+                .b
+                .ins()
+                .load(types::I64, MemFlagsData::new(), stderr, 0);
+            self.raw_call(&imports.fputs, &[addr, stream]);
+            self.raw_call(&self.shared.abort, &[]);
+        } else {
+            let payload = self.b.ins().iconst(types::I64, message as i64);
+            self.raw_call(&self.shared.abort, &[payload]);
         }
-        let addr = self.data_address(self.shared.messages[message].0, true);
-        let stderr = self.data_address(self.shared.stderr.unwrap(), false);
-        let stream = self
-            .b
-            .ins()
-            .load(types::I64, MemFlagsData::new(), stderr, 0);
-        self.raw_call(
-            &self.shared.imports.expect("AOT runtime").fputs,
-            &[addr, stream],
-        );
-        self.raw_call(&self.shared.imports.expect("AOT runtime").abort, &[]);
         self.b.ins().trap(ir::TrapCode::user(1).unwrap());
     }
     fn require(&mut self, condition: ir::Value, message: usize) {

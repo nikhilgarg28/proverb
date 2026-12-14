@@ -213,41 +213,6 @@ fn eligible_type(
     native_layout::layout_for(t, p, layouts).ok()
 }
 
-/// The AOT abort helper is absent from independent objects. A proved
-/// divisor cannot be zero, but wrapping division still checks for zero.
-/// Cranelift checks signed shift counts even when the result fits.
-fn standalone_primitive(p: &Program, f: &Function, op: Op, mode: Overflow, rhs: &Operand) -> bool {
-    match op {
-        Op::Add | Op::Sub | Op::Mul => mode != Overflow::Checked,
-        Op::Div | Op::Mod => mode == Overflow::Proved,
-        Op::Shl | Op::Shr => {
-            if op == Op::Shl && mode == Overflow::Checked {
-                return false;
-            }
-            match rhs {
-                Operand::Read(at) => matches!(
-                    p.types[p.place_ty(f, at).0],
-                    Type::U32 | Type::Integer { signed: false, .. }
-                ),
-                Operand::U32(_)
-                | Operand::SizeOf(_)
-                | Operand::AlignOf(_)
-                | Operand::Integer { signed: false, .. } => true,
-                _ => false,
-            }
-        }
-        Op::Eq
-        | Op::Lt
-        | Op::Ne
-        | Op::Le
-        | Op::Gt
-        | Op::Ge
-        | Op::BitAnd
-        | Op::BitOr
-        | Op::BitXor => true,
-    }
-}
-
 fn eligible_body(
     root: usize,
     p: &Program,
@@ -322,18 +287,12 @@ fn eligible_body(
                     | Value::ArrayRepeat(o)
                     | Value::Count(_, o)
                     | Value::CharConversion(o) => operand(o)?,
-                    Value::Neg(mode, o) if *mode != Overflow::Checked => operand(o)?,
+                    Value::Neg(_, o) => operand(o)?,
                     // A flag has a Boolean result. Its conversion target
                     // need not appear in any signature or local.
-                    Value::Convert(mode, o, to)
-                        if *mode != Overflow::Checked && scalar(&p.types[to.0]) =>
-                    {
-                        operand(o)?
-                    }
+                    Value::Convert(_, o, to) if scalar(&p.types[to.0]) => operand(o)?,
                     Value::Address(_) | Value::Load(_) => {}
-                    Value::Prim(op, overflow, a, b)
-                        if standalone_primitive(p, source, *op, *overflow, b) =>
-                    {
+                    Value::Prim(_, _, a, b) => {
                         operand(a)?;
                         operand(b)?;
                     }
@@ -345,13 +304,14 @@ fn eligible_body(
                     _ => return None,
                 }
             }
-            Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o) => operand(o)?,
+            Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o) | Stmt::Assert(o) => operand(o)?,
             Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => local(p)?,
             Stmt::Block(_)
             | Stmt::Loop(..)
             | Stmt::Break(_)
             | Stmt::Continue(_)
             | Stmt::End(_)
+            | Stmt::Abort
             | Stmt::Unreachable => {}
             _ => return None,
         }
@@ -954,7 +914,7 @@ mod tests {
     }
 
     #[test]
-    fn standalone_integer_operations_retain_hidden_types_and_exclude_abort_paths() {
+    fn standalone_integer_operations_retain_hidden_types_and_checked_paths() {
         let boolean = TypeId(0);
         let u32_ty = TypeId(2);
         let extra = TypeId(3);
@@ -976,35 +936,25 @@ mod tests {
             Overflow::Proved,
         ] {
             let result = |ty| if mode == Overflow::Flag { boolean } else { ty };
-            let allowed = mode != Overflow::Checked;
-            assert_eq!(
-                accepts(Value::Neg(mode, negative.clone()), result(extra)),
-                allowed
-            );
-            assert_eq!(
-                accepts(
-                    Value::Prim(Op::Add, mode, one.clone(), one.clone()),
-                    result(u32_ty)
-                ),
-                allowed
-            );
-            assert_eq!(
-                accepts(Value::Convert(mode, one.clone(), extra), result(extra)),
-                allowed
-            );
-            assert_eq!(
-                accepts(
-                    Value::Prim(Op::Shl, mode, one.clone(), one.clone()),
-                    result(u32_ty)
-                ),
-                allowed
-            );
+            assert!(accepts(Value::Neg(mode, negative.clone()), result(extra)));
+            assert!(accepts(
+                Value::Prim(Op::Add, mode, one.clone(), one.clone()),
+                result(u32_ty)
+            ));
+            assert!(accepts(
+                Value::Convert(mode, one.clone(), extra),
+                result(extra)
+            ));
+            assert!(accepts(
+                Value::Prim(Op::Shl, mode, one.clone(), one.clone()),
+                result(u32_ty)
+            ));
             if mode != Overflow::Flag {
-                assert_eq!(
-                    accepts(Value::Prim(Op::Div, mode, one.clone(), one.clone()), u32_ty),
-                    mode == Overflow::Proved
-                );
-                assert!(!accepts(
+                assert!(accepts(
+                    Value::Prim(Op::Div, mode, one.clone(), one.clone()),
+                    u32_ty
+                ));
+                assert!(accepts(
                     Value::Prim(Op::Shr, mode, one.clone(), negative.clone()),
                     u32_ty
                 ));
