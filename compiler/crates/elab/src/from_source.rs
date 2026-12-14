@@ -818,6 +818,21 @@ fn inspect(x: u8) {
     }
 
     #[test]
+    fn while_exit_in_generic_code() {
+        check_example(include_str!("../tests/generic-while-conditions.prvb")).unwrap();
+    }
+
+    #[test]
+    fn while_exit_passes_the_negated_test_only_without_a_break() {
+        check_example("fn climb(n: u32) -> (r: u32) gives(@(r >= n)) { let mut i = 0u32; while i < n { i += 1; } i }").unwrap();
+        check_example(
+            "fn f(mut x: bool) { while x { loop { x = false; break; } } prove(x === false); }",
+        )
+        .unwrap();
+        assert!(check_example("fn f(x: bool) { while x { break; } prove(x === false); }").is_err());
+    }
+
+    #[test]
     fn snapshot_of_bounded_integer_snapshot_is_identity() {
         check_example("logic fn capture(x: Snap<u8>) -> Snap<u8> { snap!(x) }").unwrap();
     }
