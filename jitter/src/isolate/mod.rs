@@ -98,6 +98,19 @@ impl std::fmt::Display for TestTimeout {
 }
 impl std::error::Error for TestTimeout {}
 
+/// A deliberate abort reported by an isolated guest. The payload is
+/// opaque to Jitter. A crash without this report is a worker error.
+#[derive(Debug)]
+pub struct TestAbort(pub u64);
+
+impl std::fmt::Display for TestAbort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(libc::SIGABRT).fmt(f)
+    }
+}
+impl std::error::Error for TestAbort {}
+
 #[derive(Debug, serde::Serialize)]
 pub struct TestRun {
     pub value: u64,
@@ -206,7 +219,7 @@ impl Pool {
         program: &Snapshot,
         socket: &mut UnixStream,
         op: Operation<'_>,
-    ) -> Result<(u64, Vec<String>, Vec<Timing>)> {
+    ) -> Result<(wire::Outcome, Vec<String>, Vec<Timing>)> {
         let mut pending = None;
         let log = self.client.timings.as_ref().map(|_| Timings::default());
         let client = match &log {
@@ -280,7 +293,13 @@ impl Pool {
                     if let Some(t) = &self.client.timings {
                         t.append(&events);
                     }
-                    return Ok((value.map_err(anyhow::Error::msg)?, loaded, events));
+                    let value = value.map_err(anyhow::Error::msg)?;
+                    ensure!(
+                        matches!(op, Operation::Test(_))
+                            || matches!(value, wire::Outcome::Return(_)),
+                        "abort outside a test"
+                    );
+                    return Ok((value, loaded, events));
                 }
             }
         }
@@ -355,6 +374,10 @@ impl Image {
                 )
                 .await?;
             let _exit = child.0.readable().await?;
+            let value = match value {
+                wire::Outcome::Return(n) => n,
+                wire::Outcome::Abort(payload) => return Err(TestAbort(payload).into()),
+            };
             Ok(TestRun {
                 value,
                 materialized,

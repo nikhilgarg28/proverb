@@ -414,7 +414,7 @@ fn validate(f: &Function, data: &[u8]) -> Result<()> {
         if s.is_undefined() {
             let import = s.name()?;
             ensure!(
-                crate::orc::is_memory_helper(import)
+                crate::orc::is_runtime_helper(import)
                     || import
                         .strip_prefix("jitter_call_")
                         .is_some_and(crate::valid_name),
