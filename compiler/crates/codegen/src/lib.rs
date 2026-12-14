@@ -107,6 +107,48 @@ pub struct Publication {
     pub copied_functions: usize,
 }
 
+/// Verification for a sequence of links published without overrides.
+/// Keep only the identity of the last successful arena. Readers hold
+/// the strong references for exactly as long as they need the image.
+#[derive(Default)]
+pub struct DirectPublication {
+    previous: std::sync::Weak<Program>,
+}
+
+impl DirectPublication {
+    pub fn publish(
+        &mut self,
+        revision: &proverb_erase::chapter13::Revision<'_>,
+        threads: usize,
+    ) -> Result<(Publication, bool)> {
+        let ir = revision.ir();
+        let source = Arc::downgrade(ir);
+        let hit = self.previous.ptr_eq(&source);
+        let retained_checks = if hit {
+            ir.functions.len()
+        } else {
+            let patch = revision.patch_since(&self.previous);
+            let retained = verify::verify_after(ir, None, patch, threads)?;
+            foreign::validate_interface(ir)?;
+            self.previous = source.clone();
+            retained
+        };
+        Ok((
+            Publication {
+                verified: VerifiedProgram {
+                    source,
+                    exports: None,
+                    program: ir.clone(),
+                    plans: Default::default(),
+                },
+                retained_checks,
+                copied_functions: 0,
+            },
+            hit,
+        ))
+    }
+}
+
 impl VerifiedProgram {
     pub fn new(program: Program, threads: usize) -> Result<Self> {
         Self::publish(program.into(), None, threads).map(|(verified, _)| verified)
@@ -143,9 +185,12 @@ impl VerifiedProgram {
         // The verifier reads no publication names. Preserve the old
         // signatures until the new bodies pass, then release cached plans
         // before testing whether any outstanding request pins the image.
-        let retained_checks = verify::verify_after(ir, previous.as_ref(), Some(revision), threads)?;
+        let patch = previous
+            .as_ref()
+            .and_then(|old| revision.patch_since(&old.source));
+        let retained_checks = verify::verify_after(ir, previous.as_ref(), patch, threads)?;
         let reuse = previous.and_then(|old| {
-            let patch = revision.patch_since(&old.source)?;
+            let patch = patch?;
             if old.exports.as_deref() != Some(&exports) {
                 return None;
             }
@@ -186,7 +231,8 @@ impl VerifiedProgram {
             return Ok((old.clone(), program.functions.len()));
         }
         let source = Arc::downgrade(revision.map_or(&program, |r| r.ir()));
-        let retained = verify::verify_after(&program, previous, revision, threads)?;
+        let patch = previous.and_then(|old| revision?.patch_since(&old.source));
+        let retained = verify::verify_after(&program, previous, patch, threads)?;
         foreign::validate_interface(&program)?;
         Ok((
             Self {
