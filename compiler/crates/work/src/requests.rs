@@ -175,6 +175,11 @@ impl Schedule<'_> {
 struct Picker<'a> {
     requests: &'a Requests,
     budget: usize,
+    // A single subscribed identity needs only a forward cursor. Keep
+    // the scanned keys until dispatched, for routing and a possible
+    // second request. The deque always starts at front.
+    probe: Option<Key>,
+    scanned: VecDeque<Key>,
     jobs: HashMap<Key, (usize, usize)>,
     links: Vec<usize>,
     lanes: Vec<u8>,
@@ -186,13 +191,53 @@ struct Picker<'a> {
 }
 
 impl Picker<'_> {
+    fn limit(&self, priority: Priority) -> usize {
+        self.budget.saturating_mul(priority as usize + 1)
+    }
+
     fn next(&mut self, count: usize, key: impl Fn(usize) -> Key) -> (usize, u8) {
         while self.pulled.remove(&self.front) {
             self.front += 1;
+            self.scanned.pop_front();
         }
         let mut state = self.requests.state.lock().unwrap();
-        // Index only once an interest exists. Extend the index with
-        // newly discovered jobs, preserving source order for equal keys.
+        // With one requested identity, stop looking as soon as its next
+        // job is found. Recheck interest outside the key callback. On
+        // replacement or additional subscribers, promote to the full index
+        // below, including any jobs which were passed over during the scan.
+        if self.first.is_none()
+            && state.active.len() == 1
+            && let Some(&(priority, k)) = state.active.keys().next()
+            && (self.scanned.is_empty() || self.probe == Some(k))
+        {
+            self.probe = Some(k);
+            let start = self.front + self.scanned.len();
+            if start == count || self.pulled.len() >= self.limit(priority) {
+                drop(state);
+                return self.take_front(count, key);
+            }
+            let generation = state.generation;
+            drop(state);
+            let hit = (start..count).find(|&i| {
+                let id = key(i);
+                self.scanned.push_back(id);
+                id == k
+            });
+            state = self.requests.state.lock().unwrap();
+            if generation == state.generation {
+                if let Some(i) = hit {
+                    self.pulled.insert(i);
+                    state.dispatched += 1;
+                    return (i, super::owner(&k));
+                }
+                drop(state);
+                return self.take_front(count, key);
+            }
+            // A canceled lookup may have found a job it did not dispatch.
+            // A later ticket must see that job too.
+            self.probe = None;
+        }
+        // With several requests, index once and extend on discovery.
         // A key lookup may itself register or withdraw an interest.
         let start = self
             .first
@@ -203,9 +248,14 @@ impl Picker<'_> {
             let first = *self.first.get_or_insert(start);
             self.jobs.reserve(count - start);
             self.links.resize(count - first, usize::MAX);
+            let mut scanned = std::mem::take(&mut self.scanned);
+            let cached = start + scanned.len();
             for i in start..count {
-                let k = key(i);
+                let k = scanned.pop_front().unwrap_or_else(|| key(i));
                 self.lanes.push(super::owner(&k));
+                if i < cached && self.pulled.contains(&i) {
+                    continue;
+                }
                 let (head, tail) = self.jobs.entry(k).or_insert((usize::MAX, usize::MAX));
                 if *head == usize::MAX {
                     *head = i;
@@ -223,7 +273,7 @@ impl Picker<'_> {
         while let Some((priority, k)) = self.candidate {
             // Reserve room for later, more urgent requests. In particular,
             // a speculative edit must never occupy the last blocking slot.
-            if self.pulled.len() >= self.budget.saturating_mul(priority as usize + 1) {
+            if self.pulled.len() >= self.limit(priority) {
                 break;
             }
             if let Some((head, _)) = self.jobs.get_mut(&k) {
@@ -245,10 +295,16 @@ impl Picker<'_> {
                 .map(|(k, _)| *k);
         }
         drop(state);
+        self.take_front(count, key)
+    }
+
+    fn take_front(&mut self, count: usize, key: impl Fn(usize) -> Key) -> (usize, u8) {
         let i = self.front;
         self.front += 1;
         let lane = if let Some(first) = self.first {
             self.lanes[i - first]
+        } else if let Some(k) = self.scanned.pop_front() {
+            super::owner(&k)
         } else if self.budget > 1 && count > 1 {
             super::owner(&key(i))
         } else {
@@ -273,6 +329,8 @@ where
     let mut picker = Picker {
         requests,
         budget: super::workers(threads),
+        probe: None,
+        scanned: VecDeque::new(),
         jobs: HashMap::new(),
         links: vec![],
         lanes: vec![],
@@ -510,6 +568,87 @@ mod tests {
             assert_eq!(next, 512);
             assert!(longest >= 512 / threads);
         }
+    }
+
+    #[test]
+    fn dispatch_a_nearby_pull_without_reading_the_rest_of_the_pass() {
+        let queue = Requests::default();
+        let ticket = Mutex::new(Some(queue.request(key(3), Priority::Blocking)));
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let order = Mutex::new(Vec::new());
+        Schedule {
+            threads: 1,
+            requests: Some(&queue),
+        }
+        .ordered(
+            1000,
+            |i| {
+                reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                key(i)
+            },
+            |i| {
+                order.lock().unwrap().push(i);
+                if i == 3 {
+                    assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 4);
+                    drop(ticket.lock().unwrap().take());
+                }
+            },
+            |i, ()| {
+                if i == 500 {
+                    assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 4);
+                    queue.add(key(505), Priority::Blocking);
+                }
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
+        let order = order.into_inner().unwrap();
+        assert_eq!(&order[..5], &[3, 0, 1, 2, 4]);
+        assert_eq!(order[501], 505);
+        assert_eq!(queue.dispatched(), 2);
+    }
+
+    #[test]
+    fn promotion_keeps_skipped_jobs_and_never_reads_a_dispatched_hole() {
+        let queue = Requests::default();
+        queue.add(key(9), Priority::Edit);
+        let mut seen = [false; 12];
+        let order = Mutex::new(Vec::new());
+        let reads = std::cell::RefCell::new([0; 12]);
+        Schedule {
+            threads: 1,
+            requests: Some(&queue),
+        }
+        .discover(
+            0..10,
+            |_| 0,
+            |&i| {
+                reads.borrow_mut()[i] += 1;
+                key(i)
+            },
+            |i| {
+                order.lock().unwrap().push(i);
+                if i == 9 {
+                    queue.add(key(4), Priority::Blocking);
+                }
+                i
+            },
+            |i, result, pending| {
+                assert_eq!(i, result);
+                assert!(!std::mem::replace(&mut seen[i], true));
+                if i == 0 {
+                    pending.push(10);
+                    pending.push(11);
+                    queue.add(key(11), Priority::Launch);
+                }
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
+        assert!(seen.into_iter().all(|v| v));
+        assert_eq!(reads.into_inner(), [1; 12]);
+        assert_eq!(queue.dispatched(), 3);
+        assert_eq!(&order.into_inner().unwrap()[..3], &[9, 4, 0]);
     }
 
     #[test]
