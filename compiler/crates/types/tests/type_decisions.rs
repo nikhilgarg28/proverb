@@ -322,3 +322,24 @@ fn comparison_derives_use_the_standard_model_bounds() {
     let diagnostics = errors(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
 }
+
+#[test]
+fn const_lengths_retain_their_own_parameter() {
+    let src = "fn get<const N: usize, const M: usize>(xs: [u32; N], ys: [u32; M], i: usize, h: @(i < N)) -> u32 { xs[i] by h }";
+    let resolved = resolve(PackageSource::from_example(src));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let trees = proverb_types::typed_out::emit_all(&resolved, &checked);
+    assert_eq!(trees.len(), 1);
+    let (_, tree) = trees.into_iter().next().unwrap();
+    let tree = tree.unwrap();
+    let proverb_typed::DeclKind::Fn(f) = &tree.kind else {
+        panic!()
+    };
+    for (p, name) in f.params.iter().zip(["N", "M"]) {
+        assert!(
+            matches!(tree.ty(p.ty),proverb_typed::Ty::Array{len:proverb_typed::LenKey::Param(x),..} if x == name)
+        );
+    }
+}

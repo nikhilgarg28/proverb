@@ -1,12 +1,12 @@
 trees: 532
-23: a type this stage does not check yet
+25: a type this stage does not check yet
 5: a call this stage did not resolve to a function
-4: a declaration with a logical or const parameter
 4: an operator on a type that is not primitive
 3: a permission field
 3: this expression (UsingExpr)
 3: this static initializer
 2: a call whose implementations this stage did not find
+2: a declaration with a logical or const parameter
 2: an `extern fn` pointer type
 1: a permission this stage did not type
 1: a proposition with its ways to prove it

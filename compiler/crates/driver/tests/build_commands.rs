@@ -4788,6 +4788,24 @@ fn chapter13_linear_uses_the_library_power_at_a_numeral() {
 }
 
 #[test]
+fn chapter13_generic_length_proofs_distinguish_const_binders() {
+    let w = Workspace::new();
+    let args = ["check", "--chapter13", "--loose", "main.prvb"];
+    let src = "fn get<const N: usize, const M: usize>(xs: [u32; N], _ys: [u32; M], i: usize, h: @(i < N)) -> u32 {
+            xs[i] by h
+        }";
+    w.write("main.prvb", src);
+    success(w.run(&args));
+    w.write("main.prvb", src.replace("i < N", "i < M"));
+    let out = w.run(&args);
+    assert!(
+        !out.status.success() && text(&out).contains("the index is not shown in bounds"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
 fn chapter13_slice_ranges_check_the_written_bounds() {
     let w = Workspace::new();
     let args = ["check", "--chapter13", "--loose", "main.prvb"];

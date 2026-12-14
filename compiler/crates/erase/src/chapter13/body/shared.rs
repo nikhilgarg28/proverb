@@ -176,17 +176,7 @@ pub(crate) fn byte_ptr() -> RTy {
 
 /// Whether a type mentions a type parameter.
 fn mentions_param(t: &Ty) -> bool {
-    match t {
-        Ty::Param { .. } => true,
-        Ty::Ptr { target } => mentions_param(target),
-        Ty::Array { elem, .. } | Ty::Slice { elem } => mentions_param(elem),
-        Ty::Tuple { elems } => elems.iter().any(mentions_param),
-        Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().any(mentions_param),
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-            params.iter().any(mentions_param) || mentions_param(ret)
-        }
-        _ => false,
-    }
+    super::super::ty::any_component(t, &|u| matches!(u, Ty::Param { .. }))
 }
 
 /// The runtime type of a parameter or result in the shared ABI: a byte
