@@ -9,7 +9,6 @@ use proverb_syntax::{Parsed, parse_module};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -87,19 +86,6 @@ pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
 }
 
 impl TargetCache {
-    pub fn source_memo(&self) -> CheckMemo {
-        CheckMemo::new(
-            self.shared_context,
-            self.read_shared("source-core.json").unwrap_or_default(),
-        )
-    }
-
-    pub fn save_source_memo(&self, memo: CheckMemo) {
-        if memo.checked != 0 {
-            self.write_shared("source-core.json", &memo.receipts());
-        }
-    }
-
     pub fn new(
         resolution: &Resolution,
         units: &[&Selected],
@@ -216,27 +202,6 @@ impl TargetCache {
     fn write_shared(&self, name: &str, value: &impl Serialize) {
         if let Ok(bytes) = serde_json::to_vec(value) {
             write(&self.shared.join(name), &bytes);
-        }
-    }
-
-    pub fn read_keyed<T: DeserializeOwned>(&self, name: &str, key: Digest) -> Option<T> {
-        let mut file = File::open(self.directory.join(name)).ok()?;
-        let mut stored = [0; 32];
-        file.read_exact(&mut stored).ok()?;
-        if stored != key {
-            return None;
-        }
-        let mut wire = Vec::with_capacity(usize::try_from(file.metadata().ok()?.len()).ok()?);
-        wire.extend_from_slice(&stored);
-        file.read_to_end(&mut wire).ok()?;
-        let verified = verify(wire)?;
-        serde_json::from_slice(verified.get(key.len()..)?).ok()
-    }
-
-    pub fn write_keyed(&self, name: &str, key: Digest, value: &impl Serialize) {
-        let mut wire = key.to_vec();
-        if serde_json::to_writer(&mut wire, value).is_ok() {
-            write(&self.directory.join(name), &wire);
         }
     }
 
