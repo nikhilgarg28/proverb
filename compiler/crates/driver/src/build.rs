@@ -570,14 +570,17 @@ fn chapter13_report(
         .map(|origin| (origin.name.as_str(), origin))
         .collect();
     let declared_at = |name: &str| {
-        let origin = origins.get(name)?;
-        let file = loaded.files.get(origin.file as usize)?;
-        let span = file.span_of(origin.decl.0);
+        let (input, decl) = origins
+            .get(name)
+            .map(|origin| (origin.file, origin.decl.0))
+            .or_else(|| source.trust_origins.get(name).copied())?;
+        let file = loaded.files.get(input as usize)?;
+        let span = file.span_of(decl);
         Some(json!({
-            "input": origin.file,
+            "input": input,
             "start": span.start,
             "end": span.end,
-            "reason": file.trust_reason(origin.decl.0),
+            "reason": file.trust_reason(decl),
         }))
     };
     let defined: std::collections::HashSet<_> = program

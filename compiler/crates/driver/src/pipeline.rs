@@ -85,6 +85,9 @@ pub struct Chapter13 {
     pub source: Chapter13Source,
 }
 pub struct Chapter13Source {
+    /// Trusted declarations in the checked prefix have no body origins
+    /// in this program. Keep their locations only for an inventory.
+    pub trust_origins: std::collections::HashMap<String, (u32, u32)>,
     pub unbound_import: Option<(usize, Span)>,
     pub foreign: proverb_erase::chapter13::Foreign,
     pub requests: Option<proverb_work::Requests>,
@@ -1040,6 +1043,20 @@ pub fn load_in(
                 .as_ref()
                 .map_or_else(proverb_core::chapter13::new_store, |l| l.new_store())
         });
+        let mut trust_origins = std::collections::HashMap::new();
+        if options.trust_report.is_some() && library.is_some() {
+            for (i, f) in checked.sigs.fns.iter().enumerate() {
+                let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+                if decl.child(proverb_syntax::Kind::TrustedNote).is_some() {
+                    let name = proverb_types::typed_out::fn_path(
+                        &resolved,
+                        &checked.sigs,
+                        proverb_types::FnId(i as u32),
+                    );
+                    trust_origins.insert(name, (f.file.0, f.node));
+                }
+            }
+        }
         let elaborated = timings.measure("chapter13-frontend", || match &library {
             Some(library) => proverb_elab::from_source::chapter13_program_parallel(
                 st,
@@ -1181,6 +1198,7 @@ pub fn load_in(
                 store: terms.take().unwrap(),
                 program,
                 source: Chapter13Source {
+                    trust_origins,
                     unbound_import,
                     foreign,
                     requests,
