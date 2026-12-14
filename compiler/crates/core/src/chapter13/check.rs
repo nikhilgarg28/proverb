@@ -3450,17 +3450,45 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     terms: values.clone(),
                     params: vec![],
                 };
-                need!(
-                    cs.iter().all(|e| match lookup(&fs, e.0.as_str()) {
-                        Some(u) => {
-                            let w = k.subst_ty(self.st, &inst, u);
-                            k.conv_ty(self.st, &e.1, &w)
-                        }
-                        None => true,
-                    }),
-                    Rule::CheckPack,
-                    "a field's type is not its declared type at the fields' values"
-                );
+                // The field order was checked above. Compare the same
+                // normal forms as conv_ty, retaining the failed index for
+                // source diagnostics without changing the portable verdict.
+                for ((field, actual, _), (_, declared)) in cs.iter().zip(&fs) {
+                    let expected = k.subst_ty(self.st, &inst, declared);
+                    let actual = k.norm_ty(self.st, actual);
+                    let expected = k.norm_ty(self.st, &expected);
+                    if actual == expected {
+                        continue;
+                    }
+                    let mut error = CoreError::new(
+                        Rule::CheckPack,
+                        "a field's type is not its declared type at the fields' values",
+                    );
+                    if let (
+                        Ty::Logical {
+                            ty: LogicalTy::Perm { name, indices: a },
+                        },
+                        Ty::Logical {
+                            ty:
+                                LogicalTy::Perm {
+                                    name: permission,
+                                    indices: b,
+                                },
+                        },
+                    ) = (actual, expected)
+                        && name == permission
+                        && a.len() == b.len()
+                        && let Some(index) = a.iter().zip(&b).position(|(x, y)| x != y)
+                    {
+                        error =
+                            error.because(Cause::FieldIndex(Box::new(super::error::FieldIndex {
+                                field: field.clone(),
+                                permission,
+                                index,
+                            })));
+                    }
+                    return Err(error);
+                }
                 need!(
                     self.can_write(&s, &rp),
                     Rule::CheckHold,
