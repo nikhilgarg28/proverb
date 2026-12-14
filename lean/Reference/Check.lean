@@ -2027,7 +2027,9 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
           if f.kind p != "ClosureParam" then continue
           let cx ← read
           let ty ← match (f.nodes p).find? (fun c => isType (f.kind c)) with
-            | some t => pure (readTy cx.w (← scope) t)
+            | some t => do
+              if f.kind t == "ProofType" then proposition t
+              pure (readTy cx.w (← scope) t)
             | none => fresh
           if let some pat := (f.nodes p).find? (fun c => isPatternKind (f.kind c)) then
             pattern pat ty .val
@@ -3667,6 +3669,12 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               if let some i := modelTraitMember w name then
                 checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
                 return ← callSig n w.fns[i]! true exp #[receiver]
+              -- A resolved type with a complete method table has no
+              -- such associated item. Still check each argument.
+              if w.files[a.file]!.src.isPermRecord a.node then
+                report "P0203" last
+                unknownArgs n
+                return .error
       if ["lend", "lend_mut", "acquire", "release"].contains (f.text last) then
         unsupported "universal place-method signatures are not represented"
       unknownArgs n
@@ -4483,16 +4491,18 @@ def toCome (f : SFile) (b : Nat) : Bool :=
 def signatureHasLogicalIndices (w : World) (s : FnSig) : Bool :=
   hasLogicalIndices w s.ret || s.params.any (fun p => hasLogicalIndices w p.ty)
 
+/-- A record owns a permission even when every field is another
+permission. Classify the declaration without following field types. -/
+private def permissionRecord (w : World) (key : String) : Bool :=
+  match w.adts[key]? with
+  | some a => w.files[a.file]!.src.isPermRecord a.node
+  | none => false
+
 /-- A logical declaration with a permission contract has a statement body. -/
 private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
-  -- A permission record is a permission even when its owned fields
-  -- are themselves records. Do not follow field types to classify it.
-  let isRecord := fun key => match w.adts[key]? with
-    | some a => w.files[a.file]!.src.isPermRecord a.node
-    | none => false
   let isPermission : Ty → Bool := fun t => match t with
     | .adt "Alive" [_] => true
-    | .adt key _ => isRecord key
+    | .adt key _ => permissionRecord w key
     | _ => false
   if s.params.any (fun p => isPermission p.ty) then return true
   match s.ret with
@@ -4509,7 +4519,7 @@ private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
       let some path := path | continue
       let some last := (segments f path).1.back? | continue
       if let some (.item key) := tf.names[last]? then
-        if w.kinds[key]? == some "PermItem" || isRecord key then return true
+        if w.kinds[key]? == some "PermItem" || permissionRecord w key then return true
   return false
 
 private def hasTypedDeedPort (s : FnSig) : Bool :=
@@ -4923,7 +4933,10 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
           continue
         let some written := (f.child item "RefType").orElse (fun _ => f.child item "PathType") | continue
         let (mode, ty) := modeTy w sc written
-        if (match ty with | .adt "Alive" [_] | .adt "Deed" [_] => true | _ => false) then
+        if (match ty with
+            | .adt "Alive" [_] | .adt "Deed" [_] => true
+            | .adt key _ => permissionRecord w key
+            | _ => false) then
           let l : Local := { ty, mode, mutable := mode == .mut, origin := .exempt }
           modify fun st => { st with locals := st.locals.insert name l }
     if let some (m, tok) := s.receiver then
@@ -5023,7 +5036,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
   let names := w.files[a.file]!.names
   let fields := namedFields f a.node
   let props := fields.flatMap fun (_, t) =>
-    if f.kind t == "ProofType" || (f.isPermRecord a.node && valueIndexed f names t) then
+    if f.kind t == "ProofType" || valueIndexed f names t then
       #[t]
     else propositionsIn f names t
   if props.isEmpty then none

@@ -1975,3 +1975,20 @@ the recovered pointer. It ran 1,200 guarded cycles on C, LLVM and
 Cranelift, with both erasure policies in development and release.
 Backing memory is supplied after erasure. Allocation and the vector
 reservation API remain separate work.
+
+### Permission indices in the type reference
+
+The runtime-owner revision passed all 3,200 placement calls and all
+48 release byte comparisons on LLVM and Cranelift. The CI type
+comparison exposed missing coverage in the Lean source reference.
+It now visits proof annotations on closures and value indices on
+runtime structs, resolves named permission inputs and distinguishes
+nominal receivers when a type argument is still open. A missing
+associated item on a permission record gives P0203.
+
+With the standard library at 24fa5fe7, `xtask lean-compare types
+--verbose` compared all 891 programs on each of the two pointer
+widths. It reported 46,406 types on each, 769 and 768 errors
+respectively and zero disagreements. The tool still reports
+unsupported functions within the corpus. This is a comparison
+of the judgments it covers.

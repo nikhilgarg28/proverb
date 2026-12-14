@@ -37,9 +37,16 @@ partial def rigidReceiver : Pattern → Pattern
   | .node k xs => .node k (xs.map rigidReceiver)
 
 def receiverMayMatch (w : World) (head actual : Ty) : Bool :=
-  match headPattern w head, headPattern w actual with
-  | some h, some a => overlap [h] [rigidReceiver a]
-  | _, _ => true
+  -- A fresh argument can keep a pattern open, but an unrelated
+  -- nominal head cannot become a candidate under any substitution.
+  match head, actual with
+  | .adt h _, .adt a _ => h == a && mayOverlap
+  | _, _ => mayOverlap
+where
+  mayOverlap : Bool :=
+    match headPattern w head, headPattern w actual with
+    | some h, some a => overlap [h] [rigidReceiver a]
+    | _, _ => true
 
 structure ImplHead where
   file : Nat
