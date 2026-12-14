@@ -43,7 +43,10 @@ The optional `demo` feature provides the example compiler.
    The embedding compiler interprets the payload. This symbol is absent
    from in-process execution.
    An isolated revision can also declare aligned zero-initialized storage
-   through `Revision::zeroed`. Objects import these regions by name as
+   through `Revision::zeroed` and relocation-free bytes through
+   `Revision::initialized`. The parent receives the raw bytes in symbol
+   order after the layout header. Both use one namespace. Objects import
+   these regions by name as
    `jitter_data_NAME`. Import checking uses the pinned declarations even
    on native cache hits. The image defines each address once before
    prelinking, after the optional factory fork. Tests see the same

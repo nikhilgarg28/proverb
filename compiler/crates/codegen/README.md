@@ -126,11 +126,13 @@ Those two words use local type IDs. The drop function imports its signature
 like any other callback. A changed layout invalidates the record's reader.
 An unrelated type insertion does not.
 
-The image can keep a private copy of immutable data with each reader
-because the verified subset cannot compare addresses, cast them to
-other types or pass them to external code. The only host entry returns a
-scalar test report. Before adding operations that can observe address
-identity, give the image one definition per addressable static.
+For each selected nonempty static without function relocations, the
+image defines a single aligned region. Objects import it by a digest of
+the declaration name. The Cranelift byte writer is shared with AOT.
+Packed readers still carry their initializer, so edits conservatively
+invalidate the reader. Method tables with function relocations remain
+private to each reader. Their address identity must stay unobservable
+until those relocations can target a shared image definition.
 
 Each packed record starts with the bytes `PVIR` and version byte `2`.
 The localized header carries the generated symbols for its own body and

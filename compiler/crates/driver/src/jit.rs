@@ -31,6 +31,7 @@ struct Compiler {
     items: BTreeMap<String, Item>,
     environment: jitter::Key,
     storage: Vec<jitter::Zeroed>,
+    data: BTreeMap<String, jitter::Initializer>,
     backend: native::UnitBackend,
     revision: jitter::Key,
     packed: AtomicU64,
@@ -47,6 +48,10 @@ impl jitter::Revision for View {
 
     fn zeroed(&self) -> &[jitter::Zeroed] {
         &self.0.storage
+    }
+
+    fn initialized(&self) -> &BTreeMap<String, jitter::Initializer> {
+        &self.0.data
     }
 
     async fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
@@ -167,7 +172,16 @@ impl Runner {
         {
             return Ok(None);
         }
-        let Some(requests) = UnitRequest::selected(verified, input) else {
+        let mut data = BTreeMap::new();
+        let Some(requests) =
+            UnitRequest::selected_with_data(verified, input, |name, item, layouts| {
+                let align = layouts[item.ty.0].as_ref()?.align as usize;
+                let bytes = native::image_bytes(p, item, layouts).ok()?;
+                data.insert(name, jitter::Initializer { align, bytes })
+                    .is_none()
+                    .then_some(())
+            })
+        else {
             return Ok(None);
         };
         let mut storage = Vec::new();
@@ -216,6 +230,7 @@ impl Runner {
         revision[..8].copy_from_slice(&NEXT.fetch_add(1, Ordering::Relaxed).to_le_bytes());
         let compiler = Arc::new(Compiler {
             items,
+            data,
             storage,
             revision,
             packed: AtomicU64::default(),

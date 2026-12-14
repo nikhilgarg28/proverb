@@ -1,6 +1,6 @@
 //! Closed native work items. Numbering is local to an item, in first-use
-//! order. A call or function address imports a name and signature only. Immutable
-//! data can be private to a unit while the closed instruction subset
+//! order. A call or function address imports a name and signature only. Relocation-free
+//! statics have image symbols. Function tables can remain private while the subset
 //! cannot compare addresses, expose their bits or call external code.
 use super::{Prepared, VerifiedProgram, native_layout};
 use proverb_erase::*;
@@ -14,6 +14,17 @@ fn symbol(p: &Program, id: usize) -> String {
     blake3::Hash::from(p.function_symbol(id))
         .to_hex()
         .to_string()
+}
+
+/// Stable within and across images, regardless of either the global or
+/// localized static number. Tables with code relocations still belong to
+/// their object and use its lazy gates.
+pub fn image_symbol(data: &Static) -> Option<String> {
+    if data.init.iter().any(|o| matches!(o, Operand::Function(_))) {
+        return None;
+    }
+    let key = blake3::derive_key("proverb image data v1", data.name.as_bytes());
+    Some(format!("static_{}", blake3::Hash::from(key).to_hex()))
 }
 
 impl Unit {
@@ -89,6 +100,17 @@ pub struct UnitRequest {
 
 impl UnitRequest {
     pub fn selected(verified: &VerifiedProgram, input: &Prepared<'_>) -> Option<Vec<Self>> {
+        Self::selected_with_data(verified, input, |_, _, _| Some(()))
+    }
+
+    /// Offer each selected static once with the exact subset of layouts
+    /// computed during eligibility. Callers discard provisional data if
+    /// any subsequent declaration disqualifies the image.
+    pub fn selected_with_data(
+        verified: &VerifiedProgram,
+        input: &Prepared<'_>,
+        mut provision: impl FnMut(String, &Static, &[Option<native_layout::Layout>]) -> Option<()>,
+    ) -> Option<Vec<Self>> {
         let p = input.program();
         if !std::ptr::eq(p, verified.program.as_ref()) {
             return None;
@@ -107,6 +129,11 @@ impl UnitRequest {
                     o if literal(o) => {}
                     _ => return None,
                 }
+            }
+            if layouts[data.ty.0].as_ref()?.size != 0
+                && let Some(name) = image_symbol(data)
+            {
+                provision(name, data, &layouts)?;
             }
         }
         let mut requests = Vec::new();
@@ -1139,6 +1166,20 @@ mod tests {
         assert_eq!(p.statics.len(), 2);
         assert_eq!(p.statics[0].name, "right");
         assert_eq!(p.statics[1].name, "left");
+        // Editing the initializer changes the packed reader but the
+        // definition remains at the same image symbol.
+        let updated = edited.unpack(&edited.pack().unwrap()).unwrap();
+        let names = |u: &Unit| {
+            u.program()
+                .statics
+                .iter()
+                .map(image_symbol)
+                .collect::<Option<Vec<_>>>()
+                .unwrap()
+        };
+        let original_names = names(&unit);
+        assert_eq!(original_names, names(&updated));
+        assert_ne!(original_names[0], original_names[1]);
         assert_eq!(p.statics[0].ty, TypeId(2));
         assert_eq!(
             p.functions[0].statements[0].operands(),
