@@ -228,6 +228,9 @@ conversion. The caller cannot supply a representation witness.
 - [x] Carry the exact charter witness through generic storage records.
   Check both directions of a share transfer, pair validation and the
   frame condition for an exclusive change of observation.
+- [x] Check the private live and vacant wrappers over a generic deed,
+  including a full outer cell with an empty inner slot, opening and
+  repackaging, and payload agreement through splitting and joining.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1534,3 +1537,19 @@ the whole-input check. Workspace Clippy passed. Both native backends
 passed the combined 3,200 placement calls and 48 isolated release
 comparisons. The extra instructions on Cranelift borrowed projections
 persist.
+
+### 2026-12-14, empty and live cell descriptions
+
+The private VacantStake wrapper requires an exclusive deed and evidence
+of an empty slot. LiveStake carries a share and the payload snapshot,
+with a checked equation about the outer slot. Reopening either wrapper
+recovers its original storage and the corresponding tag proof. A live
+split preserves the payload in both halves. Rejoining requires agreement
+and the charter proof and recovers the same payload.
+
+The standard library checked with the new definitions. The targeted
+driver test accepts a full cell holding an empty Slot and rejects six
+variants, including treating the inner tag as evidence for the outer
+one, claiming a different payload state, and upgrading a read share
+to exclusive ownership. No new trusted declaration is involved. The
+private wrappers still need the concrete heap instance and accessors.

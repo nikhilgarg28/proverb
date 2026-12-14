@@ -153,3 +153,108 @@ logic fn exchange_cell_stake<C: ?Discard + Charter, T: ?Discard, U: ?Discard, as
     let updated = Deed<C>::update(deed, to(id, addr, 1, next), frame);
     (CellStorage { state: next, deed: updated }, _)
 }
+
+// Exclusive empty state. A filled slot containing an empty partial
+// payload is still a live cell, with a different outer tag.
+#[derive(!Discard)]
+perm VacantStake<C: ?Discard + Charter, T: ?Discard>(
+    asset: Asset<C>, id: CellId, addr: Addr,
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+) {
+    storage: CellStorage<C, T>(asset, id, addr, 1, cell),
+    empty: @(matches!(storage.state, Slot::Empty)),
+}
+
+#[derive(!Discard)]
+perm LiveStake<C: ?Discard + Charter, T: ?Discard>(
+    asset: Asset<C>, id: CellId, addr: Addr, f: Frac,
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+) {
+    value: Snap<T>,
+    storage: CellStorage<C, T>(asset, id, addr, f, cell),
+    full: @(storage.state === Slot::Full(value)),
+}
+
+logic fn mark_live_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr, f: Frac>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    s: CellStorage<C, T>(asset, id, addr, f, cell),
+    value: Snap<T>, ready: @(s.state === Slot::Full(value))
+) -> (out: LiveStake<C, T>(asset, id, addr, f, cell), exact: @(out.value === value)) {
+    (LiveStake { value, storage: s, full: ready }, _)
+}
+
+logic fn mark_vacant_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    s: CellStorage<C, T>(asset, id, addr, 1, cell),
+    clear: @(matches!(s.state, Slot::Empty))
+) -> VacantStake<C, T>(asset, id, addr, cell) {
+    VacantStake { storage: s, empty: clear }
+}
+
+logic fn live_stake_value<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr, f: Frac>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    w: &LiveStake<C, T>(asset, id, addr, f, cell)
+) -> @(w.storage.state === Slot::Full(w.value)) {
+    w.full
+}
+
+logic fn vacant_stake_state<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    w: &VacantStake<C, T>(asset, id, addr, cell)
+) -> @(matches!(w.storage.state, Slot::Empty)) {
+    w.empty
+}
+
+logic fn open_live_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr, f: Frac>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    w: LiveStake<C, T>(asset, id, addr, f, cell)
+) -> (out: CellStorage<C, T>(asset, id, addr, f, cell), exact: @(out.state === Slot::Full(w.value))) {
+    let LiveStake { storage, value: _v, full: _full } = w;
+    (storage, _)
+}
+
+logic fn open_vacant_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    w: VacantStake<C, T>(asset, id, addr, cell)
+) -> (out: CellStorage<C, T>(asset, id, addr, 1, cell), clear: @(matches!(out.state, Slot::Empty))) {
+    let VacantStake { storage, empty } = w;
+    (storage, empty)
+}
+
+// Unpacking the wrappers relates each fresh storage name to the
+// original snapshot by equality. At the calls below, proof search
+// transports the frame and tag proofs across those equalities.
+logic fn split_live_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    s: LiveStake<C, T>(asset, id, addr, 1, cell),
+    _frame: @(forall |r: C| C::valid(C::join(cell(id, addr, 1, s.storage.state), r))
+        ==> C::valid(C::join(C::join(
+            cell(id, addr, Frac::half(), s.storage.state), cell(id, addr, Frac::half(), s.storage.state)), r)))
+) -> (
+    l: LiveStake<C, T>(asset, id, addr, Frac::half(), cell),
+    r: LiveStake<C, T>(asset, id, addr, Frac::half(), cell),
+    a: @(l.value === s.value), b: @(r.value === s.value)
+) {
+    let LiveStake { storage, value, full: _full } = s;
+    let (x, y, _vx, _vy) = split_cell_stake(cell, storage, _);
+    let (left, _l) = mark_live_stake(cell, x, value, _);
+    let (right, _r) = mark_live_stake(cell, y, value, _);
+    (left, right, _, _)
+}
+
+logic fn join_live_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    l: LiveStake<C, T>(asset, id, addr, Frac::half(), cell),
+    r: LiveStake<C, T>(asset, id, addr, Frac::half(), cell),
+    _same: @(l.value === r.value),
+    _frame: @(forall |x: C| C::valid(C::join(C::join(
+            cell(id, addr, Frac::half(), l.storage.state), cell(id, addr, Frac::half(), r.storage.state)), x))
+        ==> C::valid(C::join(cell(id, addr, 1, l.storage.state), x)))
+) -> (out: LiveStake<C, T>(asset, id, addr, 1, cell),
+    a: @(out.value === l.value), b: @(out.value === r.value)) {
+    let LiveStake { storage: x, value, full: _fx } = l;
+    let LiveStake { storage: y, value: _other, full: _fy } = r;
+    let (s, _a, _b) = join_cell_stake(cell, x, y, _, _);
+    let (out, _v) = mark_live_stake(cell, s, value, _);
+    (out, _, _)
+}

@@ -10184,6 +10184,110 @@ fn partial_values_storage_keeps_the_deed_and_both_shares_in_sync() {
 }
 
 #[test]
+fn partial_values_storage_full_cell_can_hold_an_empty_payload() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("cell.prvb", s);
+        w.run(&["check", "cell.prvb", "--chapter13"])
+    };
+    // Exercise the checked library definitions as ordinary user code
+    // so that each deliberately bad variant is checked in isolation.
+    let library = include_str!("../../../../std/mem/mem.prvb");
+    let storage = library
+        .split_once("perm CellStorage<")
+        .unwrap()
+        .1
+        .split_once("logic fn valid_cell_stake")
+        .unwrap()
+        .0;
+    let wrappers = library
+        .split_once("perm VacantStake<")
+        .unwrap()
+        .1
+        .split_once("logic fn split_live_stake")
+        .unwrap()
+        .0;
+    let nested = r#"logic fn empty_inside<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<Slot<T>>> -> C,
+    s: CellStorage<C, Slot<T>>(asset, id, addr, 1, cell),
+    payload: Snap<Slot<T>>,
+    inner: @(matches!(payload, Slot::Empty)),
+    outer: @(s.state === Slot::Full(payload))
+) -> (out: LiveStake<C, Slot<T>>(asset, id, addr, 1, cell), stored: @(matches!(out.value, Slot::Empty))) {
+    let (out, _exact) = mark_live_stake(cell, s, payload, outer);
+    (out, _)
+}
+"#;
+    let src = format!(
+        r#"use std::mem::{{CellId, Addr, Frac}};
+use std::partial::Slot;
+use std::perm::{{Asset, Charter, Deed}};
+#[derive(!Discard)]
+perm CellStorage<{storage}
+#[derive(!Discard)]
+perm VacantStake<{wrappers}
+{nested}
+"#
+    );
+    for good in [
+        &src,
+        &src.replace("storage: s, empty: clear", "storage: s, empty: _"),
+    ] {
+        let out = check(good);
+        assert!(out.status.success(), "{}", text(&out));
+    }
+    for (bad, code) in [
+        (
+            src.replace("cell, s, payload, outer", "cell, s, payload, inner"),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "outer: @(s.state === Slot::Full(payload))",
+                "outer: @(matches!(s.state, Slot::Empty))",
+            ),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "full: @(storage.state === Slot::Full(value))",
+                "full: @(matches!(storage.state, Slot::Empty))",
+            ),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "clear: @(matches!(s.state, Slot::Empty))",
+                "clear: @(matches!(s.state, Slot::Full(_)))",
+            ),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "s: CellStorage<C, T>(asset, id, addr, 1, cell),\n    clear:",
+                "s: CellStorage<C, T>(asset, id, addr, Frac::half(), cell),\n    clear:",
+            ),
+            "P0224",
+        ),
+        (
+            src.replace(
+                "out: CellStorage<C, T>(asset, id, addr, f, cell)",
+                "out: CellStorage<C, T>(asset, id, addr, 1, cell)",
+            ),
+            "P0224",
+        ),
+    ] {
+        assert_ne!(bad, src);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && !msg.contains("P0900") && msg.contains(code),
+            "wanted {code} for {bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_storage_projects_only_its_own_proof() {
     let w = Workspace::new();
     let check = |s: &str| {
