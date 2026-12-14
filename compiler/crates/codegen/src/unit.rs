@@ -190,8 +190,9 @@ fn eligible_type(
     match p.types[t.0] {
         ref ty if scalar(ty) => {}
         Type::Array(element, _) => eligible_type(element, p, layouts)?,
-        Type::Pointer(target) => {
-            // A record may contain a pointer to itself.
+        Type::Pointer(target) | Type::Slice(target) => {
+            // A record may refer to itself through a pointer or slice.
+            // Both have fixed layouts independent of the referent.
             native_layout::layout_for(t, p, layouts).ok()?;
             return eligible_type(target, p, layouts);
         }
@@ -300,7 +301,7 @@ fn eligible_body(
                     // A flag has a Boolean result. Its conversion target
                     // need not appear in any signature or local.
                     Value::Convert(_, o, to) if scalar(&p.types[to.0]) => operand(o)?,
-                    Value::Address(_) | Value::Load(_) => {}
+                    Value::Address(_) | Value::Load(_) | Value::Range(..) | Value::Len(..) => {}
                     Value::SlotMark => uses_slots = true,
                     Value::Slot(size, align) => {
                         uses_slots = true;
@@ -609,7 +610,7 @@ impl Localize<'_> {
     fn intern_literal(&mut self, t: &Type) -> Option<usize> {
         let mut t = t.clone();
         match &mut t {
-            Type::Pointer(ty) | Type::Array(ty, _) => *ty = self.ty(*ty)?,
+            Type::Pointer(ty) | Type::Array(ty, _) | Type::Slice(ty) => *ty = self.ty(*ty)?,
             Type::FnPtr(params, result) => {
                 for (_, ty) in params {
                     *ty = self.ty(*ty)?;
@@ -635,9 +636,11 @@ impl Localize<'_> {
             Type::Bool => 1,
             Type::U32 => 2,
             Type::Char => 3,
-            Type::Integer { .. } | Type::Pointer(_) | Type::FnPtr(..) | Type::Array(..) => {
-                self.intern_literal(original)?
-            }
+            Type::Integer { .. }
+            | Type::Pointer(_)
+            | Type::FnPtr(..)
+            | Type::Array(..)
+            | Type::Slice(_) => self.intern_literal(original)?,
             Type::Struct(_) | Type::Enum(_) => self.output.types.len(),
             _ => return None,
         };
