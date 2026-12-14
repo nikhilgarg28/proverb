@@ -4972,6 +4972,19 @@ fn chapter13_jitter_invalidates_only_the_reader_of_changed_immutable_data() {
 
 #[cfg(feature = "jitter")]
 #[test]
+fn chapter13_jitter_invalidates_the_borrower_of_changed_immutable_data() {
+    check_jitter_leaf_edit(|value| {
+        format!(
+            "static ANSWER: u32 = {value}u32;
+             fn consume(x: &u32) -> u32 {{ x }}
+             fn caller() -> u32 {{ consume(&ANSWER) }}
+             #[test] fn probe() -> Result<(),u32> {{ Err(caller()) }}"
+        )
+    });
+}
+
+#[cfg(feature = "jitter")]
+#[test]
 fn chapter13_jitter_reuses_the_caller_and_dispatcher_of_an_edited_callback() {
     check_jitter_leaf_edit(|value| {
         format!(

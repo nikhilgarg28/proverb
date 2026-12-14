@@ -218,6 +218,16 @@ impl<'p> Prepared<'p> {
             && (self.program.functions[id].body.is_some() || self.called.contains(&id))
     }
 
+    /// Like emitted_functions, walk only the selected closure for a focused run.
+    fn emitted_statics(&self) -> impl Iterator<Item = usize> + '_ {
+        let all = if self.statics.is_none() {
+            self.program.statics.len()
+        } else {
+            0
+        };
+        (0..all).chain(self.statics.iter().flatten().copied())
+    }
+
     pub fn emits_static(&self, id: usize) -> bool {
         self.statics.as_ref().is_none_or(|ids| ids.contains(&id))
     }
