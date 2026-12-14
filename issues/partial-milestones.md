@@ -49,8 +49,13 @@ conversion. The caller cannot supply a representation witness.
   snapshots. Check both a leaf and a derived product.
 - [x] Exercise the relation through generic calls with only a Partible
   bound and no fixed associated equality.
-- [ ] Expose generic construction of an empty companion and a way to
-  express fullness of a received companion in a public contract.
+- [x] Construct an empty companion with `T::uninit()` under a generic
+  Partible bound. End and replace that value with linear payloads.
+  Expose the empty tag across a call with a known one-slot representation.
+- [x] Support the same constructor spelling for concrete opaque leaves
+  and primitives. Check the associated representation before expansion.
+- [x] Express fullness of a received abstract companion in a public
+  contract without fixing its representation.
 - [x] Compare release objects against direct scalar, record and array
   controls on LLVM and Cranelift with `perf/partial/forward.py`.
 - [x] Compare open and finish separately for slots and products. Include
@@ -167,8 +172,18 @@ conversion. The caller cannot supply a representation witness.
 
 ### Storage, vectors and measurements
 
-- [ ] Implement RFC 0076 with preserved cell identities, fractions and
-  snapshots. Exercise init, take and retyping under exclusive ownership.
+- [x] Prove the heap charter laws and prove that splitting and joining
+  halves, writing, taking, opening and finishing a single cell are
+  permitted ledger steps. Require matching observations across shares.
+- [ ] Connect these steps to source permissions and checked storage
+  accessors under RFC 0076. Test init, take and retyping under
+  exclusive ownership, including failure with an outstanding share.
+- [x] Prove the ledger update for opening and finishing full ranges,
+  including zero stride. Prove that restoring the spare slice updates
+  only that region and that committing a ready prefix preserves
+  the stake for the whole block.
+- [ ] Preserve identities, exact snapshots, cleanup and allocator
+  obligations across range operations and erased cell conversions.
 - [ ] Implement RFC 0077 with ordered commit, correct cleanup and
   allocator obligations.
 - [ ] Compare release benchmarks and compile times at each milestone.
@@ -803,3 +818,86 @@ or test the foreign calling convention. The three additional Core
 fixtures bring the corpus to 815. Regenerated typed coverage and the
 slice snapshot record following the slice changes. The unblessed
 typed tests passed.
+
+### 2026-12-14, empty construction under a bound
+
+A Partible parameter may construct its companion with `T::uninit()`.
+The erased construction carries the exact empty snapshot. The checker
+can end or replace that value. A second empty value of the same type
+cannot authorize dropping an opened linear payload. An associated
+equality exposing a slot lets the result state its empty tag.
+
+The mixed test passes a record containing an array through generic
+code before writing a linear ticket. Its first run exposed an invalid
+model for sequence fields in record snapshots. Both kernels now
+project the bounded list and model its elements. The program returns
+12 in dev and release on LLVM, Cranelift and C. Removing the returned
+tag proof blocks the write with P0312. Ending an opened generic value
+with no consumption fails with P0311.
+
+The five focused driver tests passed, including the moved-field
+diagnostic. Three new model fixtures bring the corpus to 818.
+The erasure comparison agreed on 461 programs in all three modes.
+All 2,700 placement calls passed. The three new empty replacement
+functions matched their respective direct controls byte for byte
+on LLVM and Cranelift in release. These controls measure generated code
+and cannot establish a runtime speedup.
+
+### 2026-12-14, concrete empty leaves
+
+A single driver test checks integer and boolean slots, inferred and
+explicit arguments for a linear opaque product, a user-defined method,
+a private method and five negative cases. The mixed program returned
+12 on all three release backends. The constructor elaborates to the
+existing Empty variant after checking the closed companion choice.
+
+### 2026-12-14, heap charter
+
+[The heap charter](../lean/Proverb/HeapCharter.lean) uses a single
+carrier over the program's types. A valid stake agrees on the address,
+type, tag and payload at each logical identity. A shared owner cannot
+change that observation while preserving every possible frame. Two
+zero-sized cells at one address can still have independent authority.
+The proof connects the earlier single-cell operations to the ledger's
+split, merge and update rules. Range lookup uses logical indices even
+at zero stride. Exclusive range conversions preserve the other stakes.
+A returned spare slice may have holes. Commit still requires a full
+prefix and empty suffix and leaves the block's combined stake unchanged.
+
+The proofs use a common denominator for fractions. They describe the
+stored snapshot and leave allocation, ownership of the block, source
+permission records and actual memory access to separate checks.
+
+### 2026-12-14, public fullness evidence
+
+`T::full(p)` refers to the exact companion snapshot in a contract.
+Passing a type parameter forwards its own predicate. A concrete call
+specializes it to the checked slot tags used by structural loans.
+The caller can supply a literal, write fields and array elements, or
+rely on the postcondition of a checked function. Proof search exposes
+the substituted predicate before looking for the individual facts.
+The kernel checks the original application.
+
+Seven focused driver tests passed. Fullness survived calls through
+different type parameters and a mutable replacement. A missing tag,
+a taken value, a missing premise or postcondition, and a stale final
+state failed with P0312. Naming the wrong parameter failed with P0200.
+The 820-program corpus passed the 19 Chapter 13 tests. The runnable
+contract case agreed with Lean with and without code sharing. The
+462-program erasure comparison had no disagreements in any mode.
+
+All 46 isolated release comparisons matched. All 3,000 placement
+calls passed. The [contract wrappers](../perf/partial/README.md#generic-fullness-contracts)
+match direct controls. The [two-push builder](../perf/runtime/SLOTS.md#after-generic-fullness-contracts)
+still costs more on Cranelift. The 2,048-element builder retains
+an 8,256-byte helper frame there. The LLVM entry uses no stack.
+
+Five alternating warm checks, pinned to CPU 4, compared the development
+compiler with the generic empty implementation to the compiler with
+public contracts. Median process CPU time went from 1.55 to 1.44 s for
+a range write and 1.63 to 1.74 s for the ticket and record program.
+The latter ranged from 1.41 to 1.75 s before and 1.35 to 2.15 s after.
+A separate three-sample run had the opposite sign on that program.
+The variation does not establish a compile-time improvement. The
+type checker, elaborator and driver used unoptimized development
+settings. These times include loading the checked library.

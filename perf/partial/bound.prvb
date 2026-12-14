@@ -44,3 +44,58 @@ pub extern fn primitive_direct(x: u32, y: u32) -> u32 {
     let p = abstract_direct(x);
     p.wrapping_add(y)
 }
+
+// Force both cleanup of a fresh companion and replacement of an empty
+// destination, with the same direct controls as the conversions above.
+fn abstract_empty<T: ?Discard + Partible>(x: T) -> (v: T)
+    gives(@(v === x))
+{
+    let _unused: Partial<T> = T::uninit();
+    let mut p: Partial<T> = T::uninit();
+    p = open<Partial<T>, T>(x);
+    finish<Partial<T>, T>(p)
+}
+
+pub extern fn empty_projected(x: u32, y: u32) -> u32 {
+    let p = abstract_empty(Pair { x, y });
+    p.x.wrapping_add(p.y)
+}
+
+pub extern fn empty_wrapped(x: u32, y: u32) -> u32 {
+    let p = abstract_empty(Leaf { x, y });
+    p.x.wrapping_add(p.y)
+}
+
+pub extern fn empty_primitive(x: u32, y: u32) -> u32 {
+    let p = abstract_empty(x);
+    p.wrapping_add(y)
+}
+
+// Keep the opening and finishing proofs across function boundaries.
+// No caller outside the generic functions needs access to the fields.
+fn start<T: ?Discard + Partible>(x: T) -> (p: Partial<T>)
+    gives(@(T::full(p)))
+{ open<Partial<T>, T>(x) }
+
+fn close<T: ?Discard + Partible>(p: Partial<T>) -> T
+    needs(@(T::full(p)))
+{ finish<Partial<T>, T>(p) }
+
+fn abstract_contract<T: ?Discard + Partible>(x: T) -> T {
+    close<T>(start<T>(x))
+}
+
+pub extern fn contract_projected(x: u32, y: u32) -> u32 {
+    let p = abstract_contract(Pair { x, y });
+    p.x.wrapping_add(p.y)
+}
+
+pub extern fn contract_wrapped(x: u32, y: u32) -> u32 {
+    let p = abstract_contract(Leaf { x, y });
+    p.x.wrapping_add(p.y)
+}
+
+pub extern fn contract_primitive(x: u32, y: u32) -> u32 {
+    let p = abstract_contract(x);
+    p.wrapping_add(y)
+}

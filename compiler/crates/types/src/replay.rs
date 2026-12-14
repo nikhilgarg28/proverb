@@ -760,7 +760,7 @@ struct CheckedBody {
     pats: Vec<(u32, Ty)>,
     locals: Vec<(u32, BodyLocal)>,
     calls: Vec<EncodedCall>,
-    partial_conversions: Vec<(u32, bool)>,
+    partial_conversions: Vec<(u32, crate::PartialOp)>,
     implementations: Vec<crate::ImplId>,
     call_input_indices: Vec<(u32, Vec<usize>)>,
     lends: Vec<(u32, u32, Mode)>,

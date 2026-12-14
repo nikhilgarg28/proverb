@@ -394,3 +394,20 @@ on LLVM and 9.05 / 27.52 ns on Cranelift, with the same code hashes.
 taskset -c 4 python3 perf/runtime/compare_filling.py "$PROVERB" \
     --public --cpu 4 --output /tmp/filling-public.json
 ```
+
+### After generic fullness contracts
+
+A [second public builder run](records/filling-contracts.json) used the
+same command and CPU with the empty construction and contract changes.
+It had nine shuffled release samples per function. LLVM emitted identical
+text and the two medians were both 2.30 ns. Cranelift measured 5.41 ns
+direct and 16.44 ns for the builder. The two pushes and the finish
+helper are still calls. During this run, other compiler tests shared
+the host. The absolute timings varied even for identical code.
+
+To isolate this last change, the Cranelift text for the public builder
+was compared with a build after the generic empty constructor, before
+adding the fullness predicate. Both hashes began with `e664c6268890`.
+The earlier recording above predates other code generation changes.
+The [separate contract checks](../partial/README.md#generic-fullness-contracts)
+cover the cost of passing initialization evidence through generic calls.

@@ -499,6 +499,29 @@ impl<'a> Emit<'a> {
                 None => return self.read(n),
             },
             K::FieldExpr => return self.read(n),
+            K::CallExpr
+                if matches!(
+                    self.body.partial_conversions.get(&n.index()),
+                    Some(crate::PartialOp::Full)
+                ) =>
+            {
+                let Some(arg) = n
+                    .child(K::Args)
+                    .and_then(|a| a.children().find(|c| !c.is_token()))
+                else {
+                    return unsupported(n, "a fullness predicate with no argument");
+                };
+                // Fullness belongs to the snapshot, even if the type
+                // supplies a coarser model. This read never moves a value.
+                let place = if arg.kind() == K::FinalExpr {
+                    let mut place = self.final_value(arg)?;
+                    place.ty = self.expr_ty(arg)?;
+                    place
+                } else {
+                    self.snapshot_place(arg)?
+                };
+                t::ExprKind::PartialFull(Box::new(place))
+            }
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr if self.applies_function(n) => self.apply_function(n)?,
@@ -950,6 +973,13 @@ impl<'a> Emit<'a> {
         })
     }
 
+    fn snapshot_place(&mut self, place: Node<'a>) -> R<t::Expr> {
+        let was = std::mem::replace(&mut self.logic, false);
+        let inner = self.expr(place);
+        self.logic = was;
+        inner
+    }
+
     /// `snap!(x)`: the snapshot of the place `x`, which is the place as
     /// run-time code reads it (`logic.capture`).
     fn snap_value(&mut self, n: Node<'a>) -> R<t::Expr> {
@@ -957,14 +987,12 @@ impl<'a> Emit<'a> {
             return unsupported(n, "`snap!` with no place");
         };
         let ty = self.expr_ty(n)?;
-        let was = std::mem::replace(&mut self.logic, false);
-        let inner = self.expr(place);
-        self.logic = was;
+        let inner = self.snapshot_place(place)?;
         Ok(t::Expr {
             node: t::NodeId(n.index()),
             ty,
             role: t::Role::Term,
-            kind: t::ExprKind::Snap(Box::new(inner?)),
+            kind: t::ExprKind::Snap(Box::new(inner)),
         })
     }
 

@@ -1866,18 +1866,6 @@ def typeVarContext (v : String) : List (String × KTy) :=
   [(v, .ty (.sort 1)), (modelName v, .ty (.sort 1)),
    (modelFnName v, .ty (.pi (.var v) (.var (modelName v))))]
 
-/-- What a type variable `v` instantiated at `T` replaces: its snapshot
-type, model type and model function. -/
-def typeVarTerms (P : Program) (image : Ty → KTm) (v : String) (T : Ty) : List (String × KTm) :=
-  [(v, image T), (modelName v, modelImage P T), (modelFnName v, modelFn P T)]
-
-/-- Type arguments as terms for every logical variable of the type
-parameters `params`: snapshot types, model types and model functions,
-dictionaries. -/
-def typeModelTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
-    (params : List TyParam) : List (String × KTm) :=
-  typeTermsWith P (typeVarTerms P image) types params
-
 /-- The fields of a struct type. -/
 def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
   | .tuple Us => some (Us.mapIdx fun i U => (toString i, U))
@@ -1891,7 +1879,8 @@ def partibleTrait := "std::partial::Partible"
 def partibleContext (a I : String) : List (String × KTy) :=
   if I != partibleTrait then [] else
   let p := assocName a I "Partial"
-  [(p ++ "::opened", .ty (.pi (.var a) (.var p))),
+  [(p ++ "::empty", .ty (.var p)),
+   (p ++ "::full", .ty (.pi (.var p) (.sort 0))),
    (p ++ "::fin", .ty (.pi (.var p) (.var a)))]
 
 /-- The logical variables of the type parameters in scope. -/
@@ -2112,6 +2101,9 @@ partial def lowered (inds : List ProofKernel.Inductive) (L : List (String × KTy
   -- snapshot type in the parameter's scalar slot. Recover the structure
   -- before mapping the fields to their models.
   | .scalar (.shapeTy s) => lowered inds L names bound s
+  | s@(.scalar (.app (.app (.const "PSigma" [1, 0]) (.app (.const "List" []) e)) range)) => do
+    return .sequence (← lowerShape inds L names bound s) (← lowered inds L names bound (.scalar e))
+      (← lower inds L names bound range)
   | s@(.scalar A) => do
     let modelOf ← match A with
       | .var x => if names.contains (modelFnName x) then some <$> lower inds L names bound (.var (modelFnName x)) else pure none
@@ -2296,6 +2288,96 @@ def splice (E R L t lo hi xs : KTm) : KTm :=
   seqMk E R (apps (c "List.splice") [E,l,lo,hi,xs])
     (apps (c "List.splice_keeps") [E,L,l,lo,hi,xs,seqProof E R t])
 
+def elementOf (P : Program) (T : Ty) (t i h : KTm) : KTm :=
+    match seqParts P T with
+    | some (E, R, _, n) =>
+      let l := seqList E R t
+      -- an array's bound is its type's length, which its proof equates
+      -- with its list's
+      let h := match n with
+        | some n => apps (c "List.index_lt") [E, l, i, n, h, seqProof E R t]
+        | none => h
+      apps (c "List.get") [E, l, i, h]
+    | none => .unrepresented "an element of a value that is not an array or a slice"
+
+-- an enum's or union's variant: `cases` of `t` into `Bool`, `true` at
+-- `V` and `false` elsewhere, is `true`
+def variantTag (P : Program) (T : Ty) (t : KTm) (v : String) : KTy :=
+    match T, shapeOfTy P fuel T with
+    | .bool, _ => .ty (.isBool t (v == "true"))
+    | _, some (.enum n vs) =>
+      let arms := vs.toList.map fun (w, p) =>
+        let comps := match p with
+          | .record _ fs => fs.toList.map (fun (e : String × Shape) => e.2)
+          | _ => []
+        comps.foldr (fun s body => .lam (.shapeTy s) body)
+          (c (if w == v then "Bool.true" else "Bool.false"))
+      .ty (apps (.const "Eq" [1])
+        [c "Bool", .cases (.enum n vs) t (c "Bool") (.ofList arms), c "Bool.true"])
+    | _, _ => .none
+
+def variantEvidence (P : Program) (T : Ty) (t : KTm) (v : String) (ys : List KTm) : KTy :=
+    match T, shapeOfTy P fuel T with
+    | .bool, _ => .ty (.isBool t (v == "true"))
+    | _, some (.enum n vs) =>
+      .ty (apps (.const "Eq" [1]) [.shapeTy (.enum n vs), t, .variant (.enum n vs) v (.ofList ys)])
+    | _, _ => .none
+
+/-- Compute each leaf obligation for a designated pair. Input tags are
+independent of the borrowed snapshot. The result equations mention the
+corresponding fields of that snapshot at precisely the same positions. -/
+def viewFields (P : Program) : Nat → Ty → Ty → KTm → KTm → Option (KTm × KTm)
+  | 0, _, _, _, _ => none
+  | fuel+1, a, b, s, v => do
+    match a, b with
+    | .named "std::partial::Slot" _ _, _ =>
+      let .ty tag := variantTag P a s "Full" | none
+      let .ty eqn := variantEvidence P a s "Full" [v] | none
+      return (tag,eqn)
+    | .array x n, .array y _ =>
+      let i := KTm.bound 1
+      let h := KTm.bound 0
+      let (tag,eqn) ← viewFields P fuel x y (elementOf P a (s.lift 2 0) i h) (elementOf P b (v.lift 2 0) i h)
+      let all := fun p => KTm.pi (c "Nat") (.pi (natLt (.bound 0) (lenTm n)) p)
+      return (all tag, all eqn)
+    | _, _ =>
+      if let .named .. := b then
+        guard (normTy P (.assoc partibleTrait "Partial" [b] []) == a)
+      let xs ← fieldsOf P a
+      let ys ← fieldsOf P b
+      let facts ← (xs.zip ys).mapM fun ((f,x),(_,y)) =>
+        viewFields P fuel x y (.field s f) (.field v f)
+      let every := fun (ts : List KTm) => match ts with
+        | [] => c "True"
+        | t::rest => rest.foldl andProp t
+      return (every (facts.map Prod.fst), every (facts.map Prod.snd))
+
+/-- A generic contract sees an opaque fullness predicate. Forwarding
+the bound carries the caller's predicate. At a concrete call, specialize
+it to the same tags required by a structural loan. The second component
+of viewFields is immaterial here and is never put in the contract. -/
+def fullPredicate (P : Program) (T : Ty) : Option KTm := do
+  let .assoc I "Partial" [b] [] := T | none
+  guard (I == partibleTrait)
+  let a := normTy P T
+  if let .param t := b then
+    if a == T then return .var (assocName t I "Partial" ++ "::full")
+  let (tags, _) ← viewFields P 64 a b (.bound 0) (c "Unit.unit")
+  return .lam (image P a) tags
+
+/-- What a type variable `v` instantiated at `T` replaces: its snapshot
+type, model type and model function. -/
+def typeVarTerms (P : Program) (image : Ty → KTm) (v : String) (T : Ty) : List (String × KTm) :=
+  [(v, image T), (modelName v, modelImage P T), (modelFnName v, modelFn P T)] ++
+  ((fullPredicate P T).map fun f => (v ++ "::full", f)).toList
+
+/-- Type arguments as terms for every logical variable of the type
+parameters `params`: snapshot types, model types and model functions,
+dictionaries. -/
+def typeModelTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
+    (params : List TyParam) : List (String × KTm) :=
+  typeTermsWith P (typeVarTerms P image) types params
+
 def logic (P : Program) : Logic KTm KTy where
   var := .var
   hasType L t A := accepted (check P L t A) = true
@@ -2390,17 +2472,7 @@ def logic (P : Program) : Logic KTm KTy where
     | .param n => .var n
   literalBound i n := apps (c "Nat.ble.sound")
     [.nat (i+1), .nat n, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
-  elem T t i h :=
-    match seqParts P T with
-    | some (E, R, _, n) =>
-      let l := seqList E R t
-      -- an array's bound is its type's length, which its proof equates
-      -- with its list's
-      let h := match n with
-        | some n => apps (c "List.index_lt") [E, l, i, n, h, seqProof E R t]
-        | none => h
-      apps (c "List.get") [E, l, i, h]
-    | none => .unrepresented "an element of a value that is not an array or a slice"
+  elem := elementOf P
   range T t lo hi f :=
     match seqParts P T with
     | some (E, R, _, _) =>
@@ -2446,27 +2518,8 @@ def logic (P : Program) : Logic KTm KTy where
     let E := image P U
     seqMk E (arrayRange E n) (apps (c "List.replicate") [E, n, t])
       (apps (c "List.length_replicate") [E, n, t])
-  -- an enum's or union's variant: `cases` of `t` into `Bool`, `true` at
-  -- `V` and `false` elsewhere, is `true`
-  isVariant T t v :=
-    match T, shapeOfTy P fuel T with
-    | .bool, _ => .ty (.isBool t (v == "true"))
-    | _, some (.enum n vs) =>
-      let arms := vs.toList.map fun (w, p) =>
-        let comps := match p with
-          | .record _ fs => fs.toList.map (fun (e : String × Shape) => e.2)
-          | _ => []
-        comps.foldr (fun s body => .lam (.shapeTy s) body)
-          (c (if w == v then "Bool.true" else "Bool.false"))
-      .ty (apps (.const "Eq" [1])
-        [c "Bool", .cases (.enum n vs) t (c "Bool") (.ofList arms), c "Bool.true"])
-    | _, _ => .none
-  variantEq T t v ys :=
-    match T, shapeOfTy P fuel T with
-    | .bool, _ => .ty (.isBool t (v == "true"))
-    | _, some (.enum n vs) =>
-      .ty (apps (.const "Eq" [1]) [.shapeTy (.enum n vs), t, .variant (.enum n vs) v (.ofList ys)])
-    | _, _ => .none
+  isVariant := variantTag P
+  variantEq := variantEvidence P
   falseProp := .ty (c "False")
   primValue := primValue
   defined := .defined
@@ -2616,11 +2669,22 @@ def emptyArray (P : Program) (L : List (String × KTy)) (T : Ty) (t : KTm) : Boo
     .pi (c "Nat") (.pi (natLt (.bound 0) (lenTm n)) body)) tag)
   return L.any fun (_, a) => a == goal || accepted (convertible P L a goal)
 
-/-- Only the nullary case of a union without independent cleanup, and
+/-- A Partible implementation is checked by companionPair, so this
+snapshot has only empty slots, recursively. A type merely resembling
+a companion cannot enter this rule. -/
+def partialEmpty (P : Program) (a : Ty) : Option KTm := do
+  let .assoc I N [.param t] [] := a | none
+  guard (I == partibleTrait && N == "Partial" && implementsTy P (.param t) I)
+  let some tr := P.traits.find? (·.name == I) | none
+  guard (tr.assocs == [N] && tr.params.isEmpty && tr.indices.isEmpty)
+  return .var (assocName t I N ++ "::empty")
+
+/-- Only a checked abstract empty companion, the nullary case of a union without independent cleanup, and
 arrays of those exact constructions. Rebuilding the term is bounded by
 the type's depth and independent of the array's length. -/
 def emptySnapshot (P : Program) : Nat → Ty → Option KTm
   | 0, _ => none
+  | _ + 1, t@(.assoc ..) => partialEmpty P t
   | depth + 1, .array elem n => do
     let t ← emptySnapshot P depth elem
     pure ((logic P).repeated elem t (lenTm n))
@@ -2887,36 +2951,6 @@ def companionPair (P : Program) : Nat → Ty → Ty → Bool
         f == g && companionPair P fuel u v
     | _, _ => return false
 
-/-- Compute each leaf obligation for a designated pair. Input tags are
-independent of the borrowed snapshot. The result equations mention the
-corresponding fields of that snapshot at precisely the same positions. -/
-def viewFields (P : Program) : Nat → Ty → Ty → KTm → KTm → Option (KTm × KTm)
-  | 0, _, _, _, _ => none
-  | fuel+1, a, b, s, v => do
-    let K := logic P
-    match a, b with
-    | .named "std::partial::Slot" _ _, _ =>
-      let .ty tag := K.isVariant a s "Full" | none
-      let .ty eqn := K.variantEq a s "Full" [v] | none
-      return (tag,eqn)
-    | .array x n, .array y _ =>
-      let i := KTm.bound 1
-      let h := KTm.bound 0
-      let (tag,eqn) ← viewFields P fuel x y (K.elem a (s.lift 2 0) i h) (K.elem b (v.lift 2 0) i h)
-      let all := fun p => KTm.pi (c "Nat") (.pi (natLt (.bound 0) (lenTm n)) p)
-      return (all tag, all eqn)
-    | _, _ =>
-      if let .named .. := b then
-        guard (normTy P (.assoc partibleTrait "Partial" [b] []) == a)
-      let xs ← fieldsOf P a
-      let ys ← fieldsOf P b
-      let facts ← (xs.zip ys).mapM fun ((f,x),(_,y)) =>
-        viewFields P fuel x y (.field s f) (.field v f)
-      let every := fun (ts : List KTm) => match ts with
-        | [] => c "True"
-        | t::rest => rest.foldl andProp t
-      return (every (facts.map Prod.fst), every (facts.map Prod.snd))
-
 def slotView (P : Program) (a b : Ty) (s v : KTm) : Option (KTy × KTy) := do
   if let some facts := slotArray P a b s v then return facts
   guard (validLayout P a && validLayout P b)
@@ -2937,9 +2971,9 @@ def slotView (P : Program) (a b : Ty) (s v : KTm) : Option (KTy × KTy) := do
   let (tags,eqns) ← viewFields P 64 a b s v
   return (.ty tags, .ty eqns)
 
-/-- For an abstract type, the inverse image of opened is exactly the
-full domain. The term fin is only related to a payload on this domain.
-Both functions belong to the bound, never to an implementation. -/
+/-- Opening provides both the full tag and the payload equation.
+Finishing requires the same tag before relating fin to its payload.
+Both operations use evidence from the bound, never user definitions. -/
 def partible (P : Program) (a b : Ty) (s v : KTm) : Option (KTy × KTy) := do
   let .param t := b | none
   guard (a == .assoc partibleTrait "Partial" [b] [] && implementsTy P b partibleTrait)
@@ -2947,8 +2981,8 @@ def partible (P : Program) (a b : Ty) (s v : KTm) : Option (KTy × KTy) := do
   guard (tr.assocs == ["Partial"] && tr.params.isEmpty && tr.indices.isEmpty)
   let p := assocName t partibleTrait "Partial"
   let value := KTm.app (.var (p ++ "::fin")) s
-  let back := KTm.app (.var (p ++ "::opened")) value
-  return (.ty (eq (.var p) back s), .ty (eq (.var t) value v))
+  let full := KTm.app (.var (p ++ "::full")) s
+  return (.ty full, .ty (eq (.var t) value v))
 
 def decls (P : Program) : Decls KTm KTy where
   sig
@@ -2961,6 +2995,7 @@ def decls (P : Program) : Decls KTm KTy where
   copy T := isCopy P T = true
   plain T := isPlain P T = true
   anyType T := anyTypeOk P T = true
+  partialEmpty := partialEmpty P
   partible := partible P
   slotArray := slotArray P
   slotView a b s v := partible P a b s v <|> slotView P a b s v

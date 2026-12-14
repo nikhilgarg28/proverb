@@ -219,7 +219,7 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
                     RVal::Tuple { elems }
                     | RVal::Array { elems, .. }
                     | RVal::Variant { fields: elems, .. } => elems.iter().for_each(address),
-                    RVal::ConstLen { .. } | RVal::Len { .. } => {}
+                    RVal::PartialEmpty { .. } | RVal::ConstLen { .. } | RVal::Len { .. } => {}
                 },
                 _ => {}
             }

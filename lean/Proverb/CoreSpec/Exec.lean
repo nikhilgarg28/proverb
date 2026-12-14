@@ -1094,6 +1094,10 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm
     need (Ts.all fun T => O.convTy S.logic [] T U) (err "core.syntax.statements" "an element has another type")
     pure (.array U (.lit os.length), K.array U ts, S1)
   | .slotArray o R pr => convert K D O S o R pr D.slotArray
+  | .partialEmpty T => do
+    let some v := D.partialEmpty T |
+      throw (err "core.check.trait" "expected the associated companion of a Partible parameter")
+    pure (T, v, S)
   | .partible o R pr => convert K D O S o R pr D.partible
   | .repeated o n => do
     let (T, t, S1) ← operand K D O S o
@@ -1329,6 +1333,7 @@ def discardable (L : List (String × LT)) (T : CTy Tm LT) (c : Content Tm LT) : 
   match c with
   | .moved => true
   | .whole t => O.plain T || (match T with
+    | .assoc .. => O.emptyConstruction T t
     | .array _ _ => O.emptyConstruction T t || O.emptyArray L T t
     | _ => false)
   | .anyOpen .val _ _ .moved => true
@@ -1883,7 +1888,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
   | .variant _ _ os _ | .tuple os | .array _ os => noStatic (os.all (·.noStatic))
   | .partible o _ _ | .slotArray o _ _ => noStatic o.noStatic
   | .repeated o _ => noStatic o.noStatic
-  | .constLen _ => pure ()
+  | .partialEmpty _ | .constLen _ => pure ()
   | .len p => noStatic p.noStatic
   | .replace p o => noStatic (p.noStatic && o.noStatic)
   | .anyMk .. => throw (err "fn.erase.body" "a trait value is not built in an erased body yet")

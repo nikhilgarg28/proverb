@@ -5270,6 +5270,14 @@ impl<'a> Body<'a> {
         }
         match ty {
             c::Ty::Param { .. } => self.drop_call(p, ty),
+            // The associated type need not implement Discard. Leave its
+            // current snapshot intact for Core's exact empty check at end
+            // or clear. An opened or supplied value still owes its payload.
+            c::Ty::Assoc { r#trait, name, .. }
+                if r#trait == c::kernel::PARTIBLE && name == "Partial" =>
+            {
+                Ok(())
+            }
             // Avoid decomposing an array above the field budget. Core
             // checks the whole snapshot at end, clear and return. Any
             // remaining payload or opaque state still fails the check.
@@ -8084,6 +8092,30 @@ impl<'a> Body<'a> {
                 c::RVal::Array {
                     elem: *elem,
                     elems: self.operands(es)?,
+                }
+            }
+            K::PartialEmpty => {
+                let ty = self.ty(e)?;
+                match &ty {
+                    c::Ty::Assoc { r#trait, name, .. }
+                        if r#trait == c::kernel::PARTIBLE && name == "Partial" =>
+                    {
+                        c::RVal::PartialEmpty { ty }
+                    }
+                    c::Ty::Named { name, .. } if self.tys.env.slot_type.as_ref() == Some(name) => {
+                        c::RVal::Variant {
+                            ty,
+                            v: "Empty".into(),
+                            fields: vec![],
+                            logical: vec![],
+                        }
+                    }
+                    _ => {
+                        return unsupported(
+                            e.node,
+                            "an empty construction without a Partible companion",
+                        );
+                    }
                 }
             }
             K::PartialConvert { value, opening } => {

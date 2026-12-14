@@ -129,7 +129,7 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
         RVal::Partible { o, .. } | RVal::SlotArray { o, .. } | RVal::Repeated { o, .. } => {
             no_static(operand_ok(o))
         }
-        RVal::ConstLen { .. } => Ok(()),
+        RVal::PartialEmpty { .. } | RVal::ConstLen { .. } => Ok(()),
         RVal::Len { p } => no_static(place_ok(p)),
         RVal::Replace { p, o } => no_static(place_ok(p) && operand_ok(o)),
         RVal::AnyMk { .. } => Err(CoreError::new(

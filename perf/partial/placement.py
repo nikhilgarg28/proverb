@@ -64,11 +64,11 @@ def check_sharing(obj):
 def check_bound_sharing(obj):
     calls = local_calls(obj)
     bodies = set()
-    for suffix in ("", "_direct"):
+    for prefix, suffix in [("", ""), ("", "_direct"), ("empty_", ""), ("contract_", "")]:
         adapters = set()
         destinations = set()
         for kind in BOUND_CASES:
-            entry, = calls[kind + suffix]
+            entry, = calls[prefix + kind + suffix]
             adapter, = (callee for callee in calls[entry] if calls[callee])
             body, = calls[adapter]
             adapters.add(adapter)
@@ -81,6 +81,8 @@ def check_bound_sharing(obj):
 
 
 BOUND_CASES = ("projected", "wrapped", "primitive")
+CONSTRUCTION_CASES = tuple(prefix + name for prefix in ("empty_", "contract_")
+                           for name in BOUND_CASES)
 
 # Maximum measured extra bytes in the Cranelift implementation, excluding
 # its identical entry adapter. LLVM must match the direct controls.
@@ -108,9 +110,9 @@ def check_views(obj, backend):
 
 def check_bound_release(obj):
     implementation = implementations(obj)
-    for name in BOUND_CASES:
+    for name in (*BOUND_CASES, *CONSTRUCTION_CASES):
         actual = implementation(name)
-        if actual != implementation(name + "_direct"):
+        if actual != implementation(name.split("_")[-1] + "_direct"):
             raise ValueError(f"{obj.stem} {name} differs from its direct control")
         size = "+".join(str(len(code)) for code in actual[0])
         print(obj.stem, name, size, "bytes identical")
@@ -141,6 +143,8 @@ def main():
             elif case in ("bound", "borrowed"):
                 entries = BOUND_CASES if case == "bound" else VIEW_CASES
                 names = [n + suffix for n in entries for suffix in ("", "_direct")]
+                if case == "bound":
+                    names.extend(CONSTRUCTION_CASES)
             source = Path(__file__).with_name(case + ".prvb")
             for profile in ("release", "dev"):
                 for backend in ("llvm", "cranelift"):

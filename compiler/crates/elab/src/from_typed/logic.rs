@@ -2432,6 +2432,34 @@ impl Types<'_> {
                 unsupported(e.node, "a run-time value in logic outside `Model`")
             }
             K::Model(inner) => self.model(inner, s),
+            K::PartialFull(p) => {
+                let snapshot = self.snapshot(p, s)?;
+                match self.d.ty(p.ty) {
+                    t::Ty::Assoc {
+                        r#trait,
+                        name,
+                        args,
+                        ..
+                    } if self.d.path_of(*r#trait) == k::PARTIBLE
+                        && name == "Partial"
+                        && let [a] = args.as_slice()
+                        && let t::Ty::Param(a) = self.d.ty(*a) =>
+                    {
+                        let companion = k::assoc_name(a, k::PARTIBLE, name);
+                        Ok(t_::app(
+                            c::TmTree::Var {
+                                x: format!("{companion}::full"),
+                            },
+                            snapshot,
+                        ))
+                    }
+                    t::Ty::Adt { path, .. } if self.d.path_of(*path) == k::SLOT => {
+                        let shape = self.snapshot_shape(p.node, p.ty, &mut vec![])?;
+                        Ok(variant_selected(shape, snapshot, "Full"))
+                    }
+                    _ => unsupported(e.node, "fullness without a Partible companion"),
+                }
+            }
             K::Snap(inner) => self.snap(e, inner, s),
             K::LogicOp { op, args } => self.logic_op(e, *op, args, s),
             K::Quant {

@@ -202,6 +202,9 @@ inductive RVal (Tm LT : Type) where
   | tuple (elems : List (Operand Tm LT))
   /-- `[o, ..]`, with the element type, which an empty array does not show. -/
   | array (elem : CTy Tm LT) (elems : List (Operand Tm LT))
+  /-- A whole, empty associated companion. No caller-provided witness
+  or payload (partial.partible). -/
+  | partialEmpty (ty : CTy Tm LT)
   /-- An abstract conversion through a checked Partible bound. Only
   finishing requires a proof, for the exact consumed snapshot. -/
   | partible (o : Operand Tm LT) (ty : CTy Tm LT) (proof : Option Tm)

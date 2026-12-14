@@ -1056,6 +1056,34 @@ in the release implementations. These sizes measure generated code, not
 elapsed execution time.
 
 
+## Empty generic companions
+
+The `empty_*` entries in [bound.prvb](bound.prvb) add two calls to
+`T::uninit()` to the generic round trip. One empty companion ends
+unused. The other receives `open(x)` and is finished. The direct
+controls still return the original input. Run the same
+`placement.py` command to check the resulting arithmetic and compare
+the compiled bodies. In dev mode the three adapters must reach the
+same shared body.
+
+On x86-64 the pair, opaque leaf and integer each matched the direct
+release control byte for byte on LLVM and Cranelift. LLVM emitted
+9 bytes per entry. Cranelift emitted a 32-byte adapter and 80 bytes
+for each aggregate implementation, or 34 for the integer. These
+measurements cover local construction, replacement and disposal.
+They say nothing about passing a partially written value through a
+separately compiled interface.
+
+## Generic fullness contracts
+
+The `contract_*` functions in [bound.prvb](bound.prvb) open a value
+in one generic function and finish it in another. The opener gives
+`T::full(p)` and the closer requires it. On x86-64, all three matched
+the same direct controls as the empty construction cases above, including
+the adapter on Cranelift. The dev builds shared a separate generic body
+for the three calls. Both functions were available to the same compilation.
+The experiment does not cover linking a separately compiled dependency.
+
 ## Borrowing full storage
 
 [The loan cases](borrowed.prvb) add a shared record read, a record

@@ -601,6 +601,7 @@ pub fn rval(st: &Store, r: &RVal) -> String {
                 commas(elems.iter().map(|x| operand(st, x)))
             )
         }
+        RVal::PartialEmpty { ty: t } => format!("uninit {}", ty(st, t)),
         RVal::Partible { o, ty: t, proof } | RVal::SlotArray { o, ty: t, proof } => format!(
             "{} {} as {}{}",
             if proof.is_some() { "finish" } else { "open" },

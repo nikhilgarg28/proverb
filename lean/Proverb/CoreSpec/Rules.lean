@@ -419,6 +419,8 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   | array {S S1 U os Ts ts} :
       OperandsOk K D S os Ts ts S1 → (∀ T ∈ Ts, K.convTy S.logic [] T U) →
       RValOk S (.array U os) (.array U (.lit os.length)) (K.array U ts) S1
+  | partialEmpty {S T t} :
+      D.partialEmpty T = some t → RValOk S (.partialEmpty T) T t S
   | partible {S S1 S2 S3 o T R t r h e full exact pr} :
       OperandOk K D S o T t S1 →
       (match pr with
@@ -593,6 +595,7 @@ inductive ErasedRVal : RVal Tm LT → Prop
   | variant {T v os ts} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.variant T v os ts)
   | tuple {os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.tuple os)
   | array {T os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.array T os)
+  | partialEmpty {T} : ErasedRVal (.partialEmpty T)
   | partible {o R pr} : o.noStatic = true → ErasedRVal (.partible o R pr)
   | slotArray {o R pr} : o.noStatic = true → ErasedRVal (.slotArray o R pr)
   | repeated {o n} : o.noStatic = true → ErasedRVal (.repeated o n)
@@ -737,6 +740,9 @@ inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm L
 content may be discarded with no action. It is moved-out, or of a plain
 type, or open with its enclosing obligation consumed and every field so. -/
 inductive Discardable (L : List (String × LT)) : CTy Tm LT → Content Tm LT → Prop
+  | partialEmpty {I N ts is t} :
+      D.emptyConstruction (.assoc I N ts is) t →
+      Discardable L (.assoc I N ts is) (.whole t)
   | emptyArray {T n t} : (D.emptyConstruction (.array T n) t ∨ D.emptyArray L (.array T n) t) →
       Discardable L (.array T n) (.whole t)
   | plain {T c} : D.plain T → Discardable L T c

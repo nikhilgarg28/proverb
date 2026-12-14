@@ -4220,7 +4220,15 @@ impl<'a> Emit<'a> {
     }
 
     fn call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
-        if let Some(&opening) = self.body.partial_conversions.get(&n.index()) {
+        if let Some(&op) = self.body.partial_conversions.get(&n.index()) {
+            let opening = match op {
+                crate::PartialOp::Full => {
+                    return unsupported(n, "a logical fullness predicate in executable code");
+                }
+                crate::PartialOp::Empty => return Ok(t::ExprKind::PartialEmpty),
+                crate::PartialOp::Open => true,
+                crate::PartialOp::Finish => false,
+            };
             let Some(arg) = n
                 .child(K::Args)
                 .and_then(|a| a.children().find(|c| !c.is_token()))

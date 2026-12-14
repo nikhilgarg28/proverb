@@ -2199,6 +2199,7 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     if elems.isEmpty then pure (some (.use .unit))
     else pure (some (.struct rt.show (← operands P elems)))
   | .array _ elems => return some (.array (← operands P elems))
+  | .partialEmpty _ => pure none
   | .partible o ty proof => do
     let projected := if proof.isSome then CTy.assoc partibleTrait "Partial" [ty] [] else ty
     let a ← liftM (closeTy P projected)
@@ -2255,6 +2256,7 @@ def writePart (l : Nat) (off : IOperand) (t : Kernel.Ty) (o : Operand KTm KTy) :
 
 /-- `p := r` where `p` is dynamic, its address in `l`. -/
 def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
+  | .partialEmpty _ => pure ()
   | .partible o _ _ | .slotArray o _ _ | .use o => do
     let src ← dynSource P o
     let (size, _) ← liftM (witness P t)

@@ -531,7 +531,7 @@ fn collect_facts(
         // A fact under a `let` is its body at the value.
         let t = match t {
             c::TmTree::LetE { value, body, .. } => super::holes::instantiate(&body, &value),
-            t => t,
+            t => applied_predicate(t),
         };
         if depth > 0
             && let Some(("And", _, args)) = spine(&t)
@@ -1553,6 +1553,19 @@ fn empty_index(
     None
 }
 
+/// A substituted predicate such as T::full can hide a conjunction,
+/// an array quantifier or a union test. Expose one application, so the
+/// existing rules see those obligations. The kernel still checks the
+/// proof at the original application.
+fn applied_predicate(t: c::TmTree) -> c::TmTree {
+    if let c::TmTree::App { f, a } = &t
+        && let c::TmTree::Lam { body, .. } = &**f
+    {
+        return super::holes::instantiate(body, a);
+    }
+    t
+}
+
 /// A proof of `a` from the facts `l`: the steps, then once more with the
 /// facts one forward step adds. The forward step is taken where the facts
 /// grow (here, under an [`intro`], in a case of [`bool_split`]), never in
@@ -1591,6 +1604,7 @@ pub(super) fn solve(
         } else {
             read_through(&defs, &g)
         };
+        let g = applied_predicate(g);
         if has_record_field(&g) {
             record_fields(&g)
         } else {

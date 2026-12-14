@@ -1,0 +1,346 @@
+/-
+  RFC 0076. A single ledger carrier for all the types of a program.
+  An observation records a location, a type and a slot snapshot. The
+  identity is the origin and path, even for slots with no payload bytes.
+  The observation carries no permissions held by the stored value.
+-/
+import Proverb.Identity
+import Proverb.Partial
+
+namespace Proverb.Partial.Heap
+open Proverb.Charter
+
+structure Schema where
+  Ty : Type
+  Snap : Ty → Type
+
+structure Observation (s : Schema) where
+  address : Nat
+  ty : s.Ty
+  state : Option (s.Snap ty)
+
+/-- Shares are measured in units of one common denominator. A stake
+records how many units it asserts at each identity and observation.
+This makes even disagreeing joins total. Validity excludes them. -/
+structure Stake (s : Schema) (den : Nat) where
+  units : CellId → Observation s → Nat
+
+variable {s : Schema} {den : Nat}
+
+def add (a b : Stake s den) : Stake s den :=
+  ⟨fun i o => a.units i o + b.units i o⟩
+
+def Valid (a : Stake s den) : Prop :=
+  ∀ i, (∀ o, a.units i o ≤ den) ∧
+    ∀ x y, 0 < a.units i x → 0 < a.units i y → x = y
+
+instance heapCharter : Charter (Stake s den) where
+  join := add
+  valid := Valid
+  empty := ⟨fun _ _ => 0⟩
+  comm a b := by simp [add, Nat.add_comm]
+  assoc a b c := by simp [add, Nat.add_assoc]
+  unit a := by simp [add]
+  valid_part a b h := by
+    intro i
+    obtain ⟨bound, agree⟩ := h i
+    constructor
+    · intro o
+      exact Nat.le_trans (Nat.le_add_right _ _) (bound o)
+    · intro x y hx hy
+      apply agree x y
+      · exact Nat.lt_of_lt_of_le hx (Nat.le_add_right _ _)
+      · exact Nat.lt_of_lt_of_le hy (Nat.le_add_right _ _)
+  valid_empty := by simp [Valid]
+
+/-- Only the ghost model tests snapshot equality. -/
+noncomputable def one (i : CellId) (o : Observation s) (n : Nat) : Stake s den :=
+  by
+    classical
+    exact ⟨fun j p => if i = j ∧ o = p then n else 0⟩
+
+theorem split (i : CellId) (o : Observation s) (m n : Nat) :
+    one (den := den) i o (m+n) = join (one i o m) (one i o n) := by
+  unfold join heapCharter add one
+  congr 1
+  funext j p
+  by_cases h : i = j ∧ o = p <;> simp [h]
+
+theorem agreement {i : CellId} {x y : Observation s} {m n : Nat}
+    (hm : 0 < m) (hn : 0 < n)
+    (h : valid (join (one (den := den) i x m) (one i y n))) :
+    x = y ∧ m + n ≤ den := by
+  obtain ⟨bound, agree⟩ := h i
+  have same := agree x y (by simp [Charter.join, add, one]; omega) (by simp [Charter.join, add, one]; omega)
+  subst y
+  exact ⟨rfl, by simpa [Charter.join, add, one] using bound x⟩
+
+theorem valid_one (i : CellId) (o : Observation s) (n : Nat) (b : n ≤ den) :
+    valid (one (den := den) i o n) := by
+  intro j
+  constructor
+  · intro y
+    simp [one]
+    split <;> omega
+  · intro x y hx hy
+    simp [one] at hx hy
+    split at hx <;> split at hy <;> simp_all
+
+/-- A competing read can always witness an attempt to change an
+observation with only part of the authority. -/
+theorem fraction_cannot_change (i : CellId) (x y : Observation s)
+    {n : Nat} (hn : 0 < n) (smaller : n < den) (different : x ≠ y) :
+    ¬ (∀ f : Stake s den, valid (join (one i x n) f) → valid (join (one i y n) f)) := by
+  intro update
+  have initial : valid (join (one (den := den) i x n) (one i x (den-n))) := by
+    rw [← split]
+    exact valid_one _ _ _ (by omega)
+  exact different (agreement hn (Nat.sub_pos_of_lt smaller) (update _ initial)).1.symm
+
+/-- In particular, the observations may be identical at zero stride.
+Authority over two different paths still composes at full fraction. -/
+theorem disjoint (i j : CellId) (distinct : i ≠ j) (x y : Observation s) :
+    valid (join (one (den := den) i x den) (one j y den)) := by
+  intro k
+  by_cases eq : i = k
+  · have ne : j ≠ k := fun h => distinct (eq.trans h.symm)
+    simpa [Charter.join, add, one, ne] using valid_one i x den (Nat.le_refl _) k
+  · simpa [Charter.join, add, one, eq] using valid_one j y den (Nat.le_refl _) k
+
+/-- A full share excludes every positive frame at the same identity.
+A frame can still own another identity at exactly the same address. -/
+theorem isolated {i : CellId} {x : Observation s} {f : Stake s den}
+    (pos : 0 < den) (h : valid (join (one i x den) f)) (y : Observation s) :
+    f.units i y = 0 := by
+  obtain ⟨bound, agree⟩ := h i
+  have atX := bound x
+  simp [Charter.join, add, one] at atX
+  by_cases hy : 0 < f.units i y
+  · have same := agree x y (by simp [Charter.join, add, one]; omega) (by simp [Charter.join, add, one]; omega)
+    subst y
+    omega
+  · omega
+
+/-- The frame premise of Update. The storage operation separately checks
+the old and new contents and that it preserves the cell's location. -/
+private theorem frame {i : CellId} (x y : Observation s) (pos : 0 < den)
+    (f : Stake s den) (h : valid (join (one i x den) f)) :
+    valid (join (one i y den) f) := by
+  intro j
+  by_cases e : i = j
+  · subst j
+    have zero := isolated pos h
+    constructor
+    · intro p
+      simp [Charter.join, add, one, zero]
+      split <;> omega
+    · intro a b ha hb
+      simp [Charter.join, add, one, zero] at ha hb
+      split at ha <;> split at hb <;> simp_all
+  · simpa [Charter.join, add, one, e] using h j
+
+variable {t u : s.Ty}
+
+def key (x : Cell α) : CellId := ⟨x.origin, [x.index]⟩
+
+def observed (t : s.Ty) (x : Cell (s.Snap t)) : Observation s :=
+  ⟨x.address, t, x.state⟩
+
+noncomputable def deed (t : s.Ty) (x : Cell (s.Snap t)) : Stake s den :=
+  one (key x) (observed t x) x.units
+
+theorem fractions_agree (x y : Cell (s.Snap t)) (same : key x = key y)
+    (hx : 0 < x.units) (hy : 0 < y.units)
+    (h : valid (join (deed (den := den) t x) (deed t y))) :
+    Compatible den x y := by
+  unfold deed at h
+  rw [same] at h
+  obtain ⟨e, bound⟩ := agreement hx hy h
+  simp [key] at same
+  simp [observed] at e
+  exact ⟨same.1, same.2, e.1, e.2, hx, hy, bound⟩
+
+theorem halves (x : Cell (s.Snap t)) (ex : Exclusive (2*n) x) :
+    deed (den := 2*n) t x = join (deed t (share x n)) (deed t (share x n)) := by
+  change one (key x) (observed t x) x.units = join
+    (one (key x) (observed t x) n) (one (key x) (observed t x) n)
+  rw [ex.1, Nat.two_mul, split]
+
+theorem split_halves (x : Cell (s.Snap t)) (ex : Exclusive (2*n) x)
+    (w : World (Stake s (2*n))) (rest : List (Stake s (2*n)))
+    (owned : (w.ledger x.origin).Perm (deed t x :: rest)) :
+    WorldStep w { w with
+      ledger := w.ledger.set x.origin (deed t (share x n) :: deed t (share x n) :: rest) } := by
+  apply WorldStep.split
+  rwa [← halves x ex]
+
+theorem join_halves (x : Cell (s.Snap t)) (ex : Exclusive (2*n) x)
+    (w : World (Stake s (2*n))) (rest : List (Stake s (2*n)))
+    (owned : (w.ledger x.origin).Perm (deed t (share x n) :: deed t (share x n) :: rest)) :
+    WorldStep w { w with ledger := w.ledger.set x.origin (deed t x :: rest) } := by
+  have step := WorldStep.merge w x.origin (deed t (share x n)) (deed t (share x n)) rest owned
+  rwa [← halves x ex] at step
+
+variable (w : World (Stake s den)) (rest : List (Stake s den))
+
+/-- Update cannot touch another identity or move the cell. The premises
+of each operation below also fix the new typed state. -/
+private theorem replace (x : Cell (s.Snap t)) (y : Cell (s.Snap u))
+    (ex : Exclusive den x) (ey : Exclusive den y)
+    (same : key x = key y) (_ : x.address = y.address)
+    (owned : (w.ledger x.origin).Perm (deed t x :: rest)) :
+    WorldStep w { w with ledger := w.ledger.set x.origin (deed u y :: rest) } := by
+  apply WorldStep.update w x.origin (deed t x) (deed u y) rest owned
+  unfold deed
+  rw [ex.1, ey.1, same]
+  exact frame _ _ ex.2
+
+theorem write (x : Cell (s.Snap t)) (ex : Exclusive den x)
+    (empty : x.state = none) (v : s.Snap t)
+    (owned : (w.ledger x.origin).Perm (deed t x :: rest)) :
+    WorldStep w { w with
+      ledger := w.ledger.set x.origin
+        (deed t (writeCell x ex empty v) :: rest) } :=
+  replace w rest x _ ex ex rfl rfl owned
+
+theorem take (x : Cell (s.Snap t)) (ex : Exclusive den x)
+    (full : x.state.isSome) (owned : (w.ledger x.origin).Perm (deed t x :: rest)) :
+    WorldStep w { w with
+      ledger := w.ledger.set x.origin
+        (deed t (takeCell x ex full).2 :: rest) } :=
+  replace w rest x _ ex ex rfl rfl owned
+
+variable {a : Layout (s.Snap t)} {b : Layout (s.Snap u)}
+
+theorem finish (p : Conversion a b) (x : Cell (s.Snap t)) (ex : Exclusive den x)
+    (v : s.Snap t) (hv : x.state = some v) (ready : p.full v)
+    (owned : (w.ledger x.origin).Perm (deed t x :: rest)) :
+    WorldStep w { w with
+      ledger := w.ledger.set x.origin
+        (deed u (finishCell p x ex v hv ready) :: rest) } :=
+  replace w rest x _ ex ex rfl rfl owned
+
+theorem reopen (p : Conversion a b) (x : Cell (s.Snap u)) (ex : Exclusive den x)
+    (v : s.Snap u) (hv : x.state = some v)
+    (owned : (w.ledger x.origin).Perm (deed u x :: rest)) :
+    WorldStep w { w with
+      ledger := w.ledger.set x.origin
+        (deed t (openCell p x ex v hv) :: rest) } :=
+  replace w rest x _ ex ex rfl rfl owned
+
+variable {n : Nat}
+
+/-- Lookup uses the region identity and the logical offset. No division
+by a byte stride is involved, including for a zero-sized element. -/
+def position (base : Site) (n : Nat) (id : CellId) : Option (Fin n) :=
+  match id.path with
+  | [k] => if h : id.origin = base.origin ∧ base.index ≤ k ∧ k < base.index + n
+           then some ⟨k - base.index, by omega⟩ else none
+  | _ => none
+
+theorem position_cell (r : StorageRange α n) (l : Layout α) (i : Fin n) :
+    position r.base n (key (r.cell l i)) = some i := by
+  simp [position, key, StorageRange.cell, i.isLt]
+
+/-- Recovered at a member identity, exactly the deed of the
+corresponding cell. The stake is empty at all other identities. -/
+noncomputable def region (t : s.Ty) (l : Layout (s.Snap t))
+    (r : StorageRange (s.Snap t) n) : Stake s den :=
+  ⟨fun id =>
+    match position r.base n id with
+    | none => fun _ => 0
+    | some i => (one (den := den) id (observed t (r.cell l i)) r.units).units id⟩
+
+theorem region_cell (r : StorageRange (s.Snap t) n) (i : Fin n) :
+    let id := key (r.cell a i)
+    (region (den := den) t a r).units id = (deed (den := den) t (r.cell a i)).units id := by
+  simp only [region, position_cell]
+  rfl
+
+theorem zero_region (r : StorageRange (s.Snap t) 0) :
+    region (den := den) t a r = empty := by
+  have no (id : CellId) : position r.base 0 id = none := by
+    cases position r.base 0 id with
+    | none => rfl
+    | some i => exact Fin.elim0 i
+  simp [region, no, Charter.empty]
+
+private theorem replace_range (r : StorageRange (s.Snap t) n)
+    (q : StorageRange (s.Snap u) n) (ex : r.Owned den) (ey : q.Owned den)
+    (same : r.base = q.base) (_ : a.size = b.size)
+    (owned : (w.ledger r.base.origin).Perm (region t a r :: rest)) :
+    WorldStep w { w with ledger := w.ledger.set r.base.origin (region u b q :: rest) } := by
+  apply WorldStep.update w r.base.origin (region t a r) (region u b q) rest owned
+  intro f h j
+  have hj := h j
+  have hf := (valid_part _ _ (show valid (join f (region t a r)) by rw [comm]; exact h))
+  simp only [Charter.join, add, region, ← same, ex.1, ey.1] at hj ⊢
+  cases hp : position r.base n j with
+  | none => simpa [hp] using hj
+  | some i =>
+    let x := observed t (r.cell a i)
+    let y := observed u (q.cell b i)
+    have old : valid (join (one j x den) f) := by
+      intro k
+      by_cases e : j = k
+      · subst k
+        simpa only [hp, Charter.join, add, x] using hj
+      · simpa [Charter.join, add, one, e] using hf k
+    simpa only [hp, Charter.join, add, y] using frame x y ex.2 f old j
+
+theorem finish_range (p : Conversion a b) (r : StorageRange (s.Snap t) n)
+    (ex : r.Owned den) (xs : Fin n → s.Snap t) (h : r.Holds xs) (full : ∀ i, p.full (xs i))
+    (owned : (w.ledger r.base.origin).Perm (region t a r :: rest)) :
+    WorldStep w { w with
+      ledger := w.ledger.set r.base.origin (region u b (r.finishRange p ex xs h full) :: rest) } :=
+  replace_range w rest r _ ex ex rfl p.size_eq owned
+
+theorem open_range (p : Conversion a b) (r : StorageRange (s.Snap u) n)
+    (ex : r.Owned den) (ys : Fin n → s.Snap u) (h : r.Holds ys)
+    (owned : (w.ledger r.base.origin).Perm (region u b r :: rest)) :
+    WorldStep w { w with
+      ledger := w.ledger.set r.base.origin (region t a (r.openRange p ex ys h) :: rest) } :=
+  replace_range w rest r _ ex ex rfl p.size_eq.symm owned
+
+/-- An initialized prefix and its spare suffix describe one block. The
+block owner remains separate and linear throughout this operation. -/
+noncomputable def block (t : s.Ty) (l : Layout (s.Snap t))
+    (r : Reserve (s.Snap t)) : Stake s den :=
+  let states := r.live.map some ++ r.spare
+  region t l (n := states.length) ⟨⟨r.block, 0, r.address⟩, den, states.get⟩
+
+theorem commit_same_stake (r : Reserve (s.Snap t)) (vs : List (s.Snap t)) (h : Ready r vs) :
+    block (den := den) t a (commit r vs h) = block t a r := by
+  let all := fun (xs : List (Option (s.Snap t))) =>
+    region (den := den) t a (n := xs.length) ⟨⟨r.block, 0, r.address⟩, den, xs.get⟩
+  exact congrArg all (commit_spec r vs h).2.2.2.2.2
+
+private theorem ofFn_region (base : Site) (xs : Fin n → Option (s.Snap t)) :
+    region (den := den) t a (n := (List.ofFn xs).length) ⟨base, den, (List.ofFn xs).get⟩ =
+      region t a ⟨base, den, xs⟩ := by
+  have get : ∀ (ys : List (Option (s.Snap t))) (h : ys.length = n),
+      region (den := den) t a (n := ys.length) ⟨base, den, ys.get⟩ =
+      region t a (n := n) ⟨base, den, fun i => ys.get (Fin.cast h.symm i)⟩ := by
+    intro ys h
+    subst n
+    rfl
+  rw [get _ (List.length_ofFn (f := xs))]
+  have same : (fun i : Fin n => (List.ofFn xs).get (Fin.cast (List.length_ofFn (f := xs)).symm i)) = xs := by
+    funext i
+    simp
+  rw [same]
+
+/-- Restore the exact final slot list at the old offsets. This changes
+only the spare range, so it also permits returning a range with holes.
+A later commit still needs the full prefix and empty suffix. -/
+theorem restore_spare (r : Reserve (s.Snap t)) (updated : Fin r.spare.length → Option (s.Snap t))
+    (pos : 0 < den) (owned : (w.ledger r.block).Perm (region t a (r.slots a den) :: rest)) :
+    WorldStep w { w with
+      ledger := w.ledger.set r.block (region t a ((r.release updated).slots a den) :: rest) } := by
+  let slots := r.slots a den
+  have after : region (den := den) t a ((r.release updated).slots a den) =
+      region t a { slots with state := updated } := ofFn_region slots.base updated
+  rw [after]
+  exact replace_range w rest slots _ (r.slots_owned a pos) ⟨rfl, pos⟩ rfl rfl owned
+
+end Proverb.Partial.Heap

@@ -414,6 +414,7 @@ structure Decls (Tm LT : Type) where
   emptyConstruction : CTy Tm LT → Tm → Prop := fun _ _ => False
   /-- Check the pair and compute fullness and exact pointwise contents.
   Neither proposition can be supplied by the caller. -/
+  partialEmpty : CTy Tm LT → Option Tm := fun _ => none
   partible : CTy Tm LT → CTy Tm LT → Tm → Tm → Option (LT × LT) := fun _ _ _ _ => none
   slotView : CTy Tm LT → CTy Tm LT → Tm → Tm → Option (LT × LT) := fun _ _ _ _ => none
   slotArray : CTy Tm LT → CTy Tm LT → Tm → Tm → Option (LT × LT) := fun _ _ _ _ => none

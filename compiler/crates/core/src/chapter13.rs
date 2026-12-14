@@ -531,6 +531,10 @@ pub enum RVal {
         elem: Ty,
         elems: Vec<Operand>,
     },
+    /// The unique empty snapshot of a checked associated companion.
+    PartialEmpty {
+        ty: Ty,
+    },
     /// A conversion under an abstract Partible bound. The proof
     /// belongs to the consumed snapshot, and only to finish.
     Partible {

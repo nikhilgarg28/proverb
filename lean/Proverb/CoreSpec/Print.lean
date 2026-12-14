@@ -240,6 +240,7 @@ def rval : RVal KTm KTy → String
   | .tuple [o] => "(" ++ operand o ++ ",)"
   | .tuple os => "(" ++ commas (os.map operand) ++ ")"
   | .array t os => "array<" ++ ty t ++ ">[" ++ commas (os.map operand) ++ "]"
+  | .partialEmpty t => "uninit " ++ ty t
   | .partible o t p | .slotArray o t p =>
     (if p.isSome then "finish " else "open ") ++ operand o ++ " as " ++ ty t ++
     (p.map (fun h => " by " ++ term h)).getD ""

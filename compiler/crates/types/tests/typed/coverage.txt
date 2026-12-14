@@ -1,5 +1,5 @@
 trees: 538
-21: a type this stage does not check yet
+23: a type this stage does not check yet
 6: a call this stage did not resolve to a function
 4: an operator on a type that is not primitive
 3: a permission field

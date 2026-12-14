@@ -2322,6 +2322,39 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// Mirror Kernel.fullPredicate. Abstract callers pass their own
+    /// predicate through. At a concrete call, use the same tags as the
+    /// structural loan. Its payload equation is intentionally discarded.
+    fn full_predicate(&self, st: &mut Store, t: &Ty) -> Option<Tm> {
+        let Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            indices,
+        } = t
+        else {
+            return None;
+        };
+        let [whole] = args.as_slice() else {
+            return None;
+        };
+        if r#trait != PARTIBLE || name != "Partial" || !indices.is_empty() {
+            return None;
+        }
+        let partial = self.norm_ty(st, t);
+        if let Ty::Param { name: a } = whole
+            && partial == *t
+        {
+            let p = assoc_name(a, PARTIBLE, name);
+            return Some(mk::var(st, &format!("{p}::full")));
+        }
+        let arg = mk::bound(st, 0);
+        let unused = c(st, "Unit.unit", &[]);
+        let (tags, _) = self.view_fields(st, &partial, whole, arg, unused, 64)?;
+        let domain = self.image(st, &partial);
+        Some(mk::lam(st, domain, tags))
+    }
+
     /// Type arguments as terms for the logical variables of the type
     /// parameters `params`: each one's snapshot type, by `image`, and its
     /// dictionary and associated types for each bound it brings
@@ -2346,6 +2379,9 @@ impl<'p> Kernel<'p> {
             if models {
                 out.push((model_name(&v), self.model_image(st, t)));
                 out.push((model_fn_name(&v), self.model_fn(st, t)));
+                if let Some(predicate) = self.full_predicate(st, t) {
+                    out.push((format!("{v}::full"), predicate));
+                }
             }
         };
         let mut out = vec![];
@@ -2897,7 +2933,9 @@ impl<'p> Kernel<'p> {
                         let name = assoc_name(&a.name, i, "Partial");
                         let whole = mk::var(st, &a.name);
                         let partial = mk::var(st, &name);
-                        out.push((format!("{name}::opened"), prop(mk::pi(st, whole, partial))));
+                        out.push((format!("{name}::empty"), prop(partial)));
+                        let sort = mk::sort(st, 0);
+                        out.push((format!("{name}::full"), prop(mk::pi(st, partial, sort))));
                         out.push((format!("{name}::fin"), prop(mk::pi(st, partial, whole))));
                     }
                     let args = b.args.iter().map(|u| self.model_image(st, u)).collect();
@@ -3996,15 +4034,11 @@ impl<'p> Kernel<'p> {
         }
         let p = assoc_name(t, PARTIBLE, "Partial");
         let fin = mk::var(st, &format!("{p}::fin"));
-        let opened = mk::var(st, &format!("{p}::opened"));
+        let predicate = mk::var(st, &format!("{p}::full"));
         let value = mk::app(st, fin, s);
-        let back = mk::app(st, opened, value);
-        let partial = mk::var(st, &p);
+        let full = mk::app(st, predicate, s);
         let whole = mk::var(st, t);
-        Some((
-            prop(eq(st, partial, back, s)),
-            prop(eq(st, whole, value, v)),
-        ))
+        Some((prop(full), prop(eq(st, whole, value, v))))
     }
 
     /// Check the declaration again after lowering the standard language
@@ -4134,17 +4168,51 @@ impl<'p> Kernel<'p> {
             arrays.push((child.as_ref(), len));
             elem = child;
         }
-        let Some(empty) = self.empty_case(elem) else {
-            return false;
+        let mut expected = if let Some(t) = self.partial_empty(st, elem) {
+            t
+        } else {
+            let Some(empty) = self.empty_case(elem) else {
+                return false;
+            };
+            let Some(shape) = self.enum_shape_of(st, elem) else {
+                return false;
+            };
+            mk::variant(st, shape, empty, &[])
         };
-        let Some(shape) = self.enum_shape_of(st, elem) else {
-            return false;
-        };
-        let mut expected = mk::variant(st, shape, empty, &[]);
         for (child, n) in arrays.into_iter().rev() {
             expected = self.repeated(st, child, &expected, n);
         }
         expected == value
+    }
+
+    /// The compiler supplies this snapshot only for a Partible parameter.
+    /// Each concrete implementation must pass companion_pair independently.
+    pub(super) fn partial_empty(&self, st: &mut Store, ty: &Ty) -> Option<Tm> {
+        let Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            indices,
+        } = ty
+        else {
+            return None;
+        };
+        let [t @ Ty::Param { name: a }] = args.as_slice() else {
+            return None;
+        };
+        let tr = self.program.traits.iter().find(|tr| tr.name == PARTIBLE)?;
+        if r#trait != PARTIBLE
+            || name != "Partial"
+            || !indices.is_empty()
+            || tr.assocs != ["Partial"]
+            || !tr.params.is_empty()
+            || !tr.indices.is_empty()
+            || !self.impls().implements(st, t, PARTIBLE, &[])
+        {
+            return None;
+        }
+        let p = assoc_name(a, PARTIBLE, "Partial");
+        Some(mk::var(st, &format!("{p}::empty")))
     }
 
     /// `[t; n]`, of the element type `u`.
@@ -5391,6 +5459,46 @@ impl Lo<'_> {
         }
     }
 
+    fn lowered_scalar(&self, bound: &[Option<Shape>], t: Tm) -> Result<Lowered, String> {
+        let st = self.st;
+        // A substituted record or enum retains its shape inside the
+        // scalar slot for the original parameter.
+        if let View::ShapeTy { s } = st.tm_view(t) {
+            return self.lowered(bound, s);
+        }
+        let ty = self.tm(bound, t)?;
+        let (head, args) = mk::spine(st, t);
+        if let View::Const { name, levels } = st.tm_view(head)
+            && self.name(name) == "PSigma"
+            && st.items(levels) == [1, 0]
+            && let [list, range] = args.as_slice()
+            && let View::App { f, a } = st.tm_view(*list)
+            && let View::Const { name, levels } = st.tm_view(f)
+            && self.name(name) == "List"
+            && st.items(levels).is_empty()
+        {
+            return Ok(Lowered {
+                ty,
+                kind: LoweredKind::Sequence {
+                    elem: Box::new(self.lowered_scalar(bound, a)?),
+                    range: self.tm(bound, *range)?,
+                },
+            });
+        }
+        let model_of = match st.tm_view(t) {
+            View::Var { x } if self.names.contains(&model_fn_name(self.name(x))) => {
+                Some(Term::Bound {
+                    index: var_index(self.names, bound.len() as u32, &model_fn_name(self.name(x)))?,
+                })
+            }
+            _ => None,
+        };
+        Ok(Lowered {
+            ty,
+            kind: LoweredKind::Scalar { model_of },
+        })
+    }
+
     fn lowered(&self, bound: &[Option<Shape>], s: Shape) -> Result<Lowered, String> {
         let st = self.st;
         let all = |fields: &[(String, Shape)]| {
@@ -5403,24 +5511,7 @@ impl Lo<'_> {
             ShapeView::Proof { .. } => {
                 return Err("a proof field has no independent data model".into());
             }
-            ShapeView::Scalar { r#type } => LoweredKind::Scalar {
-                model_of: match st.tm_view(r#type) {
-                    // Substituting a record or enum for T puts its shape
-                    // in the original scalar slot. Model its fields just
-                    // as if the type had been written directly.
-                    View::ShapeTy { s } => return self.lowered(bound, s),
-                    View::Var { x } if self.names.contains(&model_fn_name(self.name(x))) => {
-                        Some(Term::Bound {
-                            index: var_index(
-                                self.names,
-                                bound.len() as u32,
-                                &model_fn_name(self.name(x)),
-                            )?,
-                        })
-                    }
-                    _ => None,
-                },
-            },
+            ShapeView::Scalar { r#type } => return self.lowered_scalar(bound, r#type),
             ShapeView::Record { name, fields } => LoweredKind::Record {
                 fields: all(&mk::parts_named(st, fields))?,
                 tail: runtime_model::marker(&origin(self.name(name)))?.0,
@@ -5481,6 +5572,10 @@ enum LoweredKind {
     Scalar {
         model_of: Option<Term>,
     },
+    Sequence {
+        elem: Box<Lowered>,
+        range: Term,
+    },
     Record {
         fields: Vec<Lowered>,
         tail: Term,
@@ -5502,6 +5597,10 @@ impl Lowered {
                         .as_ref()
                         .map(|f| runtime_model::shift(f, n, 0))
                         .transpose()?,
+                },
+                LoweredKind::Sequence { elem, range } => LoweredKind::Sequence {
+                    elem: Box::new(elem.shift(n)?),
+                    range: runtime_model::shift(range, n, 0)?,
                 },
                 LoweredKind::Record { fields, tail } => LoweredKind::Record {
                     fields: all(fields)?,
@@ -5633,6 +5732,50 @@ fn model_term(
             }
             _ => Ok(value),
         },
+        LoweredKind::Sequence { elem, range } => {
+            // Match EnumModel.modelTerm. The length proof is erased from
+            // the model, and each element is mapped under the three
+            // binders of List.rec's step (head, tail, recursive result).
+            let (list, args) = spine(r);
+            let [m] = args.as_slice() else {
+                return Ok(value);
+            };
+            if list != &kc("List", &[]) {
+                return Ok(value);
+            }
+            let lam = |domain, body| Term::Lam {
+                domain: Box::new(domain),
+                body: Box::new(body),
+            };
+            let xs_ty = kapps(kc("List", &[]), [elem.ty.clone()]);
+            let xs = kapps(
+                kc("PSigma.fst", &[1, 0]),
+                [xs_ty.clone(), range.clone(), value],
+            );
+            if &elem.ty == m {
+                return Ok(xs);
+            }
+            let m3 = runtime_model::shift(m, 3, 0)?;
+            let head = model_term(inds, &elem.shift(3)?, Term::Bound { index: 2 }, &m3)?;
+            let cons = kapps(kc("List.Cons", &[]), [m3, head, Term::Bound { index: 0 }]);
+            let step = lam(
+                elem.ty.clone(),
+                lam(
+                    runtime_model::shift(&xs_ty, 1, 0)?,
+                    lam(runtime_model::shift(r, 2, 0)?, cons),
+                ),
+            );
+            Ok(kapps(
+                kc("List.rec", &[1]),
+                [
+                    elem.ty.clone(),
+                    lam(xs_ty, runtime_model::shift(r, 1, 0)?),
+                    kapps(kc("List.Nil", &[]), [m.clone()]),
+                    step,
+                    xs,
+                ],
+            ))
+        }
         LoweredKind::Record { fields, tail } => {
             let (ctors, args) = ctors_at(inds, r)?;
             let [(ctor, rs)] = &ctors[..] else {

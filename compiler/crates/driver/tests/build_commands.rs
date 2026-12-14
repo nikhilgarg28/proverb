@@ -7590,6 +7590,338 @@ fn main() -> u32 {
 }
 
 #[test]
+fn partial_values_full_contract_requires_the_final_snapshot() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+pub fn replace<T: ?Discard + Partible>(p: &mut Partial<T>, y: T) -> T
+    needs(@(T::full(p)))
+    gives(@(T::full(final!(p))))
+{
+    let old = finish<Partial<T>, T>(p);
+    p = open<Partial<T>, T>(y);
+    old
+}
+fn main() -> u32 {
+    let mut p = Slot::Full(8);
+    let _old = replace<u32>(&mut p, 12);
+    p.finish()
+}
+"#;
+    for case in [
+        source.to_string(),
+        source.replace("+ Partible>", "+ Partible<Partial = Slot<T>>>"),
+    ] {
+        w.write("mutable.prvb", case);
+        success(w.run(&["check", "mutable.prvb", "--chapter13"]));
+    }
+    for case in [
+        source.replace("gives(@(T::full(final!(p))))", ""),
+        source
+            .replace("?Discard + Partible", "Partible")
+            .replace("p = open<Partial<T>, T>(y);", "p = T::uninit();"),
+    ] {
+        w.write("mutable.prvb", case);
+        let out = w.run(&["check", "mutable.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && !why.contains("P0900"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_full_contract_tracks_the_supplied_companion() {
+    let w = Workspace::new();
+    let linear = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+impl Partible for Ticket { type Partial = Slot<Ticket>; }
+pub fn close<T: ?Discard + Partible>(p: Partial<T>) -> T
+    needs(@(T::full(p)))
+{ finish<Partial<T>, T>(p) }
+pub fn start<U: ?Discard + Partible>(x: U) -> (p: Partial<U>)
+    gives(@(U::full(p)))
+{ open<Partial<U>, U>(x) }
+fn main() -> u32 {
+    let p = start<Ticket>(Ticket { x: 12 });
+    let Ticket { x } = close<Ticket>(p);
+    x
+}
+"#;
+    let record = r#"use std::partial::{Partible, Partial, finish};
+
+pub fn close<T: ?Discard + Partible>(p: Partial<T>) -> T
+    needs(@(T::full(p)))
+{ finish<Partial<T>, T>(p) }
+
+pub fn relay<U: ?Discard + Partible>(p: Partial<U>) -> U
+    needs(@(U::full(p)))
+{ close<U>(p) }
+#[derive(Partible)]
+pub struct Packet { pub left: u32, pub right: [u32; 2] }
+fn main() -> u32 {
+    let mut p = Packet::uninit();
+    p.left.write(12);
+    p.right[0].write(4);
+    p.right[1].write(5);
+    let value = relay<Packet>(p);
+    value.left
+}
+"#;
+    for source in [linear, record] {
+        w.write("contract.prvb", source);
+        for profile in ["release", "dev"] {
+            for backend in ["llvm", "cranelift", "c"] {
+                success(w.run(&[
+                    "build",
+                    "contract.prvb",
+                    "--chapter13",
+                    "--profile",
+                    profile,
+                    "--backend",
+                    backend,
+                    "-o",
+                    "contract",
+                ]));
+                assert_eq!(
+                    Command::new(w.0.join("contract")).status().unwrap().code(),
+                    Some(12),
+                    "{backend} {profile}"
+                );
+            }
+        }
+    }
+    for (bad, code) in [
+        (record.replace("p.right[1].write(5);", ""), "P0312"),
+        (record.replace("needs(@(U::full(p)))", ""), "P0312"),
+        (linear.replace("gives(@(U::full(p)))", ""), "P0312"),
+        (
+            linear.replace(
+                "let p = start<Ticket>(Ticket { x: 12 });",
+                "let p = Ticket::uninit();",
+            ),
+            "P0312",
+        ),
+        (
+            linear.replace(
+                "let p = start<Ticket>(Ticket { x: 12 });",
+                "let mut p = start<Ticket>(Ticket { x: 12 }); let Ticket { x: _old } = p.take();",
+            ),
+            "P0312",
+        ),
+        (linear.replace("T::full(p)", "T::full(p, p)"), "P0203"),
+        (linear.replace("T::full(p)", "T::full<u32>(p)"), "P0203"),
+        (
+            linear.replace("{ finish<", "{ let _test = T::full(p); finish<"),
+            "P0203",
+        ),
+        (
+            r#"use std::partial::{Partible, Partial, finish, Slot};
+
+pub fn close<T: ?Discard + Partible, U: ?Discard + Partible>(p: Partial<T>) -> T
+    needs(@(U::full(p)))
+{ finish<Partial<T>, T>(p) }
+
+fn main() -> u32 { close<u32,u32>(Slot::Full(12)) }
+"#
+            .to_string(),
+            "P0200",
+        ),
+    ] {
+        w.write("contract.prvb", bad);
+        let out = w.run(&["check", "contract.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(code) && !why.contains("P0900"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_concrete_uninit_preserves_method_selection() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::{Partial, Slot};
+#[derive(!Discard)]
+pub struct Ticket<T> { pub x: T }
+pub struct Custom { pub x: u32 }
+impl Custom { pub fn uninit() -> u32 { 12 } }
+fn main() -> u32 {
+    let mut a: Partial<u32> = u32::uninit();
+    let mut b = bool::uninit();
+    let mut p: Slot<Ticket<u32>> = Ticket<u32>::uninit();
+    a.write(Custom::uninit());
+    b.write(true);
+    p.write(Ticket { x: a.take() });
+    let Ticket { x } = p.take();
+    if b.take() { x } else { 0 }
+}
+"#;
+    w.write("leaf.prvb", source);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "leaf.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "leaf",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("leaf")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    w.write(
+        "leaf.prvb",
+        source.replace("Ticket<u32>::uninit()", "Ticket::uninit()"),
+    );
+    success(w.run(&["check", "leaf.prvb", "--chapter13"]));
+    for (bad, code) in [
+        (
+            source.replace("Slot<Ticket<u32>>", "Slot<Ticket<u8>>"),
+            "P0200",
+        ),
+        (source.replace("u32::uninit()", "u32::uninit(1)"), "P0203"),
+        (
+            source.replace("u32::uninit()", "u32::uninit<u32>()"),
+            "P0203",
+        ),
+        (source.replace("a.write(Custom::uninit());", ""), "P0312"),
+        (
+            r#"use std::partial::Partial;
+mod owner {
+    pub struct Wrapped { x: u32 }
+    impl Wrapped { fn uninit() -> u32 { 1 } }
+}
+fn main() -> u32 {
+    let _x: Partial<owner::Wrapped> = owner::Wrapped::uninit();
+    12
+}
+"#
+            .to_string(),
+            "P0204",
+        ),
+    ] {
+        w.write("leaf.prvb", bad);
+        let out = w.run(&["check", "leaf.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(code) && !why.contains("P0900"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_empty_companions_under_a_bound() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+impl Partible for Ticket { type Partial = Slot<Ticket>; }
+
+#[derive(Partible)]
+pub struct Packet { pub left: u32, pub right: [u32; 2] }
+
+pub fn via<T: ?Discard + Partible>(x: T) -> (out: T)
+    gives(@(out === x))
+{
+    let mut p: Partial<T> = T::uninit();
+    let _other = T::uninit();
+    p = open<Partial<T>, T>(x);
+    finish<Partial<T>, T>(p)
+}
+
+pub fn vacant<T: ?Discard + Partible<Partial = Slot<T>>>() -> (p: Partial<T>)
+    gives(@(matches!(p, Slot::Empty)))
+{ T::uninit() }
+
+fn main() -> u32 {
+    let mut a = vacant<Ticket>();
+    let packet = via(Packet { left: 12, right: [3, 4] });
+    a.write(Ticket { x: packet.left });
+    let Ticket { x } = via(a.take());
+    x
+}
+"#;
+    w.write("empty.prvb", source);
+    for mode in ["dev", "release"] {
+        for backend in ["llvm", "cranelift", "c"] {
+            success(w.run(&[
+                "build",
+                "empty.prvb",
+                "--chapter13",
+                "--profile",
+                mode,
+                "--backend",
+                backend,
+                "-o",
+                "program",
+            ]));
+            assert_eq!(
+                Command::new(w.0.join("program")).status().unwrap().code(),
+                Some(12),
+                "{backend} {mode}"
+            );
+        }
+    }
+    for (bad, code) in [
+        (
+            source.replace("let _other = T::uninit();", "let _other = T::uninit(x);"),
+            "P0203",
+        ),
+        (
+            source.replace(
+                "let _other = T::uninit();",
+                "let _other = T::uninit<u32>();",
+            ),
+            "P0203",
+        ),
+        (
+            source.replace("gives(@(matches!(p, Slot::Empty)))", ""),
+            "P0312",
+        ),
+        (
+            r#"use std::partial::{Partible, Partial, finish};
+pub fn bad<T: ?Discard + Partible>() -> T {
+    let p: Partial<T> = T::uninit();
+    finish<Partial<T>, T>(p)
+}
+fn main() -> u32 { bad<u32>() }
+"#
+            .to_string(),
+            "P0312",
+        ),
+        (
+            r#"use std::partial::{Partible, Partial, open};
+pub fn bad<T: ?Discard + Partible>(x: T) {
+    let _a: Partial<T> = T::uninit();
+    let _b = open<Partial<T>, T>(x);
+}
+fn main() -> u32 { bad<u32>(10); 12 }
+"#
+            .to_string(),
+            "P0311",
+        ),
+    ] {
+        w.write("empty.prvb", bad);
+        let out = w.run(&["check", "empty.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(code) && !why.contains("P0900"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_abstract_partible_needs_the_exact_snapshot() {
     let w = Workspace::new();
     let bad = [

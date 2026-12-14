@@ -177,10 +177,45 @@ fn round<T: ?Discard + Partible>(x: T) -> (out: T)
 }
 ```
 
+The same spelling works for a concrete leaf. For example,
+`let mut x = u32::uninit();` creates an empty `Slot<u32>`. A named
+opaque type such as `Ticket<u32>` uses one slot for the entire value.
+A declared method named `uninit` takes precedence and retains its
+visibility. Derived products call their generated constructor.
+
+Within a generic function, `T::uninit()` creates a whole empty
+`Partial<T>`. The checker can end it or replace it with another
+companion, even if `T` is linear. After replacement the new value
+determines what can be done with it.
+
+```rust
+use std::partial::{Partible, Partial, Slot};
+
+pub fn vacant<T: ?Discard + Partible<Partial = Slot<T>>>() -> (p: Partial<T>)
+    gives(@(matches!(p, Slot::Empty)))
+{ T::uninit() }
+```
+
+The associated equality makes the slot operations available. The
+postcondition is what lets the caller prove its first write is valid.
+
 The bound alone says nothing about the contents of a `Partial<T>`
 supplied by the caller. Finishing such an argument requires separate
 evidence that it is full. Opening another value of the same type cannot
 supply that evidence. Replacing `p` also replaces its snapshot.
+
+Use the logical predicate `T::full(p)` to require this evidence at a
+generic boundary. The caller proves each slot tag for a concrete
+companion. A generic caller can pass on its own proof. The predicate
+takes the companion's snapshot and does not test any bits at runtime.
+
+```proverb
+use std::partial::{Partible, Partial, finish};
+
+pub fn close<T: ?Discard + Partible>(p: Partial<T>) -> T
+    needs(@(T::full(p)))
+{ finish<Partial<T>, T>(p) }
+```
 
 To lend an entire full companion, use `get<A, B>(&a)` or
 `get_mut<A, B>(&mut a)`. The types are in the same order as `finish`.

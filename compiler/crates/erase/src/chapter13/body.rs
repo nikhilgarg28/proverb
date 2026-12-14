@@ -1182,6 +1182,9 @@ impl Fx<'_, '_> {
     fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
         Ok(match r {
             c::RVal::AnyMk { .. } => return Err(unsupported("a trait value")),
+            // The companion contains only empty slots. No payload to read
+            // or store, including when the destination already exists.
+            c::RVal::PartialEmpty { .. } => None,
             c::RVal::Partible { o, ty, proof } => {
                 let a = if proof.is_some() {
                     self.close(&Ty::Assoc {

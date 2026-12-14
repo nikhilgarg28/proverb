@@ -238,6 +238,17 @@ def dropFnOf (P : Kernel.Program) : Kernel.Ty → Option (String × List Kernel.
     | _, _ => none
   | _ => none
 
+/-- No payload bytes are read. Only the interpreter represents Empty
+with a tag. A nested slot gets one outer tag, never a live inner slot. -/
+partial def emptyCells (P : Kernel.Program) (a : Kernel.Ty) : M (List Cell) := do
+  if let .named "std::partial::Slot" [t] [] := a then
+    return .tag 0 :: List.replicate (← sizeM P t) .empty
+  if let .array x (.lit n) := a then
+    if n == 0 then return []
+    return (List.replicate n (← emptyCells P x)).flatten
+  let some xs := fieldsOf P a | stuck "an unknown companion"
+  return (← xs.mapM (fun f => emptyCells P f.2)).flatten
+
 /-- The source interpreter keeps the logical union tag. Unlike the
 native representation it must insert or check each tag, in field order.
 The result includes the cells after the converted subobject. -/
@@ -536,6 +547,7 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     let n ← sizeM P ty
     pure ((.tag i :: payload) ++ List.replicate (n - 1 - payload.length) .empty)
   | .tuple os | .array _ os => do return (← os.mapM (operand P fr)).flatten
+  | .partialEmpty ty => emptyCells P (close P fr ty)
   | .partible o ty proof => do
     let t ← match ty with
       | .param _ => pure ty

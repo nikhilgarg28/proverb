@@ -2527,6 +2527,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     s1,
                 ))
             }
+            RVal::PartialEmpty { ty } => {
+                let Some(t) = k.partial_empty(self.st, ty) else {
+                    fail!(
+                        Rule::CheckTrait,
+                        "expected the associated companion of a Partible parameter"
+                    );
+                };
+                Ok((ty.clone(), t, s.clone()))
+            }
             RVal::Partible { o, ty, proof } | RVal::SlotArray { o, ty, proof } => {
                 let (from, snapshot, s1) = self.operand(s, o)?;
                 let result = self.fresh(&s1)?;
@@ -3035,7 +3044,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         match c {
             Content::Moved => true,
             Content::Whole(v) => {
-                self.k.plain(self.st, t) || self.k.empty_array(self.st, &s.logic, t, *v)
+                self.k.plain(self.st, t)
+                    || self.k.partial_empty(self.st, t) == Some(*v)
+                    || self.k.empty_array(self.st, &s.logic, t, *v)
             }
             // with owned access, an open trait value whose payload is moved
             // out is moved-out (`core.any.exit`)

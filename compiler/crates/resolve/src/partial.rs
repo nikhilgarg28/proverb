@@ -31,9 +31,12 @@ fn visibility<'a>(n: Node<'a>, text: &'a str) -> &'a str {
 }
 
 pub fn derives_partible(n: Node<'_>, text: &str) -> bool {
+    // A supertrait list and a derive list are both Bounds. Only a
+    // derive attribute designates a companion (partial.partible).
     n.children().filter(|b| b.kind() == K::Bounds).any(|b| {
-        b.children()
-            .any(|a| a.kind() == K::Bound && a.text(text) == "Partible")
+        b.child(K::Hash).is_some()
+            && b.children()
+                .any(|a| a.kind() == K::Bound && a.text(text) == "Partible")
     })
 }
 
@@ -518,4 +521,19 @@ fn products_in<'a>(
         );
     }
     Ok(products)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_derive_list_designates_a_companion() {
+        let text = "trait Init: Partible {} #[derive(Partible)] struct Point { x: u32 }";
+        let parsed = proverb_syntax::parse_module(text);
+        assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+        let root = parsed.tree.root();
+        assert!(!derives_partible(root.child(K::TraitItem).unwrap(), text));
+        assert!(derives_partible(root.child(K::StructItem).unwrap(), text));
+    }
 }

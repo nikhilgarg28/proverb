@@ -433,26 +433,80 @@ std/option/option.prvb:
   66:18 a: T, held by `&`
   66:71 b: T, held by `&`
 std/partial/partial.prvb:
-  16:23 self: Slot<T>, held by `&mut`
-  16:29 value: T
-  23:22 self: Slot<T>, held by `&mut`
-  23:32 v: T
-  27:13 old: Slot<T>
-  32:19 self: Slot<T>
-  32:29 v: T
-  35:31 x: T
-  37:17 self: Slot<T>, held by `&`
-  37:27 v: T
-  41:34 x: T, held by `&`
-  44:25 self: Slot<T>, held by `&mut`
-  44:35 v: T
-  48:36 x: T, held by `&mut`
-  56:28 slot: Slot<T>
-  56:47 value: T
-  62:26 value: T
-  62:40 slot: Slot<T>
-  67:26 value: T
-  67:40 result: T
+  37:23 self: Slot<T>, held by `&mut`
+  37:29 value: T
+  44:22 self: Slot<T>, held by `&mut`
+  44:32 v: T
+  48:13 old: Slot<T>
+  53:19 self: Slot<T>
+  53:29 v: T
+  56:31 x: T
+  58:17 self: Slot<T>, held by `&`
+  58:27 v: T
+  62:34 x: T, held by `&`
+  65:25 self: Slot<T>, held by `&mut`
+  65:35 v: T
+  69:36 x: T, held by `&mut`
+  77:28 slot: Slot<T>
+  77:47 value: T
+  83:26 value: T
+  83:40 slot: Slot<T>
+  90:25 slot: Slot<T>, held by `&`
+  90:45 v: T
+  96:29 slot: Slot<T>, held by `&mut`
+  96:53 v: T
+  103:26 value: T
+  103:40 result: T
+  109:40 a: [Slot<T>; N], held by `&mut`
+  109:62 i: usize
+  109:72 x: T
+  111:21 j: Nat
+  112:21 j: Nat
+  114:21 j: Nat
+  115:21 j: Nat
+  116:21 j: Nat
+  132:22 b: Filling<T, N>
+  136:22 self: Filling<T, N>, held by `&mut`
+  136:28 x: T
+  140:25 j: Nat
+  142:13 i: usize
+  150:17 self: Filling<T, N>, held by `&`
+  150:23 i: usize
+  150:37 v: T
+  155:21 self: Filling<T, N>
+  155:31 values: [T; N]
+  157:25 j: Nat
+  170:47 b: [Slot<U>; N]
+  170:68 out: [U; N]
+  171:21 j: Nat
+  172:21 j: Nat
+  178:5 values: [T; N]
+  178:21 step: S, held by `&`
+  179:7 out: [U; N]
+  180:21 j: Nat
+  182:9 before: List<<T as Model>::M>
+  183:13 slots: [Slot<T>; N]
+  184:13 output: [Slot<U>; N]
+  185:13 i: usize
+  186:13 limit: @(..)
+  187:13 filled: @(..)
+  187:31 j: Nat
+  188:13 free: @(..)
+  188:29 j: Nat
+  189:13 empty: @(..)
+  189:30 j: Nat
+  190:13 full: @(..)
+  190:29 j: Nat
+  191:13 remaining: @(..)
+  191:34 j: Nat
+  192:13 done: @(..)
+  192:29 j: Nat
+  194:13 v: T
+  195:13 _same: @(..)
+  196:13 y: U
+  197:13 _expected: @(..)
+  208:9 _cleared: @(..)
+  208:29 j: Nat
 std/perm/perm.prvb:
   11:19 a: (), held by `&`
   11:29 b: (), held by `&`

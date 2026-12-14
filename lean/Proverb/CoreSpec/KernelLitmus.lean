@@ -2551,6 +2551,39 @@ def partibleRoundTrip (name h expect : String) (loan : Option Bool := none) : Tr
     fns := [("convert", sig)], bodies := [("convert", convert)]
     sig := {ret := .owned u32}, body := call }
 
+/-- The caller has to prove the specialized tag. The callee knows
+only its own parameter and the evidence named by the contract. -/
+def abstractFull (name : String) (full : Bool) (expect : String) : TraitCase :=
+  let base := partibleRoundTrip name "%1" expect
+  let t : Ty := .param "T"
+  let a : Ty := .assoc partibleTrait "Partial" [t] []
+  let pred := v (assocName "T" partibleTrait "Partial" ++ "::full")
+  let convert : S := .var "out" t (.assign (loc "out")
+    (.partible (.move (loc "staged")) t (some (v "h"))) (.ret (.move (loc "out")) []))
+  let sig : Sig :=
+    { typeParams := [{name := "T", maybeLinear := true, bounds := [{trait := partibleTrait}]}]
+      params := [("staged", .val, a)], ret := .owned t
+      needs := [{name := "h", ty := .ty (.app pred (v "staged"))}] }
+  let slots : Ty := .named "std::partial::Slot" [u32] []
+  let init : RVal KTm KTy := if full then .variant slots "Full" [u32c 12] [] else .variant slots "Empty" [] []
+  let call : S := .var "r" u32 (.assign (loc "r")
+    (.call {callee := .fn "convert", types := [u32]} [.val (.move (loc "p"))]
+      [.term (refl boolTy (c "Bool.true"))] [] []) (.ret (.copy (loc "r")) []))
+  { base with fns := [("convert", sig)], bodies := [("convert", convert)]
+              body := .var "p" slots (.assign (loc "p") init call) }
+
+/-- Constructing an associated companion gives only its empty
+snapshot. The same parameter's opened value cannot be discarded. -/
+def abstractEmpty (name : String) (useWhole opened : Bool) (expect : String) : TraitCase :=
+  let t := partibleRoundTrip name "%1" expect
+  let a : Ty := .assoc partibleTrait "Partial" [.param "T"] []
+  let dest := if useWhole then CTy.param "T" else a
+  let op : RVal KTm KTy := if opened then .partible (.move (loc "x")) a none else .partialEmpty dest
+  let ret : S := if opened then .ret (u32c 12) [] else .ret (.move (loc "x")) []
+  let body : S := .var "p" dest (.assign (loc "p") op (.endE "p" ret))
+  let fns := if opened then t.fns.map (fun (n, f) => (n, { f with ret := .owned u32 })) else t.fns
+  { t with fns, bodies := [("convert", body)] }
+
 /-- A floating-point leaf may use the generic conversion with its
 own opaque snapshot. The witness must still name the right payload. -/
 def floatLeaf (name : String) (w payload : Nat) (expect : String) : TraitCase :=
@@ -2650,7 +2683,12 @@ def unionCases : List TraitCase :=
       (.assign (loc "s") (.slotArray (.copy (loc "a")) slots none)
         (.view "b" ex (loc "s") a (v h) [] body)))
     case_ name (slotDecl true) { ret := .owned u32 } prog expect
-  [ floatLeaf "floating leaf preserves single precision" 32 32 "ok",
+  [ abstractFull "full contract accepts the matching tag" true "ok",
+    abstractFull "full contract rejects an empty argument" false "core.check.call",
+    abstractEmpty "empty companion may end" false false "ok",
+    abstractEmpty "empty companion cannot construct a payload" true false "core.check.trait",
+    abstractEmpty "empty companion does not authorize ending an opened value" false true "core.check.end",
+    floatLeaf "floating leaf preserves single precision" 32 32 "ok",
     floatLeaf "floating leaf preserves double precision" 64 64 "ok",
     floatLeaf "floating leaf rejects a different width" 64 32 "core.check.trait",
     partibleRoundTrip "abstract shared view keeps the payload" "%1" "ok" (some false),

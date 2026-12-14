@@ -611,6 +611,7 @@ impl Fx<'_, '_> {
         out: &mut Vec<StmtId>,
     ) -> Result<()> {
         match r {
+            c::RVal::PartialEmpty { .. } => {}
             c::RVal::Partible { o, .. } | c::RVal::SlotArray { o, .. } | c::RVal::Use { o } => {
                 let src = self.dyn_source(o)?;
                 let (size, _) = self.witness(t)?;
