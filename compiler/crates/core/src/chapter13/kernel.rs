@@ -3967,6 +3967,7 @@ impl<'p> Kernel<'p> {
 
     pub fn variants(&self, st: &mut Store, t: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
         match t {
+            Ty::Never => Some(vec![]),
             Ty::Bool => Some(vec![("true".into(), vec![]), ("false".into(), vec![])]),
             Ty::Named { name, args, .. } => {
                 let e = self

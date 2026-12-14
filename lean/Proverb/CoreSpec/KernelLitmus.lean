@@ -1822,7 +1822,15 @@ def consumeCases : List TraitCase :=
   let case_ (name : String) (sig : Sig) (body : S) (expect : String) (enums : List EnumDecl) : TraitCase :=
     { name, fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], bodies := [("pair_get", pairGetBody)],
       sig, body, expect, enums }
-  [ case_ "a generic enum dropped by consuming arms" genericSig (dropO (some []) (some ["x"])) "ok" [goptDecl],
+  [ case_ "empty case eliminates never" (sinkSig .never)
+      (.case (.move (loc "o")) "h" []) "ok" [],
+    case_ "empty case borrows never" { params := [("o", .shr, .never)], ret := .owned .bool }
+      (.casePlace false (loc "o") "h" []) "ok" [],
+    case_ "empty case cannot eliminate bool" (sinkSig .bool)
+      (.case (.move (loc "o")) "h" []) "core.check.case" [],
+    case_ "empty case cannot borrow an inhabited enum" genericSig
+      (.casePlace false (loc "o") "h" []) "core.check.case" [goptDecl],
+    case_ "a generic enum dropped by consuming arms" genericSig (dropO (some []) (some ["x"])) "ok" [goptDecl],
     case_ "a generic enum left whole in an arm that binds nothing" genericSig (dropO none (some ["x"]))
       "core.check.join" [goptDecl],
     case_ "a binder list longer than the payload" genericSig (dropO (some ["y"]) (some ["x"]))
