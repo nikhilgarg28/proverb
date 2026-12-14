@@ -2,8 +2,8 @@
 //! tables, even for associated-type records nested inside a witness.
 use super::ty::RTy;
 use super::{
-    Cx, Instance, Kind, RECORD_DROP, RECORD_DROP_NONE, RuntimeStatic, Table, body, runtime_members,
-    trait_decl,
+    Cx, Instance, InstanceKey, RECORD_DROP, RECORD_DROP_NONE, RuntimeStatic, Table, body,
+    runtime_members, trait_decl,
 };
 use crate::{IntegerValue, Operand, Result, Static, TypeId};
 use proverb_core::chapter13::{self as c, Ty};
@@ -77,19 +77,26 @@ pub(super) fn table(cx: &Cx<'_>, table: &Table, t: &Ty, rt: RTy) -> Result<Recip
         format!("{label} table for {rt}"),
         RTy::Table(family.clone()),
     );
-    let types: Vec<_> = std::iter::once(t.clone())
-        .chain(bound.args.iter().cloned())
-        .collect();
-    for (member, (name, _)) in runtime_members(cx, family)?.into_iter().enumerate() {
-        out.address(Instance {
-            name: format!("{label}.{name}"),
-            types: types.clone(),
-            key: (format!("{label}.{name}<thunk>"), vec![rt.clone()]),
-            kind: Kind::Thunk {
-                r#trait: family.clone(),
-                member,
-            },
-        });
+    let members = runtime_members(cx, family)?;
+    if !members.is_empty() {
+        let types: Vec<_> = std::iter::once(t.clone())
+            .chain(bound.args.iter().cloned())
+            .collect();
+        // A type argument may select a different implementation even
+        // when it has no runtime value. Do not require its layout here.
+        let arguments = method_arguments(cx.st, &bound.args)?;
+        for (name, _) in members {
+            out.address(Instance {
+                name: format!("{label}.{name}"),
+                types: types.clone(),
+                key: InstanceKey::Thunk {
+                    r#trait: family.clone(),
+                    member: name.clone(),
+                    receiver: Box::new(rt.clone()),
+                    arguments: arguments.clone(),
+                },
+            });
+        }
     }
     for a in &trait_decl(cx, family)?.assocs {
         let at = assoc_at(cx, bound, t, a);
@@ -106,15 +113,13 @@ fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
         Instance {
             name: RECORD_DROP.to_string(),
             types: vec![t.clone()],
-            key: (RECORD_DROP.to_string(), vec![rt.clone()]),
-            kind: Kind::RecordDrop,
+            key: InstanceKey::RecordDrop(Some(rt.clone())),
         }
     } else {
         Instance {
             name: RECORD_DROP_NONE.to_string(),
             types: vec![],
-            key: (RECORD_DROP_NONE.to_string(), vec![]),
-            kind: Kind::RecordDrop,
+            key: InstanceKey::RecordDrop(None),
         }
     }
 }
@@ -133,4 +138,20 @@ fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, a: &str) -> Ty {
         },
         &vec![],
     )
+}
+
+/// Use Core's portable type representation, including terms within types.
+/// A thunk's arguments are shared by every method in the table.
+fn method_arguments(st: &proverb_store::terms::Store, args: &[Ty]) -> Result<Vec<u8>> {
+    if args.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut args = args.to_vec();
+    let mut local = c::new_store();
+    let mut moved = c::ids::Moved::new(st, &mut local);
+    for ty in &mut args {
+        ty.ids(&mut moved);
+    }
+    c::terms::with_store(&mut local, || serde_json::to_vec(&args))
+        .map_err(|_| super::unsupported("a method type argument without a portable representation"))
 }

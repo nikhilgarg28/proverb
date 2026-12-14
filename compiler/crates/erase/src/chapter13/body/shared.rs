@@ -17,7 +17,7 @@
 //! dynamic place is read through a typed pointer at its offset.
 
 use super::super::{
-    Kind, RECORD_DROP_NONE, Table, bound_at, bound_refs, bound_tables, runtime_members, trait_decl,
+    RECORD_DROP_NONE, Table, bound_at, bound_refs, bound_tables, runtime_members, trait_decl,
 };
 use super::*;
 use std::collections::HashSet;
@@ -1129,7 +1129,7 @@ impl Fx<'_, '_> {
 
     /// The shared body of a generic function, as a callee.
     fn shared_callee(&mut self, g: &str) -> usize {
-        let key = (format!("{g}<shared>"), vec![]);
+        let key = InstanceKey::Shared(g.to_string());
         if let Some(id) = self.callee_ids.get(&key) {
             return *id;
         }
@@ -1137,7 +1137,6 @@ impl Fx<'_, '_> {
             name: g.to_string(),
             types: vec![],
             key: key.clone(),
-            kind: Kind::Shared,
         });
         self.callee_ids.insert(key, self.callees.len() - 1);
         self.callees.len() - 1
@@ -1421,7 +1420,7 @@ impl Fx<'_, '_> {
 
     /// The drop entry of every record of a type with no cleanup.
     pub(super) fn record_drop_none(&mut self) -> usize {
-        let key = (RECORD_DROP_NONE.to_string(), vec![]);
+        let key = InstanceKey::RecordDrop(None);
         if let Some(id) = self.callee_ids.get(&key) {
             return *id;
         }
@@ -1429,7 +1428,6 @@ impl Fx<'_, '_> {
             name: RECORD_DROP_NONE.to_string(),
             types: vec![],
             key: key.clone(),
-            kind: Kind::RecordDrop,
         });
         self.callee_ids.insert(key, self.callees.len() - 1);
         self.callees.len() - 1
@@ -1542,8 +1540,7 @@ impl Fx<'_, '_> {
                 Ok(self.entry_read(Place::local(table).deref().field(at + 2), record_drop_abi()))
             }
             Ty::Named { .. } | Ty::Tuple { .. } => {
-                let (name, open) = open_ctor(self.cx, t)?;
-                let key = (name.clone(), vec![]);
+                let (name, open, key) = open_ctor(self.cx, t)?;
                 if let Some(id) = self.callee_ids.get(&key) {
                     return Ok(Operand::Function(*id));
                 }
@@ -1551,7 +1548,6 @@ impl Fx<'_, '_> {
                     name,
                     types: vec![open],
                     key: key.clone(),
-                    kind: Kind::SharedGlue,
                 });
                 self.callee_ids.insert(key, self.callees.len() - 1);
                 Ok(Operand::Function(self.callees.len() - 1))
@@ -1992,12 +1988,12 @@ pub(crate) fn lower_thunk(
     cx: &Cx<'_>,
     inst: &Instance,
     r#trait: &str,
-    member: usize,
+    member: &str,
 ) -> Result<Lowered> {
     let members = runtime_members(cx, r#trait)?;
     let (m, sig) = members
-        .get(member)
-        .copied()
+        .into_iter()
+        .find(|(name, _)| *name == member)
         .ok_or_else(|| unsupported("a member its trait does not declare"))?;
     if !sig.type_params.is_empty() {
         return lower_generic_thunk(cx, inst, r#trait, m, sig);
@@ -2323,7 +2319,7 @@ fn decl_params<'a>(cx: &Cx<'a>, t: &Ty) -> &'a [c::TyParam] {
     }
 }
 
-fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty)> {
+fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty, InstanceKey)> {
     match t {
         Ty::Named { name, .. } => {
             let params: Vec<String> =
@@ -2339,7 +2335,11 @@ fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty)> {
                 args: params.into_iter().map(|name| Ty::Param { name }).collect(),
                 indices: vec![],
             };
-            Ok((format!("{}<{name}>", super::super::SHARED_GLUE), open))
+            Ok((
+                format!("{}<{name}>", super::super::SHARED_GLUE),
+                open,
+                InstanceKey::SharedNamedGlue(name.clone()),
+            ))
         }
         Ty::Tuple { elems } => {
             let open = Ty::Tuple {
@@ -2352,6 +2352,7 @@ fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty)> {
             Ok((
                 format!("{}<tuple {}>", super::super::SHARED_GLUE, elems.len()),
                 open,
+                InstanceKey::SharedTupleGlue(elems.len()),
             ))
         }
         _ => Err(unsupported("the drop of a value of this generic type")),
