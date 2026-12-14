@@ -2255,6 +2255,14 @@ partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B T
   let f ← file
   let tokens := f.children n
   let some tok := tokens.back? | return .error
+  -- The full share in mem.frac is written 1. This is a call of
+  -- std's logical constructor, with no numeric coercion or inference.
+  if let some (.adt key []) := exp then
+    if (← get).logic && !negative && f.kind tok == "Int" &&
+        (suffix (f.text tok)).isNone && intValue (f.text tok) == some 1 &&
+        standardItem (← read).w (.item key) "mem" "StructItem" "Frac" &&
+        ((← read).w.lang.get? "mem.frac.one").isSome then
+      return .adt key []
   let t ← match f.kind tok with
     | "Int" => match suffix (f.text tok) with
       | some s => pure (if s.startsWith "f" then Ty.float (if s == "f32" then 32 else 64) else .int s)

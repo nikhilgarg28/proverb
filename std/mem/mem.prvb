@@ -43,3 +43,19 @@ pub fn swap<T: ?Discard>(a: &mut T, b: &mut T)
     a = b;
     b = x;
 }
+
+// The named shares of mem.frac. Having a fraction alone conveys no
+// authority. Access requires a deed for that share of the same cell.
+#[derive(Logical, Copy)]
+pub struct Frac { numerator: Nat, denominator: Nat }
+
+impl Frac {
+    pub logic fn half() -> Frac {
+        Frac { numerator: 1, denominator: 2 }
+    }
+}
+
+#[attr(Lang { item: "mem.frac.one" })]
+logic fn whole_share() -> Frac {
+    Frac { numerator: 1, denominator: 1 }
+}

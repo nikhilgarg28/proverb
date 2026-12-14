@@ -1046,6 +1046,37 @@ impl<'a> Emit<'a> {
         let Some(&ty) = self.body.exprs.get(&n.index()) else {
             return unsupported(n, "an expression this stage did not type");
         };
+        // A whole share uses the ordinary checked body in std. Emit a
+        // real call for dependency tracking and for Core type checking.
+        if let Kind::Adt(id, _) = self.view.kind(ty)
+            && self.resolved.world.is_std_item(id, "mem", "Frac")
+        {
+            let Some(function) = self
+                .resolved
+                .world
+                .lang_item("mem.frac.one")
+                .and_then(|i| self.sigs.fn_of_item.get(&i).copied())
+                .filter(|_| matches!(&lit, t::Lit::Int(v) if v == "1"))
+            else {
+                return unsupported(n, "a fraction without its standard constructor");
+            };
+            let item = self.path(fn_path(self.resolved, self.sigs, function));
+            return Ok(t::Expr {
+                node: t::NodeId(n.index()),
+                ty: self.ty(n, ty)?,
+                role: t::Role::Term,
+                kind: t::ExprKind::Call {
+                    callee: t::Callee {
+                        item,
+                        types: Vec::new(),
+                        logical: Vec::new(),
+                        impls: Vec::new(),
+                    },
+                    args: Vec::new(),
+                    needs: Vec::new(),
+                },
+            });
+        }
         let ty = match self.model_ty(n, ty)? {
             Some(m) => m,
             None => self.ty(n, ty)?,

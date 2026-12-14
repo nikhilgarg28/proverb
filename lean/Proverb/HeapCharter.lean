@@ -11,6 +11,9 @@ namespace Proverb.Partial.Heap
 open Proverb.Charter
 
 structure Schema where
+  /-- One ledger asset for the program's heap (core.ghost.heap).
+  Allocations differ by origin inside that asset. -/
+  asset : Nat
   Ty : Type
   Snap : Ty → Type
 
@@ -149,6 +152,16 @@ def observed (t : s.Ty) (x : Cell (s.Snap t)) : Observation s :=
 noncomputable def deed (t : s.Ty) (x : Cell (s.Snap t)) : Stake s den :=
   one (key x) (observed t x) x.units
 
+/-- Two distinct allocations can own full shares on this same asset,
+even if their addresses and cell indices coincide. -/
+theorem different_origins (x : Cell (s.Snap t)) (y : Cell (s.Snap u))
+    (distinct : x.origin ≠ y.origin) (ex : Exclusive den x) (ey : Exclusive den y) :
+    valid (join (deed (den := den) t x) (deed u y)) := by
+  unfold deed
+  rw [ex.1, ey.1]
+  apply disjoint
+  exact fun h => distinct (congrArg CellId.origin h)
+
 theorem fractions_agree (x y : Cell (s.Snap t)) (same : key x = key y)
     (hx : 0 < x.units) (hy : 0 < y.units)
     (h : valid (join (deed (den := den) t x) (deed t y))) :
@@ -166,19 +179,60 @@ theorem halves (x : Cell (s.Snap t)) (ex : Exclusive (2*n) x) :
     (one (key x) (observed t x) n) (one (key x) (observed t x) n)
   rw [ex.1, Nat.two_mul, split]
 
+/-- Interpretation of the two library constructors in std::mem.
+A fraction alone is data. The deed supplies the units it names.
+Cross multiplication avoids rounding when a ledger cannot represent
+a requested fraction. -/
+structure Frac where
+  numerator : Nat
+  denominator : Nat
+
+namespace Frac
+
+def whole : Frac := ⟨1, 1⟩
+def half : Frac := ⟨1, 2⟩
+
+def Describes (f : Frac) (den : Nat) (x : Cell α) : Prop :=
+  0 < f.denominator ∧ 0 < x.units ∧ x.units ≤ den ∧
+    f.denominator * x.units = f.numerator * den
+
+theorem whole_iff : whole.Describes den x ↔ Exclusive den x := by
+  simp only [Describes, whole, Exclusive, Nat.one_mul]
+  omega
+
+theorem half_iff : half.Describes den x ↔ 0 < x.units ∧ 2 * x.units = den := by
+  simp only [Describes, half, Nat.one_mul]
+  omega
+
+theorem half_cannot_write (h : half.Describes den x) : ¬ Exclusive den x := by
+  rw [half_iff] at h
+  unfold Exclusive
+  omega
+
+theorem split_whole (x : Cell (s.Snap t)) (h : whole.Describes (2*n) x) :
+    half.Describes (2*n) (share x n) ∧
+    deed (den := 2*n) t x = join (deed t (share x n)) (deed t (share x n)) := by
+  have ex := whole_iff.mp h
+  refine ⟨half_iff.mpr ⟨?_, rfl⟩, halves x ex⟩
+  change 0 < n
+  have := ex.2
+  omega
+
+end Frac
+
 theorem split_halves (x : Cell (s.Snap t)) (ex : Exclusive (2*n) x)
     (w : World (Stake s (2*n))) (rest : List (Stake s (2*n)))
-    (owned : (w.ledger x.origin).Perm (deed t x :: rest)) :
+    (owned : (w.ledger s.asset).Perm (deed t x :: rest)) :
     WorldStep w { w with
-      ledger := w.ledger.set x.origin (deed t (share x n) :: deed t (share x n) :: rest) } := by
+      ledger := w.ledger.set s.asset (deed t (share x n) :: deed t (share x n) :: rest) } := by
   apply WorldStep.split
   rwa [← halves x ex]
 
 theorem join_halves (x : Cell (s.Snap t)) (ex : Exclusive (2*n) x)
     (w : World (Stake s (2*n))) (rest : List (Stake s (2*n)))
-    (owned : (w.ledger x.origin).Perm (deed t (share x n) :: deed t (share x n) :: rest)) :
-    WorldStep w { w with ledger := w.ledger.set x.origin (deed t x :: rest) } := by
-  have step := WorldStep.merge w x.origin (deed t (share x n)) (deed t (share x n)) rest owned
+    (owned : (w.ledger s.asset).Perm (deed t (share x n) :: deed t (share x n) :: rest)) :
+    WorldStep w { w with ledger := w.ledger.set s.asset (deed t x :: rest) } := by
+  have step := WorldStep.merge w s.asset (deed t (share x n)) (deed t (share x n)) rest owned
   rwa [← halves x ex] at step
 
 variable (w : World (Stake s den)) (rest : List (Stake s den))
@@ -188,25 +242,25 @@ of each operation below also fix the new typed state. -/
 private theorem replace (x : Cell (s.Snap t)) (y : Cell (s.Snap u))
     (ex : Exclusive den x) (ey : Exclusive den y)
     (same : key x = key y) (_ : x.address = y.address)
-    (owned : (w.ledger x.origin).Perm (deed t x :: rest)) :
-    WorldStep w { w with ledger := w.ledger.set x.origin (deed u y :: rest) } := by
-  apply WorldStep.update w x.origin (deed t x) (deed u y) rest owned
+    (owned : (w.ledger s.asset).Perm (deed t x :: rest)) :
+    WorldStep w { w with ledger := w.ledger.set s.asset (deed u y :: rest) } := by
+  apply WorldStep.update w s.asset (deed t x) (deed u y) rest owned
   unfold deed
   rw [ex.1, ey.1, same]
   exact frame _ _ ex.2
 
 theorem write (x : Cell (s.Snap t)) (ex : Exclusive den x)
     (empty : x.state = none) (v : s.Snap t)
-    (owned : (w.ledger x.origin).Perm (deed t x :: rest)) :
+    (owned : (w.ledger s.asset).Perm (deed t x :: rest)) :
     WorldStep w { w with
-      ledger := w.ledger.set x.origin
+      ledger := w.ledger.set s.asset
         (deed t (writeCell x ex empty v) :: rest) } :=
   replace w rest x _ ex ex rfl rfl owned
 
 theorem take (x : Cell (s.Snap t)) (ex : Exclusive den x)
-    (full : x.state.isSome) (owned : (w.ledger x.origin).Perm (deed t x :: rest)) :
+    (full : x.state.isSome) (owned : (w.ledger s.asset).Perm (deed t x :: rest)) :
     WorldStep w { w with
-      ledger := w.ledger.set x.origin
+      ledger := w.ledger.set s.asset
         (deed t (takeCell x ex full).2 :: rest) } :=
   replace w rest x _ ex ex rfl rfl owned
 
@@ -214,17 +268,17 @@ variable {a : Layout (s.Snap t)} {b : Layout (s.Snap u)}
 
 theorem finish (p : Conversion a b) (x : Cell (s.Snap t)) (ex : Exclusive den x)
     (v : s.Snap t) (hv : x.state = some v) (ready : p.full v)
-    (owned : (w.ledger x.origin).Perm (deed t x :: rest)) :
+    (owned : (w.ledger s.asset).Perm (deed t x :: rest)) :
     WorldStep w { w with
-      ledger := w.ledger.set x.origin
+      ledger := w.ledger.set s.asset
         (deed u (finishCell p x ex v hv ready) :: rest) } :=
   replace w rest x _ ex ex rfl rfl owned
 
 theorem reopen (p : Conversion a b) (x : Cell (s.Snap u)) (ex : Exclusive den x)
     (v : s.Snap u) (hv : x.state = some v)
-    (owned : (w.ledger x.origin).Perm (deed u x :: rest)) :
+    (owned : (w.ledger s.asset).Perm (deed u x :: rest)) :
     WorldStep w { w with
-      ledger := w.ledger.set x.origin
+      ledger := w.ledger.set s.asset
         (deed t (openCell p x ex v hv) :: rest) } :=
   replace w rest x _ ex ex rfl rfl owned
 
@@ -268,9 +322,9 @@ theorem zero_region (r : StorageRange (s.Snap t) 0) :
 private theorem replace_range (r : StorageRange (s.Snap t) n)
     (q : StorageRange (s.Snap u) n) (ex : r.Owned den) (ey : q.Owned den)
     (same : r.base = q.base) (_ : a.size = b.size)
-    (owned : (w.ledger r.base.origin).Perm (region t a r :: rest)) :
-    WorldStep w { w with ledger := w.ledger.set r.base.origin (region u b q :: rest) } := by
-  apply WorldStep.update w r.base.origin (region t a r) (region u b q) rest owned
+    (owned : (w.ledger s.asset).Perm (region t a r :: rest)) :
+    WorldStep w { w with ledger := w.ledger.set s.asset (region u b q :: rest) } := by
+  apply WorldStep.update w s.asset (region t a r) (region u b q) rest owned
   intro f h j
   have hj := h j
   have hf := (valid_part _ _ (show valid (join f (region t a r)) by rw [comm]; exact h))
@@ -290,16 +344,16 @@ private theorem replace_range (r : StorageRange (s.Snap t) n)
 
 theorem finish_range (p : Conversion a b) (r : StorageRange (s.Snap t) n)
     (ex : r.Owned den) (xs : Fin n → s.Snap t) (h : r.Holds xs) (full : ∀ i, p.full (xs i))
-    (owned : (w.ledger r.base.origin).Perm (region t a r :: rest)) :
+    (owned : (w.ledger s.asset).Perm (region t a r :: rest)) :
     WorldStep w { w with
-      ledger := w.ledger.set r.base.origin (region u b (r.finishRange p ex xs h full) :: rest) } :=
+      ledger := w.ledger.set s.asset (region u b (r.finishRange p ex xs h full) :: rest) } :=
   replace_range w rest r _ ex ex rfl p.size_eq owned
 
 theorem open_range (p : Conversion a b) (r : StorageRange (s.Snap u) n)
     (ex : r.Owned den) (ys : Fin n → s.Snap u) (h : r.Holds ys)
-    (owned : (w.ledger r.base.origin).Perm (region u b r :: rest)) :
+    (owned : (w.ledger s.asset).Perm (region u b r :: rest)) :
     WorldStep w { w with
-      ledger := w.ledger.set r.base.origin (region t a (r.openRange p ex ys h) :: rest) } :=
+      ledger := w.ledger.set s.asset (region t a (r.openRange p ex ys h) :: rest) } :=
   replace_range w rest r _ ex ex rfl p.size_eq.symm owned
 
 /-- An initialized prefix and its spare suffix describe one block. The
@@ -334,9 +388,9 @@ private theorem ofFn_region (base : Site) (xs : Fin n → Option (s.Snap t)) :
 only the spare range, so it also permits returning a range with holes.
 A later commit still needs the full prefix and empty suffix. -/
 theorem restore_spare (r : Reserve (s.Snap t)) (updated : Fin r.spare.length → Option (s.Snap t))
-    (pos : 0 < den) (owned : (w.ledger r.block).Perm (region t a (r.slots a den) :: rest)) :
+    (pos : 0 < den) (owned : (w.ledger s.asset).Perm (region t a (r.slots a den) :: rest)) :
     WorldStep w { w with
-      ledger := w.ledger.set r.block (region t a ((r.release updated).slots a den) :: rest) } := by
+      ledger := w.ledger.set s.asset (region t a ((r.release updated).slots a den) :: rest) } := by
   let slots := r.slots a den
   have after : region (den := den) t a ((r.release updated).slots a den) =
       region t a { slots with state := updated } := ofFn_region slots.base updated

@@ -10360,3 +10360,53 @@ logic fn unwrap<T: ?Discard, id: CellId, a: Addr>(l: Live<T>(id, a))
         );
     }
 }
+
+#[test]
+fn partial_values_memory_shares_are_exact_checked_indices() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("shares.prvb", s);
+        w.run(&["check", "shares.prvb", "--chapter13"])
+    };
+    let source = r#"use std::mem::Frac;
+#[derive(!Discard)]
+perm Right(f: Frac) { state: Nat }
+logic fn full(x: Right(1)) -> Right(1) { x }
+logic fn read(x: Right(Frac::half())) -> Right(Frac::half()) { x }
+"#;
+    let out = check(source);
+    assert!(out.status.success(), "{}", text(&out));
+    let reject = |bad: &str, code: &str| {
+        let out = check(bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains(code) && !msg.contains("P09"),
+            "{bad}\n{msg}"
+        );
+    };
+    for bad in [
+        source.replace("-> Right(Frac::half())", "-> Right(1)"),
+        source.replace("-> Right(1)", "-> Right(Frac::half())"),
+    ] {
+        reject(&bad, "P0224");
+    }
+    for value in ["0", "2", "-1", "1u32"] {
+        reject(
+            &source.replace("Right(1)", &format!("Right({value})")),
+            "P0200",
+        );
+    }
+    reject(
+        &source.replace("Frac::half()", "Frac { numerator: 1, denominator: 2 }"),
+        "P0204",
+    );
+    reject(
+        r#"#[derive(Logical, Copy)]
+struct Frac { n: Nat }
+#[derive(!Discard)]
+perm Right(f: Frac) { state: Nat }
+logic fn own(x: Right(1)) -> Right(1) { x }
+"#,
+        "P0200",
+    );
+}

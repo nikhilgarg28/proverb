@@ -199,6 +199,10 @@ conversion. The caller cannot supply a representation witness.
   both the hidden identity and address. Retain the explicit form.
 - [ ] Preserve the implicit cell index in each checked memory operation.
   A standalone address is insufficient evidence of the cell identity.
+- [x] Interpret whole and half shares exactly. Tie the ledger to one
+  asset across allocation origins and distinguish share changes.
+- [ ] Check a record snapshot equality at the declared indices. Verify
+  agreement before using records implicitly in contracts.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1181,3 +1185,48 @@ address and an ordinary field called `addr` both fail with P0224.
 A user record with the same name still requires all its indices.
 These source tests use a stand-in for the standard declaration.
 It has no memory access and supplies no authority.
+
+### 2026-12-14, exact memory shares
+
+The heap uses one asset per program as required by `core.ghost.heap`.
+I had used the allocation origin to pick the ledger in the cell and
+range steps. The origin now selects the cell inside the stake. Two
+allocations with the same addresses and offsets can have full shares
+at once. The proof uses their distinct cell identities.
+
+The logical type `std::mem::Frac` has private fields. A full share
+written as `1` at a known logical fraction type calls a checked
+library constructor. The typed tree records this call and the call
+to `Frac::half()`. No grant of memory access follows from either.
+Lean relates each share to the ledger by exact multiplication.
+The whole share is equivalent to exclusive ownership for a matching
+deed. Splitting yields two half shares and neither authorizes a write.
+All 4,355 cases for ledger widths 0 to 64 and units 0 to 66 agreed
+with the expected result. The audit of 22 declarations reported
+only standard Lean axioms.
+
+The first whole and half constructors failed to produce typed trees.
+The old source checker lost the expected type on a logical field
+initializer. It accepted a Boolean where a Nat was required. A
+trial using typed locals passed. The same literals now work directly,
+as the Lean source checker already required. The earlier comparison
+agreed on 890 programs for the first width. Its second pass picked
+up the new example with the old compiler and disagreed only there,
+on three numerals and the missing P0200.
+
+Both type and all three typed-tree recordings passed after adding
+the new diagnostic example and recording four additional standard
+declarations. The first driver run passed, including rejecting
+fraction changes in both directions. Workspace Clippy passed.
+The cold run with a fresh standard library took 331 seconds under
+load. Five alternating warm checks per version measured median
+process CPU time of 2.30 and 1.88 seconds for the range control
+and 2.28 and 2.20 for the combined control. The samples overlap.
+These are compile checks. No runtime improvement is claimed.
+
+The strengthened driver test also passed. It requires P0204 for
+private construction, P0200 for non-fraction numerals or a local
+namesake, and P0224 for changing a permission index. With the new
+compiler the first width agreed on all 891 programs. The other
+width and full model run were pending. These checks establish how
+shares are represented. Memory access still needs the heap deed.

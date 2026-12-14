@@ -4950,9 +4950,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.function_pointer(n, exp.expect("expected"))
             }
             K::Lit => {
-                let t = self.lit(n);
-                self.expect(n, t, exp);
-                t
+                // mem.frac spells the whole share as 1. Only select the
+                // constructor at a known logical Frac, never by inference
+                // from an integer or from a user-defined namesake.
+                if self.logic
+                    && let Some(e) = exp
+                    && let Kind::Adt(id, _) = self.kind(e.ty)
+                    && self.cx.reader.std().is_std_item(id, "mem", "Frac")
+                    && self.cx.reader.std().lang_item("mem.frac.one").is_some()
+                    && let Some(tok) = n.children().next()
+                    && tok.kind() == K::Int
+                    && matches!(int_value(tok.text(self.text)), Some((1, None)))
+                {
+                    e.ty
+                } else {
+                    let t = self.lit(n);
+                    self.expect(n, t, exp);
+                    t
+                }
             }
             // a closure where a proof is expected proves a `forall` or an
             // implication, one parameter per binder (`logic.prop.forall`)
@@ -9794,8 +9809,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if !self.visible(adt.fields[i].vis, adt.file) {
                         self.field_not_visible(name_tok, adt, i);
                     }
-                    // a proof field takes a proof
+                    // Logical records still check each value against its
+                    // field type (types.struct.literal). Absorbing a
+                    // numeral here loses its logical Nat or Int type.
                     if adt.fields[i].logical
+                        && !adt.logical
                         && !self.cx.sigs.has_permission_indices(adt.item)
                         && !matches!(
                             self.tys.kind(adt.fields[i].ty),
