@@ -1,3 +1,4 @@
+//~ exit 42
 // Functions of the logic, logical closures, proofs by `match` and `rewrite`.
 #[derive(Logical)]
 enum S { A, B }

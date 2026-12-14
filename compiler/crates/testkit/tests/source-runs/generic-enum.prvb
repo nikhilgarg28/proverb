@@ -1,3 +1,4 @@
+//~ exit 21
 // A generic enum and a generic function over it.
 enum Maybe<T> { Nothing, Just(T) }
 
