@@ -2608,7 +2608,10 @@ impl Types<'_> {
                 then,
                 els,
                 name: None,
-            } => self.logic_if(e, cond, then, els.as_deref(), s),
+            } => {
+                s.goal = goal;
+                self.logic_if(e, cond, then, els.as_deref(), s)
+            }
             K::If { .. } => unsupported(e.node, "a named `if` in logical code"),
             K::Block(b) => match &b.tail {
                 Some(tail) => self.logic_stmts(&b.stmts, tail, goal.as_ref(), s),
@@ -4470,9 +4473,8 @@ impl Types<'_> {
         Ok(t_::apps(rec, vals.into_iter().chain([proof])))
     }
 
-    /// `if c { a } else { b }` in logic, on a `bool` condition: `Bool.rec`
-    /// at the result's type. A condition that is a proposition does not
-    /// compute, and is not supported yet.
+    /// Eliminate the decider into the expected proposition for a proof,
+    /// or into the logical result type for a value (`logic.match.refine`).
     fn logic_if(
         &self,
         e: &t::Expr,
@@ -4484,11 +4486,24 @@ impl Types<'_> {
         let Some(els) = els else {
             return unsupported(e.node, "an `if` without `else` in logic");
         };
-        // Each branch is under the fact of what the condition's decider
-        // returned (`logic.if`): `Bool.rec` into `c = b -> T` at `c`, then
-        // `Eq.refl c`. The branches are values of a type, never proofs, so
-        // the motive is into `Type` (`Prop` itself is a type in `Sort 1`).
-        let ty = self.logical_type(e.node, e.ty)?;
+        // Each branch learns what the decider returned. The motive
+        // is c = b -> T. A proposition used as data has type Prop in
+        // Sort 1, whereas a proof of that proposition lives in Sort 0.
+        let expected = s.goal.take();
+        let (ty, level) = if matches!(self.d.ty(e.ty), t::Ty::Proof(_)) {
+            let proposition = match expected {
+                Some(goal) => goal,
+                None => {
+                    let (Entry::Ty(goal), false) = self.entry_type(e.node, e.ty, s)? else {
+                        return unsupported(e.node, "a permission as a logical branch result");
+                    };
+                    goal
+                }
+            };
+            (proposition, 0)
+        } else {
+            (self.logical_type(e.node, e.ty)?, 1)
+        };
         let decided = |s: &mut Scope| match self.sort(cond.node, cond.ty)? {
             Sort::Bool => self.term(cond, s),
             _ => self.decide(cond, s),
@@ -4506,15 +4521,22 @@ impl Types<'_> {
             t: Box::new(c.clone()),
             value,
         };
-        let a = s.under(None, |s| self.logic_block(then, s))?;
-        let b = s.under(None, |s| self.term(els, s))?;
+        let arm_goal = (level == 0).then(|| super::holes::shift(&ty, 1));
+        let a = s.under(None, |s| match &then.tail {
+            Some(tail) => self.logic_stmts(&then.stmts, tail, arm_goal.as_ref(), s),
+            None => self.logic_block(then, s),
+        })?;
+        let b = s.under(None, |s| {
+            s.goal = arm_goal;
+            self.term(els, s)
+        })?;
         let arm = |fact: c::TmTree, body: c::TmTree| c::TmTree::Lam {
             domain: Box::new(fact),
             body: Box::new(body),
         };
         let refl = t_::apps(t_::c("Eq.refl", &[1]), [t_::c("Bool", &[]), c.clone()]);
         Ok(t_::apps(
-            t_::c("Bool.rec", &[1]),
+            t_::c("Bool.rec", &[level]),
             [motive, arm(fact(false), b), arm(fact(true), a), c, refl],
         ))
     }

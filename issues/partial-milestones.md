@@ -249,6 +249,11 @@ conversion. The caller cannot supply a representation witness.
   and `PointsTo`. Prove agreement for the empty cell, check an
   explicit live read and take, and exercise write then take with
   the returned payload and empty permission.
+- [x] Require the exact ordered list of empty slots for
+  `UninitRange`, check its agreement, and reject a wrong length,
+  shifted interval, different origin and fractional ownership.
+- [ ] Use the empty-range proof for a write at a dynamic index.
+  Check lookup through local bindings as well as literal endpoints.
 - [ ] Connect the [heap agreement proof](heap-deed-agreement.md)
   to implicit live permissions after the owner decision.
 - [ ] Connect these steps to source permissions and checked storage
@@ -1835,3 +1840,24 @@ locally. The earlier, smaller version took 232.90 s before memoizing
 failed comparisons inside one equality judgement. The cases and host
 load differ. These figures measure checker work and include no
 execution of the compiled Proverb client.
+
+### Empty intervals and proof branches
+
+`UninitRange` carries exclusive storage and an equation with a
+logical repetition of the empty tag. A slot can itself be the payload,
+so the outer tag matters. The generic agreement proof derives equal
+lengths from the two span equations. It then transports the two empty
+states to the same list. All of this code erases.
+
+The source tests include zero and one slot, a zero-length interval at
+a nonzero position, forwarding variable endpoints and passing integer
+literals. Literal lookup reduces the model projection of a bounded
+integer constant. Core still checks the argument and proof of fit.
+A separate test checks both branches of a proof-valued `if`, including
+a missing fact in each branch. The kernel checks the same Boolean
+recursor used by logical values at the proposition's universe.
+
+The six focused driver tests passed, including the guarded runtime
+and reserve tests. The independent negative probes now use one
+library check and require exactly the expected error for every probe.
+The focused storage test took 13.90 s in a local development build.

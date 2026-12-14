@@ -110,3 +110,36 @@ fn probe_mark_live_empty<T: ?Discard>(p: Ptr<T>, value: T)
 logic fn probe_agreement<T: ?Discard, i: CellId, j: CellId, a: Addr, f: Frac>(
     x: &PointsTo<T>(i, a, f), y: &PointsTo<T>(j, a, f)
 ) -> @(snap!(x) === snap!(y)) { _ }
+
+logic fn probe_retain_range<T: ?Discard, o: CellId, base: Addr, lo: Nat, hi: Nat>(
+    spare: UninitRange<T>(o, base, lo, hi)
+) -> UninitRange<T>(o, base, lo, hi) {
+    let (slots, clear) = unpack_empty_range(spare);
+    pack_empty_range(slots, clear)
+}
+
+logic fn probe_zero<T: ?Discard>()
+    -> @(empty_slots<T>(0) === List::Nil) { _ }
+
+logic fn probe_one<T: ?Discard>()
+    -> @(empty_slots<T>(1) === List::Cons(snap_empty<T>(), List::Nil)) { _ }
+
+logic fn probe_wrong_interval<T: ?Discard, o: CellId, a: Addr>(
+    x: UninitRange<T>(o, a, 1, 3)
+) -> UninitRange<T>(o, a, 2, 4) {
+    let (state, clear) = unpack_empty_range(x);
+    pack_empty_range(state, clear)
+}
+
+logic fn probe_half_range<T: ?Discard, o: CellId, a: Addr>(
+    x: StorageRange<T>(o, a, 1, 3, Frac::half()),
+    clear: @(x.state === empty_slots<T>(len(x.state)))
+) -> UninitRange<T>(o, a, 1, 3) {
+    pack_empty_range(x, clear)
+}
+
+logic fn probe_unknown_range<T: ?Discard, o: CellId, a: Addr>(
+    x: StorageRange<T>(o, a, 1, 3, 1)
+) -> UninitRange<T>(o, a, 1, 3) {
+    pack_empty_range(x, _)
+}

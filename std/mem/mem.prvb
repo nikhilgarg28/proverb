@@ -4,7 +4,7 @@
 // have no source.
 //
 // Still to be written here: the rest of `mem.trusted`,
-// `UninitRange`, `Range`, `Cell`, `init`, `take`, `cell_ref`,
+// `Range`, `Cell`, `init`, `take`, `cell_ref`,
 // `cell_mut`, `range_at`, `range_at_mut`, `range_slice`, `range_slice_mut`,
 // `move_range`, `offset`, `cast`, `with_cell`, `free` and `leak`; and the logic
 // functions `as_bytes` and `as_cells`. Until then
@@ -207,6 +207,63 @@ fn storage_slice_mut<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize,
           @(forall |i: Nat| i < len(s.state) ==> snap!(r[i]) === s.state[i]),
           @(final!(r).len() === r.len()), @(final!(r).len() === len(final!(s).state)),
           @(forall |i: Nat| i < len(final!(s).state) ==> final!(s).state[i] === snap!(final!(r)[i])));
+
+// Repeat the exact Empty snapshot. The countdown depends only on
+// the length and is mapped to slots in logic. No list is allocated at
+// runtime. In particular there is no dependence on the size of T.
+logic fn snap_empty<T: ?Discard>() -> Snap<Slot<T>> { Slot::Empty }
+
+#[decreases(n)]
+logic fn countdown(n: Nat) -> List<Nat> {
+    if n === 0 { List::Nil }
+    else { List::Cons(n, countdown(n - 1)) }
+}
+
+logic fn empty_slots<T: ?Discard>(n: Nat) -> List<Snap<Slot<T>>> {
+    map_list(|_i: Nat| snap_empty<T>(), countdown(n))
+}
+
+logic fn matching_empty_slots<T: ?Discard>(
+    x: List<Snap<Slot<T>>>, y: List<Snap<Slot<T>>>, n: Nat, m: Nat,
+    a: @(x === empty_slots<T>(n)), b: @(y === empty_slots<T>(m)), same: @(n === m)
+) -> @(x === y) {
+    let eq = prove(empty_slots<T>(n) === empty_slots<T>(m));
+    let mapped = prove(x === empty_slots<T>(m));
+    _
+}
+
+#[derive(!Discard)]
+pub perm UninitRange<T: ?Discard>(origin: CellId, base: Addr, lo: Nat, hi: Nat) {
+    storage: StorageRange<T>(origin, base, lo, hi, 1),
+    empty: @(storage.state === empty_slots<T>(len(storage.state)))
+}
+
+impl<T: ?Discard, origin: CellId, base: Addr, lo: Nat, hi: Nat>
+    Fungible for UninitRange<T>(origin, base, lo, hi) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        let first = a.storage.span;
+        let second = b.storage.span;
+        let size = prove(len(a.storage.state) === len(b.storage.state));
+        let same = matching_empty_slots<T>(a.storage.state, b.storage.state,
+            len(a.storage.state), len(b.storage.state), a.empty, b.empty, size);
+        _
+    }
+}
+
+logic fn unpack_empty_range<T: ?Discard, o: CellId, base: Addr, lo: Nat, hi: Nat>(
+    spare: UninitRange<T>(o, base, lo, hi)
+) -> (slots: StorageRange<T>(o, base, lo, hi, 1),
+    clear: @(slots.state === empty_slots<T>(len(slots.state)))) {
+    let UninitRange { storage, empty } = spare;
+    (storage, empty)
+}
+
+logic fn pack_empty_range<T: ?Discard, o: CellId, base: Addr, lo: Nat, hi: Nat>(
+    slots: StorageRange<T>(o, base, lo, hi, 1),
+    clear: @(slots.state === empty_slots<T>(len(slots.state)))
+) -> UninitRange<T>(o, base, lo, hi) {
+    UninitRange { storage: slots, empty: clear }
+}
 
 // The ledger operations of RFC 0076. The same description function
 // determines the stake before and after an update. These helpers

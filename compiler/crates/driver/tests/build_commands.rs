@@ -10910,6 +10910,82 @@ logic fn recover<T: ?Discard, id: CellId, addr: Addr>(
 }
 
 #[test]
+fn partial_values_storage_proofs_retain_the_goal_in_both_if_branches() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("choice.prvb", s);
+        w.run(&["check", "choice.prvb", "--chapter13"])
+    };
+    let src = r#"logic fn pick(n: Nat, x: Nat, y: Nat) -> Nat {
+    if n === 0 { x } else { y }
+}
+
+logic fn selected(n: Nat, x: Nat, y: Nat) -> @(pick(n, x, y) === x || pick(n, x, y) === y) {
+    let definition = prove!(pick(n, x, y) === unfold!(pick(n, x, y)));
+    if n === 0 { _ } else { _ }
+}
+logic fn nonnegative(n: Nat) -> @(0 <= n) {
+    if n === 0 { _ } else {
+        let positive = prove(0 < n);
+        _
+    }
+}
+"#;
+    let out = check(src);
+    assert!(out.status.success(), "{}", text(&out));
+    for wrong in ["n === 0", "0 < n"] {
+        let out = check(&src.replace("0 <= n", wrong));
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_empty_intervals_keep_both_endpoints() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("interval.prvb", s);
+        w.run(&["check", "interval.prvb", "--chapter13"])
+    };
+    let src = r#"use std::mem::{Ptr, UninitRange};
+fn carry<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize)
+    needs(UninitRange<T>(p.addr, lo, hi))
+    gives(UninitRange<T>(p.addr, lo, hi)) {}
+fn relay(p: Ptr<u32>)
+    needs(UninitRange<u32>(p.addr, 1, 3))
+    gives(UninitRange<u32>(p.addr, 1, 3)) { carry<u32>(p, 1, 3); }
+"#;
+    for good in [
+        src.to_owned(),
+        src.replace("1, 3", "1, 1"),
+        src.replace(
+            "relay(p: Ptr<u32>)",
+            "relay(p: Ptr<u32>, x: usize, y: usize)",
+        )
+        .replace("1, 3", "x, y"),
+    ] {
+        let out = check(&good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    for bad in [
+        src.replace("carry<u32>(p, 1, 3)", "carry<u32>(p, 2, 4)"),
+        src.replace("carry<u32>(p, 1, 3)", "carry<u32>(p, 1, 4)"),
+        src.replace("relay(p:", "relay(q: Ptr<u32>, p:")
+            .replace("carry<u32>(p,", "carry<u32>(q,"),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains("P0224"),
+            "{bad}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
 fn partial_values_storage_cell_permissions_preserve_identity_and_privacy() {
     let w = Workspace::new();
     let check = |s: &str| {
@@ -11699,6 +11775,14 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
                         | "std::logical::len"
                         | "std::logical::get"
                         | "std::mem::Uninit"
+                        | "std::logical::map_list"
+                        | "std::mem::UninitRange"
+                        | "std::mem::empty_slots"
+                        | "std::mem::snap_empty"
+                        | "std::mem::countdown"
+                        | "std::mem::matching_empty_slots"
+                        | "std::mem::pack_empty_range"
+                        | "std::mem::unpack_empty_range"
                         | "std::mem::PointsTo"
                         | "std::mem::pack_empty"
                         | "std::mem::pack_full"

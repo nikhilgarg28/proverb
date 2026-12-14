@@ -1380,6 +1380,17 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
                             | "std::logical::len"
                             | "std::logical::get"
                             | "std::mem::Uninit"
+                            | "std::logical::map_list"
+                            | "std::mem::UninitRange"
+                            | "std::mem::empty_slots"
+                            | "std::mem::snap_empty"
+                            | "std::mem::countdown"
+                            | "std::mem::matching_empty_slots"
+                            | "std::mem::pack_empty_range"
+                            | "std::mem::unpack_empty_range"
+                            | "std::mem::probe_retain_range"
+                            | "std::mem::probe_zero"
+                            | "std::mem::probe_one"
                             | "std::mem::PointsTo"
                             | "std::mem::pack_empty"
                             | "std::mem::pack_full"
@@ -1467,7 +1478,10 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
             assert_eq!((err.rule, err.path.as_slice()), (expected, &[site][..]));
         }
         declarations.pop();
-        for (name, rule) in [
+        // These independent probes call only the checked definitions.
+        // Collect all body errors without rechecking the same library for
+        // every invalid call. Every expected error must still occur once.
+        let expected = [
             ("half", Rule::CheckCall),
             ("switch", Rule::CheckCall),
             ("empty", Rule::ElabHole),
@@ -1486,7 +1500,12 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
             ("owned_wrong", Rule::ElabHole),
             ("mark_live_empty", Rule::ElabHole),
             ("agreement", Rule::ElabHole),
-        ] {
+            ("wrong_interval", Rule::CheckCall),
+            ("half_range", Rule::CheckCall),
+            ("unknown_range", Rule::ElabHole),
+        ];
+        let base = declarations.len();
+        for (name, _) in expected {
             let path = format!("std::mem::probe_{name}");
             declarations.push(
                 std.iter()
@@ -1494,16 +1513,24 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
                     .unwrap()
                     .clone(),
             );
-            let (p, _) =
-                elaborate_program_with_origins(st, &env, &declarations).expect("elaboration");
-            let mut p = p.after(c::prelude());
-            let Err(err) = crate::from_typed::fill_holes(st, &mut p) else {
-                panic!("{path} unexpectedly accepted")
-            };
-            assert_eq!(err.decl, path, "{err:?}");
-            assert_eq!(err.rule, rule, "{err:?}");
-            declarations.pop();
         }
+        let (p, _) = elaborate_program_with_origins(st, &env, &declarations).unwrap();
+        let (_, errors) = c::check::check_program_each(
+            st,
+            &p.after(c::prelude()),
+            Some(&crate::from_typed::FactSearch),
+        )
+        .unwrap();
+        for (name, rule) in expected {
+            let path = format!("std::mem::probe_{name}");
+            let err = errors
+                .iter()
+                .find(|err| err.decl == path)
+                .unwrap_or_else(|| panic!("missing error for {path}: {errors:?}"));
+            assert_eq!(err.rule, rule, "{err:?}");
+        }
+        assert_eq!(errors.len(), expected.len(), "{errors:?}");
+        declarations.truncate(base);
         // No generated pack operation may construct a heap deed.
         declarations.push(
             std.iter()

@@ -1821,6 +1821,17 @@ fn bounded_numeral(t: &c::TmTree) -> Option<(c::TmTree, c::TmTree)> {
     numeral.then(|| (n.clone(), p.clone()))
 }
 
+/// Contract lookup compares the caller's explicit numeral with the
+/// model of a literal argument. Reduce just this constructor projection.
+/// The actual argument and its range proof still go through Core.
+pub(super) fn projected_numeral(t: &c::TmTree) -> Option<c::TmTree> {
+    let ("PSigma.fst", [1, 0], args) = spine(t)? else {
+        return None;
+    };
+    let [_, _, x] = args[..] else { return None };
+    bounded_numeral(x).map(|(n, _)| n)
+}
+
 /// `PSigma.fst A B t`, or the numeral where `t` is one.
 fn bounded_value(a: &c::TmTree, b: &c::TmTree, t: &c::TmTree) -> c::TmTree {
     match bounded_numeral(t) {

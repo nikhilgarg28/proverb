@@ -178,14 +178,28 @@ impl Body<'_> {
         }
         for (name, arg) in req.params.iter().zip(args) {
             if used(name) {
-                subst.push((name.clone(), self.tys.snapshot(arg, &mut scope)?));
+                let value = match (&arg.kind, self.tys.d.ty(arg.ty)) {
+                    (t::ExprKind::Lit(t::Lit::Int(digits)), t::Ty::Int(i)) => {
+                        let Ok(value) = digits.parse::<c::Integer>() else {
+                            return unsupported(arg.node, "an integer literal beyond 128 bits");
+                        };
+                        let (width, signed) = self.tys.int(*i);
+                        c::tree::int_const(value, width, signed)
+                    }
+                    _ => self.tys.snapshot(arg, &mut scope)?,
+                };
+                subst.push((name.clone(), value));
             }
         }
         let mut apply = |q: &Requirement| {
             let indices = q
                 .indices
                 .iter()
-                .map(|x| c::tree::id(self.st, &holes::subst_under(x, &subst)))
+                .map(|x| {
+                    let index = holes::subst_under(x, &subst);
+                    let value = super::search::projected_numeral(&index);
+                    c::tree::id(self.st, value.as_ref().unwrap_or(&index))
+                })
                 .collect();
             (
                 q.position,
