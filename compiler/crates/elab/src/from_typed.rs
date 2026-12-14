@@ -2733,6 +2733,14 @@ fn prim_sig(
 /// of the source fits `T`, and otherwise proved, taking a proof that `x`
 /// fits (RFC 0003, `ops.by.prop`).
 fn convert_sig(st: &mut Store, from: &c::Ty, to: &c::Ty) -> Option<(String, c::FnSig)> {
+    if *from == c::Ty::Char || *to == c::Ty::Char {
+        let (key, op) = if *to == c::Ty::Char {
+            ("char_from", c::Intrinsic::CharFrom)
+        } else {
+            ("char_code", c::Intrinsic::CharCode)
+        };
+        return intrinsic_sig(st, key, op, std::slice::from_ref(from), to);
+    }
     if matches!(from, c::Ty::Float { .. }) || matches!(to, c::Ty::Float { .. }) {
         return intrinsic_sig(
             st,

@@ -569,6 +569,22 @@ fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)
                 3,
                 &mut out,
             );
+        } else if let Some(shape) = b.shape()
+            && let c::terms::ShapeView::Scalar { r#type } = c::terms::Terms::shape_view(st, shape)
+            && c::tree::tree(st, r#type) == c::tree::char_ty()
+        {
+            // Scalar validity travels with the snapshot even across a call.
+            let x = c::TmTree::Var { x: h.clone() };
+            let proof = apps(
+                c::tree::c("PSigma.snd", &[1, 0]),
+                [konst("Nat"), c::tree::char_range(), x.clone()],
+            );
+            split(
+                proof,
+                c::tree::scalar_prop(c::tree::char_model(x)),
+                3,
+                &mut out,
+            );
         }
     }
     out

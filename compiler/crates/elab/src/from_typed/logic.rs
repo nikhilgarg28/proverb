@@ -2952,8 +2952,8 @@ impl Types<'_> {
                 Ok(t_::int_ty(width, signed))
             }
             t::Ty::Bool => Ok(t_::bool_ty()),
-            // a `char`'s is its scalar value (`core.syntax.types`)
-            t::Ty::Char => Ok(t_::c("Nat", &[])),
+            // A character snapshot includes evidence of Unicode scalar validity.
+            t::Ty::Char => Ok(t_::char_ty()),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             t::Ty::Param(a) => Ok(c::TmTree::Var { x: a.clone() }),
             // RFC 0031: the list of the elements' snapshots, with the proof
@@ -3228,9 +3228,8 @@ impl Types<'_> {
                 let (width, signed) = self.int(*i);
                 t_::int_model_of(width, signed, at)
             }
-            // a `char` is seen as its snapshot, its scalar value
-            // (`types.logical.model.structural`)
-            t::Ty::Bool | t::Ty::Char => at,
+            t::Ty::Bool => at,
+            t::Ty::Char => t_::char_model(at),
             // a logic fn's own type parameter is a logical type, its own
             // model; a run-time one's model is its model function at the
             // snapshot, which instantiating `a` at `u32` makes the

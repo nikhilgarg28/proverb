@@ -4970,6 +4970,26 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
                 }
         }
         (I::Cmp { .. }, [a, b]) => *r == Ty::Bool && same_scalar(a, b) && logicals == 0,
+        (
+            I::CharFrom,
+            [
+                Ty::Int {
+                    width: 32,
+                    signed: false,
+                    size: false,
+                },
+            ],
+        ) => *r == Ty::Char && logicals == 1,
+        (I::CharCode, [Ty::Char]) => {
+            matches!(
+                r,
+                Ty::Int {
+                    width: 32,
+                    signed: false,
+                    size: false
+                }
+            ) && logicals == 0
+        }
         (I::FloatBits, [a]) => {
             logicals == 0
                 && match (*a, r) {
@@ -5234,6 +5254,65 @@ fn prim_value_tree(
             ],
         )
     };
+    match (i, ins, ret) {
+        (
+            I::CharFrom,
+            [
+                (
+                    a,
+                    Ty::Int {
+                        width: 32,
+                        signed: false,
+                        size: false,
+                    },
+                ),
+            ],
+            Ty::Char,
+        ) => {
+            let [pf] = proofs else { return None };
+            return Some(super::tree::char_snap(
+                int_model(32, false, a),
+                super::tree::var(pf),
+            ));
+        }
+        (
+            I::CharCode,
+            [(a, Ty::Char)],
+            Ty::Int {
+                width: 32,
+                signed: false,
+                size: false,
+            },
+        ) => {
+            use super::tree as tr;
+            let x = tr::char_model(tr::var(a));
+            let valid = apps(
+                c("PSigma.snd", &[1, 0]),
+                [c("Nat", &[]), tr::char_range(), tr::var(a)],
+            );
+            let upper = apps(
+                c("And.left", &[]),
+                [
+                    tr::nat_le(x.clone(), nat(0x10FFFF)),
+                    tr::scalar_side(x.clone()),
+                    valid,
+                ],
+            );
+            let max = u128::from(u32::MAX);
+            let fits = apps(
+                c("Nat.le_trans", &[]),
+                [
+                    x.clone(),
+                    nat(0x10FFFF),
+                    nat(max),
+                    upper,
+                    decided(0x10FFFF, max),
+                ],
+            );
+            return snap(32, false, x, fits);
+        }
+        _ => {}
+    }
     // A conversion between integers that cannot fail keeps the value: it
     // fits the wider range as it fits its own (`Nat.le_trans` at the decided
     // bounds). A proved narrowing keeps it too, fitting by the proof it
@@ -5806,10 +5885,10 @@ fn prim_value_tree(
                 C::Ge => le(y, x),
             })
         }
-        // a `char`'s snapshot is its scalar value, a `Nat`
-        // (`core.syntax.types`)
+        // Compare the code points projected from the scalar snapshots.
         (I::Cmp { op }, [(a, Ty::Char), (b, Ty::Char)]) => {
-            let (x, y) = (super::tree::var(a), super::tree::var(b));
+            let model = |n| super::tree::char_model(super::tree::var(n));
+            let (x, y) = (model(a), model(b));
             let beq = |x, y| apps(c("Nat.beq", &[]), [x, y]);
             let ble = |x, y| apps(c("Nat.ble", &[]), [x, y]);
             let blt = |x, y| apps(c("Nat.ble", &[]), [app(c("Nat.succ", &[]), x), y]);
@@ -5983,6 +6062,19 @@ pub fn prim_bound_with_limit(
     let signed_fits = |w, x| tree::signed_between(int_min(w), x, int_of_nat(pow2(w - 1)));
     use super::{ArithOp as A, Intrinsic as I, OpMode::Proved};
     match (i, ins) {
+        (
+            I::CharFrom,
+            [
+                (
+                    a,
+                    Ty::Int {
+                        width: 32,
+                        signed: false,
+                        size: false,
+                    },
+                ),
+            ],
+        ) if *ret == Ty::Char => Some(tree::scalar_prop(int_model(32, false, a))),
         // A shift's amount is unsigned, and its model is a `Nat`.
         (
             I::Arith {
