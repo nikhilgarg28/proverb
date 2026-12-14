@@ -18,6 +18,7 @@ pub(super) fn expand(world: &mut World, done: usize) {
         }
         let text = &file.text;
         let mut suffix = String::new();
+        let mut expanded = vec![];
         let mut imports = std::collections::BTreeSet::new();
         let mut names = None;
         for decl in file
@@ -66,16 +67,24 @@ pub(super) fn expand(world: &mut World, done: usize) {
                     if world.is_lang(id, "model")
                         && let Some(args) = b.child(K::DeriveArgs)
                     {
-                        for nested in args
-                            .children()
-                            .filter(|n| n.kind() == K::DeriveArg)
-                            .flat_map(|n| n.children())
-                            .filter(|n| n.kind() == K::Bound)
-                        {
-                            if let Some(r) = RELATIONS.into_iter().find(|r| *r == nested.text(text))
-                            {
-                                model.push(r);
+                        let mut complete = true;
+                        let start = model.len();
+                        for arg in args.children().filter(|n| n.kind() == K::DeriveArg) {
+                            let mut nested =
+                                arg.children().filter(|n| n.kind() == K::Bound).peekable();
+                            complete &= arg
+                                .child(K::Ident)
+                                .is_some_and(|n| n.text(text) == "derive")
+                                && nested.peek().is_some();
+                            for bound in nested {
+                                match RELATIONS.into_iter().find(|r| *r == bound.text(text)) {
+                                    Some(r) => model.push(r),
+                                    None => complete = false,
+                                }
                             }
+                        }
+                        if complete && model.len() > start {
+                            expanded.push(b.index());
                         }
                     }
                     if world.is_model_relation(id)
@@ -83,6 +92,9 @@ pub(super) fn expand(world: &mut World, done: usize) {
                         || world.is_std_item(id, "cmp", "Eq")
                     {
                         direct.push((world.item(id).name.as_str(), path.text(text)));
+                        if b.child(K::DeriveArgs).is_none() {
+                            expanded.push(b.index());
+                        }
                     }
                 }
             }
@@ -204,6 +216,7 @@ pub(super) fn expand(world: &mut World, done: usize) {
             ));
             continue;
         }
+        file.expanded_derives = expanded.into_boxed_slice();
         file.comparison_start = Some(file.parsed.tree.len() as u32);
         file.parsed
             .tree
