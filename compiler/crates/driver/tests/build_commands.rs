@@ -4799,7 +4799,9 @@ fn chapter13_generic_length_proofs_distinguish_const_binders() {
     w.write("main.prvb", src.replace("i < N", "i < M"));
     let out = w.run(&args);
     assert!(
-        !out.status.success() && text(&out).contains("the index is not shown in bounds"),
+        !out.status.success()
+            && text(&out).contains("P0312")
+            && text(&out).contains("i < xs.len()"),
         "{}",
         text(&out)
     );
@@ -4829,7 +4831,11 @@ fn chapter13_slice_ranges_check_the_written_bounds() {
     ] {
         w.write("main.prvb", wrong);
         let out = w.run(&args);
-        assert!(!out.status.success(), "{}", text(&out));
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
     }
 }
 
