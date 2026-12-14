@@ -2450,14 +2450,14 @@ impl<'p> Kernel<'p> {
     ) -> Vec<(String, Tm)> {
         let vars = |st: &mut Store, out: &mut Vec<(String, Tm)>, v: String, t: &Ty| {
             out.push((v.clone(), image(st, t)));
+            if uses_permission_identity(self.program) {
+                let id = permission_identity(st, t)
+                    .unwrap_or_else(|| mk::unrepresented(st, "a permission type argument"));
+                out.push((format!("{v}::identity"), id));
+            }
             if models {
                 out.push((model_name(&v), self.model_image(st, t)));
                 out.push((model_fn_name(&v), self.model_fn(st, t)));
-                if uses_permission_identity(self.program) {
-                    let id = permission_identity(st, t)
-                        .unwrap_or_else(|| mk::unrepresented(st, "a permission type argument"));
-                    out.push((format!("{v}::identity"), id));
-                }
                 if let Some(predicate) = self.full_predicate(st, t) {
                     out.push((format!("{v}::full"), predicate));
                 }
@@ -2608,12 +2608,14 @@ impl<'p> Kernel<'p> {
             Ty::Logical {
                 ty: LogicalTy::Ty { r#type },
             } => scalar(st, *r#type),
+            // An owned permission field has exactly the description
+            // seen when borrowing or taking the permission in L.
             Ty::Logical {
-                ty: LogicalTy::Perm { .. },
-            } => {
-                let u = unit_ty(st);
-                scalar(st, u)
-            }
+                ty: a @ LogicalTy::Perm { .. },
+            } => match self.perm_snap(st, a) {
+                LogicalTy::Snap { s } => Some(s),
+                _ => None,
+            },
             Ty::Param { name } => {
                 let v = mk::var(st, name);
                 scalar(st, v)
@@ -2663,6 +2665,17 @@ impl<'p> Kernel<'p> {
                 let mut shapes = Vec::with_capacity(fields.len());
                 for (f, t) in &fields {
                     let mut shape = self.shape_of_ty_fuel(st, fuel - 1, t)?;
+                    // A record shape cannot bind a free sibling in a
+                    // permission's snapshot. Proof fields below can.
+                    if matches!(
+                        t,
+                        Ty::Logical {
+                            ty: LogicalTy::Perm { .. }
+                        }
+                    ) && shape.any_var(st, &|x| fields.iter().any(|(f, _)| x == f))
+                    {
+                        return None;
+                    }
                     if let Ty::Logical {
                         ty: LogicalTy::Ty { r#type },
                     } = t

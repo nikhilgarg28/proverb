@@ -140,6 +140,29 @@ impl Body<'_> {
         }
     }
 
+    fn copied_pointer(&self, e: &t::Expr) -> Option<t::LocalId> {
+        let x = logic::named_local(e)?;
+        if self.locals[x.0 as usize].mutable || !matches!(self.tys.d.ty(e.ty), t::Ty::Ptr(_)) {
+            return None;
+        }
+        Some(self.pointer_copies.get(&x).copied().unwrap_or(x))
+    }
+
+    pub(super) fn remember_pointers(&mut self, x: t::LocalId, e: &t::Expr) {
+        if self.locals[x.0 as usize].mutable {
+            return;
+        }
+        if let Some(p) = self.copied_pointer(e) {
+            self.pointer_copies.insert(x, p);
+        } else if let t::ExprKind::Struct { fields, .. } = &e.kind {
+            for (f, v) in fields {
+                if let Some(p) = self.copied_pointer(v) {
+                    self.pointer_fields.insert((x, f.clone()), p);
+                }
+            }
+        }
+    }
+
     pub(super) fn instantiate_requests(
         &mut self,
         callee: &t::Callee,
@@ -193,6 +216,14 @@ impl Body<'_> {
                         let (width, signed) = self.tys.int(*i);
                         c::tree::int_const(value, width, signed)
                     }
+                    // A pattern can bind the pointer and its permission
+                    // together. Use that same local name for lookup at a
+                    // subsequent call. Core checks the actual value.
+                    _ if let Some(id) =
+                        self.copied_pointer(arg).or_else(|| logic::named_local(arg)) =>
+                    {
+                        c::tree::var(&self.local(id))
+                    }
                     _ => self.tys.snapshot(arg, &mut scope)?,
                 };
                 subst.push((name.clone(), value));
@@ -220,6 +251,164 @@ impl Body<'_> {
             needs: req.needs.iter().map(&mut apply).collect(),
             gives: req.gives.iter().map(apply).collect(),
         })
+    }
+
+    /// A field of a runtime owner is already a Core place. Borrow
+    /// that place so its parent participates in overlap checks and
+    /// exclusive restoration. A field of a logical permission instead
+    /// borrows its parent in the permission context.
+    pub(super) fn borrow_record_field(&mut self, e: &t::Expr) -> R<Option<c::LArg>> {
+        if let t::ExprKind::Borrow { place, mode } = &e.kind
+            && let t::ExprKind::Field { base, .. } = &place.kind
+            && !self.tys.record_ty(base.ty)
+        {
+            return Ok(Some(c::LArg::Place {
+                p: self.place(place)?,
+                exclusive: *mode == t::Mode::Mut,
+            }));
+        }
+        Ok(field_loan(self.st, &self.tys, &self.seg.flow.records, e)?.map(|l| l.arg))
+    }
+
+    /// An owned destructuring binding takes each permission out at
+    /// its current indices. Substitute the names bound by the pattern
+    /// for sibling references in the declaration, including renamings.
+    /// This type is used for lookup only. Core derives the permission
+    /// independently from the actual field at Take.
+    pub(super) fn take_fields(
+        &mut self,
+        node: t::NodeId,
+        init: &t::Expr,
+        place: c::Place,
+        fields: &[(String, t::Pat)],
+    ) -> R<()> {
+        let owner = init.ty;
+        let t::Ty::Adt { path, args, .. } = self.tys.d.ty(owner) else {
+            return unsupported(node, "a permission in a non-struct pattern");
+        };
+        let Some(decl) = self
+            .tys
+            .env
+            .adts
+            .0
+            .iter()
+            .find(|d| d.name == self.tys.d.path_of(*path))
+        else {
+            return unsupported(node, "a permission in an unknown struct");
+        };
+        let mut bindings = Vec::new();
+        let mut subst = Vec::new();
+        for (field, pat) in fields {
+            let t::PatKind::Bind {
+                local,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            } = pat.kind
+            else {
+                return unsupported(pat.node, "a nested pattern with a permission field");
+            };
+            let name = self.local(local);
+            let mut source = local;
+            if !self.locals[local.0 as usize].mutable
+                && let Some(owner) = logic::named_local(init)
+                && let Some(&p) = self.pointer_fields.get(&(owner, field.clone()))
+            {
+                self.pointer_copies.insert(local, p);
+                source = p;
+            }
+            subst.push((field.clone(), c::tree::var(&self.local(source))));
+            bindings.push((field, pat, local, name));
+        }
+        let c::Ty::Named { indices, .. } = self.tys.ty(self.st, node, owner)? else {
+            return unsupported(node, "a non-struct permission owner");
+        };
+        for (name, value) in decl.indices.iter().zip(indices) {
+            subst.push((name.clone(), c::tree::tree(self.st, value)));
+        }
+        for (field, pat, local, x) in bindings {
+            let p = c::Place::Field {
+                p: Box::new(place.clone()),
+                f: field.clone(),
+            };
+            if !self.tys.record_ty(pat.ty) {
+                let ty = self.tys.ty(self.st, pat.node, pat.ty)?;
+                let o = if self.copy(&ty) {
+                    c::Operand::Copy { p }
+                } else {
+                    self.moved(pat.node, &p)?;
+                    c::Operand::Move { p }
+                };
+                self.declare(x.clone(), ty);
+                self.write_at(pat.node, c::Place::Loc { x }, c::RVal::Use { o });
+                continue;
+            }
+            self.moved(pat.node, &p)?;
+            let Some((
+                _,
+                c::Ty::Logical {
+                    ty: c::LogicalTy::Perm { name, indices },
+                },
+            )) = decl.fields.iter().find(|(f, _)| f == field)
+            else {
+                return unsupported(pat.node, "an unrecognized permission field");
+            };
+            let written: Vec<_> = indices
+                .iter()
+                .map(|&id| c::tree::tree(self.st, id))
+                .collect();
+            let uses = |x: &str| written.iter().any(|t| t.any_var(&|v| v == x));
+            let mut terms = subst.clone();
+            for (param, &arg) in decl.type_params.iter().zip(args) {
+                let id = format!("{}::identity", param.name);
+                if uses(&id) {
+                    terms.push((id, self.tys.permission_identity(pat.node, arg)?));
+                }
+                if uses(&param.name) {
+                    terms.push((param.name.clone(), self.tys.snapshot_type(pat.node, arg)?));
+                }
+            }
+            let indices = written
+                .iter()
+                .map(|t| c::tree::id(self.st, &holes::subst_under(t, &terms)))
+                .collect();
+            let ty = c::LogicalTy::Perm {
+                name: name.clone(),
+                indices,
+            };
+            self.push(super::Frame::Take { p, k: x.clone() });
+            self.seg.flow.records.push(Live {
+                name: x,
+                ty,
+                mode: c::Mode::Val,
+                binding: Some(local),
+            });
+        }
+        Ok(())
+    }
+
+    /// Installing a record consumes the named permission. Its actual
+    /// indices follow it into the field. Core checks them against the
+    /// sibling values when it packs the enclosing struct.
+    pub(super) fn install_record(&mut self, arg: &t::Expr) -> R<String> {
+        let (id, mode) = written_record(arg)?;
+        let live = &mut self.seg.flow.records;
+        let Some(i) = live.iter().position(|r| r.binding == Some(id)) else {
+            return Err(moved_permission(self.tys.d.file, arg.node));
+        };
+        if mode != c::Mode::Val || live[i].mode != c::Mode::Val {
+            return Err(Unsupported {
+                node: arg.node,
+                construct: "a borrowed permission field",
+                diagnostic: Some(SourceError {
+                    file: self.tys.d.file,
+                    code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                    message: "this field needs ownership of the permission",
+                    help: "Pass the permission by value to store it in the struct.".into(),
+                }),
+                internal: false,
+            });
+        }
+        Ok(live.remove(i).name)
     }
 
     pub(super) fn take_record<'r>(

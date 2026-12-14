@@ -452,6 +452,14 @@ fn build_chapter13(
                     "this proof does not establish the permission step's promised result",
                     "Return a proof about the state of the permission you are returning.",
                 )
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckPack
+                && e.detail == "a field's type is not its declared type at the fields' values"
+            {
+                Failure::new(
+                    proverb_elab::codes::PERMISSION_NOT_IN_SCOPE.0,
+                    "a field's indices do not match the other fields",
+                    "Use a field with the indices declared for the values stored in this struct.",
+                )
             } else if e.rule == proverb_core::chapter13::error::Rule::CheckCall
                 && e.detail.starts_with("the permission ")
                 && e.detail.ends_with(" has another type")

@@ -3260,6 +3260,27 @@ impl Types<'_> {
                             return unsupported(node, "the snapshot type of an indexed type");
                         }
                         let ty = ty.subst(&terms);
+                        if matches!(
+                            u,
+                            c::Ty::Logical {
+                                ty: c::LogicalTy::Perm { .. }
+                            }
+                        ) {
+                            let c::TmTree::ShapeTy { s } = ty else {
+                                return unsupported(
+                                    node,
+                                    "a permission field without a snapshot shape",
+                                );
+                            };
+                            if s.any_var(&|x| d.fields.iter().any(|(f, _)| x == f)) {
+                                return unsupported(
+                                    node,
+                                    "a permission snapshot depending on a sibling",
+                                );
+                            }
+                            data.push((f.clone(), s.clone()));
+                            return Ok((f.clone(), s));
+                        }
                         if let Some(s) = c::tree::proof_shape(&data, &ty) {
                             return Ok((f.clone(), s));
                         }

@@ -11070,6 +11070,97 @@ fn relay(p: Ptr<u32>)
 }
 
 #[test]
+fn partial_values_storage_owner_keeps_the_permission_with_the_pointer() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("owner.prvb", s);
+        w.run(&["check", "owner.prvb", "--chapter13"])
+    };
+    let owner = r#"use std::mem::{Ptr, Uninit};
+#[derive(!Discard)]
+struct Owner<T: ?Discard> { ptr: Ptr<T>, empty: Uninit<T>(ptr.addr) }
+fn wrap<T: ?Discard>(p: Ptr<T>, s: Uninit<T>(p.addr)) -> Owner<T> {
+    Owner { empty: s, ptr: p }
+}
+fn relay<T: ?Discard>(v: Owner<T>) -> Owner<T> {
+    let Owner { ptr: q, empty: c } = v;
+    wrap<T>(q, c)
+}
+"#;
+    success(check(owner));
+    let implicit = r#"fn claim(p: Ptr<u32>) -> Owner<u32> needs(cell: Uninit<u32>(p.addr)) {
+    Owner { ptr: p, empty: cell }
+}"#;
+    success(check(&format!("{owner}{implicit}")));
+    let loans = r#"fn see(p: Ptr<u32>, c: &Uninit<u32>(p.addr)) {}
+fn edit(p: Ptr<u32>, c: &mut Uninit<u32>(p.addr)) {}
+fn use_owner(v: &mut Owner<u32>) {
+    see(v.ptr, &v.empty);
+    edit(v.ptr, &mut v.empty);
+    see(v.ptr, &v.empty);
+}"#;
+    success(check(&format!("{owner}{loans}")));
+    for (bad, expected) in [
+        (
+            r#"fn change(v: &mut Owner<u32>, q: Ptr<u32>) { v.ptr = q; }"#,
+            "P0313",
+        ),
+        (
+            r#"fn see(p: Ptr<u32>, c: &Uninit<u32>(p.addr)) {}
+fn wrong(v: &Owner<u32>, q: Ptr<u32>) { see(q, &v.empty); }"#,
+            "P0224",
+        ),
+        (
+            r#"fn conflict(p: Ptr<u32>, c: &mut Uninit<u32>(p.addr), d: &Uninit<u32>(p.addr)) {}
+fn overlap(v: &mut Owner<u32>) { conflict(v.ptr, &mut v.empty, &v.empty); }"#,
+            "P0307",
+        ),
+        (
+            r#"fn twice(p: Ptr<u32>, s: Uninit<u32>(p.addr)) -> (Owner<u32>, Owner<u32>) {
+    let a = Owner { ptr: p, empty: s };
+    let b = Owner { ptr: p, empty: s };
+    (a, b)
+}"#,
+            "P0310",
+        ),
+        (
+            r#"fn steal(p: Ptr<u32>, s: &Uninit<u32>(p.addr)) -> Owner<u32> {
+    Owner { ptr: p, empty: s }
+}"#,
+            "P0224",
+        ),
+        (
+            r#"fn swap(p: Ptr<u32>, q: Ptr<u32>, s: Uninit<u32>(p.addr)) -> Owner<u32>
+    needs(@(p.addr === q.addr)) {
+    Owner { ptr: q, empty: s }
+}"#,
+            "P0224",
+        ),
+        (
+            r#"fn replace(v: Owner<u32>, q: Ptr<u32>) -> Owner<u32> {
+    let Owner { ptr: p, empty: c } = v;
+    Owner { ptr: q, empty: c }
+}"#,
+            "P0224",
+        ),
+        (
+            r#"fn again(v: Owner<u32>) -> (Owner<u32>, Owner<u32>) {
+    let Owner { ptr, empty } = v;
+    (Owner { ptr, empty }, Owner { ptr, empty })
+}"#,
+            "P0310",
+        ),
+    ] {
+        let out = check(&format!("{owner}{bad}"));
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(expected) && !why.contains("P09"),
+            "{bad}\n{why}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_storage_cell_permissions_preserve_identity_and_privacy() {
     let w = Workspace::new();
     let check = |s: &str| {
@@ -11735,6 +11826,12 @@ fn partial_values_storage_slot_borrows_the_cell_address() {
     mem.1.push_str(
         r#"
 
+#[derive(!Discard)]
+struct HeldCell<T: ?Discard> {
+    ptr: Ptr<T>,
+    authority: PointsTo<T>(ptr.addr, 1)
+}
+
 fn probe_cycle<T: ?Discard>(p: Ptr<T>, value: T)
     -> (out: T)
     needs(s: Uninit<T>(p.addr))
@@ -11743,7 +11840,9 @@ fn probe_cycle<T: ?Discard>(p: Ptr<T>, value: T)
     let saved = snap!(value);
     write_slot<T>(p, value, &mut storage);
     let (filled, proof) = pack_full(storage, saved, _);
-    take_owned<T>(p, filled)
+    let cell = HeldCell { ptr: p, authority: filled };
+    let HeldCell { ptr: q, authority: live } = cell;
+    take_owned<T>(q, live)
 }
 
 fn cycle_number(p: Ptr<u32>, value: u32) -> (out: u32)
@@ -11952,6 +12051,7 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
                         | "std::partial::Slot::finish"
                         | "std::partial::Slot::get"
                         | "std::mem::cycle_number"
+                        | "std::mem::HeldCell"
                         | "std::mem::probe_cycle"
                         | "std::mem::store_number"
                         | "std::mem::load_number"

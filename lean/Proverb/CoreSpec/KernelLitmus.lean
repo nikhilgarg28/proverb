@@ -2636,6 +2636,20 @@ def cellReceipt (name which expect : String) : TraitCase :=
       ret := .owned .bool, gives := [("out", receipt which)] }
   { name, expect, impls := [], sig, body := retTrue [k "owned"], records := [store] }
 
+/-- State in a permission field survives projection from the runtime
+owner. A second owner of the same type need not have that state. -/
+def receiptField (name rhs expect : String) : TraitCase :=
+  let r : PermRecord := { name := "Receipt", linear := true, values := [("saved", boolTy)] }
+  let holder : StructDecl :=
+    { name := "Holder", linear := true, fields := [("receipt", .logical (r.type []))] }
+  let h : Ty := .named "Holder" [] []
+  let read x := KTm.field (.field (v x) "receipt") "saved"
+  let sig : Sig :=
+    { params := [("a", .shr, h), ("b", .shr, h)], ret := .owned .bool
+      gives := [("same", .ty (eq boolTy (read "a") (read rhs)))] }
+  let body := retTrue [.term (apps (c "Eq.refl" [1]) [boolTy, read "a"])]
+  { name, expect, impls := [], sig, body, records := [r], structs := [holder] }
+
 /-- A proof-only receipt has no observable state beyond its indices.
 Reading even that snapshot checks the binding before constructing
 the unique empty value. A stateful receipt keeps its actual fields. -/
@@ -2792,6 +2806,8 @@ def borrowCarrier (name witness expect : String) : TraitCase :=
   {name, expect, impls := [], sig, body, records := [r]}
 
 def wrappedCases : List TraitCase := [
+  receiptField "a runtime owner retains its permission state" "a" "ok",
+  receiptField "a different owner has its own permission state" "b" "core.check.join",
   borrowCarrier "a borrowed deed keeps its generic charter witness" "w" "ok",
   borrowCarrier "a borrowed deed rejects a different charter on the same carrier" "other" "core.check.call",
   certifiedBorrow "a borrowed proof can read a saved child" "evidence" "a" "tag" "ok" true,

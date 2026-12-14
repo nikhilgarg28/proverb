@@ -1008,6 +1008,55 @@ logic fn relay(row: Nat) needs(pass: Seat(row)) gives(Seat(row)) {
     }
 
     #[test]
+    fn permission_fields_are_owned_and_specialized_at_their_siblings() {
+        // The first carrier also owns a potentially linear payload.
+        // The second has two instances of one permission at different indices.
+        for program in [
+            r#"#[derive(!Discard)]
+perm Seat(row: Nat) { fixed: @(true) }
+#[derive(!Discard)]
+struct Pass<T: ?Discard> { seat: u32, ticket: Seat(seat), data: T }
+fn wrap<T: ?Discard>(row: u32, ticket: Seat(row), data: T) -> Pass<T> { Pass { seat: row, ticket, data } }
+fn move_over<T: ?Discard>(x: Pass<T>) -> Pass<T> {
+    let Pass { seat: row, ticket, data } = x;
+    wrap<T>(row, ticket, data)
+}
+"#,
+            r#"#[derive(!Discard)]
+perm Claim<T: ?Discard>(row: Nat) { saved: Snap<T> }
+#[derive(!Discard)]
+struct Header<T: ?Discard> { first: Claim<T>(1), n: u32, next: Claim<T>(n) }
+fn own<T: ?Discard>(i: u32, a: Claim<T>(1), b: Claim<T>(i)) -> Header<T> {
+    Header { n: i, next: b, first: a }
+}
+fn back<T: ?Discard>(x: Header<T>) -> Header<T> {
+    let Header { first, n, next } = x;
+    own<T>(n, first, next)
+}
+fn specific(i: u32, a: Claim<u32>(1), b: Claim<u32>(i)) -> Header<u32> {
+    Header { n: i, next: b, first: a }
+}
+"#,
+            r#"#[derive(!Discard)]
+perm Claim(row: Nat) { saved: Nat }
+#[derive(!Discard)]
+struct Header { n: u32, permission: Claim(n) }
+fn edit(n: u32, p: &mut Claim(n))
+    gives(@(final!(p).saved === p.saved)) {}
+fn read(n: u32, p: &Claim(n)) {}
+fn keep(h: &mut Header)
+    gives(@(final!(h).permission.saved === h.permission.saved)) {
+    read(h.n, &h.permission);
+    edit(h.n, &mut h.permission);
+}
+fn test(h: &Header) gives(@(snap!(h) === snap!(h))) {}
+"#,
+        ] {
+            check_record_call(program, true);
+        }
+    }
+
+    #[test]
     fn runtime_record_contract_conserves_the_only_ticket() {
         let source = r#"
 use std::perm::Fungible;

@@ -5060,7 +5060,8 @@ pub fn emit_adt(
             for (i, f) in adt.fields.iter().enumerate() {
                 let written = named.get(i).map(|&(_, ty)| ty);
                 let value = sigs.logical_value(e.view.kind(f.ty));
-                if f.logical && !f.proof && !value && !record {
+                let permission = matches!(e.view.kind(f.ty), Kind::Adt(id, _) if sigs.has_permission_indices(id));
+                if f.logical && !f.proof && !value && !record && !permission {
                     let at = written.unwrap_or(decl);
                     return unsupported(at, "a permission field");
                 }

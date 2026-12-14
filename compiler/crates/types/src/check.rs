@@ -1098,9 +1098,9 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     let fields = named_fields(decl);
     let mut found = Vec::new();
     for &(_, ty) in &fields {
-        if ty.kind() == K::ProofType
-            || (proverb_resolve::package::is_perm_record(decl) && value_indexed(ty, &names))
-        {
+        // A permission field can depend on siblings in a runtime
+        // struct as well as in another permission record.
+        if ty.kind() == K::ProofType || value_indexed(ty, &names) {
             found.push(ty);
         } else {
             propositions_in(ty, &names, &mut found);
@@ -11958,6 +11958,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     let t = if adt.fields[i].logical
                         && !self.cx.sigs.has_permission_indices(adt.item)
+                        && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Adt(id, _) if self.cx.sigs.has_permission_indices(id))
                         && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
                     {
                         self.unknown()

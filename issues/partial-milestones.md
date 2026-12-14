@@ -216,6 +216,10 @@ conversion. The caller cannot supply a representation witness.
   their effect on later runtime calls. Verify the steps erase.
 - [x] Lend the primitive deed stored in a live permission record for
   validation. Keep the loan on the parent until the call returns.
+- [x] Move an indexed permission into an owned runtime struct, borrow
+  its field and take it back out at its sibling's value. Check local
+  renamings, generic and concrete owners, mismatched identities,
+  overlapping loans and writes that would leave a stale index.
 - [x] Include nested permission state in the parent snapshot. Recover
   the exact equation when opening without duplicating the authority.
 - [x] Pass a shared child permission to checked runtime and erased
@@ -1946,3 +1950,28 @@ using the earlier comparison-cache build and this build in that
 order. Concurrent jobs on this host and the gap between revisions
 make these controls unsuitable for estimating a speedup. The programs
 do not exercise the new proof closures.
+
+### A heap permission in a runtime owner
+
+The previous slice revision passed all 136 partial and replay tests.
+With the new field path, a generic owner can store the pointer and its
+permission in either order in the literal. A by-value binding can then
+name each sibling independently. Core checks the permission against the
+actual stored pointer at pack and recovers the same authority at take.
+A shared or exclusive field loan uses the enclosing place and its normal
+overlap checks. Overwriting the pointer alone fails with P0313. Two
+identical addresses still do not establish identical cells.
+
+At a concrete use of the generic type, the field needs the nominal type
+identity in addition to its snapshot type. The reproducer specializing
+the same generic constructor at u32 failed before that substitution and
+passed after it. The model also checks that one owner's saved value
+cannot establish a fact about another owner.
+
+All 21 source tests, the unblessed type and typed-tree checks and nine
+focused driver tests passed. The physical harness now packs the live
+permission, takes it back under a new name and consumes it together with
+the recovered pointer. It ran 1,200 guarded cycles on C, LLVM and
+Cranelift, with both erasure policies in development and release.
+Backing memory is supplied after erasure. Allocation and the vector
+reservation API remain separate work.

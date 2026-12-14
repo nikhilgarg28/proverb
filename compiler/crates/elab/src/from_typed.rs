@@ -897,6 +897,7 @@ impl Env {
         // implementation, a cycle) a later round retries: types and
         // definitions are lowered in rounds, each taking those not
         // lowered yet, until a round adds nothing.
+        let first_struct = env.adts.0.len();
         let logic = logic_fns_in_dependency_order(decls);
         loop {
             let mut added = false;
@@ -975,6 +976,38 @@ impl Env {
             });
             if pending.is_empty() || pending.len() == before {
                 break;
+            }
+        }
+        // At this point forward references to permission declarations
+        // are resolved. Cache their snapshot shapes alongside the other
+        // logical fields so that Snap<Owner<T>> keeps the saved values.
+        for d in env.adts.0.iter().skip(first_struct) {
+            let mut fields = Vec::new();
+            for (field, ty) in &d.fields {
+                let c::Ty::Logical {
+                    ty: c::LogicalTy::Perm { name, indices },
+                } = ty
+                else {
+                    continue;
+                };
+                let (Some(record), Some(shape)) =
+                    (env.records.get(name), env.record_snapshots.get(name))
+                else {
+                    continue;
+                };
+                let args = record
+                    .indices
+                    .iter()
+                    .zip(indices)
+                    .map(|((n, _), i)| (n.clone(), c::tree::tree(st, *i)))
+                    .collect::<Vec<_>>();
+                fields.push((field.clone(), holes::subst_under(shape, &args)));
+            }
+            if !fields.is_empty() {
+                if let Some(other) = env.logical_fields.get(&d.name) {
+                    fields.extend(other.iter().cloned());
+                }
+                env.logical_fields.insert(d.name.clone(), fields);
             }
         }
         // What a call of each permission step passes.
@@ -1527,14 +1560,17 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .fields
                 .iter()
                 .map(|f| {
-                    if !matches!(tys.d.ty(f.ty), t::Ty::Proof(_)) {
+                    // A permission index can name the same siblings
+                    // as a proof. Preserve its term until Core packs
+                    // the enclosing struct at the actual field values.
+                    if !matches!(tys.d.ty(f.ty), t::Ty::Proof(_)) && !tys.record_ty(f.ty) {
                         return Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?));
                     }
                     let mut scope = logic::Scope::new(&indices, &siblings, &names);
                     scope.holes = Some(vec![]);
                     let (mut entry, perm) = tys.entry_type(d.node, f.ty, &mut scope)?;
-                    if perm {
-                        return unsupported(d.node, "a permission field");
+                    if perm && scope.holes.as_ref().is_some_and(|hs| !hs.is_empty()) {
+                        return unsupported(d.node, "a proof obligation inside a permission index");
                     }
                     // A proof field may read an array under a quantified
                     // bound. Solve such obligations before copying the
@@ -4104,6 +4140,16 @@ enum Frame {
     Clear {
         p: c::Place,
     },
+    /// Move the permission out of one field of an opened struct.
+    Take {
+        p: c::Place,
+        k: String,
+    },
+    /// Transfer a live permission into an open field.
+    Put {
+        p: c::Place,
+        k: String,
+    },
     /// Open a struct or tuple place, so its fields move one by one.
     Unpack {
         p: c::Place,
@@ -4279,6 +4325,8 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::Assign { p, r } => (c::Stmt::Assign { p, r, rest }, vec![], chain),
                 Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
+                Frame::Take { p, k } => (c::Stmt::Take { p, k, rest }, vec![], chain),
+                Frame::Put { p, k } => (c::Stmt::Put { p, k, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
                 Frame::Select { p, v, proof } => {
                     (c::Stmt::Select { p, v, proof, rest }, vec![], chain)
@@ -4628,6 +4676,10 @@ struct Body<'a> {
     /// Value of each immutable integer literal binding, for permission
     /// lookup. A local id belongs to one declaration, even under shadowing.
     integer_literals: BTreeMap<t::LocalId, c::Integer>,
+    /// Immutable pointer copies, including fields of owned literals.
+    /// Only used to look up permissions. Core checks the actual pointer.
+    pointer_copies: BTreeMap<t::LocalId, t::LocalId>,
+    pointer_fields: BTreeMap<(t::LocalId, String), t::LocalId>,
     /// Temporaries an alias's place reads (a frozen index): they live to
     /// the end of the block, as the alias does, not to the end of the
     /// statement.
@@ -4952,6 +5004,8 @@ impl<'a> Body<'a> {
             next_id: 0,
             aliases: BTreeMap::new(),
             integer_literals: BTreeMap::new(),
+            pointer_copies: BTreeMap::new(),
+            pointer_fields: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
             gives: f.gives.len(),
@@ -6718,6 +6772,7 @@ impl<'a> Body<'a> {
                     {
                         self.integer_literals.insert(*local, n);
                     }
+                    self.remember_pointers(*local, e);
                     self.expr_into(e, Dest::Place(c::Place::Loc { x }, pat.node))?;
                 } else if !self.locals[local.0 as usize].mutable {
                     self.seg.flow.once.insert(x, false);
@@ -8371,10 +8426,8 @@ impl<'a> Body<'a> {
         let mut written: Vec<(usize, c::LArg)> = Vec::new();
         for (at, ty) in requests {
             if let Some(t::Entry::Given(p)) = needs.get(*at) {
-                if let Some(loan) =
-                    contracts::field_loan(self.st, &self.tys, &self.seg.flow.records, p)?
-                {
-                    written.push((*at, loan.arg));
+                if let Some(loan) = self.borrow_record_field(p)? {
+                    written.push((*at, loan));
                     continue;
                 }
                 let (x, mode) = contracts::written_record(p)?;
@@ -8579,10 +8632,8 @@ impl<'a> Body<'a> {
                     t: self.logic_id(a)?,
                 });
             } else if self.tys.record_ty(a.ty) {
-                if let Some(loan) =
-                    contracts::field_loan(self.st, &self.tys, &self.seg.flow.records, a)?
-                {
-                    largs.push(loan.arg);
+                if let Some(loan) = self.borrow_record_field(a)? {
+                    largs.push(loan);
                     continue;
                 }
                 let (x, mode) = contracts::written_record(a)?;
@@ -8751,6 +8802,41 @@ impl<'a> Body<'a> {
                 let Some(decl) = self.tys.env.structs.get(name) else {
                     return unsupported(e.node, "a struct of this type");
                 };
+                // A permission must be transferred by put. A pure
+                // struct term may only contain logical observations.
+                if fields.iter().any(|(_, v)| self.tys.record_ty(v.ty)) {
+                    let x = self.temp(ty.clone());
+                    let p = c::Place::Loc { x };
+                    self.push(Frame::Unpack { p: p.clone() });
+                    for (f, logical) in &decl.fields {
+                        let Some((_, v)) = fields.iter().find(|(g, _)| g == f) else {
+                            return unsupported(e.node, "a struct with a field left out");
+                        };
+                        let field = c::Place::Field {
+                            p: Box::new(p.clone()),
+                            f: f.clone(),
+                        };
+                        if self.tys.record_ty(v.ty) {
+                            let k = self.install_record(v)?;
+                            let at = mem::replace(&mut self.at, v.node);
+                            self.push(Frame::Put { p: field, k });
+                            self.at = at;
+                        } else if *logical {
+                            return unsupported(v.node, "a proof alongside a permission field");
+                        } else {
+                            self.expr_into(v, Dest::Place(field, v.node))?;
+                            if self.ended() {
+                                return Ok(c::RVal::Use {
+                                    o: c::Operand::Move { p },
+                                });
+                            }
+                        }
+                    }
+                    self.push(Frame::Pack { p: p.clone() });
+                    return Ok(c::RVal::Use {
+                        o: c::Operand::Move { p },
+                    });
+                }
                 // Run-time fields are operands, logical ones terms, each
                 // in declaration order (`core.syntax.rvalues`).
                 let mut ordered = vec![];
@@ -9693,6 +9779,24 @@ impl<'a> Body<'a> {
         let (place, by_value) = self.matched(init)?;
         if self.ended() {
             return Ok(());
+        }
+        // A flat owned pattern can take its permissions directly into
+        // the continuation. Ordinary locals cannot hold permissions.
+        if by_value
+            && name.is_none()
+            && els.is_none()
+            && let t::PatKind::Struct { fields, .. } = &pat.kind
+            && fields.iter().any(|(_, f)| self.tys.record_ty(f.ty))
+        {
+            self.open_product(&Col {
+                place: place.clone(),
+                by_value,
+                ty: init.ty,
+                pat,
+                known: None,
+                copied: false,
+            })?;
+            return self.take_fields(pat.node, init, place, fields);
         }
         // A simple reference binding always succeeds. Emit the borrow
         // here, outside any decision-tree join, so it surrounds the

@@ -1489,11 +1489,55 @@ partial def typeTermsWith (P : Program) (vars : String → Ty → List (String �
       | _, _ => []
 end
 
-/-- The snapshot types alone, by `image`: what a declaration's field and
-payload types need for their shapes. -/
+/-- The record shape of a tuple or a payload: its components named by
+position. -/
+def positional (name : String) (shapes : List Shape) : Shape :=
+  .record name (.ofList (shapes.mapIdx fun i s => (toString i, s)))
+
+/-- An array's length as a term. -/
+def lenTm : Len → KTm
+  | .lit n => .nat n
+  | .param x => .var x
+
+/-- Permission indices name a source type, which is finer than its
+snapshot. For example u64 and usize can have the same bounded model.
+Use the existing nominal product markers for the head and each argument.
+A parameter is replaced at the same time as its snapshot type, including
+under constructors. Unsupported types have no identifier. -/
+def identityName (a : String) := a ++ "::identity"
+
+def identityNode (head : String) (args : List KTm := []) : KTm :=
+  .shapeTy (positional ("permission/" ++ head) (args.map .scalar))
+
+partial def permissionIdentity : Ty → Option KTm
+  | .param x => some (.var (identityName x))
+  | .int w s size => some (identityNode s!"int/{w}/{s}/{size}")
+  | .char => some (identityNode "char")
+  | .bool => some (identityNode "bool")
+  | .float w => some (identityNode s!"float/{w}")
+  | .str => some (identityNode "str")
+  | .never => some (identityNode "never")
+  | .ptr t => do return identityNode "ptr" [← permissionIdentity t]
+  | .slice t => do return identityNode "slice" [← permissionIdentity t]
+  | .tuple ts => do return identityNode "tuple" (← ts.mapM permissionIdentity)
+  | .named n ts [] => do return identityNode ("named/" ++ n) (← ts.mapM permissionIdentity)
+  | .array t n => do
+    let length := KTm.pi (apps (c "Eq" [1]) [c "Nat", lenTm n, lenTm n]) unitTy
+    return identityNode "array" [← permissionIdentity t, length]
+  | _ => none
+
+/-- Only a parameterized permission record needs these additional indices. -/
+def usesPermissionIdentity (P : Program) : Bool :=
+  P.records.any fun r => r.indices.any fun i => i.1.endsWith "::identity"
+
+/-- A field may mention both the snapshot type and the finer nominal
+identity of a permission argument. Instantiate them together. -/
 def typeTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
     (params : List TyParam) : List (String × KTm) :=
-  typeTermsWith P (fun v T => [(v, image T)]) types params
+  typeTermsWith P (fun v T =>
+    (v, image T) :: (if usesPermissionIdentity P then
+      [(identityName v, (permissionIdentity T).getD (.unrepresented "a permission type argument"))]
+    else [])) types params
 
 def Shape.asType : Option Shape → KTm
   | some (.scalar A) => A
@@ -1526,11 +1570,6 @@ def EnumDecl.variantsAt (P : Program) (image : Ty → KTm) (d : EnumDecl)
     let σ := typeTerms P image types d.typeParams
     some (d.variants.map fun v => (v.1, v.2.map (·.subst types (KTm.subst σ) (KTy.subst σ))))
   else none
-
-/-- The record shape of a tuple or a payload: its components named by
-position. -/
-def positional (name : String) (shapes : List Shape) : Shape :=
-  .record name (.ofList (shapes.mapIdx fun i s => (toString i, s)))
 
 /-! ### The kernel type of a trait value type (`core.any.kernel`) -/
 
@@ -1636,11 +1675,6 @@ def listTy (E : KTm) : KTm := .app (c "List") E
 /-- `List.length E l`. -/
 def listLen (E l : KTm) : KTm := apps (c "List.length") [E, l]
 
-/-- An array's length as a term. -/
-def lenTm : Len → KTm
-  | .lit n => .nat n
-  | .param x => .var x
-
 /-- What an array's snapshot proves of its list: `fun l => len E l = n`. -/
 def arrayRange (E n : KTm) : KTm :=
   .lam (listTy E) (apps (c "Eq" [1]) [c "Nat", listLen E (.bound 0), n])
@@ -1685,6 +1719,34 @@ def listMap (E M f l : KTm) : KTm :=
      .lam E (.lam (listTy E) (.lam (listTy M) (apps (c "List.Cons") [M, .app f (.bound 2), .bound 0]))),
      l]
 
+/-- Close a proof about the stored values over those values, just as
+for runtime records. A proof mentioning an owned permission or an
+earlier proof is available only on open. Bind data before substituting
+indices so a caller variable cannot become a sibling projection. -/
+def PermRecord.snapshotProofs (r : PermRecord) : List (String × Shape) :=
+  r.fields.filterMap fun (f, t) => do
+    let .ty prop := t | none
+    guard (prop.anyVar (fun x => r.values.any (·.1 == x)))
+    guard (!prop.anyVar (fun x => r.fields.any (·.1 == x)))
+    let body := prop.bindData (r.values.map Prod.fst) 0
+    let family := r.values.foldr (fun (_, ty) b => KTm.lam (.shapeTy (.scalar ty)) b) body
+    return (f, .proof family)
+
+/-- State and its dependent evidence describe the permission.
+Projecting that evidence never returns an owned field. -/
+def PermRecord.shape (r : PermRecord) (indices : List KTm) : Shape :=
+  let σ := (r.indices.map Prod.fst).zip indices
+  let data := r.values.map fun e => (e.1, Shape.scalar e.2)
+  (Shape.record r.name (.ofList (data ++ r.snapshotProofs))).subst σ
+
+/-- Taking a permission out of a runtime field must give the same
+snapshot as borrowing the permission directly. Unstructured deeds
+carry no data beyond their indices. -/
+def Program.permissionShape (P : Program) (n : String) (is : KTms) : Shape :=
+  match P.records.find? (·.name == n) with
+  | some r => r.shape is.toList
+  | none => .scalar unitTy
+
 mutual
 /-- The snapshot type of a runtime type, where it is represented. The fuel
 bounds the nesting of structs; a recursive struct has no snapshot type
@@ -1706,7 +1768,7 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
     -- scalar from the integer. A record would request a structural model.
     return .scalar (apps (c "PSigma" [1, 1]) [unitTy, .lam unitTy word])
   | _, .logical (.ty A) => some (.scalar A)
-  | _, .logical (.perm _ _) => some (.scalar unitTy)
+  | _, .logical (.perm n is) => some (P.permissionShape n is)
   | _, .param a => some (.scalar (.var a))
   | fuel + 1, .ptr T =>
     some (.scalar (.app (.const "Ptr" []) (Shape.asType (shapeOfTy P fuel T))))
@@ -1727,6 +1789,10 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
     let mut data : List (String × Shape) := []
     for (f, t) in fields do
       let s ← shapeOfTy P fuel t
+      -- A permission's indices can use siblings. Its snapshot, unlike
+      -- a proof family below, has no binder for those siblings.
+      if let .logical (.perm ..) := t then
+        if s.anyVar (fun x => fields.any (·.1 == x)) then return ← none
       if let .logical (.ty prop) := t then
         if prop.anyVar (fun x => data.any (·.1 == x)) then
           let body := prop.bindData (data.map Prod.fst) 0
@@ -1884,37 +1950,6 @@ def partibleContext (a I : String) : List (String × KTy) :=
    (p ++ "::full", .ty (.pi (.var p) (.sort 0))),
    (p ++ "::fin", .ty (.pi (.var p) (.var a)))]
 
-/-- Permission indices name a source type, which is finer than its
-snapshot. For example u64 and usize can have the same bounded model.
-Use the existing nominal product markers for the head and each argument.
-A parameter is replaced at the same time as its snapshot type, including
-under constructors. Unsupported types have no identifier. -/
-def identityName (a : String) := a ++ "::identity"
-
-def identityNode (head : String) (args : List KTm := []) : KTm :=
-  .shapeTy (positional ("permission/" ++ head) (args.map .scalar))
-
-partial def permissionIdentity : Ty → Option KTm
-  | .param x => some (.var (identityName x))
-  | .int w s size => some (identityNode s!"int/{w}/{s}/{size}")
-  | .char => some (identityNode "char")
-  | .bool => some (identityNode "bool")
-  | .float w => some (identityNode s!"float/{w}")
-  | .str => some (identityNode "str")
-  | .never => some (identityNode "never")
-  | .ptr t => do return identityNode "ptr" [← permissionIdentity t]
-  | .slice t => do return identityNode "slice" [← permissionIdentity t]
-  | .tuple ts => do return identityNode "tuple" (← ts.mapM permissionIdentity)
-  | .named n ts [] => do return identityNode ("named/" ++ n) (← ts.mapM permissionIdentity)
-  | .array t n => do
-    let length := KTm.pi (apps (c "Eq" [1]) [c "Nat", lenTm n, lenTm n]) unitTy
-    return identityNode "array" [← permissionIdentity t, length]
-  | _ => none
-
-/-- Only a parameterized permission record needs these additional indices. -/
-def usesPermissionIdentity (P : Program) : Bool :=
-  P.records.any fun r => r.indices.any fun i => i.1.endsWith "::identity"
-
 /-- The logical variables of the type parameters in scope. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
@@ -1936,26 +1971,6 @@ def scopeContext (P : Program) : List (String × KTy) :=
 /-- The type of a permission record at the given indices. -/
 def PermRecord.type (r : PermRecord) (indices : List KTm) : KTy :=
   .perm r.name (.ofList indices)
-
-/-- Close a proof about the stored values over those values, just as
-for runtime records. A proof mentioning an owned permission or an
-earlier proof is available only on open. Bind data before substituting
-indices so a caller variable cannot become a sibling projection. -/
-def PermRecord.snapshotProofs (r : PermRecord) : List (String × Shape) :=
-  r.fields.filterMap fun (f, t) => do
-    let .ty prop := t | none
-    guard (prop.anyVar (fun x => r.values.any (·.1 == x)))
-    guard (!prop.anyVar (fun x => r.fields.any (·.1 == x)))
-    let body := prop.bindData (r.values.map Prod.fst) 0
-    let family := r.values.foldr (fun (_, ty) b => KTm.lam (.shapeTy (.scalar ty)) b) body
-    return (f, .proof family)
-
-/-- State and its dependent evidence describe the permission.
-Projecting that evidence never returns an owned field. -/
-def PermRecord.shape (r : PermRecord) (indices : List KTm) : Shape :=
-  let σ := (r.indices.map Prod.fst).zip indices
-  let data := r.values.map fun e => (e.1, Shape.scalar e.2)
-  (Shape.record r.name (.ofList (data ++ r.snapshotProofs))).subst σ
 
 /-- The two erased functions a permission record's declaration gives
 (`fn.erase.generated`). `Name::new<; indices>(values; fields) -> (r, is)`
@@ -2459,10 +2474,7 @@ def logic (P : Program) : Logic KTm KTy where
     | _ => false
   anyLT T := anyLT (image P) (normTy P T)
   permSnap
-    | .perm n is =>
-      match P.records.find? (·.name == n) with
-      | some r => .snap (r.shape is.toList)
-      | none => .snap (.scalar unitTy)
+    | .perm n is => .snap (P.permissionShape n is)
     | .root _ => .snap (.scalar unitTy)
     | .held m => .ty m
     | _ => .none
