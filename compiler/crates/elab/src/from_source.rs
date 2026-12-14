@@ -867,6 +867,7 @@ impl<T: Family> Family for Wrap<T> {
 logic fn convert<T: Family>(a: Nat) -> <T as Family>::Out { T::lift(a) }
 logic fn flag(a: Nat) -> bool { convert<u32>(a) }
 logic fn count(a: Nat) -> Nat { convert<u64>(a) }
+logic fn nested(a: Nat) -> @(convert<Wrap<u32>>(a) === convert<Wrap<u32>>(a)) { _ }
 "#,
         )
         .unwrap();
