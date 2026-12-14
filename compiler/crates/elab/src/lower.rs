@@ -2604,7 +2604,7 @@ impl<'a> Lw<'a> {
         self.names
             .get(&decl)
             .cloned()
-            .ok_or_else(|| ny(at, "here", "a name bound where the core cannot bind it yet"))
+            .ok_or_else(|| ny(at, "here", "a name bound in this position"))
     }
 
     // ---- places and operands -----------------------------------------------

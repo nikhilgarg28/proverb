@@ -56,12 +56,10 @@ pub const ALL: &[Code] = &[
 pub(crate) fn not_yet(at: Span, label: &str, what: &str) -> Diagnostic {
     Diagnostic::new(
         NOT_YET,
-        format!("the compiler cannot translate {what} to the core yet"),
+        format!("the compiler cannot translate {what} yet"),
         at,
         label.to_string(),
     )
-    .note("elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic")
-    .note("the function is left out of the core program; the rest is still checked")
 }
 
 /// The core checker rejected the program elaborated from a program the
