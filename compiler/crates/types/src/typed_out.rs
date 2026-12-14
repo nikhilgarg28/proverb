@@ -4481,7 +4481,9 @@ impl<'a> Emit<'a> {
                     what: "an arm with no pattern".into(),
                 })?;
             let pat = self.pattern(p)?;
-            let mut es = arm.children().filter(|c| is_expr(c.kind()));
+            // Use the same arm grammar as checking. In particular a proof
+            // hole is an expression here even without parentheses.
+            let mut es = arm.children().filter(|c| crate::check::is_expr(c.kind()));
             let guard = if arm.child(K::If).is_some() {
                 match es.next() {
                     Some(g) => Some(self.value(g)?),
@@ -4701,26 +4703,7 @@ fn is_expr(k: K) -> bool {
     )
 }
 
-fn is_pattern(k: K) -> bool {
-    matches!(
-        k,
-        K::WildPat
-            | K::IdentPat
-            | K::LitPat
-            | K::RefPat
-            | K::TuplePat
-            | K::PathPat
-            | K::TupleStructPat
-            | K::StructPat
-            | K::RestPat
-            | K::WitnessPat
-            | K::BindPat
-            | K::OrPat
-            | K::RangePat
-            | K::SlicePat
-            | K::ParenPat
-    )
-}
+use crate::check::is_pattern;
 
 /// The typed tree of a struct or enum declaration.
 ///
@@ -5294,7 +5277,11 @@ fn yielded<'a>(n: Node<'a>, places: bool, out: &mut HashSet<u32>) {
         }
         K::MatchExpr => {
             for arm in n.children().filter(|c| c.kind() == K::MatchArm) {
-                if let Some(body) = arm.children().filter(|c| is_expr(c.kind())).last() {
+                if let Some(body) = arm
+                    .children()
+                    .filter(|c| crate::check::is_expr(c.kind()))
+                    .last()
+                {
                     yielded(body, places, out);
                 }
             }
