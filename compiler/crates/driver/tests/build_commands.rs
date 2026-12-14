@@ -648,8 +648,8 @@ fn unused_imports_warn_and_are_reported_again_when_reused() {
         "main.prvb",
         "\
 mod math {
-    pub fn add(a: u32, b: u32) -> u32 { a + b }
-    pub fn sub(a: u32, b: u32) -> u32 { a - b }
+    pub fn add(a: u32, b: u32) -> u32 { a.wrapping_add(b) }
+    pub fn sub(a: u32, b: u32) -> u32 { a.wrapping_sub(b) }
 }
 mod shapes {
     pub trait Area { fn area(&self) -> u32; }
@@ -707,10 +707,10 @@ Checked main.prvb
     // the second run reuses the first one's result, and reports its
     // warnings again
     for _ in 0..2 {
-        let out = success(w.run(&["check", &file]));
+        let out = success(w.run(&["check", "--chapter13", &file]));
         assert_eq!(text(&out).replace(&file, "main.prvb"), expected);
     }
-    let out = w.run(&["check", "--deny-warnings", &file]);
+    let out = w.run(&["check", "--chapter13", "--deny-warnings", &file]);
     assert_eq!(out.status.code(), Some(1));
     assert!(
         text(&out).ends_with(
@@ -2316,8 +2316,8 @@ fn an_edited_header_rechecks_only_its_readers() {
         "mod other;\nfn a() -> u32 { other::value(1u32) }\nfn b() -> u32 { 2u32 }\n\
          fn main() -> u32 { if a() == 17u32 && b() == 2u32 { 0u32 } else { 1u32 } }",
     );
-    let check = || w.run(&["check", "--verify-incremental", "--timings"]);
-    let value = "pub fn value(x: u32) -> u32 { x + 16u32 }\n";
+    let check = || w.run(&["check", "--chapter13", "--verify-incremental", "--timings"]);
+    let value = "pub fn value(x: u32) -> u32 { x.wrapping_add(16u32) }\n";
     other(&format!("{value}pub fn unrelated() -> u32 {{ 1u32 }}"));
     let cold = success(check());
     let (_, typed) = reuse_counts(&cold, "typed-body");
@@ -2331,7 +2331,7 @@ fn an_edited_header_rechecks_only_its_readers() {
     assert_reuse(&success(check()), "typed-body", typed, 1);
     // `value`'s header changed: it and its reader `a` are checked again
     other(
-        "pub fn value(y: u32) -> u32 { y + 16u32 }\n\
+        "pub fn value(y: u32) -> u32 { y.wrapping_add(16u32) }\n\
          pub fn unrelated(x: u32) -> u32 { x }\npub fn added() -> u32 { 3u32 }",
     );
     assert_reuse(&success(check()), "typed-body", typed - 1, 2);
@@ -2388,13 +2388,13 @@ fn the_item_store_drops_its_least_recently_used_entries_over_budget() {
             w.write(
                 "src/lib.prvb",
                 format!(
-                    "pub fn parse(x: u32) -> u32 {{ x + 1u32 }}\n\
+                    "pub fn parse(x: u32) -> u32 {{ x.wrapping_add(1u32) }}\n\
                      pub fn twice(x: u32) -> u32 {{ {twice} }}\n"
                 ),
             )
         };
         let check = || {
-            let mut command = w.command(&["check", "--timings"]);
+            let mut command = w.command(&["check", "--chapter13", "--timings"]);
             if let Some(budget) = budget {
                 command.env("PROVERB_CACHE_BUDGET", budget);
             }
@@ -3017,18 +3017,18 @@ fn module_imports_preserve_namespaces_and_follow_forward_aliases() {
         }
         pub fn check() -> u32 {
             let record = Renamed {};
-            Renamed() + value()
+            Renamed().wrapping_add(value())
         }
         ",
     );
-    success(w.run(&["check"]));
+    success(w.run(&["check", "--chapter13"]));
 
     w.write(
         "src/lib.prvb",
         "use crate::again as alias;
          use crate::alias as again;",
     );
-    let cycle = w.run(&["check"]);
+    let cycle = w.run(&["check", "--chapter13"]);
     assert!(!cycle.status.success() && text(&cycle).contains("cannot resolve"));
 }
 
@@ -3275,18 +3275,18 @@ fn block_imports_are_lexical_and_visible_before_their_written_position() {
             use crate::b::pick;
             let nested = { use crate::a::pick; pick() };
             pub use crate::b::pick as exposed;
-            before + nested + exposed()
+            before.wrapping_add(nested).wrapping_add(exposed())
         }
     ";
     w.write("src/main.prvb", source);
-    let result = w.run(&["run"]);
+    let result = w.run(&["run", "--chapter13"]);
     assert_eq!(result.status.code(), Some(8), "{}", text(&result));
 
     w.write(
         "src/main.prvb",
         format!("{source} fn outside() -> u32 {{ exposed() }}"),
     );
-    let escaped = w.run(&["check"]);
+    let escaped = w.run(&["check", "--chapter13"]);
     assert!(!escaped.status.success() && text(&escaped).contains("exposed"));
 
     w.write(
@@ -3294,14 +3294,14 @@ fn block_imports_are_lexical_and_visible_before_their_written_position() {
         "mod a { pub fn pick() {} }
         fn main() { fn pick() {} use crate::a::pick; }",
     );
-    let conflict = w.run(&["check"]);
+    let conflict = w.run(&["check", "--chapter13"]);
     assert!(!conflict.status.success() && text(&conflict).contains("already a name in this block"));
 
     w.write(
         "src/main.prvb",
         "fn main() { let local = 1u32; use local as alias; }",
     );
-    let capture = w.run(&["check"]);
+    let capture = w.run(&["check", "--chapter13"]);
     assert!(
         !capture.status.success()
             && text(&capture).contains("cannot resolve `local` in this import")
@@ -3399,18 +3399,18 @@ fn anchored_paths_distinguish_dependency_aliases_from_local_modules() {
         fn main() -> u32 {
             let ::wire::Number { value } = produce();
             let other = another();
-            value + a::b::value() + other.value
+            value.wrapping_add(a::b::value()).wrapping_add(other.value)
         }
         ",
     );
-    let result = w.run(&["run", "app"]);
+    let result = w.run(&["run", "--chapter13", "app"]);
     assert_eq!(result.status.code(), Some(10), "{}", text(&result));
 
     w.write(
         "app/src/main.prvb",
         "mod wire {} use wire::{::wire}; fn main() {}",
     );
-    let invalid = w.run(&["check", "app"]);
+    let invalid = w.run(&["check", "--chapter13", "app"]);
     assert!(!invalid.status.success() && text(&invalid).contains("only at the start of its path"));
 }
 
@@ -3512,19 +3512,19 @@ fn trait_qualified_calls_check_explicit_receiver_modes() {
         fn main() -> u32 {
             let mut s = S { value: 1u32 };
             values::Edit::set(&mut s, 3u32);
-            Choose::n(&s) + <S as values::B>::n(&s) +
-                values::Family<u32>::keep(&s, 4u32) + forward(&s)
+            Choose::n(&s).wrapping_add(<S as values::B>::n(&s))
+                .wrapping_add(values::Family<u32>::keep(&s, 4u32)).wrapping_add(forward(&s))
         }
     ";
     w.write("src/main.prvb", source);
-    let result = w.run(&["run"]);
+    let result = w.run(&["run", "--chapter13"]);
     assert_eq!(result.status.code(), Some(12), "{}", text(&result));
 
     w.write(
         "src/main.prvb",
-        source.replace("Choose::n(&s) +", "Choose::n(s) +"),
+        source.replace("Choose::n(&s).", "Choose::n(s)."),
     );
-    let implicit = w.run(&["check"]);
+    let implicit = w.run(&["check", "--chapter13"]);
     assert!(
         !implicit.status.success() && text(&implicit).contains("passed by value"),
         "{}",
@@ -3535,7 +3535,7 @@ fn trait_qualified_calls_check_explicit_receiver_modes() {
         "src/main.prvb",
         source.replace("Edit::set(&mut s,", "Edit::set(&s,"),
     );
-    let shared = w.run(&["check"]);
+    let shared = w.run(&["check", "--chapter13"]);
     assert!(
         !shared.status.success() && text(&shared).contains("P0202"),
         "{}",
@@ -3546,7 +3546,7 @@ fn trait_qualified_calls_check_explicit_receiver_modes() {
         "src/main.prvb",
         format!("{source}\nstruct Other {{}}\nfn bad(s: &Other) -> u32 {{ Choose::n(&s) }}"),
     );
-    let missing = w.run(&["check"]);
+    let missing = w.run(&["check", "--chapter13"]);
     assert!(
         !missing.status.success() && text(&missing).contains("does not satisfy `A`"),
         "{}",
