@@ -2778,12 +2778,22 @@ fn into_iterator_is_a_public_name_for_the_same_owning_conversion() {
     let source = r#"use std::IntoIterator;
 use std::iter::{Consume, Iterator};
 use std::option::Option;
+use std::logical::ModelOf;
 struct Values {}
 pub struct Cursor {}
 impl Iterator for Cursor {
     type Item = u32;
     type Needs = ();
-    fn next(&mut self) -> Option<u32> needs(&()) { Option::None }
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
+        item === Option::None && a === b
+    }
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop { o === n }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
+    logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u32>>,
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
+    fn next(&mut self) -> (item: Option<u32>) needs(&())
+        gives(@(unfold!(Self::step(self, item, final!(self))))) { Option::None }
 }
 impl IntoIterator for Values {
     type IntoIter = Cursor;
