@@ -694,6 +694,23 @@ mod tests {
     }
 
     #[test]
+    fn a_law_can_call_another_member_inside_a_predicate() {
+        check_example(r#"
+trait Test {
+    logic fn project(n: Nat) -> Nat;
+    logic fn pred(n: Nat) -> Prop;
+    logic fn law(n: Nat, h: @(Self::pred(Self::project(n)))) -> @(Self::pred(Self::project(n)));
+}
+struct S {}
+impl Test for S {
+    logic fn project(n: Nat) -> Nat { n }
+    logic fn pred(n: Nat) -> Prop { n === 7 }
+    logic fn law(n: Nat, h: @(Self::pred(Self::project(n)))) -> @(Self::pred(Self::project(n))) { h }
+}
+"#).unwrap();
+    }
+
+    #[test]
     fn restated_contracts_transport_proofs_only_at_the_interface() {
         let text = r#"
 struct ResultValue { value: usize }

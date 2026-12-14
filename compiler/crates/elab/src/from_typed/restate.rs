@@ -133,10 +133,17 @@ pub(super) fn calls(
     mut ty: &Term,
     members: &std::collections::BTreeMap<String, String>,
 ) -> Calls<Term> {
+    // The predicate's arguments can themselves call other members
+    // (for example valid(join(a, b))). Close those field references
+    // using the same implementation as the predicate.
+    let fields: Vec<_> = members
+        .iter()
+        .map(|(m, path)| (super::logic::field_var(m), c::tree::c(path, &[])))
+        .collect();
     let call = |mut t: &Term| {
         let mut args = vec![];
         while let Term::App { f, a } = t {
-            args.push((**a).clone());
+            args.push(a.subst(&fields));
             t = f;
         }
         let Term::Var { x } = t else {
