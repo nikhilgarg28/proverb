@@ -124,20 +124,6 @@ fn std_trees(
     Ok(std)
 }
 
-/// What elaboration knows of the standard library's covered declarations,
-/// built once with the library ([`std_library`]): a build extends it
-/// with its own declarations ([`Env::with`]) instead of building it again.
-/// Its terms are in `st`, the store a build's program shares.
-pub fn std_env(
-    st: &mut Store,
-    resolved: &Resolved,
-    checked: &proverb_types::Checked,
-    pointer_width: u32,
-) -> Result<Env, String> {
-    let std = std_trees(resolved, checked).map_err(|s| s.why)?;
-    Ok(Env::of(st, pointer_width, &std))
-}
-
 fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
     Stop {
         stage: "elaboration",
@@ -147,7 +133,11 @@ fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
     }
 }
 
-/// The standard library's covered declarations as one checked program,
+/// Return the checked library and the very environment used to elaborate
+/// it. Clients extend the latter with their own declarations ([`Env::with`]).
+/// Both share the terms in `st` and the target of the typed declarations.
+///
+/// The standard library's covered declarations form one checked program,
 /// after the prelude, every proof the checker found written in: what the
 /// compiler is built with, so that no build checks it again
 /// (`core.syntax.decls`). An error is a rejection that no one declaration
@@ -156,8 +146,8 @@ pub fn std_library(
     st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
-    pointer_width: u32,
-) -> Result<c::Program, String> {
+) -> Result<(c::Program, Env), String> {
+    let pointer_width = checked.sigs.target.pointer_width.bits();
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
     let env = Env::of(st, pointer_width, &std);
     let (program, _) = elaborate_program_with_origins(st, &env, &std)
@@ -165,12 +155,11 @@ pub fn std_library(
     let mut program = program.after(c::prelude());
     crate::from_typed::fill_holes(st, &mut program)
         .map_err(|e| format!("the standard library does not check: {e}"))?;
-    Ok(program)
+    Ok((program, env))
 }
 
-/// [`chapter13_program`] against `library`, the standard library as
-/// [`std_library`] made it, and `std_env`, its view as [`std_env`] made
-/// it: only the program's own declarations are elaborated, and they
+/// [`chapter13_program`] against the library and view made by
+/// [`std_library`]: only the program's own declarations are elaborated, and they
 /// follow the library. Check the result with
 /// [`c::check::check_program_over`], with the library's admitted environment.
 pub fn chapter13_program_after(
