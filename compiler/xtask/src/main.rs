@@ -262,7 +262,7 @@ fn valid_code(code: &str) -> bool {
 /// These pages still exercise the old compiler until the same diagnostics
 /// are available from Chapter 13. Never retry a failing example elsewhere.
 fn legacy_diagnostic(number: u16) -> bool {
-    matches!(number, 224 | 321 | 322)
+    matches!(number, 224 | 322)
 }
 
 fn check(root: &Path) -> bool {

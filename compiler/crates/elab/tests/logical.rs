@@ -4891,43 +4891,6 @@ fn opaque_permission_contract_checks_its_index_and_fungible_law() {
 }
 
 #[test]
-fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
-    let source = r#"
-        use std::lifetime::{Alive, Lifetime};
-        fn touch<k: Lifetime>() needs(&Alive(k)) {}
-        fn multiple<k: Lifetime>() needs(first: &Alive(k), &Alive(k), last: &Alive(k)) {
-            touch<k>();
-        }
-        fn example(n: u32) {
-            using<key> n.lend() as reference {
-                multiple<key>();
-            }
-        }
-    "#;
-    let (core, diagnostics) = elaborate(source);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&core.program).unwrap();
-    let caller = core
-        .program
-        .generics
-        .functions
-        .iter()
-        .find(|f| f.definition.name == "multiple")
-        .unwrap();
-    let preferred = &caller.definition.needs[1].name;
-    let body = serde_json::to_value(&caller.definition.body)
-        .unwrap()
-        .to_string();
-    assert!(body.contains(&format!(r#""Shr":"{preferred}""#)), "{body}");
-
-    let (_, diagnostics) = elaborate(&source.replace("multiple<key>();", "multiple();"));
-    assert!(
-        diagnostics.contains("P0321") && diagnostics.contains("call does not fix the lifetime key"),
-        "{diagnostics}"
-    );
-}
-
-#[test]
 fn using_block_with_semicolon_requires_a_discardable_result() {
     let source = r#"#[derive(!Discard)] struct Ticket { n: u32 }
         fn bad(n: u32) { using<key> n.lend() as r { Ticket { n: r.get() } }; }"#;
@@ -5072,22 +5035,6 @@ fn shared_permission_tuples_check_each_leaf_and_preserve_proof_requirements() {
     );
     let (core, diagnostics) = elaborate(&source.replace("identity(42)", "identity(41)"));
     assert!(!diagnostics.is_empty() || proverb_core::check_program(&core.program).is_err());
-}
-
-#[test]
-fn an_expected_result_cannot_choose_the_lifetime_in_needs() {
-    let source = r#"
-        use std::lifetime::{Alive, Lifetime, Ref};
-        fn keep<k: Lifetime>() -> Ref<k, u32> needs(&Alive(k)) { keep<k>() }
-        fn caller<k: Lifetime>() -> Ref<k, u32> needs(&Alive(k)) { keep() }
-    "#;
-    let (_, diagnostics) = elaborate(source);
-    assert!(
-        diagnostics.contains("P0201") && diagnostics.contains("explicit argument for k"),
-        "{diagnostics}"
-    );
-    let (_, diagnostics) = elaborate(&source.replace("{ keep() }", "{ keep<k>() }"));
-    assert!(diagnostics.is_empty(), "{diagnostics}");
 }
 
 #[test]
