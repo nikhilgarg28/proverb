@@ -1217,7 +1217,7 @@ fn build(
         .measure("test-native-prepare", || {
             proverb_codegen::Prepared::for_roots(interface, &bindings, &roots)
         })
-        .map_err(backend_error)?;
+        .map_err(|e| backend_error(e.to_string()))?;
     #[cfg(feature = "jitter")]
     if _flags.jitter
         && !_flags.no_run

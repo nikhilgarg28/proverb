@@ -682,3 +682,34 @@ fn finite_integer_primitive_signatures_are_verified() {
         assert!(verify(&p, 1).unwrap_err().contains("type mismatch"));
     }
 }
+
+#[test]
+fn unbound_declarations_do_not_hide_bad_binding_signatures() {
+    use proverb_codegen::{Binding, Interface, PreparationError};
+    let mut p = program();
+    for name in ["missing", "supplied"] {
+        let mut helper = p.functions[0].clone();
+        helper.name = name.into();
+        helper.body = None;
+        helper.statements.clear();
+        p.functions.push(helper);
+    }
+    p.functions[0].statements = vec![
+        Stmt::Assign(Place::local(LocalId(0)), Value::Call(1, vec![])),
+        Stmt::Assign(Place::local(LocalId(0)), Value::Call(2, vec![])),
+        Stmt::Return(Operand::Read(Place::local(LocalId(0)))),
+        Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]),
+    ];
+    p.functions[0].body = Some(StmtId(3));
+    let interface = Interface::new(&p, 1).unwrap();
+    let mut options = Options::default();
+    assert!(matches!(
+        Prepared::for_roots(interface, &options, &[0]),
+        Err(PreparationError::MissingBinding(name)) if name == "missing"
+    ));
+    options.bindings.insert("supplied".into(), Binding::ReadU32);
+    assert!(matches!(
+        Prepared::for_roots(interface, &options, &[0]),
+        Err(PreparationError::Invalid(message)) if message.contains("supplied")
+    ));
+}

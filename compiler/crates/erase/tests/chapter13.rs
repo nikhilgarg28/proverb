@@ -37,23 +37,80 @@ fn programs() -> impl ExactSizeIterator<Item = (Store, String, Program)> {
     })
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct Coverage {
+    unbound: usize,
+    eligible: usize,
+    units: usize,
+}
+
+/// Exercise the publication boundary on the same accepted programs as
+/// batch erasure. Ineligible closures stay on the AOT path. Once a closure
+/// qualifies, every selected body must materialize, even on an untaken path.
+fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<(), String> {
+    use proverb_codegen::{Options, PreparationError, Prepared, UnitRequest, VerifiedProgram};
+
+    let verified = VerifiedProgram::new(ir, 1)?;
+    let interface = verified.interface();
+    let Some(main) = interface
+        .program()
+        .functions
+        .iter()
+        .position(|f| f.name == "main" && f.params.is_empty() && f.body.is_some())
+    else {
+        return Ok(());
+    };
+    let options = Options::model_memory();
+    let input = match Prepared::for_roots(interface, &options, &[main]) {
+        Ok(input) => input,
+        Err(PreparationError::MissingBinding(_)) => {
+            totals.unbound += 1;
+            return Ok(());
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let Some(requests) = UnitRequest::selected(&verified, &input) else {
+        return Ok(());
+    };
+    assert_eq!(requests.len(), input.emitted_functions().count());
+    for request in &requests {
+        let name = &request.function().name;
+        let plan = request
+            .plan()
+            .ok_or_else(|| format!("cannot localize {name}"))?;
+        let unit = plan.unpack(&plan.pack()?)?;
+        let p = unit.program();
+        assert_eq!(p.functions[0].name, *name);
+        assert!(
+            p.functions[1..]
+                .iter()
+                .all(|f| f.body.is_none() && f.statements.is_empty())
+        );
+        proverb_codegen::verify(p, 1).map_err(|e| format!("{name}: {e}"))?;
+    }
+    totals.eligible += 1;
+    totals.units += requests.len();
+    Ok(())
+}
+
 #[test]
 fn every_accepted_program_erases_to_verified_ir() {
     let cases = programs();
     let count = cases.len();
     assert!(count >= 50, "only {count} programs");
     let mut failures = vec![];
+    let mut coverage = [Coverage::default(); 3];
     use proverb_erase::chapter13::{Specialization, erase_with};
     for (mut st, name, program) in cases {
         let checked = Checked13::new(&mut st, &program).unwrap_or_else(|e| panic!("{name}: {e}"));
-        for policy in [
+        for (totals, policy) in coverage.iter_mut().zip([
             Specialization::AlwaysSpecialize,
             Specialization::AlwaysShare,
             Specialization::Threshold(3),
-        ] {
+        ]) {
             match erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1) {
                 Ok(ir) => {
-                    if let Err(e) = proverb_codegen::verify(&ir, 1) {
+                    if let Err(e) = verify_units(ir, totals) {
                         failures.push(format!("{name} ({policy:?}): verifier: {e}"));
                     }
                 }
@@ -61,6 +118,7 @@ fn every_accepted_program_erases_to_verified_ir() {
             }
         }
     }
+    eprintln!("eligible programs and packed units by policy: {coverage:?}");
     assert!(
         failures.is_empty(),
         "{} failures across {} programs:\n{}",
@@ -68,6 +126,15 @@ fn every_accepted_program_erases_to_verified_ir() {
         count,
         failures.join("\n")
     );
+    // Lower bounds keep a narrower eligibility check from silently
+    // passing by qualifying fewer closures. New cases may add coverage.
+    for (totals, floor) in coverage.iter().zip([156, 126, 140]) {
+        assert!(
+            totals.eligible >= floor && totals.units >= totals.eligible,
+            "{totals:?}"
+        );
+        assert!(totals.unbound <= 55, "{totals:?}");
+    }
 }
 
 #[test]

@@ -89,6 +89,27 @@ impl VerifiedProgram {
     }
 }
 
+/// A proof-only fixture may have declarations with no executable
+/// implementation. Keep that case distinct from an invalid selection
+/// or a binding whose signature disagrees with the declaration.
+#[derive(Debug)]
+pub enum PreparationError {
+    MissingBinding(String),
+    Invalid(String),
+}
+
+impl std::fmt::Display for PreparationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingBinding(name) => {
+                write!(f, "{name}: no trusted runtime binding was supplied")
+            }
+            Self::Invalid(message) => f.write_str(message),
+        }
+    }
+}
+impl std::error::Error for PreparationError {}
+
 /// Immutable, verified IR and signature-checked runtime bindings. The borrow
 /// prevents either from changing between preparation and code generation.
 pub struct Prepared<'p> {
@@ -101,6 +122,7 @@ pub struct Prepared<'p> {
 impl<'p> Prepared<'p> {
     pub fn new(program: &'p Program, options: &'p Options) -> Result<Self> {
         Self::prepare(Interface::new(program, options.threads)?, options, None)
+            .map_err(|e| e.to_string())
     }
 
     /// Verify the runtime program before selecting executable roots. Keep
@@ -109,7 +131,7 @@ impl<'p> Prepared<'p> {
         interface: Interface<'p>,
         options: &'p Options,
         roots: &[usize],
-    ) -> Result<Self> {
+    ) -> std::result::Result<Self, PreparationError> {
         Self::prepare(interface, options, Some(roots))
     }
 
@@ -117,7 +139,7 @@ impl<'p> Prepared<'p> {
         interface: Interface<'p>,
         options: &'p Options,
         roots: Option<&[usize]>,
-    ) -> Result<Self> {
+    ) -> std::result::Result<Self, PreparationError> {
         let program = interface.program();
         let mut called = BTreeSet::new();
         let mut statics = roots.map(|_| BTreeSet::new());
@@ -128,10 +150,9 @@ impl<'p> Prepared<'p> {
                 if !selected.insert(id) {
                     continue;
                 }
-                let function = program
-                    .functions
-                    .get(id)
-                    .ok_or("compiler bug: invalid executable root")?;
+                let function = program.functions.get(id).ok_or_else(|| {
+                    PreparationError::Invalid("compiler bug: invalid executable root".into())
+                })?;
                 references(function, |referenced| match referenced {
                     Reference::Function(id) => {
                         called.insert(id);
@@ -169,14 +190,20 @@ impl<'p> Prepared<'p> {
             }
             None
         };
+        // A missing body must not mask a supplied binding with the wrong ABI.
+        let mut missing = None;
         for &id in &called {
             let f = &program.functions[id];
             if f.body.is_none() {
-                let binding = options.bindings.get(&f.name).ok_or_else(|| {
-                    format!("{}: no trusted runtime binding was supplied", f.name)
-                })?;
-                validate_binding(program, f, binding)?;
+                if let Some(binding) = options.bindings.get(&f.name) {
+                    validate_binding(program, f, binding).map_err(PreparationError::Invalid)?;
+                } else {
+                    missing.get_or_insert(&f.name);
+                }
             }
+        }
+        if let Some(name) = missing {
+            return Err(PreparationError::MissingBinding(name.clone()));
         }
         Ok(Self {
             program,
