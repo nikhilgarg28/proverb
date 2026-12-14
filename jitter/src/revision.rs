@@ -2,7 +2,10 @@
 use crate::{Function, Key, Program, valid_name};
 use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// Storage defined once in an isolated image, before any guest object
 /// can link. Each test inherits its own copy on write. The name excludes
@@ -14,12 +17,15 @@ pub struct Zeroed {
     pub align: usize,
 }
 
-/// Relocation-free data shared by all objects of one revision. Initial
+/// Initialized data shared by all objects of one revision. Initial
 /// bytes travel only to the parent image. Guest writes in a forked test
 /// remain private to that test.
 pub struct Initializer {
     pub align: usize,
     pub bytes: Vec<u8>,
+    /// Ordered, non-overlapping byte offsets of native function pointers.
+    /// Each target names a lazy call gate in this revision.
+    pub functions: Vec<(u32, String)>,
 }
 
 /// Identity must be unique within an image cache, including target configuration.
@@ -128,13 +134,71 @@ impl Snapshot {
                 .context("invalid object import")?;
             names.push(name);
         }
+        self.check_functions(&names).await
+    }
+
+    /// Image relocations are imports even when no guest executes the
+    /// corresponding branch. Check their pinned declarations in one batch.
+    pub(crate) async fn check_initializers(&self) -> Result<()> {
+        let mut names = BTreeSet::new();
+        for init in self.initialized().values() {
+            for (_, name) in &init.functions {
+                ensure!(valid_name(name), "invalid image function name");
+                names.insert(name.as_str());
+            }
+        }
+        self.check_functions(&names.into_iter().collect::<Vec<_>>())
+            .await
+    }
+
+    async fn check_functions(&self, names: &[&str]) -> Result<()> {
         if !names.is_empty() {
-            let found = self.0.declared(&names).await?;
+            let found = self.0.declared(names).await?;
             ensure!(found.len() == names.len(), "invalid declaration response");
-            for (name, exists) in names.into_iter().zip(found) {
+            for (name, exists) in names.iter().zip(found) {
                 ensure!(exists, "missing import jitter_call_{name}");
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Tables(BTreeMap<String, Initializer>);
+
+    #[async_trait]
+    impl Revision for Tables {
+        fn id(&self) -> Key {
+            [0; 32]
+        }
+        fn initialized(&self) -> &BTreeMap<String, Initializer> {
+            &self.0
+        }
+        async fn resolve(&self, _: &str) -> Result<Option<Function>> {
+            panic!("checking relocations must not resolve a body")
+        }
+        async fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
+            assert_eq!(names, ["first", "missing"]);
+            Ok(vec![true, false])
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_table_targets_are_rejected_before_launch() {
+        let init = Initializer {
+            bytes: vec![0; 24],
+            align: 8,
+            functions: vec![
+                (0, "first".into()),
+                (8, "missing".into()),
+                (16, "first".into()),
+            ],
+        };
+        let snapshot = Snapshot::from(Tables(BTreeMap::from([("table".into(), init)])));
+        let error = snapshot.check_initializers().await.unwrap_err();
+        assert!(error.to_string().contains("jitter_call_missing"));
     }
 }

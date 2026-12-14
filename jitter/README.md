@@ -43,9 +43,13 @@ The optional `demo` feature provides the example compiler.
    The embedding compiler interprets the payload. This symbol is absent
    from in-process execution.
    An isolated revision can also declare aligned zero-initialized storage
-   through `Revision::zeroed` and relocation-free bytes through
+   through `Revision::zeroed` and initialized bytes through
    `Revision::initialized`. The parent receives the raw bytes in symbol
-   order after the layout header. Both use one namespace. Objects import
+   order after the layout header. Optional function relocations are
+   ordered, disjoint byte offsets and revision-local function names.
+   The driver checks those names together before starting a worker.
+   The image writes lazy gate addresses, so linking a table never
+   materializes a function body. Both use one namespace. Objects import
    these regions by name as
    `jitter_data_NAME`. Import checking uses the pinned declarations even
    on native cache hits. The image defines each address once before
