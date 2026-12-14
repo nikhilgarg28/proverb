@@ -1534,7 +1534,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                     adt.class_span,
                     "declared `!Discard` here",
                 )
-                .note("a value of a type declared `!Discard` never goes out of scope implicitly, so its `drop` would never run (`values.drop.discharges`)");
+                .note("a value of a type declared `!Discard` never goes out of scope implicitly, so its `drop` would never run");
                 let d = if imp.file == adt.file {
                     d.also(at, "and `Drop` is implemented here")
                 } else {
