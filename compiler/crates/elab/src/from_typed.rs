@@ -169,7 +169,9 @@ pub struct Env {
     restated: BTreeSet<String>,
     /// Interface calls in proof positions, indexed by binder (result last).
     #[serde(skip)]
-    law_calls: BTreeMap<String, Vec<Option<(String, Vec<c::TmTree>)>>>,
+    law_calls: BTreeMap<String, restate::Calls<c::TmTree>>,
+    #[serde(skip)]
+    runtime_calls: BTreeMap<String, restate::Calls<restate::Input>>,
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
     pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
@@ -303,6 +305,8 @@ pub struct Interface {
     /// The members that are laws, whose values are proofs: their fields
     /// are eliminated into `Prop` (`core.check.trait`).
     pub laws: BTreeSet<String>,
+    #[serde(default)]
+    postconditions: BTreeMap<String, restate::Calls<restate::Input>>,
     /// The trait's `where` bounds, in order (`gen.trait.where`): the
     /// fields [`where_field`] lead `members`, and their traits' associated
     /// types are the last of `assocs`.
@@ -420,6 +424,7 @@ pub fn drop_sig() -> c::FnSig {
 /// which declaration owns a model. Iteration order remains source order.
 #[derive(Default)]
 struct DeclarationIndex<'a> {
+    gives: BTreeMap<&'a str, (&'a t::TypedDecl, &'a t::FnDecl)>,
     structs: BTreeMap<&'a str, &'a [t::TyParam]>,
     logic: BTreeMap<&'a str, usize>,
     functions: Vec<(&'a t::TypedDecl, &'a t::FnDecl)>,
@@ -514,6 +519,7 @@ impl Env {
             source_logic: BTreeMap::new(),
             restated: BTreeSet::new(),
             law_calls: BTreeMap::new(),
+            runtime_calls: BTreeMap::new(),
             witnesses: LayeredMap::new(),
             fn_proofs: LayeredMap::new(),
             logic_generics: LayeredMap::new(),
@@ -556,6 +562,9 @@ impl Env {
             }
             match &d.kind {
                 t::DeclKind::Fn(f) => {
+                    if !f.gives.is_empty() {
+                        inputs.gives.insert(path, (d, f));
+                    }
                     if f.attrs.lang.as_deref() == Some(ABORT) {
                         env.abort_fns.insert(path.to_string());
                     }
@@ -729,6 +738,25 @@ impl Env {
                 && let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait))
             {
                 let members = &env.impl_members[d.path_of(d.path)];
+                for (m, calls) in &iface.postconditions {
+                    let Some(path) = members.get(m) else { continue };
+                    if env.restated.contains(path) || !inputs.gives.contains_key(path.as_str()) {
+                        continue;
+                    }
+                    let calls = calls
+                        .iter()
+                        .map(|call| {
+                            let (field, args) = call.as_ref()?;
+                            let pred = members.get(field)?;
+                            *env.source_logic.get_mut(pred)? = true;
+                            Some((pred.clone(), args.clone()))
+                        })
+                        .collect::<Vec<_>>();
+                    if calls.iter().any(Option::is_some) {
+                        env.runtime_calls.insert(path.clone(), calls);
+                        env.restated.insert(path.clone());
+                    }
+                }
                 for (law, ty) in &iface.members {
                     if !iface.laws.contains(law) {
                         continue;
@@ -1424,6 +1452,9 @@ fn elaborate_with_reads(
             } = prepared.unwrap_or_else(|| Bindings::new(d, f));
             let mut opened = vec![];
             let (mut sig, sig_holes) = tys.sig(st, f, &names, &contract, &mut opened)?;
+            if let Some(calls) = env.runtime_calls.get(&name) {
+                restate::instantiate(&tys, f, &names, st, &sig, calls, &mut opened)?;
+            }
             let adapter = if env.restated.contains(&name) {
                 Some(Box::new(restate::runtime(
                     st, env, d.node, &name, &sig, &opened,
@@ -1891,6 +1922,7 @@ fn build_interface(
         assocs,
         members: vec![],
         laws: BTreeSet::new(),
+        postconditions: BTreeMap::new(),
         wheres: vec![],
     };
     let built = (|| -> Option<()> {
@@ -1928,6 +1960,12 @@ fn build_interface(
         }
         env.interfaces.insert(path.clone(), iface.clone());
         for (m, p) in &tr.members {
+            if let Some(&(md, f)) = inputs.gives.get(d.path_of(*p)) {
+                let calls = restate::postconditions(md, f, tr, d);
+                if calls.iter().any(Option::is_some) {
+                    iface.postconditions.insert(m.clone(), calls);
+                }
+            }
             let Some((md, f)) = inputs.logic_fn(d.path_of(*p)) else {
                 continue;
             };

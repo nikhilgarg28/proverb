@@ -4751,7 +4751,7 @@ impl Types<'_> {
             let sites = opened.iter_mut().chain([&mut return_openings]);
             for ((prop, sites), call) in props.zip(sites).zip(calls) {
                 if let Some((pred, args)) = call
-                    && let Some(site) = super::restate::written(self.env, node, pred, args, prop)?
+                    && let Some(site) = super::restate::written(self, node, pred, args, prop)?
                 {
                     sites.push(site);
                 }
