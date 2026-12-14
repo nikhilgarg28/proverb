@@ -5348,15 +5348,75 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
     };
     let (log, lazy) = run(&["--jitter", "--release", "-j", "2"]);
     assert!(log.contains("jitter-object"), "{log}");
-    let (fallback, shared) = run(&["--jitter", "-j", "1"]);
-    // The development profile's shared Result adapter uses witness data.
+    let (shared_log, shared) = run(&["--jitter", "-j", "1"]);
     assert!(
-        fallback.contains("jitter-fallback") && !fallback.contains("jitter-object"),
-        "{fallback}"
+        shared_log.contains("jitter-object") && !shared_log.contains("jitter-fallback"),
+        "{shared_log}"
     );
     let (_, eager) = run(&["--chapter13", "-j", "1"]);
     assert_eq!(lazy, eager);
     assert_eq!(shared, eager);
+
+    // A 128-bit signature is still outside the unit ABI. A cold
+    // selection must fall back before starting any guest.
+    w.write(
+        "src/lib.prvb",
+        r#"
+        fn wide() -> u128 { 42u128 }
+        #[test] fn passes() { let _x = wide(); }
+        #[test] fn reports() -> Result<(),u32> { Err(37u32) }
+    "#,
+    );
+    let (fallback, rows) = run(&["--jitter", "--release", "-j", "1"]);
+    assert!(
+        fallback.contains("jitter-fallback") && !fallback.contains("jitter-object"),
+        "{fallback}"
+    );
+    assert_eq!(rows, eager);
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_nested_shared_calls_use_one_slot_stack_per_test() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"
+        struct Two<T> { a: T, b: T }
+        fn pair<T>(a: T, b: T) -> Two<T> { Two { a, b } }
+        fn id<T>(x: T) -> T { x }
+        fn pick<T: Copy>(x: &Two<T>) -> T { x.b }
+        fn last<T: Copy>(a: T, b: T) -> T {
+            let both = pair(a, id(b));
+            id(pick(&both))
+        }
+        #[test] fn left() -> Result<(),u32> { Err(last(17u32, 73u32)) }
+        #[test] fn right() -> Result<(),u32> { Err(last(19u32, 42u32)) }
+    "#,
+    );
+    // Run the lazy path before allowing eager executable reuse.
+    let (cold, a) = failing_reports(&w, &["--jitter"]);
+    let (warm, b) = failing_reports(&w, &["--jitter"]);
+    let (_, eager) = failing_reports(&w, &["--chapter13"]);
+    for out in [&cold, &warm] {
+        let log = text(out);
+        assert!(
+            log.contains("jitter-object") && !log.contains("jitter-fallback"),
+            "{log}"
+        );
+    }
+    assert!(reuse_counts(&cold, "jitter-object").1 > 0);
+    assert_eq!(reuse_counts(&warm, "jitter-object").1, 0);
+    assert_eq!(a, eager);
+    assert_eq!(b, eager);
+    for (name, code) in [("left", 73), ("right", 42)] {
+        assert!(
+            a.iter()
+                .any(|row| row["name"] == name && row["code"] == code)
+        );
+    }
 }
 
 #[cfg(feature = "jitter")]

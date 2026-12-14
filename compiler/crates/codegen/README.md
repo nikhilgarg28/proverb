@@ -109,6 +109,15 @@ use the same size and type checks as direct calls, including records
 that contain their own callback. The backend can use the image’s memory
 helpers for larger transfers.
 
+For a shared generic call, the image owns the slot stack and its top.
+The selected closure requests these two regions if any unit marks,
+allocates or releases slots. The Cranelift backend uses one layout for
+both AOT definitions and Jitter imports. An independently emitted unit
+loads the image addresses through relocations. The packed form stores
+the operations and their operands. It contains no process address or
+initial copy of the stack. Calls within one test see the same allocations,
+including a caller's still-live values across a nested call.
+
 A witness record may refer to a type solely for its size and alignment.
 Those two words use local type IDs. The drop function imports its signature
 like any other callback. A changed layout invalidates the record's reader.

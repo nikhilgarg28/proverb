@@ -82,6 +82,7 @@ pub struct UnitRequest {
     // Integer literals and function addresses can require types absent
     // from all locals and signatures, e.g. an immediate indirect call.
     literal_types: Box<[Type]>,
+    uses_slots: bool,
     plans: Arc<Plans>,
     local: OnceLock<Resolution>,
 }
@@ -117,16 +118,23 @@ impl UnitRequest {
             for ty in std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty)) {
                 eligible_type(ty, p, &mut layouts)?;
             }
-            let literal_types = eligible_body(root, p, &mut layouts)?;
+            let (literal_types, uses_slots) = eligible_body(root, p, &mut layouts)?;
             requests.push(Self {
                 source: verified.program.clone(),
                 plans: verified.plans.clone(),
                 root,
                 literal_types,
+                uses_slots,
                 local: OnceLock::new(),
             });
         }
         Some(requests)
+    }
+
+    /// Collected during qualification so an image can provision storage
+    /// without materializing plans for unexecuted functions.
+    pub fn uses_slot_stack(&self) -> bool {
+        self.uses_slots
     }
 
     pub fn function(&self) -> &Function {
@@ -217,7 +225,8 @@ fn eligible_body(
     root: usize,
     p: &Program,
     layouts: &mut [Option<native_layout::Layout>],
-) -> Option<Box<[Type]>> {
+) -> Option<(Box<[Type]>, bool)> {
+    let mut uses_slots = false;
     let mut literals = Vec::new();
     // Verified primitives cannot observe pointer identity. Preserve
     // that restriction for private immutable tables. The selected image
@@ -287,12 +296,18 @@ fn eligible_body(
                     | Value::ArrayRepeat(o)
                     | Value::Count(_, o)
                     | Value::CharConversion(o) => operand(o)?,
-                    Value::Neg(_, o) => operand(o)?,
+                    Value::Neg(_, o) | Value::PointerCast(o, _) => operand(o)?,
                     // A flag has a Boolean result. Its conversion target
                     // need not appear in any signature or local.
                     Value::Convert(_, o, to) if scalar(&p.types[to.0]) => operand(o)?,
                     Value::Address(_) | Value::Load(_) => {}
-                    Value::Prim(_, _, a, b) => {
+                    Value::SlotMark => uses_slots = true,
+                    Value::Slot(size, align) => {
+                        uses_slots = true;
+                        operand(size)?;
+                        operand(align)?;
+                    }
+                    Value::Prim(_, _, a, b) | Value::Offset(a, b) => {
                         operand(a)?;
                         operand(b)?;
                     }
@@ -304,7 +319,20 @@ fn eligible_body(
                     _ => return None,
                 }
             }
-            Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o) | Stmt::Assert(o) => operand(o)?,
+            Stmt::SlotRelease(o) => {
+                uses_slots = true;
+                operand(o)?;
+            }
+            Stmt::CopyBytes(dst, src, n) => {
+                operand(dst)?;
+                operand(src)?;
+                operand(n)?;
+            }
+            Stmt::If(o, ..)
+            | Stmt::Case(o, _)
+            | Stmt::Return(o)
+            | Stmt::Assert(o)
+            | Stmt::Store(_, o) => operand(o)?,
             Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => local(p)?,
             Stmt::Block(_)
             | Stmt::Loop(..)
@@ -313,10 +341,9 @@ fn eligible_body(
             | Stmt::End(_)
             | Stmt::Abort
             | Stmt::Unreachable => {}
-            _ => return None,
         }
     }
-    Some(literals.into_boxed_slice())
+    Some((literals.into_boxed_slice(), uses_slots))
 }
 
 impl UnitPlan {
@@ -848,6 +875,66 @@ mod tests {
         };
         assert_eq!(array(false, 8), array(true, 8));
         assert_ne!(array(false, 8), array(false, 9));
+    }
+
+    #[test]
+    fn packed_shared_storage_relocates_layout_operands_and_marks_the_image() {
+        let word = Program::default().usize_type();
+        let ty = TypeId(2);
+        let ptr = TypeId(4);
+        let place = |i| Place::local(LocalId(i));
+        let read = |i| Operand::Read(place(i));
+        let statements = vec![
+            Stmt::Assign(place(0), Value::SlotMark),
+            Stmt::Assign(
+                place(1),
+                Value::Slot(Operand::SizeOf(ty), Operand::AlignOf(ty)),
+            ),
+            Stmt::Assign(
+                place(2),
+                Value::Slot(Operand::SizeOf(ty), Operand::AlignOf(ty)),
+            ),
+            Stmt::Store(LocalId(1), Operand::U32(73)),
+            Stmt::CopyBytes(read(2), read(1), Operand::SizeOf(ty)),
+            Stmt::Assign(place(3), Value::Load(LocalId(2))),
+            Stmt::SlotRelease(read(0)),
+            Stmt::Return(read(3)),
+            Stmt::Block((0..8).map(StmtId).collect()),
+        ];
+        let f = Function {
+            name: "slots".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: ty,
+            locals: [TypeId(3), ptr, ptr, ty]
+                .into_iter()
+                .enumerate()
+                .map(|(i, ty)| Local {
+                    name: format!("v{i}"),
+                    ty,
+                })
+                .collect(),
+            body: Some(StmtId(8)),
+            statements,
+        };
+        let program = VerifiedProgram::new(
+            Program {
+                types: vec![Type::Bool, Type::Unit, Type::U32, word, Type::Pointer(ty)],
+                functions: vec![f],
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        let opts = Options::default();
+        let input = Prepared::for_roots(program.interface(), &opts, &[0]).unwrap();
+        let requests = UnitRequest::selected(&program, &input).unwrap();
+        assert!(requests[0].uses_slot_stack());
+        assert!(!requests[0].is_materialized());
+        let plan = requests[0].plan().unwrap();
+        let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
+        assert!(unit.program().uses_slot_stack());
+        crate::verify(unit.program(), 1).unwrap();
     }
 
     fn isolated_value(value: Value, result: TypeId, extra: Type) -> Option<Unit> {
