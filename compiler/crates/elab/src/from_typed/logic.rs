@@ -2177,6 +2177,121 @@ pub(super) fn field_var(f: &str) -> String {
     format!("$field::{f}")
 }
 
+/// A trait witness currently being constructed. Only its projections
+/// can be used. Preserve the identity of this dictionary even if a
+/// different type has the same model as Self.
+struct PartialWitness<'t, 'a> {
+    tys: &'t Types<'a>,
+    node: t::NodeId,
+    dict: String,
+    fields: Vec<(c::TmTree, String)>,
+    active: Vec<String>,
+}
+
+impl PartialWitness<'_, '_> {
+    fn specialize<'b>(
+        &mut self,
+        path: &str,
+        args: impl Iterator<Item = &'b c::TmTree>,
+    ) -> R<c::TmTree> {
+        use c::TmTree as T;
+        let Some(def) = self.tys.definition(path) else {
+            return unsupported(self.node, "a helper whose proof is not available yet");
+        };
+        if def.level != 0
+            || !def.holes.is_empty()
+            || def.elided
+            || def.fuel.is_some()
+            || def.recursive
+            || self.active.iter().any(|p| p == path)
+        {
+            return unsupported(self.node, "a helper requiring the complete trait witness");
+        }
+        let mut ty = def.ty.clone();
+        let mut value = def.value.clone();
+        for arg in args {
+            let (T::Pi { body: cod, .. }, T::Lam { body, .. }) = (ty, value) else {
+                return unsupported(self.node, "a helper with an incomplete generic application");
+            };
+            ty = super::holes::instantiate(&cod, arg);
+            value = super::holes::instantiate(&body, arg);
+        }
+        self.active.push(path.to_owned());
+        self.abstract_fields(&mut ty)?;
+        self.abstract_fields(&mut value)?;
+        self.active.pop();
+        Ok(T::LetE {
+            ty: Box::new(ty),
+            value: Box::new(value),
+            body: Box::new(T::Bound { i: 0 }),
+        })
+    }
+
+    fn abstract_fields(&mut self, term: &mut c::TmTree) -> R<()> {
+        use c::TmTree as T;
+        // Projections have only free names, so matching under a binder
+        // needs no index adjustment.
+        if let Some((_, x)) = self.fields.iter().find(|(proj, _)| proj == term) {
+            if let Some(owner) = self
+                .tys
+                .env
+                .members
+                .get(self.tys.d.path_of(self.tys.d.path))
+                && *x == field_var(&owner.name)
+            {
+                let chain = self
+                    .active
+                    .iter()
+                    .map(|path| path.rsplit("::").next().unwrap_or(path))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(super::Unsupported {
+                    node: self.node,
+                    construct: "a circular logical default",
+                    diagnostic: Some(super::SourceError {
+                        file: self.tys.d.file,
+                        code: crate::codes::PROOF_NOT_FOUND.0,
+                        message: super::SourceMessage::Plain(
+                            "this logical default calls itself through helpers",
+                        ),
+                        help: format!(
+                            "The following helpers need this same law: {chain}. Use an independently established law."
+                        ),
+                    }),
+                    internal: false,
+                });
+            }
+            *term = T::Var { x: x.clone() };
+            return Ok(());
+        }
+        // Follow forwarding only to the last incomplete dictionary in
+        // the application spine. All later arguments remain applications.
+        if let T::App { a, .. } = term
+            && matches!(&**a, T::Var {x} if *x == self.dict)
+            && let Some((path, [], args)) = super::search::spine(term)
+        {
+            *term = self.specialize(path, args.into_iter())?;
+            return Ok(());
+        }
+        match term {
+            T::App { f, a } | T::Lam { domain: f, body: a } | T::Pi { domain: f, body: a } => {
+                self.abstract_fields(f)?;
+                self.abstract_fields(a)?;
+            }
+            T::LetE { ty, value, body } => {
+                self.abstract_fields(ty)?;
+                self.abstract_fields(value)?;
+                self.abstract_fields(body)?;
+            }
+            _ if term.any_var(&|x| x == self.dict) => {
+                return unsupported(self.node, "a helper requiring the complete trait witness");
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
 /// The field `at` of `b`, a value of the logical structure `path` at
 /// `args`, by its recursor, whose one minor premise returns that field.
 /// A field whose type names earlier fields has them projected from the
@@ -3721,6 +3836,66 @@ impl Types<'_> {
         }
     }
 
+    /// A default cannot hand a helper a completed implementation of its
+    /// own trait. Specialize a proof helper at its generic arguments and
+    /// replace projections from that missing witness with the corresponding
+    /// fields. The ordinary default check then abstracts the available
+    /// fields, rejects circular uses and submits the proof to the kernel.
+    /// Keep the helper's type as an annotation and all its value arguments
+    /// as applications so even an ignored argument must check.
+    fn partial_proof_helper(
+        &self,
+        node: t::NodeId,
+        path: &str,
+        tr: &str,
+        generic: &[c::TmTree],
+    ) -> R<Option<c::TmTree>> {
+        use c::TmTree as T;
+        let dict = k::dict_name("Self", &self.core_name(tr));
+        if !generic
+            .iter()
+            .any(|g| matches!(g, T::Var { x } if *x == dict))
+        {
+            return Ok(None);
+        }
+        let iface = &self.env.interfaces[tr];
+        let args: Vec<_> = iface
+            .params
+            .iter()
+            .map(|x| T::Var { x: x.clone() })
+            .collect();
+        let laws: Vec<_> = iface
+            .members
+            .iter()
+            .map(|(n, _)| iface.laws.contains(n))
+            .collect();
+        let fields: Vec<_> = iface
+            .members
+            .iter()
+            .enumerate()
+            .map(|(j, (n, _))| {
+                let projection = project_field(
+                    &iface.name,
+                    &iface.params,
+                    &iface.members,
+                    &laws,
+                    &args,
+                    j,
+                    T::Var { x: dict.clone() },
+                );
+                (projection, field_var(n))
+            })
+            .collect();
+        let mut witness = PartialWitness {
+            tys: self,
+            node,
+            dict,
+            fields,
+            active: vec![],
+        };
+        witness.specialize(path, generic.iter()).map(Some)
+    }
+
     /// A call of a logic fn: the application of its definition, named by
     /// its path (`logic.fn`).
     fn logic_call(
@@ -3858,6 +4033,17 @@ impl Types<'_> {
             .get(path)
             .map(|ty| ty.at(s.width_predecessor.is_some()).clone());
         let (args, result) = self.logical_args(e, ty, &generic, callee, args, s)?;
+        if needs.is_empty()
+            && let Some(tr) = s.interface.as_deref()
+            && matches!(self.d.ty(e.ty), t::Ty::Proof(_))
+            && let Some(helper) = self.partial_proof_helper(e.node, path, tr, &generic)?
+        {
+            return Ok(Self::call_at(
+                helper,
+                args.into_iter().skip(generic.len()).collect(),
+                result,
+            ));
+        }
         if needs.is_empty() {
             return Ok(Self::call_at(f, args, result));
         }
