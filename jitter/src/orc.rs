@@ -282,6 +282,7 @@ impl Session {
                 log: s.log.clone(),
                 client,
             });
+            generator.define_memory_helpers()?;
             let dg = LLVMOrcCreateCustomCAPIDefinitionGenerator(
                 generate,
                 Box::into_raw(generator).cast(),
@@ -363,7 +364,32 @@ extern "C" fn generate(
     }
 }
 
+// These are compiler-generated SysV calls. Bind their addresses anew in
+// each image so relocatable objects never depend on a process address.
+// Both import checks use the same list as the linker.
+const MEMORY_HELPERS: [(&str, *const ()); 3] = [
+    ("memcpy", libc::memcpy as *const ()),
+    ("memmove", libc::memmove as *const ()),
+    ("memset", libc::memset as *const ()),
+];
+
+pub(crate) fn is_memory_helper(name: &str) -> bool {
+    MEMORY_HELPERS.iter().any(|&(helper, _)| name == helper)
+}
+
 impl Generator {
+    fn define_memory_helpers(&self) -> Result<()> {
+        let mut pairs = MEMORY_HELPERS.map(|(name, address)| LLVMOrcCSymbolMapPair {
+            Name: self.intern(name),
+            Sym: LLVMJITEvaluatedSymbol {
+                Address: address as u64,
+                Flags: flags(),
+            },
+        });
+        // LLVM takes ownership of the interned names and copies the array.
+        self.define(unsafe { LLVMOrcAbsoluteSymbols(pairs.as_mut_ptr(), pairs.len()) })
+    }
+
     fn intern(&self, name: &str) -> LLVMOrcSymbolStringPoolEntryRef {
         let name = CString::new(name).expect("validated name");
         unsafe { LLVMOrcLLJITMangleAndIntern(self.jit, name.as_ptr()) }
@@ -516,6 +542,23 @@ mod tests {
                 .emit(&self.program.get(name)?, ir.as_bytes())?
                 .into())
         }
+    }
+
+    #[test]
+    fn memory_helpers_are_image_bindings_and_never_request_a_body() -> Result<()> {
+        let resolver = Arc::new(RecordingResolver {
+            program: demo::program(demo::EXAMPLE)?,
+            queries: Mutex::default(),
+        });
+        let session = Session::new(resolver.clone(), failed)?;
+        for (name, address) in MEMORY_HELPERS {
+            assert_eq!(session.lookup(name)?, address as u64);
+        }
+        assert!(!is_memory_helper("memcmp"));
+        assert!(!is_memory_helper("memcpy_extra"));
+        assert!(session.take_names().is_empty());
+        assert!(resolver.queries.lock().unwrap().is_empty());
+        Ok(())
     }
 
     #[test]
