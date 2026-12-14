@@ -1,3 +1,26 @@
+error[P0225]: this implementation of `Iterator` is missing `step`, `within`, `within_start`, `within_step`
+  --> app/main.prvb:6:1
+   |
+ 6 | impl Step for Numbers {
+   | ^^^^^^^^^^^^^^^^^^^^^^ define the missing members here
+  ::: std/iter/iter.prvb:19:14
+   |
+19 |     logic fn step(before: ModelOf<Self>, item: ModelOf<Option<Self::Item>>, after: ModelOf<Self>) -> Prop;
+   |              ---- `Iterator` requires the function `step`
+  ::: std/iter/iter.prvb:20:14
+   |
+20 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
+   |              ------ `Iterator` requires the function `within`
+  ::: std/iter/iter.prvb:21:14
+   |
+21 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
+   |              ------------ `Iterator` requires the function `within_start`
+  ::: std/iter/iter.prvb:22:14
+   |
+22 |     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<Self::Item>>,
+   |              ----------- `Iterator` requires the function `within_step`
+help: provide a definition for `step`, `within`, `within_start`, `within_step` in this implementation
+
 warning[W0002]: the parameter `value` is never used
   --> app/main.prvb:17:26
    |
@@ -73,6 +96,29 @@ error[P0200]: expected `bool`, found `u32`
    |                                                                      ---- annotated as `bool`
    |                                                                             ^^^^^ this is `u32`
 
+error[P0225]: this implementation of `Iterator` is missing `step`, `within`, `within_start`, `within_step`
+  --> app/main.prvb:28:1
+   |
+28 | impl Step for Both {
+   | ^^^^^^^^^^^^^^^^^^^ define the missing members here
+  ::: std/iter/iter.prvb:19:14
+   |
+19 |     logic fn step(before: ModelOf<Self>, item: ModelOf<Option<Self::Item>>, after: ModelOf<Self>) -> Prop;
+   |              ---- `Iterator` requires the function `step`
+  ::: std/iter/iter.prvb:20:14
+   |
+20 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
+   |              ------ `Iterator` requires the function `within`
+  ::: std/iter/iter.prvb:21:14
+   |
+21 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
+   |              ------------ `Iterator` requires the function `within_start`
+  ::: std/iter/iter.prvb:22:14
+   |
+22 |     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<Self::Item>>,
+   |              ----------- `Iterator` requires the function `within_step`
+help: provide a definition for `step`, `within`, `within_start`, `within_step` in this implementation
+
 warning[W0003]: `b` is never used
   --> app/main.prvb:37:58
    |
@@ -145,6 +191,29 @@ error[P0225]: cannot iterate over `I`
 44 | fn unrelated<I: Iterator>(source: I) { for value in source {} }
    |                                                     ^^^^^^ this loop needs an iterator or a value that converts into one
 help: implement `std::iter::Iterator` or `std::iter::Consume` for the loop head
+
+error[P0225]: this implementation of `Iterator` is missing `step`, `within`, `within_start`, `within_step`
+  --> app/main.prvb:50:1
+   |
+50 | impl<T: Enabled> Step for Conditional<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ define the missing members here
+  ::: std/iter/iter.prvb:19:14
+   |
+19 |     logic fn step(before: ModelOf<Self>, item: ModelOf<Option<Self::Item>>, after: ModelOf<Self>) -> Prop;
+   |              ---- `Iterator` requires the function `step`
+  ::: std/iter/iter.prvb:20:14
+   |
+20 |     logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
+   |              ------ `Iterator` requires the function `within`
+  ::: std/iter/iter.prvb:21:14
+   |
+21 |     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
+   |              ------------ `Iterator` requires the function `within_start`
+  ::: std/iter/iter.prvb:22:14
+   |
+22 |     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<Self::Item>>,
+   |              ----------- `Iterator` requires the function `within_step`
+help: provide a definition for `step`, `within`, `within_start`, `within_step` in this implementation
 
 warning[W0003]: `item` is never used
   --> app/main.prvb:55:69
