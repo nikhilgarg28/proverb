@@ -1599,6 +1599,14 @@ def primCases : List TraitCase :=
       (expect := "core.check.prim"),
     prim "an overflowing conversion" (primSig (.convert .overflowing) [.int 32 false false] (.tuple [u8, .bool]))
       (expect := "ok"),
+    prim "a conversion of a char to u32" (primSig (.convert .wrapping) [.char] (.int 32 false false))
+      (expect := "ok"),
+    prim "a conversion of a char to i32" (primSig (.convert .wrapping) [.char] (.int 32 true false))
+      (expect := "ok"),
+    prim "a conversion of a char to u16, which does not hold every scalar value"
+      (primSig (.convert .wrapping) [.char] (.int 16 false false)) (expect := "core.check.prim"),
+    prim "a proved conversion of a char" (primSig (.convert .proved) [.char] (.int 64 false false))
+      (expect := "core.check.prim"),
     prim "a proved addition owing a + b < 2^8" (primSig (.arith .add .proved) [u8, u8] u8 (proofOf sumFits))
       (expect := "ok"),
     prim "a proved addition owing a + b <= 255, which is not the obligation's form"

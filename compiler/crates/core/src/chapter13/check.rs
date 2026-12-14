@@ -4764,6 +4764,16 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
         (I::Neg { mode }, [a]) => {
             result(mode, a, r) && int_of(a).map(|x| x.1) == Some(true) && logicals == proofs(mode)
         }
+        // `c as T` (`text.char`): a `char` converts to an integer type that
+        // holds every scalar value, and never fails.
+        (I::Convert { mode }, [Ty::Char]) => {
+            mode == OpMode::Wrapping
+                && logicals == 0
+                && int_of(r).is_some_and(|(w, s)| {
+                    let bits = if s { w.saturating_sub(1) } else { w };
+                    bits >= 21
+                })
+        }
         (I::Convert { mode }, [a]) => {
             let v = match (mode, r) {
                 (OpMode::Overflowing, Ty::Tuple { elems }) => match elems.as_slice() {

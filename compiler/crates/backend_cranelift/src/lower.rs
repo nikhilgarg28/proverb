@@ -429,7 +429,8 @@ impl Lower<'_, '_> {
     /// An integer converted to another integer type of at most 64 bits.
     fn convert(&mut self, mode: Overflow, v: Value, to: TypeId) -> ir::Value {
         let shape = |t: &Type| match *t {
-            Type::U32 => (32, false),
+            // A `char` converts as the `u32` of its scalar value.
+            Type::U32 | Type::Char => (32, false),
             Type::Integer { bits, signed } => (bits, signed),
             _ => unreachable!("verified conversion"),
         };

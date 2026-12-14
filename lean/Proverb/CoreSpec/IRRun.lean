@@ -379,7 +379,7 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     | _, _ => stuck "a negation of an operand of another type"
   | .convert mode o t => do
     match intType t, ← cell P fr o with
-    | some (w, s), .int x => ofPrim P dest (Prim.convert mode w s x)
+    | some (w, s), .int x | some (w, s), .char x => ofPrim P dest (Prim.convert mode w s x)
     | _, _ => stuck "a conversion of an operand of another type"
   | .call g as => callFn P g (as.map (·, fr))
   | .callPtr o as => do

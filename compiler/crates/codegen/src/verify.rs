@@ -537,7 +537,10 @@ impl Verify<'_> {
                         Some(Type::U32 | Type::Integer { .. })
                     )
                 };
-                if !integer(from) || !integer(*to) {
+                // A `char` converts as the `u32` of its scalar value.
+                let source =
+                    |t: TypeId| integer(t) || matches!(self.p.types.get(t.0), Some(Type::Char));
+                if !source(from) || !integer(*to) {
                     return Err("conversion requires integers".into());
                 }
                 if *mode == Overflow::Flag {

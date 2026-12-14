@@ -498,8 +498,8 @@ fn wide_conversions(p: &Program, out: &mut String) {
         for st in &f.statements {
             if let Stmt::Assign(_, Value::Convert(_, o, to)) = st {
                 let from = match *o {
-                    Operand::Read(ref place) => integer_tag(&p.types[p.place_ty(f, place).0]),
-                    Operand::U32(_) => integer_tag(&Type::U32),
+                    Operand::Read(ref place) => conversion_tag(&p.types[p.place_ty(f, place).0]),
+                    Operand::U32(_) | Operand::Char(_) => integer_tag(&Type::U32),
                     Operand::Integer { bits, signed, .. } => {
                         integer_tag(&Type::Integer { bits, signed })
                     }
@@ -590,6 +590,15 @@ fn wide_conversions(p: &Program, out: &mut String) {
 
 /// The C helper suffix of an integer type: `u32`, `i64`, ...; `U32` is
 /// `u32`.
+/// The integer type a conversion reads its source as: a `char` converts as
+/// the `u32` of its scalar value.
+pub(crate) fn conversion_tag(t: &Type) -> Option<(u32, bool)> {
+    match *t {
+        Type::Char => Some((32, false)),
+        _ => integer_tag(t),
+    }
+}
+
 pub(crate) fn integer_tag(t: &Type) -> Option<(u32, bool)> {
     match *t {
         Type::U32 => Some((32, false)),
@@ -866,8 +875,8 @@ fn integer_helpers(p: &Program, out: &mut String) {
         for st in &f.statements {
             if let Stmt::Assign(_, Value::Convert(_, o, to)) = st {
                 let from = match *o {
-                    Operand::Read(ref place) => integer_tag(&p.types[p.place_ty(f, place).0]),
-                    Operand::U32(_) => integer_tag(&Type::U32),
+                    Operand::Read(ref place) => conversion_tag(&p.types[p.place_ty(f, place).0]),
+                    Operand::U32(_) | Operand::Char(_) => integer_tag(&Type::U32),
                     Operand::Integer { bits, signed, .. } => {
                         integer_tag(&Type::Integer { bits, signed })
                     }
