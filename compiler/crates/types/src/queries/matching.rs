@@ -5,11 +5,7 @@ use super::model::*;
 use super::substitute::Substitution;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Pattern {
-    Variable(usize),
-    Constructor(String, Vec<Pattern>),
-}
+use proverb_unify::{Pattern, overlaps};
 
 pub fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Pattern> {
     let (key, children): (String, Vec<&Ty>) = match t {
@@ -45,48 +41,6 @@ pub fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Patt
             .map(|t| pattern(t, parameters, side))
             .collect::<Option<_>>()?,
     ))
-}
-
-fn chase<'a>(mut p: &'a Pattern, bindings: &'a BTreeMap<usize, Pattern>) -> &'a Pattern {
-    while let Pattern::Variable(v) = p {
-        if let Some(t) = bindings.get(v) {
-            p = t;
-        } else {
-            break;
-        }
-    }
-    p
-}
-fn occurs(v: usize, p: &Pattern, bindings: &BTreeMap<usize, Pattern>) -> bool {
-    match chase(p, bindings) {
-        Pattern::Variable(w) => v == *w,
-        Pattern::Constructor(_, cs) => cs.iter().any(|c| occurs(v, c, bindings)),
-    }
-}
-
-fn overlaps(mut equations: Vec<(Pattern, Pattern)>) -> bool {
-    let mut bindings = BTreeMap::new();
-    while let Some((a, b)) = equations.pop() {
-        let (a, b) = (chase(&a, &bindings), chase(&b, &bindings));
-        if a == b {
-            continue;
-        }
-        match (a, b) {
-            (Pattern::Variable(v), t) | (t, Pattern::Variable(v)) => {
-                if occurs(*v, t, &bindings) {
-                    return false;
-                }
-                bindings.insert(*v, t.clone());
-            }
-            (Pattern::Constructor(a, as_), Pattern::Constructor(b, bs)) => {
-                if a != b || as_.len() != bs.len() {
-                    return false;
-                }
-                equations.extend(as_.iter().cloned().zip(bs.iter().cloned()));
-            }
-        }
-    }
-    true
 }
 
 pub fn check_coherence(impls: &[ImplDecl]) -> Result<(), String> {
