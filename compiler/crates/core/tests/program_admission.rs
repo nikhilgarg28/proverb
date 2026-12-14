@@ -202,9 +202,7 @@ fn cached_library_requires_its_declarations_and_store() {
     assert!(err.to_string().contains("no trait UnknownTrait"), "{err}");
 }
 
-#[test]
-fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
-    let mut st = c::new_store();
+fn two_bool_functions() -> Value {
     let mut p = cycle();
     let mut sig = p["fns"][0][1].clone();
     sig["ret"] = json!({"owned":{"ty":"bool"}});
@@ -216,6 +214,58 @@ fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
     p["erasedFns"] = json!([]);
     p["fns"] = json!([["a", sig], ["b", sig]]);
     p["bodies"] = json!([["a", body], ["b", body]]);
+    p
+}
+
+#[test]
+fn opaque_values_must_pass_admission_before_reusing_their_clients() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+
+    let mut st = c::new_store();
+    let mut local = read(&mut st, two_bool_functions());
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    local.definitions.push(Definition {
+        name: "hidden".into(),
+        r#type: term("Bool"),
+        value: term("Bool.true"),
+        opaque_body: true,
+    });
+    let mut session = c::check::Session::default();
+    for (opaque, value, reuse) in [
+        (true, "Bool.true", false),
+        (true, "Bool.false", true),
+        (true, "True.intro", false),
+        (true, "Bool.true", true),
+        (false, "Bool.true", false),
+        (false, "Bool.false", false),
+        (true, "Bool.false", false),
+    ] {
+        local.definitions[0].opaque_body = opaque;
+        local.definitions[0].value = term(value);
+        let p = local.clone().after(c::prelude());
+        let fresh = c::check::check_program(&mut st, &p);
+        let live = session.check(&mut st, &p, 2);
+        if value == "True.intro" {
+            assert_eq!(live.unwrap_err(), fresh.unwrap_err());
+            continue;
+        }
+        fresh.unwrap();
+        let total = p.bodies.len() + p.erased_fns.len();
+        assert_eq!(live.unwrap(), if reuse { total } else { 0 });
+        assert_eq!(
+            session
+                .changes()
+                .is_some_and(|delta| delta.declarations_reused),
+            reuse
+        );
+    }
+}
+
+#[test]
+fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
+    let mut st = c::new_store();
+    let mut p = two_bool_functions();
     let mut session = c::check::Session::default();
     let check = |st: &mut Store, cache: &mut c::check::Session, p: Value, jobs| {
         let p = read(st, p).after(c::prelude());

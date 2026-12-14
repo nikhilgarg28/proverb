@@ -687,17 +687,20 @@ mod tests {
 
     #[test]
     fn logical_body_edits_refresh_only_the_definition_and_explicit_openers() {
+        use crate::from_typed::FactSearch;
+        let mut checker = c::check::FillingSession::new(FactSearch, None);
         let mut cache = crate::from_typed::ElaborationCache::default();
         let st = &mut c::new_store();
-        for (bound, open, workers, misses) in [
-            (10, true, 1, 4),
-            (11, true, 3, 2),
-            (11, true, 1, 0),
-            (10, true, 2, 2),
+        for (bound, open, workers, misses, retain_checks) in [
+            (10, true, 1, 4, false),
+            (11, true, 3, 2, false),
+            (11, true, 1, 0, true),
+            (10, true, 2, 2, false),
             // Dropping the last opener removes the generated equation.
-            (10, false, 2, 2),
-            (11, false, 3, 1),
-            (11, true, 1, 2),
+            // The subsequent body edit changes only an opaque value.
+            (10, false, 2, 2, false),
+            (11, false, 3, 1, true),
+            (11, true, 1, 2, false),
         ] {
             let opening = if open {
                 "let _k: @(unfold!(p(n))) = h;"
@@ -733,6 +736,12 @@ mod tests {
             let fresh =
                 after_with_workers(st, &env, &own, c::prelude(), 1.into(), ids, None).unwrap();
             assert_eq!(live, fresh);
+            let (mut p, mut control) = (live.0, fresh.0);
+            c::check::check_and_fill(st, &mut control, &FactSearch, None, 1).unwrap();
+            let reused = checker.check_and_fill(st, &mut p, workers).unwrap();
+            assert_eq!(p, control);
+            let all = p.bodies.len() + p.erased_fns.len();
+            assert_eq!(reused, if retain_checks { all } else { 0 });
             assert_eq!(cache.counts(), (4 - misses, misses));
         }
     }
