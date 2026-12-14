@@ -4566,6 +4566,29 @@ struct Arm {
 }
 
 impl Arm {
+    /// First frame in the scope of this edge's proof. An incoming
+    /// proof is already in scope at the start of the branch.
+    fn proof_start(&self, h: t::LocalId) -> usize {
+        let Some(name) = self.changed.get(&h) else {
+            return 0;
+        };
+        self.frames
+            .iter()
+            .rposition(|(_, frame)| match frame {
+                Frame::LetE { x, .. } => x == name,
+                Frame::Join { params, .. } => params.iter().any(|(x, _)| x == name),
+                _ => false,
+            })
+            .map_or(0, |i| i + 1)
+    }
+
+    fn jump_args(&mut self, label: &str) -> Option<&mut Vec<c::LArg>> {
+        match &mut self.tail.0 {
+            c::Stmt::Jump { j, args } if j == label => Some(args),
+            _ => None,
+        }
+    }
+
     fn close(self) -> Closed {
         close(self.frames, self.tail)
     }
@@ -7247,6 +7270,115 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// A proof is about the values at its assignment. If any edge has
+    /// since overwritten a place in the template, carry its former value
+    /// as a logical parameter before the proof. Other places still refer
+    /// to their joined versions. Core checks both arguments on each edge.
+    fn join_kept(
+        &mut self,
+        j: &str,
+        arms: &mut [Arm],
+        params: &mut Vec<(String, c::LogicalTy)>,
+    ) -> R<()> {
+        let updates: BTreeSet<_> = arms
+            .iter()
+            .flat_map(|a| a.changed.keys().copied())
+            .collect();
+        for h in updates {
+            let before = self.local(h);
+            let prop = self.declared_prop(h)?;
+            let reads = prop.holes();
+            let mut previous = BTreeMap::new();
+            for (_, place) in &reads {
+                let Some(place) = place else { continue };
+                if previous.contains_key(place)
+                    || !arms.iter().any(|arm| {
+                        matches!(&arm.tail.0, c::Stmt::Jump { j: target, .. } if target == j)
+                            && arm.frames[arm.proof_start(h)..]
+                                .iter()
+                                .any(|(_, frame)| match frame {
+                                    Frame::Assign { p, .. } => root(p) == Some(place.as_str()),
+                                    Frame::Join { listed, .. } => {
+                                        listed.iter().any(|(x, _)| x == place)
+                                    }
+                                    _ => false,
+                                })
+                    })
+                {
+                    continue;
+                }
+                let Some(i) = self.names.iter().position(|x| x == place) else {
+                    return unsupported(self.at, "a historical proof about a temporary");
+                };
+                let snap = self.tys.snapshot_type(self.at, self.locals[i].ty)?;
+                let ty = match snap {
+                    c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
+                        s: c::tree::shape_id(self.st, &s),
+                    },
+                    _ => c::LogicalTy::Ty {
+                        r#type: self.id(&snap),
+                    },
+                };
+                let past = self.fresh("past");
+                params.push((past.clone(), ty.clone()));
+                previous.insert(place, c::TmTree::Var { x: past });
+                for arm in &mut *arms {
+                    let Some(args) = arm.jump_args(j) else {
+                        continue;
+                    };
+                    let x = self.fresh("saved");
+                    args.push(c::LArg::Term {
+                        t: self.id(&c::TmTree::Var { x: x.clone() }),
+                    });
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    let value = self.id(&c::TmTree::Now {
+                        id,
+                        x: place.clone(),
+                    });
+                    let start = arm.proof_start(h);
+                    arm.frames.insert(
+                        start,
+                        (
+                            self.at,
+                            Frame::LetE {
+                                x,
+                                ty: ty.clone(),
+                                value,
+                            },
+                        ),
+                    );
+                }
+            }
+            let subst: Vec<_> = reads
+                .iter()
+                .filter_map(|(id, x)| Some((*id, previous.get(x.as_ref()?)?.clone())))
+                .collect();
+            let prop = if subst.is_empty() {
+                prop
+            } else {
+                prop.fill(&subst)
+            };
+            for arm in &mut *arms {
+                let x = arm.changed.get(&h).unwrap_or(&before).clone();
+                if let Some(args) = arm.jump_args(j) {
+                    args.push(c::LArg::Term {
+                        t: self.id(&c::TmTree::Var { x }),
+                    });
+                }
+            }
+            let x = self.fresh(&before);
+            params.push((
+                x.clone(),
+                c::LogicalTy::Ty {
+                    r#type: self.id(&prop),
+                },
+            ));
+            self.names[h.0 as usize] = x;
+        }
+        Ok(())
+    }
+
     fn if_(
         &mut self,
         cond: &t::Expr,
@@ -7327,34 +7459,7 @@ impl<'a> Body<'a> {
         self.seg.written.extend(w1.union(&w2).cloned());
         let mut params = self.join_proofs.remove(&j).unwrap_or_default();
         let mut arms = [s1, s2];
-        let updates: BTreeSet<_> = arms
-            .iter()
-            .flat_map(|a| a.changed.keys().copied())
-            .collect();
-        for local in updates {
-            // A path with no assignment passes the incoming proof. Core
-            // checks each argument at that edge's versions of the places.
-            let before = self.local(local);
-            for arm in &mut arms {
-                if let c::Stmt::Jump { j: target, args } = &mut arm.tail.0
-                    && *target == j
-                {
-                    let x = arm.changed.remove(&local).unwrap_or_else(|| before.clone());
-                    args.push(c::LArg::Term {
-                        t: self.id(&c::TmTree::Var { x }),
-                    });
-                }
-            }
-            let prop = self.declared_prop(local)?;
-            let x = self.fresh(&before);
-            params.push((
-                x.clone(),
-                c::LogicalTy::Ty {
-                    r#type: self.id(&prop),
-                },
-            ));
-            self.names[local.0 as usize] = x;
-        }
+        self.join_kept(&j, &mut arms, &mut params)?;
         let [s1, s2] = arms.map(Arm::close);
         let (rest, written) = if let [arrival] = arrivals.as_slice() {
             // A join outside the case forgets the guard. Keep the join

@@ -101,3 +101,9 @@ fn conditional_generic_proofs_execute_with_dictionary_and_specialized_calls() {
         "../../elab/tests/generic-conditional-proofs.prvb"
     ));
 }
+#[test]
+fn historical_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-historical-proofs.prvb"
+    ));
+}

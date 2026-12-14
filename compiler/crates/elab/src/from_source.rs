@@ -634,6 +634,7 @@ mod tests {
         assert!(check_example(text).is_err());
         check_example(&text.replace("n = 1;", "n = 0; p = _;")).unwrap();
         for text in [
+            include_str!("../tests/generic-historical-proofs.prvb"),
             include_str!("../tests/generic-kept-joins.prvb"),
             include_str!("../tests/generic-conditional-proofs.prvb"),
         ] {
