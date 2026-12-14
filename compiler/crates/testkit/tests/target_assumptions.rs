@@ -27,28 +27,11 @@ fn compile(text: &str, target: Target) -> proverb_erase::Program {
 
 #[test]
 fn receiver_snapshot_uses_selected_pointer_width() {
-    fn compile_snapshot(text: &str, target: Target) -> proverb_erase::Program {
-        let resolved = resolve(with_std_for_target(
-            PackageSource::from_example(text),
-            target,
-        ));
-        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-        let checked = proverb_types::check_for_target(&resolved, 1, true, target);
-        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-        let elab = proverb_elab::elaborate(&resolved, &checked, 1);
-        assert!(elab.diags.is_empty(), "{}", elab.render(&resolved));
-        assert_eq!(elab.program.target, Some(target));
-        let checked = proverb_erase::Checked::new(&elab.program).unwrap();
-        let ir = proverb_erase::erase(&checked, 1).unwrap();
-        assert_eq!(ir.target, Some(target));
-        ir
-    }
-
     let source = include_str!("../../elab/tests/snapshot-self-witness.prvb");
     let spelled_wide = source.replace("type Out = Snap<usize>;", "type Out = Snap<u64>;");
     for bits in [32, 64] {
         let target = target(bits);
-        compile_snapshot(source, target);
+        compile(source, target);
         let resolved = resolve(with_std_for_target(
             PackageSource::from_example(&spelled_wide),
             target,
@@ -58,12 +41,7 @@ fn receiver_snapshot_uses_selected_pointer_width() {
         let checked = proverb_types::check_for_target(&resolved, 1, true, target);
         if bits == 64 {
             assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-            let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-            assert!(
-                elaborated.diags.is_empty(),
-                "{}",
-                elaborated.render(&resolved)
-            );
+            compile(&spelled_wide, target);
         } else {
             assert!(checked.render(&resolved).contains("P0200"));
         }
