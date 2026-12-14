@@ -2,7 +2,7 @@
 
 - **Kind:** task
 - **Status:** open
-- **Blocks:** removing legacy comparisons from the source acceptance gate
+- **Blocks:** removing the two exceptions from the source acceptance gate
 - **Rules:** `logic.facts.loop-exit`, `ops.loop.gives`, `values.match.move`, `values.open.join`, `core.check.case`
 
 ## Goal
@@ -46,3 +46,10 @@ the distinct Core rule for a bare tag pattern and an empty binder list.
 Found during comparison of the two source checkers. The migration
 does not change either decided example. The later enum decision was
 implemented in dcd36a2d69.
+
+### 2026-12-14, PR #242
+
+The [driver gate](../compiler/crates/driver/tests/chapter13_rejections.rs)
+now pins both outcomes directly. A compiler-only control checks P0310
+on the use after the match. The decided programs are unchanged. The
+remaining work is to reconcile them in a design PR and check drop counts.
