@@ -5243,8 +5243,9 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
     if verify {
         args.push("--verify-incremental");
     }
-    let comparisons = |stages: &[Value], admitted: usize, erased: usize| {
+    let comparisons = |stages: &[Value], elaborated: usize, admitted: usize, erased: usize| {
         for (name, count) in [
+            ("verify-elaboration", elaborated),
             ("verify-admission", admitted),
             ("verify-erasure", erased),
             ("verify-publication", erased),
@@ -5331,9 +5332,9 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         assert_eq!(done["success"], i == 6, "{events:?}");
         let stages = done["stages"].as_array().unwrap();
         if i == 3 {
-            comparisons(stages, 1, 0);
+            comparisons(stages, 1, 1, 0);
         } else {
-            comparisons(stages, 2, 2);
+            comparisons(stages, 2, 2, 2);
         }
         let counts = |name| counts(stages, name);
         // Raw elaboration is reusable independently of proof admission.
@@ -5420,6 +5421,24 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         }
     }
 
+    // A failed computation stops in elaboration. An edit that only
+    // moves the proof must still report the current source position.
+    for line in [1, 3] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "{}fn check() {{ prove!(false) by compute; }}\n#[test] fn report() {{}}",
+                "\n".repeat(line - 1)
+            ),
+        );
+        let (events, done) = request();
+        assert_eq!(done["success"], false);
+        comparisons(done["stages"].as_array().unwrap(), 1, 0, 0);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["code"], "P0312");
+        assert_eq!(events[0]["primary"]["line"], line);
+    }
+
     // A separate data-only sequence. Changing a scalar may reuse every
     // lowered function, but it must invalidate the published interface.
     for (i, value) in ["37u32", "38u32", "true", "37u32", "42u32"]
@@ -5441,7 +5460,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         let stages = done["stages"].as_array().unwrap();
         assert_eq!(done["success"], value == "42u32", "{events:?}");
         let checked_targets = if value == "true" { 0 } else { 2 };
-        comparisons(stages, checked_targets, checked_targets);
+        comparisons(stages, checked_targets, checked_targets, checked_targets);
         if value == "true" {
             assert!(events.iter().any(|e| e["code"] == "P0200"), "{events:?}");
             assert!(events.iter().all(|e| e.get("event").is_none()));
