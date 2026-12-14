@@ -287,12 +287,11 @@ precedence. Otherwise the driver checks the selected closure before it
 creates an image. Direct calls, unit, boolean, character, signed and unsigned
 integers through 64 bits, and struct and enum values are supported
 for a subset of operations. Internal callbacks can also take or return
-these values. Jitter can read immutable statics by value, including
-individual fields of larger method tables. The image provides the
+these values. Jitter can read and borrow immutable statics, including
+method tables with size, alignment and function entries. The image provides the
 three [memory helpers](../../../jitter/README.md#embedding) used for bulk
-operations. A target with a runtime binding, borrowed static, slot
-stack, explicit abort, assertion
-or other unsupported instruction uses AOT. So does
+operations. A target with a runtime binding, pointer cast, slot stack,
+explicit abort, assertion or other unsupported instruction uses AOT. So does
 `--no-run`. A failure after launch never causes an AOT retry.
 
 Look for `jitter-object` and `jitter-ir` in the timing report.

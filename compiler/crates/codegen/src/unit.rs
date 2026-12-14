@@ -1,6 +1,7 @@
 //! Closed native work items. Numbering is local to an item, in first-use
 //! order. A call or function address imports a name and signature only. Immutable
-//! data read by value can be private to a unit. No data addresses escape.
+//! data can be private to a unit while the closed instruction subset
+//! cannot compare addresses, expose their bits or call external code.
 use super::{Prepared, VerifiedProgram, native_layout};
 use proverb_erase::*;
 use std::borrow::Cow;
@@ -45,6 +46,21 @@ impl UnitRequest {
             return None;
         }
         let mut layouts = vec![None; p.types.len()];
+        // Check each selected initializer once, including tables reached
+        // only through an address or shared argument. Prepared follows
+        // function addresses recursively, even through other tables.
+        for id in input.emitted_statics() {
+            let data = &p.statics[id];
+            eligible_type(data.ty, p, &mut layouts)?;
+            for word in &data.init {
+                match word {
+                    Operand::SizeOf(t) | Operand::AlignOf(t) => eligible_type(*t, p, &mut layouts)?,
+                    Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
+                    o if literal(o) => {}
+                    _ => return None,
+                }
+            }
+        }
         let mut requests = Vec::new();
         for root in input.emitted_functions() {
             let source = &p.functions[root];
@@ -104,6 +120,11 @@ fn eligible_type(
     }
     match p.types[t.0] {
         ref ty if scalar(ty) => {}
+        Type::Pointer(target) => {
+            // A record may contain a pointer to itself.
+            native_layout::layout_for(t, p, layouts).ok()?;
+            return eligible_type(target, p, layouts);
+        }
         Type::FnPtr(ref args, result) => {
             // A signature may mention the record containing this pointer.
             // Its address has a fixed layout independent of the signature.
@@ -136,24 +157,17 @@ fn eligible_body(
     layouts: &mut [Option<native_layout::Layout>],
 ) -> Option<Box<[Type]>> {
     let mut literals = Vec::new();
-    // Only by-value reads can use a private copy. Storage identity would
-    // matter for address operations. Shared or mutable arguments, case
-    // places and destinations below still require locals.
+    // Verified primitives cannot observe pointer identity. Preserve
+    // that restriction for private immutable tables. The selected image
+    // has no foreign calls and its entry exchanges only a scalar report.
     let mut operand = |o: &Operand| match o {
-        Operand::Read(Place {
-            root: Root::Static(id),
-            ..
-        }) => {
-            let data = &p.statics[*id];
-            eligible_type(data.ty, p, layouts)?;
-            data.init
-                .iter()
-                .all(|o| match o {
-                    // The verified field type already carries the signature.
-                    Operand::Function(id) => p.functions[*id].linkage.is_internal(),
-                    _ => literal(o),
-                })
-                .then_some(())
+        Operand::SizeOf(t) | Operand::AlignOf(t) => {
+            eligible_type(*t, p, layouts)?;
+            let word = p.usize_type();
+            if !literals.contains(&word) {
+                literals.push(word);
+            }
+            Some(())
         }
         Operand::Read(_) => Some(()),
         Operand::Function(id) => {
@@ -201,11 +215,13 @@ fn eligible_body(
                         for a in args {
                             match a {
                                 Arg::Value(o) => operand(o)?,
-                                Arg::Shared(place) | Arg::Mutable(place) => local(place)?,
+                                Arg::Shared(_) => {}
+                                Arg::Mutable(place) => local(place)?,
                             }
                         }
                     }
                     Value::Use(o) | Value::Not(o) => operand(o)?,
+                    Value::Address(_) | Value::Load(_) => {}
                     Value::Prim(op, overflow, a, b)
                         if op.is_comparison()
                             || matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor)
@@ -443,8 +459,10 @@ impl Localize<'_> {
         let mut data = self.source.statics[id].clone();
         data.ty = self.ty(data.ty)?;
         for o in &mut data.init {
-            if let Operand::Function(id) = o {
-                *id = self.import(*id)?;
+            match o {
+                Operand::Function(id) => *id = self.import(*id)?,
+                Operand::SizeOf(t) | Operand::AlignOf(t) => *t = self.ty(*t)?,
+                _ => {}
             }
         }
         let index = self.output.statics.len();
@@ -489,11 +507,15 @@ impl Localize<'_> {
     /// signature into this unit's numbering. Children precede pointers.
     fn intern_literal(&mut self, t: &Type) -> Option<usize> {
         let mut t = t.clone();
-        if let Type::FnPtr(params, result) = &mut t {
-            for (_, ty) in params {
-                *ty = self.ty(*ty)?;
+        match &mut t {
+            Type::Pointer(ty) => *ty = self.ty(*ty)?,
+            Type::FnPtr(params, result) => {
+                for (_, ty) in params {
+                    *ty = self.ty(*ty)?;
+                }
+                *result = self.ty(*result)?;
             }
-            *result = self.ty(*result)?;
+            _ => {}
         }
         let types = &mut self.output.types;
         Some(types.iter().position(|item| *item == t).unwrap_or_else(|| {
@@ -512,7 +534,9 @@ impl Localize<'_> {
             Type::Bool => 1,
             Type::U32 => 2,
             Type::Char => 3,
-            Type::Integer { .. } | Type::FnPtr(..) => self.intern_literal(original)?,
+            Type::Integer { .. } | Type::Pointer(_) | Type::FnPtr(..) => {
+                self.intern_literal(original)?
+            }
             Type::Struct(_) | Type::Enum(_) => self.output.types.len(),
             _ => return None,
         };
@@ -866,15 +890,75 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_projected_method_table_can_also_be_copied_as_a_whole() {
-        let caller = indirect(false, 3);
-        let p = &caller.source;
+    fn witness(shift: bool, bits: u32) -> UnitRequest {
+        let request = indirect(shift, 3);
+        let mut p = (*request.source).clone();
         let table = p.statics[0].ty;
-        let mut layouts = vec![None; p.types.len()];
-        eligible_type(table, p, &mut layouts).unwrap();
-        assert_eq!(layouts[table.0].as_ref().unwrap().size, 24);
-        eligible_type(table, p, &mut layouts).unwrap();
+        let word = TypeId(p.types.len());
+        p.types.push(p.usize_type());
+        let measured = TypeId(p.types.len());
+        p.types.push(Type::Integer { bits, signed: true });
+        for field in &mut p.structs[0].fields[..2] {
+            field.ty = word;
+        }
+        p.statics[0].init[0] = Operand::SizeOf(measured);
+        p.statics[0].init[1] = Operand::AlignOf(measured);
+        let ptr = TypeId(p.types.len());
+        p.types.push(Type::Pointer(table));
+        let f = &mut p.functions[request.root];
+        let borrow = Place::local(LocalId(f.locals.len()));
+        f.locals.push(Local {
+            name: "record".into(),
+            ty: ptr,
+        });
+        f.statements[0] = Stmt::Assign(
+            Place::local(LocalId(0)),
+            Value::CallPtr(Operand::Read(borrow.clone().deref().field(2)), vec![]),
+        );
+        f.statements
+            .insert(0, Stmt::Assign(borrow, Value::Address(Place::static_(0))));
+        f.statements[3] = Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]);
+        f.body = Some(StmtId(3));
+        let program = VerifiedProgram::new(p, 1).unwrap();
+        let options = Options::default();
+        let input = Prepared::for_roots(program.interface(), &options, &[request.root]).unwrap();
+        UnitRequest::selected(&program, &input)
+            .unwrap()
+            .pop()
+            .unwrap()
+    }
+
+    #[test]
+    fn witness_relocates_layout_words_and_a_function_behind_a_pointer() {
+        let initial = witness(false, 16);
+        let shifted = witness(true, 16);
+        let changed = witness(false, 64);
+        let plan = initial.plan().unwrap();
+        let bytes = plan.pack().unwrap();
+        assert_eq!(bytes, shifted.plan().unwrap().pack().unwrap());
+        assert_ne!(plan.fingerprint(), changed.plan().unwrap().fingerprint());
+        assert!(changed.plan().unwrap().unpack(&bytes).is_err());
+        let unit = shifted.plan().unwrap().unpack(&bytes).unwrap();
+        let p = unit.program();
+        crate::verify(p, 1).unwrap();
+        let data = &p.statics[0];
+        let Operand::SizeOf(t) = data.init[0] else {
+            panic!()
+        };
+        assert_eq!(
+            p.types[t.0],
+            Type::Integer {
+                bits: 16,
+                signed: true
+            }
+        );
+        assert_eq!(data.init[1], Operand::AlignOf(t));
+        assert_eq!(data.init[2], Operand::Function(1));
+        assert_eq!(p.functions[1].name, "leaf");
+        assert_eq!(
+            p.types[p.functions[0].locals[1].ty.0],
+            Type::Pointer(data.ty)
+        );
     }
 
     #[test]
