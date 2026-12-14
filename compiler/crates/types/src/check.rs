@@ -39,6 +39,10 @@ pub(crate) enum Suffix {
     Float(u8),
 }
 
+pub(crate) fn text_literal(token: &str) -> bool {
+    token.starts_with('"') || token.starts_with("r\"")
+}
+
 /// Keep the suffix even when the magnitude exceeds u128, so the range
 /// diagnostic can name the written type.
 fn integer_literal(text: &str) -> Option<(Option<u128>, Option<Suffix>)> {
@@ -4719,7 +4723,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match e.kind() {
             K::Lit => e.child(K::Str).is_some_and(|token| {
                 let text = token.text(self.text);
-                text.starts_with('"') || text.starts_with("r\"")
+                text_literal(text)
             }),
             K::PathExpr | K::FieldExpr | K::IndexExpr => true,
             // `e # (p)` is `e`, given what it needs
@@ -5845,7 +5849,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if text.starts_with("b\"") {
                     let u8_ty = self.mk(Kind::Int(IntTy::U8));
                     self.mk(Kind::Slice(u8_ty))
-                } else if text.starts_with('"') || text.starts_with("r\"") {
+                } else if text_literal(text) {
                     self.mk(Kind::Str)
                 } else {
                     // a C string, `c".."`: the library's type
