@@ -728,6 +728,30 @@ fn check() {
     }
 
     #[test]
+    fn logical_associated_outputs_follow_the_selected_witness() {
+        check_example(
+            r#"
+trait Family {
+    type Out: Logical;
+    logic fn lift(a: Nat) -> Out;
+}
+impl Family for u32 {
+    type Out = bool;
+    logic fn lift(a: Nat) -> Self::Out { true }
+}
+impl Family for u64 {
+    type Out = Nat;
+    logic fn lift(a: Nat) -> Nat { a }
+}
+logic fn convert<T: Family>(a: Nat) -> <T as Family>::Out { T::lift(a) }
+logic fn flag(a: Nat) -> bool { convert<u32>(a) }
+logic fn count(a: Nat) -> Nat { convert<u64>(a) }
+"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn a_law_can_call_another_member_inside_a_predicate() {
         check_example(r#"
 trait Test {
