@@ -2727,6 +2727,13 @@ impl<'a> Emit<'a> {
             },
             // a call of a logic function in run-time code, a lemma's
             // included, is logical code: its value is a term or a proof
+            K::CallExpr | K::MethodCall if self.body.float_bits.contains_key(&n.index()) => {
+                let operand = self.node(self.body.float_bits[&n.index()]);
+                t::ExprKind::Cast {
+                    value: Box::new(self.value(operand)?),
+                    proof: None,
+                }
+            }
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr | K::MethodCall if self.calls_logic_fn(n) => {
                 let was = std::mem::replace(&mut self.logic, true);

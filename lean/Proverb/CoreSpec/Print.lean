@@ -343,6 +343,7 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .shl => "shl" | .shr => "shr" | .and => "and" | .or => "or" | .xor => "xor") ++ " " ++ opMode m
   | .cmp op => match op with
       | .eq => "eq" | .ne => "ne" | .lt => "lt" | .le => "le" | .gt => "gt" | .ge => "ge"
+  | .floatBits => "float_bits"
   | .not => "not"
   | .neg m => "neg " ++ opMode m
   | .convert m => "convert " ++ opMode m

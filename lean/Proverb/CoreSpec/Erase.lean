@@ -259,6 +259,7 @@ inductive IValue where
   | not (o : IOperand)
   | neg (mode : IOverflow) (o : IOperand)
   /-- A conversion to an integer type. -/
+  | floatBits (o : IOperand)
   | convert (mode : IOverflow) (o : IOperand) (t : IType)
   | call (f : String) (args : List IArg)
   | callPtr (o : IOperand) (args : List IArg)
@@ -1828,6 +1829,7 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
       let op := match op with
         | .eq => IOp.eq | .ne => .ne | .lt => .lt | .le => .le | .gt => .gt | .ge => .ge
       pure (.prim op .checked a b)
+    | .floatBits, [a] => pure (.floatBits a)
     | .not, [a] => pure (.not a)
     | .neg mode, [a] => pure (.neg (mode.mode flag) a)
     -- `drop<T>` (`core.ctx.drop`) at the type erasure instantiates: the
@@ -3400,6 +3402,7 @@ def IValue.json : IValue → Json
   | .range p lo hi => tagged "range" (arr [p.json, lo.json, hi.json])
   | .len p b => tagged "len" (arr [p.json, toJson b])
   | .prim op m a b => tagged "prim" (arr [toJson op.name, toJson m.name, a.json, b.json])
+  | .floatBits o => tagged "floatBits" o.json
   | .not o => tagged "not" o.json
   | .count op o =>
     let op := match op with | .ones => "ones" | .leadingZeros => "leadingZeros" | .trailingZeros => "trailingZeros"

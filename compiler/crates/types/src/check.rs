@@ -297,6 +297,8 @@ pub struct Body {
     pub implementations: Vec<ImplId>,
     /// Opaque argument positions fixed before unifying the call's result.
     pub call_input_indices: FastMap<u32, Vec<usize>>,
+    /// Built-in bit conversions, indexed by call with their single operand.
+    pub float_bits: FastMap<u32, u32>,
     pub lends: FastMap<u32, Lending>,
     /// The expressions of logical code whose `bool` value stands where a
     /// proposition is expected, and is the proposition `b === true`
@@ -540,6 +542,7 @@ struct Fcx<'c, 'r> {
     /// body's tail and a `return`'s value (`fn.contract.return`)
     return_tails: Vec<u32>,
     call_input_indices: FastMap<u32, Vec<usize>>,
+    float_bits: FastMap<u32, u32>,
     lends: FastMap<u32, Lending>,
     /// where a `bool` stands for a proposition
     props: Vec<u32>,
@@ -817,6 +820,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             exit_tails: Vec::new(),
             return_tails: Vec::new(),
             call_input_indices: FastMap::default(),
+            float_bits: FastMap::default(),
             lends: FastMap::default(),
             props: Vec::new(),
             to_nat: Vec::new(),
@@ -3646,6 +3650,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 calls,
                 implementations,
                 call_input_indices: self.call_input_indices,
+                float_bits: self.float_bits,
                 lends: self.lends,
                 props: {
                     let mut props = self.props;
@@ -6489,6 +6494,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     };
                     let bits_ty = self.mk(Kind::Int(int));
                     self.payload_args(n, &args, &[bits_ty], "`from_bits`", None);
+                    if let [arg] = args.as_slice() {
+                        self.float_bits.insert(n.index(), arg.index());
+                    }
                     return self.mk(Kind::Float(width));
                 }
                 if let Some(t) = std_name(base).and_then(|(name, _, _)| IntTy::from_name(name)) {
@@ -8066,6 +8074,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.mk(Kind::Int(IntTy::Usize))
             }
             Kind::Float(w) if name == "to_bits" => {
+                self.float_bits.insert(n.index(), recv.index());
                 self.payload_args(n, &args, &[], "`to_bits`", None);
                 self.mk(Kind::Int(if w == 32 { IntTy::U32 } else { IntTy::U64 }))
             }
