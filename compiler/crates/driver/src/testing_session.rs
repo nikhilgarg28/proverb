@@ -3,7 +3,7 @@
 use super::{HarnessOptions, Options, Test, Timings, backend_error, publish_reports};
 use crate::pipeline::{self, Chapter13, Metadata, Result};
 use proverb_codegen::VerifiedProgram;
-use proverb_core::chapter13::check::FillingSession;
+use proverb_core::chapter13::{self as core13, check::FillingSession};
 use proverb_elab::from_typed::FactSearch;
 use proverb_erase::chapter13::{LiveSession, Revision};
 use proverb_sysroot::Library;
@@ -41,6 +41,10 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
         }
         let mut timings = Timings::new();
         let result = super::run(options, flags, &mut timings, Some(&mut live));
+        // Never carry a suspect session forward after a failed comparison.
+        if result.as_ref().is_err_and(|failure| failure.code == 906) {
+            live.targets.clear();
+        }
         let success = matches!(result, Ok(true));
         last = super::finish(options, &timings, result);
         let mut event = serde_json::json!({
@@ -125,6 +129,14 @@ struct Published {
     verified: VerifiedProgram,
 }
 
+fn mismatch(stage: &str) -> pipeline::Failure {
+    pipeline::Failure::new(
+        906,
+        format!("the incremental {stage} differs from a fresh check"),
+        "This is a compiler bug. Please report the program and the sequence of edits.",
+    )
+}
+
 impl Target<'_> {
     pub(super) fn check(
         &mut self,
@@ -157,11 +169,40 @@ impl Target<'_> {
             schedule,
             identity: &|name| identities.get(name).copied(),
         };
-        let admitted = timings
-            .measure("chapter13-check", || {
-                self.live.check_and_fill(st, program, plan)
+        // Check the same unfilled input serially without the session. Both
+        // runs intern into the same store, so proof terms compare by ID.
+        let reference = options.verify_incremental.then(|| {
+            timings.measure("verify-admission", || {
+                let mut fresh = program.clone();
+                core13::check::check_and_fill(
+                    st,
+                    &mut fresh,
+                    &FactSearch,
+                    source.library_kernel.as_deref(),
+                    1,
+                )
+                .map(|()| fresh)
             })
-            .map_err(|e| crate::build::chapter13_rejection(source, loaded, options, &e))?;
+        });
+        let result = timings.measure("chapter13-check", || {
+            self.live.check_and_fill(st, program, plan)
+        });
+        if let Some(reference) = reference {
+            // CoreError equality compares the model fields. The optional
+            // source diagnostic hint also affects the observable result.
+            let same = match (&result, reference) {
+                (Ok(actual), Ok(expected)) => actual.checked().program() == &expected,
+                (Err(actual), Err(expected)) => {
+                    actual == &expected && actual.cause == expected.cause
+                }
+                _ => false,
+            };
+            if !same {
+                return Err(mismatch("proof result"));
+            }
+        }
+        let admitted =
+            result.map_err(|e| crate::build::chapter13_rejection(source, loaded, options, &e))?;
         if let Some(requests) = &source.requests {
             timings.stages.push(serde_json::json!({
                 "stage": "priority-dispatch", "ms": 0.0, "jobs": requests.dispatched()
@@ -177,11 +218,27 @@ impl Target<'_> {
         );
         crate::build::chapter13_warnings(source, loaded, options, admitted.checked())?;
         validate(admitted.checked().program())?;
-        let revision = timings
-            .measure("test-erase", || {
-                admitted.erase(options.target, options.specialization(), options.threads)
+        // Compare the complete linked program before publication. The
+        // reference independently discovers, lowers and links every instance.
+        let reference = options.verify_incremental.then(|| {
+            timings.measure("verify-erasure", || {
+                proverb_erase::chapter13::erase_with(
+                    admitted.checked(),
+                    options.target,
+                    options.specialization(),
+                    1,
+                )
             })
-            .map_err(|e| backend_error(e.to_string()))?;
+        });
+        let result = timings.measure("test-erase", || {
+            admitted.erase(options.target, options.specialization(), options.threads)
+        });
+        if let Some(expected) = &reference
+            && result.as_ref().map(|rev| rev.ir().as_ref()) != expected.as_ref()
+        {
+            return Err(mismatch("runtime program"));
+        }
+        let revision = result.map_err(|e| backend_error(e.to_string()))?;
         timings.reuse(
             "erased-instance",
             revision.retained_instances,
@@ -196,6 +253,17 @@ impl Target<'_> {
             )
         })?;
         timings.reuse("verified-interface", usize::from(hit), usize::from(!hit));
+        if let Some(Ok(mut fresh)) = reference {
+            timings.measure("verify-publication", || {
+                publish_reports(&mut fresh, &loaded.tests)?;
+                if verified.interface().program() != &fresh
+                    || proverb_codegen::Interface::new(&fresh, 1).is_err()
+                {
+                    return Err(mismatch("published test program"));
+                }
+                Ok(())
+            })?;
+        }
         Ok(verified)
     }
 }

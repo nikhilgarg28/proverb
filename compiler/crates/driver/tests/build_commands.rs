@@ -5237,6 +5237,25 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
     if persistent {
         args.push("report");
     }
+    // Check both targets against the serial implementation during eager
+    // and persistent runs. The memory-only runner exercises the default.
+    let verify = !jitter || persistent;
+    if verify {
+        args.push("--verify-incremental");
+    }
+    let comparisons = |stages: &[Value], admitted: usize, erased: usize| {
+        for (name, count) in [
+            ("verify-admission", admitted),
+            ("verify-erasure", erased),
+            ("verify-publication", erased),
+        ] {
+            assert_eq!(
+                stages.iter().filter(|e| e["stage"] == name).count(),
+                if verify { count } else { 0 },
+                "{name}: {stages:?}"
+            );
+        }
+    };
     let log = w.0.join("stderr");
     let mut command = w.command(&args);
     if persistent {
@@ -5311,6 +5330,11 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         assert_eq!(done["revision"], i + 1);
         assert_eq!(done["success"], i == 6, "{events:?}");
         let stages = done["stages"].as_array().unwrap();
+        if i == 3 {
+            comparisons(stages, 1, 0);
+        } else {
+            comparisons(stages, 2, 2);
+        }
         let counts = |name| counts(stages, name);
         // Raw elaboration is reusable independently of proof admission.
         // Only production reached elaboration for the rejected edit, so
@@ -5416,6 +5440,8 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         let (events, done) = request();
         let stages = done["stages"].as_array().unwrap();
         assert_eq!(done["success"], value == "42u32", "{events:?}");
+        let checked_targets = if value == "true" { 0 } else { 2 };
+        comparisons(stages, checked_targets, checked_targets);
         if value == "true" {
             assert!(events.iter().any(|e| e["code"] == "P0200"), "{events:?}");
             assert!(events.iter().all(|e| e.get("event").is_none()));
