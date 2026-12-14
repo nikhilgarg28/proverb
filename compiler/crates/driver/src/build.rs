@@ -30,6 +30,21 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "this value is no longer available on every path",
             "Use the value before moving it, borrow it instead, or replace it before this use.",
         ),
+        Some(Cause::PartlyMoved) => Failure::new(
+            304,
+            "this value is missing a field that was moved out",
+            "Replace the missing field before using the whole value, or use the remaining fields separately.",
+        ),
+        Some(Cause::InconsistentMove) => Failure::new(
+            305,
+            "the paths reaching this point disagree about which values have been moved",
+            "Move the same values on every path, or replace them before the paths meet.",
+        ),
+        Some(Cause::IncompleteReturn) => Failure::new(
+            306,
+            "a mutable argument is missing a value when this function returns",
+            "Replace the moved value on every path before returning to the caller.",
+        ),
         Some(Cause::AliasIncomplete) => Failure::new(
             309,
             "the borrowed place is missing a value when the alias ends",
