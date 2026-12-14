@@ -7137,6 +7137,28 @@ fn main() -> u32 {
 }
 
 #[test]
+fn partial_values_full_views_preserve_an_untouched_element_inside_the_loan() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::{Slot, get_mut};
+fn main() -> u32 {
+    let mut s = [Slot::Full(3u32), Slot::Full(4u32), Slot::Full(6u32), Slot::Full(2u32)];
+    { let a = &mut get_mut<[Slot<u32>], [u32]>(&mut s[1..3]); a[1] = 11; }
+    let _p: @(s[1] === Slot::Full(4)) = _;
+    12
+}
+"#;
+    w.write("inside.prvb", program);
+    success(w.run(&["check", "inside.prvb", "--chapter13"]));
+    w.write("inside.prvb", program.replace("Full(4)", "Full(11)"));
+    let out = w.run(&["check", "inside.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
 fn partial_values_full_views_preserve_both_sides_of_a_mutable_range() {
     let w = Workspace::new();
     let program = r#"use std::partial::{Slot, get_mut};

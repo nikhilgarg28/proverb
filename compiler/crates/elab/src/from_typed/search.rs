@@ -1288,6 +1288,45 @@ fn bounded_payload(
     let [_, T::Model { t, .. }, _] = args.as_slice() else {
         return None;
     };
+    // A disjoint write can leave a read of the initial view in the
+    // replacement. Recover the original slot at that index using the
+    // entry equation, before applying the model. Do not infer a storage
+    // equation from equality of models.
+    if let T::Variant { values, .. } = &**t
+        && let [value] = values.as_slice()
+        && let Some(("List.get", _, parts)) = spine(value)
+        && let [_, _, index, _] = parts.as_slice()
+    {
+        for (x, ty) in l.iter().rev() {
+            let Some(id) = prop_id(ty) else { continue };
+            let (head, _) = mk::spine(st, id);
+            if mk::as_const(st, head) != Some("And") {
+                continue;
+            }
+            let conjunction = c::tree::tree(st, id);
+            let Some(("And", _, facts)) = spine(&conjunction) else {
+                continue;
+            };
+            let [length, _] = facts.as_slice() else {
+                continue;
+            };
+            let Some(("Eq", [1], sides)) = spine(length) else {
+                continue;
+            };
+            let [_, n, _] = sides.as_slice() else {
+                continue;
+            };
+            let Some(in_bounds) =
+                bound_proof(k, st, l, &c::tree::nat_lt((*index).clone(), (*n).clone()))
+            else {
+                continue;
+            };
+            if let Some(proof) = slice_payload(k, st, l, goal, (t, index, &in_bounds), x, id) {
+                return Some(proof);
+            }
+        }
+        return None;
+    }
     let ("List.get", _, args) = spine(t)? else {
         return None;
     };
@@ -1387,14 +1426,26 @@ fn slice_payload(
     let [ty, lhs, rhs] = args[..] else {
         return None;
     };
-    if !matches!(rhs, T::Variant { .. }) || !same(k, st, l, lhs, read) {
+    if !matches!(rhs, T::Variant { .. }) {
         return None;
     }
-    let target = instantiate(&abstract_term(goal, read, 0)?, rhs);
-    let p = reflexivity(k, st, l, &target)
-        .or_else(|| super::arrays::after_write(&target, &mut |g| solve_t(k, st, l, &g)))?;
     let fact = apps(part("And.right"), [index.clone(), bound.clone(), h]);
-    let proof = transport(ty, read, rhs, &fact, abstract_term(goal, read, 1)?, p);
+    let proof = if matches!(read, T::Variant { .. }) {
+        if !same(k, st, l, rhs, read) {
+            return None;
+        }
+        let target = instantiate(&abstract_term(goal, read, 0)?, lhs);
+        let p = reflexivity(k, st, l, &target)?;
+        forward(ty, lhs, rhs, &fact, abstract_term(goal, read, 1)?, p)
+    } else {
+        if !same(k, st, l, lhs, read) {
+            return None;
+        }
+        let target = instantiate(&abstract_term(goal, read, 0)?, rhs);
+        let p = reflexivity(k, st, l, &target)
+            .or_else(|| super::arrays::after_write(&target, &mut |g| solve_t(k, st, l, &g)))?;
+        transport(ty, read, rhs, &fact, abstract_term(goal, read, 1)?, p)
+    };
     let wanted = prop(st, goal);
     has_type(k, st, l, &proof, &wanted).then_some(proof)
 }

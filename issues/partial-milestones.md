@@ -16,6 +16,10 @@ conversion. The caller cannot supply a representation witness.
 
 ### Structural conversion
 
+- [ ] Resolve the privacy fixture in the design draft. The current
+  parser rejects `pub(mod)` with P0010 before testing private access.
+  Preserve the P0204 expectation for a client accessing a private
+  field. The build tests use a child module to exercise this rule.
 - [x] Check the standard slot, identity, fixed tuple and array cases and
   designated product companions in checked source.
 - [x] Derive generic named products with nested companions in the same
@@ -98,7 +102,7 @@ conversion. The caller cannot supply a representation witness.
   parameter. Support reads of concrete subranges with a nonzero start.
 - [x] Recover parent reads and takes after a mutable subrange loan.
   Check the exact updated slot and untouched slots on both sides.
-- [ ] Prove the exact value of an untouched element inside the borrowed
+- [x] Prove the exact value of an untouched element inside the borrowed
   interval. Retain the distinction between slot snapshots and models.
 - [x] Forward a private field accessor through its borrowed argument
   on Cranelift. Keep effects and independent compilation boundaries.
@@ -768,3 +772,18 @@ after for an ordinary range write, and 2,264 and 2,014 ms for the
 quantified slice parameter. The samples varied too much to infer
 a speedup. The new four-element check with three exact parent equations
 and three reads took 34.0 seconds of CPU. That proof cost remains open.
+
+### 2026-12-14, unchanged elements inside the loan
+
+After a write to the second element of a two-element loan, a read
+of the first can still refer to the loan's initial snapshot. The
+compiler uses the original pointwise payload equation to recover
+that element of the parent. It proves equality of snapshots before
+projecting to models. With the parent initially containing 3, 4, 6
+and 2, writing 11 through the second position of the 1..3 slice
+preserved 4 at parent index 1. Claiming 11 there failed with P0312.
+
+The four positive and four negative single-file examples for RFC
+0075 had the intended verdicts and rejection codes. The separate
+privacy fixture uses obsolete syntax. The cross-module driver tests
+reject private construction and private companion access.
