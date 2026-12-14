@@ -4964,6 +4964,64 @@ fn chapter13_generic_length_proofs_distinguish_const_binders() {
 }
 
 #[test]
+fn index_and_range_need_bounds_proofs() {
+    let w = Workspace::new();
+    for (source, access) in [
+        ("fn f(a: &[u32], i: usize) -> u32 { a[i] }", "a[i]"),
+        (
+            "fn f() -> u32 { let a = [10u32, 20]; a[4294967296] }",
+            "a[4294967296]",
+        ),
+        (
+            "fn size(a: &[u32]) -> usize { a.len() } fn f(a: &[u32], i: usize) -> usize { size(&a[..i]) }",
+            "a[..i]",
+        ),
+        (
+            "fn f(a: &[u32], i: usize, j: usize) -> u32 needs(@(i < a.len())) { let x = a[i]; let y = a[j]; x + y }",
+            "a[j]",
+        ),
+    ] {
+        w.write("main.prvb", source);
+        let out = w.run(&["check", "--loose", "main.prvb"]);
+        let rendered = text(&out);
+        assert!(
+            !out.status.success() && rendered.contains("P0312"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(&format!("cannot prove that `{access}` is in bounds")),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("a bounds proof is needed here"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(&format!("main.prvb:1:{}", source.find(access).unwrap() + 1)),
+            "{rendered}"
+        );
+    }
+}
+
+#[test]
+fn a_bounds_failure_does_not_label_other_accesses() {
+    // i < len entails 0 < len. The only missing proof is now the addition.
+    let w = Workspace::new();
+    w.write("main.prvb", "fn f(a: &[u32], i: usize) -> u32 needs(@(i < a.len())) { let x = a[i]; let y = a[0]; x + y }");
+    let out = w.run(&["check", "--loose", "main.prvb"]);
+    let rendered = text(&out);
+    assert!(
+        !out.status.success() && rendered.contains("P0312"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("cannot prove `a + b < pow2(32)`"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("a bounds proof"), "{rendered}");
+}
+
+#[test]
 fn chapter13_slice_ranges_check_the_written_bounds() {
     let w = Workspace::new();
     let args = ["check", "--loose", "main.prvb"];

@@ -58,6 +58,10 @@ impl SourceFile {
         proverb_syntax::lex::string_value(note.text(&self.text))
     }
 
+    pub fn text_of(&self, node: u32) -> &str {
+        self.tree.node(node).text(&self.text)
+    }
+
     /// Where the node `node` of the file is.
     pub fn span_of(&self, node: u32) -> proverb_syntax::Span {
         self.tree.node(node).span()

@@ -443,6 +443,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         Ok(out)
     }
 
+    fn bounds_proof(&mut self, s: &State, proof: &Tm, want: &LogicalTy) -> Chk<Tm> {
+        self.term_here(s, proof, want).map_err(|err| {
+            // A subgoal inside an explicit proof need not itself be a bound.
+            if err.rule == Rule::ElabHole
+                && let View::Hole { id } = self.st.tm_view(*proof)
+            {
+                return err.because(Cause::MissingBounds(id));
+            }
+            err
+        })
+    }
+
     /// A term written where a term of type `a` is wanted, with its current
     /// values filled in and, when it is a hole, the proof found for it
     /// (`elab.hole`). Whether it checks is left to the caller.
@@ -1194,7 +1206,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 let i = k.index_model(self.st, iw, &i);
                 let want = k.in_bounds(self.st, &i, &n);
-                let proof = self.term_here(s, proof, &want)?;
+                let proof = self.bounds_proof(s, proof, &want)?;
                 need!(
                     k.has_type(self.st, &s.logic, &proof, &want),
                     Rule::CheckElement,
@@ -1236,7 +1248,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     k.index_model(self.st, iw, &hi),
                 );
                 let want = k.range_in(self.st, &lo, &hi, &n);
-                let proof = self.term_here(s, proof, &want)?;
+                let proof = self.bounds_proof(s, proof, &want)?;
                 need!(
                     k.has_type(self.st, &s.logic, &proof, &want),
                     Rule::CheckElement,
