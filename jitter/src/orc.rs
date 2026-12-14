@@ -248,6 +248,13 @@ impl Session {
         client: Arc<dyn Resolver>,
         failure: extern "C" fn(u64) -> u64,
     ) -> Result<Self> {
+        Self::with_runtime(client, failure, None)
+    }
+    pub(crate) fn with_runtime(
+        client: Arc<dyn Resolver>,
+        failure: extern "C" fn(u64) -> u64,
+        abort: Option<extern "C" fn(u64) -> !>,
+    ) -> Result<Self> {
         initialize();
         unsafe {
             let mut jit = null_mut();
@@ -282,7 +289,7 @@ impl Session {
                 log: s.log.clone(),
                 client,
             });
-            generator.define_memory_helpers()?;
+            generator.define_runtime(abort)?;
             let dg = LLVMOrcCreateCustomCAPIDefinitionGenerator(
                 generate,
                 Box::into_raw(generator).cast(),
@@ -373,19 +380,27 @@ const MEMORY_HELPERS: [(&str, *const ()); 3] = [
     ("memset", libc::memset as *const ()),
 ];
 
-pub(crate) fn is_memory_helper(name: &str) -> bool {
-    MEMORY_HELPERS.iter().any(|&(helper, _)| name == helper)
+const ABORT: &str = "jitter_abort";
+
+pub(crate) fn is_runtime_helper(name: &str) -> bool {
+    name == ABORT || MEMORY_HELPERS.iter().any(|&(helper, _)| name == helper)
 }
 
 impl Generator {
-    fn define_memory_helpers(&self) -> Result<()> {
-        let mut pairs = MEMORY_HELPERS.map(|(name, address)| LLVMOrcCSymbolMapPair {
-            Name: self.intern(name),
-            Sym: LLVMJITEvaluatedSymbol {
-                Address: address as u64,
-                Flags: flags(),
-            },
-        });
+    // Only an isolated image provides the non-returning abort ABI.
+    // Direct execution must never terminate the embedding process.
+    fn define_runtime(&self, abort: Option<extern "C" fn(u64) -> !>) -> Result<()> {
+        let mut pairs: Vec<_> = MEMORY_HELPERS
+            .into_iter()
+            .chain(abort.map(|f| (ABORT, f as *const ())))
+            .map(|(name, address)| LLVMOrcCSymbolMapPair {
+                Name: self.intern(name),
+                Sym: LLVMJITEvaluatedSymbol {
+                    Address: address as u64,
+                    Flags: flags(),
+                },
+            })
+            .collect();
         // LLVM takes ownership of the interned names and copies the array.
         self.define(unsafe { LLVMOrcAbsoluteSymbols(pairs.as_mut_ptr(), pairs.len()) })
     }
@@ -554,8 +569,16 @@ mod tests {
         for (name, address) in MEMORY_HELPERS {
             assert_eq!(session.lookup(name)?, address as u64);
         }
-        assert!(!is_memory_helper("memcmp"));
-        assert!(!is_memory_helper("memcpy_extra"));
+        assert!(session.lookup(ABORT).is_err());
+        extern "C" fn stop(_: u64) -> ! {
+            std::process::abort()
+        }
+        let isolated = Session::with_runtime(resolver.clone(), failed, Some(stop))?;
+        assert_eq!(isolated.lookup(ABORT)?, stop as *const () as u64);
+        assert!(is_runtime_helper(ABORT));
+        assert!(!is_runtime_helper("jitter_abort_extra"));
+        assert!(!is_runtime_helper("memcmp"));
+        assert!(!is_runtime_helper("memcpy_extra"));
         assert!(session.take_names().is_empty());
         assert!(resolver.queries.lock().unwrap().is_empty());
         Ok(())
