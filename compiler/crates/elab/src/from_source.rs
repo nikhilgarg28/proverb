@@ -686,6 +686,58 @@ mod tests {
     }
 
     #[test]
+    fn logical_body_edits_refresh_only_the_definition_and_explicit_openers() {
+        let mut cache = crate::from_typed::ElaborationCache::default();
+        let st = &mut c::new_store();
+        for (bound, open, workers, misses) in [
+            (10, true, 1, 4),
+            (11, true, 3, 2),
+            (11, true, 1, 0),
+            (10, true, 2, 2),
+            // Dropping the last opener removes the generated equation.
+            (10, false, 2, 2),
+            (11, false, 3, 1),
+            (11, true, 1, 2),
+        ] {
+            let opening = if open {
+                "let _k: @(unfold!(p(n))) = h;"
+            } else {
+                ""
+            };
+            let text = format!(
+                "
+                logic fn p(n: Nat) -> Prop {{ n < {bound} }}
+                fn use_name(n: u32) -> u32 needs(@(p(n))) {{ n }}
+                fn other(n: u32) -> u32 {{ n }}
+                fn use_body(n: u32) -> u32 needs(h: @(p(n))) {{
+                    {opening} n
+                }}
+            "
+            );
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, workers);
+            let own = own_trees(&resolved, &checked).unwrap();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let ids = Some(checked.sigs.identities.as_ref());
+            let live = after_with_workers(
+                st,
+                &env,
+                &own,
+                c::prelude(),
+                workers.into(),
+                ids,
+                Some((&mut cache).into()),
+            )
+            .unwrap();
+            let fresh =
+                after_with_workers(st, &env, &own, c::prelude(), 1.into(), ids, None).unwrap();
+            assert_eq!(live, fresh);
+            assert_eq!(cache.counts(), (4 - misses, misses));
+        }
+    }
+
+    #[test]
     fn only_named_bodies_get_equations_and_only_written_sites_use_them() {
         use proverb_core::proof_kernel::unfold::equation_name;
         let source = "
