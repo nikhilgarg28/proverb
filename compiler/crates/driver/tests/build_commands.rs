@@ -2225,18 +2225,21 @@ fn assert_reuse(output: &Output, stage: &str, reused: usize, recomputed: usize) 
 }
 
 fn reuse_counts(output: &Output, stage: &str) -> (usize, usize) {
-    let log = text(output);
-    log.lines()
-        .find_map(|line| {
-            let fields: Vec<_> = line.split_whitespace().collect();
-            match fields.as_slice() {
-                [name, reused, "reused,", recomputed, "recomputed"] if *name == stage => {
-                    Some((reused.parse().unwrap(), recomputed.parse().unwrap()))
-                }
-                _ => None,
+    stage_counts(&text(output), stage)
+        .next()
+        .unwrap_or_else(|| panic!("missing {stage} in {}", text(output)))
+}
+
+fn stage_counts<'a>(log: &'a str, stage: &'a str) -> impl Iterator<Item = (usize, usize)> + 'a {
+    log.lines().filter_map(move |line| {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields.as_slice() {
+            [name, reused, "reused,", recomputed, "recomputed"] if *name == stage => {
+                Some((reused.parse().unwrap(), recomputed.parse().unwrap()))
             }
-        })
-        .unwrap_or_else(|| panic!("missing {stage} in {log}"))
+            _ => None,
+        }
+    })
 }
 
 /// A check and a build select the same sources, so the build reuses every
@@ -2331,23 +2334,26 @@ fn a_test_build_reuses_every_body_outside_its_tests() {
         w.write(
             "src/lib.prvb",
             format!(
-                "pub fn parse(x: u32) -> u32 {{ x + 1u32 }}\n\
+                "pub fn parse(x: u32) -> u32 {{ x.wrapping_add(1u32) }}\n\
                  pub fn twice(x: u32) -> u32 {{ {twice} }}\n\
                  #[cfg(test)] mod tests {{ use crate::parse;\n\
-                 #[test] fn one() {{ assert(parse(1u32) == 2u32); }} }}\n"
+                 #[test] fn one() needs(Abort) {{ assert(parse(1u32) == 2u32); }} }}\n"
             ),
         )
     };
     lib("parse(parse(x))");
-    let dev = success(w.run(&["check", "--timings"]));
+    let dev = success(w.run(&["check", "--chapter13", "--timings"]));
     let (_, typed) = reuse_counts(&dev, "typed-body");
     // the test and the function that runs it are checked, nothing else
     let test = success(w.run(&["test", "--no-run", "--timings"]));
-    assert_reuse(&test, "typed-body", typed, 2);
+    assert_eq!(
+        stage_counts(&text(&test), "typed-body").collect::<Vec<_>>(),
+        [(typed, 0), (typed, 2)]
+    );
     // the dev build's entries are still there
     lib("parse((parse(x)))");
     assert_reuse(
-        &success(w.run(&["check", "--timings"])),
+        &success(w.run(&["check", "--chapter13", "--timings"])),
         "typed-body",
         typed - 1,
         1,
@@ -2564,23 +2570,15 @@ fn test_only_edits_preserve_production_and_list_still_checks_proofs() {
     w.write("src/lib.prvb", source("let x = 7u32; ordinary();"));
     let changed = success(w.run(&args));
     let log = text(&changed);
-    assert!(
-        log.contains("frontend                   1 reused, 0 recomputed"),
+    // The production function is reused. In the test target only a's
+    // body changes, leaving ordinary, b and both report bridges intact.
+    assert_eq!(
+        stage_counts(&log, "typed-body").collect::<Vec<_>>(),
+        [(1, 0), (4, 1)],
         "{log}"
     );
-    assert!(
-        log.contains("frontend                   0 reused, 1 recomputed"),
-        "{log}"
-    );
-    assert!(
-        log.contains("discover-tests             1 reused, 0 recomputed"),
-        "{log}"
-    );
-    assert!(
-        log.lines()
-            .any(|line| line.contains("core-check") && line.ends_with("reused, 1 recomputed")),
-        "{log}"
-    );
+    assert_reuse(&changed, "discover-tests", 1, 0);
+    assert_eq!(log.matches("chapter13-check").count(), 2, "{log}");
 
     w.write(
         "src/lib.prvb",
@@ -2605,7 +2603,7 @@ fn focused_tests_reuse_the_launcher_and_can_run_from_a_cached_suite() {
     w.write("Proverb.toml", "[package]\nname = \"filter\"\n");
     let source = |code| {
         format!(
-            "mod support;\n#[test] fn a() {{ assert(support::value() == 7usize); }}\n\
+            "mod support;\n#[test] fn a() needs(Abort) {{ assert(support::value() == 7usize); }}\n\
          #[test] fn b() -> Result<(), u32> {{ Err({code}u32) }}"
         )
     };
@@ -2669,7 +2667,7 @@ fn unit_tests_use_cfg_and_require_a_normal_exit_and_report() {
     w.write("Proverb.toml", "[package]\nname=\"harness\"\n");
     w.write(
         "src/lib.prvb",
-        "#[test]\nfn aborts() { assert(false); }\n\
+        "#[test]\nfn aborts() needs(Abort) { assert(false); }\n\
         #[test]\nmod invalid_if_active {}\n",
     );
     let bad = w.run(&["test"]);
@@ -2680,7 +2678,7 @@ fn unit_tests_use_cfg_and_require_a_normal_exit_and_report() {
     );
     w.write(
         "src/lib.prvb",
-        "#[test]\nfn aborts() { assert(false); }\n\
+        "#[test]\nfn aborts() needs(Abort) { assert(false); }\n\
         #[cfg(test)] mod inner { #[test] fn survives() {} }\n\
         #[test(ignore = \"fixture\")] fn ignored() {}\n",
     );
@@ -2871,15 +2869,10 @@ impl Termination for Verdict {
     }
 }
 
-struct Aborts {}
-impl Termination for Aborts {
-    fn report(self) -> Report { abort!(); }
-}
-
 // The generated identifier cannot replace or call a user declaration.
 fn proverb_test_bridge_0() -> u32 { 42u32 }
 
-#[test] fn a_aborts() -> Aborts { Aborts {} }
+#[test] fn a_aborts() needs(Abort) { abort!(); }
 #[test] fn b_unit() {}
 #[test] fn c_code() -> Result<(), u32> { Err(4294967295u32) }
 #[test] fn d_custom() -> Verdict { Verdict { passed: false } }
@@ -2906,6 +2899,26 @@ mod nested { #[test] fn private() -> Result<(), u32> { Ok(()) } }
             assert!(log.contains(line), "{log}\n{}", text(&output));
         }
     }
+
+    // Termination::report has no Abort requirement. Granting the test
+    // an entry root must not grant it to the trait implementation.
+    w.write(
+        "src/lib.prvb",
+        r#"
+use std::test::{Report, Termination};
+struct Aborts {}
+impl Termination for Aborts {
+    fn report(self) -> Report { abort!(); }
+}
+#[test] fn bad() -> Aborts needs(Abort) { Aborts {} }
+"#,
+    );
+    let denied = w.run(&["test", "--", "--list"]);
+    assert!(
+        !denied.status.success() && text(&denied).contains("P0224"),
+        "{}",
+        text(&denied)
+    );
 
     w.write(
         "src/lib.prvb",
@@ -2939,12 +2952,12 @@ fn test_targets_validate_production_and_stop_between_targets() {
     w.write(
         "src/lib.prvb",
         "pub fn value() -> u32 { 1u32 }\n\
-        #[test] fn aborts() { assert(false); }\n\
+        #[test] fn aborts() needs(Abort) { assert(false); }\n\
         #[test] fn later_in_unit_target() {}\n",
     );
     w.write(
         "tests/integration.prvb",
-        "#[test] fn integration() { assert(suite::value() == 1u32); }",
+        "#[test] fn integration() needs(Abort) { assert(suite::value() == 1u32); }",
     );
     let output = w.run(&["test", "--", "--test-threads", "1"]);
     let log = String::from_utf8_lossy(&output.stdout);
@@ -3964,13 +3977,13 @@ mod tests {
     use std::test::{TestResult, expect};
 
     #[test]
-    fn succeeds() { assert(answer() == 42u32); }
+    fn succeeds() needs(Abort) { assert(answer() == 42u32); }
 
     #[test]
     fn fails() -> TestResult { expect(answer() == 3u32) }
 
     #[test(ignore)]
-    fn ignored() { abort!(); }
+    fn ignored() needs(Abort) { abort!(); }
 }
 "#,
     );
@@ -4200,7 +4213,7 @@ pub fn value() -> u32 { 42u32 }
     w.write("app/src/main.prvb", "fn main() {}");
     w.write(
         "app/src/lib.prvb",
-        "#[test] fn test_value() { assert(hal::value() == 42u32); }",
+        "#[test] fn test_value() needs(Abort) { assert(hal::value() == 42u32); }",
     );
     let manifest = |table: &str, approval: &str| {
         w.write(

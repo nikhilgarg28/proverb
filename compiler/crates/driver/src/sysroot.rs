@@ -14,7 +14,7 @@ pub fn load(width: u32) -> Result<Arc<Library>> {
         Failure::new(
             903,
             format!("the toolchain's standard library cannot be made: {e}"),
-            "Report this compiler bug. Build without --chapter13 meanwhile.",
+            "Please report this compiler bug with the program.",
         )
     })
 }
