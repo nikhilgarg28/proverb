@@ -18,3 +18,5 @@ proverb-elab = { path = "../elab" }
 
 [dev-dependencies]
 proverb-target = { path = "../target_config" }
+proverb-codegen = { path = "../codegen" }
+proverb-sysroot = { path = "../sysroot" }
