@@ -44,17 +44,20 @@ The optional `demo` feature provides the example compiler.
    from in-process execution.
    An isolated revision can also declare aligned zero-initialized storage
    through `Revision::zeroed` and initialized bytes through
-   `Revision::initialized`. The parent receives the raw bytes in symbol
-   order after the layout header. Optional function relocations are
+   `Revision::initialized`. The host validates all declarations before launch.
+   On the first link that imports plain bytes, ORC requests them from the
+   pinned revision and publishes one aligned address in that process.
+   A promoted object makes the parent load any missing data independently.
+   Later children inherit the parent's allocations by copy on write.
+   The parent receives tables with function relocations before prelinking.
+   These relocations are
    ordered, disjoint byte offsets and revision-local function names.
    The driver checks those names together before starting a worker.
    The image writes lazy gate addresses, so linking a table never
    materializes a function body. Both use one namespace. Objects import
    these regions by name as
    `jitter_data_NAME`. Import checking uses the pinned declarations even
-   on native cache hits. The image defines each address once before
-   prelinking, after the optional factory fork. Tests see the same
-   addresses in different copy-on-write processes. The revision identity
+   on native cache hits. Addresses are local to a process. The revision identity
    and the inputs of dependent objects must cover each region's layout.
    Host entries take and return a single
    unsigned 64-bit value. The embedding compiler owns signature agreement
