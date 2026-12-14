@@ -61,41 +61,16 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             signed,
             size,
         }) => {
-            use proverb_core::chapter13::ArithOp::*;
-            let bits = if size {
-                "usize::BITS".to_owned()
-            } else {
-                width.to_string()
-            };
-            let bound = if signed {
-                format!("pow2({bits} - 1)")
-            } else {
-                format!("pow2({bits})")
-            };
-            let requirement = match op {
-                Div | Rem if signed => format!("b != 0 && !(a == -{bound} && b == -1)"),
-                Div | Rem => "b != 0".into(),
-                Sub if !signed => "b <= a".into(),
-                Add | Sub | Mul | Shl => {
-                    let expr = match op {
-                        Add => "a + b",
-                        Sub => "a - b",
-                        Mul => "a * b",
-                        _ => "a * pow2(b)",
-                    };
-                    if signed {
-                        format!("-{bound} <= {expr} && {expr} < {bound}")
-                    } else {
-                        format!("{expr} < {bound}")
-                    }
-                }
-                Shr | And | Or | Xor => {
-                    return Failure::new(
-                        900,
-                        e.detail.clone(),
-                        "This operation should have no proof argument.",
-                    );
-                }
+            let Some(requirement) = proverb_elab::from_typed::arithmetic_requirement(
+                op,
+                signed,
+                (!size).then_some(width),
+            ) else {
+                return Failure::new(
+                    900,
+                    e.detail.clone(),
+                    "This operation should have no proof argument.",
+                );
             };
             Failure::new(
                 312,

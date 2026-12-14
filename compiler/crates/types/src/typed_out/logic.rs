@@ -391,6 +391,17 @@ impl<'a> Emit<'a> {
             K::Lit => return self.lit_term(n),
             K::PathExpr if self.unit_variant(n).is_some() => self.unit_variant(n).unwrap(),
             K::FieldExpr if !self.field_of_place(n) => return self.logic_field(n),
+            K::PathExpr if crate::items::pointer_width_path(n, self.text, |i| self.def_at(i)) => {
+                return Ok(t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty: self.intern(t::Ty::Nat),
+                    role: t::Role::Term,
+                    kind: t::ExprKind::LogicOp {
+                        op: t::LogicOp::PointerWidth,
+                        args: vec![],
+                    },
+                });
+            }
             K::PathExpr => match self.prop_lit(n) {
                 Some(e) => return Ok(e),
                 None => return self.read(n),

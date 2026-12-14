@@ -71,6 +71,25 @@ pub struct StructFields {
     pub fields: Vec<(String, bool)>,
 }
 
+const PRED: &str = "$pointerWidthPred";
+
+/// The concrete signature is used by Core. A width-dependent lemma
+/// also retains its source signature for explicit proof arguments.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct LogicSignature {
+    concrete: c::TmTree,
+    symbolic: Option<Box<c::TmTree>>,
+}
+
+impl LogicSignature {
+    fn at(&self, symbolic: bool) -> &c::TmTree {
+        if symbolic && let Some(ty) = &self.symbolic {
+            return ty;
+        }
+        &self.concrete
+    }
+}
+
 /// What elaborating one declaration may know of the others: built once
 /// from their headers before any body is elaborated, and frozen.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -104,7 +123,7 @@ pub struct Env {
     /// (`logic.unfold`).
     pub logic_fns: LayeredMap<String, LogicDef>,
     /// Each logic fn's type, lowered before any body.
-    pub logic_types: LayeredMap<String, c::TmTree>,
+    logic_types: LayeredMap<String, LogicSignature>,
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
     pub gives: LayeredMap<String, usize>,
@@ -1029,7 +1048,43 @@ pub enum SourceMessage {
     Unsupported(Box<str>),
     Plain(&'static str),
     CannotCompute,
+    ArithmeticBound(Box<str>),
     MissingRoot(&'static str),
+}
+
+/// The arithmetic proposition shown for both source-level and Core
+/// proof mismatches. A missing width denotes the target's symbolic width.
+pub fn arithmetic_requirement(op: c::ArithOp, signed: bool, width: Option<u32>) -> Option<String> {
+    use proverb_core::chapter13::ArithOp::*;
+    let bits = if let Some(width) = width {
+        width.to_string()
+    } else {
+        "usize::BITS".to_owned()
+    };
+    let bound = if signed {
+        format!("pow2({bits} - 1)")
+    } else {
+        format!("pow2({bits})")
+    };
+    Some(match op {
+        Div | Rem if signed => format!("b != 0 && !(a == -{bound} && b == -1)"),
+        Div | Rem => "b != 0".into(),
+        Sub if !signed => "b <= a".into(),
+        Add | Sub | Mul | Shl => {
+            let expr = match op {
+                Add => "a + b",
+                Sub => "a - b",
+                Mul => "a * b",
+                _ => "a * pow2(b)",
+            };
+            if signed {
+                format!("-{bound} <= {expr} && {expr} < {bound}")
+            } else {
+                format!("{expr} < {bound}")
+            }
+        }
+        Shr | And | Or | Xor => return None,
+    })
 }
 
 impl SourceMessage {
@@ -1038,6 +1093,7 @@ impl SourceMessage {
             Self::Unsupported(what) => {
                 format!("the chapter 13 path cannot compile this program yet: {what}")
             }
+            Self::ArithmeticBound(goal) => format!("this term does not prove `{goal}`"),
             Self::Plain(text) => (*text).to_owned(),
             Self::CannotCompute => format!("cannot prove {source} by compute"),
             Self::MissingRoot(name) => {
@@ -2441,6 +2497,29 @@ fn fill_definitions(
     Ok(failed)
 }
 
+/// The natural exponent `W - 1` for a positive width `W = e + 1`.
+/// Keep its checked coercion from Int identical to the power equations.
+fn predecessor(e: c::TmTree) -> (c::TmTree, c::TmTree, c::TmTree, c::TmTree) {
+    use c::tree::{app, apps, c as k, nat};
+    let se = app(k("Nat.succ", &[]), e.clone());
+    let one_le = apps(
+        k("Nat.succ_le_succ", &[]),
+        [nat(0), e.clone(), app(k("Nat.zero_le", &[]), e)],
+    );
+    let nonneg = apps(
+        k("Int.subNatNat_nonneg", &[]),
+        [se.clone(), nat(1), one_le.clone()],
+    );
+    let pred = apps(
+        k("Int.toNat", &[]),
+        [
+            apps(k("Int.subNatNat", &[]), [se.clone(), nat(1)]),
+            nonneg.clone(),
+        ],
+    );
+    (se, one_le, nonneg, pred)
+}
+
 /// The recursion equations of the power `f` (language item `logic.pow`),
 /// by its equation `f.unfold`: `f.zero : forall b, f b 0 = 1`, by
 /// computation, and `f.succ : forall b e, f b (e + 1) = b * f b e`, where
@@ -2463,22 +2542,7 @@ fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
     let unfold = |x: c::TmTree, e: c::TmTree| apps(k(&fuel::unfold_name(f), &[]), [x, e]);
     let times = |x: c::TmTree, e: c::TmTree| apps(k("Nat.mul", &[]), [x.clone(), pow(x, e)]);
     // Under `b` (#1) and `e` (#0).
-    let se = app(k("Nat.succ", &[]), b(0));
-    let one_le = apps(
-        k("Nat.succ_le_succ", &[]),
-        [nat(0), b(0), app(k("Nat.zero_le", &[]), b(0))],
-    );
-    let nonneg = apps(
-        k("Int.subNatNat_nonneg", &[]),
-        [se.clone(), nat(1), one_le.clone()],
-    );
-    let pred = apps(
-        k("Int.toNat", &[]),
-        [
-            apps(k("Int.subNatNat", &[]), [se.clone(), nat(1)]),
-            nonneg.clone(),
-        ],
-    );
+    let (se, one_le, nonneg, pred) = predecessor(b(0));
     // `(e + 1) - 1 = e`: `pred` of `toNat (subNatNat (e + 1) 1) + 1 = e + 1`.
     let back = apps(
         k("Eq.congrArg'", &[]),
@@ -7770,6 +7834,135 @@ impl<'a> Body<'a> {
         self.primitive((g, sig), operands, proof)
     }
 
+    /// Check explicit evidence uniformly in the logical width before
+    /// specializing it to the target. The identity function must inhabit
+    /// (w : Nat) -> supplied(w) -> required(w) by conversion alone. Core
+    /// still checks the instantiated proof at the actual call.
+    fn width_proof(&mut self, sig: &c::FnSig, operands: &[c::Operand], p: &t::Expr) -> R<c::Tm> {
+        use c::tree as tr;
+        let (Some(i), c::FnResult::Owned { ty: ret }) = (sig.intrinsic, &sig.ret) else {
+            return self.logic_id(p);
+        };
+        let c::Ty::Int { size, signed, .. } = ret else {
+            return self.logic_id(p);
+        };
+        let proof = self.logic_term(p)?;
+        if matches!(p.kind, t::ExprKind::Hole) {
+            return Ok(self.id(&proof));
+        }
+        // A fixed-width operation can also have a target-dependent
+        // premise. Only build the extra check when either side needs it.
+        let parts = self.alias_parts();
+        let mut scope = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+        scope.parts = parts;
+        scope.width_predecessor = Some(tr::var(PRED));
+        let supplied = self.tys.proof_type(p, &proof, &mut scope)?;
+        let depends = supplied.any_var(&|x| x == PRED);
+        if !*size && !depends {
+            return Ok(self.id(&proof));
+        }
+        let ins: Vec<_> = sig
+            .params
+            .iter()
+            .map(|(x, (_, ty))| (x.as_str(), ty))
+            .collect();
+        // Abstract over the predecessor of the width so that W-1 is
+        // defined, even before the target is selected.
+        let exponent = if *signed {
+            predecessor(tr::var(PRED)).3
+        } else {
+            tr::app(tr::c("Nat.succ", &[]), tr::var(PRED))
+        };
+        let limit = tr::app(tr::c("std::logical::pow2", &[]), exponent);
+        let Some(required) = c::check::prim_bound_with_limit(i, &ins, ret, size.then_some(&limit))
+        else {
+            return unsupported(p.node, "a primitive without a proof obligation");
+        };
+        // The limit is the only width-dependent part of the template.
+        // A closed proposition cannot convert to one containing that
+        // rigid limit. Avoid normalizing a potentially huge power here.
+        if !depends {
+            if !required.any_var(&|x| x == PRED) {
+                return Ok(self.id(&proof));
+            }
+            let goal = match i {
+                c::Intrinsic::Arith { op, .. } => arithmetic_requirement(op, *signed, None),
+                c::Intrinsic::Neg { .. } => Some("a != -pow2(usize::BITS - 1)".into()),
+                c::Intrinsic::Convert { .. } => {
+                    let from_signed =
+                        matches!(ins.first(), Some((_, c::Ty::Int { signed: true, .. })));
+                    Some(
+                        match (from_signed, *signed) {
+                            (false, false) => "a < pow2(usize::BITS)",
+                            (false, true) => "a < pow2(usize::BITS - 1)",
+                            (true, false) => "0 <= a && a < pow2(usize::BITS)",
+                            (true, true) => {
+                                "-pow2(usize::BITS - 1) <= a && a < pow2(usize::BITS - 1)"
+                            }
+                        }
+                        .into(),
+                    )
+                }
+                _ => None,
+            };
+            let Some(goal) = goal else {
+                return bug(
+                    p.node,
+                    "a width-dependent operation without an arithmetic obligation",
+                );
+            };
+            return Err(Unsupported {
+                node: p.node,
+                construct: "a target-specific arithmetic proof",
+                diagnostic: Some(SourceError {
+                    file: self.tys.d.file,
+                    code: 312,
+                    message: SourceMessage::ArithmeticBound(goal.into()),
+                    help: if *signed {
+                        "State the signed bound with `pow2(usize::BITS - 1)`.".into()
+                    } else {
+                        "State the unsigned bound with `pow2(usize::BITS)`.".into()
+                    },
+                }),
+                internal: false,
+            });
+        }
+        self.next_id = scope.next_id.unwrap_or(self.next_id);
+        let supplied = holes::subst_under(&supplied, &[(PRED.into(), tr::bound(0))]);
+        let required = holes::subst_under(&required, &[(PRED.into(), tr::bound(1))]);
+        let mut subst = vec![];
+        for ((x, _), operand) in ins.iter().zip(operands) {
+            let snapshot = match operand {
+                c::Operand::Copy { p } | c::Operand::Move { p } => self.place_snapshot(p),
+                c::Operand::Const {
+                    c:
+                        c::Const::Int {
+                            value,
+                            width,
+                            signed,
+                            ..
+                        },
+                } => Some(tr::int_const(*value, *width, *signed)),
+                _ => None,
+            };
+            let Some(snapshot) = snapshot else {
+                return unsupported(p.node, "an arithmetic operand without a snapshot");
+            };
+            subst.push((x.to_string(), snapshot));
+        }
+        let required = required.subst(&subst);
+        let width = self.tys.env.pointer_width;
+        let nat = tr::c("Nat", &[]);
+        Ok(self.id(&c::TmTree::LetE {
+            ty: Box::new(tr::pi(nat.clone(), tr::pi(supplied.clone(), required))),
+            value: Box::new(tr::lam(nat, tr::lam(supplied, tr::bound(0)))),
+            body: Box::new(tr::apps(
+                tr::bound(0),
+                [tr::nat(u128::from(width - 1)), proof],
+            )),
+        }))
+    }
+
     fn primitive(
         &mut self,
         (g, sig): (String, c::FnSig),
@@ -7777,15 +7970,18 @@ impl<'a> Body<'a> {
         proof: Option<&t::PrimProof>,
     ) -> R<c::RVal> {
         let proved = !sig.needs.is_empty();
-        self.prims.insert(g.clone(), sig);
-        let args = operands.into_iter().map(|o| c::Arg::Val { o }).collect();
         // `(e by p)` passes `p`; with no `by` the proof is a hole.
         let largs = if proved {
-            let t = self.proof_slot(proof)?;
+            let t = match proof {
+                Some(t::PrimProof::Term(p)) => self.width_proof(&sig, &operands, p)?,
+                _ => self.proof_slot(proof)?,
+            };
             vec![c::LArg::Term { t }]
         } else {
             vec![]
         };
+        self.prims.insert(g.clone(), sig);
+        let args = operands.into_iter().map(|o| c::Arg::Val { o }).collect();
         Ok(c::RVal::Call {
             f: c::Target {
                 callee: c::Callee::Fn { g },

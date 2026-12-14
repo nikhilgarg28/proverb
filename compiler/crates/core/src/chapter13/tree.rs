@@ -216,10 +216,10 @@ pub fn pow2_of(n: Tm) -> Tm {
 
 /// `-2^(W-1) <= r && r < 2^(W-1)`: `r` fits the signed type of width `w`,
 /// with the prelude's `Int.le` and `Int.lt` (`CoreSpec.Integers`).
-pub fn signed_fits(width: u32, r: Tm) -> Tm {
+pub(super) fn signed_between(min: Tm, r: Tm, limit: Tm) -> Tm {
     and_prop(
-        apps(c("Int.le", &[]), [int_min(width), r.clone()]),
-        apps(c("Int.lt", &[]), [r, int_of_nat(pow2(width - 1))]),
+        apps(c("Int.le", &[]), [min, r.clone()]),
+        apps(c("Int.lt", &[]), [r, limit]),
     )
 }
 

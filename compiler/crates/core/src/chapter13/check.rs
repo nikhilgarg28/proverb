@@ -5846,10 +5846,27 @@ fn prim_value_tree(
 /// cannot state it: a conversion that cannot fail owes nothing and so is
 /// not proved. A shift is stated with the prelude's `pow2`.
 fn prim_bound_tree(i: super::Intrinsic, ins: &[(&str, &Ty)], ret: &Ty) -> Option<TT> {
+    prim_bound_with_limit(i, ins, ret, None)
+}
+
+/// Also used by source elaboration to check the bound with an abstract
+/// pointer width. Core admission always uses the concrete target above.
+pub fn prim_bound_with_limit(
+    i: super::Intrinsic,
+    ins: &[(&str, &Ty)],
+    ret: &Ty,
+    limit: Option<&TT>,
+) -> Option<TT> {
     use super::tree::{
-        and_prop, c, eq, int_lit, int_min, int_model, int_of_nat, nat, nat_le, nat_lt, nat_op,
-        not_prop, pow2, pow2_of, signed_fits,
+        self, and_prop, c, eq, int_lit, int_model, int_of_nat, nat, nat_le, nat_lt, nat_op,
+        not_prop, pow2_of,
     };
+    let pow2 = |n| limit.cloned().unwrap_or_else(|| tree::pow2(n));
+    let int_min = |w| match limit {
+        None => tree::int_min(w),
+        Some(m) => tree::app(c("Int.neg", &[]), int_of_nat(m.clone())),
+    };
+    let signed_fits = |w, x| tree::signed_between(int_min(w), x, int_of_nat(pow2(w - 1)));
     use super::{ArithOp as A, Intrinsic as I, OpMode::Proved};
     match (i, ins) {
         // A shift's amount is unsigned, and its model is a `Nat`.

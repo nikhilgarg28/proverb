@@ -796,6 +796,22 @@ impl<'r> Reader<'r> {
     }
 }
 
+/// Recognize the logical width by the resolved primitive (ops.by.prop).
+pub(crate) fn pointer_width_path<'a>(
+    path: Node<'a>,
+    text: &str,
+    resolve: impl FnOnce(Node<'a>) -> Option<Def>,
+) -> bool {
+    let mut parts = path.children().filter(|c| c.kind() == K::PathSeg);
+    let (Some(root), Some(member), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    member.text(text) == "BITS"
+        && root.child(K::GenericArgs).is_none()
+        && matches!(root.child(K::Ident).and_then(resolve), Some(Def::Builtin(i))
+            if matches!(BUILTIN[i as usize].0, "usize" | "isize"))
+}
+
 /// The name token of each segment of a path.
 pub(crate) fn segments(path: Node<'_>) -> Vec<Node<'_>> {
     path.children()
