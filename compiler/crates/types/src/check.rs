@@ -946,11 +946,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
     };
     let names = |tok: u32| cx.reader.def(imp.file, tok);
     let mut found = Vec::new();
-    if value.kind() == K::ProofType {
-        found.push(value);
-    } else {
-        propositions_in(value, &names, &mut found);
-    }
+    proposition_at(value, &names, &mut found);
     if found.is_empty() {
         return FnResult::default();
     }
@@ -1109,11 +1105,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     let fields = named_fields(decl);
     let mut found = Vec::new();
     for &(_, ty) in &fields {
-        if ty.kind() == K::ProofType {
-            found.push(ty);
-        } else {
-            propositions_in(ty, &names, &mut found);
-        }
+        proposition_at(ty, &names, &mut found);
     }
     let Some(ret) = adt
         .fields
@@ -1234,11 +1226,7 @@ fn signature_propositions<'t>(decl: Node<'t>, names: Names<'_>) -> Vec<Node<'t>>
         .children()
         .filter(|c| !c.is_token() && c.kind() != K::Block)
     {
-        if c.kind() == K::ProofType {
-            out.push(c);
-        } else {
-            propositions_in(c, names, &mut out);
-        }
+        proposition_at(c, names, &mut out);
     }
     out
 }
