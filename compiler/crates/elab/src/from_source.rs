@@ -818,6 +818,27 @@ fn inspect(x: u8) {
     }
 
     #[test]
+    fn snapshot_of_bounded_integer_snapshot_is_identity() {
+        check_example("logic fn capture(x: Snap<u8>) -> Snap<u8> { snap!(x) }").unwrap();
+    }
+
+    #[test]
+    fn snapshot_of_proof_keeps_its_proposition() {
+        check_example("logic fn keep(p: Prop, h: Snap<Snap<@p>>) -> @p { h }").unwrap();
+    }
+
+    #[test]
+    fn snapshot_of_final_value_uses_the_exit_snapshot() {
+        check_example(
+            r#"
+fn replace(x: &mut u8, y: u8)
+    gives(@(snap!(final!(x)) === snap!(y)), @(final!(x) === y)) { x = y; }
+"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn receiver_snapshot_on_aggregates() {
         check_example(include_str!("../tests/aggregate-snapshot-witness.prvb")).unwrap();
     }
