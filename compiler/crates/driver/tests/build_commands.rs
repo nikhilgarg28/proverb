@@ -6768,3 +6768,28 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
         d["code"] == "P0310" && d["primary"]["line"] == 12
     }));
 }
+
+#[test]
+fn chapter13_anonymous_call_facts_end_at_the_block() {
+    let w = Workspace::new();
+    let check = |body: &str| {
+        w.write(
+            "main.prvb",
+            format!("fn keep(n:u32)->(r:u32) gives(@(r === n)) {{ n }}\nfn main() {{\n{body}\n}}"),
+        );
+        w.run(&["check", "--chapter13", "--loose", "--json", "main.prvb"])
+    };
+    success(check(
+        "let x = keep(7); { prove!(x === 7); }; prove!(x === 7);",
+    ));
+    success(check("let mut x = 7; { x = keep(8); prove!(x === 8); };"));
+    for n in [7, 8] {
+        let out = check(&format!(
+            "let mut x = 7; {{ x = keep(8); }};\nprove!(x === {n});"
+        ));
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        let diag: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(diag["code"], "P0312");
+        assert_eq!(diag["primary"]["line"], 4);
+    }
+}
