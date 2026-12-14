@@ -527,7 +527,7 @@ impl Types<'_> {
         if let Some(x) = self.concrete_model(ty) {
             return Ok(match self.d.ty(x) {
                 t::Ty::Int(i) if self.int(*i).1 => Sort::Int,
-                t::Ty::Int(_) => Sort::Nat,
+                t::Ty::Int(_) | t::Ty::Char => Sort::Nat,
                 t::Ty::Bool => Sort::Bool,
                 _ => match self.sort(node, x)? {
                     Sort::Other(_) => Sort::Other(ty),
@@ -540,7 +540,7 @@ impl Types<'_> {
             t::Ty::IntLogic => Sort::Int,
             // a run-time integer in logic, as `p.len()` gives, is its model
             t::Ty::Int(i) if self.int(*i).1 => Sort::Int,
-            t::Ty::Int(_) => Sort::Nat,
+            t::Ty::Int(_) | t::Ty::Char => Sort::Nat,
             t::Ty::Bool => Sort::Bool,
             t::Ty::Prop => Sort::Prop,
             t::Ty::Param(_) | t::Ty::Snap(_) | t::Ty::Arrow { .. } => Sort::Other(ty),
@@ -567,7 +567,7 @@ impl Types<'_> {
     fn model_sort(&self, node: t::NodeId, ty: t::TyId) -> R<Sort> {
         Ok(match self.d.ty(ty) {
             t::Ty::Int(i) if self.int(*i).1 => Sort::Int,
-            t::Ty::Int(_) => Sort::Nat,
+            t::Ty::Int(_) | t::Ty::Char => Sort::Nat,
             _ => self.sort(node, ty)?,
         })
     }
@@ -2885,6 +2885,7 @@ impl Types<'_> {
             kind: t::ExprKind::Lit(l.clone()),
         };
         Ok(match (l, self.model_sort(e.node, e.ty)?) {
+            (t::Lit::Char(n), Sort::Nat) => t_::nat(u128::from(*n)),
             (t::Lit::Int(n), Sort::Nat) if !n.starts_with('-') => c::TmTree::Nat { n: n.clone() },
             // A negative numeral is `Int.negSucc (|n| - 1)`.
             (t::Lit::Int(n), Sort::Int) => match n.strip_prefix('-') {

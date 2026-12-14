@@ -4899,6 +4899,17 @@ impl<'a> Body<'a> {
     /// current values, `e` or a hole the search fills (`logic.kept`). Each
     /// loop it is declared outside of carries it from here.
     fn kept_assign(&mut self, h: t::LocalId, value: &t::Expr) -> R<()> {
+        if let t::ExprKind::Block(b) = &value.kind {
+            return self.block_with(b, false, |this, tail| {
+                if this.ended() {
+                    return Ok(());
+                }
+                let Some(tail) = tail else {
+                    return unsupported(value.node, "a proof block without a result");
+                };
+                this.kept_assign(h, tail)
+            });
+        }
         let prop = self.declared_prop(h)?;
         let value = match value.kind {
             t::ExprKind::Hole => {
@@ -6481,7 +6492,10 @@ impl<'a> Body<'a> {
                 init: Some(e),
                 els: None,
                 name: None,
-            } if e.role == t::Role::Proof => {
+            } if e.role == t::Role::Proof
+                || (matches!(e.kind, t::ExprKind::Block(_))
+                    && matches!(self.tys.d.ty(*written), t::Ty::Proof(_))) =>
+            {
                 let x = self.local(*local);
                 self.fact(x, e, Some(*written))?;
                 // a logical local of the body from here on
@@ -6573,6 +6587,23 @@ impl<'a> Body<'a> {
         // the continuation. Its facts must still be available there.
         let result = matches!(&dest, Dest::Place(c::Place::Loc { x }, _)
             if self.result_temp.as_ref() == Some(x));
+        self.block_with(b, result, |this, tail| {
+            match tail {
+                Some(e) => this.expr_into(e, dest)?,
+                None => this.unit_into(dest),
+            }
+            Ok(())
+        })
+    }
+
+    /// A block returning a proof can execute ordinary statements. Its
+    /// tail is checked before the block's local facts and aliases end.
+    fn block_with(
+        &mut self,
+        b: &t::Block,
+        result: bool,
+        finish: impl FnOnce(&mut Self, Option<&t::Expr>) -> R<()>,
+    ) -> R<()> {
         let first_fact = self.scoped_facts.len();
         let depth = self.seg.flow.scope.len();
         self.level += 1;
@@ -6580,10 +6611,7 @@ impl<'a> Body<'a> {
         let r = (|| {
             let tail = self.statements(b)?;
             let held = self.holds.len();
-            match &tail {
-                Some(e) => self.expr_into(e, dest)?,
-                None => self.unit_into(dest),
-            }
+            finish(self, tail.as_deref())?;
             self.released(held)
         })();
         // the accessor calls aliases in this block name end here, after
@@ -8478,6 +8506,32 @@ impl<'a> Body<'a> {
     fn fact(&mut self, x: String, e: &t::Expr, written: Option<t::TyId>) -> R<()> {
         if self.level > 0 {
             self.scoped_facts.push(x.clone());
+        }
+        self.fact_value(x, e, written)
+    }
+
+    fn fact_value(&mut self, x: String, e: &t::Expr, written: Option<t::TyId>) -> R<()> {
+        if let t::ExprKind::Block(b) = &e.kind {
+            return self.block_with(b, false, |this, tail| {
+                if this.ended() {
+                    return Ok(());
+                }
+                let Some(tail) = tail else {
+                    return unsupported(e.node, "a proof block without a result");
+                };
+                this.fact_value(x, tail, written)
+            });
+        }
+        if matches!(e.kind, t::ExprKind::Hole)
+            && let Some(ty) = written
+            && let t::Ty::Proof(p) = self.tys.d.ty(ty)
+            && !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
+        {
+            let prop = self.logic_term(self.tys.d.term(*p))?;
+            let id = self.next_id;
+            self.next_id += 1;
+            self.let_fact(x, &prop, &c::TmTree::Hole { id });
+            return Ok(());
         }
         let (prop, value, opened) = match &e.kind {
             t::ExprKind::Prove(p) => {
