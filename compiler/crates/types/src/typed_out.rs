@@ -2231,6 +2231,42 @@ impl<'a> Emit<'a> {
     /// takes apart.
     fn part_ty(&mut self, p: Node<'a>, i: usize) -> R<t::TyId> {
         let ty = self.body.pats[&p.index()];
+        // a snapshot keeps its source's variants and fields, each part
+        // a snapshot itself (`types.logical.snapshot`); a structural
+        // model too, each part a model (`types.logical.model.structural`)
+        match self.image_of(ty) {
+            Some((of, Image::Snap)) => {
+                let part = self.part_of(p, of, i)?;
+                Ok(self.intern(t::Ty::Snap(part)))
+            }
+            Some((of, Image::Model(model))) => {
+                let part = self.part_of(p, of, i)?;
+                let r#trait = self.path(item_path(self.resolved, model));
+                Ok(self.intern(t::Ty::Assoc {
+                    r#trait,
+                    name: "M".to_string(),
+                    args: vec![part],
+                    indices: Vec::new(),
+                }))
+            }
+            None => self.part_of(p, ty, i),
+        }
+    }
+
+    /// The type a snapshot type, or the structural model of a struct or
+    /// enum, is of, and which of the two it is.
+    fn image_of(&self, ty: Ty) -> Option<(Ty, Image)> {
+        match self.view.kind(ty) {
+            Kind::Std(Std::Snap, l) => Some((self.view.list(l)[0], Image::Snap)),
+            Kind::Associated(tr, _, l) if Some(tr) == self.sigs.model_trait => {
+                let of = self.view.list(l)[0];
+                matches!(self.view.kind(of), Kind::Adt(..)).then_some((of, Image::Model(tr)))
+            }
+            _ => None,
+        }
+    }
+
+    fn part_of(&mut self, p: Node<'a>, ty: Ty, i: usize) -> R<t::TyId> {
         match self.view.kind(ty) {
             Kind::Tuple(l) => {
                 let part = self.view.list(l)[i];
@@ -2257,6 +2293,7 @@ impl<'a> Emit<'a> {
 
     /// The variant a variant pattern names, and how many values it holds.
     fn variant_of(&mut self, p: Node<'a>, ty: Ty) -> R<(String, usize)> {
+        let ty = self.image_of(ty).map_or(ty, |(of, _)| of);
         let (Some(Def::Variant(id, v)), Kind::Adt(of, _)) =
             (self.variant_def(p), self.view.kind(ty))
         else {
@@ -2957,7 +2994,10 @@ impl<'a> Emit<'a> {
                             Some(ty) => match self.view.kind(ty) {
                                 Kind::ScopedIndex(_, item) => item,
                                 _ => {
-                                    return unsupported(*name, "a key of a type that is not opaque");
+                                    return unsupported(
+                                        *name,
+                                        "a key of a type that is not opaque",
+                                    );
                                 }
                             },
                             None => return unsupported(*name, "a key this stage did not type"),
@@ -5229,4 +5269,12 @@ pub(crate) enum ForBody<'a> {
     /// built by a template's `$for` (the macros build), not yet here
     #[allow(dead_code)]
     Built(t::Block),
+}
+
+/// Which logical image of a run-time type a pattern takes apart.
+#[derive(Clone, Copy)]
+enum Image {
+    Snap,
+    /// Its structural model, through the `Model` trait.
+    Model(ItemId),
 }

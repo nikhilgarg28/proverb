@@ -1,6 +1,8 @@
 // `Option`: a value, or none (`types.class.discard.param`).
 
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+use std::ops::{Try, Branch};
+use std::logical::ModelOf;
 
 pub enum Option<T: ?Discard> {
     Some(T),
@@ -66,4 +68,27 @@ impl<T: ?Discard + Ord> Ord for Option<T> {
             Some(a) => match &other { None => Ordering::Greater, Some(b) => a.cmp(&b) },
         }
     }
+}
+
+// What `?` on a `None` passes on: nothing, under its own name, so that
+// `?` never turns an absent value into an error (`ops.try.standard`).
+pub struct NoneResidual {}
+
+impl<T: ?Discard> Try for Option<T> {
+    type Output = T;
+    type Residual = NoneResidual;
+    logic fn view(s: ModelOf<Self>) -> ModelOf<Branch<T, NoneResidual>> {
+        match s { Some(x) => Branch::Continue(x), None => Branch::Break(NoneResidual {}) }
+    }
+    fn branch(self) -> (b: Branch<T, NoneResidual>)
+        gives(@(Self::view(self) === b))
+    {
+        match self { Some(x) => Branch::Continue(x), None => Branch::Break(NoneResidual {}) }
+    }
+    fn from_output(x: T) -> (r: Self)
+        gives(@(Self::view(r) === Branch::Continue(x)))
+    { Some(x) }
+    fn from_residual(x: NoneResidual) -> (r: Self)
+        gives(@(Self::view(r) === Branch::Break(x)))
+    { None }
 }

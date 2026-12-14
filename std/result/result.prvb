@@ -1,6 +1,7 @@
 // `Result`: a value, or an error (`types.class.discard.param`).
 
-use std::ops::abort;
+use std::ops::{abort, Try, Branch};
+use std::logical::ModelOf;
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 pub enum Result<T: ?Discard, E: ?Discard> {
@@ -68,4 +69,35 @@ impl<T: ?Discard + Ord, E: ?Discard + Ord> Ord for Result<T, E> {
             Err(a) => match &other { Ok(_) => Ordering::Greater, Err(b) => a.cmp(&b) },
         }
     }
+}
+
+// What `?` on an `Err(e)` passes on: `e`, wrapped so that only a carrier
+// of the same family takes it (`ops.try.standard`).
+pub struct ResultResidual<E: ?Discard> {
+    pub error: E,
+}
+
+impl<T: ?Discard, E: ?Discard> Try for Result<T, E> {
+    type Output = T;
+    type Residual = ResultResidual<E>;
+    logic fn view(s: ModelOf<Self>) -> ModelOf<Branch<T, ResultResidual<E>>> {
+        match s {
+            Ok(x) => Branch::Continue(x),
+            Err(e) => Branch::Break(ResultResidual { error: e }),
+        }
+    }
+    fn branch(self) -> (b: Branch<T, ResultResidual<E>>)
+        gives(@(Self::view(self) === b))
+    {
+        match self {
+            Ok(x) => Branch::Continue(x),
+            Err(e) => Branch::Break(ResultResidual { error: e }),
+        }
+    }
+    fn from_output(x: T) -> (r: Self)
+        gives(@(Self::view(r) === Branch::Continue(x)))
+    { Ok(x) }
+    fn from_residual(x: ResultResidual<E>) -> (r: Self)
+        gives(@(Self::view(r) === Branch::Break(x)))
+    { Err(x.error) }
 }
