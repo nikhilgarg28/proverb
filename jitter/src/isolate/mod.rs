@@ -167,6 +167,7 @@ impl Pool {
     ) -> Result<Arc<Image>> {
         limits.validate()?;
         let (template, control, linked, timings) = timeout(limits.prepare, async {
+            program.check_initializers().await?;
             for name in roots {
                 program.get(name).await?;
             }
@@ -192,10 +193,15 @@ impl Pool {
             let layouts: Vec<_> = program
                 .initialized()
                 .iter()
-                .map(|(name, init)| crate::Zeroed {
-                    name: name.clone(),
-                    bytes: init.bytes.len(),
-                    align: init.align,
+                .map(|(name, init)| {
+                    (
+                        crate::Zeroed {
+                            name: name.clone(),
+                            bytes: init.bytes.len(),
+                            align: init.align,
+                        },
+                        &init.functions,
+                    )
                 })
                 .collect();
             wire::write(&mut control, &(program.zeroed(), layouts)).await?;

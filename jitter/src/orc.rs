@@ -215,6 +215,8 @@ fn flags() -> LLVMJITSymbolFlags {
     }
 }
 
+pub(crate) type Region = (crate::Zeroed, Vec<(u32, String)>);
+
 pub(crate) struct Session {
     jit: LLVMOrcLLJITRef,
     stubs: LLVMOrcIndirectStubsManagerRef,
@@ -484,14 +486,16 @@ impl Session {
     pub(crate) fn define_data(
         &mut self,
         zeroed: &[crate::Zeroed],
-        initialized: &[crate::Zeroed],
-        mut input: impl std::io::Read,
+        initialized: &[Region],
+        mut read: impl FnMut(&mut [u8]) -> std::io::Result<()>,
     ) -> Result<()> {
         use LLVMJITSymbolGenericFlags::LLVMJITSymbolGenericFlagsExported;
         let mut names = std::collections::HashSet::new();
         let mut addresses = Vec::with_capacity(zeroed.len() + initialized.len());
         let mut storage = Vec::with_capacity(addresses.capacity());
-        let globals = zeroed.iter().chain(initialized);
+        let globals = zeroed
+            .iter()
+            .chain(initialized.iter().map(|(region, _)| region));
         for (i, d) in globals.clone().enumerate() {
             ensure!(
                 crate::valid_name(&d.name) && names.insert(&d.name),
@@ -513,12 +517,38 @@ impl Session {
             ensure!(offset < d.align, "cannot align image data");
             addresses.push(base.wrapping_add(offset) as u64);
             if i >= zeroed.len() {
-                input.read_exact(&mut bytes[offset..offset + d.bytes])?;
+                read(&mut bytes[offset..offset + d.bytes])?;
             }
             storage.push(bytes);
         }
         if addresses.is_empty() {
             return Ok(());
+        }
+        // Resolve only after consuming the entire payload.
+        // Never transmit addresses between processes or request a body.
+        let mut gates = std::collections::HashMap::new();
+        for (i, (region, functions)) in initialized.iter().enumerate() {
+            let slot = zeroed.len() + i;
+            let bytes = &mut storage[slot];
+            let start = addresses[slot] as usize - bytes.as_ptr() as usize;
+            let data = &mut bytes[start..start + region.bytes];
+            let mut end = 0;
+            for (offset, name) in functions {
+                let at = *offset as usize;
+                ensure!(
+                    at >= end && at + 8 <= data.len(),
+                    "invalid image relocation"
+                );
+                ensure!(crate::valid_name(name), "invalid image function name");
+                end = at + 8;
+                let gate = match gates.entry(name) {
+                    std::collections::hash_map::Entry::Occupied(e) => *e.get(),
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        *e.insert(self.lookup(&format!("jitter_call_{name}"))?)
+                    }
+                };
+                data[at..end].copy_from_slice(&gate.to_le_bytes());
+            }
         }
         self.data.extend(storage);
         // Intern only after every allocation has succeeded. LLVM takes
@@ -668,30 +698,87 @@ mod tests {
                 ..region.clone()
             }],
         ] {
-            assert!(a.define_data(&globals, &[], std::io::empty()).is_err());
+            assert!(a.define_data(&globals, &[], |_| unreachable!()).is_err());
         }
         let values = crate::Zeroed {
             name: "values".into(),
             bytes: 3,
             align: 32,
         };
-        let layout = std::slice::from_ref(&values);
-        assert!(a.define_data(layout, layout, &[1, 2, 3][..]).is_err());
-        assert!(a.define_data(&[], layout, &[1, 2][..]).is_err());
-        a.define_data(std::slice::from_ref(&region), layout, &[1, 2, 3][..])?;
+        let layout = [(values.clone(), vec![])];
+        assert!(
+            a.define_data(&[values], &layout, |_| unreachable!())
+                .is_err()
+        );
+        assert!(
+            a.define_data(&[], &layout, |buf| std::io::Read::read_exact(
+                &mut &[1, 2][..],
+                buf
+            ))
+            .is_err()
+        );
+        a.define_data(std::slice::from_ref(&region), &layout, |buf| {
+            buf.copy_from_slice(&[1, 2, 3]);
+            Ok(())
+        })?;
         let data = a.lookup("jitter_data_values")?;
         assert_eq!(data % 32, 0);
         assert_eq!(data, a.lookup("jitter_data_values")?);
         let bytes = a.data.last().unwrap();
         let at = data as usize - bytes.as_ptr() as usize;
         assert_eq!(&bytes[at..at + 3], &[1, 2, 3]);
-        b.define_data(&[region], &[], std::io::empty())?;
+        b.define_data(&[region], &[], |_| unreachable!())?;
         let addr = a.lookup("jitter_data_state")?;
         assert_ne!(addr, 0);
         assert_eq!(addr % 64, 0);
         assert_eq!(a.lookup("jitter_data_state")?, addr);
         assert_ne!(b.lookup("jitter_data_state")?, addr);
         assert!(resolver.queries.lock().unwrap().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn table_entries_reference_one_lazy_gate_without_loading_the_body() -> Result<()> {
+        let resolver = Arc::new(RecordingResolver {
+            program: demo::program(demo::EXAMPLE)?,
+            queries: Mutex::default(),
+        });
+        let mut session = Session::new(resolver.clone(), failed)?;
+        let table = crate::Zeroed {
+            name: "table".into(),
+            bytes: 24,
+            align: 8,
+        };
+        let layout = |offsets: &[u32]| {
+            [(
+                table.clone(),
+                offsets.iter().map(|&at| (at, "inc".to_owned())).collect(),
+            )]
+        };
+        for invalid in [&[17][..], &[8, 12], &[8, 0]] {
+            assert!(
+                session
+                    .define_data(&[], &layout(invalid), |_| Ok(()))
+                    .is_err()
+            );
+        }
+        session.define_data(&[], &layout(&[8, 16]), |buf| {
+            buf.fill(42);
+            Ok(())
+        })?;
+        let address = session.lookup("jitter_data_table")?;
+        let gate = session.lookup("jitter_call_inc")?;
+        let storage = &session.data[0];
+        let base = address as usize - storage.as_ptr() as usize;
+        let bytes = &storage[base..base + 24];
+        assert_eq!(&bytes[..8], &[42; 8]);
+        assert_eq!(&bytes[8..16], &gate.to_le_bytes());
+        assert_eq!(&bytes[16..], &gate.to_le_bytes());
+        assert!(session.take_names().is_empty());
+        assert_eq!(resolver.queries.lock().unwrap().as_slice(), ["inc"]);
+        let run = session.run("inc", vec![4])?;
+        assert_eq!(run.results, [5]);
+        assert_eq!(run.materialized, ["inc"]);
         Ok(())
     }
 

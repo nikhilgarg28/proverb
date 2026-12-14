@@ -176,10 +176,25 @@ impl Runner {
         let Some(requests) =
             UnitRequest::selected_with_data(verified, input, |name, item, layouts| {
                 let align = layouts[item.ty.0].as_ref()?.align as usize;
-                let bytes = native::image_bytes(p, item, layouts).ok()?;
-                data.insert(name, jitter::Initializer { align, bytes })
-                    .is_none()
-                    .then_some(())
+                let mut functions = Vec::new();
+                let bytes = native::image_bytes(p, item, layouts, |offset, target| {
+                    let gate = blake3::Hash::from(p.function_symbol(target))
+                        .to_hex()
+                        .to_string();
+                    functions.push((offset, gate));
+                    Ok(())
+                })
+                .ok()?;
+                data.insert(
+                    name,
+                    jitter::Initializer {
+                        align,
+                        bytes,
+                        functions,
+                    },
+                )
+                .is_none()
+                .then_some(())
             })
         else {
             return Ok(None);
@@ -304,6 +319,7 @@ impl Runner {
             timings.reuse("jitter-plan", reused, demanded - reused);
             timings.stages.push(serde_json::json!({
                 "stage":"jitter-unit","ms":0.0,"eligible":self.compiler.items.len(),
+                "function_relocations":self.compiler.data.values().map(|d| d.functions.len()).sum::<usize>(),
                 "resolved":demanded,"packed_bytes":count(&self.compiler.packed),
                 "decoded_bytes":count(&self.compiler.decoded)
             }));
