@@ -110,17 +110,13 @@ pub fn add_report_wrappers(
             while !used.insert(name.clone()) {
                 name.push('_');
             }
-            // A root-requiring bridge is ordinary checked code. It must
-            // forward its own declared roots to the test, and only obtains
-            // external entry linkage after validating the Core signature.
-            let (abi, needs) = match item.child(Kind::Needs) {
-                Some(n) => ("", n.text(text)),
-                None => ("extern ", ""),
-            };
+            // Every bridge is an ordinary source caller. Only the checked
+            // report interface gets an external name in report_exports.
+            let needs = item.child(Kind::Needs).map_or("", |n| n.text(text));
             let start = text.len() + suffix.len();
             write!(
                 suffix,
-                "\npub {abi}fn {name}() -> ::std::test::NumericReport {needs} {{ ::std::test::__encode_report("
+                "\npub fn {name}() -> ::std::test::NumericReport {needs} {{ ::std::test::__encode_report("
             ).unwrap();
             let report_start = (text.len() + suffix.len()) as u32;
             writeln!(
