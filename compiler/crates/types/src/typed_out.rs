@@ -388,6 +388,9 @@ struct Emit<'a> {
     /// Inside an erased step, each proof in a pattern or tuple gets
     /// its proposition from the checked signature of the step.
     step_body: bool,
+    /// A runtime let may unpack an erased call returning a permission
+    /// and proofs. The instantiated callee supplies their propositions.
+    step_result: bool,
     /// The call of `f(..) # (..)` being emitted, with what is written for
     /// each entry of its `needs`.
     givens: Option<(u32, Vec<Option<Node<'a>>>)>,
@@ -511,6 +514,7 @@ impl<'a> Emit<'a> {
             moves: false,
             logic: false,
             step_body: false,
+            step_result: false,
             givens: None,
             loop_binds: None,
             loop_gives_nodes: Vec::new(),
@@ -653,7 +657,9 @@ impl<'a> Emit<'a> {
             Kind::Nat => t::Ty::Nat,
             Kind::LogicInt => t::Ty::IntLogic,
             Kind::Prop => t::Ty::Prop,
-            Kind::Proof if self.step_body => return Ok(self.proof_from_callee(at)),
+            Kind::Proof if self.step_body || self.step_result => {
+                return Ok(self.proof_from_callee(at));
+            }
             Kind::Proof => {
                 return unsupported(at, "a proof type, whose proposition is not typed yet");
             }
@@ -1764,7 +1770,18 @@ impl<'a> Emit<'a> {
             let last = i + 1 == parts.len();
             match s.kind() {
                 K::LetStmt => {
-                    let mut statement = self.let_stmt(*s)?;
+                    let step = s
+                        .children()
+                        .skip_while(|c| c.kind() != K::Eq)
+                        .find(|c| !c.is_token())
+                        .and_then(|e| self.body.calls.get(&e.index()))
+                        .is_some_and(|call| {
+                            self.sigs.fns[call.function.0 as usize].permission_step
+                        });
+                    let previous = std::mem::replace(&mut self.step_result, step);
+                    let statement = self.let_stmt(*s);
+                    self.step_result = previous;
+                    let mut statement = statement?;
                     self.capture_array(&mut statement, &mut stmts);
                     stmts.push(statement);
                 }

@@ -1373,31 +1373,42 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
         let mut declarations: Vec<_> = std
             .iter()
             .filter(|d| {
-                matches!(
-                    d.path_of(d.path),
-                    "std::logical::List"
-                        | "std::logical::len"
-                        | "std::logical::get"
-                        | "std::mem::HeapDeed"
-                        | "std::mem::Storage"
-                        | "std::mem::storage_mut"
-                        | "std::mem::storage_ref"
-                        | "std::mem::read_slot"
-                        | "std::mem::edit_slot"
-                        | "std::mem::HeapRangeDeed"
-                        | "std::mem::StorageRange"
-                        | "std::mem::storage_slice"
-                        | "std::mem::storage_slice_mut"
-                        | "std::partial::Slot::get"
-                        | "std::partial::Slot::get_mut"
-                        | "std::mem::Frac"
-                        | "std::mem::Frac::half"
-                        | "std::mem::whole_share"
-                        | "std::partial::Slot"
-                        | "std::partial::Slot::write"
-                        | "std::partial::Slot::take"
-                        | "std::partial::Slot::finish"
-                )
+                d.path_of(d.path).starts_with("std::mem::impl#")
+                    || matches!(
+                        d.path_of(d.path),
+                        "std::logical::List"
+                            | "std::logical::len"
+                            | "std::logical::get"
+                            | "std::mem::Uninit"
+                            | "std::mem::PointsTo"
+                            | "std::mem::pack_empty"
+                            | "std::mem::pack_full"
+                            | "std::mem::unpack_empty"
+                            | "std::mem::unpack_full"
+                            | "std::mem::read_owned"
+                            | "std::mem::take_owned"
+                            | "std::mem::take_slot"
+                            | "std::mem::write_slot"
+                            | "std::mem::HeapDeed"
+                            | "std::mem::Storage"
+                            | "std::mem::storage_mut"
+                            | "std::mem::storage_ref"
+                            | "std::mem::read_slot"
+                            | "std::mem::edit_slot"
+                            | "std::mem::HeapRangeDeed"
+                            | "std::mem::StorageRange"
+                            | "std::mem::storage_slice"
+                            | "std::mem::storage_slice_mut"
+                            | "std::partial::Slot::get"
+                            | "std::partial::Slot::get_mut"
+                            | "std::mem::Frac"
+                            | "std::mem::Frac::half"
+                            | "std::mem::whole_share"
+                            | "std::partial::Slot"
+                            | "std::partial::Slot::write"
+                            | "std::partial::Slot::take"
+                            | "std::partial::Slot::finish"
+                    )
             })
             .cloned()
             .collect();
@@ -1471,6 +1482,10 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
             ("region_stale", Rule::ElabHole),
             ("region_reverse", Rule::CheckCall),
             ("region_unproved", Rule::ElabHole),
+            ("owned_half", Rule::CheckCall),
+            ("owned_wrong", Rule::ElabHole),
+            ("mark_live_empty", Rule::ElabHole),
+            ("agreement", Rule::ElabHole),
         ] {
             let path = format!("std::mem::probe_{name}");
             declarations.push(

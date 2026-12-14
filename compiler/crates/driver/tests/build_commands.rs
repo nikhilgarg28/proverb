@@ -11509,6 +11509,23 @@ fn partial_values_storage_slot_borrows_the_cell_address() {
         .unwrap();
     mem.1.push_str(
         r#"
+
+fn probe_cycle<T: ?Discard>(p: Ptr<T>, value: T)
+    -> (out: T)
+    needs(s: Uninit<T>(p.addr))
+    gives(Uninit<T>(p.addr), @(snap!(out) === snap!(value))) {
+    let (mut storage, clear) = unpack_empty(s);
+    let saved = snap!(value);
+    write_slot<T>(p, value, &mut storage);
+    let (filled, proof) = pack_full(storage, saved, _);
+    take_owned<T>(p, filled)
+}
+
+fn cycle_number(p: Ptr<u32>, value: u32) -> (out: u32)
+    needs(Uninit<u32>(p.addr))
+    gives(Uninit<u32>(p.addr), @(snap!(out) === snap!(value)))
+{ probe_cycle<u32>(p, value) }
+
 fn store_number(p: Ptr<u32>, v: u32, s: &mut Storage<u32>(p.addr, 1))
     needs(@(matches!(s.state, Slot::Empty)))
 { write_slot<u32>(p, v, &mut s); }
@@ -11610,47 +11627,58 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
         .into_iter()
         .filter_map(|(_, _, d)| d.ok())
         .filter(|d| {
-            matches!(
-                d.path_of(d.path),
-                "std::logical::List"
-                    | "std::logical::len"
-                    | "std::logical::get"
-                    | "std::mem::HeapDeed"
-                    | "std::mem::Frac"
-                    | "std::mem::whole_share"
-                    | "std::mem::Storage"
-                    | "std::mem::storage_ref"
-                    | "std::mem::storage_slice"
-                    | "std::mem::storage_slice_mut"
-                    | "std::mem::StorageRange"
-                    | "std::mem::HeapRangeDeed"
-                    | "std::mem::probe_shared"
-                    | "std::mem::probe_exclusive"
-                    | "std::mem::probe_offset"
-                    | "std::mem::probe_load"
-                    | "std::mem::probe_large"
-                    | "std::mem::probe_write"
-                    | "std::mem::probe_read"
-                    | "std::mem::probe_take"
-                    | "std::mem::store_at"
-                    | "std::mem::load_at"
-                    | "std::mem::take_at"
-                    | "std::mem::storage_mut"
-                    | "std::mem::write_slot"
-                    | "std::mem::take_slot"
-                    | "std::mem::read_slot"
-                    | "std::mem::edit_slot"
-                    | "std::mem::edit_number"
-                    | "std::partial::Slot::get_mut"
-                    | "std::partial::Slot"
-                    | "std::partial::Slot::write"
-                    | "std::partial::Slot::take"
-                    | "std::partial::Slot::finish"
-                    | "std::partial::Slot::get"
-                    | "std::mem::store_number"
-                    | "std::mem::load_number"
-                    | "std::mem::take_number"
-            )
+            d.path_of(d.path).starts_with("std::mem::impl#")
+                || matches!(
+                    d.path_of(d.path),
+                    "std::logical::List"
+                        | "std::logical::len"
+                        | "std::logical::get"
+                        | "std::mem::Uninit"
+                        | "std::mem::PointsTo"
+                        | "std::mem::pack_empty"
+                        | "std::mem::pack_full"
+                        | "std::mem::unpack_empty"
+                        | "std::mem::unpack_full"
+                        | "std::mem::read_owned"
+                        | "std::mem::take_owned"
+                        | "std::mem::HeapDeed"
+                        | "std::mem::Frac"
+                        | "std::mem::whole_share"
+                        | "std::mem::Storage"
+                        | "std::mem::storage_ref"
+                        | "std::mem::storage_slice"
+                        | "std::mem::storage_slice_mut"
+                        | "std::mem::StorageRange"
+                        | "std::mem::HeapRangeDeed"
+                        | "std::mem::probe_shared"
+                        | "std::mem::probe_exclusive"
+                        | "std::mem::probe_offset"
+                        | "std::mem::probe_load"
+                        | "std::mem::probe_large"
+                        | "std::mem::probe_write"
+                        | "std::mem::probe_read"
+                        | "std::mem::probe_take"
+                        | "std::mem::store_at"
+                        | "std::mem::load_at"
+                        | "std::mem::take_at"
+                        | "std::mem::storage_mut"
+                        | "std::mem::write_slot"
+                        | "std::mem::take_slot"
+                        | "std::mem::read_slot"
+                        | "std::mem::edit_slot"
+                        | "std::mem::edit_number"
+                        | "std::partial::Slot::get_mut"
+                        | "std::partial::Slot"
+                        | "std::partial::Slot::write"
+                        | "std::partial::Slot::take"
+                        | "std::partial::Slot::finish"
+                        | "std::partial::Slot::get"
+                        | "std::mem::cycle_number"
+                        | "std::mem::probe_cycle"
+                        | "std::mem::store_number"
+                        | "std::mem::load_number"
+                        | "std::mem::take_number"
+                )
         })
         .collect::<Vec<_>>();
     let (p, _) = from_typed::elaborate_program_with_origins(&mut st, &env, &declarations).unwrap();
@@ -11677,6 +11705,7 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
         };
         let (store, load, take) = (id("store_number"), id("load_number"), id("take_number"));
         let edit = id("edit_number");
+        let cycle = id("cycle_number");
         let (put, get, pop) = (id("store_at"), id("load_at"), id("take_at"));
         let (region, view, large) = (id("probe_offset"), id("probe_load"), id("probe_large"));
         let slice = ir.functions[region].result;
@@ -11722,6 +11751,7 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
             word,
             u,
             u,
+            u,
         ]
         .into_iter()
         .enumerate()
@@ -11744,6 +11774,10 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
             Stmt::Assign(elem(0), Value::Use(Operand::U32(77))),
             Stmt::Assign(elem(2), Value::Use(Operand::U32(88))),
             Stmt::Assign(l(2), Value::Address(elem(1))),
+            Stmt::Assign(
+                l(17),
+                Value::Call(cycle, vec![ptr(), Arg::Value(Operand::Read(l(0)))]),
+            ),
             Stmt::Assign(
                 l(3),
                 Value::Call(store, vec![ptr(), Arg::Value(Operand::Read(l(0)))]),
@@ -11808,6 +11842,7 @@ fn probe_large<f: Frac>(p: Ptr<()>, lo: usize, hi: usize, s: &StorageRange<()>(p
             (l(11), size(1)),
             (l(15), Operand::Read(l(0))),
             (l(16), Operand::Read(l(0))),
+            (l(17), Operand::Read(l(0))),
             (elem(1), Operand::Read(l(0))),
             (elem(0), Operand::U32(77)),
             (elem(2), Operand::U32(88)),

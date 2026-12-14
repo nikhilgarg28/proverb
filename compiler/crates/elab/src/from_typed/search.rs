@@ -23,6 +23,7 @@ use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_core::chapter13::tree::apps;
 use proverb_store::terms::Store;
+mod agreement;
 mod indexed;
 
 // The kernel's questions, asked of trees: each term is put in the store
@@ -2601,6 +2602,8 @@ pub(super) fn derive(
         .or_else(|| congruence(k, st, l, goal))
         .or_else(|| same_constructor(k, st, l, goal))
         .or_else(|| same_record(k, st, l, goal))
+        .or_else(|| agreement::agreement(k, st, l, goal))
+        .or_else(|| agreement::payload(k, st, l, goal))
         .or_else(|| cases_along(k, st, l, goal))
         .or_else(|| refine(k, st, l, goal))
         .or_else(|| contradiction(k, st, l, goal))

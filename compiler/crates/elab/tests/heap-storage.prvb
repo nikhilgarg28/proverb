@@ -87,3 +87,26 @@ fn probe_region_reverse<f: Frac>(p: Ptr<u32>, lo: usize, hi: usize, s: &StorageR
     -> (r: &[Slot<u32>]) {
     storage_slice<u32, f>(p, hi, lo, &s)
 }
+
+fn probe_owned_half(p: Ptr<u32>, s: PointsTo<u32>(p.addr, Frac::half())) -> u32
+    gives(Uninit<u32>(p.addr)) {
+    take_owned<u32>(p, s)
+}
+
+fn probe_owned_wrong<T: ?Discard, f: Frac>(p: Ptr<T>, s: &PointsTo<T>(p.addr, f), other: &T)
+    -> (r: &T)
+    gives(@(snap!(r) === snap!(other))) {
+    read_owned<T, f>(p, &s)
+}
+
+fn probe_mark_live_empty<T: ?Discard>(p: Ptr<T>, value: T)
+    needs(s: Uninit<T>(p.addr))
+    gives(Uninit<T>(p.addr)) {
+    let (mut storage, clear) = unpack_empty(s);
+    write_slot<T>(p, value, &mut storage);
+    let empty = pack_empty(storage, _);
+}
+
+logic fn probe_agreement<T: ?Discard, i: CellId, j: CellId, a: Addr, f: Frac>(
+    x: &PointsTo<T>(i, a, f), y: &PointsTo<T>(j, a, f)
+) -> @(snap!(x) === snap!(y)) { _ }

@@ -45,7 +45,7 @@ impl<T: ?Discard> Slot<T> {
     pub fn take(&mut self) -> (v: T)
         needs(@(matches!(self, Slot::Full(_))))
         gives(@(matches!(final!(self), Slot::Empty)), @(self === Slot::Full(v)),
-              @(snap!(self) === Slot::Full(snap!(v))))
+              @(snap!(self) === Slot::Full(snap!(v))), @(snap!(final!(self)) === Slot::Empty))
     {
         let old = self;
         self = Slot::Empty;

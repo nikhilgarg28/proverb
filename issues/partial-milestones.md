@@ -245,6 +245,12 @@ conversion. The caller cannot supply a representation witness.
 - [x] Connect the ordered snapshot list to the borrowed slice at
   each index. Check generic writes, reads and takes with exact
   payloads and test the resulting code at a nonzero offset.
+- [x] Carry a private, full-share storage record through `Uninit`
+  and `PointsTo`. Prove agreement for the empty cell, check an
+  explicit live read and take, and exercise write then take with
+  the returned payload and empty permission.
+- [ ] Connect the [heap agreement proof](heap-deed-agreement.md)
+  to implicit live permissions after the owner decision.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1805,3 +1811,27 @@ remains slow. The regression tests also challenge the kernel directly
 by changing the contract under a fixed checked body. The sibling keeps
 its own valid bound. Core rejects the write itself. Substitution of a
 different payload fails when the result is checked.
+
+### Taking a value out of an owned cell
+
+The empty permission has one possible state at its indices. Its
+agreement proof uses equality elimination on the record fields,
+transporting the dependent proofs as the data changes. The kernel
+checks the proof terms. A live cell retains the exact snapshot of its
+payload. A proved equality of two full slot constructors gives
+equality of their payloads by projection.
+
+The checked generic round trip starts with an implicit `Uninit`,
+writes a payload, records its exact snapshot in `PointsTo`, then
+takes that payload and returns the empty permission. The backend
+harness supplies the backing storage after erasure. The live record
+is passed explicitly here. Linking the existing Lean agreement proof
+to implicit live contracts is an [open decision](heap-deed-agreement.md).
+
+Negative tests cover a half share, a different identity at the same
+address, a stale claim of emptiness and a different result snapshot.
+The focused development test including the new checks took 34.82 s
+locally. The earlier, smaller version took 232.90 s before memoizing
+failed comparisons inside one equality judgement. The cases and host
+load differ. These figures measure checker work and include no
+execution of the compiled Proverb client.

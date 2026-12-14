@@ -3,8 +3,8 @@
 // `Ptr`, `size_of` and `align_of` are declared by `mod.std.builtin` and
 // have no source.
 //
-// Still to be written here: the primitives of `mem.trusted`, `PointsTo`,
-// `Uninit`, `UninitRange`, `Range`, `Cell`, `init`, `take`, `cell_ref`,
+// Still to be written here: the rest of `mem.trusted`,
+// `UninitRange`, `Range`, `Cell`, `init`, `take`, `cell_ref`,
 // `cell_mut`, `range_at`, `range_at_mut`, `range_slice`, `range_slice_mut`,
 // `move_range`, `offset`, `cast`, `with_cell`, `free` and `leak`; and the logic
 // functions `as_bytes` and `as_cells`. Until then
@@ -12,7 +12,7 @@
 // (`issues/compiler-reads-std.md`).
 
 use std::alloc::AllocId;
-use std::perm::{Asset, Charter, Deed};
+use std::perm::{Asset, Charter, Deed, Fungible};
 use std::partial::Slot;
 use std::logical::{List, len, append, len_append, map_list, len_map, map_append};
 
@@ -99,7 +99,8 @@ fn write_slot<T: ?Discard>(p: Ptr<T>, value: T, s: &mut Storage<T>(p.addr, 1))
 
 fn take_slot<T: ?Discard>(p: Ptr<T>, s: &mut Storage<T>(p.addr, 1)) -> (value: T)
     needs(@(matches!(s.state, Slot::Full(_))))
-    gives(@(matches!(final!(s).state, Slot::Empty)), @(s.state === Slot::Full(snap!(value))))
+    gives(@(matches!(final!(s).state, Slot::Empty)), @(final!(s).state === Slot::Empty),
+          @(s.state === Slot::Full(snap!(value))))
 {
     storage_mut<T>(p, &mut s).take()
 }
@@ -117,6 +118,63 @@ fn edit_slot<T: ?Discard>(p: Ptr<T>, s: &mut Storage<T>(p.addr, 1)) -> (r: &mut 
           @(matches!(final!(s).state, Slot::Full(_))),
           @(final!(s).state === Slot::Full(snap!(final!(r)))))
 { storage_mut<T>(p, &mut s).get_mut() }
+
+// Only the empty wrapper's state is determined by its fields alone.
+// For a live cell, two borrows must also agree by the heap charter.
+#[derive(!Discard)]
+pub perm Uninit<T: ?Discard>(id: CellId, a: Addr) {
+    storage: Storage<T>(id, a, 1),
+    empty: @(storage.state === Slot::Empty),
+}
+
+#[derive(!Discard)]
+pub perm PointsTo<T: ?Discard>(id: CellId, a: Addr, f: Frac) {
+    pub value: Snap<T>,
+    storage: Storage<T>(id, a, f),
+    full: @(storage.state === Slot::Full(value)),
+}
+
+impl<T: ?Discard, id: CellId, a: Addr> Fungible for Uninit<T>(id, a) {
+    logic fn same(x: &Self, y: &Self) -> @(snap!(x) === snap!(y)) { _ }
+}
+
+logic fn unpack_empty<T: ?Discard, id: CellId, a: Addr>(s: Uninit<T>(id, a))
+    -> (w: Storage<T>(id, a, 1), clear: @(matches!(w.state, Slot::Empty))) {
+    let Uninit { storage, empty: _proof } = s;
+    (storage, _)
+}
+
+logic fn pack_empty<T: ?Discard, id: CellId, a: Addr>(w: Storage<T>(id, a, 1),
+    clear: @(w.state === Slot::Empty)) -> Uninit<T>(id, a) {
+    Uninit { storage: w, empty: clear }
+}
+
+logic fn pack_full<T: ?Discard, id: CellId, a: Addr>(w: Storage<T>(id, a, 1),
+    value: Snap<T>, exact: @(w.state === Slot::Full(value))) ->
+    (out: PointsTo<T>(id, a, 1), h: @(out.value === value)) {
+    (PointsTo { value, storage: w, full: exact }, _)
+}
+
+logic fn unpack_full<T: ?Discard, id: CellId, a: Addr>(s: PointsTo<T>(id, a, 1))
+    -> (w: Storage<T>(id, a, 1), full: @(matches!(w.state, Slot::Full(_))),
+        exact: @(w.state === Slot::Full(s.value))) {
+    let PointsTo { value: _v, storage, full: proof } = s;
+    (storage, _, proof)
+}
+
+// Pass the live permission explicitly until its agreement law can
+// invoke the common-identity proof on its two borrowed heap deeds.
+fn read_owned<T: ?Discard, f: Frac>(p: Ptr<T>, s: &PointsTo<T>(p.addr, f)) -> (r: &T)
+    gives(@(snap!(r) === s.value))
+{ read_slot<T, f>(p, &s.storage) }
+
+fn take_owned<T: ?Discard>(p: Ptr<T>, s: PointsTo<T>(p.addr, 1)) -> (x: T)
+    gives(Uninit<T>(p.addr), @(snap!(x) === s.value)) {
+    let (mut storage, full, exact) = unpack_full(s);
+    let x = take_slot<T>(p, &mut storage);
+    let empty = pack_empty(storage, _);
+    x
+}
 
 // The ordered observations belong to the original slot identities.
 #[derive(!Discard)]
