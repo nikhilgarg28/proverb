@@ -16,7 +16,7 @@ binding always fails the check. Both cases prevent execution.
 
 This is a compiler invariant check, not a replacement for core checking. Erased
 IR has lost the evidence needed to check ownership, initialization, permissions,
-proofs and valid pointers. Only `Checked` core may enter erasure. Verifier errors
+proofs and valid pointers. Only `Checked13` core may enter erasure. Verifier errors
 are compiler bugs; they identify the function and statement arena entry to help
 reproduce them. The verifier adds no assumptions to checked source programs.
 
@@ -42,15 +42,14 @@ Names used by the runtime and bulk-copy libcalls (`memcpy`, `memmove`,
 `memset`) are reserved at publication. An exported definition must not
 interpose on a helper that generated code relies upon.
 
-Executable emission takes an `Entry` token. `EntrySource::new` selects it
-from `Checked` original core before any obligations can disappear. Erasure
+Executable emission takes an `Entry` token. `EntrySource13::new` selects it
+from `Checked13` before any obligations can disappear. Erasure
 returns an `Executable` owning immutable runtime IR and the selected index;
 its token cannot be constructed independently or reused with a clone of the
 IR. All backends check this association before generating a launcher.
 The original signature must be an ordinary definition returning unit or
-u32 without arguments, logical parameters or permission results. The legacy
-launcher requires an empty needs list. Chapter 13 grants only the requested
-root permissions, each once and by value, to main or a test entry. Both
+u32 without arguments, logical parameters or permission results. The launcher
+grants only the requested root permissions, each once and by value, to main or a test entry. Both
 use `validate_entry_roots` before erasure. Ordinary calls must still supply
 the evidence. Pure postconditions remain checked. Library emission needs no entry.
 
