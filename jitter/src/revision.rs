@@ -73,7 +73,7 @@ impl Snapshot {
             .filter(|s| s.is_global() && s.is_undefined())
         {
             let import = s.name()?;
-            if crate::orc::is_memory_helper(import) {
+            if crate::orc::is_runtime_helper(import) {
                 continue;
             }
             let name = import

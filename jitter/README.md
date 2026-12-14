@@ -36,6 +36,11 @@ The optional `demo` feature provides the example compiler.
    the image also binds the SysV functions `memcpy`, `memmove` and `memset`.
    Objects refer to these by name. The image resolves the addresses locally
    without requesting IR or looking up arbitrary process symbols.
+   An isolated guest can call the non-returning SysV function
+   `jitter_abort(uint64_t payload)`. Its child reports the opaque payload,
+   then aborts. `Image::run` returns a `TestAbort` error after child exit.
+   The embedding compiler interprets the payload. This symbol is absent
+   from in-process execution.
    Host entries take and return a single
    unsigned 64-bit value. The embedding compiler owns signature agreement
    for internal calls and must validate the revision before execution.
