@@ -304,7 +304,7 @@ pub struct Interface {
     pub assocs: Vec<String>,
     pub members: Vec<(String, c::TmTree)>,
     /// Checked defaults, indexed by the interface field they implement.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default)]
     defaults: BTreeMap<String, String>,
     /// The members that are laws, whose values are proofs: their fields
     /// are eliminated into `Prop` (`core.check.trait`).
