@@ -111,3 +111,35 @@ model exports, xtask comparisons and benchmarks, and the source generic
 query engine's dependency on the former Core types. Keep the Chapter 13
 instance termination check when separating that engine. The old model
 and compiler-only tests still serve as references during this work.
+
+### 2026-12-14, comparing source acceptance before deleting the old tests
+
+The previous compiler's source tests exercise cases absent from the decided
+litmus programs. Comparing the same inputs against Chapter 13 exposed
+several places where compilation succeeded after losing an obligation.
+
+- An exclusive reborrow makes its parent unreadable in proofs as well
+  as in executable code. The Lean and Rust checks now agree on all 812
+  exported programs, including two allowed reads and a rejected parent
+  read. Printing and JSON round trips also passed.
+- A nested explicit proof now retains both propositions. Supplying evidence
+  for another proposition gives P0200. The test initially expected the
+  missing-proof diagnostic P0312. The corrected harness passed along with
+  the logical-read and cross-crate dependent record regressions.
+- Selecting a trait witness no longer authorizes reduction. The two
+  focused elaborator tests cover failure without an opening and successful
+  use of the equation in an authorized implementation.
+- Final reads belong in postconditions. The type checker also checks
+  explicit model operands and rejects arguments supplied to a primitive
+  or type parameter. The full 32-test types target passed before the final
+  read change. Four targeted checks passed afterward, including the
+  standard library and recorded source verdicts.
+
+The lending, trust report, overflow and cross-crate permission record
+probes passed on the release build. The single-file acceptance comparison
+matched the remaining 85 recorded gaps after restoring two positives.
+This run predates the trait opacity change. Recheck these results on the
+combined tree. Float bit patterns now run through checked erasure under
+both sharing policies on C, Cranelift and LLVM. Three derived-class tests
+passed. Remaining migration work includes generic slices, text, character
+conversion, older proof and generic tests, tooling and generic queries.
