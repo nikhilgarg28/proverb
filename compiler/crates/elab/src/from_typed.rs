@@ -4313,6 +4313,8 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
 /// (`values.open.move`). A local in neither is moved-out or unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Flow {
+    /// A permission introduced by a step retains its instantiated indices.
+    deeds: steps::Deeds,
     /// Immutable bindings declared without a value. True means assigned
     /// on at least one incoming path, even if moved out since then.
     once: BTreeMap<String, bool>,
@@ -4572,7 +4574,15 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
             }
         }
     }
+    // A deed can be named after a join only when every path supplies
+    // the same binding. Core still checks the complete permission context.
+    let mut deeds = arrivals
+        .first()
+        .map(|a| a.deeds.clone())
+        .unwrap_or_default();
+    deeds.retain(|local, d| arrivals.iter().all(|a| a.deeds.get(local) == Some(d)));
     Flow {
+        deeds,
         once,
         scope: scope.to_vec(),
         whole,
@@ -4764,6 +4774,7 @@ impl<'a> Body<'a> {
             None
         };
         let flow = Flow {
+            deeds: Default::default(),
             once: BTreeMap::new(),
             whole: params.iter().cloned().collect(),
             scope: params,
@@ -6125,6 +6136,17 @@ impl<'a> Body<'a> {
             t::Stmt::Rewrite { from, .. } => from.node,
         };
         match s {
+            t::Stmt::Let {
+                pat,
+                init: Some(e),
+                els: None,
+                name: None,
+            } if self.tys.is_step_call(e) => {
+                self.step_call(e, Some(pat))?;
+            }
+            t::Stmt::Expr(e) if self.tys.is_step_call(e) => {
+                self.step_call(e, None)?;
+            }
             t::Stmt::Let {
                 pat:
                     t::Pat {

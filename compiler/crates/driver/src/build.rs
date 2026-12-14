@@ -92,6 +92,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "this term does not prove the range is in bounds",
             "For `xs[a..b]`, prove `a <= b && b <= xs.len()`. For `xs[a..=b]`, prove `a <= b + 1 && b < xs.len()`.",
         ),
+        Some(Cause::PermissionType) => Failure::new(
+            200,
+            "the permission does not have the required type",
+            "Check that the permission and all its indices match the required permission.",
+        ),
         Some(Cause::BindingType) => Failure::new(
             200,
             "the term does not have the expected logical type",
