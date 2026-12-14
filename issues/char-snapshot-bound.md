@@ -24,3 +24,4 @@ snapshot of `char` its scalar with the proof that it is at most
 - 2026-12-13 23:45Z: owner deferred R to the build thread; (a) taken and logged in the review log.
 - 2026-12-14: RFC 0078 drafted. PR #247 admits char conversions without a value under `text.char`.
 - 2026-12-14: fresh adversarial review. The fixes: the model of `char` is stated (`types.logical.model`, `modelOfTy`); a named `char.fits`; the examples test the value relation instead of the bound (proof search does not read snapshot bounds); the surrogate gap is stated in the spec; and the comparison paragraph names `char`.
+- 2026-12-14: review findings fixed; RFC 0078 marked proposed.
