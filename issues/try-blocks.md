@@ -2,6 +2,7 @@
 
 - **Kind:** decision
 - **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0002, 2026-12-14
 - **Blocks:** adoption and implementation of RFC 0002
 - **Rules:** `ops.try`, `ops.try.linear`, `ops.try.fact`, `ops.try.block`, `ops.try.target`, `ops.try.residual`, `ops.try.control`, `ops.try.trait`, `gen.assoc.discard`, `ops.try.laws`, `ops.try.standard`, `ops.try.cleanup`, `ops.try.join`, `elab.table`
 
