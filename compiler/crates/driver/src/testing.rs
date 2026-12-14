@@ -488,7 +488,6 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             }
             "--verify-incremental"
             | "--json"
-            | "--chapter13"
             | "--lib"
             | "--no-default-features"
             | "--workspace"

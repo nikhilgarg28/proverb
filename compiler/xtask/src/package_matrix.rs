@@ -1,4 +1,4 @@
-//! Compare the two checkers on complete manifest fixtures. Keep this
+//! Check complete manifest fixtures against their expected outcome. Keep this
 //! distinct from syntax coverage and from executing a fixture's scenario.
 use crate::repo;
 use proverb_testkit::package_fixture::materialize;
@@ -39,13 +39,7 @@ enum Input {
     Tests,
 }
 
-fn check(
-    compiler: &Path,
-    root: &Path,
-    case: &Value,
-    input: Input,
-    chapter13: bool,
-) -> Result<Value> {
+fn check(compiler: &Path, root: &Path, case: &Value, input: Input) -> Result<Value> {
     let entry = case["entry"].as_str().ok_or("missing entry")?;
     let dir = materialize(root, entry, &serde_json::from_value(case["files"].clone())?)?;
     let mut cmd = Command::new(compiler);
@@ -60,9 +54,6 @@ fn check(
         Input::Manifest => cmd.arg("--offline"),
         Input::Executable => cmd.args(["--offline", "--executable"]),
     };
-    if chapter13 {
-        cmd.arg("--chapter13");
-    }
     let out = cmd.output()?;
     match out.status.code() {
         Some(0) => Ok(json!({"accepted": true})),
@@ -162,18 +153,11 @@ pub fn run(root: &Path, compiler: &str, args: &[String]) -> Result<bool> {
         } else {
             Input::Manifest
         };
-        // Start both commands with the original files, even if one of them
-        // creates a lockfile, generated sources or a build directory.
         let tmp =
             std::env::temp_dir().join(format!("proverb-matrix-{}-{checked}", std::process::id()));
         fs::create_dir(&tmp)?;
         let tmp = Scratch(tmp.canonicalize()?);
-        let observe = |mode, subdir| {
-            check(&compiler, &tmp.0.join(subdir), &case, input, mode)
-                .map_err(|e| format!("{name} ({subdir}): {e}"))
-        };
-        let current = observe(true, "chapter13")?;
-        let legacy = observe(false, "legacy")?;
+        let current = check(&compiler, &tmp.0, &case, input).map_err(|e| format!("{name}: {e}"))?;
         checked += 1;
         if current["accepted"] != accept || !accept && current["matched_error"] != true {
             mismatches += 1;
@@ -181,7 +165,7 @@ pub fn run(root: &Path, compiler: &str, args: &[String]) -> Result<bool> {
         println!(
             "{}",
             json!({"case": name, "expect_accept": accept, "executable": input == Input::Executable, "loose": loose, "test_build": tests,
-            "chapter13": current, "legacy": legacy})
+            "chapter13": current})
         );
     }
     if checked == 0 {
