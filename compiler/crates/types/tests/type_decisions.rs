@@ -120,6 +120,35 @@ fn operators_retain_only_their_selected_dictionaries() {
 }
 
 #[test]
+fn comparison_evidence_preserves_the_callers_payload_bound() {
+    let source = "
+        fn same<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool { a == b }
+        fn different<T: Eq>(a: &Option<T>, b: &Option<T>) -> bool { a != b }
+        fn direct<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool { a.eq(&b) }
+        fn pair<T: PartialEq>(a: &(T,T), b: &(T,T)) -> bool { a == b }
+        fn result<T: PartialEq>(a: &Result<T,T>, b: &Result<T,T>) -> bool { a == b }";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let typed = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(typed.errors(), 0, "{}", typed.render(&resolved));
+    let trees = proverb_types::typed_out::emit_all(&resolved, &typed);
+    assert_eq!(trees.len(), 5);
+    for (file, tree) in trees {
+        let declaration = tree.unwrap();
+        let name = declaration.path_of(declaration.path);
+        let index = typed
+            .sigs
+            .fns
+            .iter()
+            .position(|f| f.file.0 == file && name == format!("example::{}", f.name))
+            .unwrap();
+        let body = typed.bodies[index].as_ref().unwrap();
+        assert_eq!(body.calls.len(), 1, "{name}");
+        assert_eq!(body.implementations.len(), 1, "{name}");
+    }
+}
+
+#[test]
 fn nested_exhaustiveness_keeps_sibling_constraints_together() {
     let source = "enum Side { Left, Right } enum Pair<T> { Both(T, T) }
         enum Boxed { Wrap(Pair<Side>) }
