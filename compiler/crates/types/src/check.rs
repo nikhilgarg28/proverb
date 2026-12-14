@@ -2542,6 +2542,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// constructor, in the implementation's module or a descendant, and
     /// only where the implementation is known and supplies the member.
     fn unfold_access(&mut self, node: u32, span: Span) -> Option<FnId> {
+        use crate::logical_access::{Context, Denied, access};
         let (fid, args) = self
             .calls
             .iter()
@@ -2573,7 +2574,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // the implementation whose member is opened, if any
         let (imp_id, target) = match (callee.owner, callee.trait_owner) {
             (None, None) => {
-                if !world.is_descendant(module_of(callee.file), here) {
+                if access(
+                    world,
+                    Context {
+                        module: here,
+                        receiver: None,
+                    },
+                    Context {
+                        module: module_of(callee.file),
+                        receiver: None,
+                    },
+                )
+                .is_err()
+                {
                     deny(
                         self,
                         format!(
@@ -2636,9 +2649,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let imp = &sigs.impls[imp_id.0 as usize];
         let imp_head = self.head_of(imp.self_ty);
         let mine = self.f.owner.map(|o| &sigs.impls[o.0 as usize]);
-        let same_type =
-            mine.is_some_and(|m| self.head_of(m.self_ty) == imp_head && imp_head.is_some());
-        if !same_type {
+        let caller = Context {
+            module: here,
+            receiver: mine.and_then(|m| self.head_of(m.self_ty)),
+        };
+        // An unknown implementation head is never a free function.
+        let verdict = imp_head.ok_or(Denied::Receiver).and_then(|receiver| {
+            access(
+                world,
+                caller,
+                Context {
+                    module: module_of(imp.file),
+                    receiver: Some(receiver),
+                },
+            )
+        });
+        if verdict == Err(Denied::Receiver) {
             let why = if self.f.owner.is_none() && self.f.trait_owner.is_some() {
                 "a trait's default has no implementation's context".to_string()
             } else {
@@ -2651,7 +2677,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return None;
         }
-        if !world.is_descendant(module_of(imp.file), here) {
+        if verdict == Err(Denied::Module) {
             deny(
                 self,
                 "an implementation's member may be opened only in the implementation's module and the modules inside it".into(),
@@ -2665,25 +2691,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// A type's outermost constructor, as `logic.unfold.context` compares
     /// them: a struct, enum or union, or a built-in type; none for a
     /// parameter or a projection.
-    fn head_of(&mut self, t: Ty) -> Option<(u8, u64)> {
+    fn head_of(&mut self, t: Ty) -> Option<crate::logical_access::Constructor> {
         let t = self.shallow(t);
-        Some(match self.tys.kind(t) {
-            Kind::Adt(id, _) => (0, id.0 as u64),
-            Kind::Int(i) => (1, i as u64),
-            Kind::Float(w) => (2, w as u64),
-            Kind::Bool => (3, 0),
-            Kind::Char => (4, 0),
-            Kind::Str => (5, 0),
-            Kind::Tuple(l) => (6, self.tys.len(l) as u64),
-            Kind::Array(..) => (7, 0),
-            Kind::Slice(_) => (8, 0),
-            Kind::Std(s, _) => (9, s as u64),
-            Kind::Nat => (10, 0),
-            Kind::LogicInt => (11, 0),
-            Kind::Prop => (12, 0),
-            Kind::FnPtr(_, _, ext) => (13, ext as u64),
-            _ => return None,
-        })
+        crate::logical_access::Constructor::of(self.tys.kind(t), |l| self.tys.len(l))
     }
 
     /// Check logical code.
