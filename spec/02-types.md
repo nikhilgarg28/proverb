@@ -145,6 +145,7 @@ fields' snapshots, keeping variant tags and proof fields; a slice to a
 `2^W` for the target's pointer width `W`, and an array `[T; N]` to that
 list with the proof that its length is `N` ([core.check.bound](13-core.md): `List` is the
 twin Core's prelude declares and `std::logical` declares in source); a
+`char` to its scalar value with the proof that it is at most `0x10FFFF`; a
 logical type to itself. The snapshot of
 a fixed-width integer is a bounded integer type: `Snap<u16>` is `Nat16`, the
 values 0 to 65535.
