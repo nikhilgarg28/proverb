@@ -8,65 +8,112 @@ struct Name {
     users: Vec<usize>,
 }
 
-/// Take the first unblocked item in source order. Keep the old tie break
-/// for invalid inputs too: if there is a cycle, submit the first remaining
-/// item and let admission diagnose it. Duplicate producers block a name
-/// until the last one is submitted.
+/// Items are indexed in priority order. A name becomes available when
+/// its producers have been submitted (sorting) or when admission reports
+/// it as defined or failed (proof search).
+pub(super) struct AdmissionOrder {
+    names: BTreeMap<String, Name>,
+    ready: BTreeSet<usize>,
+    blocked: Vec<Option<usize>>,
+    fallback: usize,
+    left: usize,
+}
+
+impl AdmissionOrder {
+    pub(super) fn new<'a>(names: impl Iterator<Item = &'a str>, fallback: usize) -> Self {
+        let mut producers = BTreeMap::<String, Name>::new();
+        for name in names {
+            producers.entry(name.to_owned()).or_default().remaining += 1;
+        }
+        Self {
+            names: producers,
+            ready: BTreeSet::new(),
+            blocked: Vec::new(),
+            fallback,
+            left: 0,
+        }
+    }
+
+    pub(super) fn push(&mut self, uses: BTreeSet<&str>) {
+        let index = self.blocked.len();
+        let mut count = 0;
+        for used in uses {
+            if let Some(entry) = self.names.get_mut(used) {
+                entry.users.push(index);
+                count += 1;
+            }
+        }
+        self.left += 1;
+        self.blocked.push(Some(count));
+        if count == 0 {
+            self.ready.insert(index);
+        }
+    }
+
+    /// Keep the old cycle tie break for invalid inputs. Proof search
+    /// starts with the first pending proof, then wraps if only already
+    /// elaborated definitions remain. Admission diagnoses the cycle.
+    pub(super) fn next(&mut self) -> Option<usize> {
+        if self.left == 0 {
+            return None;
+        }
+        self.left -= 1;
+        let index = self.ready.pop_first().unwrap_or_else(|| {
+            loop {
+                if self.fallback == self.blocked.len() {
+                    self.fallback = 0;
+                }
+                if self.blocked[self.fallback].is_some() {
+                    break self.fallback;
+                }
+                self.fallback += 1;
+            }
+        });
+        self.blocked[index] = None;
+        Some(index)
+    }
+
+    pub(super) fn resolve(&mut self, name: &str) {
+        // Generated equations need not be in this batch. An admission
+        // failure can also be reported for a definition we already saw.
+        let Some(entry) = self.names.remove(name) else {
+            return;
+        };
+        for user in entry.users {
+            // An item used to break a cycle is already out.
+            if let Some(count) = &mut self.blocked[user] {
+                *count -= 1;
+                if *count == 0 {
+                    self.ready.insert(user);
+                }
+            }
+        }
+    }
+}
+
+/// Take the first unblocked item in source order. Duplicate producers
+/// block a name until the last one is submitted.
 pub(super) fn ordered<T>(
     items: Vec<T>,
     name: impl Fn(&T) -> &str,
     uses: impl Fn(&T) -> BTreeSet<&str>,
 ) -> Vec<T> {
-    let mut names = BTreeMap::<&str, Name>::new();
+    let mut order = AdmissionOrder::new(items.iter().map(&name), 0);
     for item in &items {
-        names.entry(name(item)).or_default().remaining += 1;
+        order.push(uses(item));
     }
-    let mut ready = BTreeSet::new();
-    let mut blocked = Vec::with_capacity(items.len());
-    for (index, item) in items.iter().enumerate() {
-        let mut count = 0;
-        for used in uses(item) {
-            if let Some(entry) = names.get_mut(used) {
-                entry.users.push(index);
-                count += 1;
-            }
-        }
-        blocked.push(Some(count));
-        if count == 0 {
-            ready.insert(index);
-        }
-    }
-
-    let mut first = 0;
-    let mut order = Vec::with_capacity(items.len());
-    while order.len() < items.len() {
-        let index = ready.pop_first().unwrap_or_else(|| {
-            while blocked[first].is_none() {
-                first += 1;
-            }
-            first
-        });
-        blocked[index] = None;
-        order.push(index);
-        let entry = names.get_mut(name(&items[index])).unwrap();
+    let mut sorted = Vec::with_capacity(items.len());
+    let mut items: Vec<_> = items.into_iter().map(Some).collect();
+    while let Some(index) = order.next() {
+        let item = items[index].take().unwrap();
+        let entry = order.names.get_mut(name(&item)).unwrap();
         entry.remaining -= 1;
         if entry.remaining == 0 {
-            for &user in &entry.users {
-                // An item used to break a cycle is already out.
-                if let Some(count) = &mut blocked[user] {
-                    *count -= 1;
-                    if *count == 0 {
-                        ready.insert(user);
-                    }
-                }
-            }
+            order.resolve(name(&item));
         }
+        sorted.push(item);
     }
-    let mut items: Vec<_> = items.into_iter().map(Some).collect();
-    order
-        .into_iter()
-        .map(|i| items[i].take().unwrap())
-        .collect()
+    sorted
 }
 
 #[cfg(test)]
@@ -132,5 +179,43 @@ mod tests {
         for (i, node) in result.iter().rev().enumerate() {
             assert_eq!(node.0, i.to_string());
         }
+    }
+
+    #[test]
+    fn proof_search_publishes_generated_and_failed_names_once() {
+        // ordinary a, b, c followed by pending p, q
+        let mut order = AdmissionOrder::new(["a", "b", "c", "p", "q"].into_iter(), 3);
+        order.push(BTreeSet::from(["b", "p"]));
+        order.push(BTreeSet::from(["q"]));
+        order.push(BTreeSet::from(["a"]));
+        order.push(BTreeSet::new());
+        order.push(BTreeSet::new());
+        assert_eq!(order.next(), Some(3));
+        order.resolve("p");
+        order.resolve("p");
+        order.resolve("unrelated");
+        order.resolve("b");
+        assert_eq!(order.next(), Some(0));
+        order.resolve("a");
+        assert_eq!(order.next(), Some(2));
+        order.resolve("c");
+        assert_eq!(order.next(), Some(4));
+        order.resolve("q");
+        assert_eq!(order.next(), Some(1));
+        order.resolve("b");
+        assert_eq!(order.next(), None);
+    }
+
+    #[test]
+    fn cycle_tries_pending_proof_first_then_wraps_without_panicking() {
+        let mut order = AdmissionOrder::new(["a", "b", "pending"].into_iter(), 2);
+        order.push(BTreeSet::from(["b"]));
+        order.push(BTreeSet::from(["a"]));
+        order.push(BTreeSet::from(["a"]));
+        for (index, name) in [(2, "pending"), (0, "a"), (1, "b")] {
+            assert_eq!(order.next(), Some(index));
+            order.resolve(name);
+        }
+        assert_eq!(order.next(), None);
     }
 }

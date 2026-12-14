@@ -2111,32 +2111,47 @@ pub(crate) fn fill_definitions(
     // checked when it was built, whose proofs it does not keep), and the
     // checker admits the program again on its own
     let mut k = c::kernel::Admission::new_after(st, &search, base);
-    let names: BTreeSet<String> = p
-        .definitions
+    // Already elaborated definitions take priority over open proofs.
+    // Each admission can publish more than one name (e.g. equations).
+    let ready = mem::take(p.definitions.make_mut());
+    let names = ready
         .iter()
-        .map(|d| d.name.clone())
-        .chain(pending.iter().map(|d| d.name.clone()))
-        .collect();
-    let mut ready: Vec<proverb_core::proof_kernel::Definition> =
-        mem::take(p.definitions.make_mut());
-    let mut pending = pending;
-    while !ready.is_empty() || !pending.is_empty() {
-        let failed_names: BTreeSet<String> = failed.iter().map(|(n, _)| n.clone()).collect();
-        let blocks = |used: &BTreeSet<&str>, me: &str| {
-            used.iter().any(|n| {
-                *n != me && names.contains(*n) && !done_name(p, n) && !failed_names.contains(*n)
-            })
-        };
-        let uses_failed = |used: &BTreeSet<&str>| used.iter().any(|n| failed_names.contains(*n));
-        if let Some(i) = ready.iter().position(|d| {
-            let mut used = constants(&d.r#type);
-            used.extend(constants(&d.value));
-            !blocks(&used, &d.name)
-        }) {
-            let d = ready.remove(i);
-            let mut used = constants(&d.r#type);
-            used.extend(constants(&d.value));
-            if uses_failed(&used) {
+        .map(|d| d.name.as_str())
+        .chain(pending.iter().map(|d| d.name.as_str()));
+    let mut order = order::AdmissionOrder::new(names, ready.len());
+    for d in &ready {
+        let mut used = constants(&d.r#type);
+        used.extend(constants(&d.value));
+        used.remove(d.name.as_str());
+        order.push(used);
+    }
+    for d in &pending {
+        let mut used = holes::constants(&d.def.ty);
+        used.extend(holes::constants(&d.def.value));
+        used.remove(d.name.as_str());
+        order.push(used);
+    }
+    let mut ready: Vec<_> = ready.into_iter().map(Some).collect();
+    let mut pending: Vec<_> = pending.into_iter().map(Some).collect();
+    let mut failed_names = BTreeSet::new();
+    let (mut published, mut reported) = (0, 0);
+    loop {
+        for i in published..p.definitions.len() {
+            order.resolve(&p.definitions[i].name);
+        }
+        published = p.definitions.len();
+        for (name, _) in &failed[reported..] {
+            order.resolve(name);
+            failed_names.insert(name.clone());
+        }
+        reported = failed.len();
+        let Some(i) = order.next() else { break };
+        let uses_failed = |used: BTreeSet<&str>| used.into_iter().any(|n| failed_names.contains(n));
+        if i < ready.len() {
+            let d = ready[i].take().unwrap();
+            if !failed_names.is_empty()
+                && (uses_failed(constants(&d.r#type)) || uses_failed(constants(&d.value)))
+            {
                 failed.push((
                     d.name.clone(),
                     Unsupported {
@@ -2154,19 +2169,11 @@ pub(crate) fn fill_definitions(
             p.definitions.push(d);
             continue;
         }
-        let i = pending
-            .iter()
-            .position(|d| {
-                let mut used = holes::constants(&d.def.ty);
-                used.extend(holes::constants(&d.def.value));
-                !blocks(&used, &d.name)
-            })
-            .unwrap_or(0);
-        let Pending { name, file, def } = pending.remove(i);
+        let Pending { name, file, def } = pending[i - ready.len()].take().unwrap();
         let node = def.holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
-        let mut used = holes::constants(&def.ty);
-        used.extend(holes::constants(&def.value));
-        let outcome = if uses_failed(&used) {
+        let outcome = if !failed_names.is_empty()
+            && (uses_failed(holes::constants(&def.ty)) || uses_failed(holes::constants(&def.value)))
+        {
             unsupported(
                 node,
                 "a logic fn using one whose proofs are not found or the kernel does not admit",
@@ -2312,7 +2319,6 @@ pub(crate) fn fill_definitions(
         };
         let node = holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
         k.scope = p.fns[at].1.type_params.clone();
-        let failed_names: BTreeSet<&str> = failed.iter().map(|(n, _)| n.as_str()).collect();
         let sig = &p.fns[at].1;
         let mut used = BTreeSet::new();
         for a in sig
@@ -2326,7 +2332,6 @@ pub(crate) fn fill_definitions(
             }
         }
         let uses_failed = used.iter().any(|n| failed_names.contains(n.as_str()));
-        drop(failed_names);
         let outcome = if !uses_failed {
             fill_sig(&k, st, &mut p.fns[at].1).map_err(|e| match e {
                 holes::Unfilled::Unproved(id) => {
@@ -2360,7 +2365,10 @@ pub(crate) fn fill_definitions(
         match outcome {
             Ok(()) => {}
             Err(e) if strict => return Err(e),
-            Err(e) => failed.push((name, e)),
+            Err(e) => {
+                failed_names.insert(name.clone());
+                failed.push((name, e));
+            }
         }
     }
     Ok(failed)
@@ -2604,10 +2612,6 @@ pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(Strin
             .collect(),
         Err(_) => vec![],
     }
-}
-
-fn done_name(p: &c::Program, n: &str) -> bool {
-    p.definitions.iter().any(|d| d.name == n)
 }
 
 /// A definition can use only definitions already admitted by the kernel.
