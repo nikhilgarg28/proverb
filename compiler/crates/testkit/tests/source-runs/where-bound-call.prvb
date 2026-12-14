@@ -24,9 +24,9 @@ where
 }
 
 impl Join for u32 {
-    logic fn joined(a: Nat, b: Nat) -> Nat { a + b }
+    logic fn joined(a: Nat, b: Nat) -> Nat { <Nat as Total<Nat>>::total(a, b) }
     fn join(self, rhs: u32) -> u32
-        gives(@(Self::joined(self, rhs) === self + rhs))
+        gives(@(Self::joined(self, rhs) === <Nat as Total<Nat>>::total(self, rhs)))
     {
         prove!(Self::joined(self, rhs) === unfold!(Self::joined(self, rhs)));
         self
