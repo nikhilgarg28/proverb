@@ -400,3 +400,12 @@ combined revision before retiring those implementations.
   The 27 release generic tests, five mark tests, UI and replay checks,
   workspace Clippy, and diagnostic examples passed. The older composed
   test also covers an accessor holding a loan, still to migrate.
+
+### 2026-12-14, PR #242, owner review
+
+The [review ledger](chapter13-migration-expectations.md#owner-review-ledger)
+tracks disputed behavior and fixture changes. M1-01 supersedes the earlier
+recommendation to follow the Alive declaration. P0311 explicitly carries
+the obligation forward. Both empty-body probes in the [decision
+issue](alive-linearity.md) passed, confirming a real difference from the
+older compiler. Keep the old rejection pending resolution.

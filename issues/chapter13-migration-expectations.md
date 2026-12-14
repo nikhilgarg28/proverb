@@ -11,6 +11,26 @@ Reconcile two decided examples with the later owner decisions in a
 design PR. Keep the build gate explicit about the discrepancy until the
 owner authorizes the fixture changes.
 
+## Owner review ledger
+
+Keep one row per disagreement over accepted programs, proof obligations,
+diagnostic meaning or test changes. Record the implementation even when it
+disagrees with the intended rule. A passing suite does not close a decision.
+The [retirement log](retire-pre-chapter13.md) tracks implementation coverage
+separately. Add new rows here and append dated changes to the log.
+
+| ID | Review item | What PR #242 does | Remaining review |
+|---|---|---|---|
+| M1-01 | [Owned Alive](alive-linearity.md). The declaration permits discard, the legacy test and P0311 require consumption. | No change to std. Both empty runtime and erased bodies accepting an owned input without returning it pass. Some new tests use empty consumers. Ownership is still required for transfers and promised outputs. | **Open decision.** Recommend declaring it linear, correcting the test consumers and retaining the old rejection under P0311. |
+| M1-02 | [Loop exits](#loop-exits). Chapter 5 and the later owner decision differ. | 5fb511b0 supplies the negated scalar condition after a loop with no targeting break or else. This accepts the single-file example and conflicts with the later decision. | **Open alignment.** Check the package rejection and reconcile the rule and both examples. |
+| M1-03 | [Generic enum match](#matching-a-generic-enum). A decided rejection predates the move decision. | dcd36a2d consumes all arms. The driver explicitly expects acceptance and tests P0310 on subsequent use. | Align the example in design. Check exact payload drop counts. |
+| M1-04 | [Permission selection](../design/rfcs/0003-fungible-contracts.md). Chapter 4 still requires uniqueness. | 5a1b894e follows chapter 18. Resolve the lifetime first, then prefer the newest available unnamed match before named matches. The old ambiguity example omits an index and still fails. | Align chapter 4 and the example's stated reason. |
+| M1-05 | [Arithmetic guarantees](assurance-arithmetic.md). Two legacy positives depend on missing overflow evidence. | The driver checks P0312, line and width, then accepts each with a guarantee added in memory. The original inputs are unchanged. | Review both contracts before changing decided inputs. |
+| M1-06 | Implicit opening of logical bodies in runtime tests. | 22b345b7 adds explicit proofs to four compiler fixtures with owner approval. Two related fixtures keep the selected Total operation explicit in their definitions and contracts. | Review the six fixture diffs. No implicit opening rule added. |
+| M1-07 | A branch moves a value on one path. An older test expected rejection at the join. | 476bbbba follows RFC 0074, drops only the retained value and rejects a subsequent use. | Check the drop and use controls when retiring old tests. |
+| M1-08 | Wrong proposition versus missing proof. | The nested proof regression expects P0200 for supplied evidence of a different proposition. Missing evidence remains P0312. | Diagnostic distinction only. |
+| M1-09 | Written logical arguments were treated as inference holes. The old default-member fixture also kept the override. | Preserve the explicit index and reject a deed for another asset. Exercise an actual empty implementation as well as an override. | Verify erasure and runtime results for both implementations. |
+
 ## Loop exits
 
 [The last entry in the loop decision](loop-exits.md) and
@@ -53,3 +73,9 @@ The [driver gate](../compiler/crates/driver/tests/chapter13_rejections.rs)
 now pins both outcomes directly. A compiler-only control checks P0310
 on the use after the match. The decided programs are unchanged. The
 remaining work is to reconcile them in a design PR and check drop counts.
+
+### 2026-12-14, PR #242, review ledger
+
+Added M1-01 through M1-09. The loop row supersedes the earlier gate
+description. The single-file loop example is now accepted by the general
+source path. The later owner decision still needs reconciliation.
