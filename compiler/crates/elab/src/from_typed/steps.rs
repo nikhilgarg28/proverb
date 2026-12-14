@@ -415,11 +415,7 @@ impl StepBody<'_, '_> {
                     .iter()
                     .find(|n| &n.name == name)
                     .map_or(c::Mode::Val, |n| n.mode);
-                match mode {
-                    c::Mode::Val => have == c::Mode::Val,
-                    c::Mode::Mut => have != c::Mode::Shr,
-                    c::Mode::Shr => true,
-                }
+                super::contracts::permits(have, mode)
             })
             .map(|(&local, (name, ty))| {
                 (f.locals[local.0 as usize].name == "_", name.as_str(), ty)
@@ -429,9 +425,7 @@ impl StepBody<'_, '_> {
             .iter()
             .map(|(name, ty)| (true, name.as_str(), ty));
         let Some(arg) =
-            super::contracts::select_record(mode, held.chain(outputs), reserved, |ty| {
-                Ok(ty == wanted)
-            })?
+            super::contracts::select_record(mode, held.chain(outputs), reserved, wanted)
         else {
             return Err(super::Unsupported {
                 node,

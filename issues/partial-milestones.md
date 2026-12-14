@@ -206,8 +206,12 @@ conversion. The caller cannot supply a representation witness.
 - [x] Require checked agreement for shared indexed record parameters
   in runtime contracts. Select on payload types and the substituted
   index terms, reserving explicit exclusive arguments first.
-- [ ] Check generic share arguments and contract entries in erased
-  steps. Track ownership transfers and outgoing records through calls.
+- [x] Check explicit share arguments and indexed record contracts in
+  erased steps. Track owned, shared and exclusive entries across calls.
+- [x] Pass owned records across runtime calls, returns, ordinary
+  conditional joins and loop heads and exits. Check every transfer.
+- [ ] Support named and positional record arguments and results.
+  Preserve the exact type when a returned permission gets a name.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1304,3 +1308,22 @@ passed. The preceding runtime lookup and share revision passed all 20
 selected driver and replay tests and the recorded elaboration suite.
 Proof outputs in a step's contract and explicit permission lists are
 separate from this selection.
+
+### Carrying an owned record through runtime control flow
+
+A successful transfer removes its input and introduces a new permission
+of the declared output type. At a join every predecessor supplies its
+owned records as Core parameters. A fresh result from one arm can meet
+the same type as a retained permission on another. Shared and mutable
+loans stay lent. Loop entry, back edges and exits use the same checks.
+A tail loop exposed an independent bug in a bare `break`. The compiler
+now assigns the unit result before leaving the loop.
+
+The combined CLI example holds two tickets at distinct pointer
+addresses. It transfers a different ticket on each arm, then uses
+`while`, `loop`, `continue` and `break`. Both original indices must
+return exactly once. The driver rejected borrowing in place of an
+owned input, duplicating a result, changing the payload type and using
+the same permission twice. All 21 selected driver and replay tests and
+10 source test groups passed. Workspace Clippy passed. These are
+compiler tests on permission records, ahead of real heap operations.

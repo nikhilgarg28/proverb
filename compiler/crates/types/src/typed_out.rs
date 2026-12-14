@@ -1541,13 +1541,10 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a call this stage did not resolve to a function");
         };
         let sig = &self.sigs.fns[call.function.0 as usize];
-        if (!sig.permission_step && (!sig.record_gives.is_empty()
-            || sig.record_needs.iter().any(|q| q.mode != Mode::Shr)))
-            || sig.record_needs.iter().chain(&sig.record_gives).any(|q| {
-                !matches!(self.view.kind(q.ty), Kind::Adt(id, _) if self.sigs.has_permission_indices(id))
-            })
-        {
-            return unsupported(n, "a call transferring a permission record");
+        if sig.record_needs.iter().chain(&sig.record_gives).any(|q| {
+            !matches!(self.view.kind(q.ty), Kind::Adt(id, _) if self.sigs.has_permission_indices(id))
+        }) {
+            return unsupported(n, "an unindexed deed wrapper in a contract");
         }
         let Some(found) = &call.impls else {
             return unsupported(n, "a call whose implementations this stage did not find");

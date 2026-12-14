@@ -975,7 +975,8 @@ impl Env {
             let path = d.path_of(d.path);
             let tys = Types { env: &env, d };
             if !f.attrs.erased
-                && f.needs.iter().any(|q| tys.record_ty(q.ty))
+                && (f.needs.iter().any(|q| tys.record_ty(q.ty))
+                    || f.gives.iter().any(|q| tys.record_ty(q.ty)))
                 && let Ok(requests) = tys.record_requests(f)
             {
                 env.record_requests.insert(path.to_string(), requests);
@@ -4274,6 +4275,9 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
 /// (`values.open.move`). A local in neither is moved-out or unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Flow {
+    /// A permission reaching every predecessor at the same name
+    /// and type remains available to implicit lookup.
+    records: Vec<contracts::Live>,
     /// Immutable bindings declared without a value. True means assigned
     /// on at least one incoming path, even if moved out since then.
     once: BTreeMap<String, bool>,
@@ -4484,6 +4488,7 @@ struct Body<'a> {
     /// The number of propositions the function gives: each return proves
     /// them, by holes the checker fills.
     gives: usize,
+    record_outputs: Vec<(usize, c::LogicalTy)>,
     /// The entries written for the function's `gives` at the return being
     /// elaborated, `v # (p)` (`fn.contract.return`): each written proof
     /// in place of its hole.
@@ -4520,6 +4525,7 @@ struct Body<'a> {
     /// For a join point the result reaches the return through, its
     /// parameters: the `gives` at the value each arm jumps with.
     join_proofs: BTreeMap<String, Vec<(String, c::LogicalTy)>>,
+    join_records: BTreeMap<String, Vec<(String, c::LogicalTy)>>,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -4562,7 +4568,30 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
             }
         }
     }
+    let records = arrivals
+        .first()
+        .map(|first| {
+            first
+                .records
+                .iter()
+                .filter_map(|r| {
+                    let mut entry = r.clone();
+                    for f in &arrivals[1..] {
+                        let other = f
+                            .records
+                            .iter()
+                            .find(|b| b.name == r.name && b.ty == r.ty && b.mode == r.mode)?;
+                        if other.binding != r.binding {
+                            entry.binding = None;
+                        }
+                    }
+                    Some(entry)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     Flow {
+        records,
         once,
         scope: scope.to_vec(),
         whole,
@@ -4665,14 +4694,17 @@ impl<'a> Body<'a> {
 
     /// The current proofs of the kept bindings loop `i` carries, its
     /// carried terms first: the arguments of a jump to its head.
-    fn loop_args(&mut self, i: usize) -> Vec<c::LArg> {
+    fn loop_args(&mut self, i: usize) -> R<Vec<c::LArg>> {
         let mut xs = self.loops[i].carry.clone();
         xs.extend(self.kept_names(i));
-        xs.into_iter()
+        let mut args = xs
+            .into_iter()
             .map(|x| c::LArg::Term {
                 t: self.id(&c::TmTree::Var { x }),
             })
-            .collect()
+            .collect();
+        self.jump_records(&self.loops[i].l.clone(), &mut args)?;
+        Ok(args)
     }
 
     /// The current names of the kept bindings loop `i` carries.
@@ -4711,7 +4743,7 @@ impl<'a> Body<'a> {
         let result_gives = result_gives(st, sig);
         if f.gives
             .iter()
-            .any(|g| !matches!(tys.d.ty(g.ty), t::Ty::Proof(_)))
+            .any(|g| !matches!(tys.d.ty(g.ty), t::Ty::Proof(_)) && !tys.record_ty(g.ty))
         {
             return unsupported(at, "a function that gives a permission");
         }
@@ -4732,7 +4764,13 @@ impl<'a> Body<'a> {
         } else {
             None
         };
+        let records = sig.needs.iter().filter(|n| matches!(&n.ty, c::LogicalTy::Perm {name,..} if tys.env.record_indices.contains_key(name)))
+            .map(|n| contracts::Live {
+                name:n.name.clone(), ty:n.ty.clone(), mode:n.mode,
+                binding: names.iter().position(|x| x == &n.name).filter(|&i| f.locals[i].name!="_").map(|i|t::LocalId(i as u32)),
+            }).collect();
         let flow = Flow {
+            records,
             once: BTreeMap::new(),
             whole: params.iter().cloned().collect(),
             scope: params,
@@ -4766,6 +4804,13 @@ impl<'a> Body<'a> {
             alias_temps: BTreeSet::new(),
             elements: vec![],
             gives: f.gives.len(),
+            record_outputs: sig
+                .gives
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, ty))| matches!(ty, c::LogicalTy::Perm { .. }))
+                .map(|(i, (_, ty))| (i, ty.clone()))
+                .collect(),
             result_gives,
             result_temp: None,
             giving: None,
@@ -4778,6 +4823,7 @@ impl<'a> Body<'a> {
             level: 0,
             rewrites: vec![],
             join_proofs: BTreeMap::new(),
+            join_records: BTreeMap::new(),
             kept: BTreeMap::new(),
         })
     }
@@ -4948,7 +4994,7 @@ impl<'a> Body<'a> {
         self.drop_all()?;
         let gives = match given {
             Some(gives) => gives,
-            None => self.give_holes(),
+            None => self.give_holes()?,
         };
         self.end_with(c::Stmt::Ret { o, gives }, vec![]);
         Ok(())
@@ -4969,7 +5015,7 @@ impl<'a> Body<'a> {
             return unsupported(self.at, "an accessor yielding a place it owns");
         }
         self.drop_all()?;
-        let gives = self.give_holes();
+        let gives = self.give_holes()?;
         self.end_with(c::Stmt::RetPlaces { ps, gives }, vec![]);
         Ok(())
     }
@@ -5030,7 +5076,7 @@ impl<'a> Body<'a> {
         let requests = self.instantiate_requests(callee, args, &indices)?;
         let f = self.target_at(e.node, callee, indices)?;
         let (explicit, args) = self.explicit_arguments(args)?;
-        let largs = self.entries(e.node, needs, &requests, explicit)?;
+        let largs = self.entries(e.node, needs, &requests.needs, explicit)?;
         let path = self.tys.path(callee.item);
         let gives = self.tys.env.gives.get(&path).copied().unwrap_or(0);
         let finals = self
@@ -5040,10 +5086,11 @@ impl<'a> Body<'a> {
             .get(&path)
             .copied()
             .unwrap_or(0);
-        let binds = (0..gives.saturating_sub(finals))
+        let binds: Vec<_> = (0..gives.saturating_sub(finals))
             .map(|_| self.fresh("given"))
             .collect();
         let args = self.args(args)?;
+        self.returned_records(e.node, requests, &binds)?;
         let x = self.fresh(&HELD[1..]);
         if self
             .tys
@@ -6155,7 +6202,7 @@ impl<'a> Body<'a> {
                 children,
             }],
         );
-        let params = self.join_proofs.remove(&j).unwrap_or_default();
+        let params = self.join_params(&j);
         self.push(Frame::Join {
             j,
             listed,
@@ -6213,14 +6260,14 @@ impl<'a> Body<'a> {
                 self.drop_doomed(j)?;
             }
             self.end_to(depth)?;
-            let flow = self.seg.flow.clone();
             let s = match exit {
-                Exit::Jump(j) => self.jump(j),
+                Exit::Jump(j) => self.jump(j)?,
                 Exit::Continue(i) => c::Stmt::Continue {
                     l: self.loops[i].l.clone(),
-                    args: self.loop_args(i),
+                    args: self.loop_args(i)?,
                 },
             };
+            let flow = self.seg.flow.clone();
             self.end_with(s, vec![]);
             Ok(Some(flow))
         });
@@ -6786,9 +6833,13 @@ impl<'a> Body<'a> {
                 entries,
             } => {
                 let i = self.loop_of(e.node, label)?;
+                let dest = self.loops[i].dest.clone();
                 if let Some(v) = value {
-                    let dest = self.loops[i].dest.clone();
                     self.expr_into(v, dest)?;
+                } else {
+                    // A bare break also supplies the loop's result.
+                    // Its destination can be the enclosing fn's return.
+                    self.unit_into(dest);
                 }
                 if self.ended() {
                     return Ok(());
@@ -6968,9 +7019,9 @@ impl<'a> Body<'a> {
         }
         self.release_aliases(self.loops[i].level + 1);
         self.end_to(self.loops[i].depth)?;
+        let args = self.loop_args(i)?;
         self.loops[i].conts.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
-        let args = self.loop_args(i);
         self.end_with(c::Stmt::Continue { l, args }, vec![]);
         Ok(())
     }
@@ -7036,8 +7087,9 @@ impl<'a> Body<'a> {
         }
         self.release_aliases(self.loops[i].level + 1);
         self.end_to(self.loops[i].depth)?;
-        self.loops[i].breaks.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
+        self.jump_records(&format!("{l}.exit"), &mut args)?;
+        self.loops[i].breaks.push(self.seg.flow.clone());
         self.end_with(c::Stmt::Break { l, args }, vec![]);
         Ok(())
     }
@@ -7159,7 +7211,7 @@ impl<'a> Body<'a> {
                 children,
             }],
         );
-        let params = self.join_proofs.remove(&j).unwrap_or_default();
+        let params = self.join_params(&j);
         self.push(Frame::Join {
             j,
             listed,
@@ -7408,7 +7460,9 @@ impl<'a> Body<'a> {
         let l = self.fresh("l");
         let base = self.seg.flow.clone();
         let fresh = self.fresh;
-        let mut head = base.clone();
+        let mut record_inits = vec![];
+        self.jump_records(&l, &mut record_inits)?;
+        let mut head = self.seg.flow.clone();
         // the proofs of the kept bindings on entry: the body is run again
         // with a parameter for each kept binding it is found to assign
         let names = self.names.clone();
@@ -7504,7 +7558,7 @@ impl<'a> Body<'a> {
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));
-        let exit_params = gives_params
+        let mut exit_params: Vec<_> = gives_params
             .into_iter()
             .chain(kept_exit)
             .chain(never.iter().map(|z| {
@@ -7544,6 +7598,9 @@ impl<'a> Body<'a> {
         };
         params.extend(kept_params);
         inits.extend(kept_inits);
+        params.extend(self.join_params(&l));
+        inits.extend(record_inits);
+        exit_params.extend(self.join_params(&format!("{l}.exit")));
         self.push(Frame::Loop {
             l,
             listed,
@@ -7727,9 +7784,9 @@ impl<'a> Body<'a> {
     }
 
     /// A jump to `j`, with a hole for each proof it carries.
-    fn jump(&mut self, j: String) -> c::Stmt {
+    fn jump(&mut self, j: String) -> R<c::Stmt> {
         let n = self.join_proofs.get(&j).map_or(0, Vec::len);
-        let args = (0..n)
+        let mut args = (0..n)
             .map(|_| {
                 let id = self.next_id;
                 self.next_id += 1;
@@ -7738,7 +7795,8 @@ impl<'a> Body<'a> {
                 }
             })
             .collect();
-        c::Stmt::Jump { j, args }
+        self.jump_records(&j, &mut args)?;
+        Ok(c::Stmt::Jump { j, args })
     }
 
     fn operands(&mut self, es: &[t::Expr]) -> R<Vec<c::Operand>> {
@@ -8129,16 +8187,16 @@ impl<'a> Body<'a> {
         &mut self,
         node: t::NodeId,
         needs: &[t::Entry],
-        requests: &[(usize, Vec<c::TmTree>)],
+        requests: &[(usize, c::LogicalTy)],
         mut out: Vec<c::LArg>,
     ) -> R<Vec<c::LArg>> {
         for (at, q) in needs.iter().enumerate() {
             out.push(match q {
-                t::Entry::Perm {ty, mode: t::Mode::Shr} if self.tys.record_ty(*ty) => {
+                t::Entry::Perm {ty, mode: m} if self.tys.record_ty(*ty) => {
                     let Some((_, indices)) = requests.iter().find(|(i, _)| *i == at) else {
                         return unsupported(node, "a record without a checked contract type");
                     };
-                    self.shared_record(node, *ty, indices, &out)?
+                    self.take_record(node, indices, mode(*m), &out)?
                 }
                 t::Entry::Given(p) => c::LArg::Term {
                     t: self.logic_id(p)?,
@@ -8243,18 +8301,23 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
-    /// The proofs of a return: a hole for each proposition the function
-    /// gives (`fn.contract.discharge`).
-    fn give_holes(&mut self) -> Vec<c::LArg> {
-        (0..self.gives)
-            .map(|_| {
+    /// Return every permission exactly once and discharge the proofs
+    /// as holes (`fn.contract.return`).
+    fn give_holes(&mut self) -> R<Vec<c::LArg>> {
+        let mut gives = Vec::with_capacity(self.gives);
+        for i in 0..self.gives {
+            if let Some((_, ty)) = self.record_outputs.iter().find(|(at, _)| *at == i) {
+                let ty = ty.clone();
+                gives.push(self.take_record(self.at, &ty, c::Mode::Val, &gives)?);
+            } else {
                 let id = self.next_id;
                 self.next_id += 1;
-                c::LArg::Term {
+                gives.push(c::LArg::Term {
                     t: c::tree::id(self.st, &c::TmTree::Hole { id }),
-                }
-            })
-            .collect()
+                });
+            }
+        }
+        Ok(gives)
     }
 
     /// A logical term of the body, its current values numbered on.
@@ -8330,10 +8393,18 @@ impl<'a> Body<'a> {
                 let Some(x) = logic::named_local(place) else {
                     return unsupported(a.node, "a permission argument that is not a local");
                 };
-                largs.push(c::LArg::Perm {
-                    k: self.names[x.0 as usize].clone(),
-                    mode: mode(m),
-                });
+                let k = self
+                    .seg
+                    .flow
+                    .records
+                    .iter()
+                    .find(|r| r.binding == Some(x))
+                    .map(|r| r.name.clone())
+                    .unwrap_or_else(|| self.names[x.0 as usize].clone());
+                if m == t::Mode::Val {
+                    self.seg.flow.records.retain(|r| r.name != k);
+                }
+                largs.push(c::LArg::Perm { k, mode: mode(m) });
             } else {
                 runtime.push(a);
             }
@@ -8531,14 +8602,15 @@ impl<'a> Body<'a> {
                 let f = self.target_at(e.node, callee, indices)?;
                 // proof arguments first, as the callee's `needs` entries
                 let (explicit, args) = self.explicit_arguments(args)?;
-                let largs = self.entries(e.node, needs, &requests, explicit)?;
+                let largs = self.entries(e.node, needs, &requests.needs, explicit)?;
                 // A name for each fact the callee gives, which joins `L`
                 // for what follows the call.
                 let gives = self.tys.env.gives.get(&self.tys.path(callee.item)).copied();
-                let binds = (0..gives.unwrap_or(0))
+                let binds: Vec<_> = (0..gives.unwrap_or(0))
                     .map(|_| self.fresh("given"))
                     .collect();
                 let args = self.args(args)?;
+                self.returned_records(e.node, requests, &binds)?;
                 let apart = (0..apart_pairs(&args, &largs))
                     .map(|_| {
                         let id = self.next_id;
@@ -9053,7 +9125,7 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         let (flow, listed) = self.merge(&base.scope, &ends, &written);
-        let params = self.join_proofs.remove(&end).unwrap_or_default();
+        let params = self.join_params(&end);
         self.push(Frame::Join {
             j: end,
             listed,
@@ -9176,7 +9248,7 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         let (flow, listed) = self.merge(&base.scope, &ends, &written);
-        let params = self.join_proofs.remove(&end).unwrap_or_default();
+        let params = self.join_params(&end);
         self.push(Frame::Join {
             j: end,
             listed,
@@ -9562,8 +9634,8 @@ impl<'a> Body<'a> {
         self.drop_doomed(end)?;
         self.end_to(inner)?;
         self.end_to(outer)?;
+        let jump = self.jump(end.to_string())?;
         arrivals.push((end.to_string(), self.seg.flow.clone()));
-        let jump = self.jump(end.to_string());
         self.end_with(jump, vec![]);
         Ok(())
     }

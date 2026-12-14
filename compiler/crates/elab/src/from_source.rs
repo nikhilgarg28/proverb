@@ -997,6 +997,98 @@ logic fn relay(row: Nat) needs(pass: Seat(row)) gives(Seat(row)) {
     }
 
     #[test]
+    fn runtime_record_contract_conserves_the_only_ticket() {
+        let source = r#"
+use std::perm::Fungible;
+#[derive(!Discard)]
+perm Seat(row: Nat) { fixed: @(true) }
+impl<row: Nat> Fungible for Seat(row) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+fn transfer() needs(Seat(0)) gives(Seat(0)) {}
+fn relay(flag: bool) needs(pass: Seat(0)) gives(Seat(0)) {
+    transfer();
+    transfer();
+}
+"#;
+        for (program, expected) in [
+            (
+                source.replace("transfer();", "if flag { transfer(); }"),
+                true,
+            ),
+            (
+                source.replace(
+                    "transfer();",
+                    "if flag { transfer(); } else { transfer(); }",
+                ),
+                true,
+            ),
+            (
+                source.replace("transfer();", "while flag { transfer(); }"),
+                true,
+            ),
+            (
+                source.replace(
+                    "transfer();",
+                    "loop { transfer(); if flag { continue; } break; }",
+                ),
+                true,
+            ),
+            (source.to_owned(), true),
+            (
+                source.replace("needs(pass: Seat(0))", "needs(pass: Seat(1))"),
+                false,
+            ),
+            (
+                source.replace("needs(pass: Seat(0))", "needs(pass: &Seat(0))"),
+                false,
+            ),
+            (
+                source.replace("gives(Seat(0)) {\n", "gives(Seat(0), Seat(0)) {\n"),
+                false,
+            ),
+            (
+                source.replace("needs(Seat(0)) gives(Seat(0))", "needs(&mut Seat(0))"),
+                true,
+            ),
+            (
+                source.replace(
+                    "needs(Seat(0)) gives(Seat(0))",
+                    "needs(&Seat(0), Seat(0)) gives(Seat(0))",
+                ),
+                false,
+            ),
+            (
+                source
+                    .replace("needs(Seat(0)) gives(Seat(0))", "needs(&Seat(0))")
+                    .replace("transfer();", "if flag { transfer(); }"),
+                true,
+            ),
+        ] {
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&program));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).expect("typed trees");
+            let st = &mut c::new_store();
+            let env = Env::of(st, 64, &own);
+            let lowered = elaborate_program_with_origins(st, &env, &own);
+            if !expected {
+                let Err(error) = lowered else {
+                    panic!("invalid transfer accepted: {program}")
+                };
+                assert_eq!(error.diagnostic.expect("missing permission").code, 224);
+                continue;
+            }
+            let (p, _) = lowered.expect("runtime transfer");
+            let mut p = p.after(c::prelude());
+            crate::from_typed::fill_holes(st, &mut p)
+                .unwrap_or_else(|e| panic!("{program}\n{e:?}"));
+            c::check::check_program(st, &p).expect("the same ticket is returned");
+        }
+    }
+
+    #[test]
     fn permission_state_has_an_indexed_record_snapshot() {
         let text = r#"
 #[derive(!Discard)]

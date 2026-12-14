@@ -6,14 +6,38 @@ use super::{
     Body, R, SourceError, Types, Unsupported, c, holes, local_names, logic, t, unsupported,
 };
 
-/// The index expressions belong to the declaration's scope, while
-/// the call's typed entries already carry its actual payload types.
+/// A declared type before index substitution. Include the hidden
+/// identity and snapshot type of every payload alongside written terms.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Requirement {
+    position: usize,
+    name: String,
+    indices: Vec<c::TmTree>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Requests {
     types: Vec<String>,
     pub(super) generics: Vec<String>,
     params: Vec<String>,
-    indices: Vec<(usize, Vec<c::TmTree>)>,
+    needs: Vec<Requirement>,
+    gives: Vec<Requirement>,
+}
+
+#[derive(Default)]
+pub(super) struct Actual {
+    pub(super) needs: Vec<(usize, c::LogicalTy)>,
+    pub(super) gives: Vec<(usize, c::LogicalTy)>,
+}
+
+/// Permissions still available on this path, including unnamed
+/// results of earlier calls. Core separately checks every transfer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Live {
+    pub(super) name: String,
+    pub(super) ty: c::LogicalTy,
+    pub(super) mode: c::Mode,
+    pub(super) binding: Option<t::LocalId>,
 }
 
 impl Types<'_> {
@@ -28,12 +52,27 @@ impl Types<'_> {
             .map(|p| p.local)
             .collect::<Vec<_>>();
         let mut scope = logic::Scope::new(&logical, &modeled, &names);
-        let mut indices = Vec::new();
-        for (at, q) in f.needs.iter().enumerate() {
-            if self.record_ty(q.ty) {
-                indices.push((at, self.record_indices(self.d.node, q.ty, &mut scope)?));
+        let mut collect = |entries: &mut dyn Iterator<Item = t::TyId>| {
+            let mut out = vec![];
+            for (position, ty) in entries.enumerate() {
+                if !self.record_ty(ty) {
+                    continue;
+                }
+                let (logic::Entry::Perm { name, indices }, _) =
+                    self.entry_type(self.d.node, ty, &mut scope)?
+                else {
+                    return unsupported(self.d.node, "a contract without permission indices");
+                };
+                out.push(Requirement {
+                    position,
+                    name,
+                    indices,
+                });
             }
-        }
+            Ok(out)
+        };
+        let needs = collect(&mut f.needs.iter().map(|q| q.ty))?;
+        let gives = collect(&mut f.gives.iter().map(|q| q.ty))?;
         Ok(Requests {
             types: f.type_params.iter().map(|p| p.name.clone()).collect(),
             generics: f
@@ -46,42 +85,26 @@ impl Types<'_> {
                 .iter()
                 .map(|p| names[p.local.0 as usize].clone())
                 .collect(),
-            indices,
+            needs,
+            gives,
         })
-    }
-
-    fn record_indices(
-        &self,
-        node: t::NodeId,
-        ty: t::TyId,
-        scope: &mut logic::Scope,
-    ) -> R<Vec<c::TmTree>> {
-        let t::Ty::Adt { args, .. } = self.d.ty(ty) else {
-            return unsupported(node, "a contract without a record type");
-        };
-        let (logic::Entry::Perm { indices, .. }, _) = self.entry_type(node, ty, scope)? else {
-            return unsupported(node, "a contract without permission indices");
-        };
-        // Each payload contributes a type identity and snapshot type.
-        // Check those by matching the actual type arguments separately.
-        Ok(indices.into_iter().skip(2 * args.len()).collect())
     }
 }
 
 impl Body<'_> {
     pub(super) fn instantiate_requests(
-        &self,
+        &mut self,
         callee: &t::Callee,
         args: &[t::Expr],
         indices: &[c::TmTree],
-    ) -> R<Vec<(usize, Vec<c::TmTree>)>> {
+    ) -> R<Actual> {
         let Some(req) = self
             .tys
             .env
             .record_requests
             .get(&self.tys.path(callee.item))
         else {
-            return Ok(vec![]);
+            return Ok(Actual::default());
         };
         let t::DeclKind::Fn(f) = &self.tys.d.kind else {
             return unsupported(self.at, "a record argument outside a function");
@@ -95,9 +118,10 @@ impl Body<'_> {
             .collect::<Vec<_>>();
         let mut scope = logic::Scope::new(&self.contract, &modeled, &self.names);
         let used = |x: &str| {
-            req.indices
+            req.needs
                 .iter()
-                .any(|(_, xs)| xs.iter().any(|t| t.any_var(&|v| v == x)))
+                .chain(&req.gives)
+                .any(|q| q.indices.iter().any(|t| t.any_var(&|v| v == x)))
         };
         let mut subst: Vec<_> = req
             .generics
@@ -106,6 +130,10 @@ impl Body<'_> {
             .zip(indices.iter().cloned())
             .collect();
         for (name, &ty) in req.types.iter().zip(&callee.types) {
+            let identity = format!("{name}::identity");
+            if used(&identity) {
+                subst.push((identity, self.tys.permission_identity(self.at, ty)?));
+            }
             if used(name) {
                 subst.push((name.clone(), self.tys.snapshot_type(self.at, ty)?));
             }
@@ -115,94 +143,174 @@ impl Body<'_> {
                 subst.push((name.clone(), self.tys.snapshot(arg, &mut scope)?));
             }
         }
-        Ok(req
-            .indices
-            .iter()
-            .map(|(at, xs)| {
-                (
-                    *at,
-                    xs.iter().map(|x| holes::subst_under(x, &subst)).collect(),
-                )
-            })
-            .collect())
+        let mut apply = |q: &Requirement| {
+            let indices = q
+                .indices
+                .iter()
+                .map(|x| c::tree::id(self.st, &holes::subst_under(x, &subst)))
+                .collect();
+            (
+                q.position,
+                c::LogicalTy::Perm {
+                    name: q.name.clone(),
+                    indices,
+                },
+            )
+        };
+        Ok(Actual {
+            needs: req.needs.iter().map(&mut apply).collect(),
+            gives: req.gives.iter().map(apply).collect(),
+        })
     }
 
-    pub(super) fn shared_record(
-        &self,
+    pub(super) fn take_record(
+        &mut self,
         node: t::NodeId,
-        wanted: t::TyId,
-        indices: &[c::TmTree],
+        wanted: &c::LogicalTy,
+        mode: c::Mode,
         reserved: &[c::LArg],
     ) -> R<c::LArg> {
-        let d = self.tys.d;
-        let (t::DeclKind::Fn(f), t::Ty::Adt { path, args, .. }) = (&d.kind, d.ty(wanted)) else {
-            return unsupported(node, "a permission outside a function contract");
-        };
-        let modeled = self
-            .tys
-            .runtime_params(f)
-            .1
+        let live = &mut self.seg.flow.records;
+        let candidates = live
             .iter()
-            .map(|p| p.local)
-            .collect::<Vec<_>>();
-        let mut scope = logic::Scope::new(&self.contract, &modeled, &self.names);
-        let params = f
-            .params
-            .iter()
-            .filter(|p| self.tys.record_ty(p.ty))
-            .map(|p| (p.local, p.ty));
-        let candidates = params.chain(self.perms.iter().copied()).map(|(x, ty)| {
-            (
-                f.locals[x.0 as usize].name == "_",
-                self.names[x.0 as usize].as_str(),
-                ty,
-            )
-        });
-        let selected = select_record(c::Mode::Shr, candidates, reserved.iter(), |ty| {
-            let t::Ty::Adt {
-                path: other,
-                args: xs,
-                ..
-            } = d.ty(ty)
-            else {
-                return Ok(false);
+            .filter(|r| permits(r.mode, mode))
+            .map(|r| (r.binding.is_none(), r.name.as_str(), &r.ty));
+        let Some(arg) = select_record(mode, candidates, reserved.iter(), wanted) else {
+            let c::LogicalTy::Perm { name, .. } = wanted else {
+                return unsupported(node, "a missing permission type");
             };
-            Ok(d.path_of(*other) == d.path_of(*path)
-                && args.len() == xs.len()
-                && args.iter().zip(xs).all(|(a, b)| self.same_ty(*a, *b))
-                && self.tys.record_indices(node, ty, &mut scope)? == indices)
-        })?;
-        selected.ok_or_else(|| Unsupported {
-            node,
-            construct: "a missing indexed permission",
+            return Err(Unsupported {
+                node,
+                construct: "a missing indexed permission",
+                diagnostic: Some(SourceError {
+                    file: self.tys.d.file,
+                    code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                    message: "no available permission matches the required indices and mode",
+                    help: format!(
+                        "Provide {} {name} permission for the same arguments.",
+                        match mode {
+                            c::Mode::Val => "an owned",
+                            c::Mode::Shr => "a shared",
+                            c::Mode::Mut => "an exclusive",
+                        }
+                    ),
+                }),
+                internal: false,
+            });
+        };
+        if let c::LArg::Perm {
+            k,
+            mode: c::Mode::Val,
+        } = &arg
+        {
+            live.retain(|r| &r.name != k);
+        }
+        Ok(arg)
+    }
+
+    /// Pass each owned record as a Core join parameter. The first
+    /// predecessor fixes the order. Another arm can supply a freshly
+    /// returned record at the same type. Borrowed records stay lent.
+    pub(super) fn jump_records(&mut self, j: &str, args: &mut Vec<c::LArg>) -> R<()> {
+        let live = &mut self.seg.flow.records;
+        let count = live.iter().filter(|r| r.mode == c::Mode::Val).count();
+        if count == 0 && !self.join_records.contains_key(j) {
+            return Ok(());
+        }
+        let slots = self.join_records.entry(j.to_string()).or_insert_with(|| {
+            live.iter()
+                .filter(|r| r.mode == c::Mode::Val)
+                .enumerate()
+                .map(|(i, r)| (format!("{j}.record.{i}"), r.ty.clone()))
+                .collect()
+        });
+        let mismatch = || Unsupported {
+            node: self.at,
+            construct: "incompatible record transfers at a join",
             diagnostic: Some(SourceError {
-                file: d.file,
+                file: self.tys.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                message: "no permission in scope matches this call's indices",
-                help: format!(
-                    "Provide a shared {} permission for the same arguments.",
-                    d.path_of(*path)
-                ),
+                message: "the branches leave different permissions in scope",
+                help:
+                    "Return the same number of owned permissions at the same indices on every path."
+                        .into(),
             }),
             internal: false,
-        })
+        };
+        if slots.len() != count {
+            return Err(mismatch());
+        }
+        let mut taken = vec![false; live.len()];
+        for (name, ty) in slots {
+            let Some((i, r)) = live
+                .iter_mut()
+                .enumerate()
+                .find(|(i, r)| !taken[*i] && r.mode == c::Mode::Val && &r.ty == ty)
+            else {
+                return Err(mismatch());
+            };
+            taken[i] = true;
+            args.push(c::LArg::Perm {
+                k: std::mem::replace(&mut r.name, name.clone()),
+                mode: c::Mode::Val,
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn join_params(&mut self, j: &str) -> Vec<(String, c::LogicalTy)> {
+        let mut params = self.join_proofs.remove(j).unwrap_or_default();
+        if let Some(records) = self.join_records.remove(j) {
+            params.extend(records);
+        }
+        params
+    }
+
+    pub(super) fn returned_records(
+        &mut self,
+        node: t::NodeId,
+        actual: Actual,
+        binds: &[String],
+    ) -> R<()> {
+        for (at, ty) in actual.gives {
+            let Some(name) = binds.get(at) else {
+                return unsupported(node, "a delayed accessor permission result");
+            };
+            self.seg.flow.records.push(Live {
+                name: name.clone(),
+                ty,
+                mode: c::Mode::Val,
+                binding: None,
+            });
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn permits(have: c::Mode, wanted: c::Mode) -> bool {
+    match wanted {
+        c::Mode::Val => have == c::Mode::Val,
+        c::Mode::Mut => have != c::Mode::Shr,
+        c::Mode::Shr => true,
     }
 }
 
 /// Prefer the most recent unnamed candidate to any named one. Reserve
 /// non-shared places before searching, including later explicit arguments.
 /// Runtime contracts and erased steps use the same choice order.
-pub(super) fn select_record<'a, 'b, T>(
+pub(super) fn select_record<'a, 'b>(
     mode: c::Mode,
-    candidates: impl DoubleEndedIterator<Item = (bool, &'a str, T)>,
+    candidates: impl DoubleEndedIterator<Item = (bool, &'a str, &'a c::LogicalTy)>,
     reserved: impl Iterator<Item = &'b c::LArg> + Clone,
-    mut exact: impl FnMut(T) -> R<bool>,
-) -> R<Option<c::LArg>> {
+    wanted: &c::LogicalTy,
+) -> Option<c::LArg> {
     let mut named = None;
     for (unnamed, name, ty) in candidates.rev() {
-        if reserved.clone().any(|arg| matches!(arg, c::LArg::Perm { k, mode: taken } if k == name && (mode != c::Mode::Shr || *taken != c::Mode::Shr)))
-            || !exact(ty)?
-        {
+        let conflict = |arg: &c::LArg| {
+            matches!(arg, c::LArg::Perm { k, mode: taken }
+            if k == name && (mode != c::Mode::Shr || *taken != c::Mode::Shr))
+        };
+        if ty != wanted || reserved.clone().any(conflict) {
             continue;
         }
         let arg = c::LArg::Perm {
@@ -210,9 +318,9 @@ pub(super) fn select_record<'a, 'b, T>(
             mode,
         };
         if unnamed {
-            return Ok(Some(arg));
+            return Some(arg);
         }
         named.get_or_insert(arg);
     }
-    Ok(named)
+    named
 }

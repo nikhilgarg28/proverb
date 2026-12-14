@@ -10524,3 +10524,59 @@ fn forward<q: Frac>() needs(&Share(q)) { inspect<q>(); }
         );
     }
 }
+
+#[test]
+fn partial_values_storage_conserves_indexed_ownership_across_control_flow() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("transfer.prvb", s);
+        w.run(&["check", "transfer.prvb", "--chapter13"])
+    };
+    let source = r#"use std::perm::Fungible;
+use std::mem::{Ptr, Addr};
+#[derive(!Discard)]
+pub perm Ticket<T: ?Discard>(at: Addr) { fixed: @(true) }
+impl<T: ?Discard, at: Addr> Fungible for Ticket<T>(at) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+logic fn transfer(a: Addr) needs(Ticket<u32>(a)) gives(Ticket<u32>(a)) {}
+logic fn forward(at: Addr) needs(Ticket<u32>(at)) gives(Ticket<u32>(at)) {
+    transfer(at);
+    transfer(at);
+}
+fn pass<T: ?Discard>(p: Ptr<T>) needs(Ticket<T>(p.addr)) gives(Ticket<T>(p.addr)) {}
+fn relay(x: Ptr<u32>, y: Ptr<u32>, flag: bool)
+    needs(first: Ticket<u32>(x.addr), second: Ticket<u32>(y.addr))
+    gives(Ticket<u32>(x.addr), Ticket<u32>(y.addr))
+{
+    if flag { pass(x); } else { pass(y); }
+    while flag { pass(x); }
+    loop {
+        pass(y);
+        if flag { continue; }
+        break;
+    }
+}
+"#;
+    let out = check(source);
+    assert!(out.status.success(), "{}", text(&out));
+    for bad in [
+        source
+            .replace("transfer(at);", "transfer(at); transfer(at);")
+            .replace("needs(Ticket<u32>(at))", "needs(&Ticket<u32>(at))"),
+        source.replace("first: Ticket", "first: &Ticket"),
+        source.replace("gives(Ticket<u32>(x.addr)", "gives(Ticket<u32>(y.addr)"),
+        source.replace("second: Ticket<u32>", "second: Ticket<u64>"),
+        source.replace(
+            "needs(Ticket<T>(p.addr))",
+            "needs(&Ticket<T>(p.addr), Ticket<T>(p.addr))",
+        ),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains("P0224") && !msg.contains("P09"),
+            "{bad}\n{msg}"
+        );
+    }
+}
