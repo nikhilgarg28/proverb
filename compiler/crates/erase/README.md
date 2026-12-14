@@ -75,8 +75,11 @@ The local function's types, constructor indices, calls and static operands
 address its own tables. A data slot describes a named static, member table
 or type record. The batch collector uses the same lowering function and
 assigns program-wide numbers only at link time. It also expands witness
-tables and checks the whole erasure. Producing one local body never
-authorizes execution.
+tables and checks the whole erasure. For a linked subset, `Request::collect`
+places the requested instance at function slot zero and follows calls,
+table entries and named data imports. It gives reachable statics dense
+slots in discovery order. Neither this subset nor a single local body
+authorizes execution. The driver still requires whole-target validation.
 
 Chapter 13 uses the same lowering for a single checked request and eager
 collection. The [scheduler](../work/src/lib.rs) publishes results in input
