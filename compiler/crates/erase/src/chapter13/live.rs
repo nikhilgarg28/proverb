@@ -91,10 +91,7 @@ impl Snapshot {
             |_, result, _| {
                 let (i, body) = result?;
                 let old = &slots[i].entry.body;
-                stable &= old.types == body.types
-                    && old.callees == body.callees
-                    && old.tables == body.tables
-                    && old.data == body.data;
+                stable &= old.slots == body.slots;
                 updates.push((i, body));
                 Ok::<_, crate::Error>(())
             },
@@ -340,16 +337,15 @@ impl<'p> PendingRevision<'_, 'p> {
                 {
                     let hit = edits.is_some_and(|c| !c.bodies.contains(&input.name));
                     if hit || patched {
-                        return Ok((old.body.clone(), (old.clone(), hit)));
+                        return Ok((old.body.function.clone(), (old.clone(), hit)));
                     }
                 }
                 let body = link::lower_one(cx, policy, &input)?;
-                let entry = Arc::new(Entry {
-                    input,
-                    body: body.clone(),
-                });
-                Ok((body, (entry, false)))
+                let function = body.function.clone();
+                let entry = Arc::new(Entry { input, body });
+                Ok((function, (entry, false)))
             },
+            |(entry, _)| &entry.body.slots,
             |(entry, hit), relocations| {
                 retained_instances += usize::from(hit);
                 by_name

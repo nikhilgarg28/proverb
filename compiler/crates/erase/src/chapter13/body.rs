@@ -1,7 +1,7 @@
 //! One function instance, lowered: the work item of erasure.
 //!
 //! The lowered function refers to types and callees through tables of its
-//! own ([`Lowered::types`], [`Lowered::callees`]); `link` maps them to the
+//! own ([`LocalSlots::types`], [`LocalSlots::callees`]); `link` maps them to the
 //! program's. A `TypeId` in the function, and the struct or enum index of a
 //! `Value::Struct` or `Value::Enum`, is an index into `types`; the function
 //! index of a `Value::Call` or `Operand::Function` is an index into
@@ -26,12 +26,24 @@ pub(crate) enum Data {
     Table(usize),
 }
 
-#[derive(Clone)]
 pub(crate) struct Lowered {
+    pub(crate) function: Function,
+    pub(crate) slots: LocalSlots,
+}
+
+impl Lowered {
+    pub(super) fn into_parts(self) -> (Function, LocalSlots) {
+        (self.function, self.slots)
+    }
+}
+
+/// Ordered local indices for one instance. Relocation reads these tables
+/// without changing them. Only the function needs a writable copy.
+#[derive(PartialEq)]
+pub(crate) struct LocalSlots {
     /// Computed once by the lowering worker and retained across live relinks.
     pub(crate) generated_symbol: Option<[u8; 32]>,
     pub(crate) data: Vec<Data>,
-    pub(crate) function: Function,
     pub(crate) types: Vec<RTy>,
     pub(crate) callees: Vec<Instance>,
     /// The member tables it refers to, by trait and concrete type.
@@ -1968,7 +1980,6 @@ impl<'a, 'p> Fx<'a, 'p> {
         body: Option<StmtId>,
     ) -> Lowered {
         Lowered {
-            generated_symbol: None,
             function: Function {
                 name,
                 linkage,
@@ -1978,10 +1989,13 @@ impl<'a, 'p> Fx<'a, 'p> {
                 body,
                 statements: self.stmts,
             },
-            types: self.types,
-            callees: self.callees,
-            tables: self.tables,
-            data: self.data,
+            slots: LocalSlots {
+                generated_symbol: None,
+                types: self.types,
+                callees: self.callees,
+                tables: self.tables,
+                data: self.data,
+            },
         }
     }
 }

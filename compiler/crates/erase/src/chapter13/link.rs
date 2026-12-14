@@ -6,7 +6,7 @@
 use proverb_core::chapter13::{self as c, Ty};
 use proverb_core::intern::FxMap;
 
-use super::body::{Lowered, lower, thunk_abi};
+use super::body::{LocalSlots, Lowered, lower, thunk_abi};
 use super::data::{self, Recipe};
 use super::ty::RTy;
 use super::{
@@ -32,6 +32,7 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) ->
         e
     })?;
     if item
+        .slots
         .callees
         .iter()
         .any(|callee| callee.types.iter().any(|t| ty_depth(t) > INSTANCE_DEPTH))
@@ -39,7 +40,7 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) ->
         return Err(unbounded(&inst.name));
     }
     if !matches!(&inst.key, InstanceKey::Function { arguments, .. } if arguments.is_empty()) {
-        item.generated_symbol = Some(inst.key.symbol());
+        item.slots.generated_symbol = Some(inst.key.symbol());
     }
     Ok(item)
 }
@@ -49,7 +50,8 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
         cx,
         Roots::All,
         threads.into(),
-        |inst| lower_one(cx, policy, &inst).map(|l| (l, ())),
+        |inst| lower_one(cx, policy, &inst).map(Lowered::into_parts),
+        |slots| slots,
         |_, _| {},
     )
 }
@@ -66,12 +68,14 @@ enum DataSlot {
 }
 
 /// The collector determines discovery, relocation and diagnostic order.
-/// A live producer may retain a private copy before local slots are patched.
+/// One-shot producers move their function and slots here. Live producers
+/// copy the function on a worker and lend the slots from the retained entry.
 pub(super) fn link_with<M: Send>(
     cx: &Cx<'_>,
     roots: Roots<'_>,
     plan: c::check::BodySchedule<'_>,
-    produce: impl Fn(Instance) -> Result<(Lowered, M)> + Sync,
+    produce: impl Fn(Instance) -> Result<(Function, M)> + Sync,
+    slots_of: impl Fn(&M) -> &LocalSlots,
     mut retain: impl FnMut(M, Relocations),
 ) -> Result<Program> {
     let mut instances: Vec<Instance> = vec![];
@@ -112,7 +116,8 @@ pub(super) fn link_with<M: Send>(
         |inst| inst.key.scheduling_key(plan),
         produce,
         |_, result, instances| {
-            let (l, metadata) = result?;
+            let (function, metadata) = result?;
+            let l = slots_of(&metadata);
             let mut register = |inst: &Instance| {
                 *ids.entry(inst.key.clone())
                     .or_insert_with(|| instances.push(inst.clone()))
@@ -166,7 +171,7 @@ pub(super) fn link_with<M: Send>(
                         slot
                     }),
                 };
-                match types.function(l, map, &table_map, source_slot) {
+                match types.function(function, l, map, &table_map, source_slot) {
                     Ok((f, slots)) => {
                         retain(metadata, slots);
                         types.program.functions.push(f);
@@ -557,7 +562,8 @@ impl<'a, 'p> Types<'a, 'p> {
 
     fn function(
         &mut self,
-        l: Lowered,
+        function: Function,
+        l: &LocalSlots,
         callees: Vec<usize>,
         tables: &[usize],
         mut source_slot: impl FnMut(usize) -> usize,
@@ -580,7 +586,7 @@ impl<'a, 'p> Types<'a, 'p> {
             callees,
             data,
         };
-        let f = slots.apply(&self.program.types, l.function)?;
+        let f = slots.apply(&self.program.types, function)?;
         Ok((f, slots))
     }
 }
