@@ -293,16 +293,14 @@ fn publish(
     {
         return Ok((old.verified.clone(), true, revision.ir().functions.len()));
     }
-    let candidate = if tests.is_empty() {
-        revision.ir().clone()
-    } else {
-        let mut ir = (**revision.ir()).clone();
-        publish_reports(&mut ir, tests)?;
-        Arc::new(ir)
-    };
-    let (verified, retained) =
-        VerifiedProgram::publish(candidate, previous.as_ref().map(|p| &p.verified), threads)
-            .map_err(backend_error)?;
+    let exports = super::report_exports(revision.ir(), tests)?;
+    let (verified, retained) = VerifiedProgram::publish_revision(
+        revision,
+        exports,
+        previous.as_ref().map(|p| &p.verified),
+        threads,
+    )
+    .map_err(backend_error)?;
     *previous = Some(Published {
         source,
         bridges: tests
