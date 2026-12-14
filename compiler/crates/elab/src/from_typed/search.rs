@@ -143,25 +143,25 @@ pub struct FactSearch;
 impl c::check::Search for FactSearch {
     fn solve(
         &self,
-        k: &c::kernel::Kernel<'_>,
+        context: c::check::SearchContext<'_, '_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::Tm> {
-        let p = solve(k, st, l, a)?;
+        let p = solve(context.kernel, st, l, a)?;
         Some(c::tree::id(st, &p))
     }
 
     fn complete(
         &self,
-        k: &c::kernel::Kernel<'_>,
+        context: c::check::SearchContext<'_, '_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         t: &c::Tm,
         a: &c::LogicalTy,
     ) -> Option<Vec<(u32, c::Tm)>> {
         let t = c::tree::tree(st, *t);
-        let fills = complete_holes(k, st, l, &t, a)?;
+        let fills = complete_holes(context.kernel, st, l, &t, a)?;
         Some(
             fills
                 .into_iter()
@@ -3358,7 +3358,7 @@ impl<'p> CtorValue<'p> {
         let as_written = t;
         let t = reduce_head(k, st, l, t).unwrap_or_else(|| t.clone());
         let (name, _, args) = spine(&t)?;
-        let (ind, ctor, n) = k.program.inductives.iter().find_map(|ind| {
+        let (ind, ctor, n) = k.inductives().find_map(|ind| {
             let ctor = ind.ctors.iter().position(|c| c.name == name)?;
             let n = ind.params as usize;
             (args.len() >= n).then_some((ind, ctor, n))

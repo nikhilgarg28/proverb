@@ -89,15 +89,14 @@ struct NewestFact;
 impl super::check::Search for NewestFact {
     fn solve(
         &self,
-        k: &super::kernel::Kernel<'_>,
+        context: super::check::SearchContext<'_, '_>,
         st: &mut Store,
         l: &[(String, super::LogicalTy)],
         a: &super::LogicalTy,
     ) -> Option<super::Tm> {
-        let (x, _) = l
-            .iter()
-            .rev()
-            .find(|(_, b)| matches!(b, super::LogicalTy::Ty { .. }) && k.conv(st, l, b, a))?;
+        let (x, _) = l.iter().rev().find(|(_, b)| {
+            matches!(b, super::LogicalTy::Ty { .. }) && context.kernel.conv(st, l, b, a)
+        })?;
         Some(terms::mk::var(st, x))
     }
 }

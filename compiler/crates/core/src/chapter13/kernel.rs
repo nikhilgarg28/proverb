@@ -939,7 +939,9 @@ impl LibraryKernel {
 /// A program with its admitted kernel environment and the type parameters
 /// of the function being checked.
 pub struct Kernel<'p> {
-    pub program: &'p Program,
+    // A proof search may use the admitted logic, but observing an
+    // initializer must pass through SearchContext's dependency recorder.
+    pub(super) program: &'p Program,
     functions: std::sync::Arc<crate::intern::FxMap<&'p str, &'p super::FnSig>>,
     /// Shared by the kernels [`Kernel::scoped`] makes: the program's
     /// definitions are admitted once.
@@ -2036,9 +2038,13 @@ impl<'p> Kernel<'p> {
         self.env.borrow().as_ref().err().cloned()
     }
 
+    pub fn inductives(&self) -> impl Iterator<Item = &'p crate::proof_kernel::Inductive> {
+        self.program.inductives.iter()
+    }
+
     /// The implementation-resolution view of this kernel, which needs no
     /// logic environment ([`Impls`]).
-    pub fn impls(&self) -> Impls<'p, '_> {
+    pub(super) fn impls(&self) -> Impls<'p, '_> {
         Impls {
             program: self.program,
             scope: &self.scope,
@@ -3874,15 +3880,6 @@ impl<'p> Kernel<'p> {
             }
             _ => None,
         }
-    }
-
-    pub fn statics(&self, st: &mut Store, x: &str) -> Option<(Ty, Tm)> {
-        let d = self
-            .program
-            .statics
-            .iter()
-            .find(|d| d.name == x && !d.mutable)?;
-        Some((d.ty.clone(), self.const_(st, &d.init)))
     }
 
     pub fn exit_of(&self, _f: &super::Target) -> Option<super::Target> {
