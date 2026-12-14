@@ -134,6 +134,96 @@ fn main() -> u32 needs(Abort) {
 }
 
 #[test]
+fn a_shared_accessor_uses_its_slice_offset_and_extent() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/shared-accessor-slice-element.prvb"
+    ));
+}
+
+#[test]
+fn inherited_static_and_receiver_calls_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!(
+        "../../types/tests/ui/inherited-qualifier/app/main.prvb"
+    ));
+}
+
+#[test]
+fn standard_aggregates_keep_generic_field_types_across_both_profiles() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/standard-aggregate-fields.prvb"
+    ));
+}
+
+#[test]
+fn capture_scalars_and_field_models_before_matching() {
+    for text in [
+        include_str!("../../elab/tests/scalar-arm-bindings.prvb"),
+        include_str!("../../elab/tests/shared-match-field.prvb"),
+        include_str!("../../elab/tests/generic-field-holds.prvb"),
+        include_str!("../../elab/tests/indexed-match-holds.prvb"),
+        include_str!("../../elab/tests/common-match-return.prvb"),
+        include_str!("../../elab/tests/exclusive-field-model.prvb"),
+    ] {
+        assert_source_returns_42(text);
+    }
+}
+
+#[test]
+fn pass_runtime_proof_inputs_and_transitive_requirements() {
+    for text in [
+        include_str!("../../elab/tests/runtime-proof-input.prvb"),
+        include_str!("../../elab/tests/transitive-proof-requirement.prvb"),
+    ] {
+        assert_source_returns_42(text);
+    }
+}
+
+#[test]
+fn erase_concrete_and_recursive_trait_evidence() {
+    for text in [
+        include_str!("../../elab/tests/generic-concrete-certificates.prvb"),
+        include_str!("../../elab/tests/generic-member-certificates.prvb"),
+        include_str!("../../elab/tests/generic-own-operation-contracts.prvb"),
+        include_str!("../../elab/tests/generic-implementation-laws.prvb"),
+        include_str!("../../elab/tests/generic-implementation-contracts.prvb"),
+        include_str!("../../elab/tests/generic-recursive-contracts.prvb"),
+        include_str!("../../elab/tests/generic-recursive-member.prvb"),
+        include_str!("../../elab/tests/generic-mutual-contracts.prvb"),
+        include_str!("../../elab/tests/generic-unfold-equations.prvb"),
+        include_str!("../../elab/tests/generic-proof-sequence.prvb"),
+    ] {
+        proverb_testkit::checked::with_program(
+            text,
+            proverb_target::Target::host(),
+            |checked, _| {
+                assert!(
+                    checked
+                        .program()
+                        .definitions
+                        .iter()
+                        .any(|def| def.name.contains("example::")),
+                    "{text}"
+                );
+            },
+        )
+        .unwrap();
+        assert_source_returns_42(text);
+    }
+}
+
+#[test]
+fn select_the_first_matching_borrowed_payload() {
+    for text in [
+        include_str!("../../elab/tests/borrowed-enum-match.prvb"),
+        include_str!("../../elab/tests/shared-accessor-payload.prvb"),
+        include_str!("../../elab/tests/generic-shared-accessor-payload.prvb"),
+        include_str!("../../elab/tests/ordered-enum-wildcard.prvb"),
+    ] {
+        assert_source_returns_42(text);
+    }
+}
+
+#[test]
 fn owned_abort_crosses_joins_and_loop_edges() {
     assert_source_returns_42(
         r#"

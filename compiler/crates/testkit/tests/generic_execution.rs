@@ -873,13 +873,6 @@ fn a_shared_accessor_returns_the_element_chosen_before_the_caller_changes_its_in
 }
 
 #[test]
-fn a_shared_accessor_uses_its_slice_offset_and_extent() {
-    assert_source_returns_42(include_str!(
-        "../../elab/tests/shared-accessor-slice-element.prvb"
-    ));
-}
-
-#[test]
 fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
     assert_source_returns_42(include_str!("../../elab/tests/snapshot-reads.prvb"));
 }
@@ -887,20 +880,6 @@ fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
 #[test]
 fn checked_snapshot_signatures_erase_in_both_profiles() {
     assert_source_returns_42(include_str!("../../elab/tests/snapshot-signatures.prvb"));
-}
-
-#[test]
-fn inherited_static_and_receiver_calls_execute_in_both_profiles() {
-    assert_source_returns_42(include_str!(
-        "../../types/tests/ui/inherited-qualifier/app/main.prvb"
-    ));
-}
-
-#[test]
-fn standard_aggregates_keep_generic_field_types_across_both_profiles() {
-    assert_source_returns_42(include_str!(
-        "../../elab/tests/standard-aggregate-fields.prvb"
-    ));
 }
 
 #[test]
@@ -937,15 +916,9 @@ fn a_nested_linear_match_preserves_the_whole_value_on_its_fallback() {
 
 #[test]
 fn scalar_match_arms_bind_the_captured_value() {
-    assert_source_returns_42(include_str!("../../elab/tests/scalar-arm-bindings.prvb"));
     assert_source_returns_42(include_str!("../../elab/tests/borrowed-match-binding.prvb"));
     assert_source_returns_42(include_str!("../../elab/tests/ordered-borrow-binding.prvb"));
-    assert_source_returns_42(include_str!("../../elab/tests/shared-match-field.prvb"));
-    assert_source_returns_42(include_str!("../../elab/tests/generic-field-holds.prvb"));
-    assert_source_returns_42(include_str!("../../elab/tests/indexed-match-holds.prvb"));
     assert_source_returns_42(include_str!("../../elab/tests/mutable-field-match.prvb"));
-    assert_source_returns_42(include_str!("../../elab/tests/common-match-return.prvb"));
-    assert_source_returns_42(include_str!("../../elab/tests/exclusive-field-model.prvb"));
 }
 
 #[test]
@@ -965,10 +938,8 @@ fn divergence_and_erased_proof_inputs_execute_in_both_profiles_and_all_backends(
     for source in [
         include_str!("../../elab/tests/generic-diverging-initializers.prvb"),
         include_str!("../../elab/tests/never-result.prvb"),
-        include_str!("../../elab/tests/runtime-proof-input.prvb"),
         include_str!("../../elab/tests/explicit-call-witness.prvb"),
         include_str!("../../elab/tests/proof-argument-evaluation.prvb"),
-        include_str!("../../elab/tests/transitive-proof-requirement.prvb"),
         include_str!("../../elab/tests/typed-model-final-requirements.prvb"),
     ] {
         assert_source_returns_42(source);
@@ -1903,23 +1874,13 @@ fn abstract_model_certificates_execute_in_both_profiles_and_backends() {
 fn model_dependent_trait_evidence_erases_in_both_profiles_and_backends() {
     for source in [
         include_str!("../../elab/tests/generic-logical-models.prvb"),
-        include_str!("../../elab/tests/generic-concrete-certificates.prvb"),
-        include_str!("../../elab/tests/generic-member-certificates.prvb"),
-        include_str!("../../elab/tests/generic-own-operation-contracts.prvb"),
         include_str!("../../elab/tests/generic-max.prvb"),
         include_str!("../../elab/tests/generic-max-u32.prvb"),
-        include_str!("../../elab/tests/generic-implementation-laws.prvb"),
-        include_str!("../../elab/tests/generic-implementation-contracts.prvb"),
         include_str!("../../elab/tests/generic-implementation-member-contracts.prvb"),
         include_str!("../../elab/tests/generic-implementation-runtime-default.prvb"),
         include_str!("../../elab/tests/generic-implementation-defaults.prvb"),
         include_str!("../../elab/tests/primitive-comparison-contracts.prvb"),
-        include_str!("../../elab/tests/generic-recursive-contracts.prvb"),
-        include_str!("../../elab/tests/generic-recursive-member.prvb"),
-        include_str!("../../elab/tests/generic-mutual-contracts.prvb"),
         include_str!("../../elab/tests/generic-max-method.prvb"),
-        include_str!("../../elab/tests/generic-unfold-equations.prvb"),
-        include_str!("../../elab/tests/generic-proof-sequence.prvb"),
     ] {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
@@ -2138,15 +2099,11 @@ fn ordered_match_arms_execute_the_first_successful_body() {
     for source in [
         include_str!("../../elab/tests/guarded-bool-match.prvb"),
         include_str!("../../elab/tests/guarded-enum-match.prvb"),
-        include_str!("../../elab/tests/borrowed-enum-match.prvb"),
-        include_str!("../../elab/tests/shared-accessor-payload.prvb"),
-        include_str!("../../elab/tests/generic-shared-accessor-payload.prvb"),
         include_str!("../../elab/tests/shared-enum-extraction.prvb"),
         include_str!("../../elab/tests/borrowed-enum-proofs.prvb"),
         include_str!("../../elab/tests/enum-arm-move.prvb"),
         include_str!("../../elab/tests/enum-library-contracts.prvb"),
         include_str!("../../elab/tests/enum-tag-keeps-place.prvb"),
-        include_str!("../../elab/tests/ordered-enum-wildcard.prvb"),
     ] {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
