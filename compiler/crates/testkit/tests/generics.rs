@@ -541,3 +541,26 @@ fn explicit_permissions_are_reserved_before_implicit_lookup() {
     let report = proverb_testkit::litmus::report(&duplicate);
     assert!(report.all().any(|d| d.code == "P0224"));
 }
+
+#[test]
+fn an_accessor_reserves_its_permission_only_until_release() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime, Ref};
+        logic fn relay<k: Lifetime>() needs(Alive(k)) gives(Alive(k)) {}
+        fn read<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Alive(k)) gives(Alive(k)) {
+            let view = &r.deref();
+            relay<k>();
+            view
+        }
+    "#;
+    let report = proverb_testkit::litmus::report(source);
+    assert_eq!(
+        report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+        ["P0224"]
+    );
+    accepted(&source.replace("let view = &r.deref();", "let view = r.deref();"));
+    accepted(&source.replace(
+        "needs(Alive(k)) gives(Alive(k)) {\n            let",
+        "needs(Alive(k), Alive(k)) gives(Alive(k), Alive(k)) {\n            let",
+    ));
+}

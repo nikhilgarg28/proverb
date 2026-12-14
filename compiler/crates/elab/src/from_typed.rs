@@ -4630,6 +4630,7 @@ struct PermissionRequest<'a> {
     ty: t::TyId,
     requested: t::Mode,
     exact: Option<&'a c::LogicalTy>,
+    erased: bool,
     explicit: Option<t::LocalId>,
 }
 
@@ -4645,6 +4646,8 @@ impl Types<'_> {
                 local: q.local,
                 ty: q.ty,
                 mode: q.mode,
+                pinned: false,
+                holds: vec![],
                 unnamed: f.locals[q.local.0 as usize].name == "_",
             })
             .collect()
@@ -4724,17 +4727,14 @@ impl Types<'_> {
             ty,
             requested,
             exact,
+            erased,
             explicit,
         } = request;
         let found = perms
             .iter()
             .filter(|p| {
-                let allowed = match requested {
-                    t::Mode::Shr => true,
-                    t::Mode::Mut => p.mode != t::Mode::Shr,
-                    t::Mode::Val => p.mode == t::Mode::Val,
-                };
-                allowed
+                p.available(requested)
+                    && !(erased && p.pinned)
                     && explicit.is_none_or(|l| l == p.local)
                     && match (&p.core, exact) {
                         (Some(have), Some(want)) => have == want,
@@ -4969,6 +4969,11 @@ struct PermissionInput {
     ty: t::TyId,
     mode: t::Mode,
     unnamed: bool,
+    /// A lending scope pins its token. An erased call cannot take even
+    /// a shared loan of the pin (`core.check.enter.pinned`).
+    pinned: bool,
+    /// An accessor keeps each loan until the corresponding release.
+    holds: Vec<(String, c::Mode)>,
 }
 
 impl PermissionInput {
@@ -4980,13 +4985,28 @@ impl PermissionInput {
             core: Some(core),
             mode: t::Mode::Val,
             unnamed: false,
+            pinned: false,
+            holds: vec![],
         }
+    }
+
+    fn available(&self, requested: t::Mode) -> bool {
+        let allowed = match requested {
+            t::Mode::Shr => true,
+            t::Mode::Mut => self.mode != t::Mode::Shr,
+            t::Mode::Val => self.mode == t::Mode::Val,
+        };
+        allowed
+            && self
+                .holds
+                .iter()
+                .all(|(_, mode)| requested == t::Mode::Shr && *mode == c::Mode::Shr)
     }
 
     fn take(perms: &mut Vec<Self>, local: t::LocalId) -> Option<Self> {
         let i = perms
             .iter()
-            .position(|p| p.local == local && p.mode == t::Mode::Val)?;
+            .position(|p| p.local == local && p.available(t::Mode::Val))?;
         Some(perms.remove(i))
     }
 }
@@ -5605,10 +5625,10 @@ impl<'a> Body<'a> {
                 t: self.logic_id(a)?,
             });
         }
+        let args = self.args(&args)?;
         largs.extend(self.entries(e.node, needs)?);
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
         let binds = (0..gives).map(|_| self.fresh("given")).collect();
-        let args = self.args(&args)?;
         let x = self.fresh(&HELD[1..]);
         if self
             .tys
@@ -5714,6 +5734,24 @@ impl<'a> Body<'a> {
     }
 
     fn push(&mut self, f: Frame) {
+        match &f {
+            Frame::HoldCall { x, largs, .. } => {
+                for arg in largs {
+                    if let c::LArg::Perm { k, mode } = arg
+                        && *mode != c::Mode::Val
+                        && let Some(input) = self.seg.flow.perms.iter_mut().find(|p| p.name == *k)
+                    {
+                        input.holds.push((x.clone(), *mode));
+                    }
+                }
+            }
+            Frame::Release { x } => {
+                for p in &mut self.seg.flow.perms {
+                    p.holds.retain(|(h, _)| h != x);
+                }
+            }
+            _ => {}
+        }
         if self.level > 0 {
             match &f {
                 Frame::Assign {
@@ -6787,6 +6825,8 @@ impl<'a> Body<'a> {
             ty: self.locals[pin.0 as usize].ty,
             mode: t::Mode::Shr,
             unnamed: true,
+            pinned: true,
+            holds: vec![],
         });
         self.alias_holds.push((self.level + 1, x.clone()));
         self.exits.insert(
@@ -9035,6 +9075,7 @@ impl<'a> Body<'a> {
                             ty: *ty,
                             requested: t::Mode::Shr,
                             exact: None,
+                            erased: false,
                             explicit: *explicit,
                         },
                         out.iter().flatten(),
@@ -9057,6 +9098,7 @@ impl<'a> Body<'a> {
                             ty: *ty,
                             requested: *m,
                             exact: Some(&exact),
+                            erased: false,
                             explicit: *explicit,
                         },
                         out.iter().flatten(),

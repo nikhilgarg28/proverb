@@ -242,6 +242,7 @@ impl StepBody<'_, '_> {
                 &mut self.perms,
                 self.tys.d.node,
                 super::PermissionRequest {
+                    erased: true,
                     ty: output.ty,
                     requested: t::Mode::Val,
                     exact: Some(&self.sig.gives[gives.len()].1),
@@ -470,7 +471,18 @@ impl Call<'_, '_> {
                         let held = if need.mode == c::Mode::Val {
                             PermissionInput::take(self.perms, l)
                         } else {
-                            self.perms.iter().find(|p| p.local == l).cloned()
+                            self.perms
+                                .iter()
+                                .find(|p| {
+                                    p.local == l
+                                        && !p.pinned
+                                        && p.available(if need.mode == c::Mode::Shr {
+                                            t::Mode::Shr
+                                        } else {
+                                            t::Mode::Mut
+                                        })
+                                })
+                                .cloned()
                         };
                         let Some(PermissionInput {
                             name: k,
@@ -522,6 +534,7 @@ impl Call<'_, '_> {
                 self.perms,
                 node,
                 super::PermissionRequest {
+                    erased: true,
                     ty: *ty,
                     requested: *mode,
                     exact: Some(&exact),
