@@ -5676,6 +5676,64 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             }
         }
     }
+
+    // Opening a predicate reads its equation. Mentioning the same name
+    // does not. Core still checks all clients and erasure gets the actual
+    // filled-body delta. A concurrent data edit must reach the new image.
+    for (i, (bound, data)) in [(10, 73), (11, 73), (10, 74), (10, 74)]
+        .into_iter()
+        .enumerate()
+    {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "logic fn p(n: Nat) -> Prop {{ n < {bound} }}
+                 fn open_p(n: u32) -> u32 needs(h: @(p(n))) {{
+                     let _k: @(unfold!(p(n))) = h;
+                     n
+                 }}
+                 fn name_only(n: u32) -> u32 needs(@(p(n))) {{ n }}
+                 static VALUE: u32 = {data}u32;
+                 fn read() -> u32 {{ VALUE }}
+                 #[test] fn report() -> Result<(), u32> {{ Err(read()) }}"
+            ),
+        );
+        let (events, done) = request();
+        let stages = done["stages"].as_array().unwrap();
+        comparisons(stages, 2, 2, 2);
+        assert!(events.iter().any(|e| e["code"] == data), "{events:?}");
+        if i == 0 {
+            continue;
+        }
+        let recomputed = match i {
+            1 => 2,
+            2 => 3,
+            _ => 0,
+        };
+        for (stage, work) in [
+            ("elaborated-decl", recomputed),
+            ("linked-instance", 0),
+            ("verified-interface", u64::from(i == 2)),
+        ] {
+            let both = counts(stages, stage);
+            assert_eq!(both.len(), 2);
+            assert!(both.iter().all(|&(_, n)| n == work), "{i} {stage} {both:?}");
+        }
+        let checked = counts(stages, "checked-body");
+        assert_eq!(checked.len(), 2);
+        for (hits, work) in checked {
+            assert!(if i == 3 {
+                hits > 0 && work == 0
+            } else {
+                hits == 0 && work > 0
+            });
+        }
+        if jitter {
+            let native = counts(stages, "jitter-object");
+            assert_eq!(native.len(), 1);
+            assert_eq!(native[0].1, u64::from(i == 2));
+        }
+    }
     drop(input);
     assert!(child.wait().unwrap().success());
 }
