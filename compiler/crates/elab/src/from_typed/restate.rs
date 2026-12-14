@@ -23,6 +23,68 @@ pub(super) fn has_open_contract(d: &t::TypedDecl) -> bool {
     }
 }
 
+/// Only the trait can nominate a predicate to open. Retain the original
+/// arguments under the same de Bruijn binders as the implementation.
+/// An unrelated predicate with an identical body is never a candidate.
+pub(super) fn calls(
+    mut ty: &Term,
+    members: &std::collections::BTreeMap<String, String>,
+) -> Vec<Option<(String, Vec<Term>)>> {
+    let call = |mut t: &Term| {
+        let mut args = vec![];
+        while let Term::App { f, a } = t {
+            args.push((**a).clone());
+            t = f;
+        }
+        let Term::Var { x } = t else {
+            return None;
+        };
+        let path = members
+            .iter()
+            .find(|(m, _)| super::logic::field_var(m) == *x)?
+            .1;
+        args.reverse();
+        Some((path.clone(), args))
+    };
+    let mut result = vec![];
+    while let Term::Pi { domain, body } = ty {
+        result.push(call(domain));
+        ty = body;
+    }
+    result.push(call(ty));
+    result
+}
+
+/// A written-out proposition is a restatement only at the exact arguments
+/// of the trait application (gen.trait.contract.restate). The kernel checks
+/// the equation and the adapter independently of this comparison.
+pub(super) fn written(
+    env: &super::Env,
+    node: t::NodeId,
+    path: &str,
+    args: &[Term],
+    prop: &Term,
+) -> super::R<Option<Opening>> {
+    let head = c::tree::c(path, &[]);
+    let call = c::tree::apps(head.clone(), args.iter().cloned());
+    if call == *prop {
+        return Ok(None);
+    }
+    let Some(def) = env.logic_fns.get(path) else {
+        return super::unsupported(node, "a restatement awaiting its predicate");
+    };
+    if !def.opaque || def.recursive || def.arity != args.len() {
+        return Ok(None);
+    }
+    let body = super::opening::one_layer(env, &head, &def.value, args.to_vec());
+    if body != *prop {
+        return Ok(None);
+    }
+    let eq = proverb_core::proof_kernel::unfold::equation_name(path);
+    let proof = c::tree::apps(c::tree::c(&eq, &[]), args.iter().cloned());
+    Ok(Some(Opening { call, body, proof }))
+}
+
 pub(super) fn logical(
     path: &str,
     binders: &[(String, Term)],
