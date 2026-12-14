@@ -864,10 +864,11 @@ def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
       !(u matches .param _) &&
         (boundRefs P p).any fun b => mentionsParam u || (boundAt P b s).args.any mentionsParam)
 
-/-- The generic functions compiled once per argument whatever the policy:
-those with a call that `needsSpecializing`, to a fixed point, since a call
-at type arguments that mention a type parameter reaches its callee's shared
-body. -/
+/-- A Closed type parameter requires specialization in every profile
+(`gen.any.compile`). A declaration without a body has only its declared
+ABI, so there is no shared definition to call. Intrinsics lower directly.
+Propagate these constraints and missing member tables to a fixed point
+along calls that would need the callee's shared body. -/
 partial def forcedSpecialize : List String :=
   let generic := P.bodies.filter fun (n, _) => match runtimeSig P n with
     | some sig => !sig.typeParams.isEmpty
@@ -876,7 +877,12 @@ partial def forcedSpecialize : List String :=
     let more := generic.filterMap fun (n, b) =>
       if !forced.contains n && (bodyTargets b).any (needsSpecializing P forced) then some n else none
     if more.isEmpty then forced else go (forced ++ more)
-  go []
+  let required := P.fns.filterMap fun (n, sig) =>
+    if sig.erased || sig.intrinsic.isSome || sig.typeParams.isEmpty then none
+    else if sig.typeParams.any (fun p => sig.closed.contains p.name) ||
+        (P.bodies.lookup n).isNone then some n
+    else none
+  go required
 
 /-- The structs and enums of the program, as they are first met. -/
 structure Reg where

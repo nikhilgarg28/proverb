@@ -149,10 +149,8 @@ pub(crate) struct Cx<'p> {
     /// its position here.
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
     pub(crate) static_ids: FxMap<&'p str, usize>,
-    /// The generic functions compiled once per argument whatever the
-    /// policy: a shared body could not make a member table one of their
-    /// calls needs ([`body::forced_specialize`]).
-    pub(crate) forced: std::collections::HashSet<String>,
+    /// Concrete ABI requirements and their dynamic callers.
+    pub(crate) constraints: body::Constraints,
     /// The target the program is erased for: its pointer width sizes
     /// pointers, `usize` and every size and offset.
     pub(crate) target: proverb_target::Target,
@@ -207,7 +205,7 @@ impl<'p> Cx<'p> {
             bodies: p.bodies.iter().map(|(n, b)| (n.as_str(), b)).collect(),
             statics: vec![],
             static_ids: FxMap::default(),
-            forced: Default::default(),
+            constraints: Default::default(),
         };
         for decl in &p.statics {
             let storage = match &decl.init {
@@ -225,7 +223,6 @@ impl<'p> Cx<'p> {
                 cx.statics.push(RuntimeStatic { decl, storage });
             }
         }
-        cx.forced = body::forced_specialize(&cx);
         Ok(cx)
     }
 }
@@ -386,10 +383,10 @@ pub enum Specialization {
 
 impl Specialization {
     /// How an instance of the generic function `name` is compiled.
-    /// A function in [`Cx::forced`] is compiled once per argument whatever
+    /// A function forced by [`Cx::constraints`] is compiled once per argument whatever
     /// the policy.
     pub(crate) fn compile(self, cx: &Cx<'_>, name: &str) -> Compile {
-        if cx.forced.contains(name) {
+        if cx.constraints.contains(name) {
             return Compile::Specialized;
         }
         match self {
