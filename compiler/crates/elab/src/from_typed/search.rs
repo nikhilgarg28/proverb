@@ -3187,7 +3187,7 @@ fn konst(name: &str) -> c::TmTree {
 }
 
 /// The head constant of `t` and its arguments.
-fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
+pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
     let mut args = Vec::new();
     let mut f = t;
     while let c::TmTree::App { f: g, a } = f {
