@@ -791,12 +791,7 @@ impl Env {
             // Erased calls use the step's explicit slot map above.
             // Ordinary callers need just the generic binders and proof
             // patterns. Leave the signature and all its holes to the owner.
-            if f.attrs.erased
-                || !f
-                    .params
-                    .iter()
-                    .any(|p| matches!(d.ty(p.ty), t::Ty::Proof(_)))
-            {
+            if f.attrs.erased || !f.params.iter().any(|p| t::is_evidence(&d.tys, p.ty)) {
                 continue;
             }
             let names = local_names(f);
@@ -4001,7 +3996,7 @@ fn contract_locals(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<t::LocalId> {
         .chain(
             f.params
                 .iter()
-                .filter(|p| matches!(d.ty(p.ty), t::Ty::Proof(_)))
+                .filter(|p| t::is_evidence(&d.tys, p.ty))
                 .map(|p| p.local),
         )
         .chain(f.needs.iter().map(|q| q.local))
@@ -4013,9 +4008,7 @@ fn contract_locals(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<t::LocalId> {
 /// A function's parameters whose types are proofs, which Core takes as
 /// `needs` entries, and its run-time ones.
 fn proof_params<'f>(d: &t::TypedDecl, f: &'f t::FnDecl) -> (Vec<&'f t::Param>, Vec<&'f t::Param>) {
-    f.params
-        .iter()
-        .partition(|p| matches!(d.ty(p.ty), t::Ty::Proof(_)))
+    f.params.iter().partition(|p| t::is_evidence(&d.tys, p.ty))
 }
 
 fn mode(m: t::Mode) -> c::Mode {
@@ -5116,7 +5109,7 @@ impl<'a> Body<'a> {
         let f = self.target_at(e.node, callee, indices)?;
         let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
             .iter()
-            .partition(|a| matches!(self.tys.d.ty(a.ty), t::Ty::Proof(_)));
+            .partition(|a| t::is_evidence(&self.tys.d.tys, a.ty));
         let mut largs = vec![];
         for a in proofs {
             largs.push(c::LArg::Term {
@@ -7710,7 +7703,7 @@ impl<'a> Body<'a> {
         }
         let proofs = args
             .iter()
-            .filter(|a| matches!(self.tys.d.ty(a.ty), t::Ty::Proof(_)));
+            .filter(|a| t::is_evidence(&self.tys.d.tys, a.ty));
         for (a, pattern) in proofs.zip(props) {
             let parts = self.alias_parts();
             let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
@@ -8390,7 +8383,7 @@ impl<'a> Body<'a> {
                 // proof arguments first, as the callee's `needs` entries
                 let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
                     .iter()
-                    .partition(|a| matches!(self.tys.d.ty(a.ty), t::Ty::Proof(_)));
+                    .partition(|a| t::is_evidence(&self.tys.d.tys, a.ty));
                 let mut largs = vec![];
                 let target = self.tys.path(callee.item);
                 for (i, a) in proofs.into_iter().enumerate() {
