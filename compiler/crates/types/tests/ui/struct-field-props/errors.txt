@@ -2,7 +2,7 @@ error[P0200]: expected `u32`, found `bool`
  --> app/main.prvb:7:41
   |
 7 | pub struct Mixed { n: u32, wrong: @(n < true) }
-  |                                     - the other operand
+  |                                     - this side determines the expected type
   |                                         ^^^^ this is `bool`
 
 error[P0200]: expected `Prop`, found `u32`

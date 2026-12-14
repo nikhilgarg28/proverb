@@ -36,7 +36,7 @@ error[P0200]: expected `<Nat as Sum<bool>>::Output`, found `{integer}`
   --> app/main.prvb:12:40
    |
 12 | fn sum_bool(x: u32) needs(@(x + true > 0)) {}
-   |                             -------- the other operand
+   |                             -------- this side determines the expected type
    |                                        ^ this is `{integer}`
 
 error[P0200]: expected `Prop`, found `Nat`

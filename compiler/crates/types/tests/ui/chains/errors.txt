@@ -2,7 +2,7 @@ error[P0200]: expected `u32`, found `u8`
  --> app/main.prvb:5:47
   |
 5 | fn mixed(a: u32, b: u8, c: u32) -> bool { a < b < c }
-  |                                           - the other operand
+  |                                           - this side determines the expected type
   |                                               ^ this is `u8`
 help: convert it with `as u32`; every `u8` is a `u32`
   |
