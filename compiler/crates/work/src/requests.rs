@@ -223,6 +223,11 @@ struct Picker<'a> {
     exhausted: Option<(u64, usize)>,
     scanned: VecDeque<Key>,
     jobs: HashMap<Key, (usize, usize)>,
+    // The general index can grow on every publication. Keep its
+    // intersection with active interests across discovery batches.
+    ready: BTreeSet<(Priority, Key)>,
+    // Scratch space for keys that became nonempty outside the lock.
+    activated: Vec<Key>,
     links: Vec<usize>,
     lanes: Vec<u8>,
     first: Option<usize>,
@@ -360,6 +365,12 @@ impl Picker<'_> {
             .first
             .map_or(self.front, |first| first + self.links.len());
         let extend = start < count && (self.first.is_some() || !state.active.is_empty());
+        // A small batch only needs to check its own new keys. Rebuild
+        // from subscriptions when that costs less or tickets change.
+        let incremental = extend
+            && self.first.is_some()
+            && self.generation == state.generation
+            && count - start < state.active.len();
         if extend {
             drop(state);
             let first = *self.first.get_or_insert(start);
@@ -376,6 +387,9 @@ impl Picker<'_> {
                 let (head, tail) = self.jobs.entry(k).or_insert((usize::MAX, usize::MAX));
                 if *head == usize::MAX {
                     *head = i;
+                    if incremental {
+                        self.activated.push(k);
+                    }
                 } else {
                     self.links[*tail - first] = i;
                 }
@@ -383,11 +397,27 @@ impl Picker<'_> {
             }
             state = self.requests.state.lock().unwrap();
         }
-        if extend || self.generation != state.generation {
+        if self.generation != state.generation || (extend && !incremental) {
             self.generation = state.generation;
-            self.candidate = state.active.keys().next_back().copied();
+            self.activated.clear();
+            self.ready.clear();
+            self.ready
+                .extend(state.active.keys().copied().filter(|(_, k)| {
+                    self.jobs
+                        .get(k)
+                        .is_some_and(|&(head, _)| head != usize::MAX)
+                }));
+        } else {
+            for k in self.activated.drain(..) {
+                for priority in [Priority::Blocking, Priority::Launch, Priority::Edit] {
+                    if state.active.contains_key(&(priority, k)) {
+                        self.ready.insert((priority, k));
+                        break;
+                    }
+                }
+            }
         }
-        while let Some((priority, k)) = self.candidate {
+        while let Some(&(priority, k)) = self.ready.last() {
             // Reserve room for later, more urgent requests. In particular,
             // a speculative edit must never occupy the last blocking slot.
             if self.pulled.len() >= self.limit(priority) {
@@ -405,7 +435,7 @@ impl Picker<'_> {
                     }
                 }
             }
-            self.candidate = state.below((priority, k));
+            self.ready.pop_last();
         }
         drop(state);
         self.take_front(count, key)
@@ -446,6 +476,8 @@ where
         exhausted: None,
         scanned: VecDeque::new(),
         jobs: HashMap::new(),
+        ready: BTreeSet::new(),
+        activated: vec![],
         links: vec![],
         lanes: vec![],
         first: None,
@@ -818,6 +850,54 @@ mod tests {
             }
             assert_eq!(reads.into_inner(), 1000);
         }
+    }
+
+    #[test]
+    fn discovery_reactivates_exhausted_keys_and_rechecks_changed_priorities() {
+        let requests = Requests::default();
+        for k in 100..164 {
+            requests.add(key(k), Priority::Blocking);
+        }
+        let _launch = requests.request(key(7), Priority::Launch);
+        let urgent = std::cell::RefCell::new(Some(requests.request(key(8), Priority::Blocking)));
+        let order = Mutex::new(vec![]);
+        let mut published = vec![];
+        Schedule {
+            threads: 1,
+            requests: Some(&requests),
+        }
+        .discover(
+            [0, 7].into_iter(),
+            |_| 0,
+            |&job| {
+                if job == 3 {
+                    // Change generation while indexing the new batch.
+                    urgent.borrow_mut().take();
+                }
+                key(job)
+            },
+            |job| {
+                order.lock().unwrap().push(job);
+                job
+            },
+            |i, job, pending| {
+                published.push(job);
+                if i == 1 {
+                    for child in [1, 7, 8] {
+                        pending.push(child);
+                    }
+                }
+                if i == 4 {
+                    for child in [3, 8, 7] {
+                        pending.push(child);
+                    }
+                }
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
+        assert_eq!(published, [0, 7, 1, 7, 8, 3, 8, 7]);
+        assert_eq!(order.into_inner().unwrap(), [7, 0, 8, 7, 1, 7, 3, 8]);
     }
 
     #[test]
