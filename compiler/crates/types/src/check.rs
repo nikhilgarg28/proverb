@@ -11510,15 +11510,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if !self.field_visible(adt, i) {
                         self.field_not_visible(name_tok, adt, i);
                     }
-                    let t = if adt.fields[i].logical
-                        && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
-                    {
-                        self.unknown()
-                    } else if let Some(view) = model {
-                        let t = self.tys.subst(adt.fields[i].ty, &args);
+                    // Unpacking a logical field preserves its declared
+                    // carrier. Its value indices are substituted later,
+                    // when elaboration has all the sibling bindings.
+                    let t = self.tys.subst(adt.fields[i].ty, &args);
+                    let t = if let Some(view) = model {
                         self.part_model(view, t)
                     } else {
-                        self.tys.subst(adt.fields[i].ty, &args)
+                        t
                     };
                     self.field_pattern(f, t, mode);
                 }
