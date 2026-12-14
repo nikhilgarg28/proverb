@@ -4832,6 +4832,44 @@ fn chapter13_preserves_the_proved_operand_across_comparison_links() {
 }
 
 #[test]
+fn chapter13_derived_records_use_only_the_selected_component_contracts() {
+    let w = Workspace::new();
+    let args = ["check", "--chapter13", "--loose", "main.prvb"];
+    w.write(
+        "main.prvb",
+        "use std::cmp::PartialEq as Equal;
+        use std::logical::PartialEquiv;
+        #[derive(Model, Equal)] #[model(derive(PartialEquiv))]
+        struct Bits { enabled: bool, count: u32 }
+        impl Bits { fn eq(&self, _other: &Self) -> bool { false } }
+        #[derive(Model, Equal)] #[model(derive(PartialEquiv))]
+        struct Outer { first: Bits, second: Bits }
+        #[derive(Model, Equal)] #[model(derive(PartialEquiv))]
+        enum Maybe { Empty, Value(u32) }
+        fn same(a: Maybe, b: Maybe) -> bool { a == b }",
+    );
+    success(w.run(&args));
+
+    for bad in [
+        "use std::logical::{ModelOf, PartialEquiv};
+         #[derive(Model, PartialEq)] struct R { x: u32, y: u32 }
+         impl PartialEquiv for ModelOf<R> {
+             logic fn equiv(a: Self, b: Self) -> Prop { a.x == b.x }
+         }",
+        "logic fn equiv(a: Nat, b: Nat) -> Prop { a === a && b === b }
+         fn bad() { prove!(equiv(1,2)); }",
+    ] {
+        w.write("main.prvb", bad);
+        let out = w.run(&args);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
 fn chapter13_checks_the_implementation_of_a_derived_relation() {
     let w = Workspace::new();
     let source = "use std::logical::{PartialEquiv, ModelOf};
