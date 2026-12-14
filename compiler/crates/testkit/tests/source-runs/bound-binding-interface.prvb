@@ -1,0 +1,9 @@
+//~ exit 6
+// A bound that binds an associated type (`Output = T`) brings its
+// interface at that type, so the fact `h` the function needs, stated with
+// the bound's logic `add_ok`, is the one the call of `add` needs.
+use std::ops::Add;
+fn twice<T: Add<T, Output = T> + Copy>(x: T) -> T needs(h: @(<T as Add<T>>::add_ok(x, x))) { x.add(x) }
+fn main() -> u32 {
+    6
+}
