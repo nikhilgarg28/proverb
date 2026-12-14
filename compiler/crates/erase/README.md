@@ -134,9 +134,17 @@ check error the caller's program is unchanged. An erasure error leaves
 the checked solutions in the program. A strict session cannot see these
 cached results.
 
-Core rebuilds the namespace and checks kernel admission and the erased
-call graph on each revision. A successful live check can retain the other
-declaration checks when store ancestry, generated and written declarations,
+Core rebuilds the namespace and checks kernel admission on each revision.
+A successful live check can retain the erased call graph verdict when the
+declaration environment, body membership and all erased bodies match.
+This includes erased steps in ordinary body storage. Scalar values and
+logical definitions alone cannot add an edge. A changed graph is checked
+in full, expanding each requested trait member across implementations and
+defaults, then removing leaves through reverse edges. Diagnostics retain
+the original order of all remaining callers.
+
+The session can retain other declaration checks when store ancestry,
+generated and written declarations,
 static initializers and the set of functions with bodies all match.
 Admission checks a changed opaque value even when its type and opacity
 are unchanged. Clients can then retain their judgments. An explicit
