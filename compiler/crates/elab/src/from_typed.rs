@@ -4654,11 +4654,9 @@ struct Body<'a> {
     tuples: BTreeSet<String>,
     /// How many blocks the current statement is inside.
     level: usize,
-    /// The rewrites in force, each with the level of the block it ends
-    /// with, innermost last (`logic.rewrite`): each is a fact
-    /// `$rewrite{n} : t = u`, and `$rewrite{n}.end` marks where it ends,
-    /// which is how the search knows which are in force at a hole.
-    rewrites: Vec<(usize, String)>,
+    /// Names introduced by calls, proofs and rewrites. Each is visible
+    /// to implicit proof search until the end of its source block.
+    scoped_facts: Vec<String>,
     /// For a join point the result reaches the return through, its
     /// parameters: the `gives` at the value each arm jumps with.
     join_proofs: BTreeMap<String, Vec<(String, c::LogicalTy)>>,
@@ -4938,7 +4936,7 @@ impl<'a> Body<'a> {
             alias_holds: vec![],
             tuples: BTreeSet::new(),
             level: 0,
-            rewrites: vec![],
+            scoped_facts: vec![],
             join_proofs: BTreeMap::new(),
             kept: BTreeMap::new(),
         })
@@ -5277,6 +5275,18 @@ impl<'a> Body<'a> {
     }
 
     fn push(&mut self, f: Frame) {
+        if self.level > 0 {
+            match &f {
+                Frame::Assign {
+                    r: c::RVal::Call { binds, .. },
+                    ..
+                }
+                | Frame::HoldCall { binds, .. } => {
+                    self.scoped_facts.extend(binds.iter().cloned());
+                }
+                _ => {}
+            }
+        }
         self.seg.frames.push((self.at, f));
     }
 
@@ -6346,6 +6356,11 @@ impl<'a> Body<'a> {
     }
 
     fn block(&mut self, b: &t::Block, dest: Dest) -> R<()> {
+        // A result arm proves the function's gives at its jump, before
+        // the continuation. Its facts must still be available there.
+        let result = matches!(&dest, Dest::Place(c::Place::Loc { x }, _)
+            if self.result_temp.as_ref() == Some(x));
+        let first_fact = self.scoped_facts.len();
         let depth = self.seg.flow.scope.len();
         self.level += 1;
         let level = self.level;
@@ -6364,7 +6379,7 @@ impl<'a> Body<'a> {
         self.alias_holds.retain(|(l, _)| *l < level);
         self.level -= 1;
         r?;
-        self.end_rewrites(level);
+        self.end_facts(first_fact, result);
         if !self.ended() {
             self.end_to(depth)?;
         }
@@ -6406,20 +6421,27 @@ impl<'a> Body<'a> {
         };
         let x = self.fresh("rewrite");
         self.let_fact(x.clone(), &c::tree::eq(ty, t, u), &h);
-        self.rewrites.push((self.level, x));
+        self.scoped_facts.push(x);
         Ok(())
     }
 
-    /// The rewrites of the block at `level` end with it.
-    fn end_rewrites(&mut self, level: usize) {
-        while let Some((l, x)) = self.rewrites.last()
-            && *l >= level
-        {
-            let x = format!("{x}.end");
-            self.rewrites.pop();
-            if !self.ended() {
-                self.let_fact(x, &c::tree::c("True", &[]), &c::tree::c("True.intro", &[]));
-            }
+    /// End proof-search visibility without introducing a control-flow
+    /// join. In particular, an enclosing exclusive borrow or held place
+    /// can be written inside this block. These True proofs are erased and
+    /// never change the kernel context in which it checks a proposed term.
+    fn end_facts(&mut self, first: usize, result: bool) {
+        if result || self.ended() {
+            self.scoped_facts.truncate(first);
+            return;
+        }
+        while self.scoped_facts.len() > first {
+            let x = self.scoped_facts.pop().unwrap();
+            let end = format!("{}{x}", search::END_FACT);
+            self.let_fact(
+                end,
+                &c::tree::c("True", &[]),
+                &c::tree::c("True.intro", &[]),
+            );
         }
     }
 
@@ -8234,6 +8256,9 @@ impl<'a> Body<'a> {
     /// hole for `P` (`logic.prove`); any other proof is its term, at its
     /// proposition.
     fn fact(&mut self, x: String, e: &t::Expr, written: Option<t::TyId>) -> R<()> {
+        if self.level > 0 {
+            self.scoped_facts.push(x.clone());
+        }
         let (prop, value, opened) = match &e.kind {
             t::ExprKind::Prove(p) => {
                 let (prop, opened) = self.logic_with_openings(p)?;

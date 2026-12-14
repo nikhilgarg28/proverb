@@ -156,6 +156,27 @@ pub(super) fn solve_hole(
     }
 }
 
+pub(super) const END_FACT: &str = "$end.";
+
+/// Core retains the entire telescope for checking. Only the elaborator
+/// restricts automatic search at a hole. A block exit is a generated True
+/// binding, never a source name. Most searches have no exits to apply.
+fn visible(l: &[(String, c::LogicalTy)]) -> std::borrow::Cow<'_, [(String, c::LogicalTy)]> {
+    let ended: std::collections::BTreeSet<_> = l
+        .iter()
+        .filter_map(|(x, _)| x.strip_prefix(END_FACT))
+        .collect();
+    if ended.is_empty() {
+        return std::borrow::Cow::Borrowed(l);
+    }
+    std::borrow::Cow::Owned(
+        l.iter()
+            .filter(|(x, _)| !x.starts_with(END_FACT) && !ended.contains(x.as_str()))
+            .cloned()
+            .collect(),
+    )
+}
+
 impl c::check::Search for FactSearch {
     fn solve(
         &self,
@@ -164,7 +185,7 @@ impl c::check::Search for FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::Tm> {
-        let p = solve_hole(context.hole?, context.kernel, st, l, a)?;
+        let p = solve_hole(context.hole?, context.kernel, st, &visible(l), a)?;
         Some(c::tree::id(st, &p))
     }
 
@@ -177,7 +198,7 @@ impl c::check::Search for FactSearch {
         a: &c::LogicalTy,
     ) -> Option<Vec<(u32, c::Tm)>> {
         let t = c::tree::tree(st, *t);
-        let fills = complete_holes(context.kernel, st, l, &t, a)?;
+        let fills = complete_holes(context.kernel, st, &visible(l), &t, a)?;
         Some(
             fills
                 .into_iter()
@@ -1396,24 +1417,15 @@ struct Equation {
 
 /// The rewrites in force where `l` stands, in the order written
 /// (`logic.rewrite`): elaboration states each `rewrite t => u using h;` of
-/// a run-time body as the fact `$rewrite{n} : t = u` and marks the end of
-/// its block with `$rewrite{n}.end`.
+/// a run-time body as the fact `$rewrite{n} : t = u`. The caller has already
+/// removed facts from closed blocks.
 fn rewrites(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<Equation> {
-    let mut out: Vec<(String, Equation)> = vec![];
+    let mut out = vec![];
     for (x, a) in l {
-        let Some(rest) = x.strip_prefix("$rewrite") else {
+        let Some(n) = x.strip_prefix("$rewrite") else {
             continue;
-        };
-        let (n, end) = match rest.strip_suffix(".end") {
-            Some(n) => (n, true),
-            None => (rest, false),
         };
         if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
-            continue;
-        }
-        let name = format!("$rewrite{n}");
-        if end {
-            out.retain(|(y, _)| *y != name);
             continue;
         }
         let Some(eq) = prop_of(st, a) else {
@@ -1425,17 +1437,14 @@ fn rewrites(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<Equation> {
         let [ty, t, u] = args.as_slice() else {
             continue;
         };
-        out.push((
-            name,
-            Equation {
-                call: (*t).clone(),
-                to: (*u).clone(),
-                ty: (*ty).clone(),
-                h: c::TmTree::Var { x: x.clone() },
-            },
-        ));
+        out.push(Equation {
+            call: (*t).clone(),
+            to: (*u).clone(),
+            ty: (*ty).clone(),
+            h: c::TmTree::Var { x: x.clone() },
+        });
     }
-    out.into_iter().map(|(_, e)| e).collect()
+    out
 }
 
 /// For each `pow(2, n)` in the goal or the facts, where `pow` has the
