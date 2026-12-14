@@ -552,7 +552,7 @@ impl Types<'_> {
             t::Ty::Bool => Sort::Bool,
             t::Ty::Prop => Sort::Prop,
             t::Ty::Param(_) | t::Ty::Snap(_) | t::Ty::Arrow { .. } => Sort::Other(ty),
-            t::Ty::Tuple(_) => Sort::Other(ty),
+            t::Ty::Tuple(_) | t::Ty::Float { .. } => Sort::Other(ty),
             t::Ty::Assoc { args, .. }
                 if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_)))
                     || args.first().is_some_and(|a| self.bound_param(*a).is_some()) =>
@@ -595,6 +595,7 @@ impl Types<'_> {
             return self.model_type(node, x);
         }
         match self.d.ty(ty) {
+            t::Ty::Float { .. } => self.snapshot_type(node, ty),
             t::Ty::Param(n) => Ok(c::TmTree::Var {
                 x: self.model_var(n),
             }),
@@ -2847,6 +2848,7 @@ impl Types<'_> {
                 let (width, signed) = self.int(*i);
                 Ok(t_::int_ty(width, signed))
             }
+            t::Ty::Float { width } if matches!(width, 32 | 64) => Ok(t_::float_ty(*width)),
             t::Ty::Bool => Ok(t_::bool_ty()),
             // a `char`'s is its scalar value (`core.syntax.types`)
             t::Ty::Char => Ok(t_::c("Nat", &[])),
@@ -3108,6 +3110,8 @@ impl Types<'_> {
                 scalar(t_::array_ty(shape_type(elem), length(len)))
             }
             c::Ty::Bool => scalar(t_::bool_ty()),
+            c::Ty::Char => scalar(t_::c("Nat", &[])),
+            c::Ty::Float { width } if matches!(width, 32 | 64) => scalar(t_::float_ty(*width)),
             c::Ty::Tuple { elems } if elems.is_empty() => scalar(t_::unit_ty()),
             c::Ty::Int { width, signed, .. } => scalar(t_::int_ty(*width, *signed)),
             c::Ty::Logical {
@@ -3187,7 +3191,7 @@ impl Types<'_> {
             }
             // a `char` is seen as its snapshot, its scalar value
             // (`types.logical.model.structural`)
-            t::Ty::Bool | t::Ty::Char => at,
+            t::Ty::Bool | t::Ty::Char | t::Ty::Float { .. } => at,
             // a logic fn's own type parameter is a logical type, its own
             // model; a run-time one's model is its model function at the
             // snapshot, which instantiating `a` at `u32` makes the
@@ -5176,6 +5180,7 @@ impl Types<'_> {
     /// the parameter, a permission's `()`, and a logical type's itself.
     pub(super) fn model_type(&self, node: t::NodeId, ty: t::TyId) -> R<c::TmTree> {
         match self.d.ty(ty) {
+            t::Ty::Float { .. } => self.snapshot_type(node, ty),
             t::Ty::Int(i) => Ok(t_::c(if self.int(*i).1 { "Int" } else { "Nat" }, &[])),
             t::Ty::Bool => Ok(t_::c("Bool", &[])),
             t::Ty::Char => Ok(t_::c("Nat", &[])),

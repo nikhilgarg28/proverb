@@ -7663,6 +7663,66 @@ pub fn round<T: ?Discard + Partible>(x: T, y: &T) -> (v: T)
 }
 
 #[test]
+fn partial_values_floating_point_evidence_uses_opaque_snapshots() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+pub fn round<T: Partible>(x: T) -> (out: T)
+    gives(@(out === x))
+{
+    let s = open<Partial<T>, T>(x);
+    finish<Partial<T>, T>(s)
+}
+pub fn small(x: f32) -> (y: f32) gives(@(y === x)) { round(x) }
+pub fn large(x: f64) -> (y: f64) gives(@(y === x)) { round(x) }
+fn main() -> u32 {
+    let _left: Partial<f32> = Slot::Empty;
+    let _right: Partial<f64> = Slot::Empty;
+    12
+}
+"#;
+    w.write("float.prvb", program);
+    success(w.run(&["check", "float.prvb", "--chapter13"]));
+    let product = r#"use std::partial::{Partible, Partial};
+#[derive(Partible)]
+pub struct Coordinates { pub x: f32, pub y: f64 }
+pub fn restore(x: f32, y: f64) -> Coordinates {
+    let mut p: Partial<Coordinates> = Coordinates::uninit();
+    p.x.write(x);
+    p.y.write(y);
+    p.finish()
+}
+fn main() -> u32 { let _p = Coordinates::uninit(); 12 }
+"#;
+    w.write("float.prvb", product);
+    success(w.run(&["check", "float.prvb", "--chapter13"]));
+    for (bad, code) in [
+        (
+            program
+                .replace("small(x: f32)", "small(other: f32, x: f32)")
+                .replacen("{ round(x) }", "{ round(other) }", 1),
+            "P0312",
+        ),
+        (product.replace("p.y.write(y);", ""), "P0312"),
+        (
+            r#"use std::partial::{Partible, Slot};
+fn only<T: Partible<Partial = Slot<f32>>>(x: T) -> T { x }
+pub fn wrong(x: f64) -> f64 { only(x) }
+"#
+            .to_string(),
+            "P0225",
+        ),
+    ] {
+        w.write("float.prvb", bad);
+        let out = w.run(&["check", "float.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(code) && !why.contains("P0900"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_primitive_evidence_for_generic_calls() {
     let w = Workspace::new();
     let program = r#"use std::partial::{Slot, Partial, Partible, open, finish};

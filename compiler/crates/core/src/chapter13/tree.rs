@@ -94,6 +94,21 @@ pub fn int_ty(width: u32, signed: bool) -> Tm {
     }
 }
 
+/// Floats are opaque snapshots, distinct from the integer holding
+/// their bits. Expand the range here: an inductive declaration for a
+/// structural model is admitted before the named integer predicates.
+pub fn float_ty(width: u32) -> Tm {
+    let Ok((domain, range)) = crate::runtime_model::integer_snapshot(width, false) else {
+        return Tm::Unrepresented {
+            what: "invalid float width".into(),
+        };
+    };
+    let word = embed(&kapps(kc("PSigma", &[1, 0]), [domain, range]));
+    // Keep a scalar after substitution in a generic payload. ShapeTy
+    // would ask model lowering to give the bits a record constructor.
+    apps(c("PSigma", &[1, 1]), [unit_ty(), lam(unit_ty(), word)])
+}
+
 /// The snapshot of an integer constant. A value out of range gives a term the
 /// kernel rejects.
 pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {

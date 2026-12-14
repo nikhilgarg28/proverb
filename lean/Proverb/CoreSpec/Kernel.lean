@@ -1693,6 +1693,17 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .char => some (.scalar (c "Nat"))
   | _, .tuple [] => some (.scalar unitTy)
   | _, .int w s _ => some (.scalar (intTy w s))
+  -- An opaque snapshot distinguishes floats from integers, and each
+  -- width from the other. No arithmetic or numeric comparison laws.
+  | _, .float w => do
+    guard (w == 32 || w == 64)
+    -- A structural model can mention this type in an inductive
+    -- declaration, before the named integer range predicates exist.
+    let (domain, range) := RuntimeModel.integerSnapshot w false
+    let word := embed (kapps (kc "PSigma" [1, 0]) [domain, range])
+    -- Pairing with unit keeps every bit pattern and distinguishes this
+    -- scalar from the integer. A record would request a structural model.
+    return .scalar (apps (c "PSigma" [1, 1]) [unitTy, .lam unitTy word])
   | _, .logical (.ty A) => some (.scalar A)
   | _, .logical (.perm _ _) => some (.scalar unitTy)
   | _, .param a => some (.scalar (.var a))

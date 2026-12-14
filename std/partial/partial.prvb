@@ -30,6 +30,8 @@ impl Partible for u128 { type Partial = Slot<u128>; }
 impl Partible for usize { type Partial = Slot<usize>; }
 impl Partible for bool { type Partial = Slot<bool>; }
 impl Partible for char { type Partial = Slot<char>; }
+impl Partible for f32 { type Partial = Slot<f32>; }
+impl Partible for f64 { type Partial = Slot<f64>; }
 
 impl<T: ?Discard> Slot<T> {
     pub fn write(&mut self, value: T)

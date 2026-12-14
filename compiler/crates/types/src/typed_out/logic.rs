@@ -1054,11 +1054,13 @@ impl<'a> Emit<'a> {
 
     /// The model of a runtime type, where this stage computes it: `Nat`
     /// for an unsigned integer and `char`, `Int` for a signed integer,
-    /// `bool` for `bool`. `None` for a logical type.
+    /// `bool` for `bool`, and the exact snapshot for a float.
+    /// `None` for a logical type.
     fn model_ty(&mut self, at: Node<'a>, ty: crate::ty::Ty) -> R<Option<t::TyId>> {
         let m = match self.view.kind(ty) {
             Kind::Int(i) if i.signed() => t::Ty::IntLogic,
             Kind::Int(_) | Kind::Char => t::Ty::Nat,
+            Kind::Float(_) => t::Ty::Snap(self.ty(at, ty)?),
             Kind::Bool => t::Ty::Bool,
             k if k.logical() => return Ok(None),
             Kind::Adt(id, _) if self.sigs.adts.get(&id).is_some_and(|a| a.logical) => {

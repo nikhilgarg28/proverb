@@ -45,8 +45,8 @@ conversion. The caller cannot supply a representation witness.
   and designated generic products.
 - [x] Provide checked Partible implementations for integers, bool
   and char. Reject an incorrect associated equality.
-- [ ] Check primitive floating-point implementations once Chapter 13
-  can validate their trait witnesses.
+- [x] Check the f32 and f64 witnesses as opaque, width-specific
+  snapshots. Check both a leaf and a derived product.
 - [x] Exercise the relation through generic calls with only a Partible
   bound and no fixed associated equality.
 - [ ] Expose generic construction of an empty companion and a way to
@@ -787,3 +787,19 @@ The four positive and four negative single-file examples for RFC
 0075 had the intended verdicts and rejection codes. The separate
 privacy fixture uses obsolete syntax. The cross-module driver tests
 reject private construction and private companion access.
+
+### 2026-12-14, float companions
+
+Chapter 13 can check an abstract conversion on each float width and
+the generated methods on a product containing both widths. An opaque
+scalar snapshot pairs unit with a bounded bit pattern. It has no
+arithmetic laws. A stale equality and finishing without writing the
+second field failed with P0312. The wrong width failed with P0225.
+
+The three release smoke programs returned 12 on LLVM, Cranelift and C.
+Their entry points exercise empty storage. The functions taking float
+arguments were checked but these runs did not execute float arithmetic
+or test the foreign calling convention. The three additional Core
+fixtures bring the corpus to 815. Regenerated typed coverage and the
+slice snapshot record following the slice changes. The unblessed
+typed tests passed.

@@ -155,7 +155,10 @@ the final value of the borrow. An empty slot can end even if its payload
 type is linear. A full linear slot still owes its payload.
 
 `Partial<T>` names the associated representation of `Partible`.
-The integer types, `bool` and `char` implement `Partible` with one slot.
+The integer types, `bool`, `char`, `f32` and `f64` implement `Partible` with
+one slot. The checker treats a float as an opaque bit pattern of its
+declared width. It can prove that a conversion preserves the snapshot.
+This gives no arithmetic or floating-point comparison laws.
 For example, a call with `u32` meets both `T: Partible` and the more
 specific `T: Partible<Partial = Slot<T>>` bound.
 

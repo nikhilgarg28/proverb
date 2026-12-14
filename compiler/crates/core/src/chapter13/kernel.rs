@@ -2486,6 +2486,10 @@ impl<'p> Kernel<'p> {
                 let i = int_ty(st, *width, *signed);
                 scalar(st, i)
             }
+            Ty::Float { width } if matches!(width, 32 | 64) => {
+                let ty = super::tree::id(st, &super::tree::float_ty(*width));
+                scalar(st, ty)
+            }
             Ty::Logical {
                 ty: LogicalTy::Ty { r#type },
             } => scalar(st, *r#type),

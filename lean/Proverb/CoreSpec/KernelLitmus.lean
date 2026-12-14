@@ -2551,6 +2551,19 @@ def partibleRoundTrip (name h expect : String) (loan : Option Bool := none) : Tr
     fns := [("convert", sig)], bodies := [("convert", convert)]
     sig := {ret := .owned u32}, body := call }
 
+/-- A floating-point leaf may use the generic conversion with its
+own opaque snapshot. The witness must still name the right payload. -/
+def floatLeaf (name : String) (w payload : Nat) (expect : String) : TraitCase :=
+  let t := partibleRoundTrip name "%1" expect
+  let i : Impl :=
+    { ty := .float w, trait := partibleTrait, witness := star
+      assocTys := [("Partial", .named "std::partial::Slot" [.float payload] [])] }
+  let sig : Sig := {params := [("a", .val, .float w)], ret := .owned (.float w)}
+  let call : S := .var "r" (.float w) (.assign (loc "r")
+    (.call {callee := .fn "convert", types := [.float w]} [.val (.copy (loc "a"))] [] [] [])
+    (.ret (.copy (loc "r")) []))
+  {t with impls := i :: t.impls, fns := t.fns ++ [("pass", sig)], bodies := t.bodies ++ [("pass", call)]}
+
 /-- Read back an array field after replacing the record through its
 view. An unrelated record with the same fields has no such authority. -/
 def recordView (name : String) (designated : Bool) (h expect : String) : TraitCase :=
@@ -2637,7 +2650,10 @@ def unionCases : List TraitCase :=
       (.assign (loc "s") (.slotArray (.copy (loc "a")) slots none)
         (.view "b" ex (loc "s") a (v h) [] body)))
     case_ name (slotDecl true) { ret := .owned u32 } prog expect
-  [ partibleRoundTrip "abstract shared view keeps the payload" "%1" "ok" (some false),
+  [ floatLeaf "floating leaf preserves single precision" 32 32 "ok",
+    floatLeaf "floating leaf preserves double precision" 64 64 "ok",
+    floatLeaf "floating leaf rejects a different width" 64 32 "core.check.trait",
+    partibleRoundTrip "abstract shared view keeps the payload" "%1" "ok" (some false),
     partibleRoundTrip "abstract mutable view restores fullness" "%1" "ok" (some true),
     partibleRoundTrip "abstract view requires fullness" "%2" "core.check.select" (some true),
     sliceView "shared slice view reads its length" false "Full" "ok",

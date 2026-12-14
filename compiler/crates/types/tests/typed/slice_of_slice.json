@@ -48,17 +48,10 @@
                 "len": {
                   "base": {
                     "node": 33,
-                    "ty": 3,
-                    "role": "term",
+                    "ty": 1,
+                    "role": "runtime",
                     "kind": {
-                      "model": {
-                        "node": 33,
-                        "ty": 1,
-                        "role": "runtime",
-                        "kind": {
-                          "local": 0
-                        }
-                      }
+                      "local": 0
                     }
                   }
                 }
@@ -269,17 +262,10 @@
                 "len": {
                   "base": {
                     "node": 100,
-                    "ty": 3,
-                    "role": "term",
+                    "ty": 1,
+                    "role": "runtime",
                     "kind": {
-                      "model": {
-                        "node": 100,
-                        "ty": 1,
-                        "role": "runtime",
-                        "kind": {
-                          "local": 0
-                        }
-                      }
+                      "local": 0
                     }
                   }
                 }
