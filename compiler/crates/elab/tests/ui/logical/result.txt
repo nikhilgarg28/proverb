@@ -54,14 +54,11 @@ error[P0312]: cannot establish `gives(@(r === model(n)))`
    = the current search uses declared logical laws, checked callee guarantees, branch conditions, computation, reflexivity and conjunction; these do not establish this guarantee
 help: check the returned value and the declared guarantee
 
-error[P0300]: the compiler cannot translate a conditional typed contract to the core yet
+error[P0300]: the compiler cannot translate a conditional typed contract yet
   --> app/main.prvb:12:46
    |
 12 | fn guarded_promise(n: u32) -> (r: u32) gives(@(r === model(n)) if 42) { n }
    |                                              ^^^^^^^^^^^^^^^^^^^^^^^ written here
-   |
-   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic
-   = the function is left out of the core program; the rest is still checked
 
 error[P0312]: a rewrite's replacement contains the term being replaced
   --> app/main.prvb:15:18

@@ -21,7 +21,7 @@ core-semantics/incomplete-whole.reject.prvb:4 P0205: reported
 core-semantics/integer-out-of-range.reject.prvb:3 P0207: reported
 core-semantics/linear-double-move.reject.prvb:8 P0310: core rejects
 core-semantics/linear-field-write-discard.reject.prvb:8 P0311: core rejects
-core-semantics/permission-struct-reuse.reject.prvb:8 P0310: not yet: a field of a type the core cannot hold yet
+core-semantics/permission-struct-reuse.reject.prvb:8 P0310: not yet: this field type
 core-semantics/plain-join-read.reject.prvb:7 P0310: core rejects
 fn-accessor/accessor-no-yield-fact.reject.prvb:6 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 fn-accessor/accessor-returns-local.reject.prvb:6 P0315: not yet: an accessor, a function that returns by `&` or `&mut`
@@ -61,7 +61,7 @@ logic-hole/linear-omega-shadow.reject.prvb:8 P0312: reported
 logic-hole-length/index-past-length.reject.prvb:7 P0312: not yet: this runtime snapshot type
 logic-kept/kept-fact-not-reassigned.reject.prvb:10 P0313: not yet: this runtime body in a typed postcondition
 logic-prop/witness-leaves-proof.reject.prvb:11 P0232: not yet: arguments on this logical type or value
-logic-unreachable/reachable-arm.reject.prvb:13 P0312: not yet: a payload of a type the core cannot hold yet
+logic-unreachable/reachable-arm.reject.prvb:13 P0312: not yet: this variant payload type
 mem-alloc/free-interior.reject.prvb:9 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: a generic declaration with trait or associated-type requirements
@@ -125,20 +125,20 @@ ops-split/divide-without-fact.reject.prvb:5 P0312: reported
 ops-split/index-without-fact.reject.prvb:5 P0312: reported
 ops-try/try-past-linear.reject.prvb:8 P0311: wrong: reports P0100
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
-ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: not yet: a field of a type the core cannot hold yet
+ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: not yet: this field type
 ops-using/deed-to-helper.reject.prvb:10 P0316: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 ops-using/using-deed-ended.reject.prvb:8 P0316: wrong: reports P0100
 ops-using/using-enter-called.reject.prvb:7 P0229: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 ops-using/using-place-held.reject.prvb:6 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 perm-record/struct-with-indices.reject.prvb:12 P0017: reported
-range-loops/for-range-bound-past.reject.prvb:9 P0312: not yet: this logical witness receiver
-range-loops/not-restated.reject.prvb:33 P0312: not yet: this logical witness receiver
+range-loops/for-range-bound-past.reject.prvb:9 P0312: not yet: an indexed/default associated type or unsupported associated requirement
+range-loops/not-restated.reject.prvb:33 P0312: not yet: an indexed/default associated type or unsupported associated requirement
 range-loops/range-ends-differ.reject.prvb:6 P0200: reported
 range-loops/range-inclusive-value.reject.prvb:6 P0200: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-range-loops/restated-generic.reject.prvb:9 P0312: not yet: this logical witness receiver
+range-loops/restated-generic.reject.prvb:9 P0312: not yet: an indexed/default associated type or unsupported associated requirement
 range-loops/restated-stronger.reject.prvb:23 P0200: wrong: reported on line 17
-range-loops/within-unproved.reject.prvb:23 P0312: not yet: this logical witness receiver
+range-loops/within-unproved.reject.prvb:23 P0312: not yet: an indexed/default associated type or unsupported associated requirement
 static-class/static-linear.reject.prvb:7 P0227: not yet: a static
 static-class/static-not-literal.reject.prvb:7 P0262: not yet: a static
 static-mut/static-mut-initial-value.reject.prvb:10 P0312: not yet: a static
@@ -206,7 +206,7 @@ types-logical/nested-through-negative.reject.prvb:9 P0239: not yet: a generic de
 types-logical/nested-without-measure.reject.prvb:14 P0312: not yet: a generic declaration with trait or associated-type requirements
 types-logical/recursive-mutual.reject.prvb:6 P0239: wrong: accepted
 types-logical/recursive-mutual.reject.prvb:9 P0239: wrong: accepted
-types-logical/recursive-negative.reject.prvb:6 P0239: not yet: a payload of a type the core cannot hold yet
+types-logical/recursive-negative.reject.prvb:6 P0239: not yet: this variant payload type
 types-logical/recursive-non-uniform.reject.prvb:6 P0239: not yet: a generic declaration with trait or associated-type requirements
 types-logical/recursive-proof-about-self.reject.prvb:9 P0239: not yet: a generic declaration with trait or associated-type requirements
 types-logical/recursive-through-logic-fn.reject.prvb:9 P0239: stopped: P0111 on line 11

@@ -949,11 +949,7 @@ fn run(
                         None => {
                             diags.push((
                                 adt.file,
-                                codes::not_yet(
-                                    f.span,
-                                    "this field's type",
-                                    "a field of a type the core cannot hold yet",
-                                ),
+                                codes::not_yet(f.span, "this field's type", "this field type"),
                             ));
                             ok = false;
                         }
@@ -1005,7 +1001,7 @@ fn run(
                                     codes::not_yet(
                                         v.span,
                                         "this variant's payload",
-                                        "a payload of a type the core cannot hold yet",
+                                        "this variant payload type",
                                     ),
                                 ));
                                 ok = false;
@@ -1097,11 +1093,7 @@ fn run(
                 None => {
                     diags.push((
                         item.file,
-                        codes::not_yet(
-                            item.name_span,
-                            "alias target",
-                            "an extern alias target outside the core fragment",
-                        ),
+                        codes::not_yet(item.name_span, "alias target", "this extern alias target"),
                     ));
                     continue;
                 }
@@ -1754,7 +1746,7 @@ fn run(
                 codes::not_yet(
                     decl.span(),
                     "declared here",
-                    "an implementation of a standard trait not elaborated yet",
+                    "an implementation of this standard trait",
                 ),
             ));
             continue;
