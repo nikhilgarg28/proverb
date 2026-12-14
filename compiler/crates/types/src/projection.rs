@@ -48,6 +48,64 @@ pub(crate) fn concrete(
     (a.logical || !crate::founded::names_associated(&sigs.interner, value)).then_some(value)
 }
 
+/// The solver does not represent logical outputs. Once a call's
+/// implementation has been selected, instantiate those outputs with the
+/// same arguments. A forwarded output can use the nested evidence that
+/// met this implementation's bounds. Never select a new implementation
+/// here, or use an unrelated call's evidence.
+pub(crate) fn call_output(
+    sigs: &Sigs,
+    store: &mut impl Store,
+    t: Ty,
+    evidence: &[crate::check::CallImpl],
+) -> Ty {
+    let Kind::Associated(id, member, parts) = store.kind(t) else {
+        return t;
+    };
+    let Some(tr) = sigs.traits.get(&id) else {
+        return t;
+    };
+    if Some(id) == sigs.model_trait || !tr.ordinary_parameters() {
+        return t;
+    }
+    let Some(a) = tr
+        .associated
+        .iter()
+        .find(|a| a.token == member && a.logical && !a.indexed)
+    else {
+        return t;
+    };
+    for found in evidence {
+        let crate::check::CallImpl::Impl {
+            id: selected,
+            args,
+            nested,
+        } = found
+        else {
+            continue;
+        };
+        let imp = &sigs.impls.unrecorded()[selected.0 as usize];
+        let Some(head) = imp.application() else {
+            continue;
+        };
+        if head.interface != id
+            || args.len() != imp.generics.len()
+            || head.arguments.len() + 1 != store.len(parts)
+            || !std::iter::once(head.receiver)
+                .chain(head.arguments)
+                .enumerate()
+                .all(|(i, u)| store.subst(u, args) == store.at(parts, i))
+        {
+            continue;
+        }
+        if let Some(value) = imp.associated_value(&a.name) {
+            let value = store.subst(value, args);
+            return call_output(sigs, store, value, nested);
+        }
+    }
+    t
+}
+
 /// Each projection in `t` whose implementation is a single non-generic
 /// implementation, or `own`, the one being checked, replaced by the value
 /// that implementation gives it. The trait solver cannot represent every
