@@ -73,16 +73,16 @@ impl u128 {
 
     pub fn wrapping_neg(self) -> (r: u128)
         gives(@(r === (pow(2, 128) - self) % pow(2, 128)))
-    { .. }
+    { 0u128.wrapping_sub(self) }
     pub fn checked_neg(self) -> (r: Option<u128>)
         gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
-    { .. }
+    { if self == 0u128 { Some(0u128) } else { None } }
     pub fn overflowing_neg(self) -> (r: u128, o: bool)
         gives(@(r === (pow(2, 128) - self) % pow(2, 128) && (o <==> self > 0)))
-    { .. }
+    { 0u128.overflowing_sub(self) }
     pub fn saturating_neg(self) -> (r: u128)
         gives(@(r === 0))
-    { .. }
+    { 0u128 }
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right

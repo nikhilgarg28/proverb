@@ -79,16 +79,16 @@ impl {T} {
 
     pub fn wrapping_neg(self) -> (r: {T})
         gives(@(r === (pow(2, {W}) - self) % pow(2, {W})))
-    { .. }
+    { 0{T}.wrapping_sub(self) }
     pub fn checked_neg(self) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
-    { .. }
+    { if self == 0{T} { Some(0{T}) } else { None } }
     pub fn overflowing_neg(self) -> (r: {T}, o: bool)
         gives(@(r === (pow(2, {W}) - self) % pow(2, {W}) && (o <==> self > 0)))
-    { .. }
+    { 0{T}.overflowing_sub(self) }
     pub fn saturating_neg(self) -> (r: {T})
         gives(@(r === 0))
-    { .. }
+    { 0{T} }
 #end
 #signed
     #[attr(Lang { item: "intrinsic.add.wrapping.{T}" })]
