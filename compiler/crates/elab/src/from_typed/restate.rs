@@ -23,13 +23,116 @@ pub(super) fn has_open_contract(d: &t::TypedDecl) -> bool {
     }
 }
 
+pub(super) type Calls<A> = Vec<Option<(String, Vec<A>)>>;
+
+/// A postcondition on the models of the inputs, result or final values.
+/// Keep parameter positions across the interface, never the trait's local
+/// names or its abstract model functions.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum Input {
+    Param(usize),
+    Final(usize),
+    Result,
+}
+
+pub(super) fn postconditions(
+    d: &t::TypedDecl,
+    f: &t::FnDecl,
+    tr: &t::TraitDecl,
+    owner: &t::TypedDecl,
+) -> Calls<Input> {
+    use t::ExprKind as K;
+    let input = |mut e: &t::Expr| {
+        while let K::Model(p) | K::Use { place: p, .. } = &e.kind {
+            e = p;
+        }
+        let index = |x| f.params.iter().position(|p| p.local == x);
+        match e.kind {
+            K::Local(x) if Some(x) == f.result => Some(Input::Result),
+            K::Local(x) => index(x).map(Input::Param),
+            K::Final(x) => index(x).map(Input::Final),
+            _ => None,
+        }
+    };
+    f.gives
+        .iter()
+        .map(|g| {
+            let t::Ty::Proof(id) = d.ty(g.ty) else {
+                return None;
+            };
+            let K::Call {
+                callee,
+                args,
+                needs,
+            } = &d.term(*id).kind
+            else {
+                return None;
+            };
+            if !needs.is_empty() || !callee.logical.is_empty() {
+                return None;
+            }
+            let (member, _) = tr
+                .members
+                .iter()
+                .find(|(_, p)| d.path_of(callee.item) == owner.path_of(*p))?;
+            Some((
+                member.clone(),
+                args.iter().map(input).collect::<Option<_>>()?,
+            ))
+        })
+        .collect()
+}
+
+pub(super) fn instantiate(
+    tys: &super::Types<'_>,
+    f: &t::FnDecl,
+    names: &[String],
+    st: &super::Store,
+    sig: &c::FnSig,
+    calls: &Calls<Input>,
+    opened: &mut Vec<Opening>,
+) -> super::R<()> {
+    let node = tys.d.node;
+    for (call, (_, ty)) in calls.iter().zip(&sig.gives) {
+        let (Some((pred, args)), c::LogicalTy::Ty { r#type }) = (call, ty) else {
+            continue;
+        };
+        let mut actual = vec![];
+        for arg in args {
+            let (ty, x) = match *arg {
+                Input::Result => (f.ret, sig.result.clone()),
+                Input::Param(i) | Input::Final(i) => {
+                    let Some(p) = f.params.get(i) else {
+                        return super::unsupported(node, "a restatement missing a parameter");
+                    };
+                    let x = &names[p.local.0 as usize];
+                    (
+                        p.ty,
+                        if matches!(arg, Input::Final(_)) {
+                            c::kernel::final_name(x)
+                        } else {
+                            x.clone()
+                        },
+                    )
+                }
+            };
+            actual.push(tys.model_of(node, ty, Term::Var { x })?);
+        }
+        let prop = c::tree::tree(st, *r#type);
+        if let Some(site) = written(tys, node, pred, &actual, &prop)? {
+            opened.push(site);
+        }
+    }
+    Ok(())
+}
+
 /// Only the trait can nominate a predicate to open. Retain the original
 /// arguments under the same de Bruijn binders as the implementation.
 /// An unrelated predicate with an identical body is never a candidate.
 pub(super) fn calls(
     mut ty: &Term,
     members: &std::collections::BTreeMap<String, String>,
-) -> Vec<Option<(String, Vec<Term>)>> {
+) -> Calls<Term> {
     let call = |mut t: &Term| {
         let mut args = vec![];
         while let Term::App { f, a } = t {
@@ -59,7 +162,7 @@ pub(super) fn calls(
 /// of the trait application (gen.trait.contract.restate). The kernel checks
 /// the equation and the adapter independently of this comparison.
 pub(super) fn written(
-    env: &super::Env,
+    tys: &super::Types<'_>,
     node: t::NodeId,
     path: &str,
     args: &[Term],
@@ -70,13 +173,13 @@ pub(super) fn written(
     if call == *prop {
         return Ok(None);
     }
-    let Some(def) = env.logic_fns.get(path) else {
+    let Some(def) = tys.definition(path) else {
         return super::unsupported(node, "a restatement awaiting its predicate");
     };
     if !def.opaque || def.recursive || def.arity != args.len() {
         return Ok(None);
     }
-    let body = super::opening::one_layer(env, &head, &def.value, args.to_vec());
+    let body = super::opening::one_layer(tys.env, &head, &def.value, args.to_vec());
     if body != *prop {
         return Ok(None);
     }
