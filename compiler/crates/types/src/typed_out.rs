@@ -941,8 +941,12 @@ impl<'a> Emit<'a> {
     }
 
     fn fn_decl(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<t::FnDecl> {
-        if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
-            return unsupported(decl, "a deed record in `needs` or `gives`");
+        // Indexed records carry a full contract type. The elaborator
+        // requires the checked agreement law before selecting one.
+        if f.record_needs.iter().chain(&f.record_gives).any(|e| {
+            !matches!(self.view.kind(e.ty), Kind::Adt(id, _) if self.sigs.has_permission_indices(id))
+        }) {
+            return unsupported(decl, "an unindexed deed wrapper in a contract");
         }
         let tree = &self.resolved.world.file(self.file).parsed.tree;
         // the logical parameters, `<p: Prop>`, `<k: Lifetime>`: locals at
@@ -1537,8 +1541,9 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a call this stage did not resolve to a function");
         };
         let sig = &self.sigs.fns[call.function.0 as usize];
-        if !sig.record_needs.is_empty() || !sig.record_gives.is_empty() {
-            return unsupported(n, "a call of a function with `needs` or `gives`");
+        if !sig.record_gives.is_empty() || sig.record_needs.iter().any(|q|
+            q.mode != Mode::Shr || !matches!(self.view.kind(q.ty), Kind::Adt(id, _) if self.sigs.has_permission_indices(id))) {
+            return unsupported(n, "a call transferring a permission record");
         }
         let Some(found) = &call.impls else {
             return unsupported(n, "a call whose implementations this stage did not find");

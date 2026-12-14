@@ -10441,3 +10441,48 @@ impl<row: Nat> Fungible for Seat(row) {
         );
     }
 }
+
+#[test]
+fn partial_values_storage_borrows_only_a_matching_agreed_record() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("borrow.prvb", s);
+        w.run(&["check", "borrow.prvb", "--chapter13"])
+    };
+    let ticket = r#"use std::perm::Fungible;
+use std::mem::{Ptr, Addr};
+#[derive(!Discard)]
+pub perm Ticket<T: ?Discard>(at: Addr) { fixed: @(true) }
+"#;
+    let law = r#"impl<T: ?Discard, at: Addr> Fungible for Ticket<T>(at) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+"#;
+    let client = r#"fn inspect<T: ?Discard>(p: Ptr<T>) needs(&Ticket<T>(p.addr)) {}
+fn relay(x: Ptr<u32>, y: Ptr<u32>)
+    needs(first: &Ticket<u32>(x.addr), second: &Ticket<u32>(y.addr))
+{ inspect(x); }
+"#;
+    let good = format!("{ticket}{law}{client}");
+    let out = check(&good);
+    assert!(out.status.success(), "{}", text(&out));
+    for (bad, expected) in [
+        (format!("{ticket}{client}"), "P0224"),
+        (
+            good.replace("Ticket<u32>(x.addr)", "Ticket<u64>(x.addr)"),
+            "P0224",
+        ),
+        (
+            good.replace("Ticket<u32>(x.addr)", "Ticket<u32>(y.addr)"),
+            "P0224",
+        ),
+        (good.replace("fixed: @(true)", "state: Nat"), "P0312"),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains(expected) && !msg.contains("P09"),
+            "{bad}\n{msg}"
+        );
+    }
+}

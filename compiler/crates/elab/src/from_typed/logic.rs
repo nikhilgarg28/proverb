@@ -3567,7 +3567,7 @@ impl Types<'_> {
     }
 
     /// The snapshot of a run-time place a signature names.
-    fn snapshot(&self, e: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
+    pub(super) fn snapshot(&self, e: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
         use t::ExprKind as K;
         match &e.kind {
             K::Use { place, .. } => self.snapshot(place, s),

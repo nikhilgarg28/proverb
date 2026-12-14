@@ -30,6 +30,7 @@ use proverb_store::terms::Store;
 use proverb_typed as t;
 
 mod arrays;
+mod contracts;
 mod fuel;
 mod holes;
 mod linear;
@@ -87,6 +88,9 @@ pub struct Env {
     /// The public snapshot type with free index names. Logical terms
     /// are elaborated before they have a term store.
     record_snapshots: LayeredMap<String, c::TmTree>,
+    /// Records with a uniform agreement step covering every instance.
+    record_laws: LayeredSet<String>,
+    record_requests: LayeredMap<String, contracts::Requests>,
     /// Each enum's variants in declaration order, with the number of
     /// runtime fields of each.
     pub enums: LayeredMap<String, Vec<(String, usize)>>,
@@ -219,6 +223,8 @@ impl Env {
         self.record_indices.freeze();
         self.records.freeze();
         self.record_snapshots.freeze();
+        self.record_laws.freeze();
+        self.record_requests.freeze();
         self.enums.freeze();
         self.drop_fns.freeze();
         self.logical_adts.freeze();
@@ -454,6 +460,8 @@ impl Env {
             record_indices: LayeredMap::new(),
             records: LayeredMap::new(),
             record_snapshots: LayeredMap::new(),
+            record_laws: LayeredSet::new(),
+            record_requests: LayeredMap::new(),
             enums: LayeredMap::new(),
             adts: (LayeredVec::new(), LayeredVec::new()),
             drop_fns: LayeredSet::new(),
@@ -942,6 +950,22 @@ impl Env {
                 env.steps.insert(path, step);
             }
         }
+        // A law must quantify independently over every index. A
+        // specialized law can never license a different instantiation.
+        // Its body is a separate, mandatory Core declaration.
+        for d in decls {
+            let t::DeclKind::Impl(i) = &d.kind else {
+                continue;
+            };
+            if let Some(tr) = &i.r#trait
+                && d.path_of(tr.r#trait) == "std::perm::Fungible"
+                && let t::Ty::Adt { path, .. } = d.ty(i.self_ty)
+                && env.record_indices.contains_key(d.path_of(*path))
+                && (Types { env: &env, d }).uniform_record_law(st, i)
+            {
+                env.record_laws.insert(d.path_of(*path).to_string());
+            }
+        }
         // Count the same lowered propositions as core.check.accessor.
         // An accessor can promise both an initial and a restored value.
         for d in decls {
@@ -949,6 +973,13 @@ impl Env {
                 continue;
             };
             let path = d.path_of(d.path);
+            let tys = Types { env: &env, d };
+            if !f.attrs.erased
+                && f.needs.iter().any(|q| tys.record_ty(q.ty))
+                && let Ok(requests) = tys.record_requests(f)
+            {
+                env.record_requests.insert(path.to_string(), requests);
+            }
             if !f.gives.is_empty()
                 && env.accessors.contains(path)
                 && let Ok((sig, _)) = (Types { env: &env, d }).sig(st, f, &local_names(f))
@@ -3507,16 +3538,7 @@ impl Types<'_> {
         // A proof parameter is a `needs` entry of Core's signature, before
         // the declared ones: proofs are erased (`types.proof`).
         let (proofs, runtime) = self.runtime_params(f);
-        // RFC 0003 requires a proof of Fungible for implicit entries.
-        // Until such a witness is available, accept only explicit records.
-        if f.needs.iter().any(|q| self.record_ty(q.ty))
-            || f.gives.iter().any(|q| self.record_ty(q.ty))
-        {
-            return unsupported(
-                node,
-                "a permission record in a contract without checked Fungible evidence",
-            );
-        }
+        self.check_record_contract(f)?;
         let params = runtime
             .iter()
             .map(|p| {
@@ -4891,7 +4913,7 @@ impl<'a> Body<'a> {
         };
         // the proofs written are read before the drops
         let given = match self.giving.take() {
-            Some(entries) => Some(self.entries(self.at, &entries)?),
+            Some(entries) => Some(self.entries(self.at, &entries, &[], vec![])?),
             None => None,
         };
         self.release_aliases(0);
@@ -4977,9 +4999,10 @@ impl<'a> Body<'a> {
             return Ok(c::Place::Loc { x });
         }
         let indices = self.call_indices(e.node, callee, args)?;
+        let requests = self.instantiate_requests(callee, args, &indices)?;
         let f = self.target_at(e.node, callee, indices)?;
-        let (mut largs, args) = self.explicit_arguments(args)?;
-        largs.extend(self.entries(e.node, needs)?);
+        let (explicit, args) = self.explicit_arguments(args)?;
+        let largs = self.entries(e.node, needs, &requests, explicit)?;
         let path = self.tys.path(callee.item);
         let gives = self.tys.env.gives.get(&path).copied().unwrap_or(0);
         let finals = self
@@ -6787,7 +6810,7 @@ impl<'a> Body<'a> {
             K::Call { callee, needs, .. }
                 if self.tys.env.abort_fns.contains(&self.tys.path(callee.item)) =>
             {
-                let entries = self.entries(e.node, needs)?;
+                let entries = self.entries(e.node, needs, &[], vec![])?;
                 let [c::LArg::Perm { k, .. }] = entries.as_slice() else {
                     return unsupported(e.node, "an `abort` call without one permission");
                 };
@@ -8055,10 +8078,21 @@ impl<'a> Body<'a> {
     /// The logical arguments of a call, one per entry of the callee's
     /// `needs`: a written proof is its term; a permission is the caller's
     /// own entry of that exact type (`fn.contract.find`).
-    fn entries(&mut self, node: t::NodeId, needs: &[t::Entry]) -> R<Vec<c::LArg>> {
-        let mut out = vec![];
-        for q in needs {
+    fn entries(
+        &mut self,
+        node: t::NodeId,
+        needs: &[t::Entry],
+        requests: &[(usize, Vec<c::TmTree>)],
+        mut out: Vec<c::LArg>,
+    ) -> R<Vec<c::LArg>> {
+        for (at, q) in needs.iter().enumerate() {
             out.push(match q {
+                t::Entry::Perm {ty, mode: t::Mode::Shr} if self.tys.record_ty(*ty) => {
+                    let Some((_, indices)) = requests.iter().find(|(i, _)| *i == at) else {
+                        return unsupported(node, "a record without a checked contract type");
+                    };
+                    self.shared_record(node, *ty, indices, &out)?
+                }
                 t::Entry::Given(p) => c::LArg::Term {
                     t: self.logic_id(p)?,
                 },
@@ -8446,10 +8480,11 @@ impl<'a> Body<'a> {
                 needs,
             } => {
                 let indices = self.call_indices(e.node, callee, args)?;
+                let requests = self.instantiate_requests(callee, args, &indices)?;
                 let f = self.target_at(e.node, callee, indices)?;
                 // proof arguments first, as the callee's `needs` entries
-                let (mut largs, args) = self.explicit_arguments(args)?;
-                largs.extend(self.entries(e.node, needs)?);
+                let (explicit, args) = self.explicit_arguments(args)?;
+                let largs = self.entries(e.node, needs, &requests, explicit)?;
                 // A name for each fact the callee gives, which joins `L`
                 // for what follows the call.
                 let gives = self.tys.env.gives.get(&self.tys.path(callee.item)).copied();

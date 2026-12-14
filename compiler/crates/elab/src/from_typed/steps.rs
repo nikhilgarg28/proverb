@@ -195,6 +195,62 @@ impl Types<'_> {
         Ok(())
     }
 
+    pub(super) fn uniform_record_law(&self, st: &mut Store, imp: &t::ImplDecl) -> bool {
+        if !imp.wheres.is_empty()
+            || imp
+                .type_params
+                .iter()
+                .any(|p| p.copy || !p.maybe_linear || !p.bounds.is_empty())
+            || self.record_law(st, imp).is_err()
+        {
+            return false;
+        }
+        let path = self.d.path_of(imp.members[0].1);
+        let Some(step) = self.env.steps.get(path) else {
+            return false;
+        };
+        let sig = &step.sig;
+        let c::LogicalTy::Perm { indices, .. } = &sig.needs[0].ty else {
+            return false;
+        };
+        // Identity and snapshot parameters are separate arguments.
+        let mut seen = std::collections::BTreeSet::new();
+        sig.generic.len() == indices.len()
+            && indices.iter().all(|index| {
+                let c::TmTree::Var { x } = c::tree::tree(st, *index) else {
+                    return false;
+                };
+                sig.generic.iter().any(|(name, _)| name == &x) && seen.insert(x)
+            })
+    }
+
+    pub(super) fn check_record_contract(&self, f: &t::FnDecl) -> R<()> {
+        for (local, ty) in f
+            .needs
+            .iter()
+            .map(|q| (q.local, q.ty))
+            .chain(f.gives.iter().map(|q| (q.local, q.ty)))
+        {
+            if let t::Ty::Adt { path, .. } = self.d.ty(ty)
+                && self.record_ty(ty)
+                && !self.env.record_laws.contains(self.d.path_of(*path))
+            {
+                return Err(super::Unsupported {
+                    node: f.locals[local.0 as usize].node,
+                    construct: "a permission contract without a uniform agreement law",
+                    diagnostic: Some(super::SourceError {
+                        file: self.d.file,
+                        code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                        message: "this permission needs a proof of agreement to appear in a contract",
+                        help: "Implement Fungible for all indices and prove equality of the two snapshots, or pass the permission explicitly.".into(),
+                    }),
+                    internal: false,
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// The body of the permission step `f`, whose Core signature is `sig`.
     pub(super) fn step_body(
         &self,

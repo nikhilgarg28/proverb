@@ -203,8 +203,11 @@ conversion. The caller cannot supply a representation witness.
   asset across allocation origins and distinguish share changes.
 - [x] Check a record snapshot equality at the declared indices and verify
   the agreement law on the two actual borrowed values.
-- [ ] Require checked agreement before selecting an implicit record in
-  a contract. Match the indices after substituting the call arguments.
+- [x] Require checked agreement for shared indexed record parameters
+  in runtime contracts. Select on payload types and the substituted
+  index terms, reserving explicit exclusive arguments first.
+- [ ] Check generic share arguments and contract entries in erased
+  steps. Track ownership transfers and outgoing records through calls.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1251,3 +1254,21 @@ earlier pointer and share changes also passed the reference type
 comparison on 891 programs at each pointer width. The preceding
 model run passed 533, 122 and 636 checks and the three erasure modes
 agreed on 472 programs each.
+
+### Shared record arguments at calls
+
+For a runtime function that implicitly borrows a record, the
+implementation of `Fungible` must cover every index independently.
+A law for a single row, a single payload type or only the diagonal of
+a pair does not cover the whole family. Core checks the body of the law
+and checks the selected loan against the instantiated signature.
+
+The call tests distinguish two rows, the address of each of two
+pointers, and different payload types at the same address. They exercise
+explicit parameters, unnamed permissions and the reservation of a
+mutable argument before shared lookup. The driver covers the actual
+public contract with `Ptr<T>` and checks for P0224 on a missing law,
+address or payload match and P0312 on an invalid law. These examples
+check borrowing a permission. They perform no memory access.
+All 19 driver and replay tests in this selection passed. The selected
+whole-input regression also passed again. Workspace Clippy passed.

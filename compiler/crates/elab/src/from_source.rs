@@ -667,6 +667,156 @@ impl<row: Nat> Fungible for Seat(row) {
     }
 
     #[test]
+    fn implicit_record_needs_require_agreement_for_every_index() {
+        let record = r#"
+use std::perm::Fungible;
+#[derive(!Discard)]
+perm Seat(row: Nat) { fixed: @(true) }
+"#;
+        let law = r#"
+impl<row: Nat> Fungible for Seat(row) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+"#;
+        let client = r#"
+fn inspect<row: Nat>() needs(seat: &Seat(row)) {}
+"#;
+        let generic = format!("{record}{law}{client}")
+            .replace("Seat(row: Nat)", "Seat<T: ?Discard>(row: Nat)")
+            .replace("impl<row", "impl<T: ?Discard, row")
+            .replace("for Seat(row)", "for Seat<T>(row)")
+            .replace("&Seat(row)", "&Seat<u32>(row)");
+        let diagonal = format!("{record}{law}{client}")
+            .replace("Seat(row: Nat)", "Seat(row: Nat, column: Nat)")
+            .replace("for Seat(row)", "for Seat(row, row)")
+            .replace("&Seat(row)", "&Seat(row, 0)");
+        for (source, expected) in [
+            (format!("{record}{law}{client}"), true),
+            (format!("{record}{client}"), false),
+            (generic.clone(), true),
+            (
+                generic
+                    .replace("impl<T: ?Discard, row", "impl<row")
+                    .replace("for Seat<T>", "for Seat<u64>"),
+                false,
+            ),
+            (diagonal, false),
+        ] {
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&source));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).expect("typed trees");
+            let st = &mut c::new_store();
+            let env = Env::of(st, 64, &own);
+            let lowered = elaborate_program_with_origins(st, &env, &own);
+            if !expected {
+                let Err(error) = lowered else {
+                    panic!("missing law accepted")
+                };
+                assert_eq!(error.diagnostic.expect("agreement").code, 224);
+                continue;
+            }
+            let (p, _) = lowered.expect("borrow a permission with a checked law");
+            let mut p = p.after(c::prelude());
+            crate::from_typed::fill_holes(st, &mut p).expect("proof of agreement");
+            c::check::check_program(st, &p).expect("the explicit core permission checks");
+        }
+    }
+
+    #[test]
+    fn borrowed_permission_call_selects_exact_indices() {
+        let source = r#"
+use std::perm::Fungible;
+#[derive(!Discard)]
+perm Seat(row: Nat) { fixed: @(true) }
+impl<row: Nat> Fungible for Seat(row) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+fn inspect() needs(s: &Seat(1)) {}
+fn relay() needs(first: &Seat(0), second: &Seat(1)) { inspect(); }
+"#;
+        let pointers = r#"
+use std::perm::Fungible;
+use std::mem::{Ptr, Addr};
+#[derive(!Discard)]
+perm Seat<T: ?Discard>(row: Addr) { fixed: @(true) }
+impl<T: ?Discard, row: Addr> Fungible for Seat<T>(row) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+fn inspect<T: ?Discard>(p: Ptr<T>) needs(s: &Seat<T>(p.addr)) {}
+fn relay(x: Ptr<u32>, y: Ptr<u32>) needs(first: &Seat<u32>(x.addr), second: &Seat<u32>(y.addr)) { inspect(x); }
+"#;
+        let exclusive = source
+            .replace("inspect() needs", "inspect(r: &mut Seat(1)) needs")
+            .replace(
+                "relay() needs(first: &Seat(0), second: &Seat(1))",
+                "relay(r: &mut Seat(1))",
+            )
+            .replace("inspect();", "inspect(&mut r);");
+        for (program, expected) in [
+            (
+                exclusive.replace(
+                    "relay(r: &mut Seat(1))",
+                    "relay(r: &mut Seat(1)) needs(&Seat(1))",
+                ),
+                true,
+            ),
+            (exclusive, false),
+            (pointers.to_owned(), true),
+            (
+                pointers.replace("first: &Seat<u32>(x.addr)", "first: &Seat<u32>(y.addr)"),
+                false,
+            ),
+            (
+                pointers.replace("first: &Seat<u32>(x.addr)", "first: &Seat<u64>(x.addr)"),
+                false,
+            ),
+            (
+                source.replace(
+                    "() needs(first: &Seat(0), second: &Seat(1))",
+                    "(seat: &Seat(1))",
+                ),
+                true,
+            ),
+            (
+                source.replace(
+                    "first: &Seat(0), second: &Seat(1)",
+                    "&Seat(1), second: &Seat(1)",
+                ),
+                true,
+            ),
+            (source.to_owned(), true),
+            (
+                source.replace("second: &Seat(1)", "second: &Seat(2)"),
+                false,
+            ),
+        ] {
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&program));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).expect("typed trees");
+            let st = &mut c::new_store();
+            let env = std_env(st, &resolved, &checked, 64)
+                .expect("std")
+                .with(st, &own);
+            let lowered = elaborate_program_with_origins(st, &env, &own);
+            if !expected {
+                let Err(error) = lowered else {
+                    panic!("wrong index accepted")
+                };
+                assert_eq!(error.diagnostic.expect("missing permission").code, 224);
+                continue;
+            }
+            let (p, _) = lowered.expect("exact permission available");
+            let mut p = p.after(c::prelude());
+            crate::from_typed::fill_holes(st, &mut p).expect("agreement");
+            c::check::check_program(st, &p).expect("the selected permission matches");
+        }
+    }
+
+    #[test]
     fn permission_state_has_an_indexed_record_snapshot() {
         let text = r#"
 #[derive(!Discard)]
