@@ -34,7 +34,7 @@ policies, storage engines and scheduling experiments are out of scope.
   establish reuse of lowering or proof checking. Check changes to headers,
   unfolded bodies, shifted source locations, configuration, dependencies
   and incomplete modules. Compare with a fresh check and executable.
-- [ ] Switch all source commands together. Remove the legacy whole-program
+- [x] Switch all source commands together. Remove the legacy whole-program
   cache reader and writer, the source selector and its test flags. No
   fallback on failure.
 - [ ] Migrate developer commands and direct Core inputs. Preserve
@@ -83,3 +83,31 @@ including corruption, and live proof checking with serial comparisons.
 The native object test exposed missing file origins. After restoring
 them, changing one module retained two objects and rebuilt one. Persistent
 reuse of the old compiler's proof receipts is not available in Chapter 13.
+
+### 2026-12-14, one command pipeline
+
+The final external source-selection probe before switching the default
+passed 133 of 137 tests. Remaining cases involved lending, a dependent
+record and float conversion. bb217b99 switched check, build and run to the
+same source path as test. cdbfffff removed the selector. The driver no
+longer stores or reads the former whole-program representation.
+
+The Rust checker, printer and JSON round trip agree with the 809 Lean
+fixtures through 80e2aaec. Coverage now includes paired scope entry and
+exit, foreign function definitions and records containing logical fields.
+The model compares rejection rules as well as acceptance. This caught a
+mislabeled foreign error in the Rust JSON encoding. The binary library
+encoding also needs a fixed field count, even where JSON omits defaults.
+
+The five codegen entry tests now exercise Chapter 13. 57e7691f replaces
+the remaining developer CLI path. Six direct Core tests passed in a
+release probe, including rejection of missing evidence, a stale library
+stamp, mismatched target widths, and an unbound trusted declaration.
+The overflow case exposed an unnecessary join after tuple destructuring.
+ca270543 keeps the continuation in scope when the pattern needs no test.
+
+Remaining removal work includes the source regression harnesses, old
+model exports, xtask comparisons and benchmarks, and the source generic
+query engine's dependency on the former Core types. Keep the Chapter 13
+instance termination check when separating that engine. The old model
+and compiler-only tests still serve as references during this work.
