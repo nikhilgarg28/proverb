@@ -390,7 +390,7 @@ def dropAttr : Option String → String
 def structDecl (s : Kernel.StructDecl) : String :=
   (if s.plain then "#[plain]\n" else "") ++ (if s.linear then "#[linear]\n" else "")
     ++ (if s.copy then "#[copy]\n" else "") ++ dropAttr s.drop
-    ++ "struct " ++ s.name ++ generics (s.typeParams.map tyParam) s.indices ++ " { "
+    ++ (if s.cAbi then "#[c_abi]\n" else "") ++ "struct " ++ s.name ++ generics (s.typeParams.map tyParam) s.indices ++ " { "
     ++ commas (s.fields.map fun (f, t) => f ++ ": " ++ ty t) ++ " }\n"
 
 def enumDecl (e : Kernel.EnumDecl) : String :=

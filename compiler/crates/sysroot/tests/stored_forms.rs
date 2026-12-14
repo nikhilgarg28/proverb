@@ -82,6 +82,31 @@ fn fields_left_out_of_json_read_back() {
         closed,
     };
     round_trip(st, &sig(vec![]));
+    round_trip(
+        st,
+        &c::FnSig {
+            scope_enter: Some("exit".into()),
+            ..sig(vec![])
+        },
+    );
+    for c_abi in [false, true] {
+        round_trip(
+            st,
+            &c::StructDecl {
+                c_abi,
+                name: "Wire".into(),
+                type_params: vec![],
+                indices: vec![],
+                fields: vec![("x".into(), u32_ty())],
+                plain: true,
+                linear: false,
+                copy: true,
+                drop: None,
+                model: None,
+                own: None,
+            },
+        );
+    }
     round_trip(st, &sig(vec!["T".into()]));
 }
 

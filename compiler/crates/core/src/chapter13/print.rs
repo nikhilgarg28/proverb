@@ -1130,11 +1130,12 @@ fn drop_attr(drop: &Option<String>) -> String {
 
 fn struct_decl(st: &Store, s: &StructDecl) -> String {
     format!(
-        "{}{}{}{}struct {}{} {{ {} }}\n",
+        "{}{}{}{}{}struct {}{} {{ {} }}\n",
         if s.plain { "#[plain]\n" } else { "" },
         if s.linear { "#[linear]\n" } else { "" },
         if s.copy { "#[copy]\n" } else { "" },
         drop_attr(&s.drop),
+        if s.c_abi { "#[c_abi]\n" } else { "" },
         s.name,
         generics(
             s.type_params.iter().map(|x| ty_param(st, x)).collect(),

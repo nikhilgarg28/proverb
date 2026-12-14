@@ -1006,6 +1006,7 @@ structure OwnModel where
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
 structure StructDecl where
+  cAbi : Bool := false
   name : String
   typeParams : List TyParam := []
   indices : List String := []
@@ -3121,6 +3122,43 @@ def heldRowsOk (sig : FnSig KTm KTy) : Bool :=
         | _ => false
       | _, _ => false
 
+/-- The conservative by-value fragment of `core.check.foreign`. A
+recursive path cannot describe a finite by-value layout. -/
+private def foreignValue (P : Program) : Nat → Ty → Bool
+  | _, .int w _ _ => [8, 16, 32, 64, 128].contains w
+  | _, .float w => w == 32 || w == 64
+  | _, .bool => true
+  | fuel + 1, .named name [] [] =>
+    match P.structs.find? (·.name == name) with
+    | some s => s.cAbi && s.typeParams.isEmpty && s.indices.isEmpty &&
+        s.copy && s.plain && !s.linear && s.drop.isNone && !s.fields.isEmpty &&
+        s.fields.all fun (_, t) => foreignValue P fuel t
+    | none => false
+  | _, _ => false
+
+/-- An imported declaration has callers with obligations. A defined
+external entry must be callable without any logical input. -/
+private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : Chk Unit := do
+  let failAt (detail : String) : Chk Unit :=
+    throw { decl := name, rule := "core.check.foreign", detail }
+  unless sig.typeParams.isEmpty && sig.generic.isEmpty do
+    failAt "defined extern functions cannot have generic parameters"
+  unless sig.needs.isEmpty do
+    failAt "defined extern functions cannot have a nonempty needs block"
+  let ok := foreignValue P P.structs.length
+  unless sig.params.all (fun (_, m, t) => m == .val && ok t) do
+    failAt "an extern parameter is not a conservative by-value type"
+  let .owned result := sig.ret | failAt "an extern result cannot be a place"
+  unless result == .tuple [] || ok result do
+    failAt "an extern result is not a conservative value type"
+  let K := logic P
+  let mut L := sig.params.map (fun (x, _, t) => (x, K.snap t)) ++ [(sig.result, K.snap result)]
+  for (x, A) in sig.gives do
+    let .ty prop := A | failAt "an extern function gives only propositions"
+    unless accepted (Kernel.check P L prop (.ty (.sort 0))) do
+      failAt "an extern function gives only propositions"
+    L := L ++ [(x, A)]
+
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
@@ -3221,6 +3259,7 @@ def Program.check (P : Program) : Chk Unit := do
   -- `core.check.call`: only a trusted function, which has no
   -- body, gives logical results ahead of its result
   for (name, sig) in P.fns do
+    if sig.cAbi && (P.bodies.lookup name).isSome then checkForeign P name sig
     if sig.results != 0 then
       if (P.bodies.lookup name).isSome || sig.results > sig.gives.length then
         throw { decl := name, rule := "core.check.call",

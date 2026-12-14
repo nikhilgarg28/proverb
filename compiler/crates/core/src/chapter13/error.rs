@@ -98,6 +98,7 @@ pub enum Rule {
     #[serde(rename = "core.check.select")]
     CheckSelect,
     #[serde(rename = "core.check.static")]
+    CheckForeign,
     CheckStatic,
     #[serde(rename = "core.check.take")]
     CheckTake,
@@ -178,6 +179,7 @@ impl Rule {
             Rule::CheckRelease => "core.check.release",
             Rule::CheckReturn => "core.check.return",
             Rule::CheckSelect => "core.check.select",
+            Rule::CheckForeign => "core.check.foreign",
             Rule::CheckStatic => "core.check.static",
             Rule::CheckTake => "core.check.take",
             Rule::CheckTrait => "core.check.trait",
