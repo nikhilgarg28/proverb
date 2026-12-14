@@ -1435,3 +1435,55 @@ fn unfolding_uses_the_selected_implementation_in_either_order() {
         }
     }
 }
+
+#[test]
+fn an_implementation_where_clause_constrains_default_method_selection() {
+    for header in [
+        "impl<T: Marker> Keep for W<T>",
+        "impl<T> Keep for W<T> where T: Marker",
+    ] {
+        let source = format!(
+            r#"
+            trait Marker {{ }}
+            trait Keep {{ fn get(&self) -> u32 {{ 42 }} }}
+            struct W<T> {{ value: T }}
+            {header} {{ }}
+            impl Marker for u8 {{ }}
+            fn good(w: &W<u8>) -> u32 {{ w.get() }}
+            fn bad(w: &W<u32>) -> u32 {{ w.get() }}
+        "#
+        );
+        let resolved = resolve(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        for checked in [check(&resolved, 1), check_with_locals(&resolved, 2)] {
+            let rendered = checked.render(&resolved);
+            assert_eq!(checked.errors(), 1, "{source}\n{rendered}");
+            assert!(
+                rendered.contains("P0225") && rendered.contains("W<u32>"),
+                "{rendered}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pointer_sized_identity_cannot_supply_fixed_width_trait_evidence() {
+    for fixed in ["u32", "u64"] {
+        let source = format!(
+            r#"
+            trait Flag {{ fn value(&self) -> u32; }}
+            impl Flag for usize {{ fn value(&self) -> u32 {{ 42 }} }}
+            fn read<T: Flag>(x: &T) -> u32 {{ x.value() }}
+            fn main() -> u32 {{ let x = 1{fixed}; read(&x) }}
+        "#
+        );
+        let resolved = resolve(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 1, "{}", checked.render(&resolved));
+        assert!(
+            checked.render(&resolved).contains("P0225"),
+            "usize evidence leaked to {fixed}"
+        );
+    }
+}
