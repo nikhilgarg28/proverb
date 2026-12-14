@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Mutex;
 
 type Key = [u8; 32];
+type Locate<'a> = &'a dyn Fn(&Key) -> Option<usize>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
@@ -110,12 +111,41 @@ impl Schedule<'_> {
         self.ordered_with(count, key, || || &work, publish)
     }
 
+    /// Use an existing reverse index for a fixed pass with unique keys.
+    /// Missing and ambiguous entries lose only the priority hint. Without
+    /// an index, use the same queue as [`Self::ordered`].
+    pub fn ordered_indexed<T: Send, E>(
+        self,
+        count: usize,
+        key: impl Fn(usize) -> Key,
+        locate: Option<Locate<'_>>,
+        work: impl Fn(usize) -> T + Sync,
+        publish: impl FnMut(usize, T) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.fixed(count, key, locate, || || &work, publish)
+    }
+
     /// As [`Self::ordered`], with one private worker per active lane. The
     /// worker itself never crosses a thread boundary.
     pub fn ordered_with<T: Send, E, Init, Worker>(
         self,
         count: usize,
         key: impl Fn(usize) -> Key,
+        fork: impl FnMut() -> Init,
+        publish: impl FnMut(usize, T) -> Result<(), E>,
+    ) -> Result<(), E>
+    where
+        Init: FnOnce() -> Worker + Send,
+        Worker: FnMut(usize) -> T,
+    {
+        self.fixed(count, key, None, fork, publish)
+    }
+
+    fn fixed<T: Send, E, Init, Worker>(
+        self,
+        count: usize,
+        key: impl Fn(usize) -> Key,
+        locate: Option<Locate<'_>>,
         fork: impl FnMut() -> Init,
         publish: impl FnMut(usize, T) -> Result<(), E>,
     ) -> Result<(), E>
@@ -132,7 +162,10 @@ impl Schedule<'_> {
                     self.threads,
                     requests,
                     |picker, _: &mut Pending<()>| {
-                        let (i, lane) = picker.next(count, &key);
+                        let (i, lane) = match locate {
+                            Some(at) => picker.indexed(count, &key, at),
+                            None => picker.next(count, &key),
+                        };
                         (i, lane, i)
                     },
                     fork,
@@ -263,6 +296,49 @@ impl Picker<'_> {
         self.exhausted = Some((state.generation, count));
         drop(state);
         Some(self.take_front(count, key))
+    }
+
+    // No scan, including on a miss. Advance the priority cursor once
+    // per interest while subscriptions are stable. As in probe(), both
+    // callbacks may change priorities and must run outside the lock.
+    fn indexed(
+        &mut self,
+        count: usize,
+        key: &impl Fn(usize) -> Key,
+        locate: Locate<'_>,
+    ) -> (usize, u8) {
+        while self.pulled.remove(&self.front) {
+            self.front += 1;
+        }
+        let mut state = self.requests.state.lock().unwrap();
+        loop {
+            if self.generation != state.generation {
+                self.generation = state.generation;
+                self.candidate = state.active.keys().next_back().copied();
+            }
+            let Some((priority, k)) = self.candidate else {
+                break;
+            };
+            if self.pulled.len() >= self.limit(priority) {
+                break;
+            }
+            drop(state);
+            let hit = locate(&k).filter(|&i| {
+                (self.front..count).contains(&i) && !self.pulled.contains(&i) && key(i) == k
+            });
+            state = self.requests.state.lock().unwrap();
+            if self.generation != state.generation {
+                continue;
+            }
+            self.candidate = state.below((priority, k));
+            if let Some(i) = hit {
+                self.pulled.insert(i);
+                state.dispatched += 1;
+                return (i, super::owner(&k));
+            }
+        }
+        drop(state);
+        self.take_front(count, key)
     }
 
     fn next(&mut self, count: usize, key: impl Fn(usize) -> Key) -> (usize, u8) {
@@ -414,6 +490,63 @@ mod tests {
         let mut k = [0; 32];
         k[..8].copy_from_slice(&(i as u64).to_be_bytes());
         k
+    }
+
+    #[test]
+    fn reverse_lookup_skips_distant_jobs_and_revalidates_tickets() {
+        let queue = Requests::default();
+        use std::cell::RefCell;
+        let first = RefCell::new(Some(queue.request(key(9000), Priority::Launch)));
+        let observed = Mutex::new(vec![]);
+        let mut published = 0;
+        let probes = RefCell::new(vec![]);
+        let reads = RefCell::new(vec![]);
+        let result = Schedule {
+            threads: 1,
+            requests: Some(&queue),
+        }
+        .ordered_indexed(
+            10_000,
+            |i| {
+                reads.borrow_mut().push(i);
+                key(i)
+            },
+            Some(&|k| {
+                let i = u64::from_be_bytes(k[..8].try_into().unwrap()) as usize;
+                probes.borrow_mut().push(i);
+                if i == 9000 {
+                    first.take();
+                    queue.add(key(9999), Priority::Blocking);
+                    queue.add(key(9998), Priority::Blocking);
+                    queue.add(key(10_000), Priority::Blocking);
+                    queue.add(key(10_001), Priority::Blocking);
+                    queue.add(key(9999), Priority::Edit);
+                }
+                match i {
+                    10_001 => None,
+                    9998 => Some(8), // stale mapping
+                    _ => Some(i),
+                }
+            }),
+            |i| {
+                observed.lock().unwrap().push(i);
+                if i == 0 {
+                    queue.add(key(7777), Priority::Blocking);
+                }
+                i
+            },
+            |i, value| {
+                assert_eq!((i, value), (published, published));
+                published += 1;
+                Ok::<_, ()>(())
+            },
+        );
+        result.unwrap();
+        assert_eq!(published, 10_000);
+        assert_eq!(queue.dispatched(), 2);
+        assert_eq!(&observed.into_inner().unwrap()[..4], [9999, 0, 7777, 1]);
+        assert_eq!(probes.borrow().iter().filter(|&&i| i == 10_001).count(), 2);
+        assert_eq!(*reads.borrow(), [9000, 9999, 8, 8, 7777]);
     }
 
     #[test]
