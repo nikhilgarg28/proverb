@@ -201,6 +201,18 @@ instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
 deriving instance ToJson, FromJson for KTy, OwnModel, StructDecl, TraitDecl, Impl, PermRecord, StaticDecl
 
+instance (priority := high) : ToJson StructDecl where
+  toJson s := match instToJsonStructDecl.toJson s with
+    | .obj kvs => .obj (if s.cAbi then kvs else kvs.erase "cAbi")
+    | j => j
+
+instance (priority := high) : FromJson StructDecl where
+  fromJson? j := match j with
+    | .obj kvs => instFromJsonStructDecl.fromJson?
+        (.obj (if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)))
+    | _ => instFromJsonStructDecl.fromJson? j
+
+
 /-- An enum; `union` is written only when it holds, so a plain enum's JSON
 is the same as before unions. -/
 instance : ToJson EnumDecl where

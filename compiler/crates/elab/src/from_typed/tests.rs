@@ -659,6 +659,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            c_abi: false,
             type_params: vec![],
             indices: vec![],
             fields: vec![field("x"), field("y")],
@@ -1265,6 +1266,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            c_abi: false,
             type_params: vec![param.clone()],
             indices: vec![],
             fields: vec![
@@ -1468,6 +1470,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            c_abi: false,
             type_params: vec![param],
             indices: vec![],
             fields: ["first", "second"]
@@ -3116,6 +3119,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Struct(t::StructDecl {
+                c_abi: false,
                 locals: vec![],
                 type_params: vec![],
                 indices: vec![],
@@ -3493,6 +3497,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            c_abi: false,
             locals: vec![],
             type_params: vec![],
             indices: vec![],

@@ -944,6 +944,9 @@ mod scope_pair {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     pub fn serialize<S: Serializer>(exit: &Option<String>, out: S) -> Result<S::Ok, S::Error> {
+        if !out.is_human_readable() {
+            return exit.serialize(out);
+        }
         match exit {
             Some(name) => name.serialize(out),
             None => out.serialize_bool(false),
@@ -951,6 +954,9 @@ mod scope_pair {
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+        if !input.is_human_readable() {
+            return Option::<String>::deserialize(input);
+        }
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Pair {
@@ -1163,6 +1169,8 @@ pub struct EnumDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructDecl {
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub c_abi: bool,
     pub name: String,
     pub type_params: Vec<TyParam>,
     pub indices: Vec<String>,
