@@ -421,6 +421,134 @@ mod tests {
     use super::*;
 
     #[test]
+    fn memory_indices_keep_the_pointer_cell_and_address() {
+        use proverb_resolve::PackageSource;
+        // Isolate the index rule from the ledger. The test record
+        // grants no access to memory and has no trusted constructor.
+        let storage = r#"
+#[derive(!Discard)]
+pub perm Storage<T: ?Discard>(id: CellId, a: Addr) { state: Nat }
+"#;
+        let source = r#"use std::mem::{Addr, Storage as Right};
+logic fn transfer(p: Ptr<()>, _q: Ptr<()>, _a: Addr, s: Right<()>(p.addr)) -> Right<()>(p.addr) { s }
+"#;
+        for (program, expected) in [
+            (source.to_owned(), "ok"),
+            (
+                source
+                    .replace("Addr, Storage", "Addr, CellId, Storage")
+                    .replace("_a: Addr", "id: CellId, _a: Addr")
+                    .replace("Right<()>(p.addr)", "Right<()>(id, p.addr)"),
+                "long",
+            ),
+            (
+                source
+                    .replace(
+                        "logic fn transfer",
+                        "#[derive(Logical, Copy)]\nstruct View { addr: Addr }\nlogic fn transfer",
+                    )
+                    .replace("_a: Addr", "v: View")
+                    .replace("-> Right<()>(p.addr)", "-> Right<()>(v.addr)"),
+                "address",
+            ),
+            (
+                source.replace("-> Right<()>(p.addr)", "-> Right<()>(_q.addr)"),
+                "other",
+            ),
+            (
+                source.replace("-> Right<()>(p.addr)", "-> Right<()>(_a)"),
+                "address",
+            ),
+        ] {
+            let mut packages = proverb_resolve::with_std(PackageSource::from_example(&program));
+            let mem = packages
+                .iter_mut()
+                .find(|p| p.standard)
+                .unwrap()
+                .files
+                .iter_mut()
+                .find(|(_, t)| t.contains("pub struct CellId "))
+                .unwrap();
+            mem.1.push_str(storage);
+            let resolved = proverb_resolve::resolve(packages);
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            for (file, info) in resolved.world.files.iter().zip(&checked.files) {
+                if !resolved.world.in_std(file.module) {
+                    assert!(info.diags.is_empty(), "{program}: {:?}", info.diags);
+                }
+            }
+            let mut own = own_trees(&resolved, &checked).unwrap();
+            let std = std_trees(&resolved, &checked).unwrap();
+            let record = std
+                .iter()
+                .find(|t| t.path_of(t.path) == "std::mem::Storage")
+                .expect("memory record");
+            own.insert(0, record.clone());
+            let st = &mut c::new_store();
+            let env = Env::of(st, 64, &std).with(st, &own);
+            let elaborated = elaborate_program_with_origins(st, &env, &own);
+            if expected == "address" {
+                let Err(e) = elaborated else {
+                    panic!("bare address accepted")
+                };
+                let diagnostic = e.diagnostic.expect("missing cell");
+                assert_eq!(diagnostic.code, 224);
+                assert!(diagnostic.message.contains("address alone"));
+                continue;
+            }
+            let (p, _) = elaborated.expect("elaboration");
+            let (_, sig) = p
+                .fns
+                .iter()
+                .find(|(name, _)| name.ends_with("::transfer"))
+                .expect("transfer");
+            assert!(sig.erased && !sig.needs.is_empty(), "{sig:?}");
+            let c::LogicalTy::Perm { indices, .. } = &sig.needs[0].ty else {
+                panic!("no permission")
+            };
+            assert_eq!(indices.len(), 4);
+            let implicit = if expected == "long" {
+                assert!(matches!(c::tree::tree(st, indices[2]), c::TmTree::Var { x } if x == "id"));
+                1
+            } else {
+                0
+            };
+            for (&index, head) in indices[2..]
+                .iter()
+                .zip(["Ptr.cell", "Ptr.addr"])
+                .skip(implicit)
+            {
+                let c::TmTree::App { f, a } = c::tree::tree(st, index) else {
+                    panic!("pointer observation")
+                };
+                assert!(matches!(*a, c::TmTree::Var {x} if x == "p"));
+                let c::TmTree::App { f, .. } = *f else {
+                    panic!("target argument")
+                };
+                assert!(matches!(*f, c::TmTree::Const {name, ..} if name == head));
+            }
+            let mut program = p.after(c::prelude());
+            let result = crate::from_typed::fill_holes(st, &mut program);
+            match expected {
+                "ok" | "long" => result.unwrap(),
+                _ => assert_eq!(result.unwrap_err().rule, c::error::Rule::CheckCall),
+            }
+        }
+        let local = format!(
+            "use std::mem::{{CellId, Addr}};\n{storage}\nlogic fn local(p: Ptr<()>, s: Storage<()>(p.addr)) {{}}"
+        );
+        let r = proverb_resolve::resolve(PackageSource::from_example(&local));
+        let checked = proverb_types::check_with_locals(&r, 1);
+        assert!(
+            checked
+                .files
+                .iter()
+                .flat_map(|f| &f.diags)
+                .any(|d| d.code.0 == 201 && d.message.contains("logical indices for `Storage`"))
+        );
+    }
+
+    #[test]
     fn permission_state_has_an_indexed_record_snapshot() {
         let text = r#"
 #[derive(!Discard)]

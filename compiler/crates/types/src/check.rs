@@ -2426,6 +2426,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         };
         let terms: Vec<Node<'r>> = args.children().filter(|c| !c.is_token()).collect();
+        let params = if crate::items::short_cell_indices(&item.name, params.len(), terms.len())
+            && self.cx.reader.std().is_std_item(prop, "mem", &item.name)
+        {
+            &params[1..]
+        } else {
+            &params[..]
+        };
         for (i, &term) in terms.iter().enumerate() {
             let exp = params
                 .get(i)

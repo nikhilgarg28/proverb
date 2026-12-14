@@ -2204,6 +2204,9 @@ partial def proposition (n : Nat) : B Unit := do
           let terms := match f.child n "ValueArgs" with
             | some args => f.nodes args
             | none => #[]
+          let params := if shortCellIndices cx.w (.item key) params.size terms.size then
+              params.extract 1 params.size
+            else params
           for i in [:terms.size] do
             let exp := if params.size == terms.size then some params[i]! else none
             logical do let _ ← expr terms[i]! exp

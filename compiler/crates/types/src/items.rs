@@ -13,6 +13,24 @@ use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, LocalKind, Resolved, Vis};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
+/// Chapter 9's abbreviated memory indices omit exactly the cell
+/// identity. The caller must establish that the declaration is in
+/// `std::mem`, independently of how it was imported.
+pub fn short_cell_indices(name: &str, expected: usize, given: usize) -> bool {
+    expected >= 2
+        && given + 1 == expected
+        && matches!(
+            name,
+            "PointsTo"
+                | "Uninit"
+                | "Range"
+                | "UninitRange"
+                | "UninitCells"
+                | "Storage"
+                | "StorageRange"
+        )
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Mode {
     Val,
@@ -2078,7 +2096,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             }
             let required = indices.children().filter(|p| p.kind() == K::Param).count();
             let provided = arguments.children().filter(|n| !n.is_token()).count();
-            if required != provided {
+            let short = short_cell_indices(&item.name, required, provided)
+                && self.reader.std().is_std_item(id, "mem", &item.name);
+            if required != provided && !short {
                 return self.error(Diagnostic::new(
                     codes::WRONG_COUNT,
                     format!("wrong number of logical indices for `{}`", item.name),

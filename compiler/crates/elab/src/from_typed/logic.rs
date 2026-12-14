@@ -2335,8 +2335,13 @@ impl Types<'_> {
                     Some(_) => unsupported(node, "a permission in a contract"),
                     None if args.is_empty() || self.record_ty(ty) => {
                         let mut terms = Vec::new();
-                        if let Some(&arity) = self.env.record_indices.get(self.d.path_of(*path)) {
-                            if arity != (args.len(), indices.len()) {
+                        let mut written = indices.iter();
+                        let record = self.d.path_of(*path);
+                        if let Some(&(types, count)) = self.env.record_indices.get(record) {
+                            let short = record.strip_prefix("std::mem::").is_some_and(|name| {
+                                proverb_types::items::short_cell_indices(name, count, indices.len())
+                            });
+                            if types != args.len() || (count != indices.len() && !short) {
                                 return unsupported(
                                     node,
                                     "a permission record without its declared indices",
@@ -2346,8 +2351,30 @@ impl Types<'_> {
                                 terms.push(self.permission_identity(node, arg)?);
                                 terms.push(self.snapshot_type(node, arg)?);
                             }
+                            // `p.addr` in the short form supplies both observations
+                            // of exactly one pointer snapshot. The address cannot
+                            // be inverted to guess a cell, even at positive stride.
+                            if short {
+                                let addr = self.d.term(*written.next().unwrap());
+                                let t::ExprKind::Field { base, field } = &addr.kind else {
+                                    return self.missing_cell(addr.node);
+                                };
+                                let t::Ty::Ptr(target) = self.d.ty(base.ty) else {
+                                    return self.missing_cell(addr.node);
+                                };
+                                if field != "addr" {
+                                    return self.missing_cell(addr.node);
+                                }
+                                let ty = self.snapshot_type(addr.node, *target)?;
+                                let ptr = self.snapshot(base, s)?;
+                                terms.push(t_::apps(
+                                    t_::c("Ptr.cell", &[]),
+                                    [ty.clone(), ptr.clone()],
+                                ));
+                                terms.push(t_::apps(t_::c("Ptr.addr", &[]), [ty, ptr]));
+                            }
                         }
-                        for i in indices {
+                        for i in written {
                             terms.push(self.term(self.d.term(*i), s)?);
                         }
                         Ok((
@@ -2369,6 +2396,20 @@ impl Types<'_> {
             _ if self.held_ty(ty) => Ok((Entry::Held(self.logical_type(node, ty)?), true)),
             _ => Ok((Entry::Ty(self.logical_type(node, ty)?), false)),
         }
+    }
+
+    fn missing_cell<U>(&self, node: t::NodeId) -> R<U> {
+        Err(super::Unsupported {
+            node,
+            construct: "a memory permission without a cell identity",
+            diagnostic: Some(super::SourceError {
+                file: self.d.file,
+                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                message: "an address alone does not identify the cell",
+                help: "Use `p.addr` from the pointer to the cell, or pass both the logical cell identity and address.".into(),
+            }),
+            internal: false,
+        })
     }
 
     /// The witness of `Charter` for a deed's charter: a type parameter's

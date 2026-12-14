@@ -886,6 +886,14 @@ private def aliveTy (w : World) (sc : TyScope) (path args : Nat) : Option Ty := 
       | some binder => .adt "Alive" [.param binder]
       | none => .unknown
 
+/-- Only the memory permissions in chapter 9 may omit the initial
+cell index at a pointer address. An unrelated declaration of the same
+name still takes every index. Core retains and checks both observations. -/
+def shortCellIndices (w : World) (declaration : RDef) (count supplied : Nat) : Bool :=
+  count ≥ 2 && supplied + 1 == count &&
+    ["PointsTo", "Uninit", "Range", "UninitRange", "UninitCells", "Storage", "StorageRange"].any
+      (standardItem w declaration "mem" "StructItem" ·)
+
 private def logicalStructIndices (w : World) (declaration : RDef) : Option Nat := do
   let .item key := declaration | none
   let (fi, node) ← w.locate key
@@ -956,7 +964,9 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
       | _, _ => .error
     else match f.child n "ValueArgs" with
       | some args => match logicalStructIndices w declaration with
-        | some count => if (f.nodes args).size == count then pathTy w sc n busy else .error
+        | some count =>
+          let size := (f.nodes args).size
+          if size == count || shortCellIndices w declaration count size then pathTy w sc n busy else .error
         | none => (aliveTy w sc n args).getD .unknown
       | none => pathTy w sc n busy
   | "QualifiedType" => Id.run do
@@ -1285,7 +1295,8 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
             let required := (a.generics.filter (·.default.isNone)).size
             if given > a.generics.size || given < required then acc := acc.push ("P0201", n)
           if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
-            if (f.nodes arguments).size != count then acc := acc.push ("P0201", n)
+            let size := (f.nodes arguments).size
+            if size != count && !shortCellIndices w (.item key) count size then acc := acc.push ("P0201", n)
           if isLang w (.item key) "deed" &&
               ((argNodes f gargs).size != 1 ||
                 ((f.child n "ValueArgs" |>.map f.nodes).getD #[]).size != 2) then

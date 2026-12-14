@@ -195,6 +195,8 @@ conversion. The caller cannot supply a representation witness.
   Check it when packing and recover it on consuming the wrapper.
 - [x] Distinguish the exact stored payload from evidence of the full tag.
   Reject a change of cell even when the address stays fixed.
+- [x] Elaborate the Chapter 9 short form using the same pointer for
+  both the hidden identity and address. Retain the explicit form.
 - [ ] Preserve the implicit cell index in each checked memory operation.
   A standalone address is insufficient evidence of the cell identity.
 - [ ] Connect these steps to source permissions and checked storage
@@ -1164,3 +1166,18 @@ also passed. The full Lean executable and a fresh comparison of
 erasure with matching fixtures were still running at publication.
 These are checks of permission records. They do not yet exercise a
 heap accessor.
+
+### 2026-12-14, implicit cell indices
+
+The fresh erasure comparison with the proof cases agreed with Lean
+on 472 programs in each of the three modes. The workspace Clippy
+check and the two type and three typed-tree recording tests passed.
+
+The short form of a standard memory permission takes both observations
+from the pointer in `p.addr`. An alias of the declaration works too.
+A test checks both Core terms, preserves an explicitly written cell,
+and rejects transferring a permission to a different pointer. A bare
+address and an ordinary field called `addr` both fail with P0224.
+A user record with the same name still requires all its indices.
+These source tests use a stand-in for the standard declaration.
+It has no memory access and supplies no authority.
