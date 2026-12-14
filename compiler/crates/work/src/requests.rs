@@ -28,6 +28,12 @@ struct State {
     dispatched: usize,
 }
 
+impl State {
+    fn below(&self, interest: (Priority, Key)) -> Option<(Priority, Key)> {
+        self.active.range(..interest).next_back().map(|(k, _)| *k)
+    }
+}
+
 #[must_use = "dropping the ticket withdraws its request"]
 pub struct Ticket<'a> {
     queue: &'a Requests,
@@ -175,10 +181,11 @@ impl Schedule<'_> {
 struct Picker<'a> {
     requests: &'a Requests,
     budget: usize,
-    // A single subscribed identity needs only a forward cursor. Keep
-    // the scanned keys until dispatched, for routing and a possible
-    // second request. The deque always starts at front.
-    probe: Option<Key>,
+    // Small request sets keep one forward cursor per identity over a
+    // shared deque of keys. A cursor only passes a matching job on
+    // dispatch, so canceled and renewed tickets cannot pull it twice.
+    probes: Vec<(Key, usize)>,
+    exhausted: Option<(u64, usize)>,
     scanned: VecDeque<Key>,
     jobs: HashMap<Key, (usize, usize)>,
     links: Vec<usize>,
@@ -195,48 +202,80 @@ impl Picker<'_> {
         self.budget.saturating_mul(priority as usize + 1)
     }
 
+    // None promotes all pending jobs to the general index. Never call
+    // the identity provider under the lock: it can change subscriptions.
+    fn probe(&mut self, count: usize, key: &impl Fn(usize) -> Key) -> Option<(usize, u8)> {
+        let mut state = self.requests.state.lock().unwrap();
+        // Bound the number of linear probes over the pass, including
+        // replaced subscriptions. Promote once for a larger working set.
+        const PROBES: usize = 4;
+        if state.active.len() > PROBES {
+            return None;
+        }
+        if self.exhausted == Some((state.generation, count)) {
+            drop(state);
+            return Some(self.take_front(count, key));
+        }
+        let mut next = state.active.keys().next_back().copied();
+        while let Some((priority, k)) = next {
+            if self.pulled.len() >= self.limit(priority) {
+                drop(state);
+                return Some(self.take_front(count, key));
+            }
+            let slot = self
+                .probes
+                .iter()
+                .position(|(id, _)| *id == k)
+                .unwrap_or(self.probes.len());
+            if slot == PROBES {
+                return None;
+            }
+            if slot == self.probes.len() {
+                self.probes.push((k, self.front));
+            }
+            let start = self.probes[slot].1.max(self.front);
+            if start < count {
+                let generation = state.generation;
+                drop(state);
+                let hit = (start..count).find(|&i| {
+                    let index = i - self.front;
+                    if index == self.scanned.len() {
+                        self.scanned.push_back(key(i));
+                    }
+                    self.scanned[index] == k
+                });
+                state = self.requests.state.lock().unwrap();
+                if generation != state.generation {
+                    // A callback changed priorities. Index the prefix
+                    // too, including any hit that wasn't dispatched.
+                    return None;
+                }
+                if let Some(i) = hit {
+                    self.probes[slot].1 = i + 1;
+                    self.pulled.insert(i);
+                    state.dispatched += 1;
+                    return Some((i, super::owner(&k)));
+                }
+                self.probes[slot].1 = count;
+            }
+            next = state.below((priority, k));
+        }
+        self.exhausted = Some((state.generation, count));
+        drop(state);
+        Some(self.take_front(count, key))
+    }
+
     fn next(&mut self, count: usize, key: impl Fn(usize) -> Key) -> (usize, u8) {
         while self.pulled.remove(&self.front) {
             self.front += 1;
             self.scanned.pop_front();
         }
-        let mut state = self.requests.state.lock().unwrap();
-        // With one requested identity, stop looking as soon as its next
-        // job is found. Recheck interest outside the key callback. On
-        // replacement or additional subscribers, promote to the full index
-        // below, including any jobs which were passed over during the scan.
         if self.first.is_none()
-            && state.active.len() == 1
-            && let Some(&(priority, k)) = state.active.keys().next()
-            && (self.scanned.is_empty() || self.probe == Some(k))
+            && let Some(job) = self.probe(count, &key)
         {
-            self.probe = Some(k);
-            let start = self.front + self.scanned.len();
-            if start == count || self.pulled.len() >= self.limit(priority) {
-                drop(state);
-                return self.take_front(count, key);
-            }
-            let generation = state.generation;
-            drop(state);
-            let hit = (start..count).find(|&i| {
-                let id = key(i);
-                self.scanned.push_back(id);
-                id == k
-            });
-            state = self.requests.state.lock().unwrap();
-            if generation == state.generation {
-                if let Some(i) = hit {
-                    self.pulled.insert(i);
-                    state.dispatched += 1;
-                    return (i, super::owner(&k));
-                }
-                drop(state);
-                return self.take_front(count, key);
-            }
-            // A canceled lookup may have found a job it did not dispatch.
-            // A later ticket must see that job too.
-            self.probe = None;
+            return job;
         }
+        let mut state = self.requests.state.lock().unwrap();
         // With several requests, index once and extend on discovery.
         // A key lookup may itself register or withdraw an interest.
         let start = self
@@ -288,11 +327,7 @@ impl Picker<'_> {
                     }
                 }
             }
-            self.candidate = state
-                .active
-                .range(..(priority, k))
-                .next_back()
-                .map(|(k, _)| *k);
+            self.candidate = state.below((priority, k));
         }
         drop(state);
         self.take_front(count, key)
@@ -329,7 +364,8 @@ where
     let mut picker = Picker {
         requests,
         budget: super::workers(threads),
-        probe: None,
+        probes: vec![],
+        exhausted: None,
         scanned: VecDeque::new(),
         jobs: HashMap::new(),
         links: vec![],
@@ -609,6 +645,47 @@ mod tests {
     }
 
     #[test]
+    fn dispatch_the_leader_before_indexing_lower_priority_jobs() {
+        for leader in [3, 999, 1000] {
+            let queue = Requests::default();
+            queue.add(key(1), Priority::Launch);
+            queue.add(key(leader), Priority::Blocking);
+            let reads = std::sync::atomic::AtomicUsize::new(0);
+            let order = Mutex::new(Vec::new());
+            Schedule {
+                threads: 1,
+                requests: Some(&queue),
+            }
+            .ordered(
+                1000,
+                |i| {
+                    reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    key(i)
+                },
+                |i| {
+                    let mut order = order.lock().unwrap();
+                    if order.is_empty() {
+                        assert_eq!(
+                            reads.load(std::sync::atomic::Ordering::Relaxed),
+                            (leader + 1).min(1000)
+                        );
+                    }
+                    order.push(i);
+                },
+                |_, ()| Ok::<_, ()>(()),
+            )
+            .unwrap();
+            let order = order.into_inner().unwrap();
+            if leader < 1000 {
+                assert_eq!(&order[..3], &[leader, 1, 0]);
+            } else {
+                assert_eq!(&order[..2], &[1, 0]);
+            }
+            assert_eq!(reads.into_inner(), 1000);
+        }
+    }
+
+    #[test]
     fn promotion_keeps_skipped_jobs_and_never_reads_a_dispatched_hole() {
         let queue = Requests::default();
         queue.add(key(9), Priority::Edit);
@@ -629,6 +706,11 @@ mod tests {
             |i| {
                 order.lock().unwrap().push(i);
                 if i == 9 {
+                    // Force the general index while the first pull still
+                    // leaves a hole in the discovered jobs.
+                    for k in 20..24 {
+                        queue.add(key(k), Priority::Edit);
+                    }
                     queue.add(key(4), Priority::Blocking);
                 }
                 i
