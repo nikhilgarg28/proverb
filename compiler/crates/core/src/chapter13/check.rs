@@ -2302,9 +2302,27 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     /// `RValOk`.
-    fn rval(&mut self, s: &State, r: &RVal) -> Chk<(Ty, Tm, State)> {
+    fn rval(&mut self, s: &State, dest: &Ty, r: &RVal) -> Chk<(Ty, Tm, State)> {
         let k = self.k;
         match r {
+            RVal::Term { value } => {
+                let Ty::Logical { ty } = dest else {
+                    fail!(Rule::CheckAssign, "a term requires a logical destination")
+                };
+                need!(
+                    !k.is_perm(ty),
+                    Rule::CheckPut,
+                    "a place of permission type is not assigned"
+                );
+                let value = self.term_here(s, value, ty)?;
+                need!(
+                    k.has_type(self.st, &s.logic, &value, ty),
+                    Rule::CheckConstruct,
+                    Cause::BindingType,
+                    "the logical field does not check"
+                );
+                Ok((dest.clone(), value, s.clone()))
+            }
             RVal::Use { o } => self.operand(s, o),
             RVal::Call {
                 f,
@@ -3145,11 +3163,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the place assigned is held, or is not exclusive"
                 );
                 need!(
-                    !t.is_logical(),
+                    !t.is_logical() || matches!((p, r), (Place::Field { .. }, RVal::Term { .. })),
                     Rule::CheckPut,
                     "a place of permission type is not assigned"
                 );
-                let (t2, v, s1) = self.rval(&s, r)?;
+                let (t2, v, s1) = self.rval(&s, &t, r)?;
                 need!(
                     k.conv_ty(self.st, &t2, &t),
                     Rule::CheckAssign,

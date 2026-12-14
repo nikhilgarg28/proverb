@@ -535,6 +535,7 @@ fn call(st: &Store, f: &Target, args: &[Arg], largs: &[LArg], bs: &[String], ap:
 
 pub fn rval(st: &Store, r: &RVal) -> String {
     match r {
+        RVal::Term { value } => format!("term {}", term(st, value)),
         RVal::Use { o } => operand(st, o),
         RVal::Call {
             f,

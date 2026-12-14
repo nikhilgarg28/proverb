@@ -186,6 +186,8 @@ structure Target (Tm LT : Type) where
 
 /-- `r` of `core.syntax.statements`, without the closure. -/
 inductive RVal (Tm LT : Type) where
+  /-- A pure logical field in an open destination (`core.check.construct`). -/
+  | term (value : Tm)
   | use (o : Operand Tm LT)
   /-- `f(arg..; a..) -> (x..) apart (t..)`; a primitive operation
   `op(o..; t..)` is a call of its signature. -/

@@ -81,6 +81,7 @@ fn params(ps: &[(String, LogicalTy)], p: Is<'_>) -> bool {
 impl RVal {
     fn mentions(&self, p: Is<'_>) -> bool {
         match self {
+            RVal::Term { value } => p.tm(value),
             RVal::Use { o } | RVal::Repeated { o, .. } => o.mentions(p),
             RVal::Call {
                 f,
