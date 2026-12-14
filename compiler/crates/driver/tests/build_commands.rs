@@ -741,10 +741,11 @@ fn an_incomplete_crate_is_not_built_from_a_stored_check() {
         "src/main.prvb",
         "pub spec mod m { pub struct S { pub n: u32, .. } }\nfn main() -> u32 { 0 }\n",
     );
-    success(w.run(&["check"]));
+    success(w.run(&["check", "--chapter13"]));
     for _ in 0..2 {
         let out = w.run(&[
             "build",
+            "--chapter13",
             "--emit",
             "c",
             "-o",
@@ -757,13 +758,15 @@ fn an_incomplete_crate_is_not_built_from_a_stored_check() {
         assert!(!w.0.join("out.c").exists());
     }
     let t: Value = serde_json::from_slice(&fs::read(w.0.join("time.json")).unwrap()).unwrap();
-    let frontend = t["stages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["stage"] == "frontend")
-        .map(|s| s["reused"].as_u64().unwrap());
-    assert_eq!(frontend, Some(1), "the build reuses the stored check");
+    // The cached body remains valid, but it does not justify reusing
+    // the result of a check as permission to emit an incomplete crate.
+    let stages = t["stages"].as_array().unwrap();
+    for (name, count) in [("module-signatures", 2), ("typed-body", 1)] {
+        let stage = stages.iter().find(|s| s["stage"] == name).unwrap();
+        assert_eq!(stage["reused"], count, "{t}");
+        assert_eq!(stage["recomputed"], 0, "{t}");
+    }
+    assert!(!stages.iter().any(|s| s["stage"] == "erase"), "{t}");
 }
 
 /// `issues/configuration-in-every-key.md`: an item checked in one
@@ -4099,7 +4102,7 @@ fn dependency_trust_checks_each_edge_before_reusing_a_build() {
             ),
         );
     };
-    let check = || w.run(&["check", "app", "--json"]);
+    let check = || w.run(&["check", "--chapter13", "app", "--json"]);
     let trust_error = |output: Output, owner: &str, message: &str| {
         assert!(!output.status.success());
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -4129,14 +4132,16 @@ pub fn sample() -> u32 { 42u32 }
     trust_error(check(), "sensors/Proverb.toml", "[dependencies].board_hal");
     sensors(", trusted = \"=1.4.2\"");
     success(check());
-    let warm = success(w.run(&["check", "app", "--timings"]));
-    assert_reuse(&warm, "frontend", 1, 0);
+    let warm = success(w.run(&["check", "--chapter13", "app", "--timings"]));
+    let (reused, recomputed) = reuse_counts(&warm, "typed-body");
+    assert!(reused >= 3, "{}", text(&warm));
+    assert_eq!(recomputed, 0, "{}", text(&warm));
 
     leaf(trusted, "1.4.3");
     trust_error(check(), "sensors/Proverb.toml", "resolved version 1.4.3");
     sensors(", trusted = \">=1.4.2, <1.5.0\"");
     success(check());
-    success(w.run(&["check", "app", "--frozen"]));
+    success(w.run(&["check", "--chapter13", "app", "--frozen"]));
 
     app("");
     trust_error(check(), "app/Proverb.toml", "[dependencies].sensors");
