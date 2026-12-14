@@ -336,6 +336,8 @@ impl Cx<'_> {
             }
             Ty::Never => RTy::Never,
             Ty::Param { .. } => return Err(unsupported("an unsubstituted type parameter")),
+            // Logical trait values carry permissions only (core.any.held).
+            Ty::Any { .. } if t.is_logical() => RTy::Erased,
             // Erasure with member tables (`core.any.dyn`, `gen.any.compile`)
             // is a later slice.
             Ty::Any { .. } => return Err(unsupported("a trait value")),
