@@ -470,7 +470,7 @@ fn rendered_entry_error_in_core_and_source() {
     w.write("main.prvb", "fn main() needs(@(true)) {}\n");
     let out = w.run(&["check", "--chapter13", "--executable", "main.prvb"]);
     assert!(text(&out).contains("main.prvb:1:11"), "{}", text(&out));
-    assert!(text(&out).contains("executable main must have no logical requirements"));
+    assert!(text(&out).contains("an entry may need only root permissions"));
 }
 
 #[test]
