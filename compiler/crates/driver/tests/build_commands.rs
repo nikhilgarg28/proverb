@@ -5952,7 +5952,10 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         if jitter {
             let native = counts(stages, "jitter-object");
             assert_eq!(native.len(), 1);
-            assert_eq!(native[0].1, u64::from(i == 2));
+            // The image owns VALUE. Its reader imports the same symbol
+            // and layout even when the initializer and predicate change.
+            assert!(native[0].0 > 0);
+            assert_eq!(native[0].1, 0, "{i} {native:?}");
         }
     }
 
@@ -6002,7 +6005,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert_eq!(native.len(), 1, "{stages:?}");
             assert!(native[0].0 > 0);
             if i != 4 {
-                assert_eq!(native[0].1, u64::from(i == 1), "{native:?}");
+                assert_eq!(native[0].1, 0, "{native:?}");
             }
         }
     }
