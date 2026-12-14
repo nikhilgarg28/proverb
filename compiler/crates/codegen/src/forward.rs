@@ -16,6 +16,23 @@ pub struct Forward {
     payloads: Vec<Option<usize>>,
 }
 
+/// Inline storage only. A slice element or a pointer's pointee lives
+/// outside the local whose writes we can account for.
+fn inline_path(p: &Program, mut ty: TypeId, path: &[Proj]) -> bool {
+    for &step in path {
+        match step {
+            Proj::Field(_) | Proj::Payload { .. } => (),
+            Proj::Element(Index::Literal(_)) if matches!(p.types[ty.0], Type::Array(..)) => (),
+            _ => return false,
+        }
+        let Some(next) = p.project(ty, step) else {
+            return false;
+        };
+        ty = next;
+    }
+    true
+}
+
 impl Forward {
     pub fn analyze(p: &Program, layouts: &[Layout]) -> Self {
         let mut payloads = vec![None; p.enums.len()];
@@ -108,10 +125,77 @@ impl Forward {
         Some(projected)
     }
 
+    /// Whole-slot aliases and destinations that can read a projection
+    /// in place. Only consider projections after the straight-line check
+    /// has ruled out escaping addresses, indirect writes and control flow.
+    pub fn placement(&self, p: &Program, f: &Function) -> (Vec<Option<LocalId>>, Vec<bool>) {
+        let aliases = self.aliases(f);
+        let Some(body) = f.body else {
+            return (aliases, vec![]);
+        };
+        if aliases.is_empty()
+            || !f.statements.iter().any(|s| {
+                matches!(s, Stmt::Assign(_, v) if self.input(v)
+                .and_then(Operand::as_place).is_some_and(|v| !v.path.is_empty()))
+            })
+        {
+            return (aliases, vec![]);
+        }
+        // Record the last write in execution order. A write to a sibling
+        // also counts. A view must own its destination local outright.
+        let mut writes = vec![(0usize, 0usize); f.locals.len()];
+        for param in &f.params {
+            writes[param.local.0].0 = 1;
+        }
+        for (i, root) in aliases.iter().enumerate() {
+            if let Some(parent) = root {
+                writes[i].0 = 2;
+                writes[parent.0].0 = 2;
+            }
+        }
+        let mut candidates = vec![];
+        let mut pending = vec![body];
+        let mut step = 0;
+        while let Some(id) = pending.pop() {
+            match &f.statements[id.0] {
+                Stmt::Block(items) => pending.extend(items.iter().rev().copied()),
+                Stmt::Assign(dst, v) => {
+                    step += 1;
+                    let Root::Local(x) = dst.root else {
+                        return (aliases, vec![]);
+                    };
+                    writes[x.0].0 += 1;
+                    writes[x.0].1 = step;
+                    if dst.path.is_empty()
+                        && let Some(place) = self.input(v).and_then(Operand::as_place)
+                        && let Root::Local(y) = place.root
+                        && !place.path.is_empty()
+                        && !f
+                            .params
+                            .iter()
+                            .any(|a| a.local == y && a.mode != Mode::Value)
+                        && inline_path(p, f.locals[y.0].ty, &place.path)
+                    {
+                        candidates.push((x, y, step));
+                    }
+                }
+                Stmt::Return(_) | Stmt::End(_) => (),
+                _ => return (aliases, vec![]),
+            }
+        }
+        let mut views = vec![false; f.locals.len()];
+        for (x, y, step) in candidates {
+            if writes[x.0].0 == 1 && writes[y.0].1 < step {
+                views[x.0] = true;
+            }
+        }
+        (aliases, views)
+    }
+
     /// In a straight-line body two immutable values related by a proven
     /// identity may share storage. Never merge a local with an observable
     /// address or a write through a projection, even after its last read.
-    pub fn aliases(&self, f: &Function) -> Vec<Option<LocalId>> {
+    fn aliases(&self, f: &Function) -> Vec<Option<LocalId>> {
         if self.functions.is_empty()
             || !f
                 .statements
@@ -137,6 +221,14 @@ impl Forward {
                         {
                             candidates.push((x.0, y.0));
                         }
+                    } else if let Root::Local(root) = dst.root
+                        && !dst.path.contains(&Proj::Deref)
+                    {
+                        // Writing an inline projection rules out every
+                        // edge touching its root. Independent immutable
+                        // copies may still share one stack slot. Pointer
+                        // writes and escaping addresses remain barriers.
+                        definitions[root.0] = 2;
                     } else {
                         return vec![];
                     }
@@ -746,6 +838,56 @@ mod tests {
         let proof = Forward::analyze(&p, &layouts);
         assert!(proof.input(&call(0, 0)).is_none());
         assert!(proof.input(&call(1, 0)).is_some());
+    }
+
+    #[test]
+    fn conversion_may_read_an_inline_projection_only_after_the_last_write() {
+        let p = Program {
+            types: vec![Type::U32, Type::Array(TypeId(0), 2), Type::Slice(TypeId(0))],
+            functions: vec![unary(0, 0, Value::Use(read(0)))],
+            ..Program::default()
+        };
+        let projection = Place::local(LocalId(0)).element(Index::Literal(1));
+        let load = Value::Call(0, vec![Arg::Value(Operand::Read(projection.clone()))]);
+        let mut f = unary(1, 0, load);
+        f.statements
+            .push(Stmt::Assign(projection, Value::Use(Operand::U32(4))));
+        f.statements[2] = Stmt::Block(vec![StmtId(3), StmtId(0), StmtId(1)]);
+        let proof = plan(&p);
+        assert_eq!(proof.placement(&p, &f).1, [false, true]);
+        f.statements[2] = Stmt::Block(vec![StmtId(0), StmtId(3), StmtId(1)]);
+        assert_eq!(proof.placement(&p, &f).1, [false, false]);
+        f.statements[2] = Stmt::Block(vec![StmtId(3), StmtId(0), StmtId(1)]);
+        f.params[0].mode = Mode::Mutable;
+        assert_eq!(proof.placement(&p, &f).1, [false, false]);
+        f.params[0].mode = Mode::Value;
+        f.locals[0].ty = TypeId(2);
+        assert_eq!(proof.placement(&p, &f).1, [false, false]);
+    }
+
+    #[test]
+    fn a_projected_write_keeps_the_original_separate_from_its_immutable_copies() {
+        let proof = Forward {
+            functions: vec![Some(true)],
+            ..Forward::default()
+        };
+        let mut f = unary(0, 0, call(0, 0));
+        f.locals.push(f.locals[0].clone());
+        let element = |i| Place::local(LocalId(i)).element(Index::Literal(0));
+        let update = |place| Stmt::Assign(place, Value::Use(Operand::Read(element(0))));
+        f.statements = vec![
+            Stmt::Assign(Place::local(LocalId(1)), call(0, 0)),
+            update(element(0)),
+            Stmt::Assign(Place::local(LocalId(2)), call(0, 1)),
+            Stmt::Return(read(2)),
+            Stmt::Block((0..4).map(StmtId).collect()),
+        ];
+        f.body = Some(StmtId(4));
+        assert_eq!(proof.aliases(&f), [None, None, Some(LocalId(1))]);
+        f.statements[1] = update(element(1));
+        assert!(proof.aliases(&f).iter().all(Option::is_none));
+        f.statements[1] = update(Place::local(LocalId(0)).deref());
+        assert!(proof.aliases(&f).is_empty());
     }
 
     #[test]

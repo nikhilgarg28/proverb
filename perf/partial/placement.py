@@ -120,14 +120,13 @@ def check_bound_release(obj):
 
 def check_release(obj, names):
     implementation = implementations(obj)
-    control = implementation("control")
     for name in names:
+        control = "before_write_direct" if name in {"before_write", "before_write_direct"} else "control"
         actual = implementation(name)
-        same = actual == control
+        same = actual == implementation(control)
         size = "+".join(str(len(code)) for code in actual[0])
         print(obj.stem, name, size, "bytes", "identical" if same else "different")
-        if not same and not (obj.stem == "separate-release-cranelift"
-                             and name in {"opening", "closing", "split_round"}):
+        if not same:
             raise ValueError(f"{obj.stem} {name} differs from its direct control")
 
 
@@ -139,7 +138,7 @@ def main():
         for case in ("shared", "separate", "bound", "borrowed"):
             names = ["control", "both", "split_round"]
             if case == "separate":
-                names += ["opening", "closing"]
+                names += ["opening", "closing", "before_write", "before_write_direct"]
             elif case in ("bound", "borrowed"):
                 entries = BOUND_CASES if case == "bound" else VIEW_CASES
                 names = [n + suffix for n in entries for suffix in ("", "_direct")]

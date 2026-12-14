@@ -68,7 +68,7 @@ conversion. The caller cannot supply a representation witness.
   and together with direct controls on both native release backends.
 - [x] Verify shared generic bodies and callers that
   cannot share a stack slot.
-- [ ] Remove redundant Cranelift stack traffic when an original array
+- [x] Remove redundant Cranelift stack traffic when an original array
   stays live across separate open and finish calls. Keep independent
   copies when the original is changed.
 
@@ -1436,3 +1436,19 @@ that deed with itself would violate validity. The HeapCharter target
 built successfully. The model proof uses classical reasoning and is
 not a proof term exported to the program checker. No assumption about
 a user's heap or charter has been added.
+
+### 2026-12-14, preserving an independent live array
+
+The new forwarding test failed on the old backend. A single element
+write had prevented any reuse in that body. Marking the affected root
+as mutable removed the extra copy in the split round trip. Reading an
+inline projection after the last write removed the remaining temporary
+store in the one-way conversions. The new overlapping-write case
+checks that the earlier value survives.
+
+All nine forwarding tests passed. The x86-64 Linux placement comparison
+passed 3,200 calls, including the two new entries in both profiles.
+The 48 separate release object comparisons and workspace Clippy passed.
+[The measurement notes](../perf/partial/README.md#shared-bodies-and-live-array-copies)
+include instruction counts and alternating compile-time samples.
+Cranelift still emits extra instructions for the five borrowed controls.

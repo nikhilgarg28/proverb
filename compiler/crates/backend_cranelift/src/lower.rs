@@ -1520,6 +1520,15 @@ impl Lower<'_, '_> {
                     return Ok(true);
                 }
                 let value = if let Some(input) = self.shared.forward.input(v) {
+                    // Placement leaves this single-definition result
+                    // unallocated until the source projection is reached.
+                    if let Some(dst) = p.as_local()
+                        && self.locals[dst.0].is_none()
+                        && let Some(place) = input.as_place()
+                    {
+                        self.locals[dst.0] = Some(self.place(place).0);
+                        return Ok(true);
+                    }
                     if let Some(a) = input.as_place().and_then(Place::as_local)
                         && let Some(b) = p.as_local()
                         && self.locals[a.0] == self.locals[b.0]
@@ -1730,9 +1739,9 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             })
             .collect(),
     };
-    let mut aliases = vec![];
+    let (mut aliases, mut views) = (vec![], vec![]);
     if matches!(job.kind, Kind::Core(_)) {
-        aliases = shared.forward.aliases(f);
+        (aliases, views) = shared.forward.placement(shared.p, f);
         if aliases.is_empty() {
             aliases = shared.forward.after_loop(shared.p, f, |id| {
                 payload_write(shared.p, &shared.forward, &shared.p.functions[id])
@@ -1789,7 +1798,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             // ABI adapters only touch their arguments. Reserve body
             // temporaries once, in the actual implementation's entry block.
             for i in 0..f.locals.len() {
-                if lower.locals[i].is_none() {
+                if lower.locals[i].is_none() && !views.get(i).copied().unwrap_or(false) {
                     lower.allocate(LocalId(i), &aliases)?;
                 }
             }

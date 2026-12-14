@@ -1021,7 +1021,7 @@ do not isolate the cost of proof search or measure cold builds.
 
 Run `python3 perf/partial/placement.py /path/to/proverb` on x86-64 Linux
 with GNU binutils and a C compiler. It builds sixteen objects and executes
-2,000 calls. Each entry must return the wrapping sum of two inputs, including
+3,200 calls. Each entry must return the wrapping sum of two inputs, including
 cases where the inputs differ. Collapsing two live arrays into one would
 return the new element twice.
 
@@ -1042,28 +1042,38 @@ helper that just returns its argument at the same bound.
 [The copy case](separate.prvb) changes the original after passing it by
 value and reads both versions. The release comparison uses the same
 instruction and relocation checks as [the isolated probes](forward.py).
-It requires exact matches except for the three known Cranelift differences
-below, where it reports the result and still rejects extra calls.
+All copy cases must match their direct controls. The overlapping-write
+case reads index one both before and after replacing it. Reusing that
+element for the first read would return the replacement twice.
 
 | Release case | LLVM bytes | Cranelift body bytes |
 | --- | ---: | ---: |
 | Two instantiations, direct, combined or split | 9 | 60 |
 | Partible bound, integer | 9 | 34 |
 | Partible bound, pair or opaque record | 9 | 80 |
-| Live copy, direct or combined | 9 | 92 |
-| Live copy, split around the write | 9 | 102 |
-| Live copy, open and observe one slot | 9 | 96 |
-| Live copy, finish and update a slot | 9 | 108 |
+| Live copy, direct, combined or split | 9 | 92 |
+| Live copy, open and observe one slot | 9 | 92 |
+| Live copy, finish and update a slot | 9 | 92 |
+| Same element read before and after a write, direct or converted | 9 | 96 |
 
-LLVM emits the same addition for all cases. Cranelift adds an identical
-32-byte export adapter. The combined case matches the direct copy byte
-for byte. In the split case an extra eight-byte load and store move the
-preserved row between stack locations and the frame grows from 64 to 80
-bytes. The last two cases include creating or observing individual slots.
-Their frames are 80 and 96 bytes respectively. No conversion call survives
-in the release implementations. These sizes measure generated code, not
-elapsed execution time.
+Cranelift adds an identical 32-byte export adapter. On x86-64 Linux
+the split body fell from 102 to 92 bytes when a write to the original
+stopped blocking reuse between the two unchanged copies. The separate
+open and finish bodies fell from 96 and 108 bytes respectively to 92.
+The final four bytes in each were a store to a temporary. After the
+last write to the source, a fixed inline projection can supply the
+result directly. The frame for all three is now 64 bytes, the same as
+the original control. These measurements concern the instructions and
+frame layout. They do not establish a change in elapsed execution time.
 
+For a compile-time control, I alternated the old and new debug compilers
+on the same expanded `separate.prvb` input. Both used release Cranelift,
+`--threads 1`, `--emit obj` and `--timings-json` on CPU 2. After a warmup
+per executable, eight samples per version each rebuilt all 218 native
+functions. Median Cranelift time was 40.5 ms before and 37.3 ms after.
+The respective ranges were 33.7–133.4 and 31.2–39.3 ms. Median total
+build time was 1.64 and 1.34 seconds. These noisy samples show no
+obvious increase in this case.
 
 ## Empty generic companions
 

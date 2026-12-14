@@ -51,3 +51,19 @@ pub extern fn split_round(x: u32, y: u32) -> u32 {
     let c = do_finish(b);
     a[0].wrapping_add(c[0])
 }
+
+// A conversion before an overlapping write has to preserve the old input.
+// A conversion after the write can read that exact element in place.
+pub extern fn before_write(x: u32, y: u32) -> u32 {
+    let mut a = [Slot::Full(x); 2];
+    let old = a[1].finish();
+    a[1] = Slot::Full(y);
+    old.wrapping_add(a[1].finish())
+}
+
+pub extern fn before_write_direct(x: u32, y: u32) -> u32 {
+    let mut a = [x; 2];
+    let old = a[1];
+    a[1] = y;
+    old.wrapping_add(a[1])
+}
