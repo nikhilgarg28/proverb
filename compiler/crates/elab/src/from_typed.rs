@@ -7289,12 +7289,13 @@ impl<'a> Body<'a> {
             }
             K::Deref { .. } => unsupported(e.node, "an overloaded dereference"),
             // `a[i]` of a built-in array or slice: the element place, its
-            // bound a hole the checker fills from the facts in scope
+            // bound written explicitly or filled from the facts in scope
             // (`core.check.element`).
             K::Index {
                 base,
                 index,
                 via: None,
+                proof,
             } => {
                 if !matches!(
                     self.tys.d.ty(base.ty),
@@ -7304,9 +7305,7 @@ impl<'a> Body<'a> {
                 }
                 let p = self.place(base)?;
                 let index = self.operand(index)?;
-                let id = self.next_id;
-                self.next_id += 1;
-                let proof = self.id(&c::TmTree::Hole { id });
+                let proof = self.proof_slot(proof.as_ref())?;
                 Ok(c::Place::Elem {
                     p: Box::new(p),
                     index: Box::new(index),
@@ -7507,6 +7506,19 @@ impl<'a> Body<'a> {
         })
     }
 
+    /// Evaluate explicit evidence only after the operands it refers to.
+    /// The checker supplies the goal at the use site for a pending proof.
+    fn proof_slot(&mut self, proof: Option<&t::PrimProof>) -> R<c::Tm> {
+        let procedure = match proof {
+            Some(t::PrimProof::Term(p)) => return self.logic_id(p),
+            Some(t::PrimProof::By(proc)) => Some(*proc),
+            None => None,
+        };
+        let id = holes::request(self.next_id, procedure);
+        self.next_id += 1;
+        Ok(self.id(&c::TmTree::Hole { id }))
+    }
+
     /// A call of the primitive operation `prim` on `args`; a proved one
     /// passes the proof written with `by`, or a hole the checker fills.
     fn prim_call(
@@ -7524,16 +7536,7 @@ impl<'a> Body<'a> {
             .collect();
         // `(e by p)` passes `p`; with no `by` the proof is a hole.
         let largs = if proved {
-            let mut hole = |procedure| {
-                let id = holes::request(self.next_id, procedure);
-                self.next_id += 1;
-                c::tree::id(self.st, &c::TmTree::Hole { id })
-            };
-            let t = match proof {
-                Some(t::PrimProof::Term(p)) => self.logic_id(p)?,
-                Some(t::PrimProof::By(proc)) => hole(Some(*proc)),
-                None => hole(None),
-            };
+            let t = self.proof_slot(proof)?;
             vec![c::LArg::Term { t }]
         } else {
             vec![]

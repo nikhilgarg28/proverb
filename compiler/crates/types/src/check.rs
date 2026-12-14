@@ -10,6 +10,7 @@ use crate::codes;
 use crate::exposure::Use;
 
 mod by;
+pub(crate) use by::builtin_len;
 pub(crate) mod chain;
 mod patterns;
 mod unused;

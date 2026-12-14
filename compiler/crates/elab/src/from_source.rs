@@ -547,6 +547,26 @@ mod tests {
                 "fn add(x: u32) -> u32 needs(@(x < 10)) { x + 1 by compute }",
                 false,
             ),
+            (
+                "fn third(xs: [u32; 4], i: usize, h: @(i < 4)) -> u32 { xs[i] by h }",
+                true,
+            ),
+            (
+                "fn wrong(xs: [u32; 4], i: usize, h: @(i < 4), bad: @(i < 5)) -> u32 { xs[i] by bad }",
+                false,
+            ),
+            (
+                "fn third(xs: [u32; 4], i: usize, h: @(i < 3)) -> u32 { xs[i] by linear }",
+                true,
+            ),
+            (
+                "fn set(xs: &mut [u32], i: usize, h: @(i < xs.len())) { (xs[i] by h) = 0; }",
+                true,
+            ),
+            (
+                "fn last_index(xs: &[u32], h: @(1 <= xs.len())) -> usize { xs.len() - 1 by h }",
+                true,
+            ),
             ("fn constant() -> u32 { 1u32 + 2u32 by compute }", true),
             ("fn low(x: u32, h: @(x < 256)) -> u8 { x as u8 by h }", true),
             (

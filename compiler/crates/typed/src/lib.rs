@@ -608,6 +608,8 @@ pub enum ExprKind {
         base: Box<Expr>,
         index: Box<Expr>,
         via: Option<Callee>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<PrimProof>,
     },
     /// `base[start..end]` on a built-in array or slice (`elab.element`):
     /// the range place, a slice. A missing start is 0 and a missing end

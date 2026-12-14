@@ -2273,7 +2273,7 @@ impl<'a> Emit<'a> {
                 .children()
                 .find(|c| !c.is_token())
                 .is_some_and(|base| self.place_expr(base)),
-            K::ParenExpr => n
+            K::ParenExpr | K::ByExpr => n
                 .children()
                 .find(|c| !c.is_token())
                 .is_some_and(|inner| self.place_expr(inner)),
@@ -2308,7 +2308,7 @@ impl<'a> Emit<'a> {
                 .calls
                 .get(&n.index())
                 .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode == Mode::Mut),
-            K::FieldExpr | K::IndexExpr | K::ParenExpr => n
+            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::ByExpr => n
                 .children()
                 .find(|c| !c.is_token())
                 .is_some_and(|base| self.mutable_accessor_place(base)),
@@ -2440,6 +2440,7 @@ impl<'a> Emit<'a> {
                         base: Box::new(self.expr(base)?),
                         index: Box::new(self.value(index)?),
                         via: None,
+                        proof: None,
                     }
                 }
             }
@@ -2743,7 +2744,11 @@ impl<'a> Emit<'a> {
         if p.kind() == K::Hole {
             return Ok(target);
         }
-        let (t::ExprKind::Prim { proof, .. } | t::ExprKind::Cast { proof, .. }) = &mut target.kind
+        let (t::ExprKind::Prim { proof, .. }
+        | t::ExprKind::Cast { proof, .. }
+        | t::ExprKind::Index {
+            proof, via: None, ..
+        }) = &mut target.kind
         else {
             return unsupported(n, "a proof given with `by` to this operation");
         };
@@ -4211,22 +4216,9 @@ impl<'a> Emit<'a> {
         if n.kind() != K::MethodCall || self.body.calls.contains_key(&n.index()) {
             return None;
         }
-        let recv = n.children().find(|c| is_expr(c.kind()))?;
-        let name = n
-            .children()
-            .skip_while(|c| c.kind() != K::Dot)
-            .find(|c| c.kind() == K::Ident)?;
-        let no_args = n
-            .child(K::Args)
-            .is_none_or(|a| a.children().all(|c| c.is_token()));
-        let ty = self.body.exprs.get(&recv.index()).copied()?;
-        (name.text(self.text) == "len"
-            && no_args
-            && matches!(
-                self.view.kind(ty),
-                Kind::Array(..) | Kind::Slice(_) | Kind::Str
-            ))
-        .then_some(recv)
+        crate::check::builtin_len(n, self.text, |recv| {
+            Some(self.view.kind(*self.body.exprs.get(&recv.index())?))
+        })
     }
 
     fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
