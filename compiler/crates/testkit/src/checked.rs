@@ -32,18 +32,52 @@ pub fn with_source<I, R>(
     let info = interface(&resolved, &typed.sigs);
     let root = resolved.world.packages[resolved.world.root_package().0 as usize].root;
     let main = format!("{}::main", resolved.world.module(root).path.join("::"));
+    verify(&resolved, typed, target, workers, |checked| {
+        inspect(checked, main, info)
+    })
+    .map_err(|e| match e {
+        Rejection::Growth(d) => match *d {
+            Ok((_, d)) => d.message,
+            Err(e) => e.message,
+        },
+        Rejection::Elaboration(stop) => stop.why,
+        Rejection::Core(error, _) => error.to_string(),
+    })
+}
+
+pub(crate) enum Rejection {
+    Growth(Box<Result<(u32, proverb_syntax::Diagnostic), proverb_elab::diagnostics::Failure>>),
+    Elaboration(Box<proverb_elab::from_source::Stop>),
+    Core(
+        Box<proverb_core::chapter13::error::CoreError>,
+        Vec<proverb_elab::from_typed::FnOrigins>,
+    ),
+}
+
+pub(crate) fn verify<R>(
+    resolved: &proverb_resolve::Resolved,
+    typed: proverb_types::Checked,
+    target: Target,
+    workers: usize,
+    inspect: impl FnOnce(Checked13<'_>) -> R,
+) -> Result<R, Rejection> {
     let lib = proverb_sysroot::ensure(target, &mut |warning| eprintln!("{warning}")).unwrap();
     let mut store = lib.new_store();
-    let (mut program, _) = proverb_elab::from_source::chapter13_program_parallel(
+    let (mut program, origins) = proverb_elab::from_source::chapter13_program_parallel(
         &mut store,
-        &resolved,
+        resolved,
         typed,
         &lib.env,
         &lib.program,
         workers.into(),
         None,
     )
-    .map_err(|e| e.why)?;
+    .map_err(|e| Rejection::Elaboration(Box::new(e)))?;
+    if let Some(growth) = proverb_core::generics::chapter13::growing_call(&program) {
+        return Err(Rejection::Growth(Box::new(
+            proverb_elab::diagnostics::growth(growth, &origins, resolved),
+        )));
+    }
     let checked = Checked13::filling_parallel(
         &mut store,
         &mut program,
@@ -51,6 +85,6 @@ pub fn with_source<I, R>(
         lib.kernel.as_deref(),
         workers,
     )
-    .map_err(|e| e.to_string())?;
-    Ok(inspect(checked, main, info))
+    .map_err(|e| Rejection::Core(Box::new(e), origins))?;
+    Ok(inspect(checked))
 }

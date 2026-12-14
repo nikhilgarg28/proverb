@@ -11,30 +11,30 @@ conservative-extern/nested-logical.reject.prvb:5 P0222: reported
 conservative-extern/nested-opt-in.reject.prvb:7 P0222: reported
 conservative-extern/ordinary-callback.reject.prvb:7 P0200: reported
 conservative-extern/ordinary-type.reject.prvb:6 P0221: reported
-const-item/const-not-literal.reject.prvb:7 P0262: not yet: a constant
+const-item/const-not-literal.reject.prvb:7 P0262: not yet: Chapter 13 cannot yet emit this initializer
 core-case-consume/generic-enum-matched.reject.prvb:8 P0305: wrong: accepted
-core-case-consume/linear-payload-not-dropped.reject.prvb:7 P0311: core rejects
+core-case-consume/linear-payload-not-dropped.reject.prvb:7 P0311: reported
 core-semantics/charter-no-valid-value.reject.prvb:14 P0312: stopped: P0105 on line 7
-core-semantics/empty-linear-discard.reject.prvb:5 P0311: core rejects
-core-semantics/entry-kind-mismatch.reject.prvb:15 P0200: not yet: an indexed/default associated type or unsupported associated requirement
+core-semantics/empty-linear-discard.reject.prvb:5 P0311: reported
+core-semantics/entry-kind-mismatch.reject.prvb:15 P0200: reported
 core-semantics/incomplete-whole.reject.prvb:4 P0205: reported
 core-semantics/integer-out-of-range.reject.prvb:3 P0207: reported
-core-semantics/linear-double-move.reject.prvb:8 P0310: core rejects
-core-semantics/linear-field-write-discard.reject.prvb:8 P0311: core rejects
-core-semantics/permission-struct-reuse.reject.prvb:8 P0310: not yet: this field type
-core-semantics/plain-join-read.reject.prvb:7 P0310: core rejects
-fn-accessor/accessor-no-yield-fact.reject.prvb:6 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-fn-accessor/accessor-returns-local.reject.prvb:6 P0315: not yet: an accessor, a function that returns by `&` or `&mut`
-fn-accessor/alias-of-local-returned.reject.prvb:7 P0315: not yet: an accessor, a function that returns by `&` or `&mut`
-fn-closure/closure-consumes-capture.reject.prvb:10 P0317: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+core-semantics/linear-double-move.reject.prvb:8 P0310: reported
+core-semantics/linear-field-write-discard.reject.prvb:8 P0311: wrong: reported on line 5
+core-semantics/permission-struct-reuse.reject.prvb:8 P0310: not yet: the chapter 13 path cannot compile this program yet: a permission field without checked indices
+core-semantics/plain-join-read.reject.prvb:7 P0310: reported
+fn-accessor/accessor-no-yield-fact.reject.prvb:6 P0312: not yet: a type this stage does not check
+fn-accessor/accessor-returns-local.reject.prvb:6 P0315: not yet: an accessor yielding a place it owns is not supported
+fn-accessor/alias-of-local-returned.reject.prvb:7 P0315: reported
+fn-closure/closure-consumes-capture.reject.prvb:10 P0317: not yet: a type this stage does not check
 fn-closure/closure-needs-kept.reject.prvb:6 P0225: stopped: P0100 on line 4
-fn-closure/move-closure-called-twice.reject.prvb:8 P0310: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-fn-closure/move-closure-captures-borrow.reject.prvb:8 P0233: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-fn-contract/perm-ambiguous.reject.prvb:15 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+fn-closure/move-closure-called-twice.reject.prvb:8 P0310: not yet: a type this stage does not check
+fn-closure/move-closure-captures-borrow.reject.prvb:8 P0233: not yet: the chapter 13 path cannot compile this program yet: this expression (ClosureExpr)
+fn-contract/perm-ambiguous.reject.prvb:15 P0224: not yet: the chapter 13 path cannot compile this program yet: a permission this stage did not type
 fn-contract/return-entries-count.reject.prvb:7 P0201: reported
 fn-pointer/fn-pointer-compare.reject.prvb:6 P0206: reported
 fn-pointer/fn-pointer-contract.reject.prvb:7 P0226: reported
-fn-pointer/fn-pointer-result-fact.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+fn-pointer/fn-pointer-result-fact.reject.prvb:8 P0312: wrong: reports P0224
 gen-assoc/abstract-in-generic.reject.prvb:11 P0200: reported
 gen-assoc/definition-names-itself.reject.prvb:10 P0236: reported
 gen-assoc/definitions-name-each-other.reject.prvb:11 P0236: reported
@@ -45,30 +45,30 @@ gen-impl/overlapping.reject.prvb:10 P0235: reported
 gen-instance/argument-not-copy.reject.prvb:12 P0225: reported
 gen-instance/unequal-keys-miss-bound.reject.prvb:17 P0225: reported
 gen-param/field-of-parameter.reject.prvb:8 P0203: reported
-gen-recursion/growing-argument.reject.prvb:9 P0237: core rejects
-gen-recursion/interface-argument-grows.reject.prvb:13 P0237: core rejects
-gen-recursion/member-argument-grows.reject.prvb:16 P0237: core rejects
+gen-recursion/growing-argument.reject.prvb:9 P0237: wrong: reported on line 8
+gen-recursion/interface-argument-grows.reject.prvb:13 P0237: reported
+gen-recursion/member-argument-grows.reject.prvb:16 P0237: reported
 gen-trait/default-body-not-known.reject.prvb:10 P0312: reported
 gen-trait/interface-keyword.reject.prvb:4 P0017: reported
 life-lend/captured-model.reject.prvb:11 P0312: reported
-logic-facts/negated-condition-after-break.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+logic-facts/negated-condition-after-break.reject.prvb:8 P0312: not yet: a proof in this position is not supported
 logic-fn/create-is-not-a-term.reject.prvb:8 P0230: reported
-logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: not yet: this runtime snapshot type
+logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: wrong: reported on line 7
 logic-hole/linear-implies-fact.reject.prvb:5 P0312: reported
 logic-hole/linear-no-unfold.reject.prvb:7 P0312: reported
 logic-hole/linear-nonlinear.reject.prvb:5 P0312: reported
 logic-hole/linear-omega-shadow.reject.prvb:8 P0312: reported
-logic-hole-length/index-past-length.reject.prvb:7 P0312: not yet: this runtime snapshot type
-logic-kept/kept-fact-not-reassigned.reject.prvb:10 P0313: not yet: this runtime body in a typed postcondition
-logic-prop/witness-leaves-proof.reject.prvb:11 P0232: not yet: arguments on this logical type or value
-logic-unreachable/reachable-arm.reject.prvb:13 P0312: not yet: this variant payload type
-mem-alloc/free-interior.reject.prvb:9 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: a generic declaration with trait or associated-type requirements
+logic-hole-length/index-past-length.reject.prvb:7 P0312: reported
+logic-kept/kept-fact-not-reassigned.reject.prvb:10 P0313: wrong: reports P0312
+logic-prop/witness-leaves-proof.reject.prvb:11 P0232: not yet: the chapter 13 path cannot compile this program yet: a proposition with its ways to prove it
+logic-unreachable/reachable-arm.reject.prvb:13 P0312: reported
+mem-alloc/free-interior.reject.prvb:9 P0224: not yet: the chapter 13 path cannot compile this program yet: a permission this stage did not type
+mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: the chapter 13 path cannot compile this program yet: a call this stage did not resolve to a function
+mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: the chapter 13 path cannot compile this program yet: a call this stage did not resolve to a function
 mem-cell/cell-freed-with-value-inside.reject.prvb:12 P0200: stopped: P0203 on line 13
-mem-containers/container-not-released.reject.prvb:10 P0311: not yet: a generic declaration with trait or associated-type requirements
-mem-containers/deinit-nonempty.reject.prvb:13 P0312: not yet: a generic declaration with trait or associated-type requirements
-mem-frac/write-with-half.reject.prvb:9 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+mem-containers/container-not-released.reject.prvb:10 P0311: not yet: the chapter 13 path cannot compile this program yet: a call this stage did not resolve to a function
+mem-containers/deinit-nonempty.reject.prvb:13 P0312: not yet: the chapter 13 path cannot compile this program yet: a call this stage did not resolve to a function
+mem-frac/write-with-half.reject.prvb:9 P0224: not yet: the chapter 13 path cannot compile this program yet: a permission this stage did not type
 mod-method/method-clash.reject.prvb:8 P0219: wrong: reports P0100
 mod-method/method-outside-not-imported.reject.prvb:11 P0203: stopped: P0100 on line 6
 mod-method/one-trait-ambiguous-arguments.reject.prvb:9 P0225: reported
@@ -114,8 +114,8 @@ name-binding/struct-field-hidden.reject.prvb:7 P0204: reported
 name-binding/whole-list-alias.reject.prvb:7 P0103: reported
 name-binding/widened-helper.reject.prvb:7 P0101: reported
 ops-deref/deref-argument.reject.prvb:7 P0200: wrong: reports P0100
-ops-for/for-lend-holds.reject.prvb:6 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-ops-int/as-narrowing-fact.reject.prvb:5 P0312: not yet: this operation in a proposition
+ops-for/for-lend-holds.reject.prvb:6 P0307: not yet: a type this stage does not check
+ops-int/as-narrowing-fact.reject.prvb:5 P0312: reported
 ops-int/left-shift-loses-bits.reject.prvb:6 P0312: reported
 ops-int/right-shift-past-width.reject.prvb:6 P0312: reported
 ops-int/shift-by-signed.reject.prvb:6 P0200: reported
@@ -125,68 +125,68 @@ ops-split/divide-without-fact.reject.prvb:5 P0312: reported
 ops-split/index-without-fact.reject.prvb:5 P0312: reported
 ops-try/try-past-linear.reject.prvb:8 P0311: wrong: reports P0100
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
-ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: not yet: this field type
-ops-using/deed-to-helper.reject.prvb:10 P0316: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: not yet: a type this stage does not check
+ops-using/deed-to-helper.reject.prvb:10 P0316: not yet: a type this stage does not check
 ops-using/using-deed-ended.reject.prvb:8 P0316: wrong: reports P0100
-ops-using/using-enter-called.reject.prvb:7 P0229: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-ops-using/using-place-held.reject.prvb:6 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+ops-using/using-enter-called.reject.prvb:7 P0229: not yet: a type this stage does not check
+ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: a type this stage does not check
+ops-using/using-place-held.reject.prvb:6 P0307: not yet: a type this stage does not check
 perm-record/struct-with-indices.reject.prvb:12 P0017: reported
-range-loops/for-range-bound-past.reject.prvb:9 P0312: not yet: an indexed/default associated type or unsupported associated requirement
-range-loops/not-restated.reject.prvb:33 P0312: not yet: an indexed/default associated type or unsupported associated requirement
+range-loops/for-range-bound-past.reject.prvb:9 P0312: reported
+range-loops/not-restated.reject.prvb:33 P0312: wrong: reported on line 25
 range-loops/range-ends-differ.reject.prvb:6 P0200: reported
-range-loops/range-inclusive-value.reject.prvb:6 P0200: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-range-loops/restated-generic.reject.prvb:9 P0312: not yet: an indexed/default associated type or unsupported associated requirement
-range-loops/restated-stronger.reject.prvb:23 P0200: wrong: reported on line 17
-range-loops/within-unproved.reject.prvb:23 P0312: not yet: an indexed/default associated type or unsupported associated requirement
-static-class/static-linear.reject.prvb:7 P0227: not yet: a static
-static-class/static-not-literal.reject.prvb:7 P0262: not yet: a static
-static-mut/static-mut-initial-value.reject.prvb:10 P0312: not yet: a static
-static-mut/static-mut-no-permission.reject.prvb:6 P0224: not yet: a static
-static-mut/static-mut-not-released.reject.prvb:8 P0311: not yet: a static
-static-read/static-written.reject.prvb:7 P0228: not yet: a static
+range-loops/range-inclusive-value.reject.prvb:6 P0200: not yet: the chapter 13 path cannot compile this program yet: an inclusive range as a value
+range-loops/restated-generic.reject.prvb:9 P0312: not yet: dropping a value of this type is not supported
+range-loops/restated-stronger.reject.prvb:23 P0200: core rejects
+range-loops/within-unproved.reject.prvb:23 P0312: reported
+static-class/static-linear.reject.prvb:7 P0227: reported
+static-class/static-not-literal.reject.prvb:7 P0262: not yet: Chapter 13 cannot yet emit this initializer
+static-mut/static-mut-initial-value.reject.prvb:10 P0312: not yet: Chapter 13 cannot yet emit this initializer
+static-mut/static-mut-no-permission.reject.prvb:6 P0224: not yet: Chapter 13 cannot yet emit this initializer
+static-mut/static-mut-not-released.reject.prvb:8 P0311: not yet: Chapter 13 cannot yet emit this initializer
+static-read/static-written.reject.prvb:7 P0228: not yet: Chapter 13 cannot yet emit this initializer
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
 trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: reported
-trust-conditional/conditional-result-perm-unmatched.reject.prvb:11 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-trust-import/import-without-trusted.reject.prvb:5 P0231: not yet: a function whose body is not checked
-type-numeric/accessor-dependent-parent.reject.prvb:7 P0313: not yet: proof or permission fields in a source struct
-type-numeric/accessor-forward.reject.prvb:9 P0315: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+trust-conditional/conditional-result-perm-unmatched.reject.prvb:11 P0312: not yet: a type this stage does not check
+trust-import/import-without-trusted.reject.prvb:5 P0231: wrong: reported on line 8
+type-numeric/accessor-dependent-parent.reject.prvb:7 P0313: reported
+type-numeric/accessor-forward.reject.prvb:9 P0315: reported
 type-numeric/accessor-place.reject.prvb:6 P0220: reported
-type-numeric/accessor-replacement.reject.prvb:13 P0309: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+type-numeric/accessor-replacement.reject.prvb:13 P0309: reported
 type-numeric/aggregate-equality.reject.prvb:7 P0206: reported
-type-numeric/bool-order.reject.prvb:5 P0312: not yet: a permission in a contract
+type-numeric/bool-order.reject.prvb:5 P0312: reported
 type-numeric/cast-domain.reject.prvb:5 P0206: reported
 type-numeric/explicit-proof-field.reject.prvb:6 P0205: reported
-type-numeric/false-proof-hole.reject.prvb:6 P0312: not yet: proof or permission fields in a source struct
+type-numeric/false-proof-hole.reject.prvb:6 P0312: reported
 type-numeric/integer-bytes.reject.prvb:5 P0200: reported
-type-numeric/lexicographic.reject.prvb:6 P0312: not yet: this trait bound is not supported in executable code yet
-type-numeric/logical-division.reject.prvb:5 P0312: not yet: this logical expression
+type-numeric/lexicographic.reject.prvb:6 P0312: reported
+type-numeric/logical-division.reject.prvb:5 P0312: reported
 type-numeric/logical-result.reject.prvb:5 P0200: reported
 type-numeric/logical-witness-field.reject.prvb:6 P0205: reported
 type-numeric/match-replace.reject.prvb:9 P0307: reported
-type-numeric/nested-accessor.reject.prvb:13 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+type-numeric/nested-accessor.reject.prvb:13 P0307: reported
 type-numeric/no-saturating-right.reject.prvb:5 P0203: reported
 type-numeric/no-saturating-shift.reject.prvb:5 P0203: reported
 type-numeric/optional-bound.reject.prvb:9 P0206: reported
-type-numeric/permission-field.reject.prvb:9 P0310: not yet: an Alive field outside a runtime struct declared `!Discard`
-type-numeric/pointer-identity.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+type-numeric/permission-field.reject.prvb:9 P0310: not yet: a permission type is not supported
+type-numeric/pointer-identity.reject.prvb:8 P0312: not yet: a value whose model is not computed
 type-numeric/pointer-order.reject.prvb:6 P0200: reported
 type-numeric/remainder-assignment.reject.prvb:7 P0312: reported
 type-numeric/remainder-min.reject.prvb:5 P0312: reported
-type-numeric/rotate.reject.prvb:5 P0312: not yet: a call of a function of the standard library
-type-numeric/shift-families.reject.prvb:6 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+type-numeric/rotate.reject.prvb:5 P0312: reported
+type-numeric/shift-families.reject.prvb:6 P0312: reported
 type-numeric/signed-division.reject.prvb:6 P0312: reported
-type-numeric/signed-shift.reject.prvb:5 P0312: not yet: this part of a proposition
-type-numeric/signed-wrapping.reject.prvb:6 P0312: not yet: this part of a proposition
-type-numeric/statement-linear.reject.prvb:8 P0311: core rejects
+type-numeric/signed-shift.reject.prvb:5 P0312: reported
+type-numeric/signed-wrapping.reject.prvb:6 P0312: reported
+type-numeric/statement-linear.reject.prvb:8 P0311: reported
 type-numeric/statement-result.reject.prvb:6 P0200: reported
-type-numeric/target-proof.reject.prvb:6 P0312: not yet: this path in a proposition
+type-numeric/target-proof.reject.prvb:6 P0312: not yet: the chapter 13 path cannot compile this program yet: this name as a value
 type-numeric/target-type-identity.reject.prvb:5 P0200: reported
-type-numeric/truncate.reject.prvb:5 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-type-numeric/tuple-accessor.reject.prvb:7 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+type-numeric/truncate.reject.prvb:5 P0312: not yet: a type this stage does not check
+type-numeric/tuple-accessor.reject.prvb:7 P0307: reported
 type-numeric/tuple-arity.reject.prvb:6 P0206: reported
 type-numeric/unsigned-negation.reject.prvb:5 P0206: reported
-type-numeric/zero-counts.reject.prvb:5 P0312: not yet: a call of a function of the standard library
+type-numeric/zero-counts.reject.prvb:5 P0312: reported
 types-class/class-after-colon.reject.prvb:4 P0017: reported
 types-class/copy-not-discard.reject.prvb:5 P0215: reported
 types-class/copy-with-drop.reject.prvb:5 P0215: reported
@@ -194,31 +194,31 @@ types-class/linear-field-undeclared.reject.prvb:7 P0216: reported
 types-class/literal-generic-argument.reject.prvb:8 P0262: stopped: P0100 on line 5
 types-class/literal-pointer-field.reject.prvb:6 P0260: stopped: P0100 on line 5
 types-class/literal-with-drop.reject.prvb:6 P0260: stopped: P0100 on line 5
-types-class/not-discard-dropped.reject.prvb:7 P0311: core rejects
+types-class/not-discard-dropped.reject.prvb:7 P0311: reported
 types-class/structural-bound-float.reject.prvb:10 P0225: stopped: P0100 on line 5
 types-class/structural-written-model.reject.prvb:6 P0261: stopped: P0100 on line 5
 types-class/use-handle-after-remove.reject.prvb:7 P0310: stopped: P0100 on line 4
 types-finite/direct.reject.prvb:5 P0248: reported
 types-finite/through-argument.reject.prvb:7 P0248: reported
 types-finite/through-associated.reject.prvb:7 P0248: reported
-types-float/float-arithmetic-fact.reject.prvb:6 P0312: not yet: an operator on a type other than an integer or `bool`
-types-logical/nested-through-negative.reject.prvb:9 P0239: not yet: a generic declaration with trait or associated-type requirements
-types-logical/nested-without-measure.reject.prvb:14 P0312: not yet: a generic declaration with trait or associated-type requirements
-types-logical/recursive-mutual.reject.prvb:6 P0239: wrong: accepted
-types-logical/recursive-mutual.reject.prvb:9 P0239: wrong: accepted
-types-logical/recursive-negative.reject.prvb:6 P0239: not yet: this variant payload type
-types-logical/recursive-non-uniform.reject.prvb:6 P0239: not yet: a generic declaration with trait or associated-type requirements
-types-logical/recursive-proof-about-self.reject.prvb:9 P0239: not yet: a generic declaration with trait or associated-type requirements
+types-float/float-arithmetic-fact.reject.prvb:6 P0312: not yet: this operator on these operands is not supported
+types-logical/nested-through-negative.reject.prvb:9 P0239: core rejects
+types-logical/nested-without-measure.reject.prvb:14 P0312: not yet: a nested pattern in a proof by `match` is not supported
+types-logical/recursive-mutual.reject.prvb:6 P0239: core rejects
+types-logical/recursive-mutual.reject.prvb:9 P0239: core rejects
+types-logical/recursive-negative.reject.prvb:6 P0239: core rejects
+types-logical/recursive-non-uniform.reject.prvb:6 P0239: core rejects
+types-logical/recursive-proof-about-self.reject.prvb:9 P0239: not yet: a logical value of this type is not supported
 types-logical/recursive-through-logic-fn.reject.prvb:9 P0239: stopped: P0111 on line 11
 types-logical/size-declared-by-source.reject.prvb:9 P0219: reported
-types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: not yet: the chapter 13 path cannot compile this program yet: a permission this stage did not type
 types-logical/snapshot-numeral-generic.reject.prvb:5 P0200: reported
 types-logical/snapshot-numeral-range.reject.prvb:5 P0207: reported
 types-logical/snapshot-numeral-sum.reject.prvb:6 P0200: reported
 types-logical/snapshot-numeral-unsigned-negation.reject.prvb:5 P0206: reported
-types-param/generic-discards-param.reject.prvb:5 P0311: core rejects
-types-param/linear-in-unmarked-param.reject.prvb:8 P0225: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-types-param/param-used-twice.reject.prvb:6 P0310: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+types-param/generic-discards-param.reject.prvb:5 P0311: reported
+types-param/linear-in-unmarked-param.reject.prvb:8 P0225: not yet: the chapter 13 path cannot compile this program yet: a call this stage did not resolve to a function
+types-param/param-used-twice.reject.prvb:6 P0310: reported
 types-primitive/unfixed-number-out-of-i32.reject.prvb:5 P0207: reported
 types-static/form-generic-unknown.reject.prvb:10 P0200: stopped: P0100 on line 7
 types-static/form-local-array.reject.prvb:7 P0200: wrong: reports P0100
@@ -229,29 +229,29 @@ types-static/reference-field.reject.prvb:6 P0217: reported
 types-static/static-of-pointer.reject.prvb:6 P0225: wrong: reports P0100
 types-static/unsized-type-argument.reject.prvb:11 P0263: stopped: P0100 on line 5
 unfold-term/no-equation-without-unfold.reject.prvb:7 P0312: reported
-unfold-term/no-silent-open.reject.prvb:8 P0312: not yet: this runtime snapshot type
-unfold-term/open-through-callee.reject.prvb:13 P0200: wrong: reported on line 9
+unfold-term/no-silent-open.reject.prvb:8 P0312: reported
+unfold-term/open-through-callee.reject.prvb:13 P0200: reported
 unfold-term/open-wrong-application.reject.prvb:8 P0200: reported
-unfold-term/restate-wrong-application.reject.prvb:23 P0200: wrong: reported on line 17
-unfold-term/signature-one-layer.reject.prvb:12 P0312: not yet: this runtime snapshot type
+unfold-term/restate-wrong-application.reject.prvb:23 P0200: wrong: reported in the standard library
+unfold-term/signature-one-layer.reject.prvb:12 P0312: reported
 values-alias/alias-left-moved-out.reject.prvb:10 P0309: reported
-values-alias/alias-root-read-in-proof.reject.prvb:7 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-values-alias/alias-root-used.reject.prvb:6 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+values-alias/alias-root-read-in-proof.reject.prvb:7 P0307: not yet: a type this stage does not check
+values-alias/alias-root-used.reject.prvb:6 P0307: not yet: a type this stage does not check
 values-alias/alias-shared-moved-out.reject.prvb:9 P0308: reported
 values-alias/alias-shared-root-changed.reject.prvb:9 P0307: reported
 values-alias/alias-twice.reject.prvb:8 P0307: reported
 values-drop/not-discard-with-drop.reject.prvb:7 P0216: wrong: reported on line 4
-values-element/assign-linear-element.reject.prvb:8 P0311: not yet: a compound or non-plain indexed assignment
-values-element/fact-about-old-version.reject.prvb:10 P0312: not yet: this runtime body in a typed postcondition
-values-element/move-out-of-element.reject.prvb:7 P0314: not yet: moving an array or slice element
-values-exclusive/two-mut-one-place.reject.prvb:8 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: core rejects
-values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-values-hold/nested-alias-outer-used.reject.prvb:10 P0307: not yet: a field of a field
+values-element/assign-linear-element.reject.prvb:8 P0311: reported
+values-element/fact-about-old-version.reject.prvb:10 P0312: reported
+values-element/move-out-of-element.reject.prvb:7 P0314: not yet: moving out of this place is not supported
+values-exclusive/two-mut-one-place.reject.prvb:8 P0307: not yet: a type this stage does not check
+values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: reported
+values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: not yet: a type this stage does not check
+values-hold/nested-alias-outer-used.reject.prvb:10 P0307: reported
 values-local/assigned-twice.reject.prvb:7 P0302: reported
 values-local/read-before-assigned.reject.prvb:7 P0303: reported
-values-open/nested-stale-field.reject.prvb:8 P0313: not yet: proof or permission fields in a source struct
+values-open/nested-stale-field.reject.prvb:8 P0313: wrong: reports P0312
 values-open/open-at-end-of-borrow.reject.prvb:7 P0306: stopped: P0100 on line 4
-values-open/stale-field.reject.prvb:12 P0313: not yet: a struct or enum with unsupported value parameters
+values-open/stale-field.reject.prvb:12 P0313: not yet: the chapter 13 path cannot compile this program yet: a declaration with a logical or const parameter
 values-open/states-differ-at-join.reject.prvb:7 P0305: wrong: reports P0100
 values-second-class/ref-not-storable.reject.prvb:4 P0217: reported
