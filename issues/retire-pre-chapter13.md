@@ -251,3 +251,26 @@ combined revision before retiring those implementations.
   fresh processes to rebuild the standard library. Stopped those runs
   and restored the field at 47852648. Rerun the library round trip,
   executable sweep and target-width tests on the combined revision.
+- At b74d484d all three driver verdict sweeps and both runtime tests
+  passed, including restated contracts. All seven target tests passed
+  with the final receiver test moved to Chapter 13 at 439b7613. The
+  library round trip also passed. The 32 source execution groups still
+  had one failing generic wrapper.
+- 4887fffd and 9f677b34 preserve bounded snapshots and proof types,
+  use final snapshots in exit contracts and instantiate forwarded
+  logical outputs from the call's selected evidence. All 38 source
+  execution groups through these cases passed in release. A concurrent
+  build picked up the new loop regression with the earlier type checker
+  and failed that test. The matching focused debug run passed both loop
+  tests. Rerun the release suites with all 39 groups at fe3a4650.
+- 5fb511b0 passes negated scalar conditions as checked loop exit proofs
+  when there is no break targeting the loop and no else block. Nested
+  breaks stay local. Compound conditions and calls need separate work.
+  Removed one rejection from the positive gap list pending a full sweep.
+- 0688aaae and 245f3e52 replace the old benchmark generator, bindings
+  and diagnostic Core JSON. Both benchmark shapes round trip and erase.
+  The release small workload passed all eight configurations. C,
+  Cranelift and LLVM each linked both profiles for two generated functions.
+  All four diagnostic examples produced their expected emit-c results.
+  The separate elaboration benchmark needs standard names at resolution.
+  The historical benchmark data uses different workloads.
