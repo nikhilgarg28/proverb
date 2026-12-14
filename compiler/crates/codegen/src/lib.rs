@@ -63,11 +63,17 @@ impl<'p> Interface<'p> {
 /// An immutable runtime program whose interface has passed validation.
 /// A test target owns this between discovery and selection of its roots.
 #[derive(Clone)]
-pub struct VerifiedProgram(std::sync::Arc<Program>);
+pub struct VerifiedProgram {
+    program: std::sync::Arc<Program>,
+    plans: std::sync::Arc<unit::Plans>,
+}
 impl VerifiedProgram {
     pub fn new(program: Program, threads: usize) -> Result<Self> {
         Interface::new(&program, threads)?;
-        Ok(Self(program.into()))
+        Ok(Self {
+            program: program.into(),
+            plans: Default::default(),
+        })
     }
 
     /// Share the previous interface check only for the very same
@@ -78,14 +84,20 @@ impl VerifiedProgram {
         threads: usize,
     ) -> Result<Self> {
         let ir = revision.ir();
-        if !previous.is_some_and(|p| std::sync::Arc::ptr_eq(ir, &p.0)) {
-            Interface::new(ir, threads)?;
+        if let Some(old) = previous.filter(|p| std::sync::Arc::ptr_eq(ir, &p.program)) {
+            return Ok(old.clone());
         }
-        Ok(Self(ir.clone()))
+        Interface::new(ir, threads)?;
+        Ok(Self {
+            program: ir.clone(),
+            plans: Default::default(),
+        })
     }
 
     pub fn interface(&self) -> Interface<'_> {
-        Interface { program: &self.0 }
+        Interface {
+            program: &self.program,
+        }
     }
 }
 

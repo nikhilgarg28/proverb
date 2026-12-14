@@ -67,6 +67,14 @@ request pins the verified revision. Only first demand builds a local
 `UnitPlan` with root signature, locals, imported signatures, types and
 relocations. Instructions remain in the original arena until requested.
 
+The verified revision owns a sparse table of these plans. The first
+request for a function registers a slot and releases the table lock
+before localization. Concurrent requests share the slot. A plan owns
+only the immutable arena and its local information, so retaining the
+plan cannot retain the table. A fresh verified program has its own
+table even if its function numbers or bytes match an earlier program.
+Every new selection checks its own closure, bindings and entry ABI.
+
 A packed unit retains integer widths through 64 bits, including types
 used only by literals. For example, a comparison of two `i16` constants
 can return a Boolean without any `i16` local, argument or result.
