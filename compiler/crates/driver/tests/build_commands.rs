@@ -4968,10 +4968,18 @@ fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
         static LIMIT: u64 = 18446744073709551615u64;
         fn below(x: i8, y: i8) -> bool { x < y }
         fn wide(x: u64) -> bool { x == LIMIT && (x & 255u64) == 255u64 }
+        fn half(x: u32) -> u32 { x / 2u32 }
+        fn rem(x: u32) -> u32 { x % 2u32 }
+        fn shift(x: u32) -> u32 { x >> 1u32 }
+        fn flag(x: u8) -> bool {
+            let (n, overflow) = x.overflowing_add(1u8);
+            overflow && n == 0u8
+        }
         fn hidden() -> bool { 2u16 < 3u16 }
         #[test] fn probe() -> Result<(), u32> {
-            if below(-1i8, 0i8) && wide(18446744073709551615u64) && hidden() {
-                Err(42u32)
+            if below(-1i8, 0i8) && wide(18446744073709551615u64) && hidden()
+                && half(85u32) == shift(85u32) && rem(85u32) == 1u32 && flag(255u8) {
+                Err(half(85u32))
             } else { Err(11u32) }
         }"#,
     );
