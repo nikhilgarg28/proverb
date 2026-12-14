@@ -4655,6 +4655,37 @@ fn chapter13_constructor_facts_require_sameness_across_edits() {
 }
 
 #[test]
+fn chapter13_compound_assignment_evaluates_the_place_once() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::logical::pow2;
+         fn bump(n: u32, h: @(n + 1 < pow2(32))) -> u32 {
+             let mut x = n;
+             x += 1 by h;
+             x
+         }
+         fn main() -> u32 {
+             let mut flag = false;
+             let mut xs = [40u32, 0u32];
+             xs[{ flag = !flag; 0usize }] ^= 2u32;
+             if flag { xs[0] } else { 1 }
+         }",
+    );
+    for backend in backends() {
+        let run = w.run(&[
+            "run",
+            "--chapter13",
+            "--loose",
+            "--backend",
+            backend,
+            "main.prvb",
+        ]);
+        assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    }
+}
+
+#[test]
 fn chapter13_preserves_the_proved_operand_across_comparison_links() {
     let w = Workspace::new();
     w.write(

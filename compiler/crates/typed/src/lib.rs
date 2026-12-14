@@ -695,7 +695,16 @@ pub enum ExprKind {
     },
 
     // Control.
-    /// `place = value`; a compound assignment is written out as one.
+    /// Evaluate the place once, read its value, apply the primitive
+    /// operation and write back to the same place (`ops.by.target`).
+    CompoundAssign {
+        place: Box<Expr>,
+        op: PrimOp,
+        rhs: Box<Expr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<PrimProof>,
+    },
+    /// `place = value`.
     Assign {
         place: Box<Expr>,
         value: Box<Expr>,
