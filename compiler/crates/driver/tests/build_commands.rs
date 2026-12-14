@@ -232,10 +232,10 @@ fn replay_preserves_the_empty_enum_used_by_a_diverging_function() {
             "src/seed.prvb",
             format!("pub fn value() -> u32 {{ {n}u32 }}"),
         );
-        let run = w.run(&["run", "--backend", "cranelift", "--timings"]);
+        let run = w.run(&["run", "--chapter13", "--backend", "cranelift", "--timings"]);
         assert_eq!(run.status.code(), Some(n), "{}", text(&run));
         if n == 42 {
-            assert!(reuse_counts(&run, "lowered-body").0 > 0, "{}", text(&run));
+            assert_reuse(&run, "typed-body", 2, 1);
         }
     }
 }
@@ -2131,7 +2131,7 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     } else {
         "c"
     };
-    let args = ["run", "--backend", backend, "--timings"];
+    let args = ["run", "--chapter13", "--backend", backend, "--timings"];
     let cold = w.run(&args);
     assert_eq!(cold.status.code(), Some(3), "{}", text(&cold));
     assert!(
@@ -2141,51 +2141,47 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     );
     let warm = w.run(&args);
     assert_eq!(warm.status.code(), Some(3), "{}", text(&warm));
-    let log = text(&warm);
-    assert!(
-        log.contains("parse-files                2 reused, 0 recomputed"),
-        "{log}"
-    );
-    assert!(
-        log.contains("frontend                   1 reused, 0 recomputed"),
-        "{log}"
-    );
-    assert!(
-        log.contains("core-check                 3 reused, 0 recomputed"),
-        "{log}"
-    );
+    assert_reuse(&warm, "parse-files", 2, 0);
+    assert_reuse(&warm, "module-signatures", 2, 0);
+    assert_reuse(&warm, "typed-body", 3, 0);
     if backend == "cranelift" {
-        assert_reuse(&warm, "native-object", 2, 0);
+        assert_reuse(&warm, "native-object", 3, 0);
     }
 
     w.write("src/support.prvb", support(7));
     let changed = w.run(&args);
     assert_eq!(changed.status.code(), Some(7), "{}", text(&changed));
-    assert!(
-        text(&changed).contains("core-check                 2 reused, 1 recomputed"),
-        "{}",
-        text(&changed)
-    );
+    assert_reuse(&changed, "typed-body", 2, 1);
     if backend == "cranelift" {
-        assert_reuse(&changed, "native-object", 1, 1);
+        assert_reuse(&changed, "native-object", 2, 1);
         assert_reuse(&changed, "native-functions", 1, 1);
     }
-    let alternate = w.run(&["run", "--backend", backend, "--cfg", "alternate"]);
+    let alternate = w.run(&[
+        "run",
+        "--chapter13",
+        "--backend",
+        backend,
+        "--cfg",
+        "alternate",
+    ]);
     assert_eq!(alternate.status.code(), Some(9), "{}", text(&alternate));
     let restored = w.run(&args);
     assert_eq!(restored.status.code(), Some(7), "{}", text(&restored));
 
+    let mut damaged = 0;
     for context in fs::read_dir(w.0.join("target/proverb-cache/v1")).unwrap() {
-        let frontend = context.unwrap().path().join("frontend.json");
-        fs::write(frontend, "corrupt").unwrap();
+        let bodies = context.unwrap().path().join("typed-body");
+        if bodies.is_dir() {
+            for archive in fs::read_dir(bodies).unwrap() {
+                fs::write(archive.unwrap().path(), "corrupt").unwrap();
+                damaged += 1;
+            }
+        }
     }
+    assert!(damaged > 0);
     let rebuilt = w.run(&args);
     assert_eq!(rebuilt.status.code(), Some(7), "{}", text(&rebuilt));
-    assert!(
-        text(&rebuilt).contains("frontend                   0 reused, 1 recomputed"),
-        "{}",
-        text(&rebuilt)
-    );
+    assert_reuse(&rebuilt, "typed-body", 0, 3);
 }
 
 #[test]
@@ -2205,7 +2201,7 @@ fn warm_signature_edits_recheck_callers_without_rechecking_unrelated_bodies() {
             format!("pub fn value(x: u32) -> u32 needs(@(x != {excluded}u32)) {{ x }}"),
         );
     };
-    let check = || w.run(&["check", "--timings"]);
+    let check = || w.run(&["check", "--chapter13", "--timings"]);
     write_signature(0);
     let cold = success(check());
     let (0, typed) = reuse_counts(&cold, "typed-body") else {
@@ -2217,29 +2213,18 @@ fn warm_signature_edits_recheck_callers_without_rechecking_unrelated_bodies() {
     let revised = success(check());
     assert_reuse(&revised, "module-signatures", modules - 1, 1);
     assert_reuse(&revised, "typed-body", typed - 2, 2);
-    assert_reuse(&revised, "lowered-body", 2, 2);
-    assert!(
-        text(&revised).contains("core-check                 2 reused, 2 recomputed"),
-        "{}",
-        text(&revised)
-    );
-
     write_signature(1);
     let rejected = check();
     assert!(!rejected.status.success(), "{}", text(&rejected));
     assert!(
-        text(&rejected).contains("call of replay::dependency::value"),
+        text(&rejected).contains("error[P0312]") && text(&rejected).contains("dependency::value(1u32)"),
         "{}",
         text(&rejected)
     );
 
     write_signature(2);
     let restored = success(check());
-    assert!(
-        text(&restored).contains("core-check                 4 reused, 0 recomputed"),
-        "{}",
-        text(&restored)
-    );
+    assert_reuse(&restored, "typed-body", typed, 0);
 }
 
 fn assert_reuse(output: &Output, stage: &str, reused: usize, recomputed: usize) {
@@ -2439,14 +2424,23 @@ fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
             ),
         );
     };
-    let build = || w.run(&["build", "--backend", "c", "--timings", "-o", "app"]);
+    let build = || {
+        w.run(&[
+            "build",
+            "--chapter13",
+            "--backend",
+            "c",
+            "--timings",
+            "-o",
+            "app",
+        ])
+    };
     revision("17u32");
     let cold = success(build());
     let (_, typed) = reuse_counts(&cold, "typed-body");
     revision("let a = 17u32; a");
     let warm = success(build());
     assert_reuse(&warm, "typed-body", typed - 1, 1);
-    assert_reuse(&warm, "lowered-body", 3, 1);
     let log = text(&warm);
     assert!(
         log.lines().any(|line| {
@@ -2462,7 +2456,7 @@ fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
     success(build());
     assert_eq!(fs::read(w.0.join("app")).unwrap(), executable);
 
-    let check = || w.run(&["check", "--timings"]);
+    let check = || w.run(&["check", "--chapter13", "--timings"]);
     w.write("src/other.prvb", "pub fn value() -> u32 { 170u32 }");
     let cold = success(check());
     let (modules_already_cached, modules_recomputed) = reuse_counts(&cold, "module-signatures");
