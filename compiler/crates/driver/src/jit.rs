@@ -185,13 +185,10 @@ impl Runner {
                 Ok(())
             })
             .ok()?;
-            let init = if functions.is_empty() {
-                jitter::Initializer::deferred(size, align, move || {
-                    native::image_bytes(&data_item).map_err(anyhow::Error::msg)
-                })
-            } else {
-                jitter::Initializer::new(align, native::image_bytes(&data_item).ok()?, functions)
-            };
+            let mut init = jitter::Initializer::deferred(size, align, move || {
+                native::image_bytes(&data_item).map_err(anyhow::Error::msg)
+            });
+            init.functions = functions;
             data.insert(name, init).is_none().then_some(())
         }) else {
             return Ok(None);
@@ -315,16 +312,19 @@ impl Runner {
             }
             timings.reuse("jitter-plan", reused, demanded - reused);
             let (mut plain, mut ready, mut relocations) = (0usize, 0usize, 0usize);
+            let mut tables_ready = 0;
             for item in self.compiler.data.values() {
                 if item.functions.is_empty() {
                     plain += 1;
                     ready += usize::from(item.is_materialized());
                 } else {
+                    tables_ready += usize::from(item.is_materialized());
                     relocations += item.functions.len();
                 }
             }
             timings.stages.push(serde_json::json!({
                 "stage":"jitter-unit","ms":0.0,"eligible":self.compiler.items.len(),
+                "tables_selected":self.compiler.data.len()-plain, "tables_ready":tables_ready,
                 "plain_selected":plain, "plain_ready":ready, "function_relocations":relocations,
                 "resolved":demanded,"packed_bytes":count(&self.compiler.packed),
                 "decoded_bytes":count(&self.compiler.decoded)

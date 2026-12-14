@@ -167,7 +167,7 @@ impl Pool {
     ) -> Result<Arc<Image>> {
         limits.validate()?;
         let (template, control, linked, timings) = timeout(limits.prepare, async {
-            program.check_initializers().await?;
+            let gates = program.check_initializers().await?;
             for name in roots {
                 program.get(name).await?;
             }
@@ -187,32 +187,9 @@ impl Pool {
                     (Template::Direct(worker), socket)
                 }
             };
-            // Both direct and factory images receive their own declarations.
-            // Only tables need eager relocation. Stream their payloads in the
-            // same key order directly into the image's aligned storage.
-            let layouts: Vec<_> = program
-                .initialized()
-                .iter()
-                .filter(|(_, init)| !init.functions.is_empty())
-                .map(|(name, init)| {
-                    (
-                        crate::Zeroed {
-                            name: name.clone(),
-                            bytes: init.size,
-                            align: init.align,
-                        },
-                        &init.functions,
-                    )
-                })
-                .collect();
-            wire::write(&mut control, &(program.zeroed(), layouts)).await?;
-            for init in program
-                .initialized()
-                .values()
-                .filter(|i| !i.functions.is_empty())
-            {
-                control.write_all(init.bytes()?).await?;
-            }
+            // Prebind unique gate names outside ORC callbacks. Table bytes and
+            // offsets follow the first import, including during promotion.
+            wire::write(&mut control, &(program.zeroed(), gates)).await?;
             let (_, linked, timings) = self
                 .serve(&program, &mut control, Operation::Prelink)
                 .await?;
@@ -262,10 +239,9 @@ impl Pool {
                     let data = program
                         .initialized()
                         .get(&name)
-                        .filter(|i| i.functions.is_empty())
-                        .context("unknown plain image data")?;
+                        .context("unknown image data")?;
                     let bytes = data.bytes()?;
-                    wire::write(socket, &(bytes.len(), data.align)).await?;
+                    wire::write(socket, &(bytes.len(), data.align, &data.functions)).await?;
                     socket.write_all(bytes).await?;
                 }
                 Event::Need(name) => {
