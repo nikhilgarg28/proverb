@@ -167,6 +167,9 @@ pub struct Env {
     /// Implementation members with a restated proof contract.
     #[serde(skip)]
     restated: BTreeSet<String>,
+    /// Interface calls in proof positions, indexed by binder (result last).
+    #[serde(skip)]
+    law_calls: BTreeMap<String, Vec<Option<(String, Vec<c::TmTree>)>>>,
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
     pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
@@ -510,6 +513,7 @@ impl Env {
             impl_members: LayeredMap::new(),
             source_logic: BTreeMap::new(),
             restated: BTreeSet::new(),
+            law_calls: BTreeMap::new(),
             witnesses: LayeredMap::new(),
             fn_proofs: LayeredMap::new(),
             logic_generics: LayeredMap::new(),
@@ -718,6 +722,35 @@ impl Env {
         ) {
             if let Some(i) = build_interface(&mut env, d, &inputs) {
                 env.interfaces.insert(d.path_of(d.path).to_string(), i);
+            }
+        }
+        for &(d, i, tr) in &implementations {
+            if i.type_params.is_empty()
+                && let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait))
+            {
+                let members = &env.impl_members[d.path_of(d.path)];
+                for (law, ty) in &iface.members {
+                    if !iface.laws.contains(law) {
+                        continue;
+                    }
+                    let Some(path) = members.get(law) else {
+                        continue;
+                    };
+                    if !env.source_logic.contains_key(path) || env.restated.contains(path) {
+                        continue;
+                    }
+                    let calls = restate::calls(ty, members);
+                    if calls.iter().all(Option::is_none) {
+                        continue;
+                    }
+                    for (pred, _) in calls.iter().flatten() {
+                        if let Some(request) = env.source_logic.get_mut(pred) {
+                            *request = true;
+                        }
+                    }
+                    env.law_calls.insert(path.clone(), calls);
+                    env.restated.insert(path.clone());
+                }
             }
         }
         // The witness of each implementation of a trait with logical members,
