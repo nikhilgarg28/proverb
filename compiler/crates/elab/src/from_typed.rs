@@ -4711,6 +4711,12 @@ impl<'a> Body<'a> {
                 self.ret(o, ty)?;
             }
         }
+        if self.next_id >= holes::LIMIT {
+            return unsupported(
+                b.node,
+                "too many proof and current-value slots in one function",
+            );
+        }
         let tail = self.seg.tail.take().expect("a body ends");
         Ok((close(mem::take(&mut self.seg.frames), tail), self.prims))
     }
@@ -7507,7 +7513,7 @@ impl<'a> Body<'a> {
         &mut self,
         (g, sig): (String, c::FnSig),
         args: &[t::Expr],
-        proof: Option<&t::Expr>,
+        proof: Option<&t::PrimProof>,
     ) -> R<c::RVal> {
         let proved = !sig.needs.is_empty();
         self.prims.insert(g.clone(), sig);
@@ -7517,18 +7523,20 @@ impl<'a> Body<'a> {
             .map(|o| c::Arg::Val { o })
             .collect();
         // `(e by p)` passes `p`; with no `by` the proof is a hole.
-        let largs = match (proved, proof) {
-            (false, _) => vec![],
-            (true, Some(p)) => vec![c::LArg::Term {
-                t: self.logic_id(p)?,
-            }],
-            (true, None) => {
-                let id = self.next_id;
+        let largs = if proved {
+            let mut hole = |procedure| {
+                let id = holes::request(self.next_id, procedure);
                 self.next_id += 1;
-                vec![c::LArg::Term {
-                    t: c::tree::id(self.st, &c::TmTree::Hole { id }),
-                }]
-            }
+                c::tree::id(self.st, &c::TmTree::Hole { id })
+            };
+            let t = match proof {
+                Some(t::PrimProof::Term(p)) => self.logic_id(p)?,
+                Some(t::PrimProof::By(proc)) => hole(Some(*proc)),
+                None => hole(None),
+            };
+            vec![c::LArg::Term { t }]
+        } else {
+            vec![]
         };
         Ok(c::RVal::Call {
             f: c::Target {
@@ -7980,14 +7988,14 @@ impl<'a> Body<'a> {
                 let Some(prim) = prim_sig(self.st, *op, &ins, &ret) else {
                     return unsupported(e.node, "this operator on these operands");
                 };
-                self.prim_call(prim, args, proof.as_deref())?
+                self.prim_call(prim, args, proof.as_ref())?
             }
-            K::Cast { value } => {
+            K::Cast { value, proof } => {
                 let (from, to) = (self.ty(value)?, self.ty(e)?);
                 let Some(prim) = convert_sig(self.st, &from, &to) else {
                     return unsupported(e.node, "a cast between these types");
                 };
-                self.prim_call(prim, std::slice::from_ref(&**value), None)?
+                self.prim_call(prim, std::slice::from_ref(&**value), proof.as_ref())?
             }
             K::CallPtr { f, args } => c::RVal::CallPtr {
                 o: self.operand(f)?,

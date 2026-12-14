@@ -575,6 +575,22 @@ pub enum Link {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum PrimProof {
+    Term(Box<Expr>),
+    By(Procedure),
+}
+
+/// Select only this procedure for an obligation. Search for an ordinary
+/// proof hole may use more facts than a named procedure admits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Procedure {
+    Compute,
+    Linear,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ExprKind {
     // Values and places.
     Lit(Lit),
@@ -654,7 +670,7 @@ pub enum ExprKind {
         /// The proof of its obligation given with `by` (RFC 0036), role
         /// `Proof`; `None` when it is found (a hole).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        proof: Option<Box<Expr>>,
+        proof: Option<PrimProof>,
     },
 
     // Calls: a method, an overloaded operator and an overloaded form are
@@ -672,6 +688,8 @@ pub enum ExprKind {
     },
     Cast {
         value: Box<Expr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<PrimProof>,
     },
 
     // Control.
@@ -896,9 +914,9 @@ pub enum ExprKind {
         name: String,
         args: Vec<Expr>,
     },
-    /// `prove!(p) by compute` requires a certificate of computation.
+    /// `prove!(p) by procedure` requires that procedure's certificate.
     /// It cannot fall back to the search for an ordinary proof hole.
-    ByCompute(Box<Expr>),
+    ByProcedure(Procedure, Box<Expr>),
 }
 
 /// An entry of a loop's `gives` (`ops.loop.gives`): its proof's type,

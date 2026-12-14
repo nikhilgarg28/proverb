@@ -2633,6 +2633,7 @@ impl<'a> Emit<'a> {
                 let value = n.children().find(|c| !c.is_token()).unwrap();
                 t::ExprKind::Cast {
                     value: Box::new(self.value(value)?),
+                    proof: None,
                 }
             }
             _ => return unsupported(n, format!("this expression ({:?})", n.kind())),
@@ -2739,20 +2740,21 @@ impl<'a> Emit<'a> {
             return unsupported(n, "`by` with a missing part");
         };
         let mut target = self.expr(e)?;
-        match p.kind() {
-            K::Hole => return Ok(target),
-            K::ComputeProof => return unsupported(p, "a proof by a named procedure"),
-            _ => {}
+        if p.kind() == K::Hole {
+            return Ok(target);
         }
-        // the operation `p` proves, through parentheses
-        let was = std::mem::replace(&mut self.logic, true);
-        let proof = self.term(p);
-        self.logic = was;
-        let proof = proof?;
-        match &mut target.kind {
-            t::ExprKind::Prim { proof: slot, .. } => *slot = Some(Box::new(proof)),
-            _ => return unsupported(n, "a proof given with `by` to this operation"),
-        }
+        let (t::ExprKind::Prim { proof, .. } | t::ExprKind::Cast { proof, .. }) = &mut target.kind
+        else {
+            return unsupported(n, "a proof given with `by` to this operation");
+        };
+        *proof = Some(if p.kind() == K::ComputeProof {
+            t::PrimProof::By(self.procedure(p)?)
+        } else {
+            let was = std::mem::replace(&mut self.logic, true);
+            let term = self.term(p);
+            self.logic = was;
+            t::PrimProof::Term(Box::new(term?))
+        });
         Ok(target)
     }
 

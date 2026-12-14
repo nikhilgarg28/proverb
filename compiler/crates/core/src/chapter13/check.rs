@@ -285,6 +285,9 @@ impl StaticReads {
 /// admitted logic already invalidate the enclosing declaration environment.
 /// Initializers can change independently, so record each lookup by name.
 pub struct SearchContext<'a, 'p> {
+    /// The elaborator's opaque identifier for a single hole. For a
+    /// compound term, `complete` can inspect the holes in the term.
+    pub hole: Option<u32>,
     pub kernel: &'a Kernel<'p>,
     reads: &'a mut StaticReads,
 }
@@ -414,7 +417,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     fn term_here(&mut self, s: &State, t: &Tm, a: &LogicalTy) -> Chk<Tm> {
         let vs = self.nows_here(s, t.holes(self.st))?;
         let t = t.fill(self.st, &vs);
-        let context = SearchContext {
+        let mut context = SearchContext {
+            hole: None,
             kernel: self.k,
             reads: &mut self.reads,
         };
@@ -450,6 +454,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         if let Some((_, p)) = self.fills.iter().find(|(i, _)| *i == id) {
             return Ok(*p);
         }
+        context.hole = Some(id);
         let found = self
             .search
             .and_then(|f| f.solve(context, self.st, &s.logic, a));

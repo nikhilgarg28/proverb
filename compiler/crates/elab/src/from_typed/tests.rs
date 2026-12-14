@@ -2936,7 +2936,7 @@ fn cast_fn(from: t::IntTy, to: t::IntTy, bound: Option<u64>) -> t::TypedDecl {
         (b.local("h", h_ty), h_ty)
     });
     let value = Box::new(b.copy(x));
-    let tail = b.e(to, K::Cast { value });
+    let tail = b.e(to, K::Cast { value, proof: None });
     let body = b.block(to, vec![], Some(tail));
     let mut d = b.func("app::cast", vec![(x, t::Mode::Val)], to, body);
     if let Some((h, h_ty)) = need {
