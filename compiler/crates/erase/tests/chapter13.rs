@@ -47,7 +47,7 @@ struct Coverage {
 /// Exercise the publication boundary on the same accepted programs as
 /// batch erasure. Ineligible closures stay on the AOT path. Once a closure
 /// qualifies, every selected body must materialize, even on an untaken path.
-fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<(), String> {
+fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<Vec<Vec<u8>>, String> {
     use proverb_codegen::{Options, PreparationError, Prepared, UnitRequest, VerifiedProgram};
 
     let verified = VerifiedProgram::new(ir, 1)?;
@@ -58,27 +58,30 @@ fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<(),
         .iter()
         .position(|f| f.name == "main" && f.params.is_empty() && f.body.is_some())
     else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let options = Options::model_memory();
     let input = match Prepared::for_roots(interface, &options, &[main]) {
         Ok(input) => input,
         Err(PreparationError::MissingBinding(_)) => {
             totals.unbound += 1;
-            return Ok(());
+            return Ok(Vec::new());
         }
         Err(e) => return Err(e.to_string()),
     };
     let Some(requests) = UnitRequest::selected(&verified, &input) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     assert_eq!(requests.len(), input.emitted_functions().count());
+    let mut packed = Vec::new();
     for request in &requests {
         let name = &request.function().name;
         let plan = request
             .plan()
             .ok_or_else(|| format!("cannot localize {name}"))?;
-        let unit = plan.unpack(&plan.pack()?)?;
+        let bytes = plan.pack()?;
+        let unit = plan.unpack(&bytes)?;
+        packed.push(bytes);
         let p = unit.program();
         assert_eq!(p.functions[0].name, *name);
         assert!(
@@ -90,7 +93,8 @@ fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<(),
     }
     totals.eligible += 1;
     totals.units += requests.len();
-    Ok(())
+    packed.sort_unstable();
+    Ok(packed)
 }
 
 #[test]
@@ -100,7 +104,7 @@ fn every_accepted_program_erases_to_verified_ir() {
     assert!(count >= 50, "only {count} programs");
     let mut failures = vec![];
     let mut coverage = [Coverage::default(); 3];
-    use proverb_erase::chapter13::{Specialization, erase_with};
+    use proverb_erase::chapter13::{Erasure, Specialization};
     for (mut st, name, program) in cases {
         let checked = Checked13::new(&mut st, &program).unwrap_or_else(|e| panic!("{name}: {e}"));
         for (totals, policy) in coverage.iter_mut().zip([
@@ -108,13 +112,27 @@ fn every_accepted_program_erases_to_verified_ir() {
             Specialization::AlwaysShare,
             Specialization::Threshold(3),
         ]) {
-            match erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1) {
-                Ok(ir) => {
-                    if let Err(e) = verify_units(ir, totals) {
-                        failures.push(format!("{name} ({policy:?}): verifier: {e}"));
+            let result = (|| -> Result<(), String> {
+                let plan = Erasure::new(&checked, proverb_target::Target::LITTLE_64, policy)
+                    .map_err(|e| e.to_string())?;
+                let eager = verify_units(plan.collect(1).map_err(|e| e.to_string())?, totals)?;
+                if let Some(root) = plan.root("main") {
+                    let projected = root.collect(2).map_err(|e| e.to_string())?;
+                    let demand = verify_units(projected, &mut Coverage::default())?;
+                    if eager != demand {
+                        return Err(format!(
+                            "packed units differ ({} eager, {} demand)",
+                            eager.len(),
+                            demand.len()
+                        ));
                     }
+                } else if !eager.is_empty() {
+                    return Err("missing main request".into());
                 }
-                Err(e) => failures.push(format!("{name} ({policy:?}): {e}")),
+                Ok(())
+            })();
+            if let Err(e) = result {
+                failures.push(format!("{name} ({policy:?}): {e}"));
             }
         }
     }

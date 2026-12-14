@@ -47,43 +47,61 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) ->
 pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Result<Program> {
     link_with(
         cx,
+        Roots::All,
         threads.into(),
         |inst| lower_one(cx, policy, &inst).map(|l| (l, ())),
         |_, _| {},
     )
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Roots<'a> {
+    All,
+    One(&'a Instance),
+}
+
+enum DataSlot {
+    Source(usize),
+    Table(Recipe),
+}
+
 /// The collector determines discovery, relocation and diagnostic order.
 /// A live producer may retain a private copy before local slots are patched.
 pub(super) fn link_with<M: Send>(
     cx: &Cx<'_>,
+    roots: Roots<'_>,
     plan: c::check::BodySchedule<'_>,
     produce: impl Fn(Instance) -> Result<(Lowered, M)> + Sync,
     mut retain: impl FnMut(M, Relocations),
 ) -> Result<Program> {
     let mut instances: Vec<Instance> = vec![];
     let mut ids: FxMap<InstanceKey, usize> = FxMap::default();
-    for (name, sig) in &cx.p.fns {
-        if sig.erased || sig.intrinsic.is_some() || !sig.type_params.is_empty() {
-            continue;
+    if let Roots::One(root) = roots {
+        ids.insert(root.key.clone(), 0);
+        instances.push(root.clone());
+    } else {
+        for (name, sig) in &cx.p.fns {
+            let Some(instance) = Instance::root(name, sig) else {
+                continue;
+            };
+            if ids.insert(instance.key.clone(), instances.len()).is_some() {
+                return Err(unsupported("two functions of one name"));
+            }
+            instances.push(instance);
         }
-        let key = InstanceKey::root(name);
-        if ids.insert(key.clone(), instances.len()).is_some() {
-            return Err(unsupported("two functions of one name"));
-        }
-        instances.push(Instance {
-            name: name.clone(),
-            types: vec![],
-            key,
-        });
     }
     let mut types = Types::new(cx);
     // Preserve diagnostic precedence. Discovery failures precede any
     // relocation failure, even as we overlap the two.
     let mut link_error = None;
-    // One address space, with source statics reserved in declaration order.
-    // Their initializers are still checked after function discovery.
-    let mut data: Vec<Option<Recipe>> = cx.statics.iter().map(|_| None).collect();
+    // Batch linking reserves all source statics in declaration order.
+    // A rooted request shares one dense space for reachable definitions,
+    // including tables, without gaps for unreferenced source statics.
+    let mut data = match roots {
+        Roots::All => (0..cx.statics.len()).map(DataSlot::Source).collect(),
+        Roots::One(_) => Vec::new(),
+    };
+    let mut sources = FxMap::default();
     // Compare complete bounds within a receiver/trait bucket. Printed names
     // omit logical indices and are not evidence of equal declarations.
     type TableSlots = FxMap<(RTy, Option<String>), Vec<(Table, usize)>>;
@@ -128,7 +146,7 @@ pub(super) fn link_with<M: Send>(
                     recipe.imports = Vec::new();
                     let slot = data.len();
                     bucket.push((table.clone(), slot));
-                    data.push(Some(recipe));
+                    data.push(DataSlot::Table(recipe));
                     slot
                 };
                 table_map.push(slot);
@@ -140,7 +158,15 @@ pub(super) fn link_with<M: Send>(
                         .generated_symbols
                         .insert(types.program.functions.len(), symbol);
                 }
-                match types.function(l, map, &table_map) {
+                let source_slot = |id| match roots {
+                    Roots::All => id,
+                    Roots::One(_) => *sources.entry(id).or_insert_with(|| {
+                        let slot = data.len();
+                        data.push(DataSlot::Source(id));
+                        slot
+                    }),
+                };
+                match types.function(l, map, &table_map, source_slot) {
                     Ok((f, slots)) => {
                         retain(metadata, slots);
                         types.program.functions.push(f);
@@ -154,10 +180,10 @@ pub(super) fn link_with<M: Send>(
     if let Some(e) = link_error {
         return Err(e);
     }
-    for (i, recipe) in data.into_iter().enumerate() {
-        let recipe = match recipe {
-            Some(recipe) => recipe,
-            None => data::source(&cx.statics[i])?,
+    for slot in data {
+        let recipe = match slot {
+            DataSlot::Table(recipe) => recipe,
+            DataSlot::Source(i) => data::source(&cx.statics[i])?,
         };
         let mut item = recipe.item;
         item.ty = types.runtime(&recipe.types[item.ty.0])?;
@@ -534,13 +560,14 @@ impl<'a, 'p> Types<'a, 'p> {
         l: Lowered,
         callees: Vec<usize>,
         tables: &[usize],
+        mut source_slot: impl FnMut(usize) -> usize,
     ) -> Result<(Function, Relocations)> {
         use super::body::Data;
         let data: Vec<_> = l
             .data
             .iter()
             .map(|item| match item {
-                Data::Static(name) => self.cx.static_ids[name.as_str()],
+                Data::Static(name) => source_slot(self.cx.static_ids[name.as_str()]),
                 Data::Table(k) => tables[*k],
             })
             .collect();
