@@ -279,12 +279,13 @@ impl Runner {
                 count(&stats.emits),
             );
             timings.reuse("jitter-ir", count(&stats.ir_hits), count(&stats.compiles));
-            let demanded = self
-                .compiler
-                .items
-                .values()
-                .filter(|i| i.request.is_materialized())
-                .count();
+            let mut demanded = 0;
+            let mut reused = 0;
+            for item in self.compiler.items.values() {
+                demanded += usize::from(item.request.is_materialized());
+                reused += usize::from(item.request.reused_plan());
+            }
+            timings.reuse("jitter-plan", reused, demanded - reused);
             timings.stages.push(serde_json::json!({
                 "stage":"jitter-unit","ms":0.0,"eligible":self.compiler.items.len(),
                 "resolved":demanded,"packed_bytes":count(&self.compiler.packed),
