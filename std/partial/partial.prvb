@@ -60,7 +60,7 @@ impl<T: ?Discard> Slot<T> {
 
     pub fn get(&self) -> (v: &T)
         needs(@(matches!(self, Slot::Full(_))))
-        gives(@(self === Slot::Full(v)))
+        gives(@(self === Slot::Full(v)), @(snap!(self) === Slot::Full(snap!(v))))
     {
         match &self { Slot::Full(x) => x, Slot::Empty => unreachable(_) }
     }
@@ -68,7 +68,9 @@ impl<T: ?Discard> Slot<T> {
     pub fn get_mut(&mut self) -> (v: &mut T)
         needs(@(matches!(self, Slot::Full(_))))
         gives(@(self === Slot::Full(v)), @(matches!(final!(self), Slot::Full(_))),
-              @(final!(self) === Slot::Full(final!(v))))
+              @(final!(self) === Slot::Full(final!(v))),
+              @(snap!(self) === Slot::Full(snap!(v))),
+              @(snap!(final!(self)) === Slot::Full(snap!(final!(v)))))
     { match &mut self { Slot::Full(x) => x, Slot::Empty => unreachable(_) } }
 }
 

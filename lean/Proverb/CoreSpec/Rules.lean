@@ -207,6 +207,22 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
       ApartAll K S.logic (used ++ lused) us → PermsApart pu →
       Passes S f args largs us fs σ2 S2 (ws ++ lws) (used ++ lused) pu
 
+/-- Uses participate in the call's overlap check. Only the borrowed
+arguments, including each part of a tuple, stay held by the result
+(core.check.accessor). A copied value is read at the call. Its source
+is not one of the roots of a returned place (fn.accessor.origin).
+The remaining uses come from logical place arguments. -/
+def heldArguments : List (Arg Tm LT) → List (RPlace Tm × Mode) → List (RPlace Tm × Mode)
+  | [], used => used.filter (·.2 ≠ .val)
+  | .val (.copy _) :: args, used
+  | .val (.move _) :: args, used => heldArguments args used.tail
+  | .val _ :: args, used => heldArguments args used
+  | .shr _ :: args, used
+  | .mut _ :: args, used => used.take 1 ++ heldArguments args used.tail
+  | .shrs ps :: args, used
+  | .muts ps :: args, used =>
+    used.take ps.length ++ heldArguments args (used.drop ps.length)
+
 /-- The arguments of a `jump`, `continue`, `break` or `return` against
 logical parameters: terms checked by the kernel, permissions passed by value
 and never pinned (`core.check.join`, `core.check.return`,
@@ -1180,7 +1196,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
           locals := S3.locals ++ [(x, yieldedLocal K σ cs es)]
           holds := S3.holds ++
             [{ name := x
-               held := used.filter (·.2 ≠ .val)
+               held := heldArguments args used
                perms := pu.filter (·.2 ≠ .val)
                kind := .accessor σ' (fs.gives.filter fun g => K.mentionsFinal g.2) ws fs.result }] }
         s →

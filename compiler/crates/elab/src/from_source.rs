@@ -1380,6 +1380,11 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
                     "std::mem::HeapDeed"
                         | "std::mem::Storage"
                         | "std::mem::storage_mut"
+                        | "std::mem::storage_ref"
+                        | "std::mem::read_slot"
+                        | "std::mem::edit_slot"
+                        | "std::partial::Slot::get"
+                        | "std::partial::Slot::get_mut"
                         | "std::mem::Frac"
                         | "std::mem::Frac::half"
                         | "std::mem::whole_share"
@@ -1397,6 +1402,9 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
             ("empty", Rule::ElabHole),
             ("stale", Rule::ElabHole),
             ("overlap", Rule::CheckHold),
+            ("hole_read", Rule::ElabHole),
+            ("edit_stale", Rule::ElabHole),
+            ("half_edit", Rule::CheckCall),
         ] {
             let path = format!("std::mem::probe_{name}");
             declarations.push(

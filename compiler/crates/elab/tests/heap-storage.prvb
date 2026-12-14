@@ -29,3 +29,18 @@ fn probe_overlap(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1), v: u32)
     storage_mut<u32>(p,&mut s).write(v);
     slot.write(v);
 }
+
+fn probe_hole_read<f: Frac>(p: Ptr<u32>, s: &Storage<u32>(p.addr, f)) -> u32 {
+    read_slot<u32, f>(p, &s)
+}
+
+fn probe_edit_stale(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1), v: u32)
+    needs(@(matches!(s.state, Slot::Full(_))))
+    gives(@(final!(s).state === s.state)) {
+    edit_slot<u32>(p, &mut s) = v;
+}
+
+fn probe_half_edit(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, Frac::half()), v: u32)
+    needs(@(matches!(s.state, Slot::Full(_)))) {
+    edit_slot<u32>(p, &mut s) = v;
+}

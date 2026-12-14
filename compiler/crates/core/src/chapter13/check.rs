@@ -236,6 +236,31 @@ fn perm_finals(s: &State) -> Vec<(String, Tm)> {
 type Uses = Vec<(RPlace, Mode)>;
 type Writes = Vec<(RPlace, Tm)>;
 
+/// Uses of a copied value count for overlap at the call only.
+/// ArgsOk records one use for each copy or move and each borrowed
+/// place, including each component of a tuple. The remaining entries
+/// are the places used by logical arguments (CoreSpec.heldArguments).
+fn held_arguments(args: &[Arg], mut used: Uses) -> Uses {
+    let mut args = args.iter();
+    let mut parts = 0;
+    used.retain(|(_, mode)| {
+        while parts == 0 {
+            match args.next() {
+                Some(Arg::Val {
+                    o: Operand::Copy { .. } | Operand::Move { .. },
+                }) => return false,
+                Some(Arg::Val { .. }) => continue,
+                Some(Arg::Shr { .. } | Arg::Mut { .. }) => return true,
+                Some(Arg::Shrs { ps } | Arg::Muts { ps }) => parts = ps.len(),
+                None => return *mode != Mode::Val,
+            }
+        }
+        parts -= 1;
+        true
+    });
+    used
+}
+
 /// The checker of one function: the kernel instance, the next fresh name,
 /// and for each join point being checked the locals found to differ at a
 /// jump to it (newest first).
@@ -4406,7 +4431,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 s3.locals
                     .push((x.clone(), self.yielded_local(&inst, cs, &es)));
                 s3.holds.push(Hold {
-                    held: used.into_iter().filter(|e| e.1 != Mode::Val).collect(),
+                    held: held_arguments(args, used),
                     perms: pu.into_iter().filter(|e| e.1 != Mode::Val).collect(),
                     kind: HoldKind::Accessor {
                         inst: inst2,

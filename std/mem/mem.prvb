@@ -82,7 +82,7 @@ perm Storage<T: ?Discard>(id: CellId, a: Addr, f: Frac) {
 #[attr(Lang { item: "mem.storage_ref" })]
 trusted "Lend the exact stored slot for the duration of the shared heap deed borrow"
 fn storage_ref<T: ?Discard, f: Frac>(p: Ptr<T>, s: &Storage<T>(p.addr, f)) -> (r: &Slot<T>)
-    gives(@(snap!(r) === s.state));
+    gives(@(snap!(r) === s.state), @(s.state === snap!(r)));
 
 #[attr(Lang { item: "mem.storage_mut" })]
 trusted "Lend the exact stored slot exclusively and restore the returned slot to the same cell"
@@ -103,6 +103,20 @@ fn take_slot<T: ?Discard>(p: Ptr<T>, s: &mut Storage<T>(p.addr, 1)) -> (value: T
 {
     storage_mut<T>(p, &mut s).take()
 }
+
+// The returned loan is rooted in s. The pointer is a copy used
+// to locate the cell. Only a whole share can return a mutable loan.
+fn read_slot<T: ?Discard, f: Frac>(p: Ptr<T>, s: &Storage<T>(p.addr, f)) -> (r: &T)
+    needs(@(matches!(s.state, Slot::Full(_))))
+    gives(@(s.state === Slot::Full(snap!(r))))
+{ storage_ref<T, f>(p, &s).get() }
+
+fn edit_slot<T: ?Discard>(p: Ptr<T>, s: &mut Storage<T>(p.addr, 1)) -> (r: &mut T)
+    needs(@(matches!(s.state, Slot::Full(_))))
+    gives(@(s.state === Slot::Full(snap!(r))),
+          @(matches!(final!(s).state, Slot::Full(_))),
+          @(final!(s).state === Slot::Full(snap!(final!(r)))))
+{ storage_mut<T>(p, &mut s).get_mut() }
 
 // The ledger operations of RFC 0076. The same description function
 // determines the stake before and after an update. These helpers

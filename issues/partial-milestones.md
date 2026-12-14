@@ -234,7 +234,7 @@ conversion. The caller cannot supply a representation witness.
 - [x] Seal the single-cell heap deed and check the two private
   accessors against Storage. Verify generic write and take with exact
   snapshots and exercise the actual pointer on all three backends.
-- [ ] Check shared and exclusive payload access through the borrowed
+- [x] Check shared and exclusive payload access through the borrowed
   slot, including forwarding a loan through a copied pointer.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
@@ -1709,3 +1709,29 @@ full tag, retaining stale evidence and overlapping two exclusive loans.
 The private permission is an abstract interface to the modeled heap.
 Linking this interface to allocation and to the agreement proof needed
 by implicit public contracts remains open.
+
+### Returning payload loans
+
+The Lean and Rust checkers count a copy as a read when checking the
+arguments at a call. Only the places borrowed by the accessor and the
+corresponding logical arguments remain held afterwards. The paired
+Core cases forward the same shared result through a copied local and
+a borrowed parameter, then swap the arguments. Lean accepts the first
+and rejects the second at `core.check.accessor-def`.
+
+The generic private `read_slot` and `edit_slot` borrow the payload of
+a full slot. The exclusive contract restores its full tag and the
+exact replacement snapshot. The guarded three-backend test now reads,
+edits and takes the replacement in each of the 1,200 cycles. Separate
+checks reject a read without fullness, an edit on a half share and a
+stale snapshot after editing. These checks use explicit permission
+parameters. Integration with the public permission contracts is open.
+
+For the preceding change to exact write and take snapshots, ten
+alternating single-threaded object builds of `perf/partial/borrowed.prvb`
+recomputed 225 native functions in both builds. Median process CPU time
+was 5.48 s before and 5.43 s after. Wall times on the shared host were
+5.70 s and 6.03 s. All 48 release open and finish comparisons and
+3,200 placement calls passed. The direct and public filling code
+hashes were unchanged on both native backends. Cranelift still emitted
+different code for the public loop and its direct control.

@@ -1837,7 +1837,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         locals := S3.locals ++ [(x, yieldedLocal K σ cs es)]
         holds := S3.holds ++
           [{ name := x
-             held := used.filter (·.2 ≠ .val)
+             held := heldArguments as used
              perms := pu.filter (·.2 ≠ .val)
              kind := .accessor σ' (fs.gives.filter fun g => K.mentionsFinal g.2) ws fs.result }] }
       s

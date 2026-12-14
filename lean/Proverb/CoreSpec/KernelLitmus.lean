@@ -3084,6 +3084,23 @@ def unionCases : List TraitCase :=
         (.assign (loc "u") (.call { callee := .fn "drop", types := [slot (.param "T")] } [.val (.move (loc "s"))] [] [] [])
           (.ret (.const .unit) [])))) "core.ctx.drop" ]
 
+/-- A copied argument is a read at the call. The loan comes from
+the other argument. Switching them would lend a local. -/
+def accessorCopyCases : List TraitCase :=
+  let borrow : Sig := { params := [("byValue", .val, .bool), ("place", .shr, .bool)]
+                        ret := .places [(false, .bool)] }
+  let wrapper : Sig := { params := [("x", .val, .bool), ("v", .shr, .bool)]
+                         ret := .places [(false, .bool)] }
+  let call := fun val src =>
+    Stmt.holdCall "held" { callee := .fn "borrow" }
+      [.val (.copy (loc val)), .shr (loc src)] [] [] [] (.retPlaces [loc "held"] [])
+  let scenario := fun name val src expect => ({
+    name, impls := [], fns := [("borrow", borrow)]
+    bodies := [("borrow", .retPlaces [loc "place"] [])]
+    sig := wrapper, body := call val src, expect } : TraitCase)
+  [scenario "a copy does not root the returned place" "x" "v" "ok",
+   scenario "the borrowed argument must itself be rooted" "v" "x" "core.check.accessor-def"]
+
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
@@ -3105,6 +3122,7 @@ def programs (base : Program) : List (String × Program) :=
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
   replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++
+  accessorCopyCases.map (fun t => (s!"accessor arguments, {t.name}", traitProgram P t)) ++
   unionCases.map fun t => (s!"unions, {t.name}", traitProgram P t)
 
 /-- Each fill case as a program of its own, its function `main`. -/

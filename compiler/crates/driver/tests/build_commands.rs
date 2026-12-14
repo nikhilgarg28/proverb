@@ -11513,9 +11513,14 @@ fn store_number(p: Ptr<u32>, v: u32, s: &mut Storage<u32>(p.addr, 1))
     needs(@(matches!(s.state, Slot::Empty)))
 { write_slot<u32>(p, v, &mut s); }
 
-fn load_number(p: Ptr<u32>, s: &Storage<u32>(p.addr, 1)) -> u32
+fn load_number<f: Frac>(p: Ptr<u32>, s: &Storage<u32>(p.addr, f)) -> u32
     needs(@(matches!(s.state, Slot::Full(_))))
-{ storage_ref<u32, whole_share()>(p, &s).get() }
+{ read_slot<u32, f>(p, &s) }
+
+fn edit_number(p: Ptr<u32>, v: u32, s: &mut Storage<u32>(p.addr, 1))
+    needs(@(matches!(s.state, Slot::Full(_))))
+    gives(@(final!(s).state === Slot::Full(snap!(v))))
+{ edit_slot<u32>(p, &mut s) = v; }
 
 fn take_number(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1)) -> u32
     needs(@(matches!(s.state, Slot::Full(_))))
@@ -11524,6 +11529,11 @@ fn take_number(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1)) -> u32
     );
     let resolved = proverb_resolve::resolve(packages);
     let checked = proverb_types::check_with_locals(&resolved, 1);
+    for (file, info) in resolved.world.files.iter().zip(&checked.files) {
+        if file.text.contains("mem.heap_deed") {
+            assert!(info.diags.is_empty(), "{:?}", info.diags);
+        }
+    }
     let mut st = c::new_store();
     let env = from_source::std_env(&mut st, &resolved, &checked, 64).unwrap();
     let declarations = proverb_types::typed_out::emit_std_named(&resolved, &checked)
@@ -11540,6 +11550,10 @@ fn take_number(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1)) -> u32
                     | "std::mem::storage_mut"
                     | "std::mem::write_slot"
                     | "std::mem::take_slot"
+                    | "std::mem::read_slot"
+                    | "std::mem::edit_slot"
+                    | "std::mem::edit_number"
+                    | "std::partial::Slot::get_mut"
                     | "std::partial::Slot"
                     | "std::partial::Slot::write"
                     | "std::partial::Slot::take"
@@ -11574,6 +11588,7 @@ fn take_number(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1)) -> u32
                 .unwrap()
         };
         let (store, load, take) = (id("store_number"), id("load_number"), id("take_number"));
+        let edit = id("edit_number");
         let u = ir.functions[load].result;
         let pointer = ir.functions[store].locals[ir.functions[store].params[0].local.0].ty;
         let mut intern = |ty: Type| {
@@ -11606,6 +11621,10 @@ fn take_number(p: Ptr<u32>, s: &mut Storage<u32>(p.addr, 1)) -> u32
                 Value::Call(store, vec![ptr(), Arg::Value(Operand::Read(l(0)))]),
             ),
             Stmt::Assign(l(4), Value::Call(load, vec![ptr()])),
+            Stmt::Assign(
+                l(3),
+                Value::Call(edit, vec![ptr(), Arg::Value(Operand::U32(1234567))]),
+            ),
             Stmt::Assign(l(5), Value::Call(take, vec![ptr()])),
         ];
         for (place, expected) in [
@@ -11641,7 +11660,7 @@ extern uint32_t test_cell(uint32_t);
 int main(void) {
     for (uint32_t i=0; i<100; ++i) {
         uint32_t v = i * 2654435761u;
-        if (test_cell(v)!=v) return 1;
+        if (test_cell(v)!=1234567u) return 1;
     }
     return 0;
 }
