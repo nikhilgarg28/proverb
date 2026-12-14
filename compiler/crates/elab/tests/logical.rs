@@ -6251,25 +6251,8 @@ pub logic fn relay<T:?Discard+Bound>(n:Nat)->@(n === n) { <T as Bound>::law(n) }
 }
 
 #[test]
-fn logical_defaults_reject_cycles_through_helpers_at_declaration() {
+fn higher_order_helper_calls_are_not_assumed_to_be_cycles() {
     let source = "trait Bad { logic fn law(n:Nat)->@(n === n) { helper<Self>(n) } } logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { <T as Bad>::law(n) }";
-    for suffix in [
-        "",
-        "struct S {} impl Bad for S { logic fn law(n:Nat)->@(n === n) { _ } }",
-    ] {
-        let (core, diagnostics) = elaborate(&format!("{source} {suffix}"));
-        assert_eq!(core.diags.len(), 1, "{diagnostics}");
-        assert!(diagnostics.contains("P0312"), "{diagnostics}");
-        assert!(
-            diagnostics.contains("logical defaults call themselves through helpers"),
-            "{diagnostics}"
-        );
-        assert!(
-            diagnostics.contains("helpers carrying the same source type: helper"),
-            "{diagnostics}"
-        );
-        assert!(core.program.logical_definitions.is_empty());
-    }
     for invocation in ["{ let f=T::law; f(n) }", "{ let unused=T::law; _ }"] {
         let (_, diagnostics) = elaborate(&source.replace("<T as Bad>::law(n)", invocation));
         assert!(diagnostics.contains("P0300"), "{diagnostics}");
@@ -6278,41 +6261,7 @@ fn logical_defaults_reject_cycles_through_helpers_at_declaration() {
 }
 
 #[test]
-fn logical_helper_cycles_preserve_actual_type_arguments() {
-    // Same finite substitutions as the independent native reference. Concrete
-    // S and abstract Self have equal models here; source identity must survive.
-    for first in 0..4 {
-        for second in 0..4 {
-            let actual = |i| if first & (1 << i) != 0 { "Self" } else { "S" };
-            let param = |i| if i == 0 { "A" } else { "B" };
-            let source=format!("trait Good {{ logic fn law(n:Nat)->@(n === n) {{ relay<{},{}>(n) }} }}
-                struct S {{}} impl Good for S {{ logic fn law(n:Nat)->@(n === n) {{ _ }} }}
-                logic fn relay<A:?Discard+Good,B:?Discard+Good>(n:Nat)->@(n === n) {{ forward<{},{}>(n) }}
-                logic fn forward<A:?Discard+Good,B:?Discard+Good>(n:Nat)->@(n === n) {{ B::law(n) }}",
-                actual(0),actual(1),param(second%2),param(second/2));
-            let (core, diagnostics) = elaborate(&source);
-            if first & (1 << (second / 2)) != 0 {
-                assert_eq!(core.diags.len(), 1, "{first}/{second}: {diagnostics}");
-                assert!(
-                    diagnostics.contains("P0312"),
-                    "{first}/{second}: {diagnostics}"
-                );
-                assert!(diagnostics.contains("relay, forward"), "{diagnostics}");
-            } else {
-                assert!(diagnostics.is_empty(), "{first}/{second}: {diagnostics}");
-                proverb_core::check_program(&core.program).unwrap();
-            }
-        }
-    }
-}
-
-#[test]
-fn logical_helper_required_member_and_constructed_receiver_break_the_cycle() {
-    let (core, diagnostics) = elaborate(
-        "trait Good { logic fn base(n:Nat)->@(n === n); logic fn law(n:Nat)->@(n === n) { helper<Self>(n) } } logic fn helper<T:?Discard+Good>(n:Nat)->@(n === n) { T::base(n) }",
-    );
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&core.program).unwrap();
+fn a_constructed_receiver_is_not_a_default_cycle() {
     // This nominal wrapper is not Self. Its model elaboration is a separate,
     // explicitly retained P3 gap; do not invent a declaration recursion error.
     let (_, diagnostics) = elaborate(

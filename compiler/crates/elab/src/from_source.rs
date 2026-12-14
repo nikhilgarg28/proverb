@@ -977,6 +977,70 @@ logic fn test(n: Nat) -> @(<u32 as Family>::lift(n) === <u32 as Family>::lift(n)
     }
 
     #[test]
+    fn logical_defaults_only_require_the_fields_used_by_a_proof_helper() {
+        let good = r#"
+trait Good {
+    logic fn base(n: Nat) -> @(n === n);
+    logic fn law(n: Nat) -> @(n === n) { helper<Self>(n) }
+}
+logic fn helper<T: ?Discard + Good>(n: Nat) -> @(n === n) {
+    T::base(n)
+}
+"#;
+        check_example(good).unwrap();
+        let bad = good.replace("T::base(n)", "T::law(n)");
+        assert!(rejected_default(&bad).contains("helper"));
+        let qualified = r#"
+trait Bad { logic fn law(n:Nat)->@(n === n) { helper<Self>(n) } }
+logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { <T as Bad>::law(n) }
+"#;
+        for suffix in [
+            "",
+            "struct S {} impl Bad for S { logic fn law(n:Nat)->@(n === n) { _ } }",
+        ] {
+            assert!(rejected_default(&format!("{qualified} {suffix}")).contains("helper"));
+        }
+        let wrong = good.replace("law(n: Nat) -> @(n === n)", "law(n: Nat) -> @(n === 0)");
+        assert!(check_example(&wrong).is_err());
+    }
+
+    fn rejected_default(text: &str) -> String {
+        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let own = own_trees(&resolved, &checked).expect("typed trees");
+        let st = &mut c::new_store();
+        let env = Env::empty(64).source(&own).with(st, &own);
+        let error = elaborate_program_with_origins(st, &env, &own).unwrap_err();
+        let diagnostic = error.diagnostic.expect(error.construct);
+        assert_eq!(diagnostic.code, 312);
+        diagnostic.help
+    }
+
+    #[test]
+    fn logical_defaults_follow_helper_type_arguments() {
+        // Same finite substitutions as the independent native reference. Concrete
+        // S and abstract Self have equal models here; source identity must survive.
+        for first in 0..4 {
+            for second in 0..4 {
+                let actual = |i| if first & (1 << i) != 0 { "Self" } else { "S" };
+                let param = |i| if i == 0 { "A" } else { "B" };
+                let source=format!("trait Good {{ logic fn law(n:Nat)->@(n === n) {{ relay<{},{}>(n) }} }}
+                struct S {{}} impl Good for S {{ logic fn law(n:Nat)->@(n === n) {{ _ }} }}
+                logic fn relay<A:?Discard+Good,B:?Discard+Good>(n:Nat)->@(n === n) {{ forward<{},{}>(n) }}
+                logic fn forward<A:?Discard+Good,B:?Discard+Good>(n:Nat)->@(n === n) {{ B::law(n) }}",
+                actual(0),actual(1),param(second%2),param(second/2));
+                if first & (1 << (second / 2)) != 0 {
+                    assert!(rejected_default(&source).contains("relay, forward"));
+                } else {
+                    check_example(&source).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
     fn logical_defaults_can_use_later_acyclic_fields() {
         let source = r#"
 trait Family {
@@ -1000,21 +1064,9 @@ trait Family {
     logic fn law(n: Nat) -> @(n === 0) { _ }
 }
 "#;
-        let rejected = |text: &str| {
-            let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
-            let checked = proverb_types::check_with_locals(&resolved, 1);
-            assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-            let own = own_trees(&resolved, &checked).expect("typed trees");
-            let st = &mut c::new_store();
-            let env = Env::empty(64).source(&own).with(st, &own);
-            let error = elaborate_program_with_origins(st, &env, &own).unwrap_err();
-            assert_eq!(error.diagnostic.unwrap().code, 312);
-        };
-        rejected(src);
-        rejected("trait Bad { logic fn law(n: Nat) -> @(n === n) { Self::law(n) } }");
-        rejected(
+        rejected_default(src);
+        rejected_default("trait Bad { logic fn law(n: Nat) -> @(n === n) { Self::law(n) } }");
+        rejected_default(
             r#"
 trait Bad {
     logic fn first(n: Nat) -> @(n === n) { Self::second(n) }
@@ -1036,7 +1088,7 @@ impl Family for u32 {
 }
 "#;
         check_example(&overridden.replace("Self::pred(n)) { _ }", "Self::pred(n));")).unwrap();
-        rejected(overridden);
+        rejected_default(overridden);
     }
 
     #[test]
