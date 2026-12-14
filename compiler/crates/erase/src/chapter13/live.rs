@@ -86,7 +86,7 @@ impl Snapshot {
         plan.schedule.discover(
             dirty.into_iter(),
             |&i| link::shard(&slots[i].entry.input),
-            |&i| plan.key(&slots[i].entry.input.name),
+            |&i| slots[i].entry.input.key.scheduling_key(plan),
             |i| link::lower_one(cx, self.policy, &slots[i].entry.input).map(|body| (i, body)),
             |_, result, _| {
                 let (i, body) = result?;
