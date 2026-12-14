@@ -5,9 +5,13 @@ use std::collections::{HashMap, HashSet};
 /// not re-prove ownership, initialization, contracts or pointer validity: only
 /// checked core may be erased. An error here is a compiler invariant failure.
 pub fn verify(p: &Program, threads: usize) -> Result<()> {
-    verify_program(p, threads).map_err(|e| format!("invalid runtime IR: {e}"))
+    verify_program(p, threads, false).map_err(|e| format!("invalid runtime IR: {e}"))
 }
-fn verify_program(p: &Program, threads: usize) -> Result<()> {
+pub(super) fn verify_unit(unit: &Unit, threads: usize) -> Result<()> {
+    verify_program(unit.program(), threads, true).map_err(|e| format!("invalid native unit: {e}"))
+}
+
+fn verify_program(p: &Program, threads: usize, imports: bool) -> Result<()> {
     if p.generated_symbols
         .last_key_value()
         .is_some_and(|(&id, _)| id >= p.functions.len())
@@ -175,6 +179,13 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
     };
     for s in &p.statics {
         valid_ty(s.ty)?;
+        // Only a unit bound to a verified recipe may import image data.
+        if imports {
+            if !s.init.is_empty() {
+                return Err(format!("{}: image import has an initializer", s.name));
+            }
+            continue;
+        }
         // A static holds closed constants: one scalar, the elements of an
         // array, or the fields of a struct, each a constant or a function
         // address (a member table of a shared generic body).

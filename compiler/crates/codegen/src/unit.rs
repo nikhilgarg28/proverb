@@ -21,6 +21,11 @@ pub fn image_symbol(p: &Program, id: usize) -> String {
 }
 
 impl Unit {
+    /// Check the localized body with declaration-only image imports.
+    pub fn verify(&self, threads: usize) -> Result<(), String> {
+        super::verify::verify_unit(self, threads)
+    }
+
     /// Local definition first, then imports in first-use order.
     pub fn symbols(&self) -> Vec<String> {
         (0..self.0.functions.len())
@@ -506,7 +511,7 @@ impl UnitPlan {
     }
 }
 
-const MAGIC: &[u8] = b"PVIR\x03";
+const MAGIC: &[u8] = b"PVIR\x04";
 fn fingerprint(
     header: &Program,
     statements: impl ExactSizeIterator<Item = impl std::borrow::Borrow<Stmt>>,
@@ -568,15 +573,14 @@ impl Localize<'_> {
         if let Some(&index) = self.statics.get(&id) {
             return Some(index);
         }
-        let mut data = self.source.statics[id].clone();
-        data.ty = self.ty(data.ty)?;
-        for o in &mut data.init {
-            match o {
-                Operand::Function(id) => *id = self.import(*id)?,
-                Operand::SizeOf(t) | Operand::AlignOf(t) => *t = self.ty(*t)?,
-                _ => {}
-            }
-        }
+        // The revision owns the definition. Keep its layout and identity
+        // but never import functions or types used solely to build its bytes.
+        let source = &self.source.statics[id];
+        let data = Static {
+            name: source.name.clone(),
+            ty: self.ty(source.ty)?,
+            init: vec![],
+        };
         let index = self.output.statics.len();
         if let Some(&key) = self.source.generated_data.get(&id) {
             self.output.generated_data.insert(index, key);
@@ -957,7 +961,7 @@ mod tests {
         let plan = requests[0].plan().unwrap();
         let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
         assert!(unit.program().uses_slot_stack());
-        crate::verify(unit.program(), 1).unwrap();
+        unit.verify(1).unwrap();
     }
 
     fn isolated_value(value: Value, result: TypeId, extra: Type) -> Option<Unit> {
@@ -992,7 +996,7 @@ mod tests {
         let requests = UnitRequest::selected(&program, &input)?;
         let plan = requests[0].plan().unwrap();
         let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
-        crate::verify(unit.program(), 1).unwrap();
+        unit.verify(1).unwrap();
         Some(unit)
     }
 
@@ -1143,7 +1147,7 @@ mod tests {
     }
 
     #[test]
-    fn packed_data_follows_first_read_and_participates_in_the_key() {
+    fn packed_data_imports_follow_first_read_and_ignore_initializer_edits() {
         let original = data_plan(false, 22);
         let shifted = data_plan(true, 22);
         let changed = data_plan(true, 24);
@@ -1153,8 +1157,8 @@ mod tests {
         assert_eq!(shifted.plan().unwrap().pack().unwrap(), bytes);
         assert_eq!(plan.fingerprint(), shifted.plan().unwrap().fingerprint());
         let edited = changed.plan().unwrap();
-        assert_ne!(plan.fingerprint(), edited.fingerprint());
-        assert!(edited.unpack(&bytes).is_err());
+        assert_eq!(plan.fingerprint(), edited.fingerprint());
+        edited.unpack(&bytes).unwrap();
         let unit = plan.unpack(&bytes).unwrap();
         let p = unit.program();
         assert_eq!(p.statics.len(), 2);
@@ -1162,8 +1166,8 @@ mod tests {
         assert_ne!(p.data_symbol(1), [19; 32]);
         assert_eq!(p.statics[0].name, "right");
         assert_eq!(p.statics[1].name, "left");
-        // Editing the initializer changes the packed reader but the
-        // definition remains at the same image symbol.
+        assert!(p.statics.iter().all(|s| s.init.is_empty()));
+        assert!(crate::verify(p, 1).is_err());
         let updated = edited.unpack(&edited.pack().unwrap()).unwrap();
         let names = |u: &Unit| {
             u.program()
@@ -1188,7 +1192,7 @@ mod tests {
             p.functions[0].statements[1].operands()[1],
             &Operand::Read(Place::static_(1))
         );
-        crate::verify(p, 1).unwrap();
+        unit.verify(1).unwrap();
     }
 
     #[test]
@@ -1280,22 +1284,24 @@ mod tests {
             assert_eq!(bytes, changed.plan().unwrap().pack().unwrap());
             let unit = plan.unpack(&bytes).unwrap();
             let p = unit.program();
-            crate::verify(p, 1).unwrap();
-            assert_eq!(p.functions[1].name, "leaf");
-            assert!(p.functions[1].body.is_none());
-            assert_eq!(
-                p.types
-                    .iter()
-                    .filter(|t| **t == p.functions[1].pointer_type())
-                    .count(),
-                1
-            );
+            unit.verify(1).unwrap();
             if entries != 0 {
-                assert_eq!(p.statics[0].init, vec![Operand::Function(1); entries]);
+                assert_eq!(p.functions.len(), 1);
+                assert!(p.statics[0].init.is_empty());
                 assert!(matches!(&p.functions[0].statements[0],
                     Stmt::Assign(_, Value::CallPtr(Operand::Read(place), _))
                     if *place == Place::static_(0).field(entries - 1)));
             } else {
+                assert_eq!(p.functions[1].name, "leaf");
+                assert!(p.functions[1].body.is_none());
+                assert_eq!(
+                    p.types
+                        .iter()
+                        .filter(|t| **t == p.functions[1].pointer_type())
+                        .count(),
+                    1
+                );
+
                 assert!(matches!(
                     p.functions[0].statements[0],
                     Stmt::Assign(_, Value::CallPtr(Operand::Function(1), _))
@@ -1343,32 +1349,20 @@ mod tests {
     }
 
     #[test]
-    fn witness_relocates_layout_words_and_a_function_behind_a_pointer() {
+    fn witness_reader_imports_only_the_table_layout() {
         let initial = witness(false, 16);
         let shifted = witness(true, 16);
         let changed = witness(false, 64);
         let plan = initial.plan().unwrap();
         let bytes = plan.pack().unwrap();
         assert_eq!(bytes, shifted.plan().unwrap().pack().unwrap());
-        assert_ne!(plan.fingerprint(), changed.plan().unwrap().fingerprint());
-        assert!(changed.plan().unwrap().unpack(&bytes).is_err());
-        let unit = shifted.plan().unwrap().unpack(&bytes).unwrap();
+        assert_eq!(plan.fingerprint(), changed.plan().unwrap().fingerprint());
+        let unit = changed.plan().unwrap().unpack(&bytes).unwrap();
         let p = unit.program();
-        crate::verify(p, 1).unwrap();
+        unit.verify(1).unwrap();
         let data = &p.statics[0];
-        let Operand::SizeOf(t) = data.init[0] else {
-            panic!()
-        };
-        assert_eq!(
-            p.types[t.0],
-            Type::Integer {
-                bits: 16,
-                signed: true
-            }
-        );
-        assert_eq!(data.init[1], Operand::AlignOf(t));
-        assert_eq!(data.init[2], Operand::Function(1));
-        assert_eq!(p.functions[1].name, "leaf");
+        assert!(data.init.is_empty());
+        assert_eq!(p.functions.len(), 1);
         assert_eq!(
             p.types[p.functions[0].locals[1].ty.0],
             Type::Pointer(data.ty)
@@ -1416,7 +1410,7 @@ mod tests {
             let selected = selected.unwrap();
             let plan = selected[0].plan().unwrap();
             let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
-            crate::verify(unit.program(), 1).unwrap();
+            unit.verify(1).unwrap();
             assert_eq!(
                 unit.program().structs[0].fields[0].ty,
                 unit.program().functions[0].locals[0].ty
