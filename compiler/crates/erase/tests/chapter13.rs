@@ -86,7 +86,7 @@ fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<(),
                 .iter()
                 .all(|f| f.body.is_none() && f.statements.is_empty())
         );
-        proverb_codegen::verify(p, 1).map_err(|e| format!("{name}: {e}"))?;
+        unit.verify(1).map_err(|e| format!("{name}: {e}"))?;
     }
     totals.eligible += 1;
     totals.units += requests.len();
