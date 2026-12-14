@@ -1335,6 +1335,9 @@ impl Fx<'_, '_> {
                     self.assign(p, r, out)?;
                     rest
                 }
+                // Opening a logical value introduces no runtime tables.
+                // Keep the computation in its continuation.
+                c::Stmt::OpenAny { ty, body, .. } if ty.is_logical() => body,
                 c::Stmt::OpenAny { .. } => return Err(unsupported("a trait value")),
                 // a step: nothing at run time
                 c::Stmt::AnyHold { rest, .. }
