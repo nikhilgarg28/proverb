@@ -590,7 +590,7 @@ impl Env {
         // its own elaboration reports why.
         let mut ctors = vec![];
         for d in decls {
-            let tys = Types { env: &env, d };
+            let tys = Types::new(&env, d);
             if let Some(Ok(cs)) = tys.logical_ctors() {
                 ctors.push((d.path_of(d.path).to_string(), cs));
             }
@@ -610,7 +610,7 @@ impl Env {
             if d.path_of(tr.r#trait) != MODEL {
                 continue;
             }
-            let tys = Types { env: &env, d };
+            let tys = Types::new(&env, d);
             let params_of = |path: &str| {
                 decls
                     .iter()
@@ -701,7 +701,7 @@ impl Env {
                 let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) else {
                     continue;
                 };
-                let tys = Types { env: &env, d };
+                let tys = Types::new(&env, d);
                 if let Ok(w) = tys.witness(d.node, iface, i, tr) {
                     found.push((path.to_string(), w));
                 }
@@ -727,7 +727,7 @@ impl Env {
                 .and_then(bound_name)
                 .unwrap_or_else(|| path.clone());
             let names = local_names(f);
-            if let Ok(step) = (Types { env: &env, d }).step(st, f, &names, callee) {
+            if let Ok(step) = (Types::new(&env, d)).step(st, f, &names, callee) {
                 env.steps.insert(path, step);
             }
         }
@@ -742,7 +742,7 @@ impl Env {
                 continue;
             }
             let names = local_names(f);
-            if let Ok((sig, _)) = (Types { env: &env, d }).sig(st, f, &names) {
+            if let Ok((sig, _)) = (Types::new(&env, d)).sig(st, f, &names) {
                 let props = sig.needs[..proofs]
                     .iter()
                     .map(|q| match &q.ty {
@@ -837,7 +837,7 @@ impl Env {
                 if env.logic_types.contains_key(path) {
                     continue;
                 }
-                let tys = Types { env: &env, d };
+                let tys = Types::new(&env, d);
                 if let Ok(ty) = tys.logic_fn_type(f, &local_names(f)) {
                     env.logic_types.insert(path.to_string(), ty);
                     added = true;
@@ -848,7 +848,7 @@ impl Env {
                 if env.logic_fns.contains_key(path) || !env.logic_types.contains_key(path) {
                     continue;
                 }
-                let tys = Types { env: &env, d };
+                let tys = Types::new(&env, d);
                 if let Ok(v) = tys.logic_fn(f, &local_names(f)) {
                     env.logic_fns.insert(path.to_string(), v);
                     added = true;
@@ -1204,7 +1204,16 @@ pub struct PendingSig {
 
 /// Elaborate one declaration.
 pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
-    let tys = Types { env, d };
+    elaborate_with_reads(st, env, d, None)
+}
+
+fn elaborate_with_reads(
+    st: &mut Store,
+    env: &Env,
+    d: &t::TypedDecl,
+    reads: Option<&live::Definitions>,
+) -> R<Elaborated> {
+    let tys = Types { env, d, reads };
     let name = d.path_of(d.path).to_string();
     let wheres = match &d.kind {
         t::DeclKind::Fn(f) => &f.wheres,
@@ -1311,7 +1320,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             Ok(Elaborated::Nothing)
         }
         t::DeclKind::LogicFn(f) => {
-            let def = match env.logic_fns.get(&name) {
+            let def = match tys.definition(&name) {
                 Some(v) => v.clone(),
                 None => tys.logic_fn(f, &local_names(f))?,
             };
@@ -1701,7 +1710,7 @@ fn build_interface(
         for (k, (w, (j, js, field))) in tr.wheres.iter().zip(bounds).enumerate() {
             // the `where` bounds before it, which its types may name
             env.interfaces.insert(path.clone(), iface.clone());
-            let tys = Types { env: &*env, d };
+            let tys = Types::new(env, d);
             let at = tys.image(d.node, w.ty).ok()?;
             let args = w
                 .bound
@@ -1738,7 +1747,7 @@ fn build_interface(
             let t::DeclKind::LogicFn(f) = &md.kind else {
                 continue;
             };
-            let ty = (Types { env: &*env, d: md }).member_type(f, &path).ok()?;
+            let ty = (Types::new(env, md)).member_type(f, &path).ok()?;
             if matches!(md.ty(f.ret), t::Ty::Proof(_)) {
                 iface.laws.insert(m.clone());
             }
@@ -2786,6 +2795,27 @@ struct Element {
 struct Types<'a> {
     env: &'a Env,
     d: &'a t::TypedDecl,
+    reads: Option<&'a live::Definitions>,
+}
+
+impl<'a> Types<'a> {
+    fn new(env: &'a Env, d: &'a t::TypedDecl) -> Self {
+        Self {
+            env,
+            d,
+            reads: None,
+        }
+    }
+
+    /// Only a declaration's own elaboration and an explicit unfolding
+    /// need the definition. Record the selected implementation path,
+    /// including lookups that did not find a lowered definition.
+    fn definition(&self, name: &str) -> Option<&'a LogicDef> {
+        if let Some(reads) = self.reads {
+            reads.borrow_mut().insert(name.to_owned());
+        }
+        self.env.logic_fns.get(name)
+    }
 }
 
 impl Types<'_> {

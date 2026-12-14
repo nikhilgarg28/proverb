@@ -59,14 +59,22 @@ driver loads the checked program and its elaboration environment as a
 prefix. The type worker exports each client function before releasing
 its expression tables.
 
-In a live target with launch requests that worker also compares the typed tree against the
-previous input and prepares the matching raw declaration. The result
+In a live target with launch requests, that worker also compares the
+typed tree against the previous input and prepares the matching raw
+declaration. The result
 travels with that revision's immutable export. Each slot belongs to one
 snapshot. If the session advanced in the meantime or two functions used
 the same slot, the reducer compares the trees again. Non-functions take
-the same comparison path. A different term store ancestry or elaboration
-environment invalidates the entire batch before any reuse. Fresh
-declarations then elaborate against the current environment. The reducer
+the same comparison path.
+
+Every hit requires the same term store ancestry and declaration environment,
+including built-in calls that substitute a prelude definition. Ordinary
+logical calls name a declaration. Only the declaration itself and explicit
+`unfold!` sites read its definition. These reads record the resolved path,
+including implementation selection. Changing a definition or the request
+for its unfolding equation invalidates the readers before the reducer
+takes any prepared result. Fresh declarations then elaborate against the
+current environment. The reducer
 publishes both kinds of results in declaration order. Linking, proof
 filling and admission still follow.
 
