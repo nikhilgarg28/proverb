@@ -129,14 +129,6 @@ struct Published {
     verified: VerifiedProgram,
 }
 
-fn mismatch(stage: &str) -> pipeline::Failure {
-    pipeline::Failure::new(
-        906,
-        format!("the incremental {stage} differs from a fresh check"),
-        "This is a compiler bug. Please report the program and the sequence of edits.",
-    )
-}
-
 impl Target<'_> {
     pub(super) fn check(
         &mut self,
@@ -198,7 +190,7 @@ impl Target<'_> {
                 _ => false,
             };
             if !same {
-                return Err(mismatch("proof result"));
+                return Err(pipeline::Failure::mismatch("proof result"));
             }
         }
         let admitted =
@@ -236,7 +228,7 @@ impl Target<'_> {
         if let Some(expected) = &reference
             && result.as_ref().map(|rev| rev.ir().as_ref()) != expected.as_ref()
         {
-            return Err(mismatch("runtime program"));
+            return Err(pipeline::Failure::mismatch("runtime program"));
         }
         let revision = result.map_err(|e| backend_error(e.to_string()))?;
         timings.reuse(
@@ -259,7 +251,7 @@ impl Target<'_> {
                 if verified.interface().program() != &fresh
                     || proverb_codegen::Interface::new(&fresh, 1).is_err()
                 {
-                    return Err(mismatch("published test program"));
+                    return Err(pipeline::Failure::mismatch("published test program"));
                 }
                 Ok(())
             })?;
