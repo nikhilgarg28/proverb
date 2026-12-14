@@ -169,7 +169,13 @@ program and leaves the old one intact. Otherwise it copies just the
 relocated functions and updated scalar statics. Both paths reapply the
 exports and check the foreign interface. The `published-function` counter
 reports function copies for publication only. A target without exports
-shares the linked program directly.
+shares the linked program directly. Its `DirectPublication` keeps only a
+weak reference to the last successful link. Without a reader, the linker
+can update the same function array while changing its allocation identity.
+The patch carries the displaced functions for signature comparison. If a
+revision was skipped or the link was rebuilt, a weak reference alone gives
+no reusable checks. Native plans live only as long as the returned image
+and its readers.
 
 When the linker identifies the exact predecessor, check the local indices
 and signatures of the relocated functions. If the modes and types of their

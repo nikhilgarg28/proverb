@@ -111,7 +111,7 @@ impl Snapshot {
                 .retarget(&slot.entry.body.slots, &body.slots, root)
         });
         let lowered = updates.len();
-        let mut linked = Vec::new();
+        let mut linked = LinkedPatch::default();
         for (i, body) in updates {
             let slot = &mut self.slots[i];
             if stable {
@@ -124,8 +124,9 @@ impl Snapshot {
                 let function = slot
                     .relocations
                     .apply(&self.ir.types, body.function.clone())?;
-                Arc::make_mut(&mut self.ir).functions[i] = function;
-                linked.push(i);
+                let dst = &mut Arc::make_mut(&mut self.ir).functions[i];
+                linked.functions.push(i);
+                linked.replaced.push(std::mem::replace(dst, function));
             }
             Arc::get_mut(&mut slot.entry)
                 .expect("private lowering")
@@ -134,22 +135,26 @@ impl Snapshot {
         if !stable {
             return Ok(None);
         }
-        let statics = self.refresh_scalars(cx.p, &edits.initializers)?;
-        Ok(Some((
-            lowered,
-            LinkedPatch {
-                functions: linked,
-                statics,
-            },
-        )))
+        linked.statics = self.refresh_scalars(cx.p, &edits.initializers)?;
+        Ok(Some((lowered, linked)))
     }
 }
 
 /// Ordered slots written by a local link, in the same dense space as
 /// the exact preceding program. Only scalar static initializers can change.
+#[derive(Default)]
 pub struct LinkedPatch {
     pub functions: Vec<usize>,
     pub statics: Vec<usize>,
+    replaced: Vec<crate::Function>,
+}
+
+impl LinkedPatch {
+    /// Old signatures are needed until the new image is verified. Move
+    /// the displaced rows here instead of pinning the entire previous IR.
+    pub fn replaced(&self) -> impl Iterator<Item = (usize, &crate::Function)> {
+        self.functions.iter().copied().zip(&self.replaced)
+    }
 }
 
 /// Checked Core and linked runtime IR. Backend interface, binding and
@@ -320,8 +325,8 @@ impl<'p> PendingRevision<'_, 'p> {
                 patch: Some((
                     base,
                     LinkedPatch {
-                        functions: vec![],
                         statics,
+                        ..Default::default()
                     },
                 )),
             };
