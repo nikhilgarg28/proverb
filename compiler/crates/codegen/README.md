@@ -66,8 +66,9 @@ A packed unit retains integer widths through 64 bits, including types
 used only by literals. For example, a comparison of two `i16` constants
 can return a Boolean without any `i16` local, argument or result.
 
-A unit can read immutable scalar data or a record
-by value. Its header includes only the data it reads, in first-use order,
+A unit can read or borrow immutable scalar data and records. The closure
+checks each selected initializer once. A header includes only the data
+its own function references, in first-use order,
 with local type IDs. The initializer participates in the reader's key.
 The same walk of instruction references drives reachability, erasure
 linking and the two directions of relocation. A single call can refer to
@@ -81,7 +82,18 @@ all addresses are relocated when the table enters the unit. Editing a
 callee body preserves both the reader and the dispatcher. Indirect calls
 use the same size and type checks as direct calls, including records
 that contain their own callback. The backend can use the image’s memory
-helpers for larger transfers. Borrowing a static still requires AOT.
+helpers for larger transfers.
+
+A witness record may refer to a type solely for its size and alignment.
+Those two words use local type IDs. The drop function imports its signature
+like any other callback. A changed layout invalidates the record's reader.
+An unrelated type insertion does not.
+
+The image can keep a private copy of immutable data with each reader
+because the verified subset cannot compare addresses, cast them to
+other types or pass them to external code. The only host entry returns a
+scalar test report. Before adding operations that can observe address
+identity, give the image one definition per addressable static.
 
 Each packed record starts with the bytes `PVIR` and version byte `1`.
 Postcard encodes the header, instruction count and instruction sequence.
