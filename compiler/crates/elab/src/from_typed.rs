@@ -6299,7 +6299,7 @@ impl<'a> Body<'a> {
                 then,
                 els,
                 name,
-            } => self.if_(cond, then, els.as_deref(), *name, dest),
+            } => self.if_(cond, then, els.as_deref(), *name, dest, None),
             K::IfLet {
                 links,
                 then,
@@ -6670,6 +6670,7 @@ impl<'a> Body<'a> {
         els: Option<&t::Expr>,
         name: Option<t::LocalId>,
         dest: Dest,
+        repair: Option<&repair::Repack<'_>>,
     ) -> R<()> {
         if let t::ExprKind::Matches {
             scrutinee,
@@ -6683,7 +6684,7 @@ impl<'a> Body<'a> {
             && let Some(split) = short_circuit(cond, then, els)
         {
             let (first, then, els) = split;
-            return self.if_(first, &then, els.as_ref(), None, dest);
+            return self.if_(first, &then, els.as_ref(), None, dest, repair);
         }
         let o = self.operand(cond)?;
         if self.ended() {
@@ -6722,7 +6723,11 @@ impl<'a> Body<'a> {
         let (((s1, w1), (s2, w2)), arrivals) = self.with_drops(&j, &base.scope, |fx| {
             let (s1, a1, w1) = fx.arm(depth, Exit::Jump(j.clone()), |fx| {
                 name_fact(fx, true);
-                fx.block(then, dest.clone())
+                fx.block(then, dest.clone())?;
+                if let Some(restore) = repair {
+                    fx.repack(restore)?;
+                }
+                Ok(())
             })?;
             let (s2, a2, w2) = fx.arm(depth, Exit::Jump(j.clone()), |fx| {
                 name_fact(fx, false);
@@ -6732,7 +6737,11 @@ impl<'a> Body<'a> {
                         fx.unit_into(dest.clone());
                         Ok(())
                     }
+                }?;
+                if let Some(restore) = repair {
+                    fx.repack(restore)?;
                 }
+                Ok(())
             })?;
             Ok((((s1, w1), (s2, w2)), a1.into_iter().chain(a2).collect()))
         })?;

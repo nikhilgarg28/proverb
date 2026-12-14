@@ -49,7 +49,9 @@ fn local_computation(e: &t::Expr, root: t::LocalId) -> bool {
     use t::ExprKind as K;
     let allowed = |x| local_computation(x, root);
     match &e.kind {
-        K::Lit(_) | K::ConstLen(_) | K::Static(_) => true,
+        // A block ends its own field loans before the next edit.
+        // Uses of the open record in the block still go through Core.
+        K::Lit(_) | K::ConstLen(_) | K::Static(_) | K::Block(_) => true,
         K::Local(id) => *id != root,
         K::Field { base, .. } => matches!(base.kind, K::Local(_)) || allowed(base),
         K::Index { base, index, .. } => allowed(base) && allowed(index),
@@ -63,7 +65,59 @@ fn local_computation(e: &t::Expr, root: t::LocalId) -> bool {
 struct Edits<'s> {
     root: &'s t::Expr,
     runtime: usize,
+    branch: Option<&'s t::Expr>,
     proofs: BTreeMap<&'s str, &'s t::Expr>,
+}
+
+pub(super) struct Repack<'s> {
+    place: c::Place,
+    fields: Vec<(String, &'s t::Expr)>,
+}
+
+fn branch(stmt: &t::Stmt) -> Option<&t::Expr> {
+    let t::Stmt::Expr(e) = stmt else { return None };
+    let t::ExprKind::If { cond, .. } = &e.kind else {
+        return None;
+    };
+    (!matches!(cond.kind, t::ExprKind::Matches { .. })).then_some(e)
+}
+
+// If the branch starts the edit, its condition can still use the
+// whole record. Put the proof assignments at the end of each arm and
+// let the ordinary block lowering open the record at the first edit.
+fn with_proofs(mut block: t::Block, proofs: &[t::Stmt]) -> t::Block {
+    if let Some(tail) = block.tail.take() {
+        block.stmts.push(t::Stmt::Expr(*tail));
+    }
+    block.stmts.extend_from_slice(proofs);
+    block
+}
+
+fn branch_with_proofs(e: &t::Expr, proofs: &[t::Stmt]) -> t::Stmt {
+    let mut result = e.clone();
+    let t::ExprKind::If { then, els, .. } = &mut result.kind else {
+        unreachable!()
+    };
+    *then = with_proofs(then.clone(), proofs);
+    let other = match els.take().map(|expr| *expr) {
+        Some(t::Expr {
+            kind: t::ExprKind::Block(b),
+            ..
+        }) => b,
+        other => t::Block {
+            node: e.node,
+            ty: e.ty,
+            stmts: vec![],
+            tail: other.map(Box::new),
+        },
+    };
+    *els = Some(Box::new(t::Expr {
+        node: other.node,
+        ty: e.ty,
+        role: t::Role::Runtime,
+        kind: t::ExprKind::Block(with_proofs(other, proofs)),
+    }));
+    t::Stmt::Expr(result)
 }
 
 impl Body<'_> {
@@ -71,7 +125,14 @@ impl Body<'_> {
     /// assignments. Lower the computations in order while the record is
     /// open, so a use of the whole record still requires a valid invariant.
     fn edits<'s>(&self, stmts: &'s [t::Stmt]) -> Option<Edits<'s>> {
-        let (root, _, _) = edit(stmts.first()?)?;
+        let first = stmts.first()?;
+        let (root, _, _) = if branch(first).is_some() {
+            // A proof assignment immediately after the branch names
+            // the place whose invariant each arm must restore.
+            edit(stmts.get(1)?)?
+        } else {
+            edit(first)?
+        };
         let t::ExprKind::Local(id) = root.kind else {
             return None;
         };
@@ -84,18 +145,38 @@ impl Body<'_> {
         }
         let mut proofs = BTreeMap::new();
         let mut runtime = 0;
+        let mut split = None;
         for stmt in stmts {
-            // A let-else or a borrowed binding can own the continuation.
-            // Keep those on the block path. Never defer a proof assignment
-            // past a computation which could change its meaning.
+            // Keep let-else on the block path. A plain field borrow
+            // uses stmt's usual alias scope and release rules.
             if proofs.is_empty()
+                && split.is_none()
+                && let Some(e) = branch(stmt)
+            {
+                split = Some(e);
+                continue;
+            }
+            if proofs.is_empty()
+                && split.is_none()
+                && matches!(
+                    stmt,
+                    t::Stmt::Expr(t::Expr {
+                        kind: t::ExprKind::Block(_),
+                        ..
+                    })
+                )
+            {
+                runtime += 1;
+                continue;
+            }
+            if proofs.is_empty()
+                && split.is_none()
                 && let t::Stmt::Let {
-                    pat,
                     init: Some(init),
                     els: None,
                     name: None,
+                    ..
                 } = stmt
-                && !binds_alias(pat)
                 && local_computation(init, id)
             {
                 runtime += 1;
@@ -111,7 +192,7 @@ impl Body<'_> {
                 if proofs.insert(field, value?).is_some() {
                     return None;
                 }
-            } else if proofs.is_empty() {
+            } else if proofs.is_empty() && split.is_none() {
                 runtime += 1;
             } else {
                 break;
@@ -120,19 +201,33 @@ impl Body<'_> {
         (!proofs.is_empty()).then_some(Edits {
             root,
             runtime,
+            branch: split,
             proofs,
         })
     }
 
     pub(super) fn repair_fields(&mut self, stmts: &[t::Stmt]) -> R<usize> {
+        // A previous statement may have returned from this arm.
+        // An unreachable proof assignment cannot open its record.
+        if self.ended() {
+            return Ok(0);
+        }
         let Some(Edits {
             root,
             runtime,
+            branch: split,
             proofs,
         }) = self.edits(stmts)
         else {
             return Ok(0);
         };
+        let count = runtime + usize::from(split.is_some()) + proofs.len();
+        if runtime == 0
+            && let Some(e) = split
+        {
+            self.stmt(&branch_with_proofs(e, &stmts[1..count]))?;
+            return Ok(count);
+        }
         let p = self.place(root)?;
         let ty = self.ty(root)?;
         let fields = self.fields_of(&ty)?;
@@ -141,22 +236,72 @@ impl Body<'_> {
         for stmt in &stmts[..runtime] {
             self.stmt(stmt)?;
             if self.ended() {
-                return Ok(runtime + proofs.len());
+                return Ok(count);
             }
         }
         // Write the named proof fields in declaration order. Repack
         // checks the actual type of every untouched field at its new
         // indices. An implicit hole may never replace stale evidence.
-        let mut logical = vec![];
+        let mut fields_to_restore = vec![];
         for (f, u) in fields {
             if u.is_logical()
                 && let Some(rhs) = proofs.get(f.as_str())
             {
-                logical.push((f, self.logic_id(rhs)?));
+                fields_to_restore.push((f, *rhs));
             }
         }
-        self.push(Frame::Repack { p, logical });
-        self.end_temps(depth)?;
-        Ok(runtime + proofs.len())
+        let restore = Repack {
+            place: p,
+            fields: fields_to_restore,
+        };
+        if let Some(e) = split {
+            let t::ExprKind::If {
+                cond,
+                then,
+                els,
+                name,
+            } = &e.kind
+            else {
+                unreachable!()
+            };
+            self.at = e.node;
+            let held = self.holds.len();
+            self.if_(
+                cond,
+                then,
+                els.as_deref(),
+                *name,
+                Dest::Discard,
+                Some(&restore),
+            )?;
+            self.released(held)?;
+        } else {
+            self.repack(&restore)?;
+        }
+        if !self.ended() {
+            self.end_temps(depth)?;
+        }
+        Ok(count)
+    }
+
+    // Check the same source proof in the local context of each
+    // continuing arm. An early exit still has its ordinary obligations.
+    pub(super) fn repack(&mut self, restore: &Repack<'_>) -> R<()> {
+        if !self.ended() {
+            let mut logical = vec![];
+            for (name, rhs) in &restore.fields {
+                logical.push((name.clone(), self.logic_id(rhs)?));
+            }
+            // Replacing evidence updates the logical snapshot, even
+            // in an arm which did not change a runtime field.
+            if let Some(x) = root(&restore.place) {
+                self.seg.written.insert(x.to_owned());
+            }
+            self.push(Frame::Repack {
+                p: restore.place.clone(),
+                logical,
+            });
+        }
+        Ok(())
     }
 }

@@ -7312,6 +7312,122 @@ fn main() -> u32 {
 }
 
 #[test]
+fn partial_values_repair_each_continuing_branch_after_a_borrow() {
+    let w = Workspace::new();
+    let program = r#"pub struct Bounded { pub len: usize, pub fits: @(len <= 4usize) }
+fn watch(b: &Bounded) -> bool { b.len == 0usize }
+pub fn change(b: &mut Bounded, choose: bool) {
+    b.len = 10;
+    let _n = { let seen = &b.len; seen };
+    if choose { b.len = 3; } else { b.len = 4; }
+    b.fits = _;
+}
+fn main() -> u32 {
+    let mut b = Bounded { len: 0, fits: _ };
+    change(&mut b, true);
+    let x = b.len as u32;
+    change(&mut b, false);
+    x.wrapping_mul(10).wrapping_add(b.len as u32)
+}
+"#;
+    w.write("repair.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "repair.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "repair",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("repair")).status().unwrap().code(),
+            Some(34),
+            "{backend}"
+        );
+    }
+
+    for (bad, code) in [
+        (program.replace("b.len = 4;", "b.len = 5;"), "P0312"),
+        (program.replace("b.len = 4;", "return;"), "P0304"),
+        (
+            program.replace("b.len = 4;", "let _x = watch(&b); b.len = 4;"),
+            "P0304",
+        ),
+        // Naming the field outside the inner block keeps it borrowed.
+        (
+            program.replace(
+                "let _n = { let seen = &b.len; seen };",
+                "let seen = &b.len; let _n = seen;",
+            ),
+            "P0307",
+        ),
+    ] {
+        w.write("repair.prvb", bad);
+        let out = w.run(&["check", "repair.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_repair_uses_the_final_value_of_a_field_loan() {
+    let w = Workspace::new();
+    let program = r#"pub struct Bounded { pub len: usize, pub fits: @(len <= 4usize) }
+pub fn set(b: &mut Bounded) {
+    b.len = 10;
+    { let x = &mut b.len; x = 2; }
+    b.fits = _;
+}
+"#;
+    w.write("loan.prvb", program);
+    success(w.run(&["check", "loan.prvb", "--chapter13"]));
+    w.write("loan.prvb", program.replace("x = 2;", "x = 5;"));
+    let out = w.run(&["check", "loan.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_repair_opens_the_record_after_the_condition() {
+    let w = Workspace::new();
+    let program = r#"pub struct Bounded { pub len: usize, pub fits: @(len <= 4usize) }
+fn ready(b: &Bounded) -> bool { b.len == 0usize }
+pub fn set(b: &mut Bounded) {
+    if ready(&b) { b.len = 3; } else { b.len = 4; }
+    b.fits = _;
+}
+"#;
+    for good in [
+        program.to_string(),
+        program.replace("b.len = 4;", "return;"),
+        program.replace("b.len = 3;", "let _old = ready(&b);"),
+        program
+            .replace("b.len = 3;", "let _old = ready(&b);")
+            .replace("b.len = 4;", ""),
+    ] {
+        w.write("arm.prvb", good);
+        success(w.run(&["check", "arm.prvb", "--chapter13"]));
+    }
+    w.write("arm.prvb", program.replace("b.len = 3;", "b.len = 5;"));
+    let out = w.run(&["check", "arm.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
 fn partial_values_repair_keeps_local_computations_in_order() {
     let w = Workspace::new();
     let program = r#"

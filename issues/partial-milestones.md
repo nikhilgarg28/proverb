@@ -122,7 +122,7 @@ conversion. The caller cannot supply a representation witness.
 - [x] Repair across straight-line local computations and preserve the
   enclosing record's own linear or destruction obligation. Reject a
   stale proof, a whole read while open and missing consumption.
-- [ ] Handle repairs across branches and borrowed bindings where the
+- [x] Handle repairs across branches and borrowed bindings where the
   ordinary join and loan rules allow them.
 - [x] Check a single in-place Filling implementation with a quantified
   full prefix and empty suffix across lengths, including zero.
@@ -582,3 +582,20 @@ equation or changing the caller's index without proof fails with P0312.
 covers linear tickets, zero length, an invalid step and a false claim
 about a result. It returned 12 on LLVM, Cranelift and C. Cranelift
 still calls the take and the step inside the loop.
+
+### 2026-12-13, restoring a record on each branch
+
+An `if` immediately followed by dependent proof assignments can now
+finish a repair. Each continuing arm checks the proofs with its own
+final field values before the join. When the edits start in the arms,
+the condition can still observe the whole value. A prior edit that
+leaves the record open prevents a whole read or an early return with
+the invalid value. Both report P0304. A bad replacement in either arm
+fails with P0312.
+
+An inner block can borrow a field, read or change it, and end the
+loan before restoring the record. A loan still live at restoration
+fails with P0307. The compiler retains the ordinary loan scopes and
+join rules. This does not infer a postcondition for an arbitrary
+branch expression bound to a local. The release test executes both
+arms and returns 34 on LLVM, Cranelift and C.

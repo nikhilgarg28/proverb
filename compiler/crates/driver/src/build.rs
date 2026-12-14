@@ -302,6 +302,15 @@ fn build_chapter13(
                     "reading the model or snapshot requires the whole value",
                     "Save it before moving or destructuring the value, or restore the missing fields first.",
                 )
+            } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckCall
+                | proverb_core::chapter13::error::Rule::CheckJoin)
+                && e.detail.ends_with(" is not whole")
+            {
+                Failure::new(
+                    proverb_elab::codes::USED_OPEN.0,
+                    "the value must be whole at this point",
+                    "Restore missing fields and update their dependent proofs before passing the whole value or leaving this path.",
+                )
             } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckCallPart
                 | proverb_core::chapter13::error::Rule::CheckConstruct)
             {
