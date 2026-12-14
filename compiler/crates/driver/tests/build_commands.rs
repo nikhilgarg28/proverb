@@ -4645,7 +4645,11 @@ fn chapter13_constructor_facts_require_sameness_across_edits() {
     for cache in ["live", "cold"] {
         let out = run("==", cache);
         assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-        assert!(text(&out).contains("cannot prove"), "{}", text(&out));
+        assert!(
+            text(&out).contains("error[P0312]: cannot prove the condition required by this call"),
+            "{}",
+            text(&out)
+        );
     }
     success(run("===", "live"));
 }
