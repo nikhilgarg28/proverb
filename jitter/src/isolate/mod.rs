@@ -188,11 +188,12 @@ impl Pool {
                 }
             };
             // Both direct and factory images receive their own declarations.
-            // Send only layouts as JSON. Stream the payloads in the
+            // Only tables need eager relocation. Stream their payloads in the
             // same key order directly into the image's aligned storage.
             let layouts: Vec<_> = program
                 .initialized()
                 .iter()
+                .filter(|(_, init)| !init.functions.is_empty())
                 .map(|(name, init)| {
                     (
                         crate::Zeroed {
@@ -205,7 +206,11 @@ impl Pool {
                 })
                 .collect();
             wire::write(&mut control, &(program.zeroed(), layouts)).await?;
-            for init in program.initialized().values() {
+            for init in program
+                .initialized()
+                .values()
+                .filter(|i| !i.functions.is_empty())
+            {
                 control.write_all(&init.bytes).await?;
             }
             let (_, linked, timings) = self
@@ -253,6 +258,15 @@ impl Pool {
                 .await
                 .context("worker stopped before returning a result")?
             {
+                Event::Data(name) => {
+                    let data = program
+                        .initialized()
+                        .get(&name)
+                        .filter(|i| i.functions.is_empty())
+                        .context("unknown plain image data")?;
+                    wire::write(socket, &(data.bytes.len(), data.align)).await?;
+                    socket.write_all(&data.bytes).await?;
+                }
                 Event::Need(name) => {
                     let result = async {
                         let bytes = match op {

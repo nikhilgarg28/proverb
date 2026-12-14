@@ -31,6 +31,7 @@ pub(super) enum Outcome {
 #[derive(Serialize, Deserialize)]
 pub(super) enum Event {
     Need(String),
+    Data(String),
     Ready,
     Done {
         value: Result<Outcome, String>,
