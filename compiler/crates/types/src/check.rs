@@ -2541,14 +2541,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// member only from a member of an implementation for the same type
     /// constructor, in the implementation's module or a descendant, and
     /// only where the implementation is known and supplies the member.
-    fn unfold_access(&mut self, node: u32, span: Span) -> Option<FnId> {
+    fn unfold_access(
+        &mut self,
+        fid: FnId,
+        evidence: Option<&CallImpl>,
+        span: Span,
+    ) -> Option<FnId> {
         use crate::logical_access::{Context, Denied, access};
-        let (fid, args) = self
-            .calls
-            .iter()
-            .rev()
-            .find(|(i, ..)| *i == node)
-            .map(|(_, f, a)| (*f, a.clone()))?;
         let sigs = self.cx.sigs;
         // where the callee is declared is part of its identity, read
         // with it below, and the body's own module is its own file's
@@ -2601,14 +2600,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             (Some(i), _) => (i, fid),
             (None, Some(tr)) => {
-                // a trait member: the implementation the call selects
-                let receiver = callee
-                    .bounds
-                    .first()
-                    .map(|b| self.tys.subst(b.receiver, &args));
-                let receiver = receiver.map(|r| self.final_type(r));
-                let head = receiver.and_then(|r| self.head_of(r));
-                let Some(head) = head else {
+                // The first bound is the trait receiver. Coherence permits
+                // multiple disjoint implementations for the same constructor.
+                // Use this call's selection, including ordinary arguments.
+                let Some(CallImpl::Impl { id, .. }) = evidence else {
                     deny(
                         self,
                         "the call is resolved through a bound, so no implementation's body is known here".into(),
@@ -2616,18 +2611,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     );
                     return None;
                 };
-                // among the implementations of that trait alone
-                let found = sigs
-                    .impls_of_trait
-                    .get(&tr)
-                    .map_or(&[][..], Vec::as_slice)
-                    .iter()
-                    .filter_map(|&i| Some((i.0 as usize, sigs.impls.get(i.0 as usize)?)))
-                    .find(|(_, imp)| {
-                        matches!(&imp.interface, Some((Def::Item(t), _)) if *t == tr)
-                            && self.head_of(imp.self_ty) == Some(head)
-                    });
-                let (i, imp) = found?;
+                let imp = &sigs.impls[id.0 as usize];
+                if !matches!(&imp.interface, Some((Def::Item(t), _)) if *t == tr) {
+                    return None;
+                }
                 let Some(&target) = imp
                     .methods
                     .iter()
@@ -2643,7 +2630,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     );
                     return None;
                 };
-                (ImplId(i as u32), target)
+                (*id, target)
             }
         };
         let imp = &sigs.impls[imp_id.0 as usize];
@@ -3346,13 +3333,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.report(d);
             }
         }
-        for (i, (node, span)) in std::mem::take(&mut self.unfolds).into_iter().enumerate() {
-            if let Some(target) = self.unfold_access(node, span)
-                && i < self.signature_unfolds
-            {
-                self.exposure.push(Use::Opening(node, target));
-            }
-        }
         if let Some(start) = self.definition_calls {
             for &(_, target, _) in &self.calls[start..] {
                 if self.cx.sigs.fns[target.0 as usize].vis != Vis::Public {
@@ -3407,6 +3387,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .collect(),
                 })
                 .collect();
+            let keep_evidence = self.cx.locals || self.unfolds.iter().any(|(site, _)| site == node);
             if let [goal] = required.as_slice()
                 && callee.trait_owner == Some(goal.interface)
                 && self
@@ -3418,7 +3399,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if let Some(found) =
                     crate::founded::relation_evidence(self.cx.sigs, &mut self.tys, &self.f, goal)
                 {
-                    if self.cx.locals {
+                    if keep_evidence {
                         let mut selected = Vec::new();
                         found.collect_impls(&mut selected);
                         retain_implementations(&mut implementations, selected);
@@ -3472,7 +3453,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.missing_requirement(span, callee, arguments, &required, missing)
                 }
                 Ok(crate::queries::CallEvidence::Satisfied(selected, picked))
-                    if self.cx.locals || self.cx.impl_equalities =>
+                    if keep_evidence || self.cx.impl_equalities =>
                 {
                     // whether any implementation has equality bounds
                     crate::record::record(crate::record::Dep::Derived(4));
@@ -3482,7 +3463,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     {
                         self.impl_equalities(span, found);
                     }
-                    if self.cx.locals {
+                    if keep_evidence {
                         retain_implementations(&mut implementations, selected);
                         *call_impls.last_mut().unwrap() = found;
                     }
@@ -3490,7 +3471,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // what the solver cannot represent may still be met
                 // directly: by the caller's own requirements, or by the
                 // implementation whose head is the requirement itself
-                Err(_e) if self.cx.locals => {
+                Err(_e) if keep_evidence => {
                     if let Some(picked) = self.direct_evidence(&required, 0) {
                         let found = self.call_impls(&required, &picked, 0);
                         if let Some(found) = &found {
@@ -3551,6 +3532,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     )
                     .help(help);
                 self.report(d);
+            }
+        }
+        // An opening is checked only after the ordinary call's evidence
+        // is available, even for clients that do not retain typed bodies.
+        for (i, (node, span)) in std::mem::take(&mut self.unfolds).into_iter().enumerate() {
+            let Some(((_, fid, _), evidence)) = calls
+                .iter()
+                .zip(&call_impls)
+                .rev()
+                .find(|((site, ..), _)| *site == node)
+            else {
+                continue;
+            };
+            let receiver = evidence.as_deref().and_then(|es| es.first());
+            if let Some(target) = self.unfold_access(*fid, receiver, span)
+                && i < self.signature_unfolds
+            {
+                self.exposure.push(Use::Opening(node, target));
             }
         }
         // Operator applications were checked above, using the component
