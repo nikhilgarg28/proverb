@@ -284,6 +284,7 @@ fn build_run_statuses_profiles_and_stage_timings() {
                 );
                 success(w.run(&[
                     "build",
+                    "--chapter13",
                     "main.prvb",
                     "--backend",
                     backend,
@@ -325,6 +326,7 @@ fn build_run_statuses_profiles_and_stage_timings() {
                 );
                 let run = w.run(&[
                     "run",
+                    "--chapter13",
                     "main.prvb",
                     "--backend",
                     backend,
@@ -426,7 +428,13 @@ fn source_entry_rejects_obligations_and_unsupported_results() {
         "extern fn main() {}",
     ] {
         w.write("main.prvb", source);
-        let out = w.run(&["check", "--executable", "--json", "main.prvb"]);
+        let out = w.run(&[
+            "check",
+            "--chapter13",
+            "--executable",
+            "--json",
+            "main.prvb",
+        ]);
         assert!(!out.status.success(), "{source}");
         // the errors, after any warning (an unused `x`)
         let codes: Vec<Value> = String::from_utf8_lossy(&out.stdout)
@@ -438,7 +446,7 @@ fn source_entry_rejects_obligations_and_unsupported_results() {
         assert_eq!(codes, ["P0902"], "{source}");
     }
     w.write("main.prvb", "fn main() gives(@(true)) {}");
-    success(w.run(&["check", "--executable", "main.prvb"]));
+    success(w.run(&["check", "--chapter13", "--executable", "main.prvb"]));
 }
 
 #[test]
@@ -460,7 +468,7 @@ fn rendered_entry_error_in_core_and_source() {
         json!({"code":"P0902","file":"program.json","message":"an executable needs a defined main function at the package root","help":"Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations."})
     );
     w.write("main.prvb", "fn main() needs(@(true)) {}\n");
-    let out = w.run(&["check", "--executable", "main.prvb"]);
+    let out = w.run(&["check", "--chapter13", "--executable", "main.prvb"]);
     assert!(text(&out).contains("main.prvb:1:11"), "{}", text(&out));
     assert!(text(&out).contains("executable main must have no logical requirements"));
 }
@@ -1084,7 +1092,7 @@ fn source_fact_scopes_are_checked_before_every_build_profile() {
     let w = Workspace::new();
     w.write("main.prvb","fn keep(n:u32)->(r:u32) gives(@(r === n)) { n } fn main() { let mut x=7; { x=keep(7); }; prove(x === 7); }");
     for profile in ["dev", "release"] {
-        let output = w.run(&["check", "main.prvb", "--profile", profile]);
+        let output = w.run(&["check", "--chapter13", "main.prvb", "--profile", profile]);
         assert!(!output.status.success());
         assert!(
             text(&output).contains("error[P0312]: cannot prove `(x === 7)`"),
@@ -1094,6 +1102,7 @@ fn source_fact_scopes_are_checked_before_every_build_profile() {
         for backend in backends() {
             let output = w.run(&[
                 "build",
+                "--chapter13",
                 "main.prvb",
                 "--profile",
                 profile,
@@ -1112,7 +1121,7 @@ fn source_fact_scopes_are_checked_before_every_build_profile() {
         }
     }
     w.write("main.prvb","fn keep(n:u32)->(r:u32) gives(@(r === n)) { n } fn main() { let x=keep(7); { prove(x === 7); }; prove(x === 7); }");
-    success(w.run(&["check", "main.prvb"]));
+    success(w.run(&["check", "--chapter13", "main.prvb"]));
 }
 
 #[test]

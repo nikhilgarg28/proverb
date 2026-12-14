@@ -495,14 +495,14 @@ fn build_chapter13(
                 loaded.report_chapter13(source, Some(main), None, failure, options.json)
             })?;
         executable = timings
-            .measure("chapter13-erase", || {
+            .measure("erase", || {
                 entry.erase_foreign(options.target, policy, options.threads, &source.foreign)
             })
             .map_err(unsupported)?;
         (executable.program(), Some(executable.entry()))
     } else {
         ordinary = timings
-            .measure("chapter13-erase", || {
+            .measure("erase", || {
                 Erasure::new(&checked, options.target, policy)?
                     .collect_foreign(options.threads, &source.foreign)
             })
