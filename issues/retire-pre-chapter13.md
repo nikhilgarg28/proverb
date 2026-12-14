@@ -214,3 +214,40 @@ Remaining consumers include the generic execution suite, target assumptions,
 generic and logical elaboration tests, the older model comparisons and the
 benchmark and proof tooling. Repeat the release and model checks on the
 combined revision before retiring those implementations.
+
+### 2026-12-14, runtime checks and logical witnesses
+
+- The 142 driver command tests at 7b538607 had two failures involving
+  derived comparison relations. At c5435b08 both passed, including a
+  handwritten lookalike that must stay opaque. Provenance comes from
+  expansion, never from the spelling of a method.
+- The nine foreign-interface tests and both integer suites (five driver,
+  nine execution) passed in migration runs. Test the declared dynamic
+  checks explicitly. Bare, unproved arithmetic is a source error. The
+  runtime harness exercises both representation policies, C, Cranelift
+  and LLVM with and without optimization, and portable wide arithmetic.
+  Large arithmetic contexts, especially signed 128-bit minima and field
+  updates, can still make proof search very expensive.
+- All 29 source execution tests passed in the run behind 66275d98. A
+  zero-length shared copy can have null addresses, so the C and Cranelift
+  backends skip libc for this case. Owned root permissions now flow to
+  live join parameters, including loop exits and back edges. Borrowed
+  permissions retain their existing Core rule.
+- The executable sweep at 7b538607 had eight failing programs. Seven
+  passed after migrating compiler-only proofs, using the selected
+  operation in the two where-bound examples, and checking concrete
+  opening equations separately from the abstract reflexive law. No
+  decided input or expected exit changed. The last program exercises
+  a written precondition. At b58c7222 each contract entry carries its
+  own equation so identical bodies cannot select the wrong predicate.
+  The three focused restatement tests passed.
+- Check logical defaults against the preceding fields of the interface
+  even when unused or overridden. Preserve the receiver's snapshot as
+  a distinct logical argument when a member requests it. The focused
+  scalar, aggregate, generic default and invalid default tests passed.
+  The concrete projection tests cover a generic implementation whose
+  associated type is itself a projection on a parameter.
+- An empty field omitted from the positional library encoding caused
+  fresh processes to rebuild the standard library. Stopped those runs
+  and restored the field at 47852648. Rerun the library round trip,
+  executable sweep and target-width tests on the combined revision.
