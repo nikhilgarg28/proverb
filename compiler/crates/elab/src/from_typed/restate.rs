@@ -22,14 +22,26 @@ pub(super) fn has_open_contract(d: &t::TypedDecl) -> bool {
                     .any(|p| opened(f.locals[p.local.0 as usize].ty))
                 || f.needs.iter().any(|n| opened(n.ty))
         }
-        t::DeclKind::Fn(f) => f.gives.iter().any(|g| opened(g.ty)),
+        t::DeclKind::Fn(f) => {
+            f.gives.iter().any(|g| opened(g.ty)) || f.needs.iter().any(|n| opened(n.ty))
+        }
         _ => false,
     }
 }
 
 pub(super) type Calls<A> = Vec<Option<(String, Vec<A>)>>;
 
-/// A postcondition on the models of the inputs, result or final values.
+/// Identify a contract entry by direction and position. Two predicates
+/// can have identical bodies but require different opening equations.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Slot {
+    Need(usize),
+    Give(usize),
+}
+
+pub(super) type Sites = std::collections::BTreeMap<Slot, Vec<Opening>>;
+
+/// A contract predicate on the models of the inputs, result or final values.
 /// Keep parameter positions across the interface, never the trait's local
 /// names or its abstract model functions.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -39,7 +51,7 @@ pub(super) enum Input {
     Result,
 }
 
-pub(super) fn postconditions(
+pub(super) fn contract_calls(
     d: &t::TypedDecl,
     f: &t::FnDecl,
     tr: &t::TraitDecl,
@@ -58,10 +70,12 @@ pub(super) fn postconditions(
             _ => None,
         }
     };
-    f.gives
+    f.needs
         .iter()
-        .map(|g| {
-            let t::Ty::Proof(id) = d.ty(g.ty) else {
+        .map(|n| n.ty)
+        .chain(f.gives.iter().map(|g| g.ty))
+        .map(|ty| {
+            let t::Ty::Proof(id) = d.ty(ty) else {
                 return None;
             };
             let K::Call {
@@ -94,10 +108,24 @@ pub(super) fn instantiate(
     st: &super::Store,
     sig: &c::FnSig,
     calls: &Calls<Input>,
-    opened: &mut Vec<Opening>,
+    opened: &mut Sites,
 ) -> super::R<()> {
     let node = tys.d.node;
-    for (call, (_, ty)) in calls.iter().zip(&sig.gives) {
+    // Proof parameters precede needs, and logical results precede gives.
+    let entries = sig
+        .needs
+        .iter()
+        .enumerate()
+        .skip(sig.needs.len().saturating_sub(f.needs.len()))
+        .map(|(i, n)| (Slot::Need(i), &n.ty))
+        .chain(
+            sig.gives
+                .iter()
+                .enumerate()
+                .skip(sig.gives.len().saturating_sub(f.gives.len()))
+                .map(|(i, (_, ty))| (Slot::Give(i), ty)),
+        );
+    for (call, (slot, ty)) in calls.iter().zip(entries) {
         let (Some((pred, args)), c::LogicalTy::Ty { r#type }) = (call, ty) else {
             continue;
         };
@@ -124,7 +152,7 @@ pub(super) fn instantiate(
         }
         let prop = c::tree::tree(st, *r#type);
         if let Some(site) = written(tys, node, pred, &actual, &prop)? {
-            opened.push(site);
+            opened.entry(slot).or_default().push(site);
         }
     }
     Ok(())
@@ -260,7 +288,7 @@ pub(super) fn runtime(
     node: t::NodeId,
     path: &str,
     sig: &c::FnSig,
-    opened: &[Opening],
+    opened: &Sites,
 ) -> super::R<(c::FnSig, c::Stmt)> {
     use c::{Arg, Mode, Operand, Place, Stmt};
     let c::FnResult::Owned { ty } = &sig.ret else {
@@ -303,14 +331,19 @@ pub(super) fn runtime(
     let mut binds = vec![];
     let mut gives = vec![];
     let mut casts = vec![];
-    for (x, a) in &mut contract.gives {
+    for (i, (x, a)) in contract.gives.iter_mut().enumerate() {
         let c::LogicalTy::Ty { r#type } = a else {
             return super::unsupported(node, "a restated contract returning a permission");
         };
         let var = format!("$given {}", binds.len());
         let proof = Term::Var { x: var.clone() };
         let goal = c::tree::tree(st, *r#type);
-        let value = if let Some(site) = opened.iter().find(|o| o.body == goal) {
+        let value = if let Some(site) = opened
+            .get(&Slot::Give(i))
+            .into_iter()
+            .flatten()
+            .find(|o| o.body == goal)
+        {
             *r#type = c::tree::id(st, &site.call);
             // Ret consumes a move-only result before checking its evidence.
             // Capture the proof while the returned place is still whole.
@@ -333,6 +366,31 @@ pub(super) fn runtime(
             t: c::tree::id(st, &value),
         });
     }
+    // The wrapper receives the abstract proof. Transport it forward to
+    // the implementation's precondition before making the concrete call.
+    let mut largs = Vec::new();
+    for (i, n) in contract.needs.iter_mut().enumerate() {
+        if n.perm {
+            largs.push(c::LArg::Perm {
+                k: n.name.clone(),
+                mode: n.mode,
+            });
+            continue;
+        }
+        let mut proof = Term::Var { x: n.name.clone() };
+        if let Some(sites) = opened.get(&Slot::Need(i))
+            && let c::LogicalTy::Ty { r#type } = &mut n.ty
+        {
+            let goal = c::tree::tree(st, *r#type);
+            if let Some(site) = sites.iter().find(|o| o.body == goal) {
+                *r#type = c::tree::id(st, &site.call);
+                proof = site.cast(&site.call, &site.body, &proof).unwrap();
+            }
+        }
+        largs.push(c::LArg::Term {
+            t: c::tree::id(st, &proof),
+        });
+    }
     let mut term = |x: &str| c::tree::id(st, &Term::Var { x: x.into() });
     let call = c::RVal::Call {
         f: c::Target {
@@ -349,20 +407,7 @@ pub(super) fn runtime(
         args,
         binds,
         apart: vec![],
-        largs: sig
-            .needs
-            .iter()
-            .map(|n| {
-                if n.perm {
-                    c::LArg::Perm {
-                        k: n.name.clone(),
-                        mode: n.mode,
-                    }
-                } else {
-                    c::LArg::Term { t: term(&n.name) }
-                }
-            })
-            .collect(),
+        largs,
     };
     let mut rest = Stmt::Ret {
         o: operand(result, ty),

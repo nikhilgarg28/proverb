@@ -310,7 +310,7 @@ pub struct Interface {
     /// are eliminated into `Prop` (`core.check.trait`).
     pub laws: BTreeSet<String>,
     #[serde(default)]
-    postconditions: BTreeMap<String, restate::Calls<restate::Input>>,
+    contract_calls: BTreeMap<String, restate::Calls<restate::Input>>,
     /// The trait's `where` bounds, in order (`gen.trait.where`): the
     /// fields [`where_field`] lead `members`, and their traits' associated
     /// types are the last of `assocs`.
@@ -428,7 +428,7 @@ pub fn drop_sig() -> c::FnSig {
 /// which declaration owns a model. Iteration order remains source order.
 #[derive(Default)]
 struct DeclarationIndex<'a> {
-    gives: BTreeMap<&'a str, (&'a t::TypedDecl, &'a t::FnDecl)>,
+    contracts: BTreeMap<&'a str, (&'a t::TypedDecl, &'a t::FnDecl)>,
     structs: BTreeMap<&'a str, &'a [t::TyParam]>,
     logic: BTreeMap<&'a str, usize>,
     functions: Vec<(&'a t::TypedDecl, &'a t::FnDecl)>,
@@ -571,8 +571,8 @@ impl Env {
             }
             match &d.kind {
                 t::DeclKind::Fn(f) => {
-                    if !f.gives.is_empty() {
-                        inputs.gives.insert(path, (d, f));
+                    if !f.needs.is_empty() || !f.gives.is_empty() {
+                        inputs.contracts.insert(path, (d, f));
                     }
                     if f.attrs.lang.as_deref() == Some(ABORT) {
                         env.abort_fns.insert(path.to_string());
@@ -747,9 +747,10 @@ impl Env {
                 && let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait))
             {
                 let members = &env.impl_members[d.path_of(d.path)];
-                for (m, calls) in &iface.postconditions {
+                for (m, calls) in &iface.contract_calls {
                     let Some(path) = members.get(m) else { continue };
-                    if env.restated.contains(path) || !inputs.gives.contains_key(path.as_str()) {
+                    if env.restated.contains(path) || !inputs.contracts.contains_key(path.as_str())
+                    {
                         continue;
                     }
                     let calls = calls
@@ -1462,7 +1463,7 @@ fn elaborate_with_reads(
                 contract,
                 unwritten,
             } = prepared.unwrap_or_else(|| Bindings::new(d, f));
-            let mut opened = vec![];
+            let mut opened = restate::Sites::new();
             let (mut sig, sig_holes) = tys.sig(st, f, &names, &contract, &mut opened)?;
             if let Some(calls) = env.runtime_calls.get(&name) {
                 restate::instantiate(&tys, f, &names, st, &sig, calls, &mut opened)?;
@@ -1942,7 +1943,7 @@ fn build_interface(
         members: vec![],
         defaults: BTreeMap::new(),
         laws: BTreeSet::new(),
-        postconditions: BTreeMap::new(),
+        contract_calls: BTreeMap::new(),
         wheres: vec![],
     };
     let built = (|| -> Option<()> {
@@ -1980,10 +1981,10 @@ fn build_interface(
         }
         env.interfaces.insert(path.clone(), iface.clone());
         for (m, p) in &tr.members {
-            if let Some(&(md, f)) = inputs.gives.get(d.path_of(*p)) {
-                let calls = restate::postconditions(md, f, tr, d);
+            if let Some(&(md, f)) = inputs.contracts.get(d.path_of(*p)) {
+                let calls = restate::contract_calls(md, f, tr, d);
                 if calls.iter().any(Option::is_some) {
-                    iface.postconditions.insert(m.clone(), calls);
+                    iface.contract_calls.insert(m.clone(), calls);
                 }
             }
             let Some((md, f)) = inputs.logic_fn(d.path_of(*p)) else {
@@ -3776,7 +3777,7 @@ impl Types<'_> {
         f: &t::FnDecl,
         names: &[String],
         logical: &[t::LocalId],
-        opened: &mut Vec<opening::Opening>,
+        opened: &mut restate::Sites,
     ) -> R<(c::FnSig, Vec<holes::Hole>)> {
         let node = self.d.node;
         if f.attrs.erased {
@@ -3871,6 +3872,9 @@ impl Types<'_> {
             let mut s = logic::Scope::new(logical, params_only, names);
             s.holes = Some(mem::take(&mut sig_holes));
             let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
+            if !s.openings.is_empty() {
+                opened.insert(restate::Slot::Need(needs.len()), s.openings);
+            }
             if matches!(ty, logic::Entry::Held(_)) {
                 held.push((names[q.local.0 as usize].clone(), self.ty(st, node, q.ty)?));
             }
@@ -3914,7 +3918,9 @@ impl Types<'_> {
                 .collect();
             s.holes = Some(mem::take(&mut sig_holes));
             let ty = self.entry_type(node, g.ty, &mut s)?.0.core(st);
-            opened.extend(s.openings);
+            if !s.openings.is_empty() {
+                opened.insert(restate::Slot::Give(gives.len()), s.openings);
+            }
             sig_holes = s.holes.take().unwrap_or_default();
             gives.push((names[g.local.0 as usize].clone(), ty));
         }

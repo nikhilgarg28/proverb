@@ -907,6 +907,25 @@ impl Test for S {
     }
 
     #[test]
+    fn restated_preconditions_use_the_equation_for_their_own_slot() {
+        let src = r#"
+trait Test {
+    logic fn first(a: Nat) -> Prop;
+    logic fn second(a: Nat) -> Prop;
+    fn get(self, n: u32) -> u32 needs(@(Self::first(n)), @(Self::second(n)));
+}
+struct S {}
+impl Test for S {
+    logic fn first(a: Nat) -> Prop { a < 100 }
+    logic fn second(a: Nat) -> Prop { a < 100 }
+    fn get(self, n: u32) -> u32 needs(@(n < 100), @(n < 100)) { n }
+}
+"#;
+        check_example(src).unwrap();
+        assert!(check_example(&src.replace("n < 100", "n < 101")).is_err());
+    }
+
+    #[test]
     fn a_written_postcondition_is_checked_at_the_trait_arguments() {
         let text = r#"
 trait Get {
