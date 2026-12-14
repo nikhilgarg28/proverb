@@ -140,6 +140,22 @@ fn solve_t(
 
 pub struct FactSearch;
 
+pub(super) fn solve_hole(
+    id: u32,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<c::TmTree> {
+    match super::holes::procedure(id) {
+        Some(proverb_typed::Procedure::Compute) => by_compute(&prop_of(st, a)?),
+        Some(proverb_typed::Procedure::Linear) => {
+            super::linear::prove(k, st, l, &prop_of(st, a)?).ok()
+        }
+        None => solve(k, st, l, a),
+    }
+}
+
 impl c::check::Search for FactSearch {
     fn solve(
         &self,
@@ -148,7 +164,7 @@ impl c::check::Search for FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::Tm> {
-        let p = solve(context.kernel, st, l, a)?;
+        let p = solve_hole(context.hole?, context.kernel, st, l, a)?;
         Some(c::tree::id(st, &p))
     }
 
@@ -336,7 +352,7 @@ fn proofs(
             }
             let goal = prop(st, &goal);
             // what the search proposes is checked before it is taken
-            let p = solve(k, st, l, &goal)?;
+            let p = solve_hole(id, k, st, l, &goal)?;
             if !has_type(k, st, l, &p, &goal) {
                 return None;
             }

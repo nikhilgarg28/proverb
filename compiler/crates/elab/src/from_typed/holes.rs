@@ -10,6 +10,29 @@ use super::search;
 use proverb_core::chapter13 as c;
 use proverb_store::terms::Store;
 
+// The IDs belong to elaboration. Keep procedure choice in the identity
+// of a pending proof so a change to `by` also invalidates retained fills.
+// The checker treats IDs solely as keys and checks every returned term.
+// Current values and ordinary holes use the first range.
+pub(super) const LIMIT: u32 = 1 << 30;
+pub(super) fn request(id: u32, procedure: Option<proverb_typed::Procedure>) -> u32 {
+    use proverb_typed::Procedure::*;
+    id | match procedure {
+        None => 0,
+        Some(Compute) => LIMIT,
+        Some(Linear) => 2 * LIMIT,
+    }
+}
+
+pub(super) fn procedure(id: u32) -> Option<proverb_typed::Procedure> {
+    use proverb_typed::Procedure::*;
+    match id / LIMIT {
+        1 => Some(Compute),
+        2 => Some(Linear),
+        _ => None,
+    }
+}
+
 /// A hole of a logic fn's body: its id and the node that leaves it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Hole {
@@ -241,7 +264,7 @@ impl Walk<'_, '_> {
                     unreachable!()
                 };
                 let goal = self.term(ty)?;
-                return self.solve(goal).ok_or(Unfilled::Unproved(id));
+                return self.solve(id, goal).ok_or(Unfilled::Unproved(id));
             }
             c::TmTree::Lam { domain, body } => {
                 let domain = self.term(domain)?;
@@ -315,7 +338,7 @@ impl Walk<'_, '_> {
     /// `m`, and `a = q * m + r`) as it does in a body
     /// ([`super::logic::quotients`]): they join the context the search
     /// reads, each bound by a `let` around the proof found.
-    fn solve(&mut self, goal: c::TmTree) -> Option<c::TmTree> {
+    fn solve(&mut self, id: u32, goal: c::TmTree) -> Option<c::TmTree> {
         let mut pairs = vec![];
         for t in &self.open {
             for q in super::logic::quotients(t) {
@@ -337,7 +360,7 @@ impl Walk<'_, '_> {
             l.push((x.clone(), search::prop(self.st, prop)));
         }
         let goal = search::prop(self.st, &goal);
-        let mut proof = search::solve(self.k, self.st, &l, &goal)?;
+        let mut proof = search::solve_hole(id, self.k, self.st, &l, &goal)?;
         for (x, prop, value) in facts.into_iter().rev() {
             proof = c::TmTree::LetE {
                 ty: Box::new(prop),

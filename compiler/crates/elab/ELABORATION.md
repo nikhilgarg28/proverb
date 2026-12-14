@@ -318,8 +318,17 @@ dropped. Recursive definitions and cyclic dependencies between logical files
 remain unsupported by this source slice; the accepted totality rules are not
 replaced by that limitation.
 
-The Chapter 13 path represents `prove!(p) by compute` explicitly in the
-typed tree. Computation can construct reflexive proofs on open terms,
+Chapter 13 preserves the named procedure on `prove!`, primitive operators
+and casts. The typed tree distinguishes a written proof term from a
+procedure and an ordinary hole. The latter two can require facts that
+only exist after the operands have been evaluated. Elaboration uses
+disjoint ranges of its opaque hole IDs for ordinary search, computation
+and linear arithmetic. A change of procedure changes the unfilled body
+used for live proof reuse. Core passes the ID back to search and checks
+the resulting term in the same way as an explicit proof.
+
+Named `linear` submits the obligation to the arithmetic prover alone.
+Computation can construct reflexive proofs on open terms,
 conjunctions, and certificates for closed comparisons with a prelude
 decider. The kernel checks the result in the original context. A failed
 computation cannot fall back to a local proof of the same proposition.

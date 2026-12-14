@@ -147,6 +147,9 @@ impl Types<'_> {
             next_id: 0,
         };
         let ret = body.block(b)?;
+        if body.next_id >= holes::LIMIT {
+            return unsupported(b.node, "too many proof and current-value slots in one step");
+        }
         Ok(body.close(ret))
     }
 }

@@ -2513,7 +2513,11 @@ impl Types<'_> {
             // parameter) is its content, which is its own snapshot and
             // model (`types.logical.snapshot`): logic moves nothing.
             K::Use { place, .. } if self.logical_value(e.ty) => self.snapshot(place, s),
-            K::ByCompute(p) => {
+            K::ByProcedure(t::Procedure::Linear, p) => {
+                let goal = self.term(p, s)?;
+                self.proof_request(e.node, goal, "", Some(t::Procedure::Linear), s)
+            }
+            K::ByProcedure(t::Procedure::Compute, p) => {
                 let goal = self.term(p, s)?;
                 let Some(proof) = super::search::by_compute(&goal) else {
                     return Err(super::Unsupported {
@@ -2689,6 +2693,17 @@ impl Types<'_> {
         if let Some(proof) = s.openings.iter().find_map(|o| o.equation(&goal)) {
             return Ok(proof);
         }
+        self.proof_request(node, goal, callee, None, s)
+    }
+
+    fn proof_request(
+        &self,
+        node: t::NodeId,
+        goal: c::TmTree,
+        callee: &str,
+        procedure: Option<t::Procedure>,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
         let Some(holes) = &mut s.holes else {
             // In a run-time body, a proof is a hole the checker's fill
             // pass gives the search, with the term it stands in; one under
@@ -2716,9 +2731,15 @@ impl Types<'_> {
                 });
             }
             s.next_id = Some(id + 1);
-            return Ok(super::holes::written(goal, id));
+            return Ok(super::holes::written(
+                goal,
+                super::holes::request(id, procedure),
+            ));
         };
-        let id = holes.len() as u32;
+        if holes.len() >= super::holes::LIMIT as usize {
+            return unsupported(node, "too many proof slots in one declaration");
+        }
+        let id = super::holes::request(holes.len() as u32, procedure);
         holes.push(super::holes::Hole {
             id,
             node,
