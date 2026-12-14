@@ -5124,7 +5124,7 @@ fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
 #[cfg(feature = "jitter")]
 #[test]
 fn chapter13_jitter_packs_array_literals_repetition_and_borrowed_elements() {
-    check_jitter_leaf_edit(|value| {
+    check_jitter_leaf_edit(1, |value| {
         format!(
             "fn end(xs: &[u32; 8]) -> u32 {{ xs[7] }}
              fn repeat(x: u32) -> [u32; 8] {{ [x; 8] }}
@@ -5137,7 +5137,7 @@ fn chapter13_jitter_packs_array_literals_repetition_and_borrowed_elements() {
 #[cfg(feature = "jitter")]
 #[test]
 fn chapter13_jitter_preserves_slice_bounds_and_reuses_the_reader() {
-    check_jitter_leaf_edit(|value| {
+    check_jitter_leaf_edit(1, |value| {
         format!(
             "fn read(xs: &[u32]) -> u32 {{
                 if xs.len() == 2usize {{ xs[1usize] }} else {{ 0u32 }}
@@ -5153,8 +5153,8 @@ fn chapter13_jitter_preserves_slice_bounds_and_reuses_the_reader() {
 
 #[cfg(feature = "jitter")]
 #[test]
-fn chapter13_jitter_invalidates_only_the_reader_of_changed_immutable_data() {
-    check_jitter_leaf_edit(|value| {
+fn chapter13_jitter_reuses_the_reader_of_changed_immutable_data() {
+    check_jitter_leaf_edit(0, |value| {
         format!(
             "const VALUE: u32 = {value}u32;
          static ANSWER: u32 = VALUE;
@@ -5167,8 +5167,8 @@ fn chapter13_jitter_invalidates_only_the_reader_of_changed_immutable_data() {
 
 #[cfg(feature = "jitter")]
 #[test]
-fn chapter13_jitter_invalidates_the_borrower_of_changed_immutable_data() {
-    check_jitter_leaf_edit(|value| {
+fn chapter13_jitter_reuses_the_borrower_of_changed_immutable_data() {
+    check_jitter_leaf_edit(0, |value| {
         format!(
             "static ANSWER: u32 = {value}u32;
              fn consume(x: &u32) -> u32 {{ x }}
@@ -5181,7 +5181,7 @@ fn chapter13_jitter_invalidates_the_borrower_of_changed_immutable_data() {
 #[cfg(feature = "jitter")]
 #[test]
 fn chapter13_jitter_reuses_the_caller_and_dispatcher_of_an_edited_callback() {
-    check_jitter_leaf_edit(|value| {
+    check_jitter_leaf_edit(1, |value| {
         format!(
             "fn answer(x: u32) -> u32 {{ x | {value}u32 }}
          fn apply(f: fn(u32) -> u32, x: u32) -> u32 {{ f(x) }}
@@ -5191,7 +5191,7 @@ fn chapter13_jitter_reuses_the_caller_and_dispatcher_of_an_edited_callback() {
 }
 
 #[cfg(feature = "jitter")]
-fn check_jitter_leaf_edit(source: impl Fn(u32) -> String) {
+fn check_jitter_leaf_edit(rebuilt: usize, source: impl Fn(u32) -> String) {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
@@ -5230,7 +5230,12 @@ fn check_jitter_leaf_edit(source: impl Fn(u32) -> String) {
     edit(37, extra);
     assert_reuse(&run("--jitter", 37), "jitter-object", count, 0);
     edit(42, extra);
-    assert_reuse(&run("--jitter", 42), "jitter-object", count - 1, 1);
+    assert_reuse(
+        &run("--jitter", 42),
+        "jitter-object",
+        count - rebuilt,
+        rebuilt,
+    );
     run("--chapter13", 42);
     edit(37, "");
     assert_reuse(&run("--jitter", 37), "jitter-object", count, 0);

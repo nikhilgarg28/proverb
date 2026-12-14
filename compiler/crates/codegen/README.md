@@ -97,7 +97,9 @@ introduce a global reference in a range or length expression.
 A unit can read or borrow immutable scalar data, arrays and records. The closure
 checks each selected initializer once. A header includes only the data
 its own function references, in first-use order,
-with local type IDs. The initializer participates in the reader's key.
+with local type IDs. The reader depends on the symbol and layout. Only
+the image owns the initializer. Whole-program verification still checks
+every definition. Unit verification requires declaration-only imports.
 The same walk of instruction references drives reachability, erasure
 linking and the two directions of relocation. A single call can refer to
 a callee and several statics.
@@ -122,18 +124,18 @@ initial copy of the stack. Calls within one test see the same allocations,
 including a caller's still-live values across a nested call.
 
 A witness record may refer to a type solely for its size and alignment.
-Those two words use local type IDs. The drop function imports its signature
-like any other callback. A changed layout invalidates the record's reader.
-An unrelated type insertion does not.
+The image computes these words from the selected layouts. Neither
+the measured type nor a callback used solely in the initializer enters
+the reader's header. Changing the table's own type changes the key.
 
 For each selected nonempty static the image defines a single aligned
 region. Source symbols use the declaration path. Witness symbols use the
 receiver and complete bound, including any unprinted logical indices.
 The Cranelift byte writer is shared with AOT. Each function entry becomes
-a relocation to a lazy gate in the image. Packed readers still carry
-their initializer, so edits conservatively invalidate the reader.
+a relocation to a lazy gate in the image. Editing only the initializer
+rebuilds the image data without recompiling readers.
 
-Each packed record starts with the bytes `PVIR` and version byte `3`.
+Each packed record starts with the bytes `PVIR` and version byte `4`.
 The localized header carries the generated symbols for its own body and
 imports. Ordinary declarations use their qualified path. Specializations,
 adapters, glue and thunks use a separate digest of their structured key.
