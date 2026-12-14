@@ -4939,6 +4939,27 @@ impl Types<'_> {
                 body: Box::new(v),
             };
         }
+        // All usable fields are bound by this point. A remaining
+        // reference to a field of Self would require the very witness
+        // being constructed (possibly through another default).
+        if let Some(m) = default
+            && self.env.interfaces[&m.r#trait].members.iter().any(|(name, _)| {
+                let field = field_var(name);
+                value.any_var(&|x| x == field)
+            })
+        {
+            return Err(super::Unsupported {
+                node,
+                construct: "a circular logical default",
+                diagnostic: Some(super::SourceError {
+                    file: self.d.file,
+                    code: crate::codes::PROOF_NOT_FOUND.0,
+                    message: super::SourceMessage::Plain("this logical default depends on its own witness"),
+                    help: "Establish the law independently of the default being defined.".into(),
+                }),
+                internal: false,
+            });
+        }
         Ok(super::LogicDef {
             adapter,
             ty,
