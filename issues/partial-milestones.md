@@ -292,6 +292,15 @@ conversion. The caller cannot supply a representation witness.
   runtime functions and erased steps. Reject a sibling's evidence.
 - [ ] Preserve identities, exact snapshots, cleanup and allocator
   obligations across range operations and erased cell conversions.
+- [x] Move a real exclusive vacant interval into a private runtime
+  owner, lend its slot slice and verify an indexed write through it.
+- [x] Recover the same vacant interval on a no-write abort. Reject
+  another owner's evidence and a changed endpoint.
+- [x] Seal a private committed interval with the exact count and
+  original storage. Check the bound, full prefix and empty suffix.
+- [ ] Connect the returned interval to the old live prefix and allocator
+  block in the runtime vector. Exercise reads, partial success, cleanup,
+  moved-out callers and zero-sized elements through that API.
 - [ ] Implement RFC 0077 with ordered commit, correct cleanup and
   allocator obligations.
 - [ ] Compare release benchmarks and compile times at each milestone.
@@ -2017,3 +2026,26 @@ The two additional pack examples were generated with the same
 fixture and listing exporters. The Lean build completed all 268 jobs.
 All 13 Chapter 13 unit tests passed, including checking, printing and
 round-tripping all 884 programs after updating the independent count.
+
+### Checked spare intervals
+
+The new private owner in `std::mem` consumes the real `UninitRange`.
+It gives the caller a slot slice with the exact observations before
+and after the loan. Cancelling requires evidence that the entire
+interval is empty. Sealing a nonzero count retains the exact storage
+and proves that the original length plus the count fits. The old
+prefix and allocator stay with the caller for now.
+
+The original 21 source-to-Core tests passed on the cancellation build.
+The focused suite checked an indexed write, no-write abort, the new
+commit body and five invalid transfers, then replayed the valid bodies
+without proof search. Proof-field shorthand now retains the named
+witness even when another proof could satisfy the field. The valid
+and wrong-witness cases passed, as did the subsequent field read.
+`cargo fmt --all --check` and workspace Clippy with warnings denied
+passed after removing two needless borrows.
+
+A separate indexed read experiment across a nested committed owner
+exceeded 7 GB and was stopped. It is outside the library API here.
+Keeping the owner linear does not by itself prove that a particular
+payload is available or that the whole interval can be freed.

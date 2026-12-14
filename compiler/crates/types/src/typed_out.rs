@@ -4820,6 +4820,16 @@ impl<'a> Emit<'a> {
                     ) else {
                         return unsupported(init, "a name bound outside this function");
                     };
+                    // A proof shorthand is the named term, with the
+                    // proposition stored at its binder. Reconstructing
+                    // it from Kind::Proof would lose that proposition.
+                    let bound = self.locals[id.0 as usize].ty;
+                    if matches!(self.tys[bound.0 as usize], t::Ty::Proof(_)) {
+                        let mut proof = self.node_expr(name, bound, t::ExprKind::Local(id));
+                        proof.role = t::Role::Proof;
+                        fields.push((name.text(self.text).to_string(), proof));
+                        continue;
+                    }
                     let ty = self.ty(init, local.ty)?;
                     let place = self.node_expr(name, ty, t::ExprKind::Local(id));
                     let mode = if self.is_copy(local.ty) {

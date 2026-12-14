@@ -854,6 +854,34 @@ std/mem/mem.prvb:
   950:18 valid: @(..)
   951:17 bound: @(..)
   952:17 tag: @(..)
+  968:29 p: Ptr<T>
+  968:40 used: usize
+  968:53 capacity: usize
+  969:5 vacant: UninitRange<T>
+  969:57 s: Spare<T>
+  972:10 slots: StorageRange<T>
+  972:17 clear: @(..)
+  976:29 s: Spare<T>, held by `&mut`
+  976:51 r: [Slot<T>]
+  978:21 i: Nat
+  980:21 i: Nat
+  995:30 s: Spare<T>
+  995:47 out: VacantSpare<T>
+  996:11 clear: @(..)
+  998:17 buf: Ptr<T>
+  998:22 used: usize
+  998:28 capacity: usize
+  998:38 slots: StorageRange<T>
+  999:9 vacant: UninitRange<T>
+  1016:30 s: Spare<T>
+  1016:43 n: usize
+  1016:57 out: CommittedSpare<T>
+  1017:11 fits: @(..)
+  1018:11 live: @(..)
+  1018:27 i: Nat
+  1019:11 clear: @(..)
+  1019:28 i: Nat
+  1022:9 span: @(..)
 std/ops/ops.prvb:
   9:20 p: @(..)
   18:15 c: bool

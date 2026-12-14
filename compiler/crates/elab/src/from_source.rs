@@ -1008,6 +1008,31 @@ logic fn relay(row: Nat) needs(pass: Seat(row)) gives(Seat(row)) {
     }
 
     #[test]
+    fn proof_field_shorthand_supplies_the_named_proof() {
+        let program = r#"struct Equal { x: u32, y: u32, same: @(x === y) }
+fn pair(x: u32, y: u32) -> Equal
+    needs(same: @(x === y), other: @(x === y)) { Equal { x, y, same } }
+"#;
+        check_record_call(program, true);
+        check_record_call(
+            &format!("{program}fn read(p: &Equal) gives(@(p.x === p.y)) {{ let h = p.same; }}"),
+            true,
+        );
+        // Another valid proof is in scope. Shorthand cannot ask the
+        // search procedure to silently substitute it for the wrong one.
+        let bad = program.replace("needs(same: @(x === y)", "needs(same: @(x === x)");
+        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&bad));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let own = own_trees(&resolved, &checked).unwrap();
+        let st = &mut c::new_store();
+        let env = Env::of(st, 64, &own);
+        let (program, _) = elaborate_program_with_origins(st, &env, &own).unwrap();
+        let err = c::check::check_program(st, &program.after(c::prelude())).unwrap_err();
+        assert_eq!(err.rule, c::error::Rule::CheckConstruct, "{err:?}");
+    }
+
+    #[test]
     fn permission_fields_are_owned_and_specialized_at_their_siblings() {
         // The first carrier also owns a potentially linear payload.
         // The second has two instances of one permission at different indices.
@@ -1395,9 +1420,7 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
         }
     }
 
-    #[test]
-    fn heap_storage_preserves_identity_authority_and_final_state() {
-        use c::error::Rule;
+    fn heap_declarations() -> Vec<proverb_typed::TypedDecl> {
         use proverb_resolve::PackageSource;
         let mut packages = proverb_resolve::with_std(PackageSource::from_example("fn test() {}"));
         let mem = packages
@@ -1416,7 +1439,91 @@ fn inspect<row: Nat>(s: &Seat(row), t: &Seat(row)) needs(@(s.held === row)) give
                 assert!(info.diags.is_empty(), "{:?}", info.diags);
             }
         }
-        let std = std_trees(&resolved, &checked).expect("typed storage declarations");
+        std_trees(&resolved, &checked).expect("typed storage declarations")
+    }
+
+    #[test]
+    fn spare_capacity_preserves_the_interval_and_checks_both_sides_of_the_cut() {
+        use c::error::Rule;
+        let std = heap_declarations();
+        let st = &mut c::new_store();
+        let env = Env::of(st, 64, &std);
+        let bad = [
+            ("std::mem::probe_bad_cancel", Rule::ElabHole),
+            ("std::mem::probe_shift", Rule::CheckPack),
+            ("std::mem::probe_no_suffix", Rule::ElabHole),
+            ("std::mem::probe_no_prefix", Rule::ElabHole),
+            ("std::mem::probe_no_bound", Rule::ElabHole),
+        ];
+        let invalid = |path: &str| bad.iter().any(|(name, _)| *name == path);
+        let declarations: Vec<_> = std
+            .iter()
+            .filter(|d| {
+                let path = d.path_of(d.path);
+                invalid(path)
+                    || matches!(
+                        path,
+                        "std::logical::List"
+                            | "std::logical::len"
+                            | "std::logical::get"
+                            | "std::logical::map_list"
+                            | "std::partial::Slot"
+                            | "std::partial::Slot::write"
+                            | "std::mem::Frac"
+                            | "std::mem::whole_share"
+                            | "std::mem::HeapRangeDeed"
+                            | "std::mem::StorageRange"
+                            | "std::mem::storage_slice_mut"
+                            | "std::mem::snap_empty"
+                            | "std::mem::countdown"
+                            | "std::mem::empty_slots"
+                            | "std::mem::UninitRange"
+                            | "std::mem::unpack_empty_range"
+                            | "std::mem::pack_empty_range"
+                            | "std::mem::Spare"
+                            | "std::mem::begin_spare"
+                            | "std::mem::spare_slots"
+                            | "std::mem::VacantSpare"
+                            | "std::mem::cancel_spare"
+                            | "std::mem::CommittedSpare"
+                            | "std::mem::commit_spare"
+                            | "std::mem::probe_spare_put"
+                            | "std::mem::probe_abort"
+                    )
+            })
+            .cloned()
+            .collect();
+        let (program, _) = elaborate_program_with_origins(st, &env, &declarations).unwrap();
+        let mut p = program.after(c::prelude());
+        let (fills, errors) =
+            c::check::check_program_each(st, &p, Some(&crate::from_typed::FactSearch)).unwrap();
+        for (name, rule) in bad {
+            let err = errors
+                .iter()
+                .find(|e| e.decl == name)
+                .unwrap_or_else(|| panic!("missing error for {name}: {errors:?}"));
+            assert_eq!(err.rule, rule, "{err:?}");
+        }
+        assert_eq!(errors.len(), bad.len(), "{errors:?}");
+        // Replay the proofs in the valid functions without proof search
+        // or access to a declaration whose body failed.
+        p.bodies.retain(|(name, _)| !invalid(name));
+        p.fns.retain(|(name, _)| !invalid(name));
+        for client in [
+            "std::mem::probe_spare_put",
+            "std::mem::probe_abort",
+            "std::mem::commit_spare",
+        ] {
+            assert!(p.bodies.iter().any(|(name, _)| name == client), "{client}");
+        }
+        let p = p.filled(st, &fills);
+        c::check::check_program(st, &p).expect("replay the reservation proofs");
+    }
+
+    #[test]
+    fn heap_storage_preserves_identity_authority_and_final_state() {
+        use c::error::Rule;
+        let std = heap_declarations();
         let st = &mut c::new_store();
         let env = Env::of(st, 64, &std);
         let mut declarations: Vec<_> = std

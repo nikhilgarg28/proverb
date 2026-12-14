@@ -186,3 +186,49 @@ fn probe_view_stale(p: Ptr<u32>, i: usize, x: u32, y: u32,
     gives(@(i < len(final!(s).state)), @(final!(s).state[i] === Slot::Full(snap!(y)))) {
     edit_full_slice<u32>(p, 1, 3, &mut s)[i] = x;
 }
+
+// Take the loan through its runtime owner. The index and the snapshot
+// here belong to the caller, after the returned slice has been released.
+fn probe_spare_put<T: ?Discard>(s: &mut Spare<T>, i: usize, value: T)
+    needs(@(i < len(s.slots.state)), @(matches!(s.slots.state[i], Slot::Empty)))
+    gives(@(i < len(final!(s).slots.state)),
+          @(final!(s).slots.state[i] === Slot::Full(snap!(value)))) {
+    spare_slots<T>(&mut s)[i].write(value);
+}
+
+fn probe_abort<T: ?Discard>(p: Ptr<T>, used: usize, capacity: usize,
+    vacant: UninitRange<T>(p.addr, used, capacity)) -> (s: VacantSpare<T>)
+    gives(@(snap!(s.buf) === snap!(p)), @(s.used === used), @(s.capacity === capacity)) {
+    let r = begin_spare<T>(p, used, capacity, vacant);
+    cancel_spare<T>(r)
+}
+
+fn probe_bad_cancel<T: ?Discard>(s: Spare<T>, other: &Spare<T>) -> VacantSpare<T>
+    needs(@(other.slots.state === empty_slots<T>(len(other.slots.state)))) {
+    cancel_spare<T>(s)
+}
+
+fn probe_shift<T: ?Discard>(s: Spare<T>, end: usize) -> (out: VacantSpare<T>)
+    needs(clear: @(s.slots.state === empty_slots<T>(len(s.slots.state)))) {
+    let Spare { buf, used, capacity, slots } = s;
+    let vacant = pack_empty_range(slots, clear);
+    VacantSpare { buf, used, capacity: end, vacant }
+}
+
+fn probe_no_suffix<T: ?Discard>(s: Spare<T>, n: usize) -> CommittedSpare<T>
+    needs(@(n <= len(s.slots.state)),
+          @(forall |i: Nat| i < n && i < len(s.slots.state) ==> matches!(s.slots.state[i], Slot::Full(_)))) {
+    commit_spare<T>(s, n)
+}
+
+fn probe_no_prefix<T: ?Discard>(s: Spare<T>, n: usize) -> CommittedSpare<T>
+    needs(@(n <= len(s.slots.state)),
+          @(forall |i: Nat| n <= i && i < len(s.slots.state) ==> matches!(s.slots.state[i], Slot::Empty))) {
+    commit_spare<T>(s, n)
+}
+
+fn probe_no_bound<T: ?Discard>(s: Spare<T>, n: usize) -> CommittedSpare<T>
+    needs(@(forall |i: Nat| i < n && i < len(s.slots.state) ==> matches!(s.slots.state[i], Slot::Full(_))),
+          @(forall |i: Nat| n <= i && i < len(s.slots.state) ==> matches!(s.slots.state[i], Slot::Empty))) {
+    commit_spare<T>(s, n)
+}

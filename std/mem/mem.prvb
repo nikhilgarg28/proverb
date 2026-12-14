@@ -954,3 +954,71 @@ fn edit_full_slice<T: ?Discard>(p: Ptr<T>, lo: usize, hi: usize,
         };
     get_mut<[Slot<T>], [T]>(&mut slots)
 }
+
+// The caller retaining the live prefix and allocator needs a linear
+// owner for exactly the uncommitted region while filling it.
+#[derive(!Discard)]
+struct Spare<T: ?Discard> {
+    buf: Ptr<T>,
+    used: usize,
+    capacity: usize,
+    slots: StorageRange<T>(buf.addr, used, capacity, 1),
+}
+
+fn begin_spare<T: ?Discard>(p: Ptr<T>, used: usize, capacity: usize,
+    vacant: UninitRange<T>(p.addr, used, capacity)) -> (s: Spare<T>)
+    gives(@(snap!(s.buf) === snap!(p)), @(s.used === used), @(s.capacity === capacity),
+          @(s.slots.state === empty_slots<T>(len(s.slots.state)))) {
+    let (slots, clear) = unpack_empty_range(vacant);
+    Spare { buf: p, used, capacity, slots }
+}
+
+fn spare_slots<T: ?Discard>(s: &mut Spare<T>) -> (r: &mut [Slot<T>])
+    gives(@(r.len() === len(s.slots.state)), @(s.used + r.len() === s.capacity),
+          @(forall |i: Nat| i < len(s.slots.state) ==> snap!(r[i]) === s.slots.state[i]),
+          @(final!(r).len() === r.len()), @(final!(r).len() === len(final!(s).slots.state)),
+          @(forall |i: Nat| i < len(final!(s).slots.state) ==> final!(s).slots.state[i] === snap!(final!(r)[i]))) {
+    storage_slice_mut<T>(s.buf, s.used, s.capacity, &mut s.slots)
+}
+
+// Keep the pointer with the vacant interval after a zero-count
+// commit. A borrow of another empty region cannot discharge this
+// owner's obligation. The endpoints come from the consumed owner.
+#[derive(!Discard)]
+struct VacantSpare<T: ?Discard> {
+    buf: Ptr<T>,
+    used: usize,
+    capacity: usize,
+    vacant: UninitRange<T>(buf.addr, used, capacity),
+}
+
+fn cancel_spare<T: ?Discard>(s: Spare<T>) -> (out: VacantSpare<T>)
+    needs(clear: @(s.slots.state === empty_slots<T>(len(s.slots.state))))
+    gives(@(snap!(out.buf) === snap!(s.buf)), @(out.used === s.used), @(out.capacity === s.capacity)) {
+    let Spare { buf, used, capacity, slots } = s;
+    let vacant = pack_empty_range(slots, clear);
+    VacantSpare { buf, used, capacity, vacant }
+}
+
+// The caller still owns the old live prefix and the allocator block.
+// Seal the entire returned interval with the number actually written.
+// Keeping the very same storage preserves its order and all holdings,
+// including those of zero-sized payloads. Only the proofs erase.
+#[derive(!Discard)]
+struct CommittedSpare<T: ?Discard> {
+    spare: Spare<T>,
+    count: usize,
+    fits: @(count <= len(spare.slots.state)),
+    live: @(forall |i: Nat| i < count && i < len(spare.slots.state) ==> matches!(spare.slots.state[i], Slot::Full(_))),
+    clear: @(forall |i: Nat| count <= i && i < len(spare.slots.state) ==> matches!(spare.slots.state[i], Slot::Empty)),
+}
+
+fn commit_spare<T: ?Discard>(s: Spare<T>, n: usize) -> (out: CommittedSpare<T>)
+    needs(fits: @(n <= len(s.slots.state)),
+          live: @(forall |i: Nat| i < n && i < len(s.slots.state) ==> matches!(s.slots.state[i], Slot::Full(_))),
+          clear: @(forall |i: Nat| n <= i && i < len(s.slots.state) ==> matches!(s.slots.state[i], Slot::Empty)))
+    gives(@(out.count === n), @(snap!(out.spare) === snap!(s)),
+          @(out.spare.used + out.count <= out.spare.capacity)) {
+    let span = s.slots.span;
+    CommittedSpare { spare: s, count: n, fits, live, clear }
+}
