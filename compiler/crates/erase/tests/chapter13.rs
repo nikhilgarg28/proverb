@@ -128,9 +128,9 @@ fn every_accepted_program_erases_to_verified_ir() {
     );
     // Lower bounds keep a narrower eligibility check from silently
     // passing by qualifying fewer closures. New cases may add coverage.
-    for (totals, floor) in coverage.iter().zip([156, 126, 140]) {
+    for (totals, (closures, units)) in coverage.iter().zip([(161, 263), (130, 139), (145, 191)]) {
         assert!(
-            totals.eligible >= floor && totals.units >= totals.eligible,
+            totals.eligible >= closures && totals.units >= units && totals.units >= totals.eligible,
             "{totals:?}"
         );
         assert!(totals.unbound <= 55, "{totals:?}");

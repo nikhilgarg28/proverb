@@ -164,6 +164,7 @@ fn eligible_type(
     }
     match p.types[t.0] {
         ref ty if scalar(ty) => {}
+        Type::Array(element, _) => eligible_type(element, p, layouts)?,
         Type::Pointer(target) => {
             // A record may contain a pointer to itself.
             native_layout::layout_for(t, p, layouts).ok()?;
@@ -264,7 +265,7 @@ fn eligible_body(
                             }
                         }
                     }
-                    Value::Use(o) | Value::Not(o) => operand(o)?,
+                    Value::Use(o) | Value::Not(o) | Value::ArrayRepeat(o) => operand(o)?,
                     Value::Address(_) | Value::Load(_) => {}
                     Value::Prim(op, overflow, a, b)
                         if op.is_comparison()
@@ -275,7 +276,7 @@ fn eligible_body(
                         operand(a)?;
                         operand(b)?;
                     }
-                    Value::Struct(_, args) | Value::Enum(_, _, args) => {
+                    Value::Struct(_, args) | Value::Enum(_, _, args) | Value::Array(args) => {
                         for o in args {
                             operand(o)?;
                         }
@@ -552,7 +553,7 @@ impl Localize<'_> {
     fn intern_literal(&mut self, t: &Type) -> Option<usize> {
         let mut t = t.clone();
         match &mut t {
-            Type::Pointer(ty) => *ty = self.ty(*ty)?,
+            Type::Pointer(ty) | Type::Array(ty, _) => *ty = self.ty(*ty)?,
             Type::FnPtr(params, result) => {
                 for (_, ty) in params {
                     *ty = self.ty(*ty)?;
@@ -578,7 +579,7 @@ impl Localize<'_> {
             Type::Bool => 1,
             Type::U32 => 2,
             Type::Char => 3,
-            Type::Integer { .. } | Type::Pointer(_) | Type::FnPtr(..) => {
+            Type::Integer { .. } | Type::Pointer(_) | Type::FnPtr(..) | Type::Array(..) => {
                 self.intern_literal(original)?
             }
             Type::Struct(_) | Type::Enum(_) => self.output.types.len(),
@@ -712,6 +713,77 @@ mod tests {
         let arena = Arc::downgrade(&program.program);
         drop((program, left, right, warm));
         assert!(arena.upgrade().is_none());
+    }
+
+    #[test]
+    fn fixed_arrays_relocate_the_element_and_key_the_length() {
+        let array = |shift: bool, count| {
+            let mut types = vec![Type::Unit, Type::U32, Type::Bool];
+            if shift {
+                types.push(Type::Char);
+            }
+            let elt = TypeId(types.len());
+            types.push(Type::Integer {
+                signed: false,
+                bits: 16,
+            });
+            let arr = TypeId(types.len());
+            types.push(Type::Array(elt, count));
+            let dst = Place::local(LocalId(0));
+            let function = Function {
+                name: "repeat".into(),
+                linkage: Linkage::Internal,
+                params: vec![],
+                result: arr,
+                locals: vec![Local {
+                    name: "xs".into(),
+                    ty: arr,
+                }],
+                body: Some(StmtId(2)),
+                statements: vec![
+                    Stmt::Assign(
+                        dst.clone(),
+                        Value::ArrayRepeat(Operand::Integer {
+                            signed: false,
+                            bits: 16,
+                            value: IntegerValue::Unsigned(42),
+                        }),
+                    ),
+                    Stmt::Return(Operand::Read(dst)),
+                    Stmt::Block(vec![StmtId(0), StmtId(1)]),
+                ],
+            };
+            let verified = VerifiedProgram::new(
+                Program {
+                    types,
+                    functions: vec![function],
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+            let options = Options::default();
+            let prepared = Prepared::for_roots(verified.interface(), &options, &[0]).unwrap();
+            let requests = UnitRequest::selected(&verified, &prepared).unwrap();
+            let plan = requests[0].plan().unwrap();
+            let bytes = plan.pack().unwrap();
+            let local = plan.unpack(&bytes).unwrap();
+            let p = local.program();
+            let Type::Array(item, n) = p.types[p.functions[0].result.0] else {
+                panic!()
+            };
+            assert_eq!(n, count);
+            assert_eq!(
+                p.types[item.0],
+                Type::Integer {
+                    signed: false,
+                    bits: 16
+                }
+            );
+            bytes
+        };
+        assert_eq!(array(false, 8), array(true, 8));
+        assert_ne!(array(false, 8), array(false, 9));
     }
 
     #[test]

@@ -4968,6 +4968,19 @@ fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
 
 #[cfg(feature = "jitter")]
 #[test]
+fn chapter13_jitter_packs_array_literals_repetition_and_borrowed_elements() {
+    check_jitter_leaf_edit(|value| {
+        format!(
+            "fn end(xs: &[u32; 8]) -> u32 {{ xs[7] }}
+             fn repeat(x: u32) -> [u32; 8] {{ [x; 8] }}
+             fn literal() -> u32 {{ let x = [12u32, {value}u32]; x[1] }}
+             #[test] fn probe() -> Result<(),u32> {{ let a = repeat(literal()); Err(end(&a)) }}"
+        )
+    });
+}
+
+#[cfg(feature = "jitter")]
+#[test]
 fn chapter13_jitter_invalidates_only_the_reader_of_changed_immutable_data() {
     check_jitter_leaf_edit(|value| {
         format!(
