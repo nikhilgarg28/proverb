@@ -66,14 +66,20 @@ A packed unit retains integer widths through 64 bits, including types
 used only by literals. For example, a comparison of two `i16` constants
 can return a Boolean without any `i16` local, argument or result.
 
-A unit can read immutable scalar data or a small record of literals by
-value. Its header includes only the data it reads, in first-use order,
+A unit can read immutable scalar data or a record of up to eight bytes
+by value. Its header includes only the data it reads, in first-use order,
 with local type IDs. The initializer participates in the reader's key.
-Calls still import only a signature. The same walk of instruction
-references drives reachability, erasure linking and the two directions
-of relocation. A single call can refer to a callee and several statics.
-Taking a static's address, passing its place by reference, or reading
-a table containing function addresses still requires AOT.
+The same walk of instruction references drives reachability, erasure
+linking and the two directions of relocation. A single call can refer to
+a callee and several statics.
+
+An internal function address imports the name and signature of the
+callee, including the passing modes. The unit uses the same symbol as
+a direct call. An address stored in a small immutable table is relocated
+when that table enters the unit. Editing the callee body preserves both
+the reader and the dispatcher. Indirect calls require scalar parameter
+and result types. Borrowing a static, larger tables and aggregate
+callback signatures still require AOT.
 
 Each packed record starts with the bytes `PVIR` and version byte `1`.
 Postcard encodes the header, instruction count and instruction sequence.
