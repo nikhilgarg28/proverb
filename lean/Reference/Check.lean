@@ -716,6 +716,15 @@ def callDefaults (n : Nat) (s : FnSig) (vs : Array Ty) (start : Nat) : B (Array 
     modify fun st => { st with callDefaults := st.callDefaults.push (vs[i]!, default, n) }
   return vs
 
+/-- The pointwise Slot case of partial.finish. The declaration key is
+resolved by the caller. Neither the array length nor the payload type can
+be inferred from the desired result. Fullness is checked by Core. -/
+def slotArrayConversion (slot : String) (opening : Bool) (a b : Ty) : Option (Ty × Ty) := do
+  let .array (.adt key [payload]) (some n) := a | none
+  let .array value (some m) := b | none
+  guard (key == slot && n == m && payload == value)
+  return if opening then (b,a) else (a,b)
+
 /-- The generic arguments of a use of `s` at `n`: those `written`, and fresh
 ones, or defaults, for the rest. -/
 def genericArguments (n : Nat) (s : FnSig) (written : Option Nat) : B (Array Ty) := do
@@ -3361,6 +3370,22 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     | .loc d "nested" =>
       if let some i := w.localFns[keyOf w.files[(← read).fi]! d]? then return ← callSig n w.fns[i]! false exp
     | .item key =>
+      -- The scalar library signature has one type parameter. With two
+      -- explicit types the compiler can instead select the array rule.
+      let opening := w.lang.get? "partial.open" == some key
+      if opening || w.lang.get? "partial.finish" == some key then
+        if let some slot := w.lang.get? "slot" then
+          if let some written := (segments f callee).2 then
+            if let [a,b] := (f.nodes written).toList then
+              let sc ← scope
+              let left := readTy w sc a
+              let right := readTy w sc b
+              if let some (source, target) := slotArrayConversion slot opening left right then
+                for g in [a,b] do
+                  for (code,pos) in typeErrors w (← read).fi g (some sc) do report code pos
+                args n #[(Mode.val,source)]
+                expect n target exp
+                return target
       if let some i := w.fnOf[key]? then return ← callSig n w.fns[i]! false exp
       if let some a := (w.adts[key]?).filter (·.tuple) then
         -- `Name(e, ..)`: a tuple struct built by position (`types.struct.tuple.literal`)

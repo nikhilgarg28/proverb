@@ -396,9 +396,15 @@ impl<'a> Emit<'a> {
         // For an unknown index, getting a value from the mapped list
         // cannot reduce to the model of the underlying element. Both
         // projections still have to prove the index is in bounds.
+        // Keep each dimension of a nested slot array as a snapshot.
+        // Modeling the outer row first would lose the bounds and
+        // variant information needed at the innermost subscript.
         let slots = self.body.exprs.get(&base.index()).is_some_and(|&ty| {
-            matches!(self.view.kind(ty), Kind::Array(e, _)
-                if matches!(self.view.kind(e), Kind::Adt(id, _) if self.resolved.world.is_lang(id,"slot")))
+            let Kind::Array(mut elem, _) = self.view.kind(ty) else {return false};
+            while let Kind::Array(child, _) = self.view.kind(elem) {
+                elem = child;
+            }
+            matches!(self.view.kind(elem), Kind::Adt(id, _) if self.resolved.world.is_lang(id,"slot"))
         });
         // Sibling snapshots in a proof field have the same slot tags
         // as parameters of a run-time function.

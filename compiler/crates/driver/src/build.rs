@@ -326,6 +326,7 @@ fn build_chapter13(
                 | proverb_core::chapter13::error::Rule::CheckEnd
                 | proverb_core::chapter13::error::Rule::CheckReturn)
                 && e.detail.contains("neither moved-out nor plain")
+                || e.rule == proverb_core::chapter13::error::Rule::CtxDrop && e.detail == "no drop exists for the type"
             {
                 Failure::new(
                     proverb_elab::codes::UNCONSUMED_LINEAR.0,

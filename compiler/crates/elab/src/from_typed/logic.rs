@@ -467,6 +467,39 @@ fn pi(domain: c::TmTree, body: c::TmTree) -> c::TmTree {
     }
 }
 
+fn variant_selected(shape: c::ShapeTree, value: c::TmTree, variant: &str) -> c::TmTree {
+    let c::ShapeTree::Enum { variants, .. } = &shape else {
+        unreachable!()
+    };
+    let arms = variants
+        .iter()
+        .map(|(name, payload)| {
+            let c::ShapeTree::Record { fields, .. } = payload else {
+                unreachable!()
+            };
+            let selected = if name == variant {
+                "Bool.true"
+            } else {
+                "Bool.false"
+            };
+            fields
+                .iter()
+                .rev()
+                .fold(t_::c(selected, &[]), |arm, (_, field)| {
+                    t_::lam(c::TmTree::ShapeTy { s: field.clone() }, arm)
+                })
+        })
+        .collect();
+    let bool_ty = t_::c("Bool", &[]);
+    let test = c::TmTree::Cases {
+        s: shape,
+        t: Box::new(value),
+        r: Box::new(bool_ty.clone()),
+        arms,
+    };
+    t_::eq(bool_ty, test, t_::c("Bool.true", &[]))
+}
+
 impl Types<'_> {
     /// The type parameter whose bound meets a bound at `ty`: `ty` itself,
     /// or the parameter whose model `<a as Model>::M` is, since a bound
@@ -1130,36 +1163,7 @@ impl Types<'_> {
                 _ => return self.matches_model(e, scrutinee, pat, guard, s),
             };
             if let Ok(value) = value {
-                let c::ShapeTree::Enum { variants, .. } = &shape else {
-                    unreachable!()
-                };
-                let arms = variants
-                    .iter()
-                    .map(|(name, payload)| {
-                        let c::ShapeTree::Record { fields, .. } = payload else {
-                            unreachable!()
-                        };
-                        let selected = if name == variant {
-                            "Bool.true"
-                        } else {
-                            "Bool.false"
-                        };
-                        fields
-                            .iter()
-                            .rev()
-                            .fold(t_::c(selected, &[]), |arm, (_, field)| {
-                                t_::lam(c::TmTree::ShapeTy { s: field.clone() }, arm)
-                            })
-                    })
-                    .collect();
-                let bool_ty = t_::c("Bool", &[]);
-                let test = c::TmTree::Cases {
-                    s: shape,
-                    t: Box::new(value),
-                    r: Box::new(bool_ty.clone()),
-                    arms,
-                };
-                return Ok(t_::eq(bool_ty, test, t_::c("Bool.true", &[])));
+                return Ok(variant_selected(shape, value, variant));
             }
         }
         self.matches_model(e, scrutinee, pat, guard, s)
@@ -3037,6 +3041,42 @@ impl Types<'_> {
         };
         active.pop();
         out
+    }
+
+    /// The same bounded tag proposition as a source-level matches!
+    /// on the current field. Its proof is checked before unpacking the
+    /// enclosing record, while the dependent facts are still available.
+    pub(super) fn empty_elements(
+        &self,
+        node: t::NodeId,
+        mut ty: &c::Ty,
+        mut value: c::TmTree,
+    ) -> R<c::TmTree> {
+        let mut dimensions = vec![];
+        while let c::Ty::Array { elem, len } = ty {
+            let n = match len {
+                c::Len::Lit { n } => t_::nat((*n).into()),
+                c::Len::Param { name } => t_::var(name),
+            };
+            let shape = self.core_shape(node, elem, &[], &mut vec![])?;
+            dimensions.push((shape_type(shape), n));
+            ty = elem;
+        }
+        let leaf = self.core_shape(node, ty, &[], &mut vec![])?;
+        for ((elem, n), i) in dimensions.iter().zip((0..dimensions.len() as u32).rev()) {
+            value = super::arrays::element(
+                elem.clone(),
+                value,
+                t_::bound(2 * i + 1),
+                n.clone(),
+                t_::bound(2 * i),
+            );
+        }
+        let mut goal = variant_selected(leaf, value, "Empty");
+        for (_, n) in dimensions.into_iter().rev() {
+            goal = t_::pi(t_::c("Nat", &[]), t_::pi(t_::nat_lt(t_::bound(0), n), goal));
+        }
+        Ok(goal)
     }
 
     /// The shape of a field's Core type, its declaration's type parameters

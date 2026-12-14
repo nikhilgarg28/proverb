@@ -440,14 +440,21 @@ pub(super) fn order_le(
 /// the same names. Search only proposes the projection. The kernel checks
 /// it at the point where the proof is used.
 fn record_facts(st: &Store, x: &str, ty: &c::LogicalTy) -> Vec<(c::TmTree, c::TmTree)> {
+    let Some(shape) = ty.shape() else {
+        return vec![];
+    };
+    product_facts(st, c::tree::var(x), shape)
+}
+
+fn product_facts(st: &Store, place: c::TmTree, shape: c::Shape) -> Vec<(c::TmTree, c::TmTree)> {
     use c::TmTree as T;
     use c::terms::ShapeView;
-    let Some(ShapeView::Record { fields, .. }) = ty.shape().map(|s| st.shape_view(s)) else {
+    let ShapeView::Record { fields, .. } = st.shape_view(shape) else {
         return vec![];
     };
     let fields = st.parts_items(fields);
     let field = |name| T::Field {
-        t: Box::new(c::tree::var(x)),
+        t: Box::new(place.clone()),
         f: st.name(name).into(),
     };
     let mut facts = Vec::new();
@@ -463,6 +470,9 @@ fn record_facts(st: &Store, x: &str, ty: &c::LogicalTy) -> Vec<(c::TmTree, c::Tm
             }
             facts.push((field(name), prop));
         } else {
+            if matches!(st.shape_view(s), ShapeView::Record { .. }) {
+                facts.extend(product_facts(st, field(name), s));
+            }
             data.push(name);
         }
     }

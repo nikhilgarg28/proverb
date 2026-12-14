@@ -3720,6 +3720,7 @@ enum Frame {
     },
     /// A fact: `let x: @P := t`.
     LetE {
+        implicit_drop: bool,
         x: String,
         ty: c::LogicalTy,
         value: c::Tm,
@@ -3839,7 +3840,10 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
             let rest = Box::new(rest);
             let implicit_drop = matches!(
                 &f,
-                Frame::SelectVal {
+                Frame::LetE {
+                    implicit_drop: true,
+                    ..
+                } | Frame::SelectVal {
                     implicit_drop: true,
                     ..
                 }
@@ -3916,7 +3920,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     chain,
                 ),
                 Frame::Release { x, binds } => (c::Stmt::Release { x, binds, rest }, vec![], chain),
-                Frame::LetE { x, ty, value } => {
+                Frame::LetE { x, ty, value, .. } => {
                     (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
                 }
                 Frame::Join {
@@ -4321,7 +4325,12 @@ impl<'a> Body<'a> {
             r#type: self.id(prop),
         };
         let value = self.id(value);
-        self.push(Frame::LetE { x, ty, value });
+        self.push(Frame::LetE {
+            x,
+            ty,
+            value,
+            implicit_drop: false,
+        });
     }
 
     /// The proposition a proof binding `h` is declared to prove, its places
@@ -5082,6 +5091,7 @@ impl<'a> Body<'a> {
         if self.drop_self.as_deref() == Some(x) {
             return self.drop_fields(p, &ty);
         }
+        self.preserve_empty_fields(&p, &ty)?;
         self.drop_value(p, &ty)
     }
 
@@ -5269,6 +5279,58 @@ impl<'a> Body<'a> {
         }
     }
 
+    // Once a dependent product is unpacked, a proof of its empty
+    // suffix is no longer directly available through the whole value.
+    // Materialize the pointwise evidence that Core requires at end.
+    // Drop and linear declarations have already taken their own paths.
+    fn preserve_empty_fields(&mut self, p: &c::Place, ty: &c::Ty) -> R<()> {
+        match ty {
+            c::Ty::Tuple { .. } => {}
+            c::Ty::Named { name, .. }
+                if self.tys.env.adts.0.iter().any(|d| d.name == *name)
+                    && !self.linear_struct_named(name)
+                    && self.drop_impl(ty).is_none() => {}
+            _ => return Ok(()),
+        }
+        if self.plain(ty) {
+            return Ok(());
+        }
+        let fields = self.fields_of(ty)?;
+        let dependent = fields.iter().any(|(_, u)| u.is_logical());
+        for (f, u) in fields {
+            let field = c::Place::Field {
+                p: Box::new(p.clone()),
+                f,
+            };
+            if matches!(u, c::Ty::Named { .. } | c::Ty::Tuple { .. }) {
+                self.preserve_empty_fields(&field, &u)?;
+            }
+            if dependent
+                && let c::Ty::Array { elem, len } = &u
+                && !matches!(len, c::Len::Lit { n: 0..=1024 })
+                && self.slot_leaf(elem)
+                && !self.plain(&u)
+                && let Some(snapshot) = self.place_snapshot(&field)
+            {
+                let goal = self.tys.empty_elements(self.at, &u, snapshot)?;
+                let name = self.fresh("empty");
+                let id = self.next_id;
+                self.next_id += 1;
+                let ty = c::LogicalTy::Ty {
+                    r#type: self.id(&goal),
+                };
+                let value = self.id(&c::TmTree::Hole { id });
+                self.push(Frame::LetE {
+                    x: name,
+                    ty,
+                    value,
+                    implicit_drop: true,
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// The fields of a struct or tuple type, with their types.
     fn fields_of(&mut self, ty: &c::Ty) -> R<Vec<(String, c::Ty)>> {
         match ty {
@@ -5359,7 +5421,10 @@ impl<'a> Body<'a> {
             // Replacing the whole is a use of the old value. A
             // missing field is not a proved-empty Slot.
             Some(Part::Open(_)) => return Err(self.incomplete_drop()),
-            None => self.drop_value(p.clone(), ty)?,
+            None => {
+                self.preserve_empty_fields(p, ty)?;
+                self.drop_value(p.clone(), ty)?;
+            }
         }
         self.push(Frame::Clear { p: p.clone() });
         Ok(())
@@ -6081,7 +6146,12 @@ impl<'a> Body<'a> {
                 let x = self.local(*local);
                 let value = self.logic_term(e)?;
                 let value = self.id(&value);
-                self.push(Frame::LetE { x, ty, value });
+                self.push(Frame::LetE {
+                    x,
+                    ty,
+                    value,
+                    implicit_drop: false,
+                });
                 self.contract.push(*local);
             }
             t::Stmt::Expr(e) if e.role == t::Role::Proof && !self.is_kept_assign(e) => {

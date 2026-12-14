@@ -74,7 +74,7 @@ conversion. The caller cannot supply a representation witness.
 - [x] Prove disposal for nested slot arrays with symbolic lengths using
   the exact current snapshot at each dimension. Reject a different
   array, an incorrect inner bound and evidence invalidated by a write.
-- [ ] Extend recursive empty disposal to dependent generic products.
+- [x] Extend recursive empty disposal to dependent generic products.
   Retain all independent destruction and linear obligations.
 - [ ] Support same-mode loans through full products, arrays and slices.
   Restore the final payload and retain the identity of every slot.
@@ -599,3 +599,20 @@ fails with P0307. The compiler retains the ordinary loan scopes and
 join rules. This does not infer a postcondition for an arbitrary
 branch expression bound to a local. The release test executes both
 arms and returns 34 on LLVM, Cranelift and C.
+
+### 2026-12-13, ending dependent generic products
+
+The checker now saves proof of emptiness while the whole record is
+still available. When the fields are taken apart for cleanup, Core
+checks the evidence against the array being discarded. This works
+inside another record or a tuple, and for nested array dimensions.
+An unknown prefix, a missing row or column, a proof about another
+array and a separate linear obligation all fail with P0311.
+
+The release test ends newly constructed builders with capacities
+zero and 2048 and a linear payload type. It returns 12 on LLVM,
+Cranelift and C. No tickets are constructed. The source comparison
+caught the Lean reference treating a symbolic array conversion as a
+scalar call. It now checks the array length, slot declaration and
+payload in both directions. All 888 source cases agree at both pointer
+widths and all 448 erasure cases agree under all three policies.

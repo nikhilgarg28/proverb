@@ -330,6 +330,12 @@ Its contract relates each output element to the corresponding slot at
 completion. The [linear example](../perf/partial/generic-filling.prvb)
 also shows how to consume the result when elements cannot be discarded.
 
+A fresh builder can go out of scope even if its element type is linear.
+For a generic builder passed into a function, `needs(@(b.len === 0usize))`
+and the builder's suffix proof show that every slot is empty. An unknown
+length leaves a possible live payload. In that case, complete the array
+and consume its elements or establish that the builder is empty.
+
 For an owned array, [`std::partial::map`](partial/partial.prvb)
 consumes the input in index order. Implement `MapStep<T, U>` with a
 logical function `result` on models and a checked method `run` taking

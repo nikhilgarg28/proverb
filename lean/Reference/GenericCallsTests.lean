@@ -138,6 +138,18 @@ def concreteSelfCall (receiver : String) : IO Unit := do
   unless errors.isEmpty do throw (IO.userError s!"concrete Self {receiver}: {errors}")
 
 def run : IO Unit := do
+  let slots : Ty := .array (.adt "slot" [.param 0]) (some (.param 1))
+  let whole : Ty := .array (.param 0) (some (.param 1))
+  assertThat "finish keeps the symbolic array length"
+    (slotArrayConversion "slot" false slots whole == some (slots, whole))
+  assertThat "open reverses the pair"
+    (slotArrayConversion "slot" true slots whole == some (whole, slots))
+  assertThat "a different length parameter is not equal"
+    (slotArrayConversion "slot" false slots (.array (.param 0) (some (.param 2)))).isNone
+  assertThat "a different payload is not a conversion"
+    (slotArrayConversion "slot" true slots (.array .bool (some (.param 1)))).isNone
+  assertThat "a different declaration is not a slot"
+    (slotArrayConversion "other" false slots whole).isNone
   concreteSelfCall "Number"
   concreteSelfCall "u32"
   associatedMethod true "u32" []

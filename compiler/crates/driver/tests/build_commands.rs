@@ -6082,6 +6082,118 @@ fn main() -> u32 { first<0>(7).wrapping_add(first<2>(12)) }
 }
 
 #[test]
+fn partial_values_empty_generic_products_preserve_evidence_until_cleanup() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::Slot;
+
+pub struct Empty<T: ?Discard, const N: usize> {
+    data: [Slot<T>; N],
+    empty: @(forall |j: Nat| j < N ==> matches!(data[j], Slot::Empty)),
+}
+pub struct Outer<T: ?Discard, const N: usize> {
+    inner: Empty<T, N>,
+    count: usize,
+}
+
+pub fn end<T: ?Discard, const N: usize>(_value: Empty<T, N>) {}
+pub fn nested<T: ?Discard, const N: usize>(_value: Outer<T, N>) {}
+pub fn pair<T: ?Discard, const N: usize>(_value: (Empty<T, N>, Empty<T, N>)) {}
+"#;
+    w.write("empty.prvb", source);
+    success(w.run(&["check", "empty.prvb", "--chapter13"]));
+    for bad in [
+        source.replace("j < N ==>", "1usize <= j && j < N ==>"),
+        source.replace("    data:", "    other: [Slot<T>; N],\n    data:"),
+        source.replace("    data:", "    ticket: T,\n    data:"),
+        source.replace("pub struct ", "#[derive(!Discard)]\npub struct "),
+    ] {
+        w.write("empty.prvb", bad);
+        let out = w.run(&["check", "empty.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0311"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_empty_generic_grid_checks_every_row_and_column() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::Slot;
+pub struct Grid<T: ?Discard, const M: usize, const N: usize> {
+    data: [[Slot<T>; M]; N],
+    empty: @(forall |i: Nat| i < N ==> forall |j: Nat| j < M ==> matches!(data[i][j], Slot::Empty)),
+}
+pub fn clear<T: ?Discard, const M: usize, const N: usize>(_grid: Grid<T, M, N>) {}
+"#;
+    w.write("grid.prvb", source);
+    success(w.run(&["check", "grid.prvb", "--chapter13"]));
+    for bad in [
+        source.replace("i < N", "1usize <= i && i < N"),
+        source.replace("j < M", "1usize <= j && j < M"),
+        source.replace("    data:", "    other: [[Slot<T>; M]; N],\n    data:"),
+    ] {
+        w.write("grid.prvb", bad);
+        let out = w.run(&["check", "grid.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0311"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_empty_generic_builder_can_end_at_zero_length() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::Filling;
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+pub fn clear<T: ?Discard, const N: usize>(b: Filling<T, N>)
+    needs(@(b.len === 0usize))
+{}
+fn empty<T: ?Discard, const N: usize>() {
+    let _b: Filling<T, N> = Filling::new();
+}
+fn main() -> u32 {
+    empty<Ticket, 0>();
+    empty<Ticket, 2048>();
+    12
+}
+"#;
+    w.write("builder.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "builder.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "builder",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("builder")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    w.write(
+        "builder.prvb",
+        program.replace("    needs(@(b.len === 0usize))", ""),
+    );
+    let out = w.run(&["check", "builder.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0311"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
 fn partial_values_nested_slot_arrays_require_current_evidence() {
     let w = Workspace::new();
     w.write(
