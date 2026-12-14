@@ -459,6 +459,72 @@ fn prioritize_discovered_adapter_and_shared_body_without_reordering_ir() {
     }
 }
 
+#[test]
+fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+    use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysSpecialize, erase_with};
+    use proverb_target::Target;
+    use std::sync::Arc;
+
+    let mut st = c::new_store();
+    let text = include_str!(
+        "../../../../litmus-chapter13/holes-a-current-value-is-the-local-s-content.accept.json"
+    )
+    .replace("Bool.true", "expected");
+    let source: Fixture = c::terms::with_store(&mut st, || serde_json::from_str(&text).unwrap());
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let mut p = source.program;
+    for name in ["alias", "expected"] {
+        p.definitions.push(Definition {
+            name: name.into(),
+            r#type: term("Bool"),
+            value: term("Bool.true"),
+            opaque_body: false,
+        });
+    }
+    let mut session = LiveSession::with_search(NoFacts, None);
+    let mut previous = None;
+    let target = Target::LITTLE_64;
+    // The false equation is well typed, but breaks the local equality
+    // proof. Recover the preceding successful revision without losing it.
+    for (value, retained) in [
+        ("Bool.true", 0),
+        ("alias", 0),
+        ("Bool.false", 0),
+        ("alias", 1),
+        ("Bool.true", 0),
+    ] {
+        p.definitions[1].value = term(value);
+        let mut input = p.clone().after(c::prelude());
+        let mut clean = input.clone();
+        let fresh = Checked13::filling_after(&mut st, &mut clean, &NoFacts, None);
+        if value == "Bool.false" {
+            assert!(fresh.is_err());
+            let before = input.clone();
+            assert!(
+                session
+                    .update_and_fill(&mut st, &mut input, target, AlwaysSpecialize, 2)
+                    .is_err()
+            );
+            assert_eq!(input, before);
+            continue;
+        }
+        let reference = erase_with(&fresh.unwrap(), target, AlwaysSpecialize, 1).unwrap();
+        let live = session
+            .update_and_fill(&mut st, &mut input, target, AlwaysSpecialize, 2)
+            .unwrap();
+        assert_eq!(live.retained_checks, retained);
+        assert_eq!(live.checked().program(), &clean);
+        assert_eq!(**live.ir(), reference);
+        if let Some(ir) = &previous {
+            assert!(Arc::ptr_eq(ir, live.ir()));
+            assert_eq!((live.lowered_instances, live.linked_instances), (0, 0));
+        }
+        previous = Some(live.ir().clone());
+    }
+}
+
 /// Both declarations use hole 0 with different answers. Move their slots,
 /// then remove the obligation from one of them and compare to clean checks.
 #[test]
