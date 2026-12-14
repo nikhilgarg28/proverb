@@ -6400,8 +6400,9 @@ pub struct Session {
     reused: usize,
 }
 
-/// Delta from the last successful revision in the same store. A scalar
-/// initializer changes linked data even if no function mentions it.
+/// Erasure inputs changed since the last successful check in this store.
+/// A scalar initializer changes linked data even if no function mentions it.
+/// Proof definitions can invalidate checks without changing any filled body.
 #[derive(Default)]
 pub struct Changes {
     pub bodies: std::collections::HashSet<String>,
@@ -6409,6 +6410,17 @@ pub struct Changes {
     /// Declaration checks were retained after validating the complete
     /// environment and the presence of ordinary definitions.
     pub declarations_reused: bool,
+}
+
+struct EnvironmentChanges<'p> {
+    statics: std::collections::HashSet<&'p str>,
+    definitions: bool,
+}
+
+impl EnvironmentChanges<'_> {
+    fn unchanged(&self) -> bool {
+        self.statics.is_empty() && !self.definitions
+    }
 }
 
 struct Snapshot {
@@ -6505,11 +6517,11 @@ impl Snapshot {
             solutions: Default::default(),
         }
     }
-    fn modified_statics<'p>(
+    fn environment_changes<'p>(
         &self,
         st: &Store,
         p: &'p Program,
-    ) -> Option<std::collections::HashSet<&'p str>> {
+    ) -> Option<EnvironmentChanges<'p>> {
         // Store layers only grow. Equal numeric IDs in sibling layers
         // cannot stand for one another.
         let lineage = st.lineage();
@@ -6526,14 +6538,13 @@ impl Snapshot {
         // adding a Program field without deciding its role a build error.
         macro_rules! same_environment {
             ($($field:ident),+ $(,)?) => {{
-                let Program { bodies: _, statics: _, $($field),+ } = p;
+                let Program { bodies: _, statics: _, definitions: _, $($field),+ } = p;
                 true $(&& $field == &self.environment.$field)+
             }};
         }
         if !same_environment!(
             pointer_width,
             inductives,
-            definitions,
             structs,
             enums,
             traits,
@@ -6568,7 +6579,12 @@ impl Snapshot {
             }
             changed.insert(new.name.as_str());
         }
-        Some(changed)
+        // Logical equations affect admission, conversion and search. The
+        // eraser sees only structural types, indices and the filled program.
+        Some(EnvironmentChanges {
+            statics: changed,
+            definitions: self.environment.definitions != p.definitions,
+        })
     }
 }
 
@@ -6705,9 +6721,9 @@ fn check_program_bodies(
     // body edit can change that set without changing a written signature.
     let changes = session.as_deref().and_then(|s| {
         let old = s.previous.as_ref()?;
-        let data = old.modified_statics(st, p)?;
-        let reuse = data.is_empty() && old.defined == defined;
-        Some((data, reuse))
+        let delta = old.environment_changes(st, p)?;
+        let reuse = delta.unchanged() && old.defined == defined;
+        Some((delta, reuse))
     });
     let declarations_reused = changes.as_ref().is_some_and(|(_, reuse)| *reuse);
     if !declarations_reused {
@@ -6729,13 +6745,16 @@ fn check_program_bodies(
         // A partial, diagnostic-only pass must never publish judgments.
         assert!(failed.is_none());
         let prefix = base.map_or(0, |b| b.bodies.len());
-        let previous = session.previous.as_mut().zip(changes.map(|(data, _)| data));
+        let previous = session
+            .previous
+            .as_mut()
+            .zip(changes.map(|(delta, _)| delta));
         let mut invalidated = Vec::new();
         let mut reads = Dependencies::default();
         let mut changed = Vec::new();
         let mut replay = Answers::new();
         let mut reused = 0;
-        if let Some((old, data)) = &previous {
+        if let Some((old, delta)) = &previous {
             for job in &mut bodies {
                 if job.checked {
                     continue; // the validated library prefix is never a client result
@@ -6744,11 +6763,11 @@ fn check_program_bodies(
                 // row, including its body. Ordinary bodies compare by name.
                 if matches!(job.slot, Slot::Erased(_)) || old.bodies.get(job.name) == Some(job.body)
                 {
-                    if !data.is_empty()
-                        && old
-                            .reads
-                            .get(job.name)
-                            .is_some_and(|r| r.names.iter().any(|n| data.contains(n.as_str())))
+                    if delta.definitions
+                        || (!delta.statics.is_empty()
+                            && old.reads.get(job.name).is_some_and(|r| {
+                                r.names.iter().any(|n| delta.statics.contains(n.as_str()))
+                            }))
                     {
                         invalidated.push(job.name);
                         continue;
@@ -6767,11 +6786,16 @@ fn check_program_bodies(
         let mut fills = check_local(st, k, bodies, search, None, plan, track)?;
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
-        if let Some((old, data)) = previous {
+        if let Some((old, delta)) = previous {
             old.defined = defined;
             let mut edits = std::collections::HashSet::new();
-            if !data.is_empty() {
+            if delta.definitions {
+                old.environment.definitions = p.definitions.clone();
+            }
+            if !delta.statics.is_empty() {
                 old.environment.statics = p.statics.clone();
+            }
+            if !invalidated.is_empty() {
                 // A fresh judgment for the same syntax can keep its
                 // lowering when all filled terms are unchanged too.
                 let fresh: crate::intern::FxMap<_, _> = fills
@@ -6785,7 +6809,7 @@ fn check_program_bodies(
                     }
                 }
             }
-            if !data.is_empty() || !changed.is_empty() {
+            if !delta.unchanged() || !changed.is_empty() {
                 old.lineage = st.lineage();
                 for (name, body) in changed {
                     edits.insert(name.to_owned());
@@ -6815,7 +6839,7 @@ fn check_program_bodies(
             }
             session.changed = Some(Changes {
                 bodies: edits,
-                initializers: !data.is_empty(),
+                initializers: !delta.statics.is_empty(),
                 declarations_reused,
             });
         } else {
