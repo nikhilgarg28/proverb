@@ -27,7 +27,7 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) ->
     let shared = !inst.types.is_empty()
         && matches!(inst.key, InstanceKey::Function { .. })
         && policy.compile(cx, &inst.name) == Compile::Shared;
-    let item = lower(cx, inst, shared).map_err(|mut e| {
+    let mut item = lower(cx, inst, shared).map_err(|mut e| {
         e.function = Some(inst.name.clone());
         e
     })?;
@@ -37,6 +37,9 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) ->
         .any(|callee| callee.types.iter().any(|t| ty_depth(t) > INSTANCE_DEPTH))
     {
         return Err(unbounded(&inst.name));
+    }
+    if !matches!(&inst.key, InstanceKey::Function { arguments, .. } if arguments.is_empty()) {
+        item.generated_symbol = Some(inst.key.symbol());
     }
     Ok(item)
 }
@@ -123,6 +126,12 @@ pub(super) fn link_with<M: Send>(
                 table_map.push(slot);
             }
             if link_error.is_none() {
+                if let Some(symbol) = l.generated_symbol {
+                    types
+                        .program
+                        .generated_symbols
+                        .insert(types.program.functions.len(), symbol);
+                }
                 match types.function(l, map, &table_map) {
                     Ok((f, slots)) => {
                         retain(metadata, slots);

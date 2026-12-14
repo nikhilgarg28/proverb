@@ -488,13 +488,9 @@ impl Objects {
                 .plan()
                 .ok_or_else(|| format!("cannot localize {name}"))?;
             let unit = plan.unpack(&plan.pack()?)?;
-            let p = unit.program();
-            let symbols: Vec<_> = (0..p.functions.len())
-                .map(|i| format!("item_{i}"))
-                .collect();
             for backend in &self.backends {
                 let out = backend
-                    .emit_unit(&unit, &symbols, false)
+                    .emit_unit(&unit, false)
                     .map_err(|e| format!("{name}: {e}"))?;
                 if out.object.is_empty() || out.compiled_functions != 1 {
                     return Err(format!(

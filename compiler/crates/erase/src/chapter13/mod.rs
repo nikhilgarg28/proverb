@@ -268,6 +268,20 @@ impl InstanceKey {
             arguments: vec![],
         }
     }
+    /// The same identity before discovery, after linking and in packed IR.
+    pub fn symbol(&self) -> [u8; 32] {
+        if let Self::Function { name, arguments } = self
+            && arguments.is_empty()
+        {
+            return crate::ir::source_symbol(name);
+        }
+        // A tagged tree of ordered fields, with neither arena indices nor
+        // maps. Stream into the digest without allocating a second copy.
+        let mut hash = blake3::Hasher::new_derive_key("proverb generated instance v1");
+        serde_json::to_writer(&mut hash, self).expect("an instance key is a serializable tree");
+        *hash.finalize().as_bytes()
+    }
+
     fn displayed_arguments(&self) -> &[RuntimeType] {
         match self {
             Self::Function { arguments, .. } => arguments,

@@ -117,7 +117,12 @@ other types or pass them to external code. The only host entry returns a
 scalar test report. Before adding operations that can observe address
 identity, give the image one definition per addressable static.
 
-Each packed record starts with the bytes `PVIR` and version byte `1`.
+Each packed record starts with the bytes `PVIR` and version byte `2`.
+The localized header carries the generated symbols for its own body and
+imports. Ordinary declarations use their qualified path. Specializations,
+adapters, glue and thunks use a separate digest of their structured key.
+Cranelift obtains its symbol map directly from this header. Display labels
+remain available for diagnostics.
 Postcard encodes the header, instruction count and instruction sequence.
 Indices are local. Signed and unsigned integer constants have distinct tags.
 The schema is private to one compiler build. Changing enum order or layout

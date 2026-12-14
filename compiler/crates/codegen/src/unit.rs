@@ -10,7 +10,20 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub struct Unit(Program);
+fn symbol(p: &Program, id: usize) -> String {
+    blake3::Hash::from(p.function_symbol(id))
+        .to_hex()
+        .to_string()
+}
+
 impl Unit {
+    /// Local definition first, then imports in first-use order.
+    pub fn symbols(&self) -> Vec<String> {
+        (0..self.0.functions.len())
+            .map(|id| symbol(&self.0, id))
+            .collect()
+    }
+
     pub fn program(&self) -> &Program {
         &self.0
     }
@@ -126,6 +139,10 @@ impl UnitRequest {
             .slot
             .get()?
             .as_ref()
+    }
+
+    pub fn symbol(&self) -> String {
+        symbol(&self.source, self.root)
     }
 
     pub fn is_materialized(&self) -> bool {
@@ -367,6 +384,7 @@ impl UnitPlan {
             functions: HashMap::from([(root, 0)]),
             statics: HashMap::new(),
         };
+        cx.relocate_symbol(root, 0);
         for t in &request.literal_types {
             cx.intern_literal(t)?;
         }
@@ -483,7 +501,7 @@ impl UnitPlan {
     }
 }
 
-const MAGIC: &[u8] = b"PVIR\x01";
+const MAGIC: &[u8] = b"PVIR\x02";
 fn fingerprint(
     header: &Program,
     statements: impl ExactSizeIterator<Item = impl std::borrow::Borrow<Stmt>>,
@@ -560,6 +578,12 @@ impl Localize<'_> {
         Some(index)
     }
 
+    fn relocate_symbol(&mut self, source: usize, local: usize) {
+        if let Some(&key) = self.source.generated_symbols.get(&source) {
+            self.output.generated_symbols.insert(local, key);
+        }
+    }
+
     fn import(&mut self, id: usize) -> Option<usize> {
         if let Some(&index) = self.functions.get(&id) {
             return Some(index);
@@ -588,6 +612,7 @@ impl Localize<'_> {
         self.signature(&mut sig)?;
         self.output.functions.push(sig);
         let index = self.output.functions.len(); // zero reserved for root
+        self.relocate_symbol(id, index);
         self.functions.insert(id, index);
         Some(index)
     }
@@ -717,6 +742,41 @@ mod tests {
         let mut selected = UnitRequest::selected(&program, &prepared).unwrap();
         assert_eq!(selected.len(), 2);
         (selected.pop().unwrap(), selected.pop().unwrap())
+    }
+
+    #[test]
+    fn generated_imports_keep_their_identity_across_local_numbering() {
+        let pair = |shift, key| {
+            let (request, _) = plans(shift, 42);
+            let mut p = (*request.source).clone();
+            let root = request.root;
+            let leaf = root - 1;
+            p.functions[leaf].name = p.functions[root].name.clone();
+            p.generated_symbols.insert(root, [1; 32]);
+            p.generated_symbols.insert(leaf, [key; 32]);
+            let p = VerifiedProgram::new(p, 1).unwrap();
+            let options = Options::default();
+            let input = Prepared::for_roots(p.interface(), &options, &[root]).unwrap();
+            let mut selected = UnitRequest::selected(&p, &input).unwrap();
+            let caller = selected.pop().unwrap();
+            let leaf = selected.pop().unwrap();
+            assert_ne!(caller.symbol(), leaf.symbol());
+            let plan = caller.plan().unwrap();
+            let bytes = plan.pack().unwrap();
+            let unit = plan.unpack(&bytes).unwrap();
+            assert_eq!(unit.symbols(), [caller.symbol(), leaf.symbol()]);
+            let callee = leaf.plan().unwrap();
+            assert_eq!(
+                callee.unpack(&callee.pack().unwrap()).unwrap().symbols(),
+                [leaf.symbol()]
+            );
+            (bytes, plan.fingerprint())
+        };
+        let original = pair(false, 2);
+        assert_eq!(original, pair(true, 2));
+        let changed = pair(true, 3);
+        assert_ne!(original.0, changed.0);
+        assert_ne!(original.1, changed.1);
     }
 
     #[test]
@@ -1299,9 +1359,9 @@ mod tests {
         for n in 0..bytes.len() {
             assert!(plan.unpack(&bytes[..n]).is_err());
         }
-        bytes[4] += 1;
-        assert!(plan.unpack(&bytes).is_err());
         bytes[4] -= 1;
+        assert!(plan.unpack(&bytes).is_err());
+        bytes[4] += 1;
         bytes.push(0);
         assert!(plan.unpack(&bytes).is_err());
     }

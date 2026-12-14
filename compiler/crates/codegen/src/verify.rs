@@ -8,6 +8,12 @@ pub fn verify(p: &Program, threads: usize) -> Result<()> {
     verify_program(p, threads).map_err(|e| format!("invalid runtime IR: {e}"))
 }
 fn verify_program(p: &Program, threads: usize) -> Result<()> {
+    if p.generated_symbols
+        .last_key_value()
+        .is_some_and(|(&id, _)| id >= p.functions.len())
+    {
+        return Err("generated symbol without a function".into());
+    }
     let mut types = HashMap::with_capacity(p.types.len());
     for (i, t) in p.types.iter().enumerate() {
         if types.insert(t, TypeId(i)).is_some() {

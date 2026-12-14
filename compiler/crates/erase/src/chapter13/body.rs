@@ -28,6 +28,8 @@ pub(crate) enum Data {
 
 #[derive(Clone)]
 pub(crate) struct Lowered {
+    /// Computed once by the lowering worker and retained across live relinks.
+    pub(crate) generated_symbol: Option<[u8; 32]>,
     pub(crate) data: Vec<Data>,
     pub(crate) function: Function,
     pub(crate) types: Vec<RTy>,
@@ -1966,6 +1968,7 @@ impl<'a, 'p> Fx<'a, 'p> {
         body: Option<StmtId>,
     ) -> Lowered {
         Lowered {
+            generated_symbol: None,
             function: Function {
                 name,
                 linkage,
