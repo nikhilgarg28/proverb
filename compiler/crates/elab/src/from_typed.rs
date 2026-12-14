@@ -1980,6 +1980,7 @@ fn build_interface(
             });
         }
         env.interfaces.insert(path.clone(), iface.clone());
+        let mut fields = Vec::new();
         for (m, p) in &tr.members {
             if let Some(&(md, f)) = inputs.contracts.get(d.path_of(*p)) {
                 let calls = restate::contract_calls(md, f, tr, d);
@@ -1990,12 +1991,27 @@ fn build_interface(
             let Some((md, f)) = inputs.logic_fn(d.path_of(*p)) else {
                 continue;
             };
+            fields.push((m, md, f));
+        }
+        // A default may use a required method declared later. Order the
+        // interface fields by the paths their typed declarations name,
+        // preserving source order among ready fields. The prefix passed
+        // to a default still cannot contain its own witness.
+        for (m, md, f) in order::ordered(
+            fields,
+            |(_, md, _)| md.path_of(md.path),
+            |(_, md, _)| {
+                let mut uses: BTreeSet<_> = md.paths.iter().map(String::as_str).collect();
+                uses.remove(md.path_of(md.path));
+                uses
+            },
+        ) {
             let ty = (Types::new(env, md)).member_type(f, &path).ok()?;
             if matches!(md.ty(f.ret), t::Ty::Proof(_)) {
                 iface.laws.insert(m.clone());
             }
             if f.body.is_some() {
-                iface.defaults.insert(m.clone(), d.path_of(*p).to_string());
+                iface.defaults.insert(m.clone(), md.path_of(md.path).to_string());
             }
             iface.members.push((m.clone(), ty));
             // later members' types may call it through `Self`'s bound

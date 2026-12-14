@@ -801,6 +801,23 @@ logic fn test(n: Nat) -> @(<u32 as Family>::lift(n) === <u32 as Family>::lift(n)
     }
 
     #[test]
+    fn logical_defaults_can_use_later_acyclic_fields() {
+        let source = r#"
+trait Family {
+    logic fn first(n: Nat) -> @(n === n) { Self::second(n) }
+    logic fn second(n: Nat) -> @(n === n) { Self::base(n) }
+    logic fn base(n: Nat) -> @(n === n);
+}
+struct S {}
+impl Family for S {
+    logic fn base(n: Nat) -> @(n === n) { _ }
+}
+logic fn law(n: Nat) -> @(n === n) { <S as Family>::first(n) }
+"#;
+        check_example(source).unwrap();
+    }
+
+    #[test]
     fn logical_defaults_are_checked_even_when_every_impl_overrides() {
         let src = r#"
 trait Family {
@@ -820,6 +837,13 @@ trait Family {
             assert_eq!(error.diagnostic.unwrap().code, 312);
         };
         rejected(src);
+        rejected("trait Bad { logic fn law(n: Nat) -> @(n === n) { Self::law(n) } }");
+        rejected(r#"
+trait Bad {
+    logic fn first(n: Nat) -> @(n === n) { Self::second(n) }
+    logic fn second(n: Nat) -> @(n === n) { Self::first(n) }
+}
+"#);
         let overridden = r#"
 trait Family {
     logic fn pred(n: Nat) -> Prop;
