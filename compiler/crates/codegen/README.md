@@ -89,7 +89,10 @@ aborting. The driver reconstructs the same stderr message as AOT.
 A fixed-size array qualifies when its element qualifies and the shared
 native layout can represent its full size. The packed type records its
 length and the local ID of its element. Array literals and repetitions use
-the same operand and relocation checks as other constructors.
+the same operand and relocation checks as other constructors. A slice
+localizes its element type and uses the AOT address and length layout.
+Range bounds are literals or local indices. Only the source place can
+introduce a global reference in a range or length expression.
 
 A unit can read or borrow immutable scalar data, arrays and records. The closure
 checks each selected initializer once. A header includes only the data
