@@ -34,6 +34,11 @@ fn inline_path(p: &Program, mut ty: TypeId, path: &[Proj]) -> bool {
 }
 
 impl Forward {
+    /// True when whole-program release analysis ran on this program.
+    pub fn enabled(&self) -> bool {
+        !self.functions.is_empty()
+    }
+
     pub fn analyze(p: &Program, layouts: &[Layout]) -> Self {
         let mut payloads = vec![None; p.enums.len()];
         for (ty, l) in p.types.iter().zip(layouts) {

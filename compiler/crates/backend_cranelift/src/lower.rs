@@ -235,12 +235,61 @@ fn wrapping_op(f: &Function) -> Option<Op> {
     .then_some(*op)
 }
 
+/// In a straight-line body a pointer temporary can stay in an SSA value
+/// unless the address of the *pointer itself* is observed. An assignment
+/// through it changes the pointee, and does not require a stack slot for
+/// the pointer. Leave ABI parameters and shared stack placement alone.
+fn direct_pointers(p: &Program, f: &Function) -> Vec<bool> {
+    use proverb_erase::Value as V;
+    if !f
+        .locals
+        .iter()
+        .any(|l| matches!(p.types[l.ty.0], Type::Pointer(_)))
+    {
+        return vec![];
+    }
+    let mut direct = f
+        .locals
+        .iter()
+        .map(|l| matches!(p.types[l.ty.0], Type::Pointer(_)))
+        .collect::<Vec<_>>();
+    for a in &f.params {
+        direct[a.local.0] = false;
+    }
+    for s in &f.statements {
+        let v = match s {
+            Stmt::Block(_) | Stmt::End(_) | Stmt::Return(_) => continue,
+            Stmt::Assign(_, v) => v,
+            _ => return vec![],
+        };
+        let mut require_address = |place: &Place| {
+            if let Some(l) = place.as_local() {
+                direct[l.0] = false;
+            }
+        };
+        match v {
+            V::Address(place) | V::Len(place, _) | V::Range(place, _, _) => require_address(place),
+            V::Call(_, args) | V::CallPtr(_, args) => {
+                for arg in args {
+                    if let Arg::Shared(place) | Arg::Mutable(place) = arg {
+                        require_address(place);
+                    }
+                }
+            }
+            V::Load(l) => direct[l.0] = false,
+            _ => (),
+        }
+    }
+    direct
+}
+
 struct Lower<'a, 'b> {
     b: FunctionBuilder<'b>,
     shared: &'a Shared<'a>,
     f: &'a Function,
     abi: &'a Abi,
     locals: Vec<Option<ir::Value>>,
+    direct: Vec<bool>,
     sret: Option<ir::Value>,
     refs: HashMap<cranelift_module::FuncId, ir::FuncRef>,
     loops: HashMap<usize, (ir::Block, ir::Block)>,
@@ -253,8 +302,11 @@ impl Lower<'_, '_> {
     fn type_id(&self, t: Type) -> TypeId {
         self.shared.type_ids[&t]
     }
+    fn direct(&self, l: LocalId) -> bool {
+        self.direct.get(l.0) == Some(&true)
+    }
     fn local(&self, l: LocalId) -> ir::Value {
-        self.locals[l.0].expect("local storage assigned at function entry")
+        self.locals[l.0].expect("local storage or SSA value assigned before use")
     }
     // An alias group can include a by-value parameter whose representative
     // is an earlier temporary. Whichever is bound first owns the slot.
@@ -340,11 +392,22 @@ impl Lower<'_, '_> {
     }
     /// The address of a place and its type.
     fn place(&mut self, place: &Place) -> (ir::Value, TypeId) {
+        let mut path = place.path.as_slice();
         let (mut base, mut ty) = match place.root {
+            Root::Local(l) if self.direct(l) => {
+                let Some((Proj::Deref, rest)) = path.split_first() else {
+                    unreachable!("address of promoted pointer")
+                };
+                path = rest;
+                let Type::Pointer(target) = self.shared.p.types[self.f.locals[l.0].ty.0] else {
+                    unreachable!()
+                };
+                (self.local(l), target)
+            }
             Root::Static(id) => (self.static_address(id), self.shared.p.statics[id].ty),
             Root::Local(l) => (self.local(l), self.f.locals[l.0].ty),
         };
-        for &proj in &place.path {
+        for &proj in path {
             (base, ty) = match proj {
                 Proj::Deref => {
                     let Type::Pointer(t) = self.shared.p.types[ty.0] else {
@@ -818,6 +881,14 @@ impl Lower<'_, '_> {
                 }
             }
             Operand::Read(ref p) => {
+                if let Some(l) = p.as_local()
+                    && self.direct(l)
+                {
+                    return Value {
+                        ty: self.f.locals[l.0].ty,
+                        value: self.local(l),
+                    };
+                }
                 let (ptr, ty) = self.place(p);
                 self.load(ptr, ty)
             }
@@ -1510,6 +1581,13 @@ impl Lower<'_, '_> {
                 self.place(p);
             }
             Stmt::Assign(p, v) => {
+                if let Some(dst) = p.as_local()
+                    && self.direct(dst)
+                {
+                    let v = self.value(v, self.f.locals[dst.0].ty)?;
+                    self.locals[dst.0] = Some(v.value);
+                    return Ok(true);
+                }
                 if let proverb_erase::Value::Call(id, args) = v
                     && args.is_empty()
                     && let Some(fields) =
@@ -1531,6 +1609,7 @@ impl Lower<'_, '_> {
                     }
                     if let Some(a) = input.as_place().and_then(Place::as_local)
                         && let Some(b) = p.as_local()
+                        && !self.direct(a)
                         && self.locals[a.0] == self.locals[b.0]
                     {
                         return Ok(true);
@@ -1724,6 +1803,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         f,
         abi: &job.decl.abi,
         locals: vec![None; f.locals.len()],
+        direct: vec![],
         sret: job.decl.abi.sret.then(|| params[0]),
         refs: HashMap::new(),
         loops: HashMap::new(),
@@ -1746,6 +1826,9 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             aliases = shared.forward.after_loop(shared.p, f, |id| {
                 payload_write(shared.p, &shared.forward, &shared.p.functions[id])
             });
+        }
+        if aliases.is_empty() && shared.forward.enabled() {
+            lower.direct = direct_pointers(shared.p, f);
         }
     }
     let mut next = usize::from(job.decl.abi.sret);
@@ -1798,7 +1881,10 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             // ABI adapters only touch their arguments. Reserve body
             // temporaries once, in the actual implementation's entry block.
             for i in 0..f.locals.len() {
-                if lower.locals[i].is_none() && !views.get(i).copied().unwrap_or(false) {
+                if lower.locals[i].is_none()
+                    && !lower.direct(LocalId(i))
+                    && !views.get(i).copied().unwrap_or(false)
+                {
                     lower.allocate(LocalId(i), &aliases)?;
                 }
             }
@@ -1969,6 +2055,29 @@ mod tests {
             ],
         };
         (p, f)
+    }
+
+    #[test]
+    fn pointer_promotion_distinguishes_the_pointer_from_its_pointee() {
+        use proverb_erase::Value as V;
+        let (mut p, mut f) = payload_fixture();
+        p.types.push(Type::Pointer(TypeId(1)));
+        f.locals[2].ty = TypeId(3);
+        let ptr = Place::local(LocalId(2));
+        f.statements[0] = Stmt::Assign(ptr.clone(), V::Address(Place::local(LocalId(1))));
+        f.statements[1] = Stmt::Assign(ptr.clone().deref(), V::Use(Operand::U32(3)));
+        assert_eq!(direct_pointers(&p, &f), [false, false, true]);
+        for v in [
+            V::Address(ptr.clone()),
+            V::Call(0, vec![Arg::Shared(ptr.clone())]),
+            V::CallPtr(Operand::Read(ptr.clone()), vec![Arg::Mutable(ptr.clone())]),
+            V::Load(LocalId(2)),
+        ] {
+            f.statements[1] = Stmt::Assign(Place::local(LocalId(0)), v);
+            assert!(!direct_pointers(&p, &f)[2]);
+        }
+        f.statements[1] = Stmt::Loop(0, StmtId(2));
+        assert!(direct_pointers(&p, &f).is_empty());
     }
 
     #[test]

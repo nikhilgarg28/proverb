@@ -1452,3 +1452,28 @@ The 48 separate release object comparisons and workspace Clippy passed.
 [The measurement notes](../perf/partial/README.md#shared-bodies-and-live-array-copies)
 include instruction counts and alternating compile-time samples.
 Cranelift still emits extra instructions for the five borrowed controls.
+
+### 2026-12-14, borrowed view placement
+
+The broad pass over the preceding array and nested-loan changes passed
+all 121 driver and replay tests. On Cranelift a borrowed address and
+the pointer used to view it could occupy two stack slots. Straight-line
+release bodies now keep pointer temporaries in registers unless their
+own storage must remain observable. Parameters, functions with control
+flow and existing stack aliases keep their previous placement.
+
+All five Cranelift unit tests passed, including the distinction between
+using a pointee and escaping the address of the pointer. The placement
+script passed 3,200 runtime calls. The 48 separate release object
+comparisons matched. The five borrowed cases improved by 10 to 40
+instruction bytes. Cranelift still copies more aggregate data than
+the direct controls. The script now enforces the smaller differences.
+
+On the borrowed examples I alternated debug-built compiler revisions on
+one pinned CPU, with one worker, a warm standard library and all 225
+native functions rebuilt. An initial eight pairs during another rebuild
+had Cranelift medians of 42.2 and 60.8 ms. A repeat with 12 pairs gave
+44.6 and 42.6 ms, native lowering 4.26 and 3.99 ms, and total CPU
+time 4.18 and 4.15 s. Other builds overlapped the end of the second
+run too. The direction changed between runs and the ranges overlap.
+These measurements cannot resolve a small change in compile time.

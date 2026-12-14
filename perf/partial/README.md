@@ -1116,17 +1116,18 @@ on Cranelift have an additional identical 32-byte entry adapter.
 
 | Operation | LLVM view / direct | Cranelift view / direct |
 |---|---:|---:|
-| Read a pair | 9 / 9 | 99 / 84 |
-| Change a pair field | 9 / 9 | 137 / 117 |
-| Change an array element | 9 / 9 | 123 / 89 |
-| Read two elements of a slice | 9 / 9 | 187 / 136 |
-| Write a slice, then read the parent | 9 / 9 | 276 / 159 |
+| Read a pair | 9 / 9 | 89 / 84 |
+| Change a pair field | 9 / 9 | 122 / 117 |
+| Change an array element | 9 / 9 | 108 / 89 |
+| Read two elements of a slice | 9 / 9 | 166 / 136 |
+| Write a slice, then read the parent | 9 / 9 | 236 / 159 |
 
 The script compares the two LLVM bodies byte for byte. On Cranelift it
 rejects any surviving call or growth beyond the recorded difference.
-In the first case Cranelift stores the address of the same pair to two
-stack slots. It also saves an extra copy of the pair. Its stack frame
-occupies 80 bytes against 48 for the control. These are whole functions,
+Keeping temporary addresses in registers removed 10, 15, 15, 21 and
+40 bytes respectively. The first case still saves an extra copy
+of the pair. Its stack frame occupies 64 bytes against 48 for the
+control, down from 80 bytes. These are whole functions,
 including initialization and result placement. The byte counts do not
 measure elapsed time.
 
@@ -1135,6 +1136,6 @@ neighbor through the original array. Before forwarding the borrowed
 projection, Cranelift emitted a 302-byte body with two calls to a
 24-byte accessor. That accessor stored its argument on the stack
 and returned the same address. The new body has no calls. It still
-contains extra copies of the slots and their addresses. The optimization
+contains extra copies of the slots. The optimization
 only applies when the entire private accessor returns a fixed field
 address and the caller and callee are compiled together.

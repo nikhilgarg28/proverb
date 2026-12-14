@@ -87,8 +87,8 @@ CONSTRUCTION_CASES = tuple(prefix + name for prefix in ("empty_", "contract_")
 # Maximum measured extra bytes in the Cranelift implementation, excluding
 # its identical entry adapter. LLVM must match the direct controls.
 VIEW_CASES = {
-    "record_read": 15, "record_write": 20, "array_write": 34,
-    "slice_read": 51, "slice_write": 117,
+    "record_read": 5, "record_write": 5, "array_write": 19,
+    "slice_read": 30, "slice_write": 77,
 }
 
 
