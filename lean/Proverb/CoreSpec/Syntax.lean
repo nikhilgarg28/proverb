@@ -202,6 +202,9 @@ inductive RVal (Tm LT : Type) where
   | tuple (elems : List (Operand Tm LT))
   /-- `[o, ..]`, with the element type, which an empty array does not show. -/
   | array (elem : CTy Tm LT) (elems : List (Operand Tm LT))
+  /-- An abstract conversion through a checked Partible bound. Only
+  finishing requires a proof, for the exact consumed snapshot. -/
+  | partible (o : Operand Tm LT) (ty : CTy Tm LT) (proof : Option Tm)
   /-- One layer of slots. A proof is required exactly in the finishing direction. -/
   | slotArray (o : Operand Tm LT) (ty : CTy Tm LT) (proof : Option Tm)
   /-- `[o; n]` -/

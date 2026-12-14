@@ -4220,14 +4220,14 @@ impl<'a> Emit<'a> {
     }
 
     fn call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
-        if let Some(&opening) = self.body.slot_arrays.get(&n.index()) {
+        if let Some(&opening) = self.body.partial_conversions.get(&n.index()) {
             let Some(arg) = n
                 .child(K::Args)
                 .and_then(|a| a.children().find(|c| !c.is_token()))
             else {
-                return unsupported(n, "a slot array conversion without its operand");
+                return unsupported(n, "a partial conversion without its operand");
             };
-            return Ok(t::ExprKind::SlotArray {
+            return Ok(t::ExprKind::PartialConvert {
                 value: Box::new(self.value(arg)?),
                 opening,
             });

@@ -723,6 +723,9 @@ impl Fx<'_, '_> {
     /// element that has cleanup, in order; for an enum, that of the fields of
     /// the variant it holds.
     fn glue_body(&mut self, p: Place, t: &Ty) -> Result<StmtId> {
+        if self.cx.untagged_no_drop(t) {
+            return Ok(self.emit(Stmt::Block(vec![])));
+        }
         let unit = self.type_id(RTy::Tuple(vec![]));
         let call = |fx: &mut Self, f: usize, q: Place| {
             let u = fx.new_local(&format!("$u{}", fx.locals.len()), fx.types[unit.0].clone());
@@ -1179,6 +1182,42 @@ impl Fx<'_, '_> {
     fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
         Ok(match r {
             c::RVal::AnyMk { .. } => return Err(unsupported("a trait value")),
+            c::RVal::Partible { o, ty, proof } => {
+                let a = if proof.is_some() {
+                    self.close(&Ty::Assoc {
+                        r#trait: c::kernel::PARTIBLE.to_string(),
+                        name: "Partial".into(),
+                        args: vec![ty.clone()],
+                        indices: vec![],
+                    })
+                } else {
+                    self.close(ty)
+                };
+                if matches!(&a,Ty::Named{name,..} if name == c::kernel::SLOT) {
+                    // Scalar payloads need the normal variant lowering,
+                    // including when the payload has zero runtime fields.
+                    if proof.is_none() {
+                        let ops = self.operands(std::slice::from_ref(o))?;
+                        let rt = self.rty(&a)?;
+                        Some(Value::Enum(self.type_id(rt).0, 1, ops))
+                    } else {
+                        let (c::Operand::Copy { p } | c::Operand::Move { p }) = o else {
+                            return Err(unsupported("a slot without a place"));
+                        };
+                        let payload = c::Place::Payload {
+                            p: Box::new(p.clone()),
+                            variant: "Full".into(),
+                        };
+                        let p = c::Place::Field {
+                            p: Box::new(payload),
+                            f: "0".to_string(),
+                        };
+                        self.operand(&c::Operand::Move { p })?.map(Value::Use)
+                    }
+                } else {
+                    self.operand(o)?.map(Value::SlotArray)
+                }
+            }
             c::RVal::SlotArray { o, .. } => self.operand(o)?.map(Value::SlotArray),
             c::RVal::Use { o } => self.operand(o)?.map(Value::Use),
             c::RVal::Call { f, args, .. } => match self.call(f, args)? {

@@ -825,6 +825,11 @@ pub fn dict_name(a: &str, i: &str) -> String {
     format!("{a}::{i}")
 }
 
+/// The standard trait as resolved in the Core program. The corresponding
+/// source operation is also guarded by the language item.
+pub const PARTIBLE: &str = "std::partial::Partible";
+pub const SLOT: &str = "std::partial::Slot";
+
 /// The logical variable for the snapshot type of the associated type
 /// `a::N` of the bound `a: I` (`Kernel.assocName`, `core.ty.assoc`).
 pub fn assoc_name(a: &str, i: &str, n: &str) -> String {
@@ -2871,6 +2876,13 @@ impl<'p> Kernel<'p> {
                     for n in &assocs {
                         out.extend(type_var_context(st, n));
                     }
+                    if i == PARTIBLE {
+                        let name = assoc_name(&a.name, i, "Partial");
+                        let whole = mk::var(st, &a.name);
+                        let partial = mk::var(st, &name);
+                        out.push((format!("{name}::opened"), prop(mk::pi(st, whole, partial))));
+                        out.push((format!("{name}::fin"), prop(mk::pi(st, partial, whole))));
+                    }
                     let args = b.args.iter().map(|u| self.model_image(st, u)).collect();
                     let assocs = assocs.iter().map(|x| mk::var(st, &model_name(x))).collect();
                     let me = mk::var(st, &model_name(&a.name));
@@ -3717,6 +3729,131 @@ impl<'p> Kernel<'p> {
             return None;
         }
         Some(empty)
+    }
+
+    /// A Partible implementation supplies only its associated type. Check
+    /// every component in order, even when a particular array has length
+    /// zero. The source checker separately enforces designation and privacy.
+    pub(super) fn companion_pair(&self, st: &mut Store, a: &Ty, b: &Ty, fuel: usize) -> bool {
+        if fuel == 0 || a.is_logical() || b.is_logical() {
+            return false;
+        }
+        match (a, b) {
+            (
+                Ty::Named {
+                    name,
+                    args,
+                    indices,
+                },
+                _,
+            ) if name == SLOT && indices.is_empty() && args.len() == 1 => {
+                if &args[0] != b || self.empty_case(a) != Some("Empty") {
+                    return false;
+                }
+                let Some(d) = self.program.enums.iter().find(|d| d.name == SLOT) else {
+                    return false;
+                };
+                let [q] = d.type_params.as_slice() else {
+                    return false;
+                };
+                !q.length_param && d.variants[1].0 == "Full" && d.variants[1].1 == [q.argument("")]
+            }
+            (Ty::Array { elem: x, len: n }, Ty::Array { elem: y, len: m }) => {
+                n == m && self.companion_pair(st, x, y, fuel - 1)
+            }
+            (Ty::Tuple { elems: xs }, Ty::Tuple { elems: ys }) => {
+                xs.len() == ys.len()
+                    && xs
+                        .iter()
+                        .zip(ys)
+                        .all(|(x, y)| self.companion_pair(st, x, y, fuel - 1))
+            }
+            (
+                Ty::Named {
+                    name: x,
+                    args: xs,
+                    indices: ix,
+                },
+                Ty::Named {
+                    name: y,
+                    args: ys,
+                    indices: iy,
+                },
+            ) => {
+                if xs != ys
+                    || !ix.is_empty()
+                    || !iy.is_empty()
+                    || ![x, y].into_iter().all(|n| {
+                        self.program
+                            .structs
+                            .iter()
+                            .find(|d| d.name == *n)
+                            .is_some_and(|d| {
+                                d.plain && !d.linear && d.drop.is_none() && d.indices.is_empty()
+                            })
+                    })
+                {
+                    return false;
+                }
+                let (Some(ls), Some(rs)) = (self.fields_of(st, a), self.fields_of(st, b)) else {
+                    return false;
+                };
+                ls.len() == rs.len()
+                    && ls
+                        .iter()
+                        .zip(&rs)
+                        .all(|((f, u), (g, v))| f == g && self.companion_pair(st, u, v, fuel - 1))
+            }
+            _ => false,
+        }
+    }
+
+    /// Fullness is membership in the image of opening. The abstract
+    /// functions come from the scope of the bound. No implementation
+    /// gets to supply them or a definition of the full domain.
+    pub(super) fn partible(
+        &self,
+        st: &mut Store,
+        a: &Ty,
+        b: &Ty,
+        s: Tm,
+        v: Tm,
+    ) -> Option<(LogicalTy, LogicalTy)> {
+        let Ty::Param { name: t } = b else {
+            return None;
+        };
+        let Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            indices,
+        } = a
+        else {
+            return None;
+        };
+        if r#trait != PARTIBLE
+            || name != "Partial"
+            || args != std::slice::from_ref(b)
+            || !indices.is_empty()
+            || !self.impls().implements(st, b, PARTIBLE, &[])
+        {
+            return None;
+        }
+        let tr = self.program.traits.iter().find(|d| d.name == PARTIBLE)?;
+        if tr.assocs != ["Partial"] || !tr.params.is_empty() || !tr.indices.is_empty() {
+            return None;
+        }
+        let p = assoc_name(t, PARTIBLE, "Partial");
+        let fin = mk::var(st, &format!("{p}::fin"));
+        let opened = mk::var(st, &format!("{p}::opened"));
+        let value = mk::app(st, fin, s);
+        let back = mk::app(st, opened, value);
+        let partial = mk::var(st, &p);
+        let whole = mk::var(st, t);
+        Some((
+            prop(eq(st, partial, back, s)),
+            prop(eq(st, whole, value, v)),
+        ))
     }
 
     /// Check the declaration again after lowering the standard language

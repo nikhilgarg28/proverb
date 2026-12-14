@@ -611,7 +611,7 @@ impl Fx<'_, '_> {
         out: &mut Vec<StmtId>,
     ) -> Result<()> {
         match r {
-            c::RVal::SlotArray { o, .. } | c::RVal::Use { o } => {
+            c::RVal::Partible { o, .. } | c::RVal::SlotArray { o, .. } | c::RVal::Use { o } => {
                 let src = self.dyn_source(o)?;
                 let (size, _) = self.witness(t)?;
                 self.emit(Stmt::CopyBytes(
@@ -1531,7 +1531,7 @@ impl Fx<'_, '_> {
     /// bound's member table; for a struct, enum or tuple, the shared glue of
     /// its constructor, which reads its arguments' records from the record.
     fn record_drop_dyn(&mut self, t: &Ty) -> Result<Operand> {
-        if self.cx.classes().plain(t) {
+        if self.cx.classes().plain(t) || self.cx.untagged_no_drop(t) {
             return Ok(Operand::Function(self.record_drop_none()));
         }
         match t {
@@ -1643,6 +1643,9 @@ impl Fx<'_, '_> {
     /// body; else the end of each part that may have cleanup, in order; for
     /// an enum, those of the variant it holds.
     fn glue_dyn(&mut self, x: LocalId, t: &Ty) -> Result<StmtId> {
+        if self.cx.untagged_no_drop(t) {
+            return Ok(self.emit(Stmt::Block(vec![])));
+        }
         let decl_drop = match t {
             Ty::Named { name, args, .. } => self
                 .cx

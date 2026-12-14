@@ -275,6 +275,14 @@ impl Cx<'_> {
         .impl_at_types(recv, i, args)
     }
 
+    /// A union with no declared destructor has no runtime tag to
+    /// dispatch on. Core requires explicit selection of any non-plain
+    /// payload. A generic type record still carries its layout.
+    pub(crate) fn untagged_no_drop(&self, t: &Ty) -> bool {
+        matches!(t, Ty::Named { name, .. }
+            if self.enums.get(name.as_str()).is_some_and(|d| d.union && d.drop.is_none()))
+    }
+
     /// Core's classes over the program's declarations, at closed types.
     pub(crate) fn classes(&self) -> c::kernel::Classes<'_> {
         c::kernel::Classes {

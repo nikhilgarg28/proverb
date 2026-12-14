@@ -267,7 +267,39 @@ def main : IO UInt32 := do
     slotCase "wrong length" true true "a" cap (.lit 2) child "core.check.select",
     slotCase "wrong payload even at zero" true true "a" (.lit 0) (.lit 0) .bool "core.check.select",
     slotCase "independent obligation at finish" false false "a" cap cap child "core.check.select"]
-  for t in slotArrays ++ lengths ++ byProof ++ repetitions ++ discardCalls ++ traitCases do
+  let iface : TraitDecl :=
+    { name := partibleTrait, assocs := ["Partial"]
+      interface := .lam (.sort 1) (.lam (.sort 1) boolTy) }
+  let abstractCase := fun (name : String) (opening : Bool) (src expect : String) =>
+    let scope : List (Proverb.CoreSpec.TyParam KTm KTy) :=
+      [{ name := "T", maybeLinear := true, bounds := [{trait := partibleTrait}] }]
+    let b : Ty := .param "T"
+    let a : Ty := .assoc partibleTrait "Partial" [b] []
+    let p := assocName "T" partibleTrait "Partial"
+    let fin := KTm.app (v (p ++ "::fin")) (v src)
+    let full := KTy.ty (eq (v p) (.app (v (p ++ "::opened")) fin) (v src))
+    let (fromTy, toTy) := if opening then (b,a) else (a,b)
+    let sig : KernelLitmus.Sig :=
+      { typeParams := scope, params := [("x", .val, fromTy), ("y", .shr, a)]
+        needs := if opening then [] else [{ name := "full", ty := full }], ret := .owned toTy }
+    let pr := if opening then none else some (v "full")
+    let body : S := .var "r" toTy (.assign (loc "r") (.partible (.move (loc "x")) toTy pr)
+      (.ret (.move (loc "r")) []))
+    ({name,traits := [iface], sig,body,expect} : TraitCase)
+  let direct := abstractCase "open a parameter" true "x" "ok"
+  let leaf := fun (n : String) (plain : Bool) (payload : Ty) (expect : String) =>
+    let d := {slotDecl plain with name := "std::partial::Slot"}
+    let i : Impl :=
+      { ty := .bool, trait := partibleTrait, witness := star
+        assocTys := [("Partial", .named d.name [payload] [])]}
+    {direct with name := n, impls := [i, flagImpl], enums := [d], expect}
+  let partialCases := [
+    direct, abstractCase "finish a full projection" false "x" "ok",
+    abstractCase "a different full projection" false "y" "core.check.select",
+    leaf "an exact associated slot" true .bool "ok",
+    leaf "another slot payload" true u32 "core.check.trait",
+    leaf "a linear slot wrapper" false .bool "core.check.trait"]
+  for t in partialCases ++ slotArrays ++ lengths ++ byProof ++ repetitions ++ discardCalls ++ traitCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)

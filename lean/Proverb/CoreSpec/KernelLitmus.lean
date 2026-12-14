@@ -2503,6 +2503,33 @@ def slotIs (A : KTm) (s : KTm) (want : String) : KTy :=
   .ty (eq (c "Bool") (.cases shape s (c "Bool") (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
     (c "Bool.true"))
 
+/-- The same abstract function runs in the source interpreter and after
+both shared and specialized erasure. The second proof names an equation
+about the payload, which cannot establish fullness. -/
+def partibleRoundTrip (name h expect : String) : TraitCase :=
+  let t : Ty := .param "T"
+  let a : Ty := .assoc partibleTrait "Partial" [t] []
+  let tr : TraitDecl :=
+    { name := partibleTrait, assocs := ["Partial"]
+      interface := .lam (.sort 1) (.lam (.sort 1) boolTy) }
+  let d := {slotDecl true with name := "std::partial::Slot"}
+  let i : Impl :=
+    { ty := u32, trait := partibleTrait, witness := star
+      assocTys := [("Partial", .named d.name [u32] [])] }
+  let sig : Sig :=
+    { typeParams := [{name := "T", maybeLinear := true, bounds := [{trait := partibleTrait}]}]
+      params := [("x", .val, t)], ret := .owned t }
+  let finish : S := .var "out" t (.assign (loc "out")
+    (.partible (.move (loc "staged")) t (some (v h))) (.ret (.move (loc "out")) []))
+  let convert : S := .var "staged" a (.assign (loc "staged")
+    (.partible (.move (loc "x")) a none) finish)
+  let call : S := .var "r" u32 (.assign (loc "r")
+    (.call {callee := .fn "convert", types := [u32]} [.val (u32c 12)] [] [] [])
+    (.ret (.copy (loc "r")) []))
+  { name, expect, traits := [tr], enums := [d], impls := [i]
+    fns := [("convert", sig)], bodies := [("convert", convert)]
+    sig := {ret := .owned u32}, body := call }
+
 def unionCases : List TraitCase :=
   let readSig (want : String) : Sig :=
     { params := [("s", .val, slot .bool)], needs := [{ name := "h", ty := slotIs boolTy (v "s") want }]
@@ -2523,7 +2550,9 @@ def unionCases : List TraitCase :=
     let body := withArray 2 (.array u32 [u32c 7, u32c 12]) (.var "s" slots
       (.assign (loc "s") (.slotArray (.copy (loc "a")) slots none) finish))
     case_ name (slotDecl true) { ret := .owned u32 } body expect
-  [ roundTrip "slot array conversion preserves element order" "%1" "ok",
+  [ partibleRoundTrip "abstract conversion keeps the payload" "%1" "ok",
+    partibleRoundTrip "abstract conversion requires fullness" "%2" "core.check.select",
+    roundTrip "slot array conversion preserves element order" "%1" "ok",
     roundTrip "slot array conversion needs fullness evidence" "%2" "core.check.select",
     case_ "a union's variant fixed by select, its payload read" (slotDecl true) (readSig "Full")
       (.select (loc "s") "Full" (v "h") read) "ok",

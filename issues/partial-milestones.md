@@ -43,8 +43,10 @@ conversion. The caller cannot supply a representation witness.
   and char. Reject an incorrect associated equality.
 - [ ] Check primitive floating-point implementations once Chapter 13
   can validate their trait witnesses.
-- [ ] Exercise the relation through generic calls with only a Partible
+- [x] Exercise the relation through generic calls with only a Partible
   bound and no fixed associated equality.
+- [ ] Expose generic construction of an empty companion and a way to
+  express fullness of a received companion in a public contract.
 - [x] Compare release objects against direct scalar, record and array
   controls on LLVM and Cranelift with `perf/partial/forward.py`.
 - [x] Compare open and finish separately for slots and products. Include
@@ -642,3 +644,27 @@ are separate tests. The combined release program returned 12 on LLVM,
 Cranelift and C. The four focused driver tests passed. The same witness
 check fails on f32 and f64 even with an unrelated local trait and a
 single associated type. No floating-point implementation is included.
+
+### 2026-12-13, conversions under a Partible bound
+
+A function with only `T: ?Discard + Partible` can open an input, finish
+the resulting companion and prove that the result equals the input.
+Core checks each implementation's associated type. It requires evidence
+about the actual snapshot before finishing. An unrelated bound, an
+incomplete input to open, a stale snapshot and an incorrect result
+contract all fail. This includes P0304 after moving a field through
+an abstract generic caller. Replacing that field permits the conversion.
+
+The dev C probe found generic cleanup trying to read a logical tag at
+runtime. A union without a destructor has no tag to dispatch on. The
+checker still requires explicit consumption of a nonplain payload.
+A linear ticket and a payload with a destructor both passed on LLVM,
+Cranelift and C in dev and release. A counter added to a separate copy
+of the emitted dev C confirmed one destructor call at both -O0 and -O3.
+Discarding the full slot still fails with P0311.
+
+[The placement probe](../perf/partial/README.md#shared-bodies-and-live-array-copies)
+passed all 1,400 calls. Each new integer, opaque leaf and derived product
+conversion matched its direct release control byte for byte on both
+native backends. The 46 one-way and round-trip comparisons also matched.
+The earlier Cranelift stack traffic with a second live copy remains.

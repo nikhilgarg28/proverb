@@ -645,6 +645,15 @@ def dropFn : Kernel.Ty → Option (String × List Kernel.Ty)
     | _, _ => none
   | _ => none
 
+/-- An untagged union without its own destructor has no run-time
+variant dispatch. A non-plain payload is consumed via a proved selection
+in checked code. Its type record is still needed for size and alignment,
+even when no caller is allowed to invoke a destructor on the union. -/
+def untaggedNoDrop (t : Kernel.Ty) : Bool :=
+  match t with
+  | .named n _ _ => P.enums.any fun d => d.name == n && d.union && d.drop.isNone
+  | _ => false
+
 /-- `f(&mut q)` into a fresh unit local. -/
 def glueCall (f : String) (q : IPlace) : FxM IStmt := do
   let u ← newLocal s!"$u{(← get).locals.size}" (.tuple [])
@@ -668,6 +677,7 @@ function, which ends what of the value is left (`core.check.drop-def`);
 else the glue of each field or element that has cleanup, in order; for an
 enum, that of the fields of the variant it holds. -/
 def glueBody (p : IPlace) (t : Kernel.Ty) : FxM IStmt := do
+  if untaggedNoDrop P t then return .block []
   if let some (f, args) := dropFn P t then
     return ← glueCall (← callee P f args) p
   if let .array elem len := t then
@@ -1246,7 +1256,7 @@ parameter: none for a plain type; an associated type's from its bound's
 member table; for a struct, enum or tuple, the shared glue of its
 constructor, which reads its arguments' records from the record. -/
 def recordDropDyn (t : Kernel.Ty) : FxM IOperand := do
-  if isPlain P t then return .function (← recordDropNoneCallee)
+  if isPlain P t || untaggedNoDrop P t then return .function (← recordDropNoneCallee)
   match t with
   | .assoc I name (.param p :: _) _ => do
     let (table, off) ← assocEntry P p I name
@@ -1957,6 +1967,7 @@ type `t`: its `Drop` implementation's function, through its shared body;
 else the end of each part that may have cleanup, in order; for an enum,
 those of the variant it holds. -/
 def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
+  if untaggedNoDrop P t then return .block []
   if let some (f, args) := dropFn P t then
     let some sig := runtimeSig P f
       | throwE (unsupported "a call of a function the program does not declare")
@@ -2188,6 +2199,18 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     if elems.isEmpty then pure (some (.use .unit))
     else pure (some (.struct rt.show (← operands P elems)))
   | .array _ elems => return some (.array (← operands P elems))
+  | .partible o ty proof => do
+    let projected := if proof.isSome then CTy.assoc partibleTrait "Partial" [ty] [] else ty
+    let a ← liftM (closeTy P projected)
+    if let .named "std::partial::Slot" [_] [] := a then
+      if proof.isNone then
+        let rt ← liftE (rty P a)
+        return some (.enum rt.show 1 (← operands P [o]))
+      let p ← match o with
+        | .copy p | .move p => pure p
+        | _ => throwE (unsupported "a slot without a place")
+      return (← operand P (.move (.field (.payload p "Full") "0"))).map IValue.use
+    return (← operand P o).map IValue.slotArray
   | .slotArray o _ _ => return (← operand P o).map IValue.slotArray
   | .repeated o _ => do
     match ← operand P o with
@@ -2232,7 +2255,7 @@ def writePart (l : Nat) (off : IOperand) (t : Kernel.Ty) (o : Operand KTm KTy) :
 
 /-- `p := r` where `p` is dynamic, its address in `l`. -/
 def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
-  | .use o => do
+  | .partible o _ _ | .slotArray o _ _ | .use o => do
     let src ← dynSource P o
     let (size, _) ← liftM (witness P t)
     emit (.copyBytes (.read ⟨l, []⟩) (.read ⟨src, []⟩) size)
@@ -3174,7 +3197,7 @@ def unbounded (f : String) : String :=
 `rt`: its drop glue, or the entry that does nothing when `t` has no
 cleanup. -/
 def recordDropInst (P : Kernel.Program) (t : Kernel.Ty) (rt : RTy) : Instance :=
-  if rt.isRuntime && !isPlain P t then
+  if rt.isRuntime && !isPlain P t && !untaggedNoDrop P t then
     { name := recordDropName, types := [t], key := instanceName recordDropName [rt], kind := .recordDrop }
   else { name := recordDropNone, types := [], key := recordDropNone, kind := .recordDrop }
 

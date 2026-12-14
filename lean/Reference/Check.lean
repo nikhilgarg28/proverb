@@ -725,6 +725,17 @@ def slotArrayConversion (slot : String) (opening : Bool) (a b : Ty) : Option (Ty
   guard (key == slot && n == m && payload == value)
   return if opening then (b,a) else (a,b)
 
+/-- A bound supplies the conversion only for its own projection.
+The arguments stay abstract. In particular an unrelated type parameter
+or another trait with a member called Partial gives no evidence. -/
+def partibleConversion (partible : String) (bounds : Array TraitApplication)
+    (opening : Bool) (a b : Ty) : Option (Ty × Ty) := do
+  let .param _ := b | none
+  guard (a == .assoc partible "Partial" [b])
+  guard (bounds.any fun app =>
+    app.key == partible && app.receiver == b && app.arguments.isEmpty)
+  return if opening then (b,a) else (a,b)
+
 /-- The generic arguments of a use of `s` at `n`: those `written`, and fresh
 ones, or defaults, for the rest. -/
 def genericArguments (n : Nat) (s : FnSig) (written : Option Nat) : B (Array Ty) := do
@@ -3380,7 +3391,10 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               let sc ← scope
               let left := readTy w sc a
               let right := readTy w sc b
-              if let some (source, target) := slotArrayConversion slot opening left right then
+              let evidence ← bounds
+              let abstractCall := (w.lang.get? "partible").bind fun key =>
+                partibleConversion key evidence opening left right
+              if let some (source, target) := slotArrayConversion slot opening left right <|> abstractCall then
                 for g in [a,b] do
                   for (code,pos) in typeErrors w (← read).fi g (some sc) do report code pos
                 args n #[(Mode.val,source)]

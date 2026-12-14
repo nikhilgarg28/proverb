@@ -238,6 +238,34 @@ def dropFnOf (P : Kernel.Program) : Kernel.Ty → Option (String × List Kernel.
     | _, _ => none
   | _ => none
 
+/-- The source interpreter keeps the logical union tag. Unlike the
+native representation it must insert or check each tag, in field order.
+The result includes the cells after the converted subobject. -/
+partial def convertCells (P : Kernel.Program) (opening : Bool) (a b : Kernel.Ty)
+    (cs : List Cell) : M (List Cell × List Cell) := do
+  if let .named "std::partial::Slot" [t] [] := a then
+    unless t == b do stuck "slot of a different payload"
+    let n ← sizeM P b
+    if opening then return (.tag 1 :: cs.take n, cs.drop n)
+    let .tag 1 :: rest := cs | stuck "an empty slot at finish"
+    return (rest.take n, rest.drop n)
+  let children ← match a, b with
+    | .array x (.lit n), .array y (.lit m) => do
+      unless n == m do stuck "different array lengths"
+      pure (List.replicate n (x,y))
+    | _, _ => do
+      let some xs := fieldsOf P a | stuck "an unknown companion"
+      let some ys := fieldsOf P b | stuck "an unknown product"
+      unless xs.map Prod.fst == ys.map Prod.fst do stuck "different fields"
+      pure ((xs.map Prod.snd).zip (ys.map Prod.snd))
+  let mut rows := []
+  let mut rest := cs
+  for (x,y) in children do
+    let (part, tail) ← convertCells P opening x y rest
+    rest := tail
+    rows := part :: rows
+  return (rows.reverse.flatten, rest)
+
 mutual
 
 /-- The location a place P denotes, with its type (`core.dyn.steps`: an
@@ -470,6 +498,16 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     let n ← sizeM P ty
     pure ((.tag i :: payload) ++ List.replicate (n - 1 - payload.length) .empty)
   | .tuple os | .array _ os => do return (← os.mapM (operand P fr)).flatten
+  | .partible o ty proof => do
+    let t ← match ty with
+      | .param _ => pure ty
+      | .assoc _ _ [t] _ => pure t
+      | _ => stuck "a missing Partible parameter"
+    let a := close P fr (.assoc partibleTrait "Partial" [t] [])
+    let b := close P fr t
+    let (converted, rest) ← convertCells P proof.isNone a b (← operand P fr o)
+    unless rest.isEmpty do stuck "unconsumed cells after conversion"
+    pure converted
   | .slotArray o ty proof => do
     let cs ← operand P fr o
     let .array elem (.lit count) := close P fr ty | stuck "an open slot array"

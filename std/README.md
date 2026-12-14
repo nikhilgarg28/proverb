@@ -159,6 +159,26 @@ The integer types, `bool` and `char` implement `Partible` with one slot.
 For example, a call with `u32` meets both `T: Partible` and the more
 specific `T: Partible<Partial = Slot<T>>` bound.
 
+A generic function can use the bound directly when it knows neither the
+representation nor the fields. A companion opened from a whole value is
+full and contains that value. This example also works with linear inputs.
+
+```proverb
+use std::partial::{Partible, Partial, open, finish};
+
+fn round<T: ?Discard + Partible>(x: T) -> (out: T)
+    gives(@(out === x))
+{
+    let p = open<Partial<T>, T>(x);
+    finish<Partial<T>, T>(p)
+}
+```
+
+The bound alone says nothing about the contents of a `Partial<T>`
+supplied by the caller. Finishing such an argument requires separate
+evidence that it is full. Opening another value of the same type cannot
+supply that evidence. Replacing `p` also replaces its snapshot.
+
 The compiler expands the following derive into a companion product and
 ordinary checked methods. The companion preserves each field's visibility.
 

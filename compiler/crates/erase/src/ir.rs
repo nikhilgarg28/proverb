@@ -291,8 +291,8 @@ pub enum Value {
     /// [`Stmt::SlotRelease`].
     SlotMark,
     Array(Vec<Operand>),
-    /// One layer of verified, untagged slots. Source and result arrays
-    /// have the same stride, alignment and number of elements.
+    /// Checked structural conversion of an array or a product. Source
+    /// and result have identical field offsets, stride and alignment.
     SlotArray(Operand),
     ArrayRepeat(Operand),
     Range(Place, Index, Index),

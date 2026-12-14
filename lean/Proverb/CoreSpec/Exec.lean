@@ -990,6 +990,25 @@ def logicWitnessOk (S : State Tm LT) (t : Tm) : Bool :=
 
 /-! ## Right-hand sides -/
 
+/-- Opening produces a full snapshot. Finishing checks the incoming
+snapshot before adding either of the result facts. -/
+def convert (S : State Tm LT) (o : Operand Tm LT) (R : CTy Tm LT) (pr : Option Tm)
+    (relation : CTy Tm LT → CTy Tm LT → Tm → Tm → Option (LT × LT)) :
+    M Tm LT (CTy Tm LT × Tm × State Tm LT) := do
+    let (T, t, S1) ← operand K D O S o
+    let r ← fresh S1
+    let v := K.var r
+    let some (full, exact) := (if pr.isSome then relation T R t v else relation R T v t)
+      | throw (err "core.check.select" "no checked structural conversion for these types")
+    if let some p := pr then
+      let p ← termHere O S1 p full
+      need (O.hasType S1.logic p full) (err "core.check.select" "every slot must be full before finish")
+    let S2 := S1.addLogic [(r, K.snap R)]
+    let h ← fresh S2
+    let S3 := S2.addLogic [(h, full)]
+    let e ← fresh S3
+    pure (R, v, S3.addLogic [(e, exact)])
+
 /-- `RValOk`. -/
 def rval (S : State Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm LT)
   | .use o => operand K D O S o
@@ -1074,20 +1093,8 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm
     let (Ts, ts, S1) ← operands K D O S os
     need (Ts.all fun T => O.convTy S.logic [] T U) (err "core.syntax.statements" "an element has another type")
     pure (.array U (.lit os.length), K.array U ts, S1)
-  | .slotArray o R pr => do
-    let (T, t, S1) ← operand K D O S o
-    let r ← fresh S1
-    let v := K.var r
-    let some (full, exact) := (if pr.isSome then D.slotArray T R t v else D.slotArray R T v t)
-      | throw (err "core.check.select" "expected one layer of slots with the same length and payload")
-    if let some p := pr then
-      let p ← termHere O S1 p full
-      need (O.hasType S1.logic p full) (err "core.check.select" "every slot must be full before finish")
-    let S2 := S1.addLogic [(r, K.snap R)]
-    let h ← fresh S2
-    let S3 := S2.addLogic [(h, full)]
-    let e ← fresh S3
-    pure (R, v, S3.addLogic [(e, exact)])
+  | .slotArray o R pr => convert K D O S o R pr D.slotArray
+  | .partible o R pr => convert K D O S o R pr D.partible
   | .repeated o n => do
     let (T, t, S1) ← operand K D O S o
     need (O.validLength n) (err "core.syntax.statements" "invalid array repetition length")
@@ -1841,7 +1848,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
   | .callPtr .. => throw (err "fn.erase.body" "a call through a pointer")
   | .struct _ fs _ => noStatic (fs.all (·.2.noStatic))
   | .variant _ _ os _ | .tuple os | .array _ os => noStatic (os.all (·.noStatic))
-  | .slotArray o _ _ => noStatic o.noStatic
+  | .partible o _ _ | .slotArray o _ _ => noStatic o.noStatic
   | .repeated o _ => noStatic o.noStatic
   | .constLen _ => pure ()
   | .len p => noStatic p.noStatic

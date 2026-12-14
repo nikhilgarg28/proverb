@@ -8020,11 +8020,14 @@ impl<'a> Body<'a> {
                     elems: self.operands(es)?,
                 }
             }
-            K::SlotArray { value, opening } => {
+            K::PartialConvert { value, opening } => {
                 let ty = self.ty(e)?;
                 let from = self.ty(value)?;
                 let slots = if *opening { &ty } else { &from };
-                if !matches!(slots,c::Ty::Array {elem,..}
+                let projected = matches!(slots,c::Ty::Assoc {r#trait,name,..}
+                    if r#trait == c::kernel::PARTIBLE && name == "Partial");
+                if !projected
+                    && !matches!(slots,c::Ty::Array {elem,..}
                     if matches!(elem.as_ref(),c::Ty::Named{name,..} if self.tys.env.slot_type.as_ref()==Some(name)))
                 {
                     return unsupported(e.node, "an array conversion without the standard Slot");
@@ -8035,7 +8038,11 @@ impl<'a> Body<'a> {
                     self.next_id += 1;
                     self.id(&c::TmTree::Hole { id })
                 });
-                c::RVal::SlotArray { o, ty, proof }
+                if projected {
+                    c::RVal::Partible { o, ty, proof }
+                } else {
+                    c::RVal::SlotArray { o, ty, proof }
+                }
             }
             // A repeated empty slot is one symbolic construction.
             // Core requires the exact nullary variant and independently

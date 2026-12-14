@@ -858,6 +858,100 @@ fn equation(
         .map(|(_, _, _, p)| p)
 }
 
+/// Opening x and finishing its unchanged companion as y gives two
+/// equations with the same left side, fin(p) = x and fin(p) = y.
+/// Start with reflexivity at the shared snapshot and transport twice.
+/// This also proves the equality under a model function. Core checks
+/// both transports, including the exact snapshot at the time of use.
+fn shared_image(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    fn variable(t: &c::TmTree) -> Option<&str> {
+        let t = match t {
+            c::TmTree::Model { t, .. } | c::TmTree::App { a: t, .. } => t.as_ref(),
+            t => t,
+        };
+        if let c::TmTree::Var { x } = t {
+            Some(x)
+        } else {
+            None
+        }
+    }
+    let ("Eq", [1], args) = spine(goal)? else {
+        return None;
+    };
+    let [_, left, right] = args.as_slice() else {
+        return None;
+    };
+    let x = variable(left)?;
+    let y = variable(right)?;
+    if x == y {
+        return None;
+    }
+    let mut entries = vec![];
+    for (h, ty) in l {
+        let Some(term) = prop_of(st, ty) else {
+            continue;
+        };
+        let Some(("Eq", [1], parts)) = spine(&term) else {
+            continue;
+        };
+        let [t, call, c::TmTree::Var { x: v }] = parts.as_slice() else {
+            continue;
+        };
+        if v != x && v != y {
+            continue;
+        }
+        let c::TmTree::App { f, .. } = call else {
+            continue;
+        };
+        if !matches!(&**f,c::TmTree::Var{x} if x.ends_with("::fin")) {
+            continue;
+        }
+        entries.push((
+            v.clone(),
+            (*t).clone(),
+            (*call).clone(),
+            c::TmTree::Var { x: h.clone() },
+        ));
+    }
+    for (_, ty, common, hx) in entries.iter().filter(|(v, ..)| v == x) {
+        let Some((_, _, _, hy)) = entries
+            .iter()
+            .find(|(v, t, c, _)| v == y && t == ty && same(k, st, l, c, common))
+        else {
+            continue;
+        };
+        let lhs = goal.subst(&[(x.to_string(), common.clone())]);
+        let both = lhs.subst(&[(y.to_string(), common.clone())]);
+        let p = reflexivity(k, st, l, &both)?;
+        let p = forward(
+            ty,
+            common,
+            &c::TmTree::Var { x: y.into() },
+            hy,
+            abstract_var(&lhs, y, 1)?,
+            p,
+        );
+        let p = forward(
+            ty,
+            common,
+            &c::TmTree::Var { x: x.into() },
+            hx,
+            abstract_var(goal, x, 1)?,
+            p,
+        );
+        let expected = prop(st, goal);
+        if has_type(k, st, l, &p, &expected) {
+            return Some(p);
+        }
+    }
+    None
+}
+
 /// Reflexivity: an equation whose sides are the same up to conversion.
 fn reflexivity(
     k: &c::kernel::Kernel<'_>,
@@ -1313,6 +1407,14 @@ pub(super) fn solve(
         }
         _ => a,
     };
+    if let Some(g) = &goal
+        && k.scope
+            .iter()
+            .any(|t| t.bounds.iter().any(|b| b.r#trait == c::kernel::PARTIBLE))
+        && let Some(p) = shared_image(k, st, l, g)
+    {
+        return Some(p);
+    }
     // A slot may live inside an array obtained from a call. Reading
     // through an indexed update reduces the number of writes in the goal.
     if let Some(g) = &goal

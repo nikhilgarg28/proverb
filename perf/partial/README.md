@@ -1011,8 +1011,8 @@ do not isolate the cost of proof search or measure cold builds.
 ## Shared bodies and live array copies
 
 Run `python3 perf/partial/placement.py /path/to/proverb` on x86-64 Linux
-with GNU binutils and a C compiler. It builds eight objects and executes
-800 calls. Each entry must return the wrapping sum of two inputs, including
+with GNU binutils and a C compiler. It builds twelve objects and executes
+1,400 calls. Each entry must return the wrapping sum of two inputs, including
 cases where the inputs differ. Collapsing two live arrays into one would
 return the new element twice.
 
@@ -1021,6 +1021,14 @@ array. Development builds share bodies. The script follows each export
 through its caller and two distinct adapters to the same body, checking
 the direct helper, combined conversion and two separate helpers. This is
 a sharing and execution check. Development builds still pay for dispatch.
+
+[The bound case](bound.prvb) takes only `T: ?Discard + Partible` and
+proves that the result equals the input. It is instantiated with a
+derived pair, a whole record in one opaque slot, and an integer. For each
+development backend the script requires three distinct adapters to call
+one generic implementation. The corresponding direct adapters must call
+a different shared body. Each release instantiation is compared with a
+helper that just returns its argument at the same bound.
 
 [The copy case](separate.prvb) changes the original after passing it by
 value and reads both versions. The release comparison uses the same
@@ -1031,6 +1039,8 @@ below, where it reports the result and still rejects extra calls.
 | Release case | LLVM bytes | Cranelift body bytes |
 | --- | ---: | ---: |
 | Two instantiations, direct, combined or split | 9 | 60 |
+| Partible bound, integer | 9 | 34 |
+| Partible bound, pair or opaque record | 9 | 80 |
 | Live copy, direct or combined | 9 | 92 |
 | Live copy, split around the write | 9 | 102 |
 | Live copy, open and observe one slot | 9 | 96 |

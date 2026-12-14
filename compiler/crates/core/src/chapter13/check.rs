@@ -2527,19 +2527,24 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     s1,
                 ))
             }
-            RVal::SlotArray { o, ty, proof } => {
+            RVal::Partible { o, ty, proof } | RVal::SlotArray { o, ty, proof } => {
                 let (from, snapshot, s1) = self.operand(s, o)?;
                 let result = self.fresh(&s1)?;
                 let v = var(self.st, &result);
-                let pair = if proof.is_some() {
-                    k.slot_array(self.st, &from, ty, snapshot, v)
+                let convert = if matches!(r, RVal::Partible { .. }) {
+                    Kernel::partible
                 } else {
-                    k.slot_array(self.st, ty, &from, v, snapshot)
+                    Kernel::slot_array
+                };
+                let pair = if proof.is_some() {
+                    convert(k, self.st, &from, ty, snapshot, v)
+                } else {
+                    convert(k, self.st, ty, &from, v, snapshot)
                 };
                 let Some((full, exact)) = pair else {
                     fail!(
                         Rule::CheckSelect,
-                        "expected one layer of slots with the same length and payload"
+                        "no checked structural conversion for these types"
                     );
                 };
                 // The result and its facts must be unavailable until the
@@ -4725,6 +4730,11 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                     i.r#trait
                 )
             }
+        }
+        if i.r#trait == super::kernel::PARTIBLE
+            && !matches!(i.assoc_tys.as_slice(),[(name,a)] if name=="Partial"
+                && k.scoped(i.type_params.clone()).companion_pair(st,a,&i.ty,64)) {
+            fail!(Rule::CheckTrait, "invalid Partible representation")
         }
         // The witness has the trait's interface type at the implementation's
         // receiver, arguments and associated types, under its parameters.

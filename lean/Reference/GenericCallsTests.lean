@@ -150,6 +150,21 @@ def run : IO Unit := do
     (slotArrayConversion "slot" true slots (.array .bool (some (.param 1)))).isNone
   assertThat "a different declaration is not a slot"
     (slotArrayConversion "other" false slots whole).isNone
+  let t := Ty.param 0
+  let a := Ty.assoc "partible" "Partial" [t]
+  let bound : TraitApplication := { key := "partible", receiver := t }
+  assertThat "abstract open"
+    (partibleConversion "partible" #[bound] true a t == some (t,a))
+  assertThat "abstract finish"
+    (partibleConversion "partible" #[bound] false a t == some (a,t))
+  assertThat "a projection needs its bound"
+    (partibleConversion "partible" #[] true a t).isNone
+  assertThat "a different receiver gives no evidence"
+    (partibleConversion "partible" #[{bound with receiver := .param 1}] false a t).isNone
+  assertThat "a different trait gives no evidence"
+    (partibleConversion "other" #[bound] true a t).isNone
+  assertThat "a different projection gives no evidence"
+    (partibleConversion "partible" #[bound] true (.assoc "other" "Partial" [t]) t).isNone
   concreteSelfCall "Number"
   concreteSelfCall "u32"
   associatedMethod true "u32" []

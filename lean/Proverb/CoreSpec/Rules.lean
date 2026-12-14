@@ -419,6 +419,14 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   | array {S S1 U os Ts ts} :
       OperandsOk K D S os Ts ts S1 → (∀ T ∈ Ts, K.convTy S.logic [] T U) →
       RValOk S (.array U os) (.array U (.lit os.length)) (K.array U ts) S1
+  | partible {S S1 S2 S3 o T R t r h e full exact pr} :
+      OperandOk K D S o T t S1 →
+      (match pr with
+       | none => D.partible R T (K.var r) t = some (full, exact)
+       | some p => D.partible T R t (K.var r) = some (full, exact) ∧ K.hasType S1.logic p full) →
+      S1.fresh r → S2 = S1.addLogic [(r, K.snap R)] →
+      S2.fresh h → S3 = S2.addLogic [(h, full)] → S3.fresh e →
+      RValOk S (.partible o R pr) R (K.var r) (S3.addLogic [(e, exact)])
   /-- One-to-one element conversion. The proof is checked before the
   result snapshot or any of its facts enter the context. -/
   | slotArray {S S1 S2 S3 o T R t r h e full exact pr} :
@@ -577,6 +585,7 @@ inductive ErasedRVal : RVal Tm LT → Prop
   | variant {T v os ts} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.variant T v os ts)
   | tuple {os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.tuple os)
   | array {T os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.array T os)
+  | partible {o R pr} : o.noStatic = true → ErasedRVal (.partible o R pr)
   | slotArray {o R pr} : o.noStatic = true → ErasedRVal (.slotArray o R pr)
   | repeated {o n} : o.noStatic = true → ErasedRVal (.repeated o n)
   | constLen {n} : ErasedRVal (.constLen n)

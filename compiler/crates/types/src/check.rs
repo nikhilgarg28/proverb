@@ -290,8 +290,8 @@ pub struct Body {
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
-    /// Closed one-layer array conversions, by call node. True for open.
-    pub slot_arrays: FastMap<u32, bool>,
+    /// Checked structural conversions, by call node. True for open.
+    pub partial_conversions: FastMap<u32, bool>,
     /// Concrete dictionaries needed by checked calls and operators in this body.
     pub implementations: Vec<ImplId>,
     /// Opaque argument positions fixed before unifying the call's result.
@@ -527,7 +527,7 @@ struct Fcx<'c, 'r> {
     /// `Body::unwritten`
     unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
-    slot_arrays: FastMap<u32, bool>,
+    partial_conversions: FastMap<u32, bool>,
     /// checking the call of `f(..) # (..)`, which records its target
     contract_call: bool,
     /// the iterator the `for` loop being checked steps (`ops.for.iter`)
@@ -776,7 +776,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             pats: Vec::new(),
             unwritten: Vec::new(),
             calls: Vec::new(),
-            slot_arrays: FastMap::default(),
+            partial_conversions: FastMap::default(),
             contract_call: false,
             for_iterator: None,
             exit_tails: Vec::new(),
@@ -3500,7 +3500,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 pats,
                 locals,
                 calls,
-                slot_arrays: self.slot_arrays,
+                partial_conversions: self.partial_conversions,
                 implementations,
                 call_input_indices: self.call_input_indices,
                 lends: self.lends,
@@ -7098,6 +7098,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             return Some(self.call_instantiated(n, leaf, at, args, None, vec![whole]));
         }
+        // The dictionary fixes both types, even though neither layout
+        // is known here. A name match or an unrelated bound is not enough.
+        if let [arg] = args
+            && matches!(self.kind(whole), Kind::Param(_))
+            && let Kind::Associated(owner, member, params) = self.kind(partial)
+            && reader.std().is_lang(owner, "partible")
+            && self.tys.list(params) == [whole]
+            && sigs.traits.get(&owner).is_some_and(|tr|
+                matches!(tr.associated.as_slice(), [a] if a.token == member && a.name == "Partial"))
+            && self.available_method_bounds(whole).iter().any(|b|
+                b.interface==owner && b.arguments.is_empty())
+        {
+            let (ty,result) = if opening { (whole,partial) } else { (partial,whole) };
+            self.check(*arg,Some(&Exp { ty, why:None }));
+            self.partial_conversions.insert(n.index(),opening);
+            return Some(result);
+        }
         // A symbolic or large array cannot be expanded into a source
         // function per index. Resolve the exact standard language item
         // and check both types before asking Core for the quantified rule.
@@ -7116,7 +7133,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 (partial, whole)
             };
             self.check(*arg, Some(&Exp { ty, why: None }));
-            self.slot_arrays.insert(n.index(), opening);
+            self.partial_conversions.insert(n.index(), opening);
             return Some(result);
         }
         if let Some((fid, types)) = self.partial_aggregate(written, opening, partial, whole) {

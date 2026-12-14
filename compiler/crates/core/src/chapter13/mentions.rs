@@ -81,7 +81,7 @@ fn params(ps: &[(String, LogicalTy)], p: Is<'_>) -> bool {
 impl RVal {
     fn mentions(&self, p: Is<'_>) -> bool {
         match self {
-            RVal::SlotArray { o, proof, .. } => {
+            RVal::Partible { o, proof, .. } | RVal::SlotArray { o, proof, .. } => {
                 o.mentions(p) || proof.as_ref().is_some_and(|t| p.tm(t))
             }
             RVal::Use { o } | RVal::Repeated { o, .. } => o.mentions(p),

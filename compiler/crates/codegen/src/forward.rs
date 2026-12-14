@@ -468,6 +468,43 @@ mod tests {
             p.functions = vec![unary(a, b, Value::SlotArray(read(0)))];
             assert!(crate::verify(&p, 1).is_err(), "{a} -> {b}");
         }
+        // A product specialization checks every field in the same
+        // direction, including its array leaf and the field order.
+        let product = |name: &str, a, b| Struct {
+            name: name.into(),
+            linkage: Linkage::Internal,
+            copy: false,
+            discard: true,
+            has_erased_fields: false,
+            fields: vec![
+                Field {
+                    name: "a".into(),
+                    ty: TypeId(a),
+                },
+                Field {
+                    name: "b".into(),
+                    ty: TypeId(b),
+                },
+            ],
+        };
+        p.structs = vec![product("P", 0, 7), product("PartialP", 1, 6)];
+        p.types.extend([Type::Struct(0), Type::Struct(1)]);
+        for (from, to) in [(10, 11), (11, 10)] {
+            p.functions = vec![unary(from, to, Value::SlotArray(read(0)))];
+            crate::verify(&p, 1).unwrap();
+            assert!(plan(&p).input(&call(0, 0)).is_some());
+        }
+        let original = p.structs.clone();
+        p.structs[0].fields[1].ty = TypeId(6);
+        p.structs[1].fields[1].ty = TypeId(7);
+        assert!(crate::verify(&p, 1).is_err());
+        p.structs.clone_from(&original);
+        p.structs[1].fields[0].name = "other".into();
+        assert!(crate::verify(&p, 1).is_err());
+        p.structs.clone_from(&original);
+        p.structs[0].has_erased_fields = true;
+        assert!(crate::verify(&p, 1).is_err());
+        p.structs = original;
         p.functions = vec![unary(2, 3, Value::SlotArray(read(0)))];
         p.enums[0].untagged = false;
         assert!(crate::verify(&p, 1).is_err());

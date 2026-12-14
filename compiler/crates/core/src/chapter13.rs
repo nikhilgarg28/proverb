@@ -531,6 +531,13 @@ pub enum RVal {
         elem: Ty,
         elems: Vec<Operand>,
     },
+    /// A conversion under an abstract Partible bound. The proof
+    /// belongs to the consumed snapshot, and only to finish.
+    Partible {
+        o: Operand,
+        ty: Ty,
+        proof: Option<Tm>,
+    },
     /// Exactly one slot per element, proved full when finishing.
     SlotArray {
         o: Operand,

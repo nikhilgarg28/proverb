@@ -207,7 +207,7 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
 /// `rt`: its drop glue, or the entry that does nothing when `t` has no
 /// cleanup.
 fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
-    if rt.is_runtime() && !cx.classes().plain(t) {
+    if rt.is_runtime() && !cx.classes().plain(t) && !cx.untagged_no_drop(t) {
         Instance {
             name: RECORD_DROP.to_string(),
             types: vec![t.clone()],

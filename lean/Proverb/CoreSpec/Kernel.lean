@@ -1875,6 +1875,14 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
     d.fieldsAt P (image P) (modelImage P) ts is
   | _ => none
 
+def partibleTrait := "std::partial::Partible"
+
+def partibleContext (a I : String) : List (String × KTy) :=
+  if I != partibleTrait then [] else
+  let p := assocName a I "Partial"
+  [(p ++ "::opened", .ty (.pi (.var a) (.var p))),
+   (p ++ "::fin", .ty (.pi (.var p) (.var a)))]
+
 /-- The logical variables of the type parameters in scope. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
@@ -1885,7 +1893,7 @@ def scopeContext (P : Program) : List (String × KTy) :=
       match P.traits.find? (·.name == b.trait) with
       | some t =>
         let assocs := t.assocs.map (assocName a.name b.trait)
-        assocs.flatMap typeVarContext ++
+        assocs.flatMap typeVarContext ++ partibleContext a.name b.trait ++
           [(dictName a.name b.trait,
             .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P))
               (assocs.map (.var ∘ modelName))))]
@@ -2827,6 +2835,47 @@ def slotArray (P : Program) (slots values : Ty) (s v : KTm) : Option (KTy × KTy
   let all := fun p => KTy.ty (.pi (c "Nat") (.pi (natLt (.bound 0) (lenTm n)) p))
   return (all tag, all eqn)
 
+/-- Check the concrete associated type of each Partible implementation.
+The front end checks designation and visibility at the declaration.
+Here the ordered components must independently establish the same storage
+and the same obligations, without accepting a representation witness. -/
+def companionPair (P : Program) : Nat → Ty → Ty → Bool
+  | 0, _, _ => false
+  | fuel+1, a, b => Id.run do
+    if b.isLogical || a.isLogical then return false
+    match a, b with
+    | .named "std::partial::Slot" [payload] [], _ =>
+      if payload != b || emptyCase P a != some "Empty" then return false
+      let some d := P.enums.find? (·.name == "std::partial::Slot") | return false
+      let [q] := d.typeParams | return false
+      return !q.lengthParam && d.variants == [("Empty", []), ("Full", [.param q.name])]
+    | .array x n, .array y m => return n == m && companionPair P fuel x y
+    | .tuple xs, .tuple ys =>
+      return xs.length == ys.length && (xs.zip ys).all fun (x,y) => companionPair P fuel x y
+    | .named x xs [], .named y ys [] =>
+      let some left := P.structs.find? (·.name == x) | return false
+      let some right := P.structs.find? (·.name == y) | return false
+      if xs != ys || ![left,right].all (fun d =>
+          d.plain && !d.linear && d.drop.isNone && d.indices.isEmpty) then return false
+      let some ls := fieldsOf P a | return false
+      let some rs := fieldsOf P b | return false
+      return ls.length == rs.length && (ls.zip rs).all fun ((f,u),(g,v)) =>
+        f == g && companionPair P fuel u v
+    | _, _ => return false
+
+/-- For an abstract type, the inverse image of opened is exactly the
+full domain. The term fin is only related to a payload on this domain.
+Both functions belong to the bound, never to an implementation. -/
+def partible (P : Program) (a b : Ty) (s v : KTm) : Option (KTy × KTy) := do
+  let .param t := b | none
+  guard (a == .assoc partibleTrait "Partial" [b] [] && implementsTy P b partibleTrait)
+  let some tr := P.traits.find? (·.name == partibleTrait) | none
+  guard (tr.assocs == ["Partial"] && tr.params.isEmpty && tr.indices.isEmpty)
+  let p := assocName t partibleTrait "Partial"
+  let value := KTm.app (.var (p ++ "::fin")) s
+  let back := KTm.app (.var (p ++ "::opened")) value
+  return (.ty (eq (.var p) back s), .ty (eq (.var t) value v))
+
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f => P.sigs.lookup f
@@ -2838,6 +2887,7 @@ def decls (P : Program) : Decls KTm KTy where
   copy T := isCopy P T = true
   plain T := isPlain P T = true
   anyType T := anyTypeOk P T = true
+  partible := partible P
   slotArray := slotArray P
   emptyArray L T t := emptyArray P L T t = true
   emptyConstruction T t := emptySnapshot P 64 T = some t
@@ -3198,6 +3248,11 @@ def Program.implsOk (P : Program) : Chk Unit := do
       for N in t.assocs do
         if (i.assocTys.lookup N).isNone then
           throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
+      if i.trait == partibleTrait then
+        unless i.assocTys.length == 1 &&
+            companionPair { P with scope := i.typeParams } 64
+              ((i.assocTys.lookup "Partial").getD .never) i.ty do
+          throw (err "core.check.trait" "invalid Partible representation")
       -- The witness has the trait's interface type at the implementation's
       -- receiver, arguments and associated types, under its parameters.
       let A := t.dictTy (modelImage P i.ty) (i.args.map (modelImage P))

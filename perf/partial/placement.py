@@ -34,7 +34,7 @@ int main(void) {
     print(obj.stem, len(names) * 25, "runtime calls passed")
 
 
-def check_sharing(obj):
+def local_calls(obj):
     # Follow the actual calls, including Cranelift's unresolved local
     # relocations. Two distinct type adapters must use the same body.
     calls = defaultdict(set)
@@ -45,6 +45,11 @@ def check_sharing(obj):
                              r"\bcall\w*\s+[0-9a-f]+ <(pv_f[0-9]+)>$", line):
             calls[caller].add(m[1] or m[2])
 
+    return calls
+
+
+def check_sharing(obj):
+    calls = local_calls(obj)
     bodies = set()
     for name, expected in [("control", 1), ("both", 1), ("split_round", 2)]:
         entry, = calls[name]
@@ -54,6 +59,38 @@ def check_sharing(obj):
             raise ValueError(f"{name} expected {expected} distinct shared bodies, got {targets}")
         bodies.update(common)
         print(obj.stem, name, "shared bodies", *sorted(common))
+
+
+def check_bound_sharing(obj):
+    calls = local_calls(obj)
+    bodies = set()
+    for suffix in ("", "_direct"):
+        adapters = set()
+        destinations = set()
+        for kind in BOUND_CASES:
+            entry, = calls[kind + suffix]
+            adapter, = (callee for callee in calls[entry] if calls[callee])
+            body, = calls[adapter]
+            adapters.add(adapter)
+            destinations.add(body)
+        if (len(adapters) != len(BOUND_CASES) or len(destinations) != 1
+                or destinations.intersection(bodies)):
+            raise ValueError(f"{obj.stem}: expected independent adapters to one body")
+        bodies.update(destinations)
+        print(obj.stem, *sorted(adapters), "share", *destinations)
+
+
+BOUND_CASES = ("projected", "wrapped", "primitive")
+
+
+def check_bound_release(obj):
+    implementation = implementations(obj)
+    for name in BOUND_CASES:
+        actual = implementation(name)
+        if actual != implementation(name + "_direct"):
+            raise ValueError(f"{obj.stem} {name} differs from its direct control")
+        size = "+".join(str(len(code)) for code in actual[0])
+        print(obj.stem, name, size, "bytes identical")
 
 
 def check_release(obj, names):
@@ -74,10 +111,12 @@ def main():
     parser.add_argument("compiler", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        for case in ("shared", "separate"):
+        for case in ("shared", "separate", "bound"):
             names = ["control", "both", "split_round"]
             if case == "separate":
                 names += ["opening", "closing"]
+            elif case == "bound":
+                names = [n + suffix for n in BOUND_CASES for suffix in ("", "_direct")]
             source = Path(__file__).with_name(case + ".prvb")
             for profile in ("release", "dev"):
                 for backend in ("llvm", "cranelift"):
@@ -86,7 +125,12 @@ def main():
                                     "--profile", profile, "--backend", backend,
                                     "--emit", "obj", "-o", obj], check=True)
                     check_results(obj, names)
-                    if profile == "release":
+                    if case == "bound":
+                        if profile == "release":
+                            check_bound_release(obj)
+                        else:
+                            check_bound_sharing(obj)
+                    elif profile == "release":
                         check_release(obj, names)
                     elif case == "shared":
                         check_sharing(obj)

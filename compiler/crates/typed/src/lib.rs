@@ -637,7 +637,7 @@ pub enum ExprKind {
     // Construction.
     Tuple(Vec<Expr>),
     Array(Vec<Expr>),
-    SlotArray {
+    PartialConvert {
         value: Box<Expr>,
         opening: bool,
     },

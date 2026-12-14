@@ -371,6 +371,37 @@ impl Verify<'_> {
             _ => Err("load or store requires a pointer".into()),
         }
     }
+    // A specialized companion may contain other products or fixed
+    // arrays. Match one direction throughout. Identical byte counts do
+    // not authorize a different payload, field order or array bound.
+    fn companion_fields(&self, partial: TypeId, whole: TypeId, fuel: usize) -> bool {
+        if fuel == 0 {
+            return false;
+        }
+        match (&self.p.types[partial.0], &self.p.types[whole.0]) {
+            (Type::Enum(i), _) => {
+                let d = &self.p.enums[*i];
+                d.untagged
+                    && matches!(d.variants.as_slice(), [empty,full]
+                    if empty.fields.is_empty() && full.fields == [whole])
+            }
+            (Type::Array(a, n), Type::Array(b, m)) => {
+                n == m && self.companion_fields(*a, *b, fuel - 1)
+            }
+            (Type::Struct(x), Type::Struct(y)) => {
+                let a = &self.p.structs[*x];
+                let b = &self.p.structs[*y];
+                !a.has_erased_fields
+                    && !b.has_erased_fields
+                    && a.fields.len() == b.fields.len()
+                    && a.fields.iter().zip(&b.fields).all(|(u, v)| {
+                        u.name == v.name && self.companion_fields(u.ty, v.ty, fuel - 1)
+                    })
+            }
+            _ => false,
+        }
+    }
+
     fn value(&self, v: &Value, expected: TypeId) -> Result<TypeId> {
         match v {
             Value::Array(os) => {
@@ -385,29 +416,14 @@ impl Verify<'_> {
             }
             Value::SlotArray(o) => {
                 let source = self.operand(o)?;
-                let (Type::Array(a, n), Type::Array(b, m)) =
-                    (&self.p.types[source.0], &self.p.types[expected.0])
-                else {
-                    return Err("a slot conversion needs two arrays".into());
-                };
-                // An untagged union starts every alternative at offset zero.
-                // Exactly one field in exactly one alternative establishes
-                // the payload's stride and alignment even at length zero.
-                let wraps = |slot: TypeId, payload: TypeId| {
-                    let Type::Enum(i) = self.p.types[slot.0] else {
-                        return false;
-                    };
-                    let Some(d) = self.p.enums.get(i) else {
-                        return false;
-                    };
-                    let [empty, full] = d.variants.as_slice() else {
-                        return false;
-                    };
-                    d.untagged && empty.fields.is_empty() && full.fields == [payload]
-                };
-                if n != m || !(wraps(*a, *b) || wraps(*b, *a)) {
+                if !matches!(
+                    (&self.p.types[source.0], &self.p.types[expected.0]),
+                    (Type::Array(..), Type::Array(..)) | (Type::Struct(_), Type::Struct(_))
+                ) || !(self.companion_fields(source, expected, 64)
+                    || self.companion_fields(expected, source, 64))
+                {
                     return Err(
-                        "slot conversion changes the length or payload representation".into(),
+                        "slot conversion changes the product or payload representation".into(),
                     );
                 }
                 Ok(expected)

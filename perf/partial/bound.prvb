@@ -1,0 +1,46 @@
+// The same checked generic body sees a product, an opaque leaf and an integer.
+use std::partial::{Partible, Partial, Slot, open, finish};
+
+#[derive(Partible)]
+pub struct Pair { pub x: u32, pub y: u32 }
+pub struct Leaf { pub x: u32, pub y: u32 }
+impl Partible for Leaf { type Partial = Slot<Leaf>; }
+
+fn abstract_round<T: ?Discard + Partible>(x: T) -> (v: T)
+    gives(@(v === x))
+{
+    let p = open<Partial<T>, T>(x);
+    finish<Partial<T>, T>(p)
+}
+
+fn abstract_direct<T: ?Discard + Partible>(x: T) -> T { x }
+
+pub extern fn projected(x: u32, y: u32) -> u32 {
+    let p = abstract_round(Pair { x, y });
+    p.x.wrapping_add(p.y)
+}
+
+pub extern fn projected_direct(x: u32, y: u32) -> u32 {
+    let p = abstract_direct(Pair { x, y });
+    p.x.wrapping_add(p.y)
+}
+
+pub extern fn wrapped(x: u32, y: u32) -> u32 {
+    let p = abstract_round(Leaf { x, y });
+    p.x.wrapping_add(p.y)
+}
+
+pub extern fn wrapped_direct(x: u32, y: u32) -> u32 {
+    let p = abstract_direct(Leaf { x, y });
+    p.x.wrapping_add(p.y)
+}
+
+pub extern fn primitive(x: u32, y: u32) -> u32 {
+    let p = abstract_round(x);
+    p.wrapping_add(y)
+}
+
+pub extern fn primitive_direct(x: u32, y: u32) -> u32 {
+    let p = abstract_direct(x);
+    p.wrapping_add(y)
+}

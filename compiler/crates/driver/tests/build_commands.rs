@@ -6749,6 +6749,20 @@ fn main() -> u32 {
             "fn as_slot<T>(x: T) -> std::partial::Slot<T> { std::partial::open<T>(x) }\nfn main()",
         )
         .replace("let q: Partial<Pair> = p.open();", "let q = as_slot(p);");
+    let abstract_call = |text: &str| {
+        text.replace(
+            "fn main()",
+            r#"fn staged<T: Partible>(x: T) -> T {
+    let p = std::partial::open<Partial<T>, T>(x);
+    std::partial::finish<Partial<T>, T>(p)
+}
+fn main()"#,
+        )
+        .replace("let q: Partial<Pair> = p.open();", "let q = staged(p);")
+        .replace("let r = q.finish();", "let r = q;")
+    };
+    w.write("pair.prvb", abstract_call(source));
+    success(w.run(&["check", "pair.prvb", "--chapter13"]));
     for (bad, field) in [
         (missing.clone(), "p.left"),
         (
@@ -6763,6 +6777,7 @@ fn main() -> u32 {
             "p.left",
         ),
         (via, "p.left"),
+        (abstract_call(&missing), "p.left"),
         (nested, "outer.pair.left"),
     ] {
         w.write("pair.prvb", bad);
@@ -6852,6 +6867,176 @@ fn main() -> u32 { let answer = through(Opaque { x: 27u32 }); answer.x }
         let out = w.run(&["check", "generic.prvb", "--chapter13"]);
         let why = text(&out);
         assert!(!out.status.success() && why.contains("P0225"), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_abstract_partible_converts_without_an_associated_equality() {
+    let w = Workspace::new();
+    let nested = r#"use std::partial::{Partible,Partial,Slot,open,finish};
+
+#[derive(Partible)]
+pub struct Pair<T> { pub x: T, pub y: u32 }
+#[derive(Partible)]
+pub struct Packet { pub data: [Pair<u32>; 2], pub count: (u32,u32) }
+pub struct Opaque { pub x: u32 }
+impl Partible for Opaque { type Partial = Slot<Opaque>; }
+
+pub fn round<T: ?Discard + Partible>(x: T) -> (v: T)
+    gives(@(v === x))
+{
+    let p: Partial<T> = open<Partial<T>, T>(x);
+    finish<Partial<T>, T>(p)
+}
+pub fn via<T: ?Discard + Partible>(x: T) -> (v: T)
+    gives(@(v === x))
+{ round<T>(x) }
+
+fn main() -> u32 {
+    let c = via(Packet {
+        data: [Pair { x: 3, y: 0 }, Pair { x: 1, y: 2 }],
+        count: (3, 5),
+    });
+    let a = round(Opaque { x: 4 });
+    c.data[0].x.wrapping_add(a.x).wrapping_add(via(5u32))
+}
+"#;
+    let linear = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+impl Partible for Ticket { type Partial = Slot<Ticket>; }
+pub fn round<T: ?Discard + Partible>(x: T) -> (v: T)
+    gives(@(v === x))
+{
+    let p = open<Partial<T>, T>(x);
+    finish<Partial<T>, T>(p)
+}
+fn main() -> u32 {
+    let a = round(Ticket { x: 12 });
+    let value = a.x;
+    let Ticket {x: _} = a;
+    value
+}
+"#;
+    // Even a shared body needs the slot layout when its payload has a
+    // destructor. There is no runtime tag on which to dispatch a drop.
+    let destructor = r#"use std::partial::{Partible, Partial, Slot, open, finish};
+
+#[derive(!Discard)]
+pub struct Ticket { pub n: u32 }
+pub struct Holder { pub t: Ticket }
+impl Drop for Holder {
+    fn drop(&mut self) { let Ticket { n: _n } = self.t; }
+}
+impl Partible for Holder { type Partial = Slot<Holder>; }
+
+pub fn round<T: ?Discard + Partible>(v: T) -> (w: T)
+    gives(@(v === w))
+{
+    let s = open<Partial<T>, T>(v);
+    finish<Partial<T>, T>(s)
+}
+
+fn main() -> u32 {
+    let h = round(Holder { t: Ticket { n: 12 } });
+    h.t.n
+}
+"#;
+    for program in [nested, linear, destructor] {
+        w.write("abstract.prvb", program);
+        for mode in ["dev", "release"] {
+            for backend in ["llvm", "cranelift", "c"] {
+                success(w.run(&[
+                    "build",
+                    "abstract.prvb",
+                    "--chapter13",
+                    "--profile",
+                    mode,
+                    "--backend",
+                    backend,
+                    "-o",
+                    "program",
+                ]));
+                assert_eq!(
+                    Command::new(w.0.join("program")).status().unwrap().code(),
+                    Some(12),
+                    "{backend} {mode}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn partial_values_abstract_partible_needs_the_exact_snapshot() {
+    let w = Workspace::new();
+    let bad = [
+        (
+            r#"use std::partial::{Partible, Partial, Slot, open};
+#[derive(!Discard)]
+pub struct Ticket { pub n: u32 }
+pub struct Holder { pub t: Ticket }
+impl Drop for Holder {
+    fn drop(&mut self) { let Ticket { n: _n } = self.t; }
+}
+impl Partible for Holder { type Partial = Slot<Holder>; }
+pub fn leak(x: Holder) { let _p = open<Partial<Holder>, Holder>(x); }
+"#,
+            "P0311",
+        ),
+        (
+            r#"use std::partial::{Partible, Partial, open, finish};
+pub fn wrong<T: Partible, U: Partible>(x: T) -> Partial<U> {
+    open<Partial<U>, T>(x)
+}
+"#,
+            "P0225",
+        ),
+        (
+            r#"use std::partial::{Partible, Partial, open, finish};
+pub fn wrong<T: Partible>(x: T, p: Partial<T>) -> (T, Partial<T>) {
+    let b = open<Partial<T>, T>(x);
+    let a = finish<Partial<T>, T>(p);
+    (a,b)
+}
+"#,
+            "P0312",
+        ),
+        (
+            r#"use std::partial::{Partible, Partial, open, finish};
+pub fn wrong<T: Partible>(x: T, p: Partial<T>) -> (T, Partial<T>) {
+    let mut q = open<Partial<T>, T>(x);
+    let b = q;
+    q = p;
+    let a = finish<Partial<T>, T>(q);
+    (a,b)
+}
+"#,
+            "P0312",
+        ),
+        (
+            r#"use std::partial::{Partible, Partial, Slot, open, finish};
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+impl Partible for Ticket { type Partial = Slot<Ticket>; }
+pub fn round<T: ?Discard + Partible>(x: T, y: &T) -> (v: T)
+    gives(@(v === y))
+{
+    let p = open<Partial<T>, T>(x);
+    finish<Partial<T>, T>(p)
+}
+"#,
+            "P0312",
+        ),
+    ];
+    for (program, code) in bad {
+        w.write("bad.prvb", program);
+        let out = w.run(&["check", "bad.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{}",
+            text(&out)
+        );
     }
 }
 
