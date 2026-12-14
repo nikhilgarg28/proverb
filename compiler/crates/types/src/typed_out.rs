@@ -1686,13 +1686,13 @@ impl<'a> Emit<'a> {
                     if last && !semi {
                         tail = Some(Box::new(self.value(inner)?));
                     } else {
-                        stmts.push(t::Stmt::Expr(self.expr(inner)?));
+                        stmts.push(t::Stmt::Expr(self.value(inner)?));
                     }
                 }
                 k if (is_expr(k) || k == K::RefExpr) && last => {
                     tail = Some(Box::new(self.value(*s)?))
                 }
-                k if is_expr(k) => stmts.push(t::Stmt::Expr(self.expr(*s)?)),
+                k if is_expr(k) => stmts.push(t::Stmt::Expr(self.value(*s)?)),
                 K::RewriteStmt => stmts.push(self.rewrite_stmt(*s)?),
                 // a declaration in a block is a declaration of its own, with
                 // a tree of its own; it runs nothing here (`mod.names.block`)
