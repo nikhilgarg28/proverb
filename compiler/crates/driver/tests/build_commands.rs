@@ -10910,6 +10910,71 @@ logic fn recover<T: ?Discard, id: CellId, addr: Addr>(
 }
 
 #[test]
+fn partial_values_storage_cell_permissions_preserve_identity_and_privacy() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("cell.prvb", s);
+        w.run(&["check", "cell.prvb", "--chapter13"])
+    };
+    let out = check(
+        r#"use std::mem::{Ptr, Uninit, PointsTo, Frac};
+fn carry<T: ?Discard>(p: Ptr<T>) needs(Uninit<T>(p.addr)) gives(Uninit<T>(p.addr)) {}
+fn relay(p: Ptr<u32>) needs(Uninit<u32>(p.addr)) gives(Uninit<u32>(p.addr)) { carry<u32>(p); }
+logic fn observe<T: ?Discard, f: Frac>(p: Ptr<T>, c: &PointsTo<T>(p.addr, f)) -> Snap<T> { c.value }
+"#,
+    );
+    assert!(out.status.success(), "{}", text(&out));
+
+    // Even if two addresses are equal, their logical cells can differ.
+    for (source, code) in [
+        (
+            r#"use std::mem::{Ptr, Uninit};
+fn switch(p: Ptr<u32>, q: Ptr<u32>) needs(s: Uninit<u32>(p.addr), @(p.addr === q.addr))
+    gives(Uninit<u32>(q.addr)) {}
+"#,
+            "P0224",
+        ),
+        (
+            r#"use std::mem::{Ptr, Uninit};
+fn duplicate(p: Ptr<u32>) needs(Uninit<u32>(p.addr))
+    gives(Uninit<u32>(p.addr), Uninit<u32>(p.addr)) {}
+"#,
+            "P0224",
+        ),
+        (
+            r#"use std::mem::{Ptr, PointsTo};
+logic fn lose(p: Ptr<u32>, cell: PointsTo<u32>(p.addr, 1)) {}
+"#,
+            "P0311",
+        ),
+        (
+            r#"use std::mem::{Ptr, PointsTo};
+logic fn expose(p: Ptr<u32>, cell: PointsTo<u32>(p.addr, 1)) -> PointsTo<u32>(p.addr, 1) {
+    let PointsTo {value, storage, full} = cell;
+    PointsTo {value, storage, full}
+}
+"#,
+            "P0204",
+        ),
+        (
+            r#"use std::mem::{Ptr, PointsTo};
+logic fn swap(p: Ptr<u32>, q: Ptr<u32>, cell: PointsTo<u32>(p.addr, 1)) -> PointsTo<u32>(q.addr, 1) {
+    cell
+}
+"#,
+            "P0224",
+        ),
+    ] {
+        let out = check(source);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{source}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
 fn partial_values_storage_generic_pointer_in_logic_and_permission_steps() {
     let w = Workspace::new();
     let check = |s: &str| {
