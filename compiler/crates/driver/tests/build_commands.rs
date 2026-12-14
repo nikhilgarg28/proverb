@@ -4991,6 +4991,12 @@ fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
         static LIMIT: u64 = 18446744073709551615u64;
         fn below(x: i8, y: i8) -> bool { x < y }
         fn wide(x: u64) -> bool { x == LIMIT && (x & 255u64) == 255u64 }
+        fn signed(x: i128) -> bool {
+            x / 3i128 == -6148914691236517206i128 && x % 3i128 == -1i128
+        }
+        fn unsigned(x: u128) -> bool {
+            x / 3u128 == 6148914691236517206u128 && x % 3u128 == 1u128
+        }
         fn half(x: u32) -> u32 { x / 2u32 }
         fn rem(x: u32) -> u32 { x % 2u32 }
         fn shift(x: u32) -> u32 { x >> 1u32 }
@@ -5001,6 +5007,7 @@ fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
         fn hidden() -> bool { 2u16 < 3u16 }
         #[test] fn probe() -> Result<(), u32> {
             if below(-1i8, 0i8) && wide(18446744073709551615u64) && hidden()
+                && signed(-18446744073709551619i128) && unsigned(18446744073709551619u128)
                 && half(85u32) == shift(85u32) && rem(85u32) == 1u32 && flag(255u8) {
                 Err(half(85u32))
             } else { Err(11u32) }
@@ -5374,13 +5381,13 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
     assert_eq!(lazy, eager);
     assert_eq!(shared, eager);
 
-    // A 128-bit signature is still outside the unit ABI. A cold
+    // A floating-point signature is outside the unit ABI. A cold
     // selection must fall back before starting any guest.
     w.write(
         "src/lib.prvb",
         r#"
-        fn wide() -> u128 { 42u128 }
-        #[test] fn passes() { let _x = wide(); }
+        fn float(x: f32) -> f32 { x }
+        #[test] fn passes() { let _x: fn(f32) -> f32 = float; }
         #[test] fn reports() -> Result<(),u32> { Err(37u32) }
     "#,
     );

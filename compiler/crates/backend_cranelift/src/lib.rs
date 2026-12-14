@@ -91,7 +91,6 @@ struct Imports {
     fputs: Decl,
     malloc: Decl,
     free: Decl,
-    wide_div_rem: Option<[Decl; 4]>,
     external: BTreeMap<usize, Decl>,
 }
 struct Shared<'a> {
@@ -101,6 +100,7 @@ struct Shared<'a> {
     functions: &'a [Option<Decl>],
     imports: Option<&'a Imports>,
     abort: Decl,
+    wide_div_rem: Option<[Decl; 4]>,
     messages: &'a [(DataId, usize)],
     stderr: Option<DataId>,
     statics: &'a [Option<DataId>],
@@ -524,25 +524,25 @@ fn emit_input(
     } else {
         imported("jitter_abort", &[I64], None)?
     };
+    let wide_div_rem = if p
+        .types
+        .iter()
+        .any(|t| matches!(t, Type::Integer { bits: 128, .. }))
+    {
+        Some([
+            imported("__udivti3", &[I128, I128], Some(I128))?,
+            imported("__divti3", &[I128, I128], Some(I128))?,
+            imported("__umodti3", &[I128, I128], Some(I128))?,
+            imported("__modti3", &[I128, I128], Some(I128))?,
+        ])
+    } else {
+        None
+    };
     let (imports, stderr, messages) = if let Some(prepared) = prepared {
         let mut imports = Imports {
             fputs: imported("fputs", &[I64, I64], Some(I32))?,
             malloc: imported("malloc", &[I64], Some(I64))?,
             free: imported("free", &[I64], None)?,
-            wide_div_rem: if p
-                .types
-                .iter()
-                .any(|t| matches!(t, Type::Integer { bits: 128, .. }))
-            {
-                Some([
-                    imported("__udivti3", &[I128, I128], Some(I128))?,
-                    imported("__divti3", &[I128, I128], Some(I128))?,
-                    imported("__umodti3", &[I128, I128], Some(I128))?,
-                    imported("__modti3", &[I128, I128], Some(I128))?,
-                ])
-            } else {
-                None
-            },
             external: BTreeMap::new(),
         };
         for &id in prepared.called() {
@@ -700,6 +700,7 @@ fn emit_input(
         functions: &functions,
         imports: imports.as_ref(),
         abort,
+        wide_div_rem,
         messages: &messages,
         stderr,
         statics: &statics,

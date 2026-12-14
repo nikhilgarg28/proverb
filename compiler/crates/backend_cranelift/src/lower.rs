@@ -320,13 +320,7 @@ impl Lower<'_, '_> {
     fn wide_div_rem(&mut self, op: Op, signed: bool, a: ir::Value, b: ir::Value) -> ir::Value {
         // `div_rem` has excluded a zero divisor and `MIN / -1`.
         let idx = 2 * usize::from(op == Op::Mod) + usize::from(signed);
-        let decl = &self
-            .shared
-            .imports
-            .expect("AOT runtime")
-            .wide_div_rem
-            .as_ref()
-            .unwrap()[idx];
+        let decl = &self.shared.wide_div_rem.as_ref().unwrap()[idx];
         let reference = self.reference(decl);
         let call = self.b.ins().call(reference, &[a, b]);
         self.b.inst_results(call)[0]
