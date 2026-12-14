@@ -1,0 +1,289 @@
+//! Generic source declarations must survive Chapter 13 elaboration and checking.
+use proverb_core::chapter13 as c;
+use proverb_target::Target;
+use proverb_testkit::checked::with_program;
+
+fn inspect(source: &str, check: impl FnOnce(&c::Program, &str)) {
+    with_program(source, Target::host(), |p, main| {
+        check(p.program(), main.strip_suffix("::main").unwrap())
+    })
+    .unwrap();
+}
+
+fn accepted(source: &str) {
+    inspect(source, |_, _| ());
+}
+
+fn rejected(source: &str, reason: &str) {
+    let err = with_program(source, Target::host(), |_, _| ()).unwrap_err();
+    assert!(err.contains(reason), "{source}\n{err}");
+}
+
+fn signature<'a>(p: &'a c::Program, name: &str) -> &'a c::FnSig {
+    &p.fns.iter().find(|(n, _)| n == name).unwrap().1
+}
+
+fn drops(p: &c::Program, name: &str) -> usize {
+    let body = &p.bodies.iter().find(|(n, _)| n == name).unwrap().1;
+    serde_json::to_string(body)
+        .unwrap()
+        .matches(proverb_elab::from_typed::DROP)
+        .count()
+}
+
+#[test]
+fn generic_source_retains_contracts_and_inferred_arguments_in_core() {
+    inspect(
+        r#"
+        fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(r === x)) { x }
+        fn main() -> u32 { identity(37) }
+    "#,
+        |p, root| {
+            let identity = signature(p, &format!("{root}::identity"));
+            assert!(identity.type_params[0].maybe_linear);
+            assert_eq!(identity.gives.len(), 1);
+        },
+    );
+}
+
+#[test]
+fn a_generic_aggregate_is_checked_with_an_opaque_field_type() {
+    inspect(
+        r#"
+        struct Wrap<T: ?Discard> { value: T }
+        fn unwrap<T: ?Discard>(value: Wrap<T>) -> T { value.value }
+        fn main() -> u32 { unwrap(Wrap { value: 42 }) }
+    "#,
+        |p, root| {
+            let wrap = p
+                .structs
+                .iter()
+                .find(|s| s.name == format!("{root}::Wrap"))
+                .unwrap();
+            assert!(wrap.type_params[0].maybe_linear);
+        },
+    );
+}
+
+#[test]
+fn declared_copy_evidence_survives_elaboration() {
+    inspect(
+        r#"
+        fn duplicate<T: Copy>(x: &T) -> T { x }
+        fn main() -> u32 { let x = 12; duplicate(&x) }
+    "#,
+        |p, root| {
+            assert!(signature(p, &format!("{root}::duplicate")).type_params[0].copy);
+        },
+    );
+}
+
+#[test]
+fn generic_discard_is_explicit_on_each_branch_and_at_return() {
+    inspect(
+        r#"
+        fn pick<T>(first: bool, x: T, y: T) -> T { if first { x } else { y } }
+        fn copied<T: Copy>(x: T) -> T { x }
+        fn main() -> u32 { copied(pick(true, 42, 7)) }
+    "#,
+        |p, root| {
+            assert!(drops(p, &format!("{root}::pick")) >= 2);
+        },
+    );
+}
+
+#[test]
+fn a_nonplain_local_is_dropped_only_on_the_path_that_retains_it() {
+    // RFC 0074, values.open.join. Use a permission-free observer so a
+    // missing Abort cannot mask the ownership outcome.
+    let source = r#"
+        fn consume<T>(x: T) { }
+        fn observe() { }
+        fn branch<T>(first: bool, x: T) {
+            if first { consume(x); }
+            observe();
+        }
+        fn main() { }
+    "#;
+    inspect(source, |p, root| {
+        assert_eq!(drops(p, &format!("{root}::branch")), 1)
+    });
+    rejected(
+        &source.replace("observe();", "observe(); consume(x);"),
+        "not whole",
+    );
+}
+
+#[test]
+fn destructured_generic_values_drop_their_retained_fields() {
+    accepted(
+        r#"
+        struct Wrap<T> { value: T }
+        fn unpack<T: Copy>(w: Wrap<T>) -> T { let Wrap { value } = w; value }
+        fn main() -> u32 { unpack(Wrap { value: 42 }) }
+    "#,
+    );
+}
+
+#[test]
+fn explicit_function_and_method_type_arguments_are_retained() {
+    accepted(
+        r#"
+        struct Holder<T: ?Discard> { value: T }
+        impl<T: ?Discard> Holder<T> {
+            fn choose<U: ?Discard>(&self, value: U) -> U { value }
+        }
+        fn identity<T: ?Discard>(x: T) -> T { x }
+        fn main() -> u32 { let holder = Holder { value: true }; identity<u32>(holder.choose<u32>(42)) }
+    "#,
+    );
+}
+
+#[test]
+fn generic_enum_match_cleans_only_the_selected_payload_and_fallback() {
+    accepted(
+        r#"
+        enum Choice<T> { Empty, Value(T) }
+        fn choose<T>(x: Choice<T>, fallback: T) -> T {
+            match x { Choice::Empty => fallback, Choice::Value(value) => value }
+        }
+        fn ignore<T>(x: Choice<T>) { match x { Choice::Empty => (), Choice::Value(_) => () } }
+        fn take_or<T>(x: Choice<T>, fallback: T) -> T {
+            match x { Choice::Value(value) => value, _ => fallback }
+        }
+        fn main() -> u32 { ignore(Choice::Value(true)); choose(Choice::Value(42), take_or(Choice::Empty, 7)) }
+    "#,
+    );
+}
+
+#[test]
+fn generic_loop_exits_retain_their_ownership_state() {
+    accepted(
+        r#"
+        fn consume<T>(x: T) { }
+        fn once<T>(x: T, extra: T) -> T { loop { consume(extra); break; } x }
+        fn once_nested<T>(first: bool, x: T, y: T) -> T {
+            loop { if first { return x; } else { consume(y); break; } }
+            x
+        }
+        fn main() -> u32 { once(once_nested(false, 42, 7), 8) }
+    "#,
+    );
+}
+
+#[test]
+fn nested_terminal_branches_keep_cleanup_on_return_edges() {
+    accepted(
+        r#"
+        enum Choice<T> { Empty, Value(T) }
+        fn pick3<T>(a: bool, b: bool, x: T, y: T, z: T) -> T {
+            if a { x } else { if b { y } else { z } }
+        }
+        fn nested<T>(a: bool, x: Choice<T>, y: T, z: T) -> T {
+            if a { { match x { Choice::Empty => y, Choice::Value(value) => value } } } else { z }
+        }
+        fn main() -> u32 { nested(true, Choice::Empty, pick3(false, false, 7, 8, 42), 0) }
+    "#,
+    );
+}
+
+#[test]
+fn source_trait_evidence_reaches_core_members_and_dispatch() {
+    inspect(
+        r#"
+        trait Value { fn get(&self) -> u32; }
+        struct Number { value: u32 }
+        impl Value for Number { fn get(&self) -> u32 { self.value } }
+        fn read_value<T: Value>(x: &T) -> u32 { x.get() }
+        fn main() -> u32 { let x = Number { value: 42 }; read_value(&x) }
+    "#,
+        |p, root| {
+            let name = format!("{root}::Value");
+            assert!(p.traits.iter().any(|t| t.name == name));
+            assert_eq!(p.impls.iter().filter(|i| i.r#trait == name).count(), 1);
+        },
+    );
+}
+
+#[test]
+fn trait_contracts_are_checked_even_for_unused_implementations() {
+    rejected(
+        r#"
+        trait Value { fn get(&self) -> (r: u32) gives(@(r === 42)); }
+        struct Number { }
+        impl Value for Number { fn get(&self) -> (r: u32) gives(@(r === 43)) { 43 } }
+        fn main() { }
+    "#,
+        "does not have the signature of",
+    );
+    accepted(
+        r#"
+        trait Value { fn get(&self) -> (r: u32) gives(@(r === 42)); }
+        struct Number { }
+        impl Value for Number { fn get(&self) -> (answer: u32) gives(@(answer === 42)) { 42 } }
+        fn read_value<T: Value>(x: &T) -> (r: u32) gives(@(r === 42)) { x.get() }
+        fn main() -> u32 { let value = Number { }; read_value(&value) }
+    "#,
+    );
+}
+
+#[test]
+fn checked_default_and_member_type_parameters_reach_core() {
+    accepted(
+        r#"
+        trait Keeper {
+            fn keep<U: ?Discard>(&self, value: U) -> U { value }
+        }
+        struct Number { }
+        impl Keeper for Number { }
+        fn keep_with<T: Keeper, U: ?Discard>(owner: &T, value: U) -> U { owner.keep<U>(value) }
+        fn main() -> u32 { let n = Number { }; n.keep<u32>(keep_with(&n, 42)) }
+    "#,
+    );
+}
+
+#[test]
+fn qualification_selects_trait_arguments_and_keeps_the_public_contract() {
+    accepted(
+        r#"
+        trait Family<A> { fn keep(&self, value: A) -> (r: A) gives(@(r === value)) { value } }
+        struct Number { }
+        impl Family<u32> for Number { }
+        impl Family<bool> for Number { }
+        fn select<T: Family<u32> + Family<bool>>(n: &T) -> u32 {
+            <T as Family<u32>>::keep(&n, 42)
+        }
+        fn main() -> u32 {
+            let n = Number { };
+            <Number as Family<bool>>::keep(&n, true);
+            <Number as Family<u32>>::keep(&n, select(&n))
+        }
+    "#,
+    );
+}
+
+#[test]
+fn short_associated_paths_keep_the_unique_declared_application() {
+    accepted(
+        r#"
+        trait Family<A> {
+            type Out;
+            fn bare(value: Out) -> Out { value }
+            fn own(value: Self::Out) -> <Self as Family<A>>::Out { value }
+        }
+        fn same<T: Family<u32>>(value: T::Out) -> <T as Family<u32>>::Out { value }
+        fn main() { }
+    "#,
+    );
+}
+
+#[test]
+fn arguments_on_associated_paths_are_not_silently_erased() {
+    for source in [
+        "trait Family { type Out; } fn bad<T: Family>(x: T::Out(7)) -> T::Out(8) { x }",
+        "trait Family { type Out; } fn bad<T: Family>(x: T<u32>::Out) -> T::Out { x }",
+        "trait Family { type Out; fn bad(x: Self<u32>::Out) -> Self::Out { x } }",
+    ] {
+        rejected(source, "a type this");
+    }
+}
