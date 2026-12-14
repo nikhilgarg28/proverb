@@ -185,6 +185,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn never_result_has_no_core_constructor() {
+        use c::error::Rule;
+        let text = include_str!("../tests/never-result.prvb");
+        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let own = own_trees(&resolved, &checked).unwrap();
+        let st = &mut c::new_store();
+        let env = Env::empty(64).source(&own).with(st, &own);
+        let (p, _) = elaborate_program_with_origins(st, &env, &own).unwrap();
+        let mut program = p.after(c::prelude());
+        crate::from_typed::fill_holes(st, &mut program).unwrap();
+        let spin = program
+            .fns
+            .iter()
+            .find(|(n, _)| n.ends_with("::spin"))
+            .unwrap();
+        assert!(matches!(
+            spin.1.ret,
+            c::FnResult::Owned { ty: c::Ty::Never }
+        ));
+
+        let mut inhabited = program.clone();
+        let decl = inhabited
+            .enums
+            .find_mut(|d| d.name.ends_with("::NoEvent"))
+            .unwrap();
+        decl.variants.push(("Present".into(), vec![]));
+        assert_eq!(
+            c::check::check_program(st, &inhabited).unwrap_err().rule,
+            Rule::CheckCase
+        );
+
+        let mut forged = program;
+        forged
+            .bodies
+            .find_mut(|(n, _)| n.ends_with("::spin"))
+            .unwrap()
+            .1 = c::Stmt::Ret {
+            o: c::Operand::Const { c: c::Const::Unit },
+            gives: vec![],
+        };
+        assert_eq!(
+            c::check::check_program(st, &forged).unwrap_err().rule,
+            Rule::CheckReturn
+        );
+    }
+
+    #[test]
     fn only_a_single_surviving_arm_keeps_its_guard() {
         for (body, valid) in [
             ("if d == 0 { return 0; } n / d", true),

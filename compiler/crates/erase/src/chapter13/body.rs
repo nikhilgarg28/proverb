@@ -1430,6 +1430,16 @@ impl Fx<'_, '_> {
                     self.assign(&c::Place::Loc { x: v.clone() }, &r, out)?;
                     rest
                 }
+                // A checked empty case has no returning path. In particular,
+                // never has no tag to read or runtime payload to move.
+                c::Stmt::Case { arms, .. } if arms.is_empty() => {
+                    out.push(self.emit(Stmt::Abort));
+                    return Ok(None);
+                }
+                c::Stmt::CasePlace { arms, .. } if arms.is_empty() => {
+                    out.push(self.emit(Stmt::Abort));
+                    return Ok(None);
+                }
                 c::Stmt::Case { o, arms, .. } => {
                     let id = self.case(o, arms, start, out)?;
                     out.push(id);
