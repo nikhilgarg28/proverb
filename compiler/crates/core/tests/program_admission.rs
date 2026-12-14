@@ -554,3 +554,76 @@ fn live_search_can_read_a_static_that_the_body_does_not_name() {
         assert_eq!(current, control);
     }
 }
+
+#[test]
+fn signature_reads_through_scoped_search_invalidate_unchanged_bodies() {
+    struct Enabled;
+    impl c::check::Search for Enabled {
+        fn solve(
+            &self,
+            context: c::check::SearchContext<'_, '_>,
+            st: &mut Store,
+            l: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            let scoped = context.kernel.scoped(vec![]);
+            let sig = scoped.sig(st, &c::Callee::Fn { g: "switch".into() })?;
+            if sig.gives.is_empty() {
+                Intro.solve(context, st, l, goal)
+            } else {
+                None
+            }
+        }
+    }
+    let mut st = c::new_store();
+    let mut p = two_bool_functions();
+    let sig = p["fns"][0][1].clone();
+    let gives = json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+    p["fns"][0][1]["gives"] = gives.clone();
+    p["bodies"][0][1]["ret"]["gives"] = json!([{"term":{"t":{"hole":{"id":0}}}}]);
+    p["fns"]
+        .as_array_mut()
+        .unwrap()
+        .extend([json!(["switch", sig]), json!(["other", sig])]);
+    let mut live = c::check::FillingSession::new(Enabled, None);
+    for (enabled, other, threads, reuse) in [
+        (true, false, 2, 0),
+        (true, true, 1, 2),
+        (false, true, 1, 0),
+        (true, true, 2, 2),
+        (false, false, 2, 0),
+    ] {
+        p["fns"][2][1]["gives"] = if enabled { json!([]) } else { gives.clone() };
+        p["fns"][3][1]["gives"] = if other { gives.clone() } else { json!([]) };
+        let mut current = read(&mut st, p.clone()).after(c::prelude());
+        let mut control = current.clone();
+        let fresh = c::check::check_and_fill(&mut st, &mut control, &Enabled, None, 1);
+        assert_eq!(fresh.is_ok(), enabled, "{fresh:?}");
+        let actual = live.check_and_fill(&mut st, &mut current, threads);
+        if enabled {
+            assert_eq!(actual.as_ref().copied(), Ok(reuse));
+        }
+        assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
+        assert_eq!(current, control);
+    }
+}
+
+#[test]
+fn replay_observes_the_abi_of_a_function_used_only_by_address() {
+    let mut p = two_bool_functions();
+    p["fns"][0][1]["ret"]["owned"]["ty"] = json!({"fnPtr":{"modes":[],"params":[],"ret":"bool"}});
+    p["bodies"][0][1]["ret"]["o"] = json!({"fnAddr":{"g":"b","indices":[],"types":[]}});
+    let mut st = c::new_store();
+    let mut session = c::check::Session::default();
+    for (external, workers) in [(false, 2), (true, 1), (false, 1), (true, 2)] {
+        p["fns"][1][1]["cAbi"] = json!(external);
+        let program = read(&mut st, p.clone()).after(c::prelude());
+        let fresh = c::check::check_program(&mut st, &program);
+        assert_eq!(fresh.is_ok(), !external, "{fresh:?}");
+        if let Err(err) = &fresh {
+            assert_eq!(err.decl, "a");
+        }
+        let live = session.check(&mut st, &program, workers);
+        assert_eq!(live.map(|_| ()), fresh);
+    }
+}

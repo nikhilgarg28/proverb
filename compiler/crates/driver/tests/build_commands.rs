@@ -6355,6 +6355,11 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert_eq!(both.len(), 2, "{name} {both:?}");
             for (hits, work) in both {
                 match i {
+                    6 if name == "checked-body" => {
+                        // The edited requirement invalidates its own body
+                        // and its caller. The independent leaf still hits.
+                        assert!(hits > 0 && work >= 2, "{i} {name} {hits} {work}");
+                    }
                     0 | 6 => assert!(hits == 0 && work > 0, "{i} {name} {hits} {work}"),
                     1 | 4 => assert!(hits > 0 && work == 0, "{i} {name} {hits} {work}"),
                     _ => assert_eq!(work, 1, "{i} {name}"),
