@@ -2035,6 +2035,29 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.unknown();
         };
         let def = self.reader.def(self.file, last.index());
+        // These types are already fully applied. Once lowered, a primitive
+        // or parameter carries no place to retain arguments for a later check.
+        if let Some(args) = last_args(n).or_else(|| n.child(K::ValueArgs))
+            && match def {
+                Some(Def::Builtin(i)) => {
+                    let (name, class, _) = BUILTIN[i as usize];
+                    class == "prim" || matches!(name, "Nat" | "Int" | "Prop")
+                }
+                Some(Def::Local(local)) => matches!(
+                    local.kind,
+                    LocalKind::Generic | LocalKind::Hidden | LocalKind::Binder
+                ),
+                Some(Def::SelfType) => true,
+                _ => false,
+            }
+        {
+            return self.error(Diagnostic::new(
+                codes::WRONG_COUNT,
+                "this type does not take arguments",
+                args.span(),
+                "remove these arguments",
+            ));
+        }
         if let Some(Def::Item(id)) = def
             && self.reader.item(id).kind == ItemKind::Perm
             && self
