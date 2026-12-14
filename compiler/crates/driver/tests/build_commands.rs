@@ -4675,6 +4675,20 @@ fn chapter13_wrong_arithmetic_proof_reports_the_obligation() {
                 && msg.contains(&format!("does not prove `{expected}`")),
             "{msg}"
         );
+
+        w.write(
+            "main.prvb",
+            format!("fn f(a: {ty}, b: {ty}) -> {ty} {{ a {op} b }}"),
+        );
+        let out = w.run(&["check", "--chapter13", "--loose", "main.prvb"]);
+        let msg = text(&out);
+        assert!(
+            !out.status.success()
+                && msg.contains("P0312")
+                && msg.contains(&format!("cannot prove `{expected}`"))
+                && msg.contains("`by`"),
+            "{msg}"
+        );
     }
 }
 
