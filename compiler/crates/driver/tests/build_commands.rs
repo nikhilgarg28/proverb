@@ -5395,7 +5395,12 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         if i != 6 {
             assert!(events.iter().any(|e| e["code"] == value), "{events:?}");
         }
-        for name in ["checked-body", "erased-instance", "verified-interface"] {
+        for name in [
+            "checked-body",
+            "erased-instance",
+            "linked-instance",
+            "verified-interface",
+        ] {
             let both = counts(name);
             assert_eq!(both.len(), 2, "{name} {both:?}");
             for (hits, work) in both {
@@ -5478,6 +5483,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         let erased = counts(stages, "erased-instance");
         assert_eq!(erased.len(), 2);
         assert!(erased.iter().all(|&(hits, work)| hits > 0 && work == 0));
+        assert_eq!(counts(stages, "linked-instance"), erased);
         assert_eq!(counts(stages, "verified-interface"), [(0, 1), (0, 1)]);
         if jitter {
             let native = counts(stages, "jitter-object");

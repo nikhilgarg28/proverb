@@ -1,8 +1,6 @@
 //! Live reuse for checked and freshly elaborated Core. Never deserialize a check verdict or
 //! treat an instance key alone as proof that lowering inputs are unchanged.
-use super::{
-    Checked13, Erasure, Instance, RuntimeType, Specialization, body::Lowered, c, link, rejected,
-};
+use super::{Checked13, Cx, Erasure, Instance, Specialization, body::Lowered, c, link, rejected};
 use crate::{Program, Result};
 use proverb_core::intern::FxMap;
 use proverb_store::terms::Store;
@@ -22,7 +20,10 @@ struct LinkSession {
     last: Option<Snapshot>,
 }
 
-type Key = (String, Vec<RuntimeType>);
+struct Slot {
+    entry: Arc<Entry>,
+    relocations: link::Relocations,
+}
 struct Entry {
     input: Instance,
     body: Lowered,
@@ -31,11 +32,94 @@ struct Snapshot {
     target: Target,
     policy: Specialization,
     forced: std::collections::HashSet<String>,
-    entries: FxMap<Key, Arc<Entry>>,
+    // Same order as ir.functions. One source body can own multiple
+    // specializations and a shared body.
+    slots: Vec<Slot>,
+    by_name: FxMap<String, Vec<usize>>,
     // A Core static may be erased, and witness data follows the runtime
     // statics. Retain only the source and linked slots for scalar values.
     scalars: Vec<(usize, usize)>,
     ir: Arc<Program>,
+}
+
+impl Snapshot {
+    fn refresh_scalars(&mut self, program: &c::Program) -> Result<()> {
+        // Checking established unchanged positions, types and string lengths.
+        // make_mut preserves pinned revisions and invalidates weak handles.
+        let ir = Arc::make_mut(&mut self.ir);
+        for &(src, dst) in &self.scalars {
+            let decl = &program.statics[src];
+            debug_assert_eq!(ir.statics[dst].name, decl.name);
+            ir.statics[dst].init[0] = super::body::constant(&decl.init)?;
+        }
+        Ok(())
+    }
+
+    /// With the same roots and environment, unchanged ordered imports
+    /// reproduce every discovery and relocation decision by induction.
+    /// On a changed edge, keep the newly lowered bodies for rediscovery
+    /// but discard all dense indices. A speculative error must go through
+    /// the normal collector too: the instance might no longer be reachable.
+    fn patch(
+        &mut self,
+        cx: &Cx<'_>,
+        edits: &c::check::Changes,
+        threads: usize,
+    ) -> Result<Option<(usize, usize)>> {
+        let mut dirty: Vec<_> = edits
+            .bodies
+            .iter()
+            .filter_map(|name| self.by_name.get(name))
+            .flatten()
+            .copied()
+            .collect();
+        dirty.sort_unstable();
+        let mut updates = Vec::with_capacity(dirty.len());
+        let mut stable = true;
+        let slots = &self.slots;
+        proverb_work::discover(
+            dirty.into_iter(),
+            threads,
+            |&i| link::shard(&slots[i].entry.input),
+            |i| link::lower_one(cx, self.policy, &slots[i].entry.input).map(|body| (i, body)),
+            |_, result, _| {
+                let (i, body) = result?;
+                let old = &slots[i].entry.body;
+                stable &= old.types == body.types
+                    && old.callees == body.callees
+                    && old.tables == body.tables
+                    && old.data == body.data;
+                updates.push((i, body));
+                Ok::<_, crate::Error>(())
+            },
+        )?;
+        let lowered = updates.len();
+        let mut linked = 0;
+        for (i, body) in updates {
+            let slot = &mut self.slots[i];
+            if stable {
+                // A proof-only edit can leave the local function identical.
+                if slot.entry.body.function == body.function {
+                    continue;
+                }
+                let function = slot
+                    .relocations
+                    .apply(&self.ir.types, body.function.clone())?;
+                Arc::make_mut(&mut self.ir).functions[i] = function;
+                linked += 1;
+            }
+            Arc::get_mut(&mut slot.entry)
+                .expect("private lowering")
+                .body = body;
+        }
+        if !stable {
+            return Ok(None);
+        }
+        if edits.initializers {
+            self.refresh_scalars(cx.p)?;
+        }
+        Ok(Some((lowered, linked)))
+    }
 }
 
 /// Checked Core and linked runtime IR. Backend interface, binding and
@@ -46,6 +130,8 @@ pub struct Revision<'p> {
     pub retained_checks: usize,
     pub retained_instances: usize,
     pub lowered_instances: usize,
+    /// Functions relocated on this revision, including full rediscovery.
+    pub linked_instances: usize,
 }
 
 impl<'p> Revision<'p> {
@@ -169,25 +255,16 @@ impl<'p> PendingRevision<'_, 'p> {
         if let (Some(old), Some(delta)) = (last.as_mut(), edits)
             && delta.bodies.is_empty()
         {
-            // The checker established unchanged types, positions, body
-            // solutions and string lengths. No call, layout, table or
-            // specialization decision depends on a scalar value. Use the
-            // same constant conversion as data::source. make_mut preserves
-            // pinned revisions and invalidates weak publication handles.
             if delta.initializers {
-                let ir = Arc::make_mut(&mut old.ir);
-                for &(src, dst) in &old.scalars {
-                    let decl = &checked.program.statics[src];
-                    debug_assert_eq!(ir.statics[dst].name, decl.name);
-                    ir.statics[dst].init[0] = super::body::constant(&decl.init)?;
-                }
+                old.refresh_scalars(checked.program)?;
             }
             let revision = Revision {
                 checked,
                 ir: old.ir.clone(),
                 retained_checks,
-                retained_instances: old.entries.len(),
+                retained_instances: old.slots.len(),
                 lowered_instances: 0,
+                linked_instances: 0,
             };
             *publish = last;
             return Ok(revision);
@@ -199,18 +276,44 @@ impl<'p> PendingRevision<'_, 'p> {
         // declaration environment. Other definitions influence its policy
         // through the forced-specialization fixed point. Recompute that
         // summary on edits, and reset if its membership changed.
-        let previous = last.filter(|old| old.forced == cx.forced);
-        let mut entries = FxMap::default();
+        let mut previous = last.filter(|old| old.forced == cx.forced);
+        if let (Some(old), Some(delta)) = (previous.as_mut(), edits) {
+            match old.patch(cx, delta, threads) {
+                Ok(Some((lowered, linked))) => {
+                    let revision = Revision {
+                        checked,
+                        ir: old.ir.clone(),
+                        retained_checks,
+                        retained_instances: old.slots.len() - lowered,
+                        lowered_instances: lowered,
+                        linked_instances: linked,
+                    };
+                    *publish = previous;
+                    return Ok(revision);
+                }
+                Ok(None) => {}
+                Err(_) => previous = None,
+            }
+        }
+        // All entries in a surviving snapshot are current. Discovery can
+        // still supply different logical arguments at the same runtime key.
+        let prior: FxMap<_, _> = previous
+            .iter()
+            .flat_map(|p| &p.slots)
+            .map(|slot| (&slot.entry.input.key, &slot.entry))
+            .collect();
+        let mut slots = vec![];
+        let mut by_name = FxMap::<String, Vec<usize>>::default();
         let mut retained_instances = 0;
         let ir = link::link_with(
             cx,
             threads,
             |input| {
-                if let Some(old) = previous.as_ref().and_then(|p| p.entries.get(&input.key))
+                if let Some(&old) = prior.get(&input.key)
                     && old.input == input
-                    && edits.is_some_and(|c| !c.bodies.contains(&input.name))
                 {
-                    return Ok((old.body.clone(), (old.clone(), true)));
+                    let hit = edits.is_some_and(|c| !c.bodies.contains(&input.name));
+                    return Ok((old.body.clone(), (old.clone(), hit)));
                 }
                 let body = link::lower_one(cx, policy, &input)?;
                 let entry = Arc::new(Entry {
@@ -219,13 +322,18 @@ impl<'p> PendingRevision<'_, 'p> {
                 });
                 Ok((body, (entry, false)))
             },
-            |(entry, hit)| {
+            |(entry, hit), relocations| {
                 retained_instances += usize::from(hit);
-                entries.insert(entry.input.key.clone(), entry);
+                by_name
+                    .entry(entry.input.name.clone())
+                    .or_default()
+                    .push(slots.len());
+                slots.push(Slot { entry, relocations });
             },
         )?;
         let ir = Arc::new(ir);
-        let lowered_instances = entries.len() - retained_instances;
+        let linked_instances = slots.len();
+        let lowered_instances = linked_instances - retained_instances;
         let scalars = checked
             .program
             .statics
@@ -239,7 +347,8 @@ impl<'p> PendingRevision<'_, 'p> {
             target,
             policy,
             forced: plan.cx.forced,
-            entries,
+            slots,
+            by_name,
             ir: ir.clone(),
         });
         Ok(Revision {
@@ -248,6 +357,7 @@ impl<'p> PendingRevision<'_, 'p> {
             retained_checks,
             retained_instances,
             lowered_instances,
+            linked_instances,
         })
     }
 }
