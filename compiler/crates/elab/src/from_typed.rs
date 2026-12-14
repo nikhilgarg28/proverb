@@ -2121,7 +2121,7 @@ fn elaborate_program_over(
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     if !pending.is_empty() || !sigs.is_empty() {
-        fill_definitions(st, &mut p, pending, sigs, true, base, env.pow_fn.as_deref())?;
+        fill_definitions(st, &mut p, pending, sigs, base, env.pow_fn.as_deref())?;
     }
     p.definitions = in_dependency_order(mem::take(p.definitions.make_mut())).into();
     // Each published trait has one source, in the same order. Language
@@ -2204,19 +2204,14 @@ fn inductives_in_order(
 /// (`elab.hole`): with every definition in dependency order, each found
 /// where its holes stand, read with a kernel that has admitted those
 /// before it. The checker admits the program again on its own.
-///
-/// `strict`, the first logic fn whose proofs are not found stops; else
-/// each is left out, with those that use it, and listed with why.
 fn fill_definitions(
     st: &mut Store,
     p: &mut c::Program,
     pending: Vec<Pending>,
     sigs: Vec<PendingSig>,
-    strict: bool,
     base: &c::Program,
     pow: Option<&str>,
-) -> R<Vec<(String, Unsupported)>> {
-    let mut failed: Vec<(String, Unsupported)> = vec![];
+) -> R<()> {
     // Admission reads the data and logic declarations. Keep client
     // executable bodies and signatures out of the temporary program.
     let mut search = c::Program {
@@ -2266,82 +2261,43 @@ fn fill_definitions(
     }
     let mut ready: Vec<_> = ready.into_iter().map(Some).collect();
     let mut pending: Vec<_> = pending.into_iter().map(Some).collect();
-    let mut failed_names = BTreeSet::new();
-    let (mut published, mut reported) = (0, 0);
+    let mut published = 0;
     loop {
         for i in published..p.definitions.len() {
             order.resolve(&p.definitions[i].name);
         }
         published = p.definitions.len();
-        for (name, _) in &failed[reported..] {
-            order.resolve(name);
-            failed_names.insert(name.clone());
-        }
-        reported = failed.len();
         let Some(i) = order.next() else { break };
-        let uses_failed = |used: BTreeSet<&str>| used.into_iter().any(|n| failed_names.contains(n));
         if i < ready.len() {
             let d = ready[i].take().unwrap();
-            if !failed_names.is_empty()
-                && (uses_failed(constants(&d.r#type)) || uses_failed(constants(&d.value)))
-            {
-                failed.push((
-                    d.name.clone(),
-                    Unsupported {
-                        node: t::NodeId(0),
-                        construct: "a logic fn using one whose proofs are not found",
-                        internal: false,
-                        diagnostic: None,
-                    },
-                ));
-                continue;
-            }
-            if k.admit_definition(st, d.clone()).is_err() {
-                failed.push((d.name.clone(), not_admitted()));
-            }
+            k.admit_definition(st, d.clone())
+                .map_err(|_| not_admitted())?;
             p.definitions.push(d);
             continue;
         }
         let Pending { name, file, def } = pending[i - ready.len()].take().unwrap();
         let node = def.holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
-        let outcome = if !failed_names.is_empty()
-            && (uses_failed(holes::constants(&def.ty)) || uses_failed(holes::constants(&def.value)))
-        {
-            unsupported(
-                node,
-                "a logic fn using one whose proofs are not found or the kernel does not admit",
-            )
-        } else {
-            match holes::fill(k.view(), st, &def.value) {
-                Ok(v) => Ok(v),
-                Err(holes::Unfilled::Unproved(id)) => {
-                    let h = def.holes.iter().find(|h| h.id == id);
-                    Err(Unsupported {
-                        node: h.map(|h| h.node).unwrap_or(node),
-                        construct: "a proof",
-                        internal: false,
-                        diagnostic: Some(
-                            Unproved {
-                                file,
-                                callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
-                            }
-                            .into(),
-                        ),
-                    })
-                }
-                Err(holes::Unfilled::Form) => {
-                    unsupported(node, "a logic fn whose proofs stand under this form")
-                }
+        let value = match holes::fill(k.view(), st, &def.value) {
+            Ok(v) => Ok(v),
+            Err(holes::Unfilled::Unproved(id)) => {
+                let h = def.holes.iter().find(|h| h.id == id);
+                Err(Unsupported {
+                    node: h.map(|h| h.node).unwrap_or(node),
+                    construct: "a proof",
+                    internal: false,
+                    diagnostic: Some(
+                        Unproved {
+                            file,
+                            callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
+                        }
+                        .into(),
+                    ),
+                })
             }
-        };
-        let value = match outcome {
-            Ok(v) => v,
-            Err(e) if strict => return Err(e),
-            Err(e) => {
-                failed.push((name, e));
-                continue;
+            Err(holes::Unfilled::Form) => {
+                unsupported(node, "a logic fn whose proofs stand under this form")
             }
-        };
+        }?;
         let lower = |t: &c::TmTree| {
             c::tree::lower_closed(t)
                 .or_else(|_| unsupported(node, "a logic fn the kernel does not represent"))
@@ -2364,15 +2320,12 @@ fn fill_definitions(
                     opaque_body: false,
                 });
             }
-            let mut admitted = true;
             for d in defs {
-                if admitted && k.admit_definition(st, d.clone()).is_err() {
-                    failed.push((name.clone(), not_admitted()));
-                    admitted = false;
-                }
+                k.admit_definition(st, d.clone())
+                    .map_err(|_| not_admitted())?;
                 p.definitions.push(d);
             }
-            if admitted && shape.level == 1 {
+            if shape.level == 1 {
                 let functional = c::tree::embed(&functional);
                 // A body congruence does not pass leaves the fn without its
                 // equation: `unfold!` of it then finds no proof.
@@ -2419,15 +2372,14 @@ fn fill_definitions(
                         Some(ds) => {
                             p.definitions.extend(ds);
                         }
-                        None => failed.push((
-                            name.clone(),
-                            Unsupported {
+                        None => {
+                            return Err(Unsupported {
                                 node,
                                 construct: "a power whose recursion equations are not shown",
                                 internal: false,
                                 diagnostic: None,
-                            },
-                        )),
+                            });
+                        }
                     }
                 }
             }
@@ -2439,69 +2391,41 @@ fn fill_definitions(
             name,
             opaque_body: def.opaque,
         };
-        if k.admit_definition(st, d.clone()).is_err() {
-            failed.push((d.name.clone(), not_admitted()));
-        }
+        k.admit_definition(st, d.clone())
+            .map_err(|_| not_admitted())?;
         p.definitions.push(d);
     }
     // Then the contracts, with every definition admitted.
     let mut k = k.finish();
     for PendingSig { slot, file, holes } in sigs {
-        let (name, sig) = &mut p.fns[slot];
+        let (_, sig) = &mut p.fns[slot];
         let node = holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
         k.scope = sig.type_params.clone();
-        let uses_failed = !failed_names.is_empty()
-            && sig
-                .needs
-                .iter()
-                .map(|q| &q.ty)
-                .chain(sig.gives.iter().map(|g| &g.1))
-                .any(|a| match a {
-                    c::LogicalTy::Ty { r#type } => c::terms::constants(st, *r#type)
-                        .iter()
-                        .any(|n| failed_names.contains(n)),
-                    _ => false,
-                });
-        let outcome = if !uses_failed {
-            fill_sig(&k, st, sig).map_err(|e| match e {
-                holes::Unfilled::Unproved(id) => {
-                    let h = holes.iter().find(|h| h.id == id);
-                    Unsupported {
-                        node: h.map(|h| h.node).unwrap_or(node),
-                        construct: "a proof",
-                        internal: false,
-                        diagnostic: Some(
-                            Unproved {
-                                file,
-                                callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
-                            }
-                            .into(),
-                        ),
-                    }
-                }
-                holes::Unfilled::Form => Unsupported {
-                    node,
-                    construct: "a contract whose proofs stand under this form",
+        fill_sig(&k, st, sig).map_err(|e| match e {
+            holes::Unfilled::Unproved(id) => {
+                let h = holes.iter().find(|h| h.id == id);
+                Unsupported {
+                    node: h.map(|h| h.node).unwrap_or(node),
+                    construct: "a proof",
                     internal: false,
-                    diagnostic: None,
-                },
-            })
-        } else {
-            unsupported(
-                node,
-                "a contract after a logic fn the kernel does not admit",
-            )
-        };
-        match outcome {
-            Ok(()) => {}
-            Err(e) if strict => return Err(e),
-            Err(e) => {
-                failed_names.insert(name.clone());
-                failed.push((name.clone(), e));
+                    diagnostic: Some(
+                        Unproved {
+                            file,
+                            callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
+                        }
+                        .into(),
+                    ),
+                }
             }
-        }
+            holes::Unfilled::Form => Unsupported {
+                node,
+                construct: "a contract whose proofs stand under this form",
+                internal: false,
+                diagnostic: None,
+            },
+        })?;
     }
-    Ok(failed)
+    Ok(())
 }
 
 /// The natural exponent `W - 1` for a positive width `W = e + 1`.
@@ -2696,60 +2620,6 @@ fn fill_sig(
         l.push((x.clone(), a.clone()));
     }
     Ok(())
-}
-
-/// The logic fns among `items` whose proofs the search does not find,
-/// by path, and why: what a program of these declarations would leave
-/// out (`elab.hole`).
-pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(String, String)> {
-    let mut p = c::Program {
-        pointer_width: Some(env.pointer_width),
-        ..Default::default()
-    };
-    let mut pending = vec![];
-    let mut sigs = vec![];
-    for e in items {
-        match e {
-            Elaborated::Static(s) => p.statics.push(s),
-            Elaborated::Struct(s) => p.structs.push(s),
-            Elaborated::Enum(e) => p.enums.push(e),
-            Elaborated::Trait(_, i) => p.inductives.extend(i),
-            Elaborated::Definitions(ds) => p.definitions.extend(ds),
-            Elaborated::Pending(d) => pending.push(*d),
-            Elaborated::Inductive(i) => p.inductives.push(i),
-            Elaborated::Bound(b) => p.bound.extend(b),
-            Elaborated::Perm(name, linear) => p.perms.push((name, linear)),
-            Elaborated::Fn(f) if !f.sig_holes.is_empty() => {
-                sigs.push(PendingSig {
-                    slot: p.fns.len(),
-                    file: 0,
-                    holes: f.sig_holes.clone(),
-                });
-                p.fns.push((f.name.clone(), f.sig.clone()));
-            }
-            Elaborated::Fn(_) | Elaborated::Impl(_) | Elaborated::Nothing => {}
-        }
-    }
-    if pending.is_empty() && sigs.is_empty() {
-        return vec![];
-    }
-    p.inductives.extend(env.model_inductives.iter().cloned());
-    p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
-    match fill_definitions(
-        st,
-        &mut p,
-        pending,
-        sigs,
-        false,
-        c::prelude(),
-        env.pow_fn.as_deref(),
-    ) {
-        Ok(failed) => failed
-            .into_iter()
-            .map(|(n, e)| (n, e.to_string()))
-            .collect(),
-        Err(_) => vec![],
-    }
 }
 
 /// A definition can use only definitions already admitted by the kernel.
