@@ -3220,6 +3220,22 @@ impl<'w> R<'w> {
     /// `gen.impl.coherence`, `mod.coherence`: an implementation of an
     /// trait is written in the module of the trait or of the type.
     fn coherence(&mut self, iface: Node<'w>, iface_def: Def, ty: Node<'w>, ty_def: Def) {
+        // A structural model belongs to the module of the modeled type.
+        // The type checker rejects projections with replacement models.
+        let (ty, ty_def) = if matches!(self.canonical(iface_def), Def::Item(id) if self.w.is_model_relation(id))
+            && matches!(self.canonical(ty_def), Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf")
+            && let Some(inner) = ty
+                .children()
+                .filter_map(|s| s.child(Kind::GenericArgs))
+                .last()
+                .and_then(|a| a.child(Kind::PathType))
+            && let Some(token) = self.segments(inner).last()
+            && let Some(usage) = self.uses.iter().rev().find(|u| u.at == token.index())
+        {
+            (inner, usage.def)
+        } else {
+            (ty, ty_def)
+        };
         let (Some(of_iface), Some(of_ty)) = (self.declared_in(iface_def), self.declared_in(ty_def))
         else {
             return;

@@ -295,6 +295,8 @@ pub struct File {
     pub path: String,
     pub text: String,
     pub parsed: Parsed,
+    /// Index of the first generated declaration, if this file has comparison derives.
+    pub comparison_start: Option<u32>,
 }
 
 #[derive(Clone)]
@@ -775,6 +777,7 @@ impl World {
                     path: shown,
                     text,
                     parsed: parsed.pop().expect("one parse per file"),
+                    comparison_start: None,
                 });
                 world.declare(id);
             }
@@ -800,6 +803,17 @@ impl World {
     /// The declaration of `std` that is the language item `name`.
     pub fn lang_item(&self, name: &str) -> Option<ItemId> {
         self.lang.get(name).copied()
+    }
+
+    /// The logical comparison trait identified by a standard library declaration.
+    pub fn model_relation(&self, id: ItemId) -> Option<&'static str> {
+        ["logic.partial_equiv", "logic.equiv"]
+            .into_iter()
+            .find(|name| self.is_lang(id, name))
+    }
+
+    pub fn is_model_relation(&self, id: ItemId) -> bool {
+        self.model_relation(id).is_some()
     }
 
     /// Whether an item is the language item `name` (`mod.std.lang`).

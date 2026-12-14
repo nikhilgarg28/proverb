@@ -11,6 +11,25 @@ pub trait Model {
     logic fn model(s: Snap<Self>) -> M;
 }
 
+// Logical equality (logic.eq.equiv). Implementations must be symmetric
+// and transitive. Only exact equality (`===`) supports substitution.
+#[attr(Lang { item: "logic.partial_equiv" })]
+pub trait PartialEquiv: Logical {
+    logic fn equiv(a: Self, b: Self) -> Prop;
+}
+
+impl PartialEquiv for Nat { logic fn equiv(a: Nat, b: Nat) -> Prop { a === b } }
+impl PartialEquiv for Int { logic fn equiv(a: Int, b: Int) -> Prop { a === b } }
+impl PartialEquiv for bool { logic fn equiv(a: bool, b: bool) -> Prop { a === b } }
+
+// Reflexivity adds the direction from sameness to equivalence.
+#[attr(Lang { item: "logic.equiv" })]
+pub trait Equiv: PartialEquiv {}
+
+impl Equiv for Nat {}
+impl Equiv for Int {}
+impl Equiv for bool {}
+
 // The logic functions on `Nat` that state the results of the bit
 // operators (`ops.int.bits`), and the powers of two the wrapping methods
 // are stated with (`ops.int.variants`).
@@ -196,6 +215,23 @@ pub enum List<T> {
     Nil,
     Cons(T, List<T>),
 }
+
+// Arrays and slices compare their models element by element.
+logic fn list_equiv<T: PartialEquiv>(a: List<T>, b: List<T>) -> Prop {
+    match a {
+        List::Nil => match b { List::Nil => true === true, List::Cons(_, _) => true === false },
+        List::Cons(x, xs) => match b {
+            List::Nil => true === false,
+            List::Cons(y, ys) => x == y && list_equiv(xs, ys),
+        },
+    }
+}
+
+impl<T: PartialEquiv> PartialEquiv for List<T> {
+    logic fn equiv(a: Self, b: Self) -> Prop { list_equiv(a, b) }
+}
+
+impl<T: Equiv> Equiv for List<T> {}
 
 // the number of elements
 #[attr(Lang { item: "list.len" })]

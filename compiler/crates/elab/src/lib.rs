@@ -813,7 +813,10 @@ fn run(
                 });
             continue;
         }
-        if !names.items.contains_key(id) || (adt.logical && names.deed_records.contains(id)) {
+        if !names.items.contains_key(id)
+            || (adt.logical && names.deed_records.contains(id))
+            || logic::pure_record(checked, adt)
+        {
             continue;
         }
         let at = resolved.world.item(*id).name_span;
@@ -1511,10 +1514,11 @@ fn run(
         ) {
             diags.push((
                 tr.file,
-                codes::not_yet(
+                Diagnostic::new(
+                    codes::NOT_YET,
+                    "this trait bound is not supported in executable code yet",
                     span,
-                    "declared here",
-                    "an unsupported trait declaration requirement",
+                    "required by this declaration",
                 ),
             ));
             continue;
