@@ -678,6 +678,26 @@ impl<'r> Reader<'r> {
         self.std().is_std_item(id, module, name)
     }
 
+    /// A structural model or a derive fully represented by generated
+    /// impls. Neither imposes an extra class requirement on the data.
+    pub fn represented_derive(
+        &self,
+        sigs: &Sigs,
+        file: FileId,
+        bound: Node<'_>,
+        interface: ItemId,
+    ) -> bool {
+        crate::record::record(crate::record::Dep::At(file, bound.index()));
+        (Some(interface) == sigs.model_trait && bound.child(K::DeriveArgs).is_none())
+            || self
+                .resolved
+                .world
+                .file(file)
+                .expanded_derives
+                .binary_search(&bound.index())
+                .is_ok()
+    }
+
     /// Whether a trait is in scope at a place of a file.
     pub fn trait_in_scope(&self, file: FileId, at: Span, id: ItemId) -> bool {
         // the block imports around `at` are in the body's own text

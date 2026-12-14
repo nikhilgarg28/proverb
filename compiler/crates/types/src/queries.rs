@@ -806,11 +806,18 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .filter(|b| b.kind() == K::Bound)
         {
             self.written_bound(class_file, b.index())?;
-            let class = b
+            let def = b
                 .child(K::PathType)
                 .and_then(last_segment)
-                .and_then(|n| std_name(self.reader.def(class_file, n.index())));
-            if !matches!(class, Some(("Copy" | "Discard", _, _))) {
+                .and_then(|n| self.reader.def(class_file, n.index()));
+            if let Some(Def::Item(interface)) = def
+                && self
+                    .reader
+                    .represented_derive(self.sigs, class_file, b, interface)
+            {
+                continue;
+            }
+            if !matches!(std_name(def), Some(("Copy" | "Discard", _, _))) {
                 return Err("unrepresented data class requirement".into());
             }
         }
