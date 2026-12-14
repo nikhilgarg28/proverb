@@ -118,6 +118,31 @@ fn unsigned_width(t: &Ty) -> Option<u32> {
     }
 }
 
+/// Recover the operand obligation only for a proved arithmetic intrinsic.
+fn proof_argument_error(fs: &FnSig, err: CoreError) -> CoreError {
+    if let Some(super::Intrinsic::Arith {
+        op,
+        mode: super::OpMode::Proved,
+    }) = fs.intrinsic
+        && let FnResult::Owned {
+            ty:
+                Ty::Int {
+                    width,
+                    signed,
+                    size,
+                },
+        } = fs.ret
+    {
+        return err.because(Cause::ArithmeticProof {
+            op,
+            width,
+            signed,
+            size,
+        });
+    }
+    err
+}
+
 fn is_move(o: &Operand) -> bool {
     matches!(o, Operand::Move { .. })
 }
@@ -1577,33 +1602,22 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "{name} is a permission and a term is passed"
                     );
                     let want = k.subst(self.st, &inst, &q.ty);
-                    let t = self.term_here(&s, t, &want)?;
+                    let t = self.term_here(&s, t, &want).map_err(|err| {
+                        // A hole inside a supplied proof can ask for a different fact.
+                        if err.rule == Rule::ElabHole
+                            && matches!(self.st.tm_view(*t), View::Hole { .. })
+                        {
+                            proof_argument_error(fs, err)
+                        } else {
+                            err
+                        }
+                    })?;
                     if !k.has_type(self.st, &s.logic, &t, &want) {
                         let err = CoreError::new(
                             Rule::CheckCall,
                             format!("the term for {name} does not check"),
                         );
-                        if let Some(super::Intrinsic::Arith {
-                            op,
-                            mode: super::OpMode::Proved,
-                        }) = fs.intrinsic
-                            && let FnResult::Owned {
-                                ty:
-                                    Ty::Int {
-                                        width,
-                                        signed,
-                                        size,
-                                    },
-                            } = fs.ret
-                        {
-                            return Err(err.because(Cause::ArithmeticProof {
-                                op,
-                                width,
-                                signed,
-                                size,
-                            }));
-                        }
-                        return Err(err);
+                        return Err(proof_argument_error(fs, err));
                     }
                     inst = inst.bind(name, t);
                 }
