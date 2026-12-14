@@ -112,10 +112,16 @@ the checked solutions in the program. A strict session cannot see these
 cached results.
 
 Core still checks global constraints and compares declarations. A no-op
-retains the linked program. After a body edit we recompute forced
-specialization. Changing the declaration environment, store ancestry,
-target, policy or forced set prevents reuse of local instances. The
-threshold decision depends on the instance's own definition.
+retains the linked program. In sharing profiles each generic declaration
+records whether it requires specialization or depends on the availability
+of shared callees. A Closed type parameter, a missing body or an unavailable
+member table forces specialization. A body edit refreshes only the edited
+declarations' constraints. When an edge changes, propagate requirements
+again from the current roots so that cycles can lose their last reason to
+specialize. Fully specialized builds skip that analysis. Changing the
+declaration environment, store ancestry, target, policy or forced set
+prevents reuse of local instances. The threshold decision depends on the
+instance's own definition.
 
 For a compatible edit, an index maps each changed definition to its
 previous instances, including adapters and shared bodies. Lower them on
