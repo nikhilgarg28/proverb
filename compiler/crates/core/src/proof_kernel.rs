@@ -1293,9 +1293,42 @@ impl Kernel {
         }
     }
     fn equal(&mut self, context: &mut Context, a: Id, b: Id) -> Result<bool> {
+        self.compare(&mut HashSet::new(), context, a, b)
+    }
+
+    // A failed same-head comparison can be reached again after both
+    // terms reduce. Nested applications (for instance List.get under a
+    // case analysis) otherwise repeat the same failed comparison at
+    // each enclosing level. Retain only completed negative results
+    // inside this judgement, under the very same telescope.
+    fn compare(
+        &mut self,
+        unequal: &mut HashSet<(ContextId, Id, Id)>,
+        context: &mut Context,
+        a: Id,
+        b: Id,
+    ) -> Result<bool> {
         if a == b {
             return Ok(true);
         }
+        let key = (context.id(), a, b);
+        if !unequal.is_empty() && unequal.contains(&key) {
+            return Ok(false);
+        }
+        let same = self.compare_uncached(unequal, context, a, b)?;
+        if !same {
+            unequal.insert(key);
+        }
+        Ok(same)
+    }
+
+    fn compare_uncached(
+        &mut self,
+        unequal: &mut HashSet<(ContextId, Id, Id)>,
+        context: &mut Context,
+        a: Id,
+        b: Id,
+    ) -> Result<bool> {
         // `t + j` and `u + k`, as numerals of `Nat.succ` over `t` and `u`,
         // are equal exactly when their difference over the smaller offset
         // is: compared so, not one unit at a time.
@@ -1305,7 +1338,7 @@ impl Kernel {
             let m = (&j).min(&k).clone();
             let a = self.add_numeral(t, j - &m);
             let b = self.add_numeral(u, k - &m);
-            return self.equal(context, a, b);
+            return self.compare(unequal, context, a, b);
         }
         // `t - j` and `u - k` over `t` and `u` that are neither numerals
         // nor successors are `j` and `k` units of `Nat.pred` over them,
@@ -1320,7 +1353,7 @@ impl Kernel {
             let m = (&j).min(&k).clone();
             let a = self.sub_numeral(t, j - &m);
             let b = self.sub_numeral(u, k - &m);
-            return self.equal(context, a, b);
+            return self.compare(unequal, context, a, b);
         }
         // A name bound by a `let` stands for its value: unfold it alone,
         // before reducing the other side.
@@ -1329,7 +1362,7 @@ impl Kernel {
                 && let Some((_, Some(v))) = context.entry(i)
             {
                 let v = self.shift(v, i + 1, 0)?;
-                return self.equal(context, v, y);
+                return self.compare(unequal, context, v, y);
             }
         }
         // The same constant applied to equal arguments is equal, without
@@ -1343,7 +1376,7 @@ impl Kernel {
         {
             let mut same = true;
             for (x, y) in xs.iter().zip(&ys) {
-                if !self.equal(context, *x, *y)? {
+                if !self.compare(unequal, context, *x, *y)? {
                     same = false;
                     break;
                 }
@@ -1367,16 +1400,18 @@ impl Kernel {
                 return Ok(true);
             }
             (Node::App(f, x), Node::App(g, y)) => {
-                if self.equal(context, *f, *g)? && self.equal(context, *x, *y)? {
+                if self.compare(unequal, context, *f, *g)?
+                    && self.compare(unequal, context, *x, *y)?
+                {
                     return Ok(true);
                 }
             }
             (Node::Pi(d, b), Node::Pi(e, c)) | (Node::Lam(d, b), Node::Lam(e, c)) => {
-                if !self.equal(context, *d, *e)? {
+                if !self.compare(unequal, context, *d, *e)? {
                     return Ok(false);
                 }
                 self.bind(context, *d);
-                let same = self.equal(context, *b, *c)?;
+                let same = self.compare(unequal, context, *b, *c)?;
                 context.pop();
                 if same {
                     return Ok(true);
@@ -1389,14 +1424,14 @@ impl Kernel {
         let at = self.infer(context, a)?;
         if self.sort_of(context, at)? == 0 {
             let bt = self.infer(context, b)?;
-            if self.equal(context, at, bt)? {
+            if self.compare(unequal, context, at, bt)? {
                 return Ok(true);
             }
         }
         let at_reduced = self.whnf(context, at)?;
         if matches!(self.node(at_reduced), Node::Constant(n, _) if n == "PUnit") {
             let bt = self.infer(context, b)?;
-            return self.equal(context, at, bt);
+            return self.compare(unequal, context, at, bt);
         }
         // The eta rule for the fixed dependent-pair record. Check the
         // complete record type before comparing its dependent projections.
@@ -1408,7 +1443,7 @@ impl Kernel {
             && b_fields.len() == 4;
         if a_pair {
             let bt = self.infer(context, b)?;
-            if !self.equal(context, at, bt)? {
+            if !self.compare(unequal, context, at, bt)? {
                 return Ok(false);
             }
             let Node::Constant(_, levels) = self.node(a_head) else {
@@ -1419,30 +1454,29 @@ impl Kernel {
             let fst = self.apps(fst, &[a_fields[0], a_fields[1], b]);
             let snd = self.mk_constant("PSigma.snd", &levels);
             let snd = self.apps(snd, &[a_fields[0], a_fields[1], b]);
-            return Ok(
-                self.equal(context, a_fields[2], fst)? && self.equal(context, a_fields[3], snd)?
-            );
+            return Ok(self.compare(unequal, context, a_fields[2], fst)?
+                && self.compare(unequal, context, a_fields[3], snd)?);
         } else if b_pair {
-            return self.equal(context, b, a);
+            return self.compare(unequal, context, b, a);
         }
         // Function eta, with a fresh binder and capture-avoiding lifting.
         if let Node::Lam(domain, body) = na {
             let bt = self.infer(context, b)?;
             let bt = self.whnf(context, bt)?;
             if let Node::Pi(other, _) = self.node(bt) {
-                if !self.equal(context, domain, other)? {
+                if !self.compare(unequal, context, domain, other)? {
                     return Ok(false);
                 }
                 let shifted = self.shift(b, 1, 0)?;
                 let var = self.intern(Node::Bound(0));
                 let applied = self.app(shifted, var);
                 self.bind(context, domain);
-                let same = self.equal(context, body, applied)?;
+                let same = self.compare(unequal, context, body, applied)?;
                 context.pop();
                 return Ok(same);
             }
         } else if matches!(nb, Node::Lam(..)) {
-            return self.equal(context, b, a);
+            return self.compare(unequal, context, b, a);
         }
         Ok(false)
     }
@@ -2614,6 +2648,24 @@ mod context_tests {
             value: value.into(),
         }
     }
+    #[test]
+    fn failed_comparisons_are_local_to_their_binders() {
+        let mut k = Kernel::default();
+        let mut context = Context::default();
+        let mut unequal = HashSet::new();
+        let nat = k.input(&c("Nat")).unwrap();
+        let zero = k.input(&n("0")).unwrap();
+        let bound = k.intern(Node::Bound(0));
+        k.bind(&mut context, nat);
+        assert!(!k.compare(&mut unequal, &mut context, bound, zero).unwrap());
+        assert!(unequal.contains(&(context.id(), bound, zero)));
+        context.pop();
+        // Same terms, same binder depth, same type. The local now
+        // stands for zero, so the previous comparison cannot apply.
+        k.bind_let(&mut context, nat, zero);
+        assert!(k.compare(&mut unequal, &mut context, bound, zero).unwrap());
+    }
+
     #[test]
     fn skipping_closed_subterms_still_rebases_dependent_binders() {
         let mut k = Kernel::default();
