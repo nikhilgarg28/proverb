@@ -9017,6 +9017,20 @@ impl<'a> Body<'a> {
     fn matched(&mut self, scrutinee: &t::Expr) -> R<(c::Place, bool)> {
         use t::ExprKind as K;
         Ok(match &scrutinee.kind {
+            K::Borrow { mode, place } => {
+                // Test access once, before branching. The arm's bindings
+                // acquire their own holds. With no bindings the whole place
+                // is immediately available for assignment (values.match.assign).
+                let (p, _) = self.matched(place)?;
+                let x = self.fresh(&HELD[1..]);
+                self.push(Frame::Hold {
+                    x: x.clone(),
+                    exclusive: *mode == t::Mode::Mut,
+                    p: p.clone(),
+                });
+                self.push(Frame::Release { x });
+                (p, false)
+            }
             // An owned `!Discard` struct taken apart by a pattern is taken
             // apart by value, which consumes it (`values.open.owned`).
             K::Local(x)
