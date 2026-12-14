@@ -58,11 +58,10 @@ impl SourceFile {
         proverb_syntax::lex::string_value(note.text(&self.text))
     }
 
-    pub fn text_of(&self, node: u32) -> &str {
-        self.tree.node(node).text(&self.text)
+    pub fn source(&self) -> (&proverb_syntax::Tree, &str) {
+        (&self.tree, &self.text)
     }
 
-    /// Where the node `node` of the file is.
     pub fn span_of(&self, node: u32) -> proverb_syntax::Span {
         self.tree.node(node).span()
     }
@@ -110,17 +109,10 @@ pub struct Metadata {
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
 }
-pub(crate) fn report_source_error(
-    file: &SourceFile,
-    error: &proverb_elab::from_typed::SourceError,
-    node: u32,
-    json: bool,
-) -> Failure {
-    let at = file.tree.node(node);
-    let message = error.message.render(at.text(&file.text));
-    let d = Diagnostic::new(Code(error.code), message, at.span(), "here").help(error.help.clone());
-    diagnostic(file, &d, json);
-    Failure::reported()
+impl From<proverb_elab::diagnostics::Failure> for Failure {
+    fn from(error: proverb_elab::diagnostics::Failure) -> Self {
+        Failure::new(error.code, error.message, error.help)
+    }
 }
 
 impl Metadata {
@@ -144,17 +136,9 @@ impl Metadata {
         // function's declaration.
         let node = path.and_then(|p| f.origins.node_at(p)).unwrap_or(f.decl);
         let at = file.tree.node(node.0);
-        let message = match (failure.code, at.kind()) {
-            (312, proverb_syntax::Kind::ProveExpr) => at
-                .child(proverb_syntax::Kind::ParenExpr)
-                .map(|goal| format!("cannot prove `{}`", goal.text(&file.text)))
-                .unwrap_or(failure.message),
-            (312, proverb_syntax::Kind::CallExpr | proverb_syntax::Kind::MethodCall) => {
-                "cannot prove the condition required by this call".to_string()
-            }
-            _ => failure.message,
-        };
-        let d = Diagnostic::new(Code(failure.code), message, at.span(), "here").help(failure.help);
+        let d =
+            proverb_elab::diagnostics::Failure::new(failure.code, failure.message, failure.help)
+                .at(at, &file.text);
         diagnostic(file, &d, json);
         Failure::reported()
     }
@@ -972,33 +956,16 @@ pub fn load_in(
             Ok(())
         })?;
     }
-    let (program, origins) = elaborated.map_err(|stop| {
-        if let Some((source_error, node)) = &stop.diagnostic
-            && let Some(f) = resolved.world.files.get(source_error.file as usize)
-        {
-            let file = &SourceFile {
-                path: f.path.clone(),
-                text: f.text.clone(),
-                tree: f.parsed.tree.clone(),
-            };
-            return report_source_error(file, source_error, node.0, options.json);
-        }
-        if stop.internal {
-            return Failure::new(
-                907,
-                format!("the compiler broke one of its own rules: {}", stop.why),
-                "This is a compiler bug; please report it with the program.",
-            );
-        }
-        Failure::new(
-            900,
-            format!(
-                "the chapter 13 path cannot compile this program yet: {}",
-                stop.why
-            ),
-            "Please report this unsupported construct with a small example.",
-        )
-    })?;
+    let (program, origins) =
+        elaborated.map_err(|stop| {
+            match proverb_elab::diagnostics::elaboration(&stop, &resolved) {
+                Ok((file, d)) => {
+                    report_source(&resolved, file as usize, &d, options.json);
+                    Failure::reported()
+                }
+                Err(failure) => failure.into(),
+            }
+        })?;
     if let (Some(cache), Some(_)) = (replay, &library) {
         let (hits, misses) = cache.counts();
         timings.reuse("elaborated-decl", hits, misses);
@@ -1011,33 +978,9 @@ pub fn load_in(
     if let Some(growth) = timings.measure("generic-growth", || {
         proverb_core::generics::chapter13::growing_call(&program)
     }) {
-        let message = format!(
-            "recursive calls can grow the type argument for `{}` without bound",
-            growth.parameter
-        );
-        let help = "Keep the type argument unchanged on the recursive path, or move the changing part into a value.";
-        if let Some(origin) = origins.iter().find(|o| o.name == growth.function) {
-            let node = origin.origins.node_at(&growth.path).unwrap_or(origin.decl);
-            let span = resolved.world.files[origin.file as usize]
-                .parsed
-                .tree
-                .node(node.0)
-                .span();
-            let d = Diagnostic::new(
-                proverb_elab::codes::GROWING_RECURSION,
-                message,
-                span,
-                "this call grows the type on a recursive path",
-            )
-            .help(help);
-            report_source(&resolved, origin.file as usize, &d, options.json);
-            return Err(Failure::reported());
-        }
-        return Err(Failure::new(
-            proverb_elab::codes::GROWING_RECURSION.0,
-            message,
-            help,
-        ));
+        let (file, d) = proverb_elab::diagnostics::growth(growth, &origins, &resolved)?;
+        report_source(&resolved, file as usize, &d, options.json);
+        return Err(Failure::reported());
     }
     if let Some(c) = &cache {
         timings.measure("source-artifacts-write", || c.publish_source_artifacts());
