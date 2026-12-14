@@ -25,7 +25,7 @@ fn exact<'a>(
     matches.next().is_none().then_some(found)
 }
 
-/// A concrete runtime projection can be exported as its type. This lets
+/// A concrete projection can be exported as its type. This lets
 /// ownership and drop elaboration see the same classes as typing. Keep
 /// dependent, abstract and nested projections for Core to resolve.
 pub(crate) fn concrete(
@@ -37,7 +37,7 @@ pub(crate) fn concrete(
     let (&receiver, arguments) = parts.split_first()?;
     let tr = sigs.traits.get(&id)?;
     let a = tr.associated.iter().find(|a| a.token == member)?;
-    if a.indexed || a.logical || !tr.ordinary_parameters() {
+    if a.indexed || Some(id) == sigs.model_trait || !tr.ordinary_parameters() {
         return None;
     }
     let imp = exact(sigs, None, id, receiver, arguments)?;
