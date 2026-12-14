@@ -336,8 +336,16 @@ checking and erasure. The driver uses the current declaration identities
 on each request. The `priority-dispatch` timing entry counts jobs dispatched
 with this priority across the four passes. Its `erasure` field counts
 the subset in erasure, including instances discovered while lowering.
-A reused proof or an unchanged linked image needs no dispatch. The filter cannot remove a checking obligation
-or change which diagnostic appears first.
+A reused proof or an unchanged linked image needs no dispatch. The filter
+cannot remove a checking obligation or change which diagnostic appears first.
+
+With priority requests enabled, elaboration and Core checking index
+pending work by declaration identity. Looking up a retained declaration
+then misses without visiting the pending queue. Building this temporary
+index costs linear time and space on a cold pass. Core records positions
+while removing checked bodies. If a declaration owns multiple pending
+jobs, the scheduler uses the same multi-job queue as dynamic erasure.
+Ordinary passes without requests allocate neither index.
 
 Each request reads the manifests and sources again. Separate sessions
 check production and test feature unions before filtering. The driver
