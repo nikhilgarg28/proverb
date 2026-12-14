@@ -1,6 +1,6 @@
 # RFC 0002: Try blocks and a lawful Try interface
 
-- **Status:** proposed (refreshed 2026-12-13 against the current language)
+- **Status:** proposed
 - **Issue:** issues/try-blocks.md
 - **Supersedes:** none
 
