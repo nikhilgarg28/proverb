@@ -78,6 +78,16 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
                 "Here `a` and `b` are the left and right operands. Pass a proof of this proposition with `by`.",
             )
         }
+        Some(Cause::IndexProof) => Failure::new(
+            312,
+            "this term does not prove the index is in bounds",
+            "For `xs[i]`, pass a proof of `i < xs.len()` at this access.",
+        ),
+        Some(Cause::RangeProof) => Failure::new(
+            312,
+            "this term does not prove the range is in bounds",
+            "For `xs[a..b]`, prove `a <= b && b <= xs.len()`. For `xs[a..=b]`, prove `a <= b + 1 && b < xs.len()`.",
+        ),
         Some(Cause::BindingType) => Failure::new(
             200,
             "the term does not have the expected logical type",

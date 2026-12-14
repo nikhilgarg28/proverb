@@ -227,6 +227,8 @@ pub enum Cause {
     DependentField,
     OverlappingResults,
     BindingType,
+    IndexProof,
+    RangeProof,
     ArithmeticProof {
         op: super::ArithOp,
         width: u32,
