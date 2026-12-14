@@ -3217,7 +3217,10 @@ impl Types<'_> {
     /// are one.
     fn snap(&self, e: &t::Expr, inner: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
         if self.rooted_in_binder(inner, s) {
+            // A logical value is already its snapshot. In particular,
+            // Snap<u8> is the bounded value, not its Nat model.
             if let t::Ty::Snap(u) = self.d.ty(e.ty)
+                && !matches!(self.d.ty(inner.ty), t::Ty::Snap(_))
                 && self.snapshot_type(e.node, *u)? != self.model_type(e.node, *u)?
             {
                 return unsupported(e.node, "the snapshot of a logic fn's parameter");
@@ -3457,6 +3460,11 @@ impl Types<'_> {
     /// `final!(x)` in a signature (`fn.final`): the model of what the
     /// `&mut` parameter `x` holds when the borrow ends, `final x`.
     fn final_value(&self, e: &t::Expr, x: t::LocalId, s: &mut Scope) -> R<c::TmTree> {
+        let (ty, at) = self.final_snapshot(e, x, s)?;
+        self.model_of(e.node, ty, at)
+    }
+
+    fn final_snapshot(&self, e: &t::Expr, x: t::LocalId, s: &Scope) -> R<(t::TyId, c::TmTree)> {
         let param = match &self.d.kind {
             t::DeclKind::Fn(f) => f.params.iter().find(|p| p.local == x),
             _ => None,
@@ -3470,7 +3478,7 @@ impl Types<'_> {
         let at = c::TmTree::Var {
             x: k::final_name(&s.names[x.0 as usize]),
         };
-        self.model_of(e.node, param.ty, at)
+        Ok((param.ty, at))
     }
 
     /// The snapshot of a run-time place a signature names.
@@ -3478,6 +3486,7 @@ impl Types<'_> {
         use t::ExprKind as K;
         match &e.kind {
             K::Use { place, .. } => self.snapshot(place, s),
+            K::Final(x) => self.final_snapshot(e, *x, s).map(|(_, at)| at),
             K::Local(x) if s.parts.iter().any(|(p, _)| p == x) => Ok(s
                 .parts
                 .iter()
