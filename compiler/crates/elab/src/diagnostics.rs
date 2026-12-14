@@ -204,6 +204,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "a bounds proof is missing in this function",
             "Establish the bounds before this point or supply their proof with `by`.",
         ),
+        Some(Cause::JoinProof) => Failure::new(
+            312,
+            "the proof carried by this path no longer establishes the required fact",
+            "After changing a value, update the proof about it on every path before continuing.",
+        ),
         Some(Cause::IndexProof) => Failure::new(
             312,
             "this term does not prove the index is in bounds",
