@@ -5516,7 +5516,41 @@ impl<'a> Body<'a> {
         let Some(x) = field_path(p, &mut fs).map(str::to_string) else {
             return unsupported(node, "moving out of this place");
         };
+        // Access to an intact sibling remains valid. Only a move of
+        // the open place itself would pass a hole as an owned value.
+        let file = self.tys.d.file;
+        let incomplete = |mut parts: &Opened| {
+            let mut path = x.clone();
+            for f in &fs {
+                path.push('.');
+                path.push_str(f);
+            }
+            while let Some((field, part)) = parts.first_key_value() {
+                path.push('.');
+                path.push_str(field);
+                let Part::Open(inner) = part else { break };
+                parts = inner;
+            }
+            Unsupported {
+                node,
+                construct: "moving a partially moved value",
+                diagnostic: Some(SourceError {
+                    file,
+                    code: crate::codes::USED_OPEN.0,
+                    message: "a field is still moved out when the whole value is needed",
+                    help: format!(
+                        "Restore `{path}` before using the whole value, or use a field that is still present."
+                    ),
+                }),
+                internal: false,
+            }
+        };
         let Some((last, inner)) = fs.split_last() else {
+            if let Some(parts) = self.seg.flow.open.get(&x)
+                && !parts.is_empty()
+            {
+                return Err(incomplete(parts));
+            }
             self.seg.flow.whole.remove(&x);
             self.seg.flow.open.remove(&x);
             return Ok(());
@@ -5550,6 +5584,11 @@ impl<'a> Body<'a> {
                 Part::Open(next) => open = next,
                 Part::Moved => return Ok(()),
             }
+        }
+        if let Some(Part::Open(parts)) = open.get(*last)
+            && !parts.is_empty()
+        {
+            return Err(incomplete(parts));
         }
         open.insert(last.to_string(), Part::Moved);
         for p in unpacks {

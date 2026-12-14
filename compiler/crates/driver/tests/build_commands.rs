@@ -5955,6 +5955,70 @@ pub fn reset<T: ?Discard>(a: &mut [Slot<T>; 2])
 }
 
 #[test]
+fn partial_values_require_a_whole_input_to_open() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::{Partible, Partial};
+#[derive(Partible)]
+pub struct Item { pub n: u32 }
+#[derive(Partible)]
+pub struct Pair { pub left: Item, pub right: Item }
+fn main() -> u32 {
+    let mut p = Pair { left: Item { n: 7 }, right: Item { n: 5 } };
+    let a = p.left;
+    let b: Partial<Item> = p.right.open();
+    p.right = b.finish();
+    p.left = a;
+    let q: Partial<Pair> = p.open();
+    let r = q.finish();
+    r.left.n.wrapping_add(r.right.n)
+}
+"#;
+    w.write("pair.prvb", source);
+    success(w.run(&["check", "pair.prvb", "--chapter13"]));
+    let missing = source
+        .replace("let a =", "let _a =")
+        .replace("    p.left = a;\n", "");
+    let nested = missing
+        .replace(
+            "fn main()",
+            "pub struct Outer { pub pair: Pair }\nfn main()",
+        )
+        .replace("let mut p = Pair", "let mut outer = Outer { pair: Pair")
+        .replace("n: 5 } };", "n: 5 } } };")
+        .replace("p.", "outer.pair.");
+    let via = missing
+        .replace(
+            "fn main()",
+            "fn as_slot<T>(x: T) -> std::partial::Slot<T> { std::partial::open<T>(x) }\nfn main()",
+        )
+        .replace("let q: Partial<Pair> = p.open();", "let q = as_slot(p);");
+    for (bad, field) in [
+        (missing.clone(), "p.left"),
+        (
+            missing.replace("p.open()", "std::partial::open<Partial<Pair>, Pair>(p)"),
+            "p.left",
+        ),
+        (
+            missing.replace(
+                "let q: Partial<Pair> = p.open();",
+                "let q = std::partial::open<Pair>(p);",
+            ),
+            "p.left",
+        ),
+        (via, "p.left"),
+        (nested, "outer.pair.left"),
+    ] {
+        w.write("pair.prvb", bad);
+        let out = w.run(&["check", "pair.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0304") && why.contains(field),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_open_places_keep_enclosing_drop_and_linear_obligations() {
     let w = Workspace::new();
     let destructor = r#"#[derive(!Discard)]

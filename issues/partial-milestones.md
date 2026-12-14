@@ -56,6 +56,9 @@ conversion. The caller cannot supply a representation witness.
 
 ### Ownership and loans
 
+- [x] Require a whole input to `open`, including method, free, nested
+  and generic uses. Name the missing field in the diagnostic. Keep
+  moves from intact siblings and conversion after restoration valid.
 - [x] Construct, take, open and finish fixed non-Copy arrays without
   duplication. Run a linear swap on all three backends in both profiles.
 - [x] Prove empty cleanup for fixed nested arrays and zero-sized slots.
