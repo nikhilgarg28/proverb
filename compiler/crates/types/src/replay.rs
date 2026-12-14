@@ -760,6 +760,7 @@ struct CheckedBody {
     pats: Vec<(u32, Ty)>,
     locals: Vec<(u32, BodyLocal)>,
     calls: Vec<EncodedCall>,
+    slot_arrays: Vec<(u32, bool)>,
     implementations: Vec<crate::ImplId>,
     call_input_indices: Vec<(u32, Vec<usize>)>,
     lends: Vec<(u32, u32, Mode)>,
@@ -907,6 +908,10 @@ pub(crate) fn encode_body(
         })
         .collect::<Option<_>>()?;
     let start = decl.span().start;
+    let slot_arrays = sorted(&body.slot_arrays)
+        .into_iter()
+        .map(|(&index, &opening)| Some((node(index)?, opening)))
+        .collect::<Option<_>>()?;
     let call_input_indices = sorted(&body.call_input_indices)
         .into_iter()
         .map(|(&index, inputs)| Some((node(index)?, inputs.clone())))
@@ -980,6 +985,7 @@ pub(crate) fn encode_body(
         pats,
         locals,
         calls,
+        slot_arrays,
         implementations,
         call_input_indices,
         lends,
@@ -1014,6 +1020,7 @@ pub(crate) fn decode_body(
         pats,
         locals,
         calls,
+        slot_arrays,
         call_input_indices,
         lends,
         props,
@@ -1137,6 +1144,10 @@ pub(crate) fn decode_body(
         })
         .collect::<Option<_>>()?;
     let start = decl.span().start;
+    let slot_arrays = slot_arrays
+        .into_iter()
+        .map(|(index, opening)| Some((node(index)?, opening)))
+        .collect::<Option<_>>()?;
     let call_input_indices = call_input_indices
         .into_iter()
         .map(|(index, inputs)| Some((node(index)?, inputs)))
@@ -1167,6 +1178,7 @@ pub(crate) fn decode_body(
         pats,
         locals,
         calls,
+        slot_arrays,
         implementations,
         call_input_indices,
         lends,

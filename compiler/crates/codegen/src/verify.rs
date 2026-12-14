@@ -383,6 +383,35 @@ impl Verify<'_> {
                 self.operands(os, std::iter::repeat_n(t, os.len()))?;
                 Ok(expected)
             }
+            Value::SlotArray(o) => {
+                let source = self.operand(o)?;
+                let (Type::Array(a, n), Type::Array(b, m)) =
+                    (&self.p.types[source.0], &self.p.types[expected.0])
+                else {
+                    return Err("a slot conversion needs two arrays".into());
+                };
+                // An untagged union starts every alternative at offset zero.
+                // Exactly one field in exactly one alternative establishes
+                // the payload's stride and alignment even at length zero.
+                let wraps = |slot: TypeId, payload: TypeId| {
+                    let Type::Enum(i) = self.p.types[slot.0] else {
+                        return false;
+                    };
+                    let Some(d) = self.p.enums.get(i) else {
+                        return false;
+                    };
+                    let [empty, full] = d.variants.as_slice() else {
+                        return false;
+                    };
+                    d.untagged && empty.fields.is_empty() && full.fields == [payload]
+                };
+                if n != m || !(wraps(*a, *b) || wraps(*b, *a)) {
+                    return Err(
+                        "slot conversion changes the length or payload representation".into(),
+                    );
+                }
+                Ok(expected)
+            }
             Value::ArrayRepeat(o) => {
                 let Type::Array(t, n) = self.p.types[expected.0] else {
                     return Err("repetition assigned to a non-array".into());

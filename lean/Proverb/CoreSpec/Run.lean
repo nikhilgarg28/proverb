@@ -470,6 +470,21 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     let n ← sizeM P ty
     pure ((.tag i :: payload) ++ List.replicate (n - 1 - payload.length) .empty)
   | .tuple os | .array _ os => do return (← os.mapM (operand P fr)).flatten
+  | .slotArray o ty proof => do
+    let cs ← operand P fr o
+    let .array elem (.lit count) := close P fr ty | stuck "an open slot array"
+    let width ← sizeM P elem
+    let mut rest := cs
+    let mut parts := []
+    for _ in [:count] do
+      if proof.isSome then
+        let .tag 1 :: payload := rest | stuck "an empty slot at finish"
+        parts := payload.take width :: parts
+        rest := payload.drop width
+      else
+        parts := (.tag 1 :: rest.take (width - 1)) :: parts
+        rest := rest.drop (width - 1)
+    pure parts.reverse.flatten
   | .repeated o n => do
     let cs ← operand P fr o
     let .lit count := n.subst fr.types | stuck "an open array length"

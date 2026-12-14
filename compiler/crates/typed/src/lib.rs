@@ -637,6 +637,10 @@ pub enum ExprKind {
     // Construction.
     Tuple(Vec<Expr>),
     Array(Vec<Expr>),
+    SlotArray {
+        value: Box<Expr>,
+        opening: bool,
+    },
     Repeat {
         value: Box<Expr>,
         len: LenKey,

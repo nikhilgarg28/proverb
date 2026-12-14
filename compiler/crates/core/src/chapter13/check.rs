@@ -2527,6 +2527,37 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     s1,
                 ))
             }
+            RVal::SlotArray { o, ty, proof } => {
+                let (from, snapshot, s1) = self.operand(s, o)?;
+                let result = self.fresh(&s1)?;
+                let v = var(self.st, &result);
+                let pair = if proof.is_some() {
+                    k.slot_array(self.st, &from, ty, snapshot, v)
+                } else {
+                    k.slot_array(self.st, ty, &from, v, snapshot)
+                };
+                let Some((full, exact)) = pair else {
+                    fail!(
+                        Rule::CheckSelect,
+                        "expected one layer of slots with the same length and payload"
+                    );
+                };
+                // The result and its facts must be unavailable until the
+                // proof is checked against the consumed snapshot.
+                if let Some(p) = proof {
+                    let p = self.term_here(&s1, p, &full)?;
+                    need!(
+                        k.has_type(self.st, &s1.logic, &p, &full),
+                        Rule::CheckSelect,
+                        "every slot must be full before finish"
+                    );
+                }
+                let s2 = s1.add_logic([(result, k.snap(self.st, ty))]);
+                let h = self.fresh(&s2)?;
+                let s3 = s2.add_logic([(h, full)]);
+                let e = self.fresh(&s3)?;
+                Ok((ty.clone(), v, s3.add_logic([(e, exact)])))
+            }
             RVal::Repeated { o, n } => {
                 let (t, v, s1) = self.operand(s, o)?;
                 need!(

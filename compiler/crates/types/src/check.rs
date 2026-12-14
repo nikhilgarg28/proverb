@@ -290,6 +290,8 @@ pub struct Body {
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
+    /// Closed one-layer array conversions, by call node. True for open.
+    pub slot_arrays: FastMap<u32, bool>,
     /// Concrete dictionaries needed by checked calls and operators in this body.
     pub implementations: Vec<ImplId>,
     /// Opaque argument positions fixed before unifying the call's result.
@@ -525,6 +527,7 @@ struct Fcx<'c, 'r> {
     /// `Body::unwritten`
     unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    slot_arrays: FastMap<u32, bool>,
     /// checking the call of `f(..) # (..)`, which records its target
     contract_call: bool,
     /// the iterator the `for` loop being checked steps (`ops.for.iter`)
@@ -773,6 +776,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             pats: Vec::new(),
             unwritten: Vec::new(),
             calls: Vec::new(),
+            slot_arrays: FastMap::default(),
             contract_call: false,
             for_iterator: None,
             exit_tails: Vec::new(),
@@ -3496,6 +3500,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 pats,
                 locals,
                 calls,
+                slot_arrays: self.slot_arrays,
                 implementations,
                 call_input_indices: self.call_input_indices,
                 lends: self.lends,
@@ -7073,6 +7078,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && self.tys.list(payload) == [whole]
         {
             return Some(self.call_instantiated(n, leaf, at, args, None, vec![whole]));
+        }
+        // A symbolic or large array cannot be expanded into a source
+        // function per index. Resolve the exact standard language item
+        // and check both types before asking Core for the quantified rule.
+        if let [arg] = args
+            && let Kind::Array(s, Some(capacity)) = self.kind(partial)
+            && let Kind::Array(t, Some(m)) = self.kind(whole)
+            && capacity == m
+            && !matches!(self.kind(capacity), Kind::ConstLen(0..=1024))
+            && let Kind::Adt(slot, payload) = self.kind(s)
+            && reader.std().is_lang(slot, "slot")
+            && self.tys.list(payload) == [t]
+        {
+            let (ty, result) = if opening {
+                (whole, partial)
+            } else {
+                (partial, whole)
+            };
+            self.check(*arg, Some(&Exp { ty, why: None }));
+            self.slot_arrays.insert(n.index(), opening);
+            return Some(result);
         }
         if let Some((fid, types)) = self.partial_aggregate(written, opening, partial, whole) {
             return Some(self.call_instantiated(n, fid, at, args, None, types));

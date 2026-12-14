@@ -202,6 +202,8 @@ inductive RVal (Tm LT : Type) where
   | tuple (elems : List (Operand Tm LT))
   /-- `[o, ..]`, with the element type, which an empty array does not show. -/
   | array (elem : CTy Tm LT) (elems : List (Operand Tm LT))
+  /-- One layer of slots. A proof is required exactly in the finishing direction. -/
+  | slotArray (o : Operand Tm LT) (ty : CTy Tm LT) (proof : Option Tm)
   /-- `[o; n]` -/
   | repeated (o : Operand Tm LT) (n : Len)
   /-- The target usize value of a known length (`types.param.const`). -/

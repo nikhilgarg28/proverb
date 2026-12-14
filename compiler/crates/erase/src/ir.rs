@@ -291,6 +291,9 @@ pub enum Value {
     /// [`Stmt::SlotRelease`].
     SlotMark,
     Array(Vec<Operand>),
+    /// One layer of verified, untagged slots. Source and result arrays
+    /// have the same stride, alignment and number of elements.
+    SlotArray(Operand),
     ArrayRepeat(Operand),
     Range(Place, Index, Index),
     Len(Place, u32),
@@ -354,6 +357,7 @@ impl Stmt {
                 | Value::CharConversion(o)
                 | Value::FloatBitConversion(o)
                 | Value::PointerCast(o, _)
+                | Value::SlotArray(o)
                 | Value::ArrayRepeat(o) => vec![o],
                 Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => vec![a, b],
                 Value::Call(_, a) => args(a).collect(),

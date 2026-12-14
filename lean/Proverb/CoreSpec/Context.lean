@@ -412,6 +412,9 @@ structure Decls (Tm LT : Type) where
   anyType : CTy Tm LT → Prop := fun _ => True
   /-- An exact payload-free construction, with no independent cleanup. -/
   emptyConstruction : CTy Tm LT → Tm → Prop := fun _ _ => False
+  /-- Check the pair and compute fullness and exact pointwise contents.
+  Neither proposition can be supplied by the caller. -/
+  slotArray : CTy Tm LT → CTy Tm LT → Tm → Tm → Option (LT × LT) := fun _ _ _ _ => none
   emptyArray : List (String × LT) → CTy Tm LT → Tm → Prop := fun _ _ _ => False
   /-- `drop` exists for the type (`core.ctx.drop`). -/
   droppable : CTy Tm LT → Prop

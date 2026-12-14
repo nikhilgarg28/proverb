@@ -271,6 +271,22 @@ two empty slots independently. At scope exit the checker needs proof
 that every such slot is empty. Use `take` to consume a payload through
 an index. The array stays whole and the slot becomes empty again.
 
+With a generic capacity, a single proof covers the whole array. The
+following function consumes every slot and transfers each payload once.
+A call to `take` after the proof changes the array and invalidates it.
+
+```proverb
+use std::partial::{Slot, finish};
+
+pub fn collect<T: ?Discard, const N: usize>(slots: [Slot<T>; N]) -> [T; N]
+    needs(@(forall |j: Nat| j < N ==> matches!(slots[j], Slot::Full(_))))
+{ finish<[Slot<T>; N], [T; N]>(slots) }
+```
+
+`open<[Slot<T>; N], [T; N]>(values)` goes in the other direction.
+Both operations support zero capacity. This quantified rule covers one
+layer of standard slots, including slots holding a whole record.
+
 [An in-place builder for two slots](../perf/partial/in_place.prvb)
 uses a single `push(&mut self, x)` and a checked step per index. Its
 postconditions refer to the state after the borrow as `final!(self)`.

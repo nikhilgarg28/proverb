@@ -257,6 +257,7 @@ inductive IValue where
   | enum (name : String) (v : Nat) (os : List IOperand)
   | address (p : IPlace)
   | array (os : List IOperand)
+  | slotArray (o : IOperand)
   | arrayRepeat (o : IOperand)
   | range (p : IPlace) (lo hi : Index)
   | len (p : IPlace) (bits : Nat)
@@ -2187,6 +2188,7 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     if elems.isEmpty then pure (some (.use .unit))
     else pure (some (.struct rt.show (← operands P elems)))
   | .array _ elems => return some (.array (← operands P elems))
+  | .slotArray o _ _ => return (← operand P o).map IValue.slotArray
   | .repeated o _ => do
     match ← operand P o with
     | some o => match t with
@@ -2465,6 +2467,24 @@ def retShared (o : Operand KTm KTy) : LM Unit := do
 def names : LM (List (String × Bind)) := do pure (← getThe Fx).names
 def setNames (ns : List (String × Bind)) : LM Unit := modifyThe Fx fun fx => { fx with names := ns }
 
+/-- Reclosing a record with new proofs leaves its bytes in place. Core
+has checked the reconstruction, including all moved fields and proofs.
+Only remove the entire lifetime of a fresh temporary, and only if every
+runtime field goes back to its original place, with no intervening step. -/
+def repairRest (x : String) (s : Stmt KTm KTy) : Option (Stmt KTm KTy) := do
+  let .assign (.loc tmp) (.struct _ fields proofs) s := s | none
+  let .clear (.loc root) s := s | none
+  let .assign (.loc dst) (.use o) s := s | none
+  let .endE last s := s | none
+  guard (x == tmp && x == last && x != root && root == dst && !proofs.isEmpty)
+  guard ((match o with
+    | .copy (.loc y) | .move (.loc y) => y == x
+    | _ => false) : Bool)
+  guard (fields.all fun (f, op) => match op with
+    | .copy (.field (.loc y) g) | .move (.field (.loc y) g) => y == root && g == f
+    | _ => false)
+  return s
+
 mutual
 
 /-- The statements of a block, up to the statement that ends it. -/
@@ -2485,6 +2505,8 @@ partial def chain (s : Stmt KTm KTy) : LM Unit :=
 
 partial def step : Stmt KTm KTy → LM Unit
   | .var x ty rest => do
+    if let some afterRepair := repairRest x rest then
+      return ← tryCatch (next afterRepair) fun e => throw e.next.next.next.next
     let t ← liftM (closeTy P ty)
     let _ ← liftM (bindLocal P x t)
     next rest
@@ -3321,6 +3343,7 @@ def IValue.json : IValue → Json
   | .enum n v os => tagged "enum" (arr [toJson n, toJson v, arr (os.map IOperand.json)])
   | .address p => tagged "address" p.json
   | .array os => tagged "array" (arr (os.map IOperand.json))
+  | .slotArray o => tagged "slotArray" o.json
   | .arrayRepeat o => tagged "arrayRepeat" o.json
   | .range p lo hi => tagged "range" (arr [p.json, lo.json, hi.json])
   | .len p b => tagged "len" (arr [p.json, toJson b])

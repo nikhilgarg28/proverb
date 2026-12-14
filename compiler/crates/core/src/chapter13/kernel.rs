@@ -3719,6 +3719,65 @@ impl<'p> Kernel<'p> {
         Some(empty)
     }
 
+    /// Check the declaration again after lowering the standard language
+    /// item. Build both quantified propositions here so the caller cannot
+    /// choose the domain, the variant, or the element correspondence.
+    pub(super) fn slot_array(
+        &self,
+        st: &mut Store,
+        slots: &Ty,
+        values: &Ty,
+        s: Tm,
+        v: Tm,
+    ) -> Option<(LogicalTy, LogicalTy)> {
+        let (Ty::Array { elem: t, len: n }, Ty::Array { elem: u, len: m }) = (slots, values) else {
+            return None;
+        };
+        if n != m
+            || !self.valid_layout(slots)
+            || !self.valid_layout(values)
+            || u.is_logical()
+            || self.empty_case(t)? != "Empty"
+        {
+            return None;
+        }
+        let Ty::Named { name, args, .. } = t.as_ref() else {
+            return None;
+        };
+        let d = self.program.enums.iter().find(|d| &d.name == name)?;
+        let [q] = d.type_params.as_slice() else {
+            return None;
+        };
+        let [(_, _), (full, fields)] = d.variants.as_slice() else {
+            return None;
+        };
+        if q.length_param
+            || args.as_slice() != [u.as_ref().clone()]
+            || full != "Full"
+            || fields.as_slice() != [q.argument("")]
+        {
+            return None;
+        }
+        let i = mk::bound(st, 1);
+        let h = mk::bound(st, 0);
+        let x = self.elem(st, slots, &s, &i, h);
+        let y = self.elem(st, values, &v, &i, h);
+        let LogicalTy::Ty { r#type: tag } = self.is_variant(st, t, &x, full) else {
+            return None;
+        };
+        let LogicalTy::Ty { r#type: equation } = self.variant_eq(st, t, &x, full, vec![y]) else {
+            return None;
+        };
+        let len = self.len_of(st, n);
+        let bound = nat_lt(st, h, len);
+        let domain = c(st, "Nat", &[]);
+        let mut all = |term| {
+            let body = mk::pi(st, bound, term);
+            prop(mk::pi(st, domain, body))
+        };
+        Some((all(tag), all(equation)))
+    }
+
     /// A fact about every index of this exact array snapshot can
     /// discharge its conditional payloads. The proof lives in the
     /// checked context. A mutation changes the snapshot in the goal.

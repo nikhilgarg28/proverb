@@ -50,6 +50,9 @@ impl Forward {
     }
 
     pub fn input<'a>(&self, v: &'a Value) -> Option<&'a Operand> {
+        if let Value::SlotArray(o) = v {
+            return Some(o);
+        }
         if let Value::Enum(e, variant, fields) = v
             && self.payloads.get(*e) == Some(&Some(*variant))
             && let [input] = fields.as_slice()
@@ -365,7 +368,7 @@ impl Proof<'_> {
                 let x = place.as_local()?;
                 let ty = self.f.locals[x.0].ty;
                 let from = match v {
-                    Value::Use(o) => self.origin(calls, o)?,
+                    Value::SlotArray(o) | Value::Use(o) => self.origin(calls, o)?,
                     Value::Enum(..) => self.origin(calls, calls.input(v)?)?,
                     Value::Struct(_, os) | Value::Array(os) => self.product(calls, ty, os)?,
                     Value::Call(g, _) if calls.check(self.p, self.layouts, *g, depth + 1) => {
@@ -422,6 +425,55 @@ mod tests {
 
     fn plan(p: &Program) -> Forward {
         Forward::analyze(p, &crate::native_layout::layouts(p).unwrap())
+    }
+
+    #[test]
+    fn slot_array_checks_each_payload_even_when_there_are_no_bytes() {
+        let mut p = Program {
+            types: vec![
+                Type::U32,
+                Type::Enum(0),
+                Type::Array(TypeId(0), 0),
+                Type::Array(TypeId(1), 0),
+                Type::Char,
+                Type::Array(TypeId(4), 0),
+                Type::Array(TypeId(1), 2),
+                Type::Array(TypeId(0), 2),
+                Type::Bool,
+                Type::Unit,
+            ],
+            enums: vec![Enum {
+                name: "Slot".into(),
+                linkage: Linkage::Internal,
+                untagged: true,
+                variants: vec![
+                    Variant {
+                        name: "Empty".into(),
+                        fields: vec![],
+                    },
+                    Variant {
+                        name: "Full".into(),
+                        fields: vec![TypeId(0)],
+                    },
+                ],
+            }],
+            ..Program::default()
+        };
+        for (a, b) in [(2, 3), (3, 2), (7, 6), (6, 7)] {
+            p.functions = vec![unary(a, b, Value::SlotArray(read(0)))];
+            crate::verify(&p, 1).unwrap();
+            assert!(plan(&p).input(&call(0, 0)).is_some());
+        }
+        for (a, b) in [(2, 2), (2, 6), (3, 5), (7, 3), (0, 1)] {
+            p.functions = vec![unary(a, b, Value::SlotArray(read(0)))];
+            assert!(crate::verify(&p, 1).is_err(), "{a} -> {b}");
+        }
+        p.functions = vec![unary(2, 3, Value::SlotArray(read(0)))];
+        p.enums[0].untagged = false;
+        assert!(crate::verify(&p, 1).is_err());
+        p.enums[0].untagged = true;
+        p.enums[0].variants[0].fields.push(TypeId(0));
+        assert!(crate::verify(&p, 1).is_err());
     }
 
     #[test]

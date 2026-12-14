@@ -611,7 +611,7 @@ impl Fx<'_, '_> {
         out: &mut Vec<StmtId>,
     ) -> Result<()> {
         match r {
-            c::RVal::Use { o } => {
+            c::RVal::SlotArray { o, .. } | c::RVal::Use { o } => {
                 let src = self.dyn_source(o)?;
                 let (size, _) = self.witness(t)?;
                 self.emit(Stmt::CopyBytes(

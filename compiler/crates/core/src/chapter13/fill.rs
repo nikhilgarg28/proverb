@@ -100,6 +100,13 @@ fn args(args: &mut [Arg], m: &mut dyn Map) {
 impl RVal {
     fn map(&mut self, m: &mut dyn Map) {
         match self {
+            RVal::SlotArray { o, ty, proof } => {
+                o.map(m);
+                m.ty(ty);
+                if let Some(t) = proof {
+                    *t = m.tm(*t);
+                }
+            }
             RVal::Use { o } | RVal::Repeated { o, .. } => o.map(m),
             RVal::Call {
                 f,

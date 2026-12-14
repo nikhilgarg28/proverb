@@ -392,9 +392,10 @@ impl<'a> Emit<'a> {
         // A fixed, in-bounds subscript of a runtime array can project
         // the snapshot before taking its model. This retains the union
         // tag used by place selection, including under a field path.
-        // A symbolic subscript into an array of slots must follow the
-        // same path. List.get on the *mapped* list cannot reduce at an
-        // unknown index. The signature still has to prove the bound.
+        // Project first on both sides of a symbolic array conversion.
+        // For an unknown index, getting a value from the mapped list
+        // cannot reduce to the model of the underlying element. Both
+        // projections still have to prove the index is in bounds.
         let slots = self.body.exprs.get(&base.index()).is_some_and(|&ty| {
             matches!(self.view.kind(ty), Kind::Array(e, _)
                 if matches!(self.view.kind(e), Kind::Adt(id, _) if self.resolved.world.is_lang(id,"slot")))
@@ -411,7 +412,7 @@ impl<'a> Emit<'a> {
                 (t::ExprKind::Lit(t::Lit::Int(raw)), t::LenKey::Lit(n_elems)) => {
                     raw.parse::<u128>().is_ok_and(|i| i < u128::from(*n_elems))
                 }
-                _ => slots,
+                _ => slots || matches!(len, t::LenKey::Param(_)),
             }
         {
             let node = t::NodeId(n.index());

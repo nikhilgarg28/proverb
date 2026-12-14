@@ -268,3 +268,41 @@ pub extern fn finish_associated(x: u32, y: u32) -> u32 {
 pub extern fn finish_associated_direct(x: u32, y: u32) -> u32 {
     result(Opaque { first: x, second: y })
 }
+
+// The conversion bodies are checked once, before the capacity is known.
+// The wrappers force specialization and keep the results observable.
+fn open_row<T: ?Discard, const N: usize>(a: [T; N]) -> (r: [Slot<T>; N])
+    gives(@(forall |j: Nat| j < N ==> matches!(r[j], Slot::Full(_))))
+{ open<[Slot<T>; N], [T; N]>(a) }
+fn finish_row<T: ?Discard, const N: usize>(s: [Slot<T>; N]) -> [T; N]
+    needs(@(forall |j: Nat| j < N ==> matches!(s[j], Slot::Full(_))))
+{ finish<[Slot<T>; N], [T; N]>(s) }
+fn round_row<T: ?Discard, const N: usize>(a: [T; N]) -> [T; N] {
+    let s = open<[Slot<T>; N], [T; N]>(a);
+    finish<[Slot<T>; N], [T; N]>(s)
+}
+
+pub extern fn symbolic(x: u32, y: u32) -> u32 {
+    let b = round_row([x, y]);
+    b[0].wrapping_add(b[1])
+}
+pub extern fn symbolic_direct(x: u32, y: u32) -> u32 {
+    let b = [x, y];
+    b[0].wrapping_add(b[1])
+}
+pub extern fn open_only_symbolic(x: u32, y: u32) -> u32 {
+    let b = open_row([x, y]);
+    consume(b[1])
+}
+pub extern fn open_only_symbolic_direct(x: u32, y: u32) -> u32 {
+    let b = [Slot::Full(x), Slot::Full(y)];
+    consume(b[1])
+}
+pub extern fn finish_only_symbolic(x: u32) -> u32 {
+    let b = finish_row([Slot::Full(x); 2]);
+    b[0].wrapping_add(b[1])
+}
+pub extern fn finish_only_symbolic_direct(x: u32) -> u32 {
+    let b = [x; 2];
+    b[0].wrapping_add(b[1])
+}

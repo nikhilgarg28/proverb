@@ -1069,6 +1069,70 @@ fn bound_proof(
     }
 }
 
+/// Project an exact indexed snapshot fact into a source model equality.
+/// The kernel records the payload itself, even if its model is lossy.
+/// Use equality elimination in the forward direction only. No source
+/// model equality can serve as evidence about slot storage.
+fn bounded_payload(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    use c::TmTree as T;
+    let ("Eq", [1], args) = spine(goal)? else {
+        return None;
+    };
+    let [_, T::Model { t, .. }, _] = args.as_slice() else {
+        return None;
+    };
+    let ("List.get", _, args) = spine(t)? else {
+        return None;
+    };
+    let [_, _, index, _] = args.as_slice() else {
+        return None;
+    };
+    for (x, ty) in l.iter().rev() {
+        let Some(id) = prop_id(ty).filter(|t| matches!(st.tm_view(*t), View::Pi { .. })) else {
+            continue;
+        };
+        let T::Pi { domain, body } = c::tree::tree(st, id) else {
+            continue;
+        };
+        if *domain != konst("Nat") {
+            continue;
+        }
+        let T::Pi { domain, body } = super::holes::instantiate(&body, index) else {
+            continue;
+        };
+        if !numeric_bound(&domain)
+            || !matches!(spine(&body), Some(("Eq", [1], parts))
+                if matches!(parts.as_slice(), [_, _, T::Variant { .. }]))
+        {
+            continue;
+        }
+        let Some(h) = bound_proof(k, st, l, &domain).or_else(|| solve_t(k, st, l, &domain)) else {
+            continue;
+        };
+        let at = super::holes::instantiate(&body, &h);
+        let Some(("Eq", [1], parts)) = spine(&at) else {
+            continue;
+        };
+        let [ty, lhs, rhs] = parts.as_slice() else {
+            continue;
+        };
+        if !same(k, st, l, lhs, t) {
+            continue;
+        }
+        let target = super::holes::instantiate(&abstract_term(goal, t, 0)?, rhs);
+        if let Some(p) = reflexivity(k, st, l, &target) {
+            let fact = apps(c::tree::var(x), [(*index).clone(), h]);
+            return Some(transport(ty, t, rhs, &fact, abstract_term(goal, t, 1)?, p));
+        }
+    }
+    None
+}
+
 /// Specialize a bounded universal fact about an array at the index we
 /// actually need. Only numeric bounds are eligible as subgoals, so a fact
 /// about a read cannot recursively ask for evidence of the same read.
@@ -1219,7 +1283,7 @@ pub(super) fn solve(
         return Some(p);
     }
     if let Some(g) = &goal
-        && let Some(p) = bounded_read(k, st, l, g)
+        && let Some(p) = bounded_read(k, st, l, g).or_else(|| bounded_payload(k, st, l, g))
     {
         return Some(p);
     }

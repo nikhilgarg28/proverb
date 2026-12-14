@@ -531,6 +531,12 @@ pub enum RVal {
         elem: Ty,
         elems: Vec<Operand>,
     },
+    /// Exactly one slot per element, proved full when finishing.
+    SlotArray {
+        o: Operand,
+        ty: Ty,
+        proof: Option<Tm>,
+    },
     Repeated {
         o: Operand,
         n: Len,

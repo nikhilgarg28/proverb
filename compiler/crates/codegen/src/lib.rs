@@ -239,6 +239,7 @@ pub fn references(function: &Function, mut visit: impl FnMut(Reference)) {
                     | Value::Count(_, o)
                     | Value::Neg(_, o)
                     | Value::Convert(_, o, _)
+                    | Value::SlotArray(o)
                     | Value::ArrayRepeat(o) => operand(o, &mut visit),
                     Value::Array(os) | Value::Struct(_, os) | Value::Enum(_, _, os) => {
                         for o in os {

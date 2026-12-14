@@ -2793,6 +2793,27 @@ partial def validLayout (P : Program) : Ty → Bool
     else args.all (validLayout P)
   | _ => true
 
+/-- Pointwise instances of the same variant introduction and projection
+rules as the scalar case. The source checks the standard language item.
+The kernel rechecks the actual declaration and the exact payload, including
+zero-length arrays and zero-sized elements. -/
+def slotArray (P : Program) (slots values : Ty) (s v : KTm) : Option (KTy × KTy) := do
+  let .array t n := slots | none
+  let .array u m := values | none
+  guard (n == m && validLayout P slots && validLayout P values && !u.isLogical)
+  let .named name [a] [] := t | none
+  guard (a == u && emptyCase P t == some "Empty")
+  let d ← P.enums.find? (·.name == name)
+  let [q] := d.typeParams | none
+  guard (!q.lengthParam && d.variants == [("Empty", []), ("Full", [.param q.name])])
+  let K := logic P
+  let x := K.elem slots s (.bound 1) (.bound 0)
+  let y := K.elem values v (.bound 1) (.bound 0)
+  let .ty tag := K.isVariant t x "Full" | none
+  let .ty eqn := K.variantEq t x "Full" [y] | none
+  let all := fun p => KTy.ty (.pi (c "Nat") (.pi (natLt (.bound 0) (lenTm n)) p))
+  return (all tag, all eqn)
+
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f => P.sigs.lookup f
@@ -2804,6 +2825,7 @@ def decls (P : Program) : Decls KTm KTy where
   copy T := isCopy P T = true
   plain T := isPlain P T = true
   anyType T := anyTypeOk P T = true
+  slotArray := slotArray P
   emptyArray L T t := emptyArray P L T t = true
   emptyConstruction T t := emptySnapshot P 64 T = some t
   droppable T := isDroppable P T = true

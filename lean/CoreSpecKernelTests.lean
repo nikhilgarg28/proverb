@@ -213,7 +213,39 @@ def main : IO UInt32 := do
     lenCase "length unknown" (.lit 2) (.constLen (.param "foreign")) (.lit 2) "core.check.trait",
     lenCase "length expects a number" (.lit 2) .bool (.lit 2) "core.check.trait",
     lenCase "length overflows" (.lit 2) (.constLen (.lit (2^64))) (.lit 2) "core.check.trait"]
-  for t in lengths ++ byProof ++ repetitions ++ discardCalls ++ traitCases do
+  -- Symbolic slot conversions must consume exactly one whole operand
+  -- and prove fullness of the current array up to the declared length.
+  let slotCase := fun (name : String) (opening : Bool) (plain : Bool) (src : String)
+      (n : Len) (m : Len) (xs : Ty) (expect : String) =>
+    let item := slot (.param "T")
+    let ss : Ty := .array item n
+    let vs : Ty := .array xs m
+    let scope : List (Proverb.CoreSpec.TyParam KTm KTy) :=
+      [{ name := "T", maybeLinear := true }, {name := "N", lengthParam := true}]
+    let K := logic { P with enums := slotDecl plain :: P.enums, scope }
+    let entry := K.elem ss (v src) (.bound 1) (.bound 0)
+    let goal := match K.isVariant item entry "Full" with
+      | .ty t => KTy.ty (.pi (c "Nat") (.pi (natLt (.bound 0) (lenTm n)) t))
+      | _ => KTy.none
+    let (a, b) := if opening then (vs, ss) else (ss, vs)
+    let sig : KernelLitmus.Sig :=
+      { typeParams := scope, params := [("a", .val, a), ("b", .shr, ss)]
+        needs := if opening then [] else [{ name := "full", ty := goal }], ret := .owned b }
+    let pr := if opening then none else some (v "full")
+    let input := if opening && xs == .bool then Operand.copy (loc "a") else .move (loc "a")
+    let body : S := .var "r" b (.assign (loc "r") (.slotArray input b pr)
+      (.ret (.move (loc "r")) []))
+    ({name, enums := [slotDecl plain], sig, body, expect} : TraitCase)
+  let cap := Len.param "N"
+  let child := (CTy.param "T" : Ty)
+  let slotArrays := [
+    slotCase "open all slots" true true "a" cap cap child "ok",
+    slotCase "finish all slots" false true "a" cap cap child "ok",
+    slotCase "wrong snapshot" false true "b" cap cap child "core.check.select",
+    slotCase "wrong length" true true "a" cap (.lit 2) child "core.check.select",
+    slotCase "wrong payload even at zero" true true "a" (.lit 0) (.lit 0) .bool "core.check.select",
+    slotCase "independent obligation at finish" false false "a" cap cap child "core.check.select"]
+  for t in slotArrays ++ lengths ++ byProof ++ repetitions ++ discardCalls ++ traitCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)

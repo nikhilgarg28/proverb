@@ -68,6 +68,7 @@ def inspect(obj):
         "thirty_two", "open_only_pair", "finish_only_pair",
         "rows", "open_only_rows", "finish_only_rows",
         "associated", "open_associated", "finish_associated",
+        "symbolic", "open_only_symbolic", "finish_only_symbolic",
     ):
         direct = implementation(name + "_direct")
         actual = implementation(name)

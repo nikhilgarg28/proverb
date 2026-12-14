@@ -601,6 +601,16 @@ pub fn rval(st: &Store, r: &RVal) -> String {
                 commas(elems.iter().map(|x| operand(st, x)))
             )
         }
+        RVal::SlotArray { o, ty: t, proof } => format!(
+            "{} {} as {}{}",
+            if proof.is_some() { "finish" } else { "open" },
+            operand(st, o),
+            ty(st, t),
+            proof
+                .as_ref()
+                .map(|p| format!(" by {}", term(st, p)))
+                .unwrap_or_default()
+        ),
         RVal::Repeated { o, n } => format!(
             "[{}; {}]",
             operand(st, o),

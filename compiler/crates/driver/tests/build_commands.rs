@@ -6059,6 +6059,126 @@ fn main() -> u32 { if next<2>(1) == 2usize { 2 } else { 0 } }
 }
 
 #[test]
+fn partial_values_const_slot_arrays_preserve_exact_elements() {
+    let w = Workspace::new();
+    let symbolic = r#"use std::partial::{Slot, open, finish};
+
+pub fn split<T: ?Discard, const N: usize>(a: [T; N]) -> (r: [Slot<T>; N])
+    gives(@(forall |j: Nat| j < N ==> matches!(r[j], Slot::Full(_))),
+          @(forall |j: Nat| j < N ==> r[j] === Slot::Full(a[j])))
+{ open<[Slot<T>; N], [T; N]>(a) }
+
+pub fn join<T: ?Discard, const N: usize>(a: [Slot<T>; N]) -> (r: [T; N])
+    needs(@(forall |j: Nat| j < N ==> matches!(a[j], Slot::Full(_))))
+    gives(@(forall |j: Nat| j < N ==> a[j] === Slot::Full(r[j])))
+{ finish<[Slot<T>; N], [T; N]>(a) }
+
+pub fn pass<T: ?Discard, const N: usize>(a: [T; N]) -> [T; N] {
+    finish<[Slot<T>; N], [T; N]>(open<[Slot<T>; N], [T; N]>(a))
+}
+
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+
+fn main() -> u32 {
+    let _empty = pass([0u32; 0]);
+    let a = pass([Ticket { x: 1 }, Ticket { x: 2 }]);
+    let b = join(split(a));
+    let mut slots = open<[Slot<Ticket>; 2], [Ticket; 2]>(b);
+    let Ticket { x: first } = slots[0].take();
+    let Ticket { x: second } = slots[1].take();
+    first.wrapping_mul(10).wrapping_add(second)
+}
+"#;
+    let large = r#"use std::partial::{Slot, open, finish};
+fn main() -> u32 {
+    let a = [7u32; 2048];
+    let mut b = open<[Slot<u32>; 2048], [u32; 2048]>(a);
+    let _x = b[2047].take();
+    b[2047].write(5);
+    let c = finish<[Slot<u32>; 2048], [u32; 2048]>(b);
+    a[2047].wrapping_add(c[2047])
+}
+"#;
+    for program in [symbolic, large] {
+        w.write("convert.prvb", program);
+        for backend in ["llvm", "cranelift", "c"] {
+            success(w.run(&[
+                "build",
+                "convert.prvb",
+                "--chapter13",
+                "--profile",
+                "release",
+                "--backend",
+                backend,
+                "-o",
+                "convert",
+            ]));
+            assert_eq!(
+                Command::new(w.0.join("convert")).status().unwrap().code(),
+                Some(12),
+                "{backend}"
+            );
+        }
+    }
+    for (bad, code) in [
+        (
+            r#"use std::partial::{Slot, finish};
+pub fn gap<T: ?Discard, const N: usize>(a: [Slot<T>; N]) -> [T; N] {
+    finish<[Slot<T>; N], [T; N]>(a)
+}
+"#,
+            "P0312",
+        ),
+        (
+            r#"use std::partial::{Slot, finish};
+pub fn gap<const N: usize>(a: [Slot<u32>; N], i: usize) -> [u32; N]
+    needs(@(i < N), @(forall |j: Nat| j < N ==> matches!(a[j], Slot::Full(_))))
+{
+    let mut data = a;
+    let _x = data[i].take();
+    finish<[Slot<u32>; N], [u32; N]>(data)
+}
+"#,
+            "P0312",
+        ),
+        (
+            r#"use std::partial::{Slot, open, finish};
+
+pub fn split<T: Copy, const N: usize>(a: [T; N], b: [T; N]) -> (r: [Slot<T>; N])
+    gives(@(forall |j: Nat| j < N ==> matches!(r[j], Slot::Full(_))),
+          @(forall |j: Nat| j < N ==> r[j] === Slot::Full(b[j])))
+{ open<[Slot<T>; N], [T; N]>(a) }
+
+"#,
+            "P0312",
+        ),
+        (
+            r#"use std::partial::{Slot, open};
+pub fn wrong<T: ?Discard, const N: usize, const M: usize>(a: [T; N]) -> [Slot<T>; M] {
+    open<[Slot<T>; M], [T; N]>(a)
+}
+"#,
+            "P0225",
+        ),
+        (
+            r#"use std::partial::open;
+pub union Slot<T: ?Discard> { Empty, Full(T) }
+pub fn wrong<T: ?Discard, const N: usize>(a: [T; N]) -> [Slot<T>; N] {
+    open<[Slot<T>; N], [T; N]>(a)
+}
+"#,
+            "P0225",
+        ),
+    ] {
+        w.write("convert.prvb", bad);
+        let out = w.run(&["check", "convert.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains(code), "{why}");
+    }
+}
+
+#[test]
 fn partial_values_require_a_whole_input_to_open() {
     let w = Workspace::new();
     let source = r#"use std::partial::{Partible, Partial};

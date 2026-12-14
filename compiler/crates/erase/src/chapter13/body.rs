@@ -88,6 +88,63 @@ fn runtime_position(rts: &[RTy], i: usize) -> usize {
     rts[..i].iter().filter(|t| t.is_runtime()).count()
 }
 
+/// Erase only the fresh temporary used to recheck a record's proof
+/// fields. The checker has already validated the reconstruction. With
+/// the exact same runtime fields in the same places and no intervening
+/// step, the old and new representations are identical. Mirrors
+/// `CoreSpec.Erase.repairRest`.
+fn repaired_record(s: &c::Stmt) -> Option<&c::Stmt> {
+    use c::Operand::{Copy, Move};
+    use c::Place::{Field, Loc};
+    use c::Stmt::{Assign, Clear, EndE, Var};
+
+    let Var { x, rest, .. } = s else { return None };
+    let Assign {
+        p: Loc { x: tmp },
+        r: c::RVal::Struct {
+            fields, logical, ..
+        },
+        rest,
+    } = rest.as_ref()
+    else {
+        return None;
+    };
+    let Clear {
+        p: Loc { x: root },
+        rest,
+    } = rest.as_ref()
+    else {
+        return None;
+    };
+    let Assign {
+        p: Loc { x: dst },
+        r:
+            c::RVal::Use {
+                o: Copy { p: Loc { x: src } } | Move { p: Loc { x: src } },
+            },
+        rest,
+    } = rest.as_ref()
+    else {
+        return None;
+    };
+    let EndE { x: last, rest } = rest.as_ref() else {
+        return None;
+    };
+    (x == tmp
+        && x == last
+        && x == src
+        && x != root
+        && root == dst
+        && !logical.is_empty()
+        && fields.iter().all(|(name, op)| match op {
+            Copy { p: Field { p, f } } | Move { p: Field { p, f } } => {
+                f == name && matches!(p.as_ref(), Loc { x } if x == root)
+            }
+            _ => false,
+        }))
+    .then_some(rest.as_ref())
+}
+
 impl Fx<'_, '_> {
     fn emit(&mut self, s: Stmt) -> StmtId {
         self.stmts.push(s);
@@ -1122,6 +1179,7 @@ impl Fx<'_, '_> {
     fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
         Ok(match r {
             c::RVal::AnyMk { .. } => return Err(unsupported("a trait value")),
+            c::RVal::SlotArray { o, .. } => self.operand(o)?.map(Value::SlotArray),
             c::RVal::Use { o } => self.operand(o)?.map(Value::Use),
             c::RVal::Call { f, args, .. } => match self.call(f, args)? {
                 Some(v) => Some(v),
@@ -1342,6 +1400,10 @@ impl Fx<'_, '_> {
         let mut out: Vec<StmtId> = vec![];
         let mut n = 0;
         loop {
+            if let Some(rest) = repaired_record(s) {
+                (s, n) = (rest, n + 5);
+                continue;
+            }
             match self.step(s, &mut out) {
                 Ok(Some(rest)) => {
                     if self.shared.is_some()
@@ -2156,4 +2218,84 @@ pub(crate) fn constant(c: &Const) -> Result<Operand> {
         // Checked Core holds text only as a static's initializer.
         Const::Str { .. } => return Err(unsupported("a string constant as an operand")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{c, repaired_record};
+    use c::Stmt::{Assign, Clear, EndE, Ret, Var};
+    use proverb_store::terms::Store;
+
+    #[test]
+    fn proof_only_repair_requires_the_exact_fields_and_temporary() {
+        let mut store = Store::new();
+        let proof = c::terms::mk::var(&mut store, "evidence");
+        let local = |x: &str| c::Place::Loc { x: x.into() };
+        let field = |x: &str, f: &str| c::Place::Field {
+            p: Box::new(local(x)),
+            f: f.into(),
+        };
+        let temp_ty = c::Ty::Named {
+            name: "Pair".into(),
+            args: vec![],
+            indices: vec![],
+        };
+        let reconstruction = |root, first, second, last: &str| {
+            let tail = Ret {
+                o: c::Operand::Const { c: c::Const::Unit },
+                gives: vec![],
+            };
+            let end = EndE {
+                x: last.into(),
+                rest: Box::new(tail),
+            };
+            let put = Assign {
+                p: local("a"),
+                r: c::RVal::Use {
+                    o: c::Operand::Move { p: local("tmp") },
+                },
+                rest: Box::new(end),
+            };
+            let clear = Clear {
+                p: local("a"),
+                rest: Box::new(put),
+            };
+            let pack = Assign {
+                p: local("tmp"),
+                r: c::RVal::Struct {
+                    ty: temp_ty.clone(),
+                    fields: vec![
+                        (
+                            "x".into(),
+                            c::Operand::Copy {
+                                p: field(root, first),
+                            },
+                        ),
+                        (
+                            "y".into(),
+                            c::Operand::Move {
+                                p: field(root, second),
+                            },
+                        ),
+                    ],
+                    logical: vec![("invariant".into(), proof)],
+                },
+                rest: Box::new(clear),
+            };
+            Var {
+                x: "tmp".into(),
+                ty: temp_ty.clone(),
+                rest: Box::new(pack),
+            }
+        };
+        let good = reconstruction("a", "x", "y", "tmp");
+        assert!(matches!(repaired_record(&good), Some(Ret { .. })));
+        for bad in [
+            reconstruction("a", "y", "x", "tmp"),
+            reconstruction("b", "x", "y", "tmp"),
+            reconstruction("a", "x", "y", "a"),
+        ] {
+            assert!(repaired_record(&bad).is_none());
+        }
+    }
 }

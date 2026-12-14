@@ -140,6 +140,7 @@ impl Emit<'_> {
             Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o) => {
                 self.operand(o)
             }
+            Value::SlotArray(_) => unreachable!("a slot conversion is emitted at its assignment"),
             Value::ArrayRepeat(_) => unreachable!("repetition is emitted at its assignment"),
             Value::Array(os) => format!(
                 "{{ .data = {{{}}} }}",
@@ -366,6 +367,10 @@ impl Emit<'_> {
                     if matches!(v, Value::Call(..) | Value::CallPtr(..)) {
                         self.line(format!("{};", self.value(v)));
                     }
+                } else if let Value::SlotArray(o) = v {
+                    let dst = self.place(p);
+                    let src = self.operand(o);
+                    self.line(format!("memmove(&({dst}), &({src}), sizeof({dst}));"));
                 } else if let Value::ArrayRepeat(o) = v {
                     let Type::Array(t, n) = self.p.types[self.p.place_ty(self.f, p).0] else {
                         unreachable!()

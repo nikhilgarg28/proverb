@@ -221,6 +221,10 @@ construct the two whole records and use the same subtraction.
 The three associated type cases pass an opaque pair through generic
 functions constrained by `T: Partible<Partial = Slot<T>>`. Each side
 passes its result by value to the same consumer.
+The three symbolic cases check the conversion at `T: ?Discard` and
+`const N: usize` before specializing the caller to two `u32` values.
+Opening and finishing use separate functions. A third function checks
+the round trip without an intermediate function contract.
 
 The script compares the exact bytes within each ELF symbol, excluding
 alignment between functions. For Cranelift it follows the export wrapper
@@ -255,6 +259,9 @@ leaf case.
 | Associated type round trip | 32 + 79 | 10 |
 | Open through an associated type | 32 + 79 | 10 |
 | Finish through an associated type | 32 + 79 | 10 |
+| Symbolic length round trip | 32 + 71 | 9 |
+| Open at symbolic length | 32 + 72 | 9 |
+| Finish at symbolic length | 25 + 64 | 9 |
 
 At `e98af114` the Cranelift finish and round trip each used 89 bytes
 in the body against 79 in the direct version. The nested call allocated

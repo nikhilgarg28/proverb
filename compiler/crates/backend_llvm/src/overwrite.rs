@@ -62,7 +62,8 @@ fn direct(s: &Stmt) -> bool {
     match s {
         Stmt::Assign(
             _,
-            Value::Use(_)
+            Value::SlotArray(_)
+            | Value::Use(_)
             | Value::ArrayRepeat(_)
             | Value::Prim(..)
             | Value::Convert(..)

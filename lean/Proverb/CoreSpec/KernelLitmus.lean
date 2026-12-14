@@ -2496,7 +2496,18 @@ def unionCases : List TraitCase :=
       needs := [{ name := "h", ty := slotIs (.var "T") (v "s") "Full" }], ret := .owned (.param "T") }
   let case_ (name : String) (decl : EnumDecl) (sig : Sig) (body : S) (expect : String) : TraitCase :=
     { name, enums := [decl], fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], sig, body, expect }
-  [ case_ "a union's variant fixed by select, its payload read" (slotDecl true) (readSig "Full")
+  let roundTrip (name h expect : String) : TraitCase :=
+    let a := CTy.array u32 (.lit 2)
+    let slots := CTy.array (slot u32) (.lit 2)
+    let out : S := .ret (.copy (.elem (loc "r") (ixc 1) (embed (numeralLe 2 2)))) []
+    let finish : S := .var "r" a (.assign (loc "r")
+      (.slotArray (.move (loc "s")) a (some (v h))) out)
+    let body := withArray 2 (.array u32 [u32c 7, u32c 12]) (.var "s" slots
+      (.assign (loc "s") (.slotArray (.copy (loc "a")) slots none) finish))
+    case_ name (slotDecl true) { ret := .owned u32 } body expect
+  [ roundTrip "slot array conversion preserves element order" "%1" "ok",
+    roundTrip "slot array conversion needs fullness evidence" "%2" "core.check.select",
+    case_ "a union's variant fixed by select, its payload read" (slotDecl true) (readSig "Full")
       (.select (loc "s") "Full" (v "h") read) "ok",
     case_ "a union's payload read with no variant fixed" (slotDecl true) (readSig "Full") read
       "core.check.select",

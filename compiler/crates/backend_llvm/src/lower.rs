@@ -357,6 +357,10 @@ impl Lower<'_> {
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
         match v {
+            Value::SlotArray(o) => Val {
+                ty: expected,
+                v: self.operand(o).v,
+            },
             Value::Use(o) => self.operand(o),
             Value::CharConversion(o) | Value::FloatBitConversion(o) => Val {
                 ty: expected,

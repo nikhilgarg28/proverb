@@ -83,7 +83,7 @@ conversion. The caller cannot supply a representation witness.
 - [x] Carry const usize lengths through Chapter 13 checking and erasure.
   Exercise forwarding, aliases, records, repetition, array length and
   length terms in contracts and runtime expressions.
-- [ ] Convert a full array of slots at symbolic capacity and recover
+- [x] Convert a full array of slots at symbolic capacity and recover
   each exact payload. Test empty, incorrect and stale proofs and compare
   isolated open, finish and round trips against direct array moves.
 - [x] Prove reads at a written index and preservation at a distinct
@@ -447,3 +447,19 @@ apply to materialized arrays. This covers literals and const usize
 binders. It does not add arbitrary const arithmetic in types. Generic
 conversion, construction with a cursor and the native cost checks are
 tracked separately above.
+
+
+A single array of standard slots now opens and finishes at symbolic
+capacity. The kernel records both the tag and the exact payload at every
+index and checks the full prefix against the current snapshot. Opening
+and finishing each prove the source-level element relation. The new
+driver test covers zero length, two linear tickets, and a 2,048-element
+edit. All three release backends returned 12. Missing evidence, a stale
+snapshot, another array's payload, unequal lengths and a lookalike
+union fail. The Lean exporter supplies both a positive round trip and a
+rejection for using the payload equation as a tag proof.
+
+The [object comparison](../perf/partial/forward.py) now checks 22
+control pairs per native backend. The new functions convert an array at
+symbolic length and specialize at two elements. These comparisons cover
+specialized code and leave shared generic bodies on the checklist.

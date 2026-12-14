@@ -200,6 +200,7 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
                 Stmt::Ret { o, .. } => address(o),
                 Stmt::Assign { r, .. } => match r {
                     RVal::Use { o }
+                    | RVal::SlotArray { o, .. }
                     | RVal::Repeated { o, .. }
                     | RVal::Replace { o, .. }
                     | RVal::AnyMk { o, .. } => address(o),
