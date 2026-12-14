@@ -1,8 +1,7 @@
 //! Check the actual source-to-C ABI, including trusted imports.
-#[path = "common/checked.rs"]
-mod checked;
 use proverb_erase::chapter13::{Erasure, Foreign, Specialization};
 use proverb_target::Target;
+use proverb_testkit::checked;
 use proverb_testkit::{run_c, run_c_with_objects, test_options};
 use std::fmt::Write;
 

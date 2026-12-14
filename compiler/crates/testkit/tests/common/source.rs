@@ -2,8 +2,8 @@
 //! erasure as the compiler. The observation harness also reads wide
 //! integers, which are outside the host executable ABI.
 use proverb_erase::chapter13::{Specialization, erase_with};
-mod checked;
 use proverb_target::Target;
+use proverb_testkit::checked;
 
 /// Check once. Exercise the two extreme representation choices on exactly
 /// the same proofs and types.
