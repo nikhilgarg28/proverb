@@ -509,6 +509,14 @@ inductive Releases : State Tm LT → String → List String → State Tm LT → 
       S.lookup x = some l → l.content = .whole t →
       Writes K D (S.dropHold x) rp (.whole t) S1 →
       Releases S x [] S1
+  | view {S S1 S2 S3 x h rp l t A r u e full exact} :
+      h ∈ S.holds → h.name = x → h.kind = .view A → h.held = [(rp, .mut)] → Free S x h →
+      S.lookup x = some l → l.content = .whole t →
+      D.slotView A l.ty (K.var r) t = some (full, exact) →
+      S.fresh r → S1 = S.addLogic [(r, K.snap A)] →
+      S1.fresh u → S2 = S1.addLogic [(u, full)] → S2.fresh e →
+      Writes K D ((S2.addLogic [(e, exact)]).dropHold x) rp (.whole (K.var r)) S3 →
+      Releases S x [] S3
   | accessor {S S1 S2 x h l σ σ' finals ws res ts zs} :
       h ∈ S.holds → h.name = x → h.kind = .accessor σ finals ws res → Free S x h →
       S.lookup x = some l → YieldedWhole l.content ts →
@@ -622,6 +630,7 @@ inductive ErasedBody : Stmt Tm LT → Prop
   | endE {x s} : ErasedBody s → ErasedBody (.endE x s)
   | clear {p s} : p.noStatic = true → ErasedBody s → ErasedBody (.clear p s)
   | hold {x e p us s} : p.noStatic = true → ErasedBody s → ErasedBody (.hold x e p us s)
+  | view {x e p T h us s} : p.noStatic = true → ErasedBody s → ErasedBody (.view x e p T h us s)
   | release {x zs s} : ErasedBody s → ErasedBody (.release x zs s)
 
 /-- The signature of an erased function (`fn.erase.signature`): runtime
@@ -638,7 +647,7 @@ def ErasedSig (fs : FnSig Tm LT) : Prop :=
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
   | .repack _ _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
-  | .hold _ _ _ _ s | .release _ _ s =>
+  | .hold _ _ _ _ s | .view _ _ _ _ _ _ s | .release _ _ s =>
     s.callees
   | .assign _ (.call f ..) s => f.callee :: s.callees
   | .assign _ _ s => s.callees
@@ -658,7 +667,7 @@ declarations answer for as for its own type parameters (`Decls`,
 partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
   | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
   | .repack _ _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
-  | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
+  | .hold _ _ _ _ s | .view _ _ _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.openedScope
   | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => b.openedScope ++ s.openedScope
@@ -1126,6 +1135,20 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
           locals := S.locals ++ [(x, { ty := T, access := .lent ex, content := .whole t })]
           holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s →
       Checks J S (.hold x ex p us s)
+  /-- A view borrows the same path, with all tag evidence checked
+  before the payload snapshot becomes available. -/
+  | view {J S S1 S2 x ex p rp A t B pr us r h e full exact s} :
+      PlaceOk K D S p rp A (.whole t) → (ex = true → S.exclusive rp) →
+      ApartFrom K S.logic (rp, modeOf ex) S.held us [] →
+      D.slotView A B t (K.var r) = some (full, exact) → K.hasType S.logic pr full →
+      S.fresh r → S1 = S.addLogic [(r, K.snap B)] →
+      S1.fresh h → S2 = S1.addLogic [(h, full)] → S2.fresh e →
+      (S2.addLogic [(e, exact)]).fresh x →
+      Checks J
+        { (S2.addLogic [(e, exact)]) with
+          locals := S.locals ++ [(x, { ty := B, access := .lent ex, content := .whole (K.var r) })]
+          holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)], kind := if ex then .view A else .path }] } s →
+      Checks J S (.view x ex p B pr us s)
   /-- `core.check.accessor`: the accessor is called as a call is, and its
   arguments stay held until the release. The entries of `gives` that do not
   mention `final` are bound now. -/

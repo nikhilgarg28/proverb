@@ -1510,6 +1510,25 @@ impl Fx<'_, '_> {
                     }
                     rest
                 }
+                c::Stmt::View {x,p,ty,rest,..} => {
+                    let b=self.close(ty);
+                    let bind=match self.place(p)? {
+                        PlaceL::Whole(path,t)=>{
+                            let rt=self.rty(&t)?;
+                            let src=self.address_of(path,rt);
+                            let rt=self.rty(&b)?;
+                            let dest=self.temp(RTy::Ptr(Box::new(rt)));
+                            self.emit(Stmt::Assign(Place::local(dest),Value::SlotArray(Operand::Read(src))));
+                            Bind::Place(Place::local(dest).deref(),b)
+                        }
+                        PlaceL::Dyn(l,_)=>Bind::Dyn(l,b),
+                        PlaceL::Erased(_)=>Bind::Erased(b),
+                        _=>return Err(unsupported("view of a split place"))
+                    };
+                    self.names.insert(x.clone(),bind);
+                    self.flush(start,out);
+                    rest
+                }
                 c::Stmt::Hold { x, p, rest, .. } => {
                     self.hold(x, p)?;
                     self.flush(start, out);

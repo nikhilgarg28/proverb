@@ -1832,7 +1832,7 @@ impl Fx<'_, '_> {
     }
 
     /// `&p` for a concrete local place, as a typed pointer.
-    fn address_of(&mut self, p: Place, rt: RTy) -> Place {
+    pub(super) fn address_of(&mut self, p: Place, rt: RTy) -> Place {
         let tmp = self.temp(RTy::Ptr(Box::new(rt)));
         self.emit(Stmt::Assign(Place::local(tmp), Value::Address(p)));
         Place::local(tmp)
@@ -2498,6 +2498,7 @@ fn body_targets<'s>(st: &'s c::Stmt, out: &mut Vec<&'s c::Target>) {
         | S::EndE { rest, .. }
         | S::Clear { rest, .. }
         | S::Hold { rest, .. }
+        | S::View { rest, .. }
         | S::Release { rest, .. }
         | S::OpenAny { body: rest, .. }
         | S::AnyHold { rest, .. } => body_targets(rest, out),

@@ -415,6 +415,7 @@ structure Decls (Tm LT : Type) where
   /-- Check the pair and compute fullness and exact pointwise contents.
   Neither proposition can be supplied by the caller. -/
   partible : CTy Tm LT → CTy Tm LT → Tm → Tm → Option (LT × LT) := fun _ _ _ _ => none
+  slotView : CTy Tm LT → CTy Tm LT → Tm → Tm → Option (LT × LT) := fun _ _ _ _ => none
   slotArray : CTy Tm LT → CTy Tm LT → Tm → Tm → Option (LT × LT) := fun _ _ _ _ => none
   emptyArray : List (String × LT) → CTy Tm LT → Tm → Prop := fun _ _ _ => False
   /-- `drop` exists for the type (`core.ctx.drop`). -/
@@ -628,6 +629,8 @@ final-content variable of each argument passed by `&mut`
 (`core.check.accessor`). -/
 inductive HoldKind (Tm LT : Type) where
   | path
+  /-- The representation to restore on release of an exclusive view. -/
+  | view (source : CTy Tm LT)
   | accessor (σ : Inst Tm LT) (finals : List (String × LT)) (writes : List (RPlace Tm × Tm))
       (result : String)
 

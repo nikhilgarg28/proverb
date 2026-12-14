@@ -2530,6 +2530,36 @@ def partibleRoundTrip (name h expect : String) : TraitCase :=
     fns := [("convert", sig)], bodies := [("convert", convert)]
     sig := {ret := .owned u32}, body := call }
 
+/-- Read back an array field after replacing the record through its
+view. An unrelated record with the same fields has no such authority. -/
+def recordView (name : String) (designated : Bool) (h expect : String) : TraitCase :=
+  let d := {slotDecl true with name := "std::partial::Slot"}
+  let tr : TraitDecl :=
+    { name := partibleTrait, assocs := ["Partial"]
+      interface := .lam (.sort 1) (.lam (.sort 1) boolTy) }
+  let a := CTy.array u32 (.lit 2)
+  let slots := CTy.array (.named d.name [u32] []) (.lit 2)
+  let stage : StructDecl := {name := "Stage", fields := [("row",slots)], plain := true}
+  let whole : StructDecl := {name := "Whole", fields := [("row",a)], plain := true}
+  let s : Ty := .named "Stage" [] []
+  let t : Ty := .named "Whole" [] []
+  let i : Impl :=
+    { ty := t, trait := partibleTrait, witness := star, assocTys := [("Partial",s)] }
+  let read : S := .var "out" u32 (.assign (loc "out") (.use (.copy
+    (.elem (.field (loc "q") "row") (ixc 1) (embed (numeralLe 2 2)))))
+    (.release "q" [] (.ret (.copy (loc "out")) [])))
+  let again := Stmt.view "q" false (loc "p") t (v h) [] read
+  let write := Stmt.clear (loc "b") (.assign (loc "b")
+    (.struct t [("row",.copy (loc "new"))] []) (.release "b" [] again))
+  let view := Stmt.view "b" true (loc "p") t (v "%1") [] write
+  let init := Stmt.var "p" s (.assign (loc "p") (.struct s [("row",.move (loc "slots"))] []) view)
+  let body := withArray 2 (.array u32 [u32c 7, u32c 8]) (.var "slots" slots
+    (.assign (loc "slots") (.slotArray (.copy (loc "a")) slots none)
+      (.var "new" a (.assign (loc "new") (.array u32 [u32c 3, u32c 12]) init))))
+  { name, expect, traits := [tr], enums := [d], structs := [stage, whole]
+    impls := if designated then [i] else []
+    sig := {ret := .owned u32}, body }
+
 def unionCases : List TraitCase :=
   let readSig (want : String) : Sig :=
     { params := [("s", .val, slot .bool)], needs := [{ name := "h", ty := slotIs boolTy (v "s") want }]
@@ -2550,7 +2580,30 @@ def unionCases : List TraitCase :=
     let body := withArray 2 (.array u32 [u32c 7, u32c 12]) (.var "s" slots
       (.assign (loc "s") (.slotArray (.copy (loc "a")) slots none) finish))
     case_ name (slotDecl true) { ret := .owned u32 } body expect
-  [ partibleRoundTrip "abstract conversion keeps the payload" "%1" "ok",
+  let loan (name : String) (ex : Bool) (h : String) (conflict : Bool) (expect : String) : TraitCase :=
+    let a := CTy.array u32 (.lit 2)
+    let slots := CTy.array (slot u32) (.lit 2)
+    let elt := fun x => Place.elem (loc x) (ixc 1) (embed (numeralLe 2 2))
+    let finish : S := .var "r" a (.assign (loc "r")
+      (.slotArray (.move (loc "s")) a (some (v (if ex then "%7" else "%1"))))
+      (.ret (.copy (elt "r")) []))
+    let release := Stmt.release "b" [] finish
+    let body : S :=
+      if conflict then .hold "other" true (loc "s") [] (.release "other" [] release)
+      else if ex then .clear (loc "b") (.assign (loc "b") (.array u32 [u32c 7, u32c 12]) release)
+      else .var "v" u32 (.assign (loc "v") (.use (.copy (elt "b"))) (.release "b" [] (.ret (.copy (loc "v")) [])))
+    let prog := withArray 2 (.array u32 [u32c 7, u32c 8]) (.var "s" slots
+      (.assign (loc "s") (.slotArray (.copy (loc "a")) slots none)
+        (.view "b" ex (loc "s") a (v h) [] body)))
+    case_ name (slotDecl true) { ret := .owned u32 } prog expect
+  [ recordView "record view restores the final field" true "%7" "ok",
+    recordView "record view rejects a lookalike" false "%7" "core.check.select",
+    recordView "record view rejects stale fullness" true "%1" "core.check.select",
+    loan "mutable array view restores the changed payload" true "%1" false "ok",
+    loan "shared array view reads the original payload" false "%1" false "ok",
+    loan "array view requires fullness" true "%2" false "core.check.select",
+    loan "array view excludes a competing hold" false "%1" true "core.check.apart",
+    partibleRoundTrip "abstract conversion keeps the payload" "%1" "ok",
     partibleRoundTrip "abstract conversion requires fullness" "%2" "core.check.select",
     roundTrip "slot array conversion preserves element order" "%1" "ok",
     roundTrip "slot array conversion needs fullness evidence" "%2" "core.check.select",

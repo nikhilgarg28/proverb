@@ -114,6 +114,9 @@ pub struct Env {
     /// Only the standard slot has the empty-constructor repetition rule.
     #[serde(default)]
     pub slot_type: Option<String>,
+    /// The standard same-mode slot accessors.
+    #[serde(default)]
+    pub slot_views: LayeredSet<String>,
     /// The accessors, by path: a call of one is a hold
     /// (`elab.accessor-extent`).
     #[serde(default)]
@@ -408,6 +411,7 @@ impl Env {
             accessor_finals: LayeredMap::new(),
             abort_fns: LayeredSet::new(),
             slot_type: None,
+            slot_views: LayeredSet::new(),
             accessors: LayeredSet::new(),
             tuple_accessors: LayeredSet::new(),
             unreachable_fns: LayeredSet::new(),
@@ -459,6 +463,12 @@ impl Env {
             if let t::DeclKind::Fn(f) = &d.kind
                 && f.ret_mode != t::Mode::Val
             {
+                if matches!(
+                    f.attrs.lang.as_deref(),
+                    Some("partial.get" | "partial.get_mut")
+                ) {
+                    env.slot_views.insert(path.clone());
+                }
                 env.accessors.insert(path.clone());
                 if !f.ret_places.is_empty() {
                     env.tuple_accessors.insert(path.clone());
@@ -3269,7 +3279,11 @@ impl Types<'_> {
                 if f.body.is_some()
                     && matches!(
                         item.as_str(),
-                        "partial.open" | "partial.finish" | "partial.identity"
+                        "partial.open"
+                            | "partial.finish"
+                            | "partial.identity"
+                            | "partial.get"
+                            | "partial.get_mut"
                     ) =>
             {
                 None
@@ -3740,6 +3754,13 @@ enum Frame {
         exclusive: bool,
         p: c::Place,
     },
+    View {
+        x: String,
+        exclusive: bool,
+        p: c::Place,
+        ty: c::Ty,
+        proof: c::Tm,
+    },
     /// `hold x = f(args; ts) -> (ys)` (`core.check.accessor`): the place
     /// an accessor yields, held until `release x`.
     HoldCall {
@@ -3894,6 +3915,25 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                         x,
                         exclusive,
                         p,
+                        apart: vec![],
+                        rest,
+                    },
+                    vec![],
+                    chain,
+                ),
+                Frame::View {
+                    x,
+                    exclusive,
+                    p,
+                    ty,
+                    proof,
+                } => (
+                    c::Stmt::View {
+                        x,
+                        exclusive,
+                        p,
+                        ty,
+                        proof,
                         apart: vec![],
                         rest,
                     },
@@ -4701,6 +4741,34 @@ impl<'a> Body<'a> {
         if self.tys.d.ty(e.ty) == &t::Ty::Never {
             return unsupported(e.node, "an accessor that does not return");
         }
+        if self
+            .tys
+            .env
+            .slot_views
+            .contains(&self.tys.path(callee.item))
+            && let [arg] = args
+            && !matches!(self.ty(arg)?,c::Ty::Named{ref name,..} if self.tys.env.slot_type.as_ref()==Some(name))
+        {
+            let ty = self.ty(e)?;
+            let (p, exclusive) = match self.args(args)?.as_slice() {
+                [c::Arg::Mut { p }] => (p.clone(), true),
+                [c::Arg::Shr { p }] => (p.clone(), false),
+                _ => return unsupported(e.node, "a slot view without a borrowed place"),
+            };
+            let id = self.next_id;
+            self.next_id += 1;
+            let proof = self.id(&c::TmTree::Hole { id });
+            let x = self.fresh(&HELD[1..]);
+            self.push(Frame::View {
+                x: x.clone(),
+                exclusive,
+                p,
+                ty,
+                proof,
+            });
+            self.holds.push(x.clone());
+            return Ok(c::Place::Loc { x });
+        }
         let indices = self.call_indices(e.node, callee, args)?;
         let f = self.target_at(e.node, callee, indices)?;
         let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
@@ -4755,14 +4823,8 @@ impl<'a> Body<'a> {
         self.push(Frame::Release { x, binds });
     }
 
-    /// The value of the place `place`, reached through accessor calls,
-    /// copied into a temporary while they are held, then each released,
-    /// innermost first (`elab.accessor-extent`): the read is the smallest
-    /// statement that uses the place.
-    /// `p = v` where `p` is reached through an accessor call
-    /// (`fn.accessor`): the value is written to the place the accessor
-    /// yields, which is released after. Only a type with nothing to drop
-    /// in the yielded place, so far.
+    /// Hold the source until the assignment has finished. Projected
+    /// parts stay whole, as when assigning through an element path.
     fn assign_through_accessor(
         &mut self,
         e: &t::Expr,
@@ -4771,21 +4833,20 @@ impl<'a> Body<'a> {
         dest: Dest,
     ) -> R<()> {
         let ty = self.ty(place)?;
-        if !self.plain(&ty) {
-            return unsupported(
-                e.node,
-                "an assignment through an accessor's place, of a type with something to drop",
-            );
-        }
         let depth = self.holds.len();
         let p = self.place(place)?;
         let o = self.operand(value)?;
         if self.ended() {
             return Ok(());
         }
-        // the old value has nothing to drop: it is cleared, then written
-        self.push(Frame::Clear { p: p.clone() });
-        self.write_at(e.node, p, c::RVal::Use { o });
+        if matches!(p, c::Place::Loc { .. }) && self.plain(&ty) {
+            self.push(Frame::Clear { p: p.clone() });
+            self.write_at(e.node, p, c::RVal::Use { o });
+        } else {
+            // A field of a whole value or an element cannot be cleared.
+            // Replace yields the old value and checks its cleanup.
+            self.replace_operand(e, place, p, o, Dest::Discard)?;
+        }
         while self.holds.len() > depth {
             let h = self.holds.pop().expect("a hold above the depth");
             self.release_accessor(h);
@@ -4794,6 +4855,7 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// Copy the value before releasing each enclosing accessor.
     fn read_held(&mut self, e: &t::Expr, mode: t::UseMode, place: &t::Expr) -> R<c::Operand> {
         if mode == t::UseMode::Move {
             return unsupported(e.node, "a move out of the place an accessor yields");

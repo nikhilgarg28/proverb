@@ -6871,6 +6871,301 @@ fn main() -> u32 { let answer = through(Opaque { x: 27u32 }); answer.x }
 }
 
 #[test]
+fn partial_values_full_views_restore_the_final_payload_and_same_storage() {
+    let w = Workspace::new();
+    for program in [
+        r#"
+use std::partial::{Slot, get, get_mut, open, finish};
+fn change(s: &mut [Slot<u32>; 2])
+    needs(@(forall |j: Nat| j < 2 ==> matches!(s[j], Slot::Full(_))))
+    gives(@(forall |j: Nat| j < 2 ==> matches!(final!(s)[j], Slot::Full(_))),
+          @(final!(s)[1] === Slot::Full(12)))
+{
+    let x = get<[Slot<u32>; 2], [u32; 2]>(&s)[0];
+    get_mut<[Slot<u32>; 2], [u32; 2]>(&mut s) = [x,12];
+}
+fn main() -> u32 {
+    let mut s = open<[Slot<u32>; 2], [u32; 2]>([7,8]);
+    change(&mut s);
+    let a = finish<[Slot<u32>; 2], [u32; 2]>(s);
+    a[1]
+}
+"#,
+        r#"
+use std::partial::{Slot, Partible, Partial, get, get_mut};
+#[derive(Partible)]
+pub struct Pair { pub x: u32, pub y: u32 }
+
+fn change(s: &mut Partial<Pair>)
+    needs(@(matches!(s.x, Slot::Full(_))), @(matches!(s.y, Slot::Full(_))))
+    gives(@(matches!(final!(s).x, Slot::Full(_))), @(matches!(final!(s).y, Slot::Full(_))),
+          @(final!(s).y === Slot::Full(12)))
+{
+    get_mut<Partial<Pair>, Pair>(&mut s).y = 12;
+}
+fn main() -> u32 {
+    let mut s = Pair { x: 7, y: 1 }.open();
+    change(&mut s);
+    get<Partial<Pair>, Pair>(&s).y
+}
+"#,
+        r#"
+use std::partial::{Partible, Partial, get, get_mut};
+#[derive(Partible)]
+pub struct Pair<T> { pub x: T, pub y: T }
+#[derive(Partible)]
+pub struct Line<T> { pub a: Pair<T>, pub b: Pair<T> }
+fn main() -> u32 {
+    let mut s = Line { a: Pair { x: 5u32, y: 3u32 }, b: Pair { x: 8u32, y: 4u32 } }.open();
+    let a = get<Partial<Line<u32>>, Line<u32>>(&s).b.x;
+    get_mut<Partial<Line<u32>>, Line<u32>>(&mut s).a.y = a;
+    let r = s.finish();
+    r.a.y.wrapping_add(r.b.y)
+}
+"#,
+        r#"
+use std::partial::{Slot, get, get_mut};
+type A = (Slot<u32>, Slot<u32>);
+type B = (u32, u32);
+fn main() -> u32 {
+    let mut s = (Slot::Full(7u32),Slot::Full(5u32));
+    let _a = get<A, B>(&s).0;
+    get_mut<A, B>(&mut s).1 = 12;
+    s.1.get()
+}
+"#,
+        r#"
+use std::partial::{Slot, get, get_mut};
+fn main() -> u32 {
+    let mut s = [Slot::Full(7u32); 2];
+    get_mut<[Slot<u32>; 2], [u32; 2]>(&mut s)[0] = 12;
+    get<[Slot<u32>; 2], [u32; 2]>(&s)[0]
+}
+"#,
+        r#"
+use std::partial::{Slot, get_mut, get, open, finish};
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+fn demo<T: ?Discard, const N: usize>(a: [T; N]) -> [T; N] {
+    let mut s = open<[Slot<T>; N], [T; N]>(a);
+    { let _p = &get<[Slot<T>; N], [T; N]>(&s); }
+    { let _p = &mut get_mut<[Slot<T>; N], [T; N]>(&mut s); }
+    finish<[Slot<T>; N], [T; N]>(s)
+}
+fn main() -> u32 {
+    let t = demo([Ticket { x: 12u32 }]);
+    let mut s = open<[Slot<Ticket>; 1], [Ticket; 1]>(t);
+    let Ticket { x } = s[0].take();
+    x
+}
+"#,
+        r#"
+use std::partial::{Slot, get_mut, get, open, finish};
+fn demo<T: ?Discard, const N: usize>(a: [T; N]) -> [T; N] {
+    let mut s = open<[Slot<T>; N], [T; N]>(a);
+    { let _p = &get<[Slot<T>; N], [T; N]>(&s); }
+    { let _p = &mut get_mut<[Slot<T>; N], [T; N]>(&mut s); }
+    finish<[Slot<T>; N], [T; N]>(s)
+}
+fn main() -> u32 {
+    let _t: [u32; 0] = demo([]);
+    12
+}
+"#,
+        r#"
+use std::partial::{Slot, get, get_mut};
+fn main() -> u32 {
+    let mut s = Slot::Full(7u32);
+    get_mut(&mut s) = 12;
+    get(&s)
+}
+"#,
+    ] {
+        w.write("borrow.prvb", program);
+        for profile in ["release", "dev"] {
+            for backend in ["llvm", "cranelift", "c"] {
+                success(w.run(&[
+                    "build",
+                    "borrow.prvb",
+                    "--chapter13",
+                    "--backend",
+                    backend,
+                    "--profile",
+                    profile,
+                    "-o",
+                    "borrow",
+                ]));
+                assert_eq!(
+                    Command::new(w.0.join("borrow")).status().unwrap().code(),
+                    Some(12),
+                    "{backend} {profile} {program}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn partial_values_full_views_require_the_right_pair_mode_and_snapshot() {
+    let w = Workspace::new();
+    for (program, code, detail) in [
+        (
+            r#"
+use std::partial::{Slot, get, get_mut, open, finish};
+fn change(s: &mut [Slot<u32>; 2])
+    needs(@(forall |j: Nat| j < 2 ==> matches!(s[j], Slot::Full(_))))
+    gives(@(forall |j: Nat| j < 2 ==> matches!(final!(s)[j], Slot::Full(_))),
+          @(final!(s)[1] === Slot::Full(11)))
+{
+    let x = get<[Slot<u32>; 2], [u32; 2]>(&s)[0];
+    get_mut<[Slot<u32>; 2], [u32; 2]>(&mut s) = [x,12];
+}
+fn main() -> u32 {
+    let mut s = open<[Slot<u32>; 2], [u32; 2]>([7,8]);
+    change(&mut s);
+    let a = finish<[Slot<u32>; 2], [u32; 2]>(s);
+    a[1]
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, Partible, Partial, get, get_mut};
+#[derive(Partible)]
+pub struct Pair { pub x: u32, pub y: u32 }
+
+fn change(s: &mut Partial<Pair>)
+    needs(@(matches!(s.x, Slot::Full(_))), @(matches!(s.y, Slot::Full(_))))
+    gives(@(matches!(final!(s).x, Slot::Full(_))), @(matches!(final!(s).y, Slot::Full(_))),
+          @(final!(s).y === Slot::Full(11)))
+{
+    { let b = &mut get_mut<Partial<Pair>, Pair>(&mut s); b.y = 12; }
+}
+fn main() -> u32 {
+    let mut s = Pair { x: 7, y: 1 }.open();
+    change(&mut s);
+    get<Partial<Pair>, Pair>(&s).y
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get};
+fn main() -> u32 {
+    let s: [Slot<u32>; 2] = [Slot::Empty; 2];
+    get<[Slot<u32>; 2], [u32; 2]>(&s)[0]
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Partible, Partial, get};
+#[derive(Partible)]
+pub struct Entry { pub x: u32, pub y: u32 }
+fn main() -> u32 {
+    let mut p = Entry::uninit();
+    p.x.write(3);
+    get<Partial<Entry>, Entry>(&p).x
+}
+"#,
+            "P0312",
+            "no fact",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get_mut};
+fn main() -> u32 {
+    let mut s = [Slot::Full(1u32); 2];
+    let b = &mut get_mut<[Slot<u32>; 2], [u32; 2]>(&mut s);
+    s[0].take();
+    b[0]
+}
+"#,
+            "P0307",
+            "held",
+        ),
+        (
+            r#"
+use std::partial::{Partible, Partial, get};
+#[derive(Partible)]
+pub struct Entry { pub x: u32, pub y: u32 }
+fn main() -> u32 {
+    let mut p = Entry {x: 4, y: 5}.open();
+    let alias = &get<Partial<Entry>, Entry>(&p);
+    let _x = p.x.take();
+    alias.x
+}
+"#,
+            "P0307",
+            "held",
+        ),
+        (
+            r#"
+use std::partial::{Slot, get_mut};
+fn main() -> u32 {
+    let mut s = [3u32; 2];
+    get_mut<[u32; 2], [Slot<u32>; 2]>(&mut s)
+    [1].get()
+}
+"#,
+            "P0225",
+            "these types do not form a checked view",
+        ),
+    ] {
+        w.write("invalid.prvb", program);
+        let out = w.run(&["check", "invalid.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success()
+                && why.contains(code)
+                && why.contains(detail)
+                && !why.contains("P0900"),
+            "{why}\n{program}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_full_views_preserve_the_defining_scope() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"sealed\"\n");
+    w.write(
+        "src/owner.prvb",
+        r#"
+use std::partial::Partible;
+#[derive(Partible)]
+pub struct Seal { key: u32 }
+"#,
+    );
+    w.write(
+        "src/main.prvb",
+        r#"
+mod owner;
+use std::partial::{Partial, get_mut};
+fn forge(x: &mut Partial<owner::Seal>, s: owner::Seal) {
+    get_mut<Partial<owner::Seal>, owner::Seal>(&mut x) = s;
+}
+"#,
+    );
+    let out = w.run(&["check", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success()
+            && why.contains("P0225")
+            && why.contains("visible here")
+            && !why.contains("P0900"),
+        "{why}"
+    );
+}
+
+#[test]
 fn partial_values_abstract_partible_converts_without_an_associated_equality() {
     let w = Workspace::new();
     let nested = r#"use std::partial::{Partible,Partial,Slot,open,finish};

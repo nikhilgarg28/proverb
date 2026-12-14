@@ -293,6 +293,7 @@ pub enum Value {
     Array(Vec<Operand>),
     /// Checked structural conversion of an array or a product. Source
     /// and result have identical field offsets, stride and alignment.
+    /// The pointer form only lends payloads from a full representation.
     SlotArray(Operand),
     ArrayRepeat(Operand),
     Range(Place, Index, Index),

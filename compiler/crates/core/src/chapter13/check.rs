@@ -2740,6 +2740,26 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 );
                 Ok(s.drop_hold(x))
             }
+            (HoldKind::View(a), [(rp, Mode::Mut)]) => {
+                need!(zs.is_empty(), Rule::CheckRelease, "a view binds nothing");
+                let Content::Whole(t) = l.content else {
+                    fail!(Rule::CheckRelease, "the view is not whole")
+                };
+                let r = self.fresh(&s)?;
+                let v = var(self.st, &r);
+                let Some((full, exact)) = self.k.slot_view(self.st, a, &l.ty, v, t) else {
+                    fail!(Rule::CheckRelease, "cannot restore the representation")
+                };
+                let s1 = s.add_logic([(r, self.k.snap(self.st, a))]);
+                let u = self.fresh(&s1)?;
+                let s2 = s1.add_logic([(u, full)]);
+                let e = self.fresh(&s2)?;
+                self.writes(
+                    s2.add_logic([(e, exact)]).drop_hold(x),
+                    rp,
+                    Content::Whole(v),
+                )
+            }
             (HoldKind::Path, [(rp, Mode::Mut)]) => {
                 need!(
                     zs.is_empty(),
@@ -2840,7 +2860,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let holds = s.holds.clone();
         for h in holds.iter().rev() {
             let zs = match &h.kind {
-                HoldKind::Path => vec![],
+                HoldKind::Path | HoldKind::View(_) => vec![],
                 HoldKind::Accessor { finals, .. } => self.fresh_names(&s, finals.len())?,
             };
             let s1 = self.releases(s, &h.name, &zs)?;
@@ -4212,7 +4232,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let s1 = self.writes(s, &rp, Content::Moved)?;
                 Ok(Some((s1, rest)))
             }
-            Stmt::Hold {
+            Stmt::View {
+                x,
+                exclusive,
+                p,
+                apart,
+                rest,
+                ..
+            }
+            | Stmt::Hold {
                 x,
                 exclusive,
                 p,
@@ -4240,8 +4268,35 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckApart,
                     "a proof is given for no pair"
                 );
-                need!(!s.has_name(x), Rule::CheckHold, "the name {x} is not fresh");
-                let mut s1 = s;
+                let mut hold = Hold::new(x.clone(), vec![(rp, mode_of(*exclusive))]);
+                let (t, v, mut s1) = if let Stmt::View { ty, proof, .. } = st {
+                    let r = self.fresh(&s)?;
+                    let y = var(self.st, &r);
+                    let Some((full, exact)) = k.slot_view(self.st, &t, ty, v, y) else {
+                        fail!(Rule::CheckSelect, "no checked view for these types")
+                    };
+                    let pr = self.term_here(&s, proof, &full)?;
+                    need!(
+                        k.has_type(self.st, &s.logic, &pr, &full),
+                        Rule::CheckSelect,
+                        "every slot must be full before borrowing"
+                    );
+                    let s1 = s.add_logic([(r, k.snap(self.st, ty))]);
+                    let h = self.fresh(&s1)?;
+                    let s2 = s1.add_logic([(h, full)]);
+                    let e = self.fresh(&s2)?;
+                    if *exclusive {
+                        hold.kind = HoldKind::View(t);
+                    }
+                    (ty.clone(), y, s2.add_logic([(e, exact)]))
+                } else {
+                    (t, v, s)
+                };
+                need!(
+                    !s1.has_name(x),
+                    Rule::CheckHold,
+                    "the name {x} is not fresh"
+                );
                 s1.locals.push((
                     x.clone(),
                     Local {
@@ -4250,8 +4305,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         content: Content::Whole(v),
                     },
                 ));
-                s1.holds
-                    .push(Hold::new(x.clone(), vec![(rp, mode_of(*exclusive))]));
+                s1.holds.push(hold);
                 Ok(Some((s1, rest)))
             }
             Stmt::HoldCall {

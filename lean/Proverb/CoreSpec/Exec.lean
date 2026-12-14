@@ -1160,7 +1160,7 @@ def yieldedWhole : Content Tm LT → Chk (List Tm)
   | .moved | .anyOpen .. => throw (err "core.check.release" "the yielded place is not whole")
 
 /-- `Releases`. The names `zs` are given for the hold of an accessor call. -/
-def releases (S : State Tm LT) (x : String) (zs : List String) : Chk (State Tm LT) := do
+def releases (S : State Tm LT) (x : String) (zs : List String) : M Tm LT (State Tm LT) := do
   let some h := S.holds.find? (·.name == x) | throw (err "core.check.release" s!"{x} is not a hold in force")
   need (S.held.all fun e => e.1.root != .loc x) (err "core.check.release" "a hold derived from this one is in force")
   need (!h.entered || h.exited) (err "core.check.enter.pinned" "the pinned permission has not been passed to exit")
@@ -1172,7 +1172,18 @@ def releases (S : State Tm LT) (x : String) (zs : List String) : Chk (State Tm L
   | .path, [(rp, .mut)] => do
     need zs.isEmpty (err "core.check.release" "the hold of a path binds nothing")
     let .whole t := l.content | throw (err "core.check.release" "the held place is not whole")
-    writes K D O (S.dropHold x) rp (.whole t)
+    liftM (writes K D O (S.dropHold x) rp (.whole t))
+  | .view A, [(rp, .mut)] => do
+    need zs.isEmpty (err "core.check.release" "a view binds nothing")
+    let .whole t := l.content | throw (err "core.check.release" "the view is not whole")
+    let r ← fresh S
+    let some (full, exact) := D.slotView A l.ty (K.var r) t
+      | throw (err "core.check.release" "cannot restore the representation")
+    let S1 := S.addLogic [(r, K.snap A)]
+    let u ← fresh S1
+    let S2 := S1.addLogic [(u, full)]
+    let e ← fresh S2
+    liftM (writes K D O ((S2.addLogic [(e, exact)]).dropHold x) rp (.whole (K.var r)))
   | .accessor σ finals ws res, _ => do
     let ts ← yieldedWhole l.content
     let S1 ← writesAll K D O (S.dropHold x) ws
@@ -1242,7 +1253,7 @@ def unwinds (S : State Tm LT) : M Tm LT (State Tm LT) := do
   S.holds.reverse.foldlM (init := S) fun S h => do
     let zs ←
       match h.kind with
-      | .path => pure []
+      | .path | .view _ => pure []
       | .accessor _ finals _ _ => freshNames K S finals.length
     let S1 ← releases K D O S h.name zs
     closeOpens K D O S1 (openCount S1)
@@ -1770,6 +1781,28 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       { S with
         locals := S.locals ++ [(x, { ty := T, access := .lent ex, content := .whole t })]
         holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s
+  | .view x ex p B pr us s => do
+    let (rp, A, c) ← place K D O S p
+    let .whole t := c | throw (err "core.check.hold" "the place is not whole")
+    need (!ex || !(rp.root matches .stat _)) (err "core.check.static" "a static is not held by &mut")
+    need (!ex || exclusive S rp) (err "core.check.hold" "a &mut view needs exclusive access")
+    let left ← apartFrom K O S (rp, modeOf ex) S.held us
+    need left.isEmpty (err "core.check.apart" "a proof is given for no pair")
+    let r ← fresh S
+    let some (full, exact) := D.slotView A B t (K.var r)
+      | throw (err "core.check.select" "no checked view for these types")
+    let pr ← termHere O S pr full
+    need (O.hasType S.logic pr full) (err "core.check.select" "every slot must be full before borrowing")
+    let S1 := S.addLogic [(r, K.snap B)]
+    let h ← fresh S1
+    let S2 := S1.addLogic [(h, full)]
+    let e ← fresh S2
+    let S3 := S2.addLogic [(e, exact)]
+    need (decide (x ∉ S3.names)) (err "core.check.hold" s!"the name {x} is not fresh")
+    inRest <| checkStmt sig J
+      { S3 with
+        locals := S.locals ++ [(x, { ty := B, access := .lent ex, content := .whole (K.var r) })]
+        holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)], kind := if ex then .view A else .path }] } s
   | .holdCall x f as ls ys us s => do
     let (fs, σ, S2, ws, used, pu) ← passes K D O S f as ls us
     need (!fs.scopeEnter && !fs.scopeExit) (err "core.check.enter" "a scope function is not called as an accessor")
@@ -1864,7 +1897,7 @@ partial def erasedBody : Stmt Tm LT → Chk Unit
   | .letE _ _ _ s | .endE _ s | .release _ _ s => erasedBody s
   | .clear p s => do noStatic p.noStatic; erasedBody s
   | .take _ p s | .put p _ s | .unpack p s | .destruct p s | .repack p _ s | .pack p _ s | .select p _ _ s
-  | .hold _ _ p _ s => do noStatic p.noStatic; erasedBody s
+  | .hold _ _ p _ s | .view _ _ p _ _ _ s => do noStatic p.noStatic; erasedBody s
   | .case o _ arms => do noStatic o.noStatic; for a in arms do erasedBody a.2.2
   | .selectVal o _ _ _ _ s => do noStatic o.noStatic; erasedBody s
   | .casePlace _ p _ arms => do noStatic p.noStatic; for a in arms do erasedBody a.2

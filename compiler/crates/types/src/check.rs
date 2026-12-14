@@ -6961,6 +6961,54 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }).then_some((x, y))
     }
 
+    /// A view must be legal for the whole nested pair in the caller's
+    /// scope, including private fields of zero size.
+    fn view_pair(&mut self, a: Ty, b: Ty, fuel: usize) -> bool {
+        let Some(fuel) = fuel.checked_sub(1) else {
+            return false;
+        };
+        let sigs = self.cx.sigs;
+        match (self.kind(a), self.kind(b)) {
+            (Kind::Adt(id, args), _) if self.cx.reader.std().is_lang(id, "slot") => {
+                self.tys.list(args) == [b]
+            }
+            (Kind::Array(x, Some(n)), Kind::Array(y, Some(m))) => {
+                n == m && self.view_pair(x, y, fuel)
+            }
+            (Kind::Tuple(xs), Kind::Tuple(ys)) => {
+                let xs = self.tys.list(xs).to_vec();
+                let ys = self.tys.list(ys).to_vec();
+                xs.len() == ys.len()
+                    && xs
+                        .into_iter()
+                        .zip(ys)
+                        .all(|(x, y)| self.view_pair(x, y, fuel))
+            }
+            (Kind::Adt(_, args), Kind::Adt(..)) => {
+                let Some((x, y)) = self.designated_partial(a, b) else {
+                    return false;
+                };
+                let (l, r) = (&sigs.adts[&x], &sigs.adts[&y]);
+                let args = self.tys.list(args).to_vec();
+                l.fields.len() == r.fields.len()
+                    && l.fields.iter().zip(&r.fields).all(|(f, g)| {
+                        if f.logical
+                            || g.logical
+                            || f.name != g.name
+                            || !self.visible(f.vis, l.file)
+                            || !self.visible(g.vis, r.file)
+                        {
+                            return false;
+                        }
+                        let x = self.tys.subst(f.ty, &args);
+                        let y = self.tys.subst(g.ty, &args);
+                        self.view_pair(x, y, fuel)
+                    })
+            }
+            _ => false,
+        }
+    }
+
     /// Infer payloads from both resolved types. A source spelling can
     /// request a checked template but cannot supply a structural witness.
     fn partial_arguments(
@@ -7074,7 +7122,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Option<Ty> {
         let reader = self.cx.reader;
         let opening = reader.std().is_lang(id, "partial.open");
-        if !opening && !reader.std().is_lang(id, "partial.finish") {
+        let view =
+            reader.std().is_lang(id, "partial.get") || reader.std().is_lang(id, "partial.get_mut");
+        if !opening && !view && !reader.std().is_lang(id, "partial.finish") {
             return None;
         }
         let mut types = written.children().filter(|t| !t.is_token());
@@ -7087,6 +7137,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let partial = self.projections_resolved(partial);
         let whole = self.projections_resolved(whole);
         let sigs = self.cx.sigs;
+        if view {
+            // Keep the standard accessor's parameter and result modes.
+            // Only the checked pointwise relation may change their types.
+            if let [arg] = args
+                && self.view_pair(partial, whole, 64)
+            {
+                let f = &sigs.fns[leaf.0 as usize];
+                let [p] = f.params.as_slice() else {
+                    return None;
+                };
+                self.check_parameter_argument(
+                    *arg,
+                    &f.name,
+                    (&p.name, p.mode, partial, p.span, f.file),
+                );
+                self.calls.push((n.index(), leaf, vec![whole]));
+                return Some(whole);
+            }
+            self.report(Diagnostic::new(codes::GENERIC_REQUIREMENT,
+                format!("cannot borrow `{}` through `{}`",b.text(self.text),a.text(self.text)),
+                written.span(),"these types do not form a checked view")
+                .help("borrow from a full Slot or a matching full companion whose fields are visible here"));
+            self.unchecked_args(args);
+            return Some(self.error_ty());
+        }
         if partial == whole {
             let identity = reader.std().lang_item("partial.identity")?;
             let &fid = sigs.fn_of_item.get(&identity)?;
@@ -7122,7 +7197,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && let Kind::Array(s, Some(capacity)) = self.kind(partial)
             && let Kind::Array(t, Some(m)) = self.kind(whole)
             && capacity == m
-            && !matches!(self.kind(capacity), Kind::ConstLen(0..=1024))
+            && (opening || !matches!(self.kind(capacity), Kind::ConstLen(0..=1024)))
             && let Kind::Adt(slot, payload) = self.kind(s)
             && reader.std().is_lang(slot, "slot")
             && self.tys.list(payload) == [t]

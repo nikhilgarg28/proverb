@@ -1011,8 +1011,8 @@ do not isolate the cost of proof search or measure cold builds.
 ## Shared bodies and live array copies
 
 Run `python3 perf/partial/placement.py /path/to/proverb` on x86-64 Linux
-with GNU binutils and a C compiler. It builds twelve objects and executes
-1,400 calls. Each entry must return the wrapping sum of two inputs, including
+with GNU binutils and a C compiler. It builds sixteen objects and executes
+2,000 calls. Each entry must return the wrapping sum of two inputs, including
 cases where the inputs differ. Collapsing two live arrays into one would
 return the new element twice.
 
@@ -1054,3 +1054,29 @@ bytes. The last two cases include creating or observing individual slots.
 Their frames are 80 and 96 bytes respectively. No conversion call survives
 in the release implementations. These sizes measure generated code, not
 elapsed execution time.
+
+
+## Borrowing full storage
+
+[The loan cases](borrowed.prvb) add a shared record read, a record
+update and an array update to `placement.py`. Each has a whole-value
+control with the same borrow scope and arithmetic. The updates read the
+original storage after releasing the loan. An implementation that writes
+only to a temporary gets the wrong answer.
+
+The table gives release instruction bytes on x86-64 Linux. Both versions
+on Cranelift have an additional identical 32-byte entry adapter.
+
+| Operation | LLVM view / direct | Cranelift view / direct |
+|---|---:|---:|
+| Read a pair | 9 / 9 | 99 / 84 |
+| Change a pair field | 9 / 9 | 137 / 117 |
+| Change an array element | 9 / 9 | 123 / 89 |
+
+The script compares the two LLVM bodies byte for byte. On Cranelift it
+rejects any surviving call or growth beyond the recorded difference.
+In the first case Cranelift stores the address of the same pair to two
+stack slots. It also saves an extra copy of the pair. Its stack frame
+occupies 80 bytes against 48 for the control. These are whole functions,
+including initialization and result placement. The byte counts do not
+measure elapsed time.

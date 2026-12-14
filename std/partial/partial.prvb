@@ -82,6 +82,21 @@ pub fn open<T: ?Discard>(value: T) -> (slot: Slot<T>)
     gives(@(matches!(slot, Slot::Full(_))), @(slot === Slot::Full(value)))
 { Slot::Full(value) }
 
+// The one-argument forms project a single slot. With both types
+// written a loan may also project every slot of a full array.
+#[attr(Lang { item: "partial.get" })]
+pub fn get<T: ?Discard>(slot: &Slot<T>) -> (v: &T)
+    needs(@(matches!(slot, Slot::Full(_))))
+    gives(@(slot === Slot::Full(v)))
+{ slot.get() }
+
+#[attr(Lang { item: "partial.get_mut" })]
+pub fn get_mut<T: ?Discard>(slot: &mut Slot<T>) -> (v: &mut T)
+    needs(@(matches!(slot, Slot::Full(_))))
+    gives(@(slot === Slot::Full(v)), @(matches!(final!(slot), Slot::Full(_))),
+          @(final!(slot) === Slot::Full(final!(v))))
+{ slot.get_mut() }
+
 #[attr(Lang { item: "partial.identity" })]
 fn identity<T: ?Discard>(value: T) -> (result: T)
     gives(@(result === value))

@@ -2397,7 +2397,7 @@ impl<'a> Emit<'a> {
             K::FieldExpr | K::IndexExpr => n
                 .children()
                 .find(|c| !c.is_token())
-                .is_some_and(|base| self.place_expr(base)),
+                .is_some_and(|base| self.place_expr(base) || self.accessor_call(base)),
             K::ParenExpr => n
                 .children()
                 .find(|c| !c.is_token())
@@ -2557,7 +2557,7 @@ impl<'a> Emit<'a> {
                     }) {
                         return unsupported(n, "an index of a value that is not an array or slice");
                     }
-                    if !self.place_expr(base) {
+                    if !self.place_expr(base) && !self.accessor_call(base) {
                         return unsupported(n, "an index of a value that is not a place");
                     }
                     t::ExprKind::Index {
@@ -2579,7 +2579,7 @@ impl<'a> Emit<'a> {
                         node: n.index(),
                         what: "a field with no name".into(),
                     })?;
-                if !self.place_expr(base) {
+                if !self.place_expr(base) && !self.accessor_call(base) {
                     return unsupported(n, "a field of a value that is not a place");
                 }
                 t::ExprKind::Field {

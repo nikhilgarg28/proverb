@@ -2863,6 +2863,42 @@ def companionPair (P : Program) : Nat → Ty → Ty → Bool
         f == g && companionPair P fuel u v
     | _, _ => return false
 
+/-- Compute each leaf obligation for a designated pair. Input tags are
+independent of the borrowed snapshot. The result equations mention the
+corresponding fields of that snapshot at precisely the same positions. -/
+def viewFields (P : Program) : Nat → Ty → Ty → KTm → KTm → Option (KTm × KTm)
+  | 0, _, _, _, _ => none
+  | fuel+1, a, b, s, v => do
+    let K := logic P
+    match a, b with
+    | .named "std::partial::Slot" _ _, _ =>
+      let .ty tag := K.isVariant a s "Full" | none
+      let .ty eqn := K.variantEq a s "Full" [v] | none
+      return (tag,eqn)
+    | .array x n, .array y _ =>
+      let i := KTm.bound 1
+      let h := KTm.bound 0
+      let (tag,eqn) ← viewFields P fuel x y (K.elem a (s.lift 2 0) i h) (K.elem b (v.lift 2 0) i h)
+      let all := fun p => KTm.pi (c "Nat") (.pi (natLt (.bound 0) (lenTm n)) p)
+      return (all tag, all eqn)
+    | _, _ =>
+      if let .named .. := b then
+        guard (normTy P (.assoc partibleTrait "Partial" [b] []) == a)
+      let xs ← fieldsOf P a
+      let ys ← fieldsOf P b
+      let facts ← (xs.zip ys).mapM fun ((f,x),(_,y)) =>
+        viewFields P fuel x y (.field s f) (.field v f)
+      let every := fun (ts : List KTm) => match ts with
+        | [] => c "True"
+        | t::rest => rest.foldl andProp t
+      return (every (facts.map Prod.fst), every (facts.map Prod.snd))
+
+def slotView (P : Program) (a b : Ty) (s v : KTm) : Option (KTy × KTy) := do
+  if let some facts := slotArray P a b s v then return facts
+  guard (validLayout P a && validLayout P b && companionPair P 64 a b)
+  let (tags,eqns) ← viewFields P 64 a b s v
+  return (.ty tags, .ty eqns)
+
 /-- For an abstract type, the inverse image of opened is exactly the
 full domain. The term fin is only related to a payload on this domain.
 Both functions belong to the bound, never to an implementation. -/
@@ -2889,6 +2925,7 @@ def decls (P : Program) : Decls KTm KTy where
   anyType T := anyTypeOk P T = true
   partible := partible P
   slotArray := slotArray P
+  slotView := slotView P
   emptyArray L T t := emptyArray P L T t = true
   emptyConstruction T t := emptySnapshot P 64 T = some t
   droppable T := isDroppable P T = true
@@ -3336,6 +3373,7 @@ partial def stmtTys : Stmt KTm KTy → List Ty
   | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s | .repack _ _ s | .pack _ _ s
   | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => stmtTys s
+  | .view _ _ _ T _ _ s => T :: stmtTys s
   | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => targetTys f ++ stmtTys s
   | .case _ _ arms => arms.flatMap fun a => stmtTys a.2.2
   | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTys a.2

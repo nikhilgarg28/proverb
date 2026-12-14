@@ -147,6 +147,18 @@ impl Stmt {
                     }
                     rest
                 }
+                Stmt::View {
+                    p: q,
+                    proof,
+                    apart,
+                    rest,
+                    ..
+                } => {
+                    if q.mentions(p) || p.tm(proof) || terms(apart, p) {
+                        return true;
+                    }
+                    rest
+                }
                 Stmt::Hold {
                     p: q, apart, rest, ..
                 } => {

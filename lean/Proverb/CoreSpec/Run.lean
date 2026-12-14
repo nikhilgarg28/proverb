@@ -266,6 +266,29 @@ partial def convertCells (P : Kernel.Program) (opening : Bool) (a b : Kernel.Ty)
     rows := part :: rows
   return (rows.reverse.flatten, rest)
 
+/-- Logical union tags occupy cells in the interpreter. Bind the
+payloads in the original block without copying, in declaration order. -/
+partial def viewAt (P : Kernel.Program) (l : Loc) (a b : Kernel.Ty) : M Binding := do
+  if let some [("Empty", []), ("Full", [t])] := variantsOf P a then
+    unless t == b do stuck "view of a different payload"
+    let [.tag 1] ← readCells l 1 | stuck "a hole in a view"
+    return .at ⟨l.block, l.off+1⟩ b none
+  let pairs ← match a, b with
+    | .array x (.lit m), .array y (.lit n) => do
+      unless m == n do stuck "view changed the length"
+      pure (List.replicate n (x,y))
+    | _, _ => do
+      let some xs := fieldsOf P a | stuck "no companion fields"
+      let some ys := fieldsOf P b | stuck "no product fields"
+      unless xs.map Prod.fst == ys.map Prod.fst do stuck "view changed the field order"
+      pure ((xs.map Prod.snd).zip (ys.map Prod.snd))
+  let mut off := l.off
+  let mut bs := []
+  for (x,y) in pairs do
+    bs := (← viewAt P ⟨l.block, off⟩ x y) :: bs
+    off := off + (← sizeM P x)
+  return .parts bs.reverse b
+
 mutual
 
 /-- The location a place P denotes, with its type (`core.dyn.steps`: an
@@ -288,13 +311,21 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
     | .at l T _ => do
       let (off, U) ← component P T f
       pure (.at ⟨l.block, l.off + off⟩ U none)
-    | .parts bs _ =>
+    | .parts bs T =>
+      if let .named .. := T then
+        let some fs := fieldsOf P T | stuck "unknown record"
+        let some b := ((fs.map Prod.fst).zip bs).lookup f | stuck "unknown field"
+        return b
       match f.toNat?.bind (bs[·]?) with
       | some b => pure b
       | none => stuck s!"no component P {f}"
   | .elem p o _ => do
-    let .at l T len ← place P fr p | stuck "an element of a tuple of places"
+    let b ← place P fr p
     let i ← asNat (← operand P fr o)
+    if let .parts bs (.array ..) := b then
+      let some item := bs[i]? | stuck "an element out of bounds"
+      return item
+    let .at l T len := b | stuck "an element of a tuple of places"
     let (U, n) ← match T, len with
       | .array U (.lit n), _ => pure (U, n)
       | .slice U, some n => pure (U, n)
@@ -343,8 +374,7 @@ partial def write (P : Kernel.Program) : Binding → List Cell → M Unit
     let mut rest := cs
     for b in bs do
       let n ← match b with
-        | .at _ T _ => sizeM P T
-        | .parts .. => stuck "a tuple of places inside one"
+        | .at _ T _ | .parts _ T => sizeM P T
       write P b (rest.take n)
       rest := rest.drop n
 
@@ -532,7 +562,7 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     pure [.int count]
   | .len p => do
     match ← place P fr p with
-    | .at _ (.array _ (.lit n)) _ => pure [.int n]
+    | .at _ (.array _ (.lit n)) _ | .parts _ (.array _ (.lit n)) => pure [.int n]
     | .at _ _ (some n) => pure [.int n]
     | _ => stuck "the length of a value P that is not an array"
   | .replace p o => do
@@ -572,6 +602,10 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
   | .hold x _ p _ s => do
     let b ← place P fr p
     exec P { fr with names := (x, b) :: fr.names } s
+  | .view x _ p ty _ _ s => do
+    let .at l a _ ← place P fr p | stuck "view of a split place"
+    let view ← viewAt P l a (close P fr ty)
+    exec P { fr with names := (x, view) :: fr.names } s
   | .holdCall x f args _ _ _ s => do
     match ← call P fr f args with
     | some (.retPlaces [b]) => exec P { fr with names := (x, b) :: fr.names } s

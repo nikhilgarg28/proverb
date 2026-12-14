@@ -215,6 +215,20 @@ impl Stmt {
                     terms(apart, m);
                     rest
                 }
+                Stmt::View {
+                    p,
+                    ty,
+                    proof,
+                    apart,
+                    rest,
+                    ..
+                } => {
+                    p.map(m);
+                    m.ty(ty);
+                    *proof = m.tm(*proof);
+                    terms(apart, m);
+                    rest
+                }
                 Stmt::Hold { p, apart, rest, .. } => {
                     p.map(m);
                     terms(apart, m);

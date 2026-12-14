@@ -3808,6 +3808,96 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// For views, the tag obligations are independent of the borrowed
+    /// value. The equations track every component of the actual snapshot.
+    pub(super) fn slot_view(
+        &self,
+        st: &mut Store,
+        a: &Ty,
+        b: &Ty,
+        s: Tm,
+        v: Tm,
+    ) -> Option<(LogicalTy, LogicalTy)> {
+        if let Some(facts) = self.slot_array(st, a, b, s, v) {
+            return Some(facts);
+        }
+        if !self.valid_layout(a) || !self.valid_layout(b) || !self.companion_pair(st, a, b, 64) {
+            return None;
+        }
+        let (tags, eqns) = self.view_fields(st, a, b, s, v, 64)?;
+        Some((prop(tags), prop(eqns)))
+    }
+
+    fn view_fields(
+        &self,
+        st: &mut Store,
+        a: &Ty,
+        b: &Ty,
+        s: Tm,
+        v: Tm,
+        fuel: usize,
+    ) -> Option<(Tm, Tm)> {
+        let fuel = fuel.checked_sub(1)?;
+        match (a, b) {
+            (Ty::Named { name, .. }, _) if name == SLOT => {
+                let LogicalTy::Ty { r#type: tag } = self.is_variant(st, a, &s, "Full") else {
+                    return None;
+                };
+                let LogicalTy::Ty { r#type: eqn } = self.variant_eq(st, a, &s, "Full", vec![v])
+                else {
+                    return None;
+                };
+                Some((tag, eqn))
+            }
+            (Ty::Array { elem: x, len: n }, Ty::Array { elem: y, .. }) => {
+                let i = mk::bound(st, 1);
+                let h = mk::bound(st, 0);
+                let s = super::terms::shift(st, s, 2);
+                let v = super::terms::shift(st, v, 2);
+                let s = self.elem(st, a, &s, &i, h);
+                let v = self.elem(st, b, &v, &i, h);
+                let (tag, eqn) = self.view_fields(st, x, y, s, v, fuel)?;
+                let len = self.len_of(st, n);
+                let bound = nat_lt(st, h, len);
+                let domain = c(st, "Nat", &[]);
+                let mut all = |t| {
+                    let body = mk::pi(st, bound, t);
+                    mk::pi(st, domain, body)
+                };
+                Some((all(tag), all(eqn)))
+            }
+            _ => {
+                if matches!(b, Ty::Named { .. }) {
+                    let assoc = Ty::Assoc {
+                        r#trait: PARTIBLE.to_string(),
+                        name: "Partial".into(),
+                        args: vec![b.clone()],
+                        indices: vec![],
+                    };
+                    if self.norm_ty(st, &assoc) != *a {
+                        return None;
+                    }
+                }
+                let xs = self.fields_of(st, a)?;
+                let ys = self.fields_of(st, b)?;
+                let mut facts = None;
+                for ((f, x), (_, y)) in xs.iter().zip(&ys) {
+                    let s = mk::field(st, s, f);
+                    let v = mk::field(st, v, f);
+                    let (tag, eqn) = self.view_fields(st, x, y, s, v, fuel)?;
+                    facts = Some(match facts {
+                        None => (tag, eqn),
+                        Some((tags, eqns)) => (and_prop(st, tags, tag), and_prop(st, eqns, eqn)),
+                    });
+                }
+                facts.or_else(|| {
+                    let yes = c(st, "True", &[]);
+                    Some((yes, yes))
+                })
+            }
+        }
+    }
+
     /// Fullness is membership in the image of opening. The abstract
     /// functions come from the scope of the bound. No implementation
     /// gets to supply them or a definition of the full domain.

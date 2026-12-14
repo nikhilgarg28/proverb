@@ -405,7 +405,7 @@ with the statements nested in it. -/
 def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s
   | .unpack _ s | .destruct _ s | .repack _ _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
-  | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
+  | .clear _ s | .hold _ _ _ _ s | .view _ _ _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
   | .enter _ _ _ _ _ s | .openAny _ _ _ _ s | .anyHold _ _ _ _ _ s => 1 + statementCount s
   | .case _ _ arms => 1 + armsCount arms
   | .casePlace _ _ _ arms => 1 + placeArmsCount arms
@@ -426,7 +426,7 @@ def bodyTargets {Tm LT : Type} : Stmt Tm LT → List (Target Tm LT)
   | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => f :: bodyTargets s
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s
   | .unpack _ s | .destruct _ s | .repack _ _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
-  | .clear _ s | .hold _ _ _ _ s | .release _ _ s
+  | .clear _ s | .hold _ _ _ _ s | .view _ _ _ _ _ _ s | .release _ _ s
   | .openAny _ _ _ _ s | .anyHold _ _ _ _ _ s => bodyTargets s
   | .case _ _ arms => armsTargets arms
   | .casePlace _ _ _ arms => placeArmsTargets arms
@@ -2544,6 +2544,18 @@ partial def step : Stmt KTm KTy → LM Unit
       if let (.local l, []) := (path.root, path.proj) then emit (.endE l)
     next rest
   | .hold x _ p _ rest => do hold P x p; next rest
+  | .view x _ p ty _ _ rest => do
+    let b ← liftM (closeTy P ty)
+    match ← place P p with
+    | .whole path a =>
+      let src ← addressOf path.ir (← liftE (rty P a))
+      let dest ← liftM (temp (.ptr (← liftE (rty P b))))
+      emit (.assign ⟨dest, []⟩ (.slotArray (.read src)))
+      setName x (.place ⟨.local dest, [.deref]⟩ b)
+    | .dyn l _ => setName x (.dyn l b)
+    | .erased _ => setName x (.erased b)
+    | _ => throwE (unsupported "view of a split place")
+    next rest
   | .holdCall x f as _ _ _ rest => do holdCall P x f as; next rest
   | .enter v f x _ _ rest => do
     assign P (.loc v) (.call f [.shr (.loc x)] [] [] [])

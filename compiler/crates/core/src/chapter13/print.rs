@@ -868,6 +868,27 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
             }
             Stmt::EndE { x, rest } => (format!("end {x};"), rest),
             Stmt::Clear { p, rest } => (format!("clear {};", place(st, p)), rest),
+            Stmt::View {
+                x,
+                exclusive,
+                p,
+                ty: t,
+                proof,
+                apart: ap,
+                rest,
+            } => {
+                let m = if *exclusive { "&mut " } else { "&" };
+                (
+                    format!(
+                        "view {x} = {m}{} as {} by {}{};",
+                        place(st, p),
+                        ty(st, t),
+                        term(st, proof),
+                        apart(st, ap)
+                    ),
+                    rest,
+                )
+            }
             Stmt::Hold {
                 x,
                 exclusive,

@@ -82,6 +82,26 @@ def check_bound_sharing(obj):
 
 BOUND_CASES = ("projected", "wrapped", "primitive")
 
+# Maximum measured extra bytes in the Cranelift implementation, excluding
+# its identical entry adapter. LLVM must match the direct controls.
+VIEW_CASES = {"record_read": 15, "record_write": 20, "array_write": 34}
+
+
+def check_views(obj, backend):
+    implementation = implementations(obj)
+    for name, limit in VIEW_CASES.items():
+        actual = implementation(name)
+        control = implementation(name + "_direct")
+        size = sum(map(len, actual[0]))
+        direct = sum(map(len, control[0]))
+        print(obj.stem, name, size, "bytes vs", direct, "direct")
+        if actual == control:
+            continue
+        if (backend != "cranelift" or size - direct > limit
+                or actual[0][:-1] != control[0][:-1] or actual[1] != control[1]):
+            raise ValueError(f"{obj.stem} {name} exceeds its release control")
+
+
 
 def check_bound_release(obj):
     implementation = implementations(obj)
@@ -111,12 +131,13 @@ def main():
     parser.add_argument("compiler", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        for case in ("shared", "separate", "bound"):
+        for case in ("shared", "separate", "bound", "borrowed"):
             names = ["control", "both", "split_round"]
             if case == "separate":
                 names += ["opening", "closing"]
-            elif case == "bound":
-                names = [n + suffix for n in BOUND_CASES for suffix in ("", "_direct")]
+            elif case in ("bound", "borrowed"):
+                entries = BOUND_CASES if case == "bound" else VIEW_CASES
+                names = [n + suffix for n in entries for suffix in ("", "_direct")]
             source = Path(__file__).with_name(case + ".prvb")
             for profile in ("release", "dev"):
                 for backend in ("llvm", "cranelift"):
@@ -125,7 +146,10 @@ def main():
                                     "--profile", profile, "--backend", backend,
                                     "--emit", "obj", "-o", obj], check=True)
                     check_results(obj, names)
-                    if case == "bound":
+                    if case == "borrowed":
+                        if profile == "release":
+                            check_views(obj, backend)
+                    elif case == "bound":
                         if profile == "release":
                             check_bound_release(obj)
                         else:

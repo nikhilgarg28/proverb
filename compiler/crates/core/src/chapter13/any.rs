@@ -828,6 +828,10 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
             | Stmt::Clear { rest, .. }
             | Stmt::Hold { rest, .. }
             | Stmt::Release { rest, .. } => rest,
+            Stmt::View { ty, rest, .. } => {
+                out.push(ty);
+                rest
+            }
             Stmt::HoldCall { f, rest, .. } | Stmt::Enter { f, rest, .. } => {
                 target_tys(f, out);
                 rest
@@ -970,6 +974,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
             | Stmt::Assign { rest, .. }
             | Stmt::HoldCall { rest, .. }
             | Stmt::Enter { rest, .. }
+            | Stmt::View { rest, .. }
             | Stmt::AnyHold { rest, .. } => rest,
             Stmt::Case { arms, .. } => {
                 arms.iter().for_each(|a| opened_scope(st, &a.1.1, out));

@@ -416,6 +416,16 @@ impl Verify<'_> {
             }
             Value::SlotArray(o) => {
                 let source = self.operand(o)?;
+                // The pointer form is a view. Only the direction from
+                // a full representation to its payload is admissible.
+                if let (Type::Pointer(a), Type::Pointer(b)) =
+                    (&self.p.types[source.0], &self.p.types[expected.0])
+                {
+                    if !self.companion_fields(*a, *b, 64) {
+                        return Err("incompatible slot view".into());
+                    }
+                    return Ok(expected);
+                }
                 if !matches!(
                     (&self.p.types[source.0], &self.p.types[expected.0]),
                     (Type::Array(..), Type::Array(..)) | (Type::Struct(_), Type::Struct(_))

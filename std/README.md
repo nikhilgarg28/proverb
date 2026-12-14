@@ -179,6 +179,30 @@ supplied by the caller. Finishing such an argument requires separate
 evidence that it is full. Opening another value of the same type cannot
 supply that evidence. Replacing `p` also replaces its snapshot.
 
+To lend an entire full companion, use `get<A, B>(&a)` or
+`get_mut<A, B>(&mut a)`. The types are in the same order as `finish`.
+A shared loan keeps the source readable. An exclusive loan prevents
+overlapping access until it ends. Its final value determines the payload
+of each original slot.
+
+```proverb
+use std::partial::{Slot, get_mut};
+
+fn change() -> u32 {
+    let mut slots = [Slot::Full(3u32); 2];
+    {
+        let values = &mut get_mut<[Slot<u32>; 2], [u32; 2]>(&mut slots);
+        values[1] = 12;
+    }
+    slots[1].get()
+}
+```
+
+An individual full slot can still lend its payload when its siblings
+are empty. Borrowing the whole product requires every field to be
+visible and full. A mutable loan cannot turn a whole value into a
+companion in which the borrower could leave a hole.
+
 The compiler expands the following derive into a companion product and
 ordinary checked methods. The companion preserves each field's visibility.
 

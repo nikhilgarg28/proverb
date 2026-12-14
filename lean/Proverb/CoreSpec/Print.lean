@@ -308,6 +308,9 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .clear p s => line ("clear " ++ place p ++ ";") s
   | .hold x m p ap s =>
       line ("hold " ++ x ++ " = " ++ (if m then "&mut " else "&") ++ place p ++ apart ap ++ ";") s
+  | .view x m p t h ap s =>
+      line ("view " ++ x ++ " = " ++ (if m then "&mut " else "&") ++ place p ++
+        " as " ++ ty t ++ " by " ++ term h ++ apart ap ++ ";") s
   | .holdCall x f args largs bs ap s =>
       line ("hold " ++ x ++ " = " ++ call f args largs bs ap ++ ";") s
   | .release x bs s => line ("release " ++ x ++ binds bs ++ ";") s

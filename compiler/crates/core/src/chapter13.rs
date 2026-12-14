@@ -719,6 +719,16 @@ pub enum Stmt {
         apart: Vec<Tm>,
         rest: Box<Stmt>,
     },
+    /// Loan of a proved-full representation in the original mode.
+    View {
+        x: String,
+        exclusive: bool,
+        p: Place,
+        ty: Ty,
+        proof: Tm,
+        apart: Vec<Tm>,
+        rest: Box<Stmt>,
+    },
     HoldCall {
         x: String,
         f: Target,

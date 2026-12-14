@@ -297,6 +297,10 @@ inductive Stmt (Tm LT : Type) where
   | clear (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `hold x = M p apart (t..); s` -/
   | hold (x : String) (exclusive : Bool) (p : Place Tm LT) (apart : List Tm) (rest : Stmt Tm LT)
+  /-- A hold of a proved-full representation. Its access mode and
+  original path stay fixed until release. -/
+  | view (x : String) (exclusive : Bool) (p : Place Tm LT) (ty : CTy Tm LT)
+      (proof : Tm) (apart : List Tm) (rest : Stmt Tm LT)
   /-- `hold x = f(arg..; a..) -> (y..) apart (t..); s` -/
   | holdCall (x : String) (f : Target Tm LT) (args : List (Arg Tm LT)) (largs : List (LArg Tm LT))
       (binds : List String) (apart : List Tm) (rest : Stmt Tm LT)

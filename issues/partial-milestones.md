@@ -85,9 +85,15 @@ conversion. The caller cannot supply a representation witness.
   array, an incorrect inner bound and evidence invalidated by a write.
 - [x] Extend recursive empty disposal to dependent generic products.
   Retain all independent destruction and linear obligations.
-- [ ] Support same-mode loans through full products, arrays and slices.
-  Restore the final payload and retain the identity of every slot.
-  Reject holes, aliasing and weakening a mutable view.
+- [x] Support same-mode loans through full slots, records, tuples
+  and arrays. Restore the final payload and retain the identity of
+  every slot. Reject holes, aliasing and a mismatched loan mode.
+- [ ] Combine individual full element facts for array fields of derived
+  products so they can satisfy a quantified loan obligation.
+- [ ] Extend same-mode loans to slices. Preserve bounds, length and
+  payload identity on return.
+- [ ] Eliminate extra Cranelift stack traffic on projected reads and
+  writes through full aggregate loans.
 
 ### Generic filling
 
@@ -668,3 +674,22 @@ passed all 1,400 calls. Each new integer, opaque leaf and derived product
 conversion matched its direct release control byte for byte on both
 native backends. The 46 one-way and round-trip comparisons also matched.
 The earlier Cranelift stack traffic with a second live copy remains.
+
+### 2026-12-13, full aggregate loans
+
+The checked `get` and `get_mut` projections take the original place.
+Core proves the tags before entry and records equations for the
+payloads on entry and exit. The exclusive case recovers the last
+payload, including after a direct field or index assignment. The
+runtime view uses the same address. A missing tag, a competing hold,
+a stale payload, reversed types and access to a private representation
+all fail. A generic linear ticket and a zero-length array passed on
+LLVM, Cranelift and C in both profiles.
+
+The three new driver tests pass. The focused executable comparison
+agrees in all three cases. All 452 erasure programs agree with Lean
+in the three modes. The [placement checks](../perf/partial/README.md)
+pass all 2,000 runtime calls. In release, LLVM matches the three
+direct controls. Cranelift adds 15 bytes to the record read, 20 to
+the record write and 34 to the array write. There are no calls in
+those bodies. The extra instructions save and reload addresses.

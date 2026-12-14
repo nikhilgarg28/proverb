@@ -144,6 +144,8 @@ def run : IO Unit := do
     (slotArrayConversion "slot" false slots whole == some (slots, whole))
   assertThat "open reverses the pair"
     (slotArrayConversion "slot" true slots whole == some (whole, slots))
+  assertThat "a view of the payload cannot expose holes"
+    (slotArrayConversion "slot" false whole slots).isNone
   assertThat "a different length parameter is not equal"
     (slotArrayConversion "slot" false slots (.array (.param 0) (some (.param 2)))).isNone
   assertThat "a different payload is not a conversion"

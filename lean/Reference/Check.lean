@@ -725,6 +725,35 @@ def slotArrayConversion (slot : String) (opening : Bool) (a b : Ty) : Option (Ty
   guard (key == slot && n == m && payload == value)
   return if opening then (b,a) else (a,b)
 
+/-- Accessors project the same slot layer at every field. A named
+pair must be the implementation's choice, with both field lists visible. -/
+def viewPair (slot : String) : Nat → Ty → Ty → B Bool
+  | 0, _, _ => pure false
+  | fuel+1, a, b => do
+    if a == .adt slot [b] then return true
+    match a,b with
+    | .array x (some n), .array y (some m) =>
+      if n != m then return false
+      viewPair slot fuel x y
+    | .tuple xs, .tuple ys =>
+      if xs.length != ys.length then return false
+      for (x,y) in xs.zip ys do
+        if !(← viewPair slot fuel x y) then return false
+      return true
+    | .adt x xs, .adt y ys =>
+      let cx ← read
+      let some tr := cx.w.lang.get? "partible" | return false
+      if xs != ys || (← projectionsResolved (.assoc tr "Partial" [b])) != a then return false
+      let some l := cx.w.adts[x]? | return false
+      let some r := cx.w.adts[y]? | return false
+      if l.kind != "StructItem" || r.kind != "StructItem" || l.fields.size != r.fields.size then return false
+      for (f,g) in l.fields.zip r.fields do
+        if f.logical || g.logical || f.name != g.name || !visibleFrom cx.w f.vis l.file cx.fi ||
+            !visibleFrom cx.w g.vis r.file cx.fi then return false
+        if !(← viewPair slot fuel (f.ty.subst xs.toArray) (g.ty.subst ys.toArray)) then return false
+      return true
+    | _,_ => return false
+
 /-- A bound supplies the conversion only for its own projection.
 The arguments stay abstract. In particular an unrelated type parameter
 or another trait with a member called Partial gives no evidence. -/
@@ -3384,7 +3413,9 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       -- The scalar library signature has one type parameter. With two
       -- explicit types the compiler can instead select the array rule.
       let opening := w.lang.get? "partial.open" == some key
-      if opening || w.lang.get? "partial.finish" == some key then
+      let mode := if w.lang.get? "partial.get" == some key then Mode.shr
+                  else if w.lang.get? "partial.get_mut" == some key then Mode.mut else Mode.val
+      if opening || mode != .val || w.lang.get? "partial.finish" == some key then
         if let some slot := w.lang.get? "slot" then
           if let some written := (segments f callee).2 then
             if let [a,b] := (f.nodes written).toList then
@@ -3392,12 +3423,18 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               let left := readTy w sc a
               let right := readTy w sc b
               let evidence ← bounds
-              let abstractCall := (w.lang.get? "partible").bind fun key =>
+              let abstractCall := if mode != .val then none else (w.lang.get? "partible").bind fun key =>
                 partibleConversion key evidence opening left right
-              if let some (source, target) := slotArrayConversion slot opening left right <|> abstractCall then
+              let pair ← if mode == .val then pure (slotArrayConversion slot opening left right <|> abstractCall)
+                else do
+                  let a ← projectionsResolved left
+                  let b ← projectionsResolved right
+                  pure (if ← viewPair slot 64 a b then some (a,b) else none)
+              if let some (source, target) := pair then
                 for g in [a,b] do
                   for (code,pos) in typeErrors w (← read).fi g (some sc) do report code pos
-                args n #[(Mode.val,source)]
+                args n #[(mode,source)]
+                rememberCallMode n mode
                 expect n target exp
                 return target
       if let some i := w.fnOf[key]? then return ← callSig n w.fns[i]! false exp
