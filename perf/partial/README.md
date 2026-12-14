@@ -248,7 +248,7 @@ leaf case.
 | Generic record round trip | 32 + 80 | 9 |
 | Empty array round trip | 25 + 23 | 8 |
 | Eight-element array round trip | 32 + 140 | 9 |
-| 32-element array round trip | 38 + 313 | 9 |
+| 32-element array round trip | 32 + 313 | 9 |
 | Finish after filling in a loop | 25 + 138 | 12 |
 | Finish after indexed wrapping addition | 25 + 153 | 15 |
 | Open record and pass to consumer | 32 + 79 | 9 |
@@ -861,3 +861,32 @@ The source no longer needs to move the whole builder out of the mutable
 parameter. Elaboration still reconstructs a checked record and can
 introduce a temporary. This example tests correctness at capacity two.
 It does not establish constant work per push at arbitrary capacities.
+
+
+## Cranelift storage for a large builder
+
+The isolated conversion pairs measure the cost of changing the
+representation of an existing value. Construction and a push through
+a mutable parameter have different costs. A second x86-64 release
+probe constructs an empty `Filling<u32, 2048>`, pushes the function's
+input, and reads back the first slot. Its caller observes that value.
+
+| Cranelift code in the probe | Before | After |
+| --- | ---: | ---: |
+| Stack reserved by the export wrapper | 8,224 bytes | 16 bytes |
+| Stack reserved by the caller of push | 16,448 bytes | 8,224 bytes |
+| Stack reserved by push | 8,240 bytes | 48 bytes |
+| Bulk fills and moves to construct the record in the caller | 1 fill, 4 moves | 0 |
+
+The original push already had no bulk copy after proof repair was
+erased. Its frame included space for the borrowed array. The caller
+now stores a zero at offset 8,192 for the length, leaving the 2,048
+empty slots alone. The implementation still reserves space for the
+actual buffer. The export wrapper only needs its arguments. The smaller
+frame also shortened the wrapper of the 32-element conversion test by
+six bytes on both sides of the comparison.
+
+These counts come from the stack adjustments and relocations in
+`objdump -dr`, excluding frame-pointer saves. LLVM reduced this
+particular probe to returning the input. A single push followed by a
+read gives no estimate of end-to-end throughput.

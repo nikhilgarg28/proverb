@@ -51,6 +51,75 @@ fn payload_write(p: &Program, forward: &proverb_codegen::forward::Forward, f: &F
     }
 }
 
+/// A parameterless, effect-free constructor of a record whose fields
+/// are literals or arrays of empty untagged union alternatives. Track
+/// only whole locals in one straight-line block. The returned writes
+/// are precisely the fields with live bytes, in declaration order.
+/// The proof depends on the verified body, never on the callee's name.
+fn sparse_record<'a>(p: &Program, f: &'a Function) -> Option<Vec<(usize, &'a Operand)>> {
+    use proverb_erase::Value as V;
+    if !f.linkage.is_internal()
+        || !f.params.is_empty()
+        || !matches!(p.types[f.result.0], Type::Struct(_))
+    {
+        return None;
+    }
+    let Stmt::Block(ids) = &f.statements[f.body?.0] else {
+        return None;
+    };
+    let (last, init) = ids.split_last()?;
+    let Stmt::Return(Operand::Read(out)) = &f.statements[last.0] else {
+        return None;
+    };
+    let out = out.as_local()?;
+    let mut empty = None;
+    let mut array = None;
+    let mut fields = None;
+    for id in init {
+        match &f.statements[id.0] {
+            Stmt::End(x) if *x != out => {
+                if Some(*x) == empty {
+                    empty = None;
+                }
+                if Some(*x) == array {
+                    array = None;
+                }
+            }
+            Stmt::Assign(dst, V::Enum(e, _, values))
+                if values.is_empty() && p.enums[*e].untagged && fields.is_none() =>
+            {
+                empty = Some(dst.as_local()?);
+            }
+            Stmt::Assign(dst, V::ArrayRepeat(Operand::Read(src)))
+                if Some(src.as_local()?) == empty && fields.is_none() =>
+            {
+                array = Some(dst.as_local()?);
+            }
+            Stmt::Assign(dst, V::Struct(_, args))
+                if dst.as_local() == Some(out) && fields.is_none() =>
+            {
+                let mut live = vec![];
+                for (i, arg) in args.iter().enumerate() {
+                    match arg {
+                        Operand::Read(src) if Some(src.as_local()?) == array => (),
+                        Operand::Integer { .. }
+                        | Operand::U32(_)
+                        | Operand::Bool(_)
+                        | Operand::Char(_) => live.push((i, arg)),
+                        _ => return None,
+                    }
+                }
+                if live.len() == args.len() {
+                    return None;
+                }
+                fields = Some(live);
+            }
+            _ => return None,
+        }
+    }
+    fields
+}
+
 /// Recognize only a complete, effect-free wrapper. Match the verified body
 /// rather than a library name. Any additional statement (including a check),
 /// projection, reference parameter or change of operand order keeps the call.
@@ -104,7 +173,7 @@ struct Lower<'a, 'b> {
     shared: &'a Shared<'a>,
     f: &'a Function,
     abi: &'a Abi,
-    locals: Vec<ir::Value>,
+    locals: Vec<Option<ir::Value>>,
     sret: Option<ir::Value>,
     refs: HashMap<cranelift_module::FuncId, ir::FuncRef>,
     loops: HashMap<usize, (ir::Block, ir::Block)>,
@@ -116,6 +185,26 @@ impl Lower<'_, '_> {
     }
     fn type_id(&self, t: Type) -> TypeId {
         self.shared.type_ids[&t]
+    }
+    fn local(&self, l: LocalId) -> ir::Value {
+        self.locals[l.0].expect("local storage assigned at function entry")
+    }
+    // An alias group can include a by-value parameter whose representative
+    // is an earlier temporary. Whichever is bound first owns the slot.
+    fn allocate(&mut self, l: LocalId, aliases: &[Option<LocalId>]) -> Result<ir::Value> {
+        let mut root = l;
+        while self.locals[root.0].is_none()
+            && let Some(Some(parent)) = aliases.get(root.0)
+        {
+            root = *parent;
+        }
+        let ptr = match self.locals[root.0] {
+            Some(ptr) => ptr,
+            None => self.stack(self.f.locals[root.0].ty)?,
+        };
+        self.locals[root.0] = Some(ptr);
+        self.locals[l.0] = Some(ptr);
+        Ok(ptr)
     }
     fn stack(&mut self, t: TypeId) -> Result<ir::Value> {
         if self.shared.layouts[t.0].size == 0 {
@@ -186,7 +275,7 @@ impl Lower<'_, '_> {
     fn place(&mut self, place: &Place) -> (ir::Value, TypeId) {
         let (mut base, mut ty) = match place.root {
             Root::Static(id) => (self.static_address(id), self.shared.p.statics[id].ty),
-            Root::Local(l) => (self.locals[l.0], self.f.locals[l.0].ty),
+            Root::Local(l) => (self.local(l), self.f.locals[l.0].ty),
         };
         for &proj in &place.path {
             (base, ty) = match proj {
@@ -847,6 +936,13 @@ impl Lower<'_, '_> {
         };
         Ok(value)
     }
+    fn write_record(&mut self, dst: ir::Value, ty: TypeId, fields: &[(usize, &Operand)]) {
+        for &(i, arg) in fields {
+            let value = self.operand(arg);
+            let ptr = self.offset(dst, self.shared.layouts[ty.0].fields[i]);
+            self.store(ptr, value);
+        }
+    }
     fn return_(&mut self, value: Value) -> Result<()> {
         let returned = match self.abi.result {
             Pass::Scalar(_) => vec![value.value],
@@ -868,11 +964,11 @@ impl Lower<'_, '_> {
             .map(|a| {
                 let ty = self.f.locals[a.local.0].ty;
                 if a.mode == Mode::Value {
-                    self.load(self.locals[a.local.0], ty)
+                    self.load(self.local(a.local), ty)
                 } else {
                     Value {
                         ty,
-                        value: self.locals[a.local.0],
+                        value: self.local(a.local),
                     }
                 }
             })
@@ -1214,7 +1310,7 @@ impl Lower<'_, '_> {
                 }
             }
             proverb_erase::Value::Load(l) => {
-                let ptr = self.load(self.locals[l.0], self.f.locals[l.0].ty);
+                let ptr = self.load(self.local(*l), self.f.locals[l.0].ty);
                 let Type::Pointer(t) = self.shared.p.types[ptr.ty.0] else {
                     unreachable!()
                 };
@@ -1319,6 +1415,15 @@ impl Lower<'_, '_> {
                 self.place(p);
             }
             Stmt::Assign(p, v) => {
+                if let proverb_erase::Value::Call(id, args) = v
+                    && args.is_empty()
+                    && let Some(fields) =
+                        sparse_record(self.shared.p, &self.shared.p.functions[*id])
+                {
+                    let (ptr, ty) = self.place(p);
+                    self.write_record(ptr, ty, &fields);
+                    return Ok(true);
+                }
                 let value = if let Some(input) = self.shared.forward.input(v) {
                     if let Some(a) = input.as_place().and_then(Place::as_local)
                         && let Some(b) = p.as_local()
@@ -1406,7 +1511,7 @@ impl Lower<'_, '_> {
                         } else {
                             self.load(ptr, field)
                         };
-                        self.store(self.locals[l.0], value);
+                        self.store(self.local(l), value);
                     }
                     if self.stmt(arm.body)? {
                         falls = true;
@@ -1462,7 +1567,7 @@ impl Lower<'_, '_> {
                 self.require(value.value, 3);
             }
             Stmt::Store(l, o) => {
-                let ptr = self.load(self.locals[l.0], self.f.locals[l.0].ty).value;
+                let ptr = self.load(self.local(*l), self.f.locals[l.0].ty).value;
                 let value = self.operand(o);
                 self.store(ptr, value);
             }
@@ -1514,7 +1619,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         shared,
         f,
         abi: &job.decl.abi,
-        locals: Vec::new(),
+        locals: vec![None; f.locals.len()],
         sret: job.decl.abi.sret.then(|| params[0]),
         refs: HashMap::new(),
         loops: HashMap::new(),
@@ -1530,33 +1635,26 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             })
             .collect(),
     };
-    if !matches!(job.kind, Kind::Entry(_)) {
-        let mut aliases = shared.forward.aliases(f);
+    let mut aliases = vec![];
+    if matches!(job.kind, Kind::Core(_)) {
+        aliases = shared.forward.aliases(f);
         if aliases.is_empty() {
             aliases = shared.forward.after_loop(shared.p, f, |id| {
                 payload_write(shared.p, &shared.forward, &shared.p.functions[id])
             });
         }
-        for (i, l) in f.locals.iter().enumerate() {
-            let ptr = match aliases.get(i) {
-                Some(Some(src)) => lower.locals[src.0],
-                _ => lower.stack(l.ty)?,
-            };
-            lower.locals.push(ptr);
-        }
     }
     let mut next = usize::from(job.decl.abi.sret);
     for (a, pass) in f.params.iter().zip(&job.decl.abi.args) {
-        if matches!(pass, Pass::Void) {
-            continue;
-        }
-        let ptr = lower.locals[a.local.0];
-        let ty = f.locals[a.local.0].ty;
-        if a.mode != Mode::Value {
-            lower.locals[a.local.0] = params[next];
+        // A borrow already comes with an address. Allocating its entire
+        // pointee before replacing the address reserves dead stack space.
+        if a.mode != Mode::Value && !matches!(pass, Pass::Void) {
+            lower.locals[a.local.0] = Some(params[next]);
             next += 1;
             continue;
         }
+        let ptr = lower.allocate(a.local, &aliases)?;
+        let ty = f.locals[a.local.0].ty;
         match pass {
             Pass::Scalar(_) => {
                 lower.store(
@@ -1581,11 +1679,25 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
                 }
                 next += n;
             }
-            Pass::Void => unreachable!(),
+            Pass::Void => (),
         }
     }
     match job.kind {
+        Kind::Core(_)
+            if lower.sret.is_some()
+                && let Some(fields) = sparse_record(shared.p, f) =>
+        {
+            lower.write_record(lower.sret.unwrap(), f.result, &fields);
+            lower.b.ins().return_(&[]);
+        }
         Kind::Core(_) => {
+            // ABI adapters only touch their arguments. Reserve body
+            // temporaries once, in the actual implementation's entry block.
+            for i in 0..f.locals.len() {
+                if lower.locals[i].is_none() {
+                    lower.allocate(LocalId(i), &aliases)?;
+                }
+            }
             if lower.stmt(f.body.unwrap())? {
                 lower.abort(7);
             }
@@ -1615,6 +1727,89 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_record_keeps_live_fields_and_requires_a_fresh_empty_array() {
+        use proverb_erase::Value as V;
+        let mut p = Program {
+            types: vec![
+                Type::U32,
+                Type::Enum(0),
+                Type::Array(TypeId(1), 2048),
+                Type::Struct(0),
+            ],
+            enums: vec![Enum {
+                name: "State".into(),
+                linkage: Linkage::Internal,
+                untagged: true,
+                variants: vec![
+                    Variant {
+                        name: "Blank".into(),
+                        fields: vec![],
+                    },
+                    Variant {
+                        name: "Live".into(),
+                        fields: vec![TypeId(0)],
+                    },
+                ],
+            }],
+            structs: vec![Struct {
+                name: "Record".into(),
+                linkage: Linkage::Internal,
+                copy: false,
+                discard: true,
+                has_erased_fields: true,
+                fields: vec![
+                    Field {
+                        name: "items".into(),
+                        ty: TypeId(2),
+                    },
+                    Field {
+                        name: "index".into(),
+                        ty: TypeId(0),
+                    },
+                ],
+            }],
+            ..Default::default()
+        };
+        let loc = |i| Place::local(LocalId(i));
+        let mut f = Function {
+            name: "make".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: TypeId(3),
+            locals: [1, 2, 3]
+                .map(|i| Local {
+                    name: String::new(),
+                    ty: TypeId(i),
+                })
+                .to_vec(),
+            body: Some(StmtId(4)),
+            statements: vec![
+                Stmt::Assign(loc(0), V::Enum(0, 0, vec![])),
+                Stmt::Assign(loc(1), V::ArrayRepeat(Operand::Read(loc(0)))),
+                Stmt::Assign(
+                    loc(2),
+                    V::Struct(0, vec![Operand::Read(loc(1)), Operand::U32(23)]),
+                ),
+                Stmt::Return(Operand::Read(loc(2))),
+                Stmt::Block((0..4).map(StmtId).collect()),
+            ],
+        };
+        assert_eq!(sparse_record(&p, &f), Some(vec![(1, &Operand::U32(23))]));
+        p.enums[0].untagged = false;
+        assert!(sparse_record(&p, &f).is_none());
+        p.enums[0].untagged = true;
+        let init = f.statements[0].clone();
+        f.statements[0] = Stmt::Assign(loc(0), V::Enum(0, 1, vec![Operand::U32(7)]));
+        assert!(sparse_record(&p, &f).is_none());
+        f.statements[0] = init;
+        f.statements.push(Stmt::End(LocalId(1)));
+        f.statements[4] = Stmt::Block([0, 1, 5, 2, 3].map(StmtId).to_vec());
+        assert!(sparse_record(&p, &f).is_none());
+        f.statements[5] = Stmt::Assign(loc(1), V::Call(1, vec![]));
+        assert!(sparse_record(&p, &f).is_none());
+    }
 
     #[test]
     fn payload_write_requires_a_complete_single_store() {
