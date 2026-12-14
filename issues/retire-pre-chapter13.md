@@ -332,3 +332,12 @@ combined revision before retiring those implementations.
   The others encounter indexed declarations, out-of-scope names or
   unsupported permission types. These execution cases are separate
   from the deferred litmus gaps.
+
+- The release single-file, unfolding and negative sweeps passed with the
+  shared source diagnostics. The new multi-file sweep uncovered exactly
+  the two missing result guarantees in [assurance arithmetic](assurance-arithmetic.md).
+  Nine inputs pass intact. For both exceptions check the failed addition's
+  line, P0312 and width obligation, then supply a result guarantee in
+  memory and require success. All 11 controls passed on rerun. The
+  decided sources are unchanged. Removed the legacy elaboration snapshot
+  and its runner after checking these cases.
