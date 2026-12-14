@@ -1,5 +1,5 @@
-use proverb_core::generics::specialize::Specialized;
-use proverb_resolve::{PackageSource, resolve};
+#[path = "common/source.rs"]
+mod source;
 
 #[test]
 fn source_arrays_and_slices_agree_across_backends() {
@@ -12,9 +12,9 @@ fn change(a: &mut [u32], i: usize) {
     if i < a.len() { a[i] = 42; }
 }
 fn size(a: &[u32]) -> usize { a.len() }
-fn tick(n: &mut u32) -> u32 { n = n + 1; n }
+fn tick(n: &mut u32) -> u32 needs(@(n === 0)) gives(@(final!(n) === 1)) { n = n + 1; n }
 
-fn main() -> u32 {
+fn main() -> u32 needs(Abort) {
     let mut n = 0u32;
     let mut a = [tick(&mut n); 4097];
     assert(n == 1);
@@ -25,38 +25,9 @@ fn main() -> u32 {
     let last = &mut a[i..];
     i = 0;
     change(&mut last, i);
+    assert(0usize < last.len());
     last[0]
 }
 "#;
-    let resolved = resolve(vec![PackageSource {
-        name: "arrays".into(),
-        standard: false,
-        shown_under: "arrays".into(),
-        files: vec![("main.prvb".into(), text.into())],
-    }]);
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let output = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(output.diags.is_empty(), "{}", output.render(&resolved));
-    let special = Specialized::new(&output.program).unwrap();
-    for program in [&output.program, special.program()] {
-        for optimize in [false, true] {
-            let all = [
-                ("C", proverb_testkit::run_program(program, optimize, true)),
-                (
-                    "Cranelift",
-                    proverb_testkit::run_cranelift(program, optimize),
-                ),
-                ("LLVM", proverb_testkit::run_llvm(program, optimize)),
-            ];
-            for (backend, observed) in all {
-                assert_eq!(
-                    observed.unwrap(),
-                    "returns 42",
-                    "{backend}, optimized={optimize}"
-                );
-            }
-        }
-    }
+    source::compare(text, "returns 42", false);
 }

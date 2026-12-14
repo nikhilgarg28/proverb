@@ -2573,6 +2573,17 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     if sig.type_params.is_empty() || sig.intrinsic.is_some() {
         return None;
     }
+    // A slice carries an element address and a length. The shared
+    // ABI for a dynamic parameter carries just a byte address, and
+    // cannot project a slice with a dynamic element stride. Propagate
+    // this constraint to callers that forward an unresolved element.
+    if sig
+        .params
+        .iter()
+        .any(|(_, (_, ty))| matches!(ty, Ty::Slice { elem } if mentions_param(elem)))
+    {
+        return Some(Requirement::Concrete);
+    }
     // Closed witnesses must have static tables in all profiles. Until
     // partial specialization is available, specialize the entire instance.
     if sig.type_params.iter().any(|p| sig.closed.contains(&p.name)) {
