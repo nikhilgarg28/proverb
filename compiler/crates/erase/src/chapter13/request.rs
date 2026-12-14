@@ -38,6 +38,18 @@ impl<'p> Erasure<'p> {
         target: proverb_target::Target,
         policy: Specialization,
     ) -> Result<Self> {
+        Self::prepare(checked, target, policy, None).map(|(plan, _)| plan)
+    }
+
+    /// Live checking supplies changes only under an unchanged declaration
+    /// environment. The flag invalidates old instances if their calling
+    /// policy might have changed.
+    pub(super) fn prepare(
+        checked: &Checked13<'p>,
+        target: proverb_target::Target,
+        policy: Specialization,
+        prior: Option<(body::Constraints, &c::check::Changes)>,
+    ) -> Result<(Self, bool)> {
         if checked
             .program
             .pointer_width
@@ -47,10 +59,25 @@ impl<'p> Erasure<'p> {
                 "a program checked for a different pointer width",
             ));
         }
-        Ok(Self {
-            cx: Cx::new(checked.st, checked.program, target)?,
-            policy,
-        })
+        let mut cx = Cx::new(checked.st, checked.program, target)?;
+        let changed = if policy == Specialization::AlwaysSpecialize {
+            false
+        } else {
+            let (constraints, changed) = match prior {
+                Some((mut graph, edits)) => {
+                    let changed = graph.update(&cx, edits.bodies.iter().map(String::as_str));
+                    (graph, changed)
+                }
+                None => {
+                    let mut graph = body::Constraints::default();
+                    graph.update(&cx, cx.fns.keys().copied());
+                    (graph, false)
+                }
+            };
+            cx.constraints = constraints;
+            changed
+        };
+        Ok((Self { cx, policy }, changed))
     }
 
     pub fn root(&self, name: &str) -> Option<Request<'_, 'p>> {

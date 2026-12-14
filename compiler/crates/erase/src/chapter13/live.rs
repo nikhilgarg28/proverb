@@ -31,7 +31,7 @@ struct Entry {
 struct Snapshot {
     target: Target,
     policy: Specialization,
-    forced: std::collections::HashSet<String>,
+    constraints: super::body::Constraints,
     // Same order as ir.functions. One source body can own multiple
     // specializations and a shared body.
     slots: Vec<Slot>,
@@ -271,13 +271,13 @@ impl<'p> PendingRevision<'_, 'p> {
             return Ok(revision);
         }
 
-        let plan = Erasure::new(&checked, target, policy)?;
+        let prior = last
+            .as_mut()
+            .zip(edits)
+            .map(|(old, delta)| (std::mem::take(&mut old.constraints), delta));
+        let (plan, changed) = Erasure::prepare(&checked, target, policy, prior)?;
         let cx = &plan.cx;
-        // Lowering consults the current definition's body and the complete
-        // declaration environment. Other definitions influence its policy
-        // through the forced-specialization fixed point. Recompute that
-        // summary on edits, and reset if its membership changed.
-        let mut previous = last.filter(|old| old.forced == cx.forced);
+        let mut previous = last.filter(|_| !changed);
         if let (Some(old), Some(delta)) = (previous.as_mut(), edits) {
             match old.patch(cx, delta, schedule) {
                 Ok(Some((lowered, linked))) => {
@@ -289,6 +289,7 @@ impl<'p> PendingRevision<'_, 'p> {
                         lowered_instances: lowered,
                         linked_instances: linked,
                     };
+                    old.constraints = plan.cx.constraints;
                     *publish = previous;
                     return Ok(revision);
                 }
@@ -347,7 +348,7 @@ impl<'p> PendingRevision<'_, 'p> {
             scalars,
             target,
             policy,
-            forced: plan.cx.forced,
+            constraints: plan.cx.constraints,
             slots,
             by_name,
             ir: ir.clone(),
