@@ -318,7 +318,7 @@ def main : IO UInt32 := do
       (unifyTy ["N"] [] (.param "N") (.constLen (.lit 2))).isNone do
     IO.println "FAIL length pattern consistency"
     bad := bad + 1
-  for t in staticCases ++ primCases ++ joinCases ++ dropCases ++ clearCases ++ consumeCases ++ copyCases ++ dropDefCases ++ listCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases do
+  for t in staticCases ++ primCases ++ joinCases ++ dropCases ++ clearCases ++ consumeCases ++ copyCases ++ dropDefCases ++ listCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases ++ wrappedCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)

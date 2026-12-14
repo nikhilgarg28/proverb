@@ -2996,17 +2996,23 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
     }
-    // Classify after merging the signature shards. The logical record may
-    // be declared in a different file from the helper which borrows it.
-    let has_deed_record = |ty| {
+    // Classify after merging the signature shards. A permission record
+    // has both a struct head and an index signature, even with no indices.
+    // Its fields may own other records instead of a Deed directly. Classify
+    // by declaration, without traversing a potentially cyclic field graph.
+    // Older logical structs with a direct Deed still use the same steps.
+    let is_permission_record = |ty| {
         matches!(sigs.interner.global_kind(ty), Kind::Adt(item, _)
-            if sigs.adts.get(&item).is_some_and(|adt| adt.logical && adt.fields.iter().any(|field|
-                matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Deed, _)))))
+            if sigs.adts.get(&item).is_some_and(|adt| adt.logical && (
+                sigs.props.contains_key(&item)
+                || adt.fields.iter().any(|field|
+                    matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Deed, _))))))
     };
     let done = sigs.done_files;
     for f in sigs.fns.iter_mut().filter(|f| f.file.0 >= done) {
-        f.record_needs.retain(|need| has_deed_record(need.ty));
-        f.record_gives.retain(|given| has_deed_record(given.ty));
+        f.record_needs.retain(|need| is_permission_record(need.ty));
+        f.record_gives
+            .retain(|given| is_permission_record(given.ty));
         if !f.logic || f.permission_step {
             continue;
         }
@@ -3016,13 +3022,13 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
                 .global_list(items)
                 .iter()
                 .copied()
-                .any(has_deed_record),
-            _ => has_deed_record(f.ret),
+                .any(is_permission_record),
+            _ => is_permission_record(f.ret),
         };
         f.permission_step = returns_record
             || !f.record_needs.is_empty()
             || !f.record_gives.is_empty()
-            || f.params.iter().any(|p| has_deed_record(p.ty));
+            || f.params.iter().any(|p| is_permission_record(p.ty));
     }
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.list_adt = resolved.world.lang_item("list");

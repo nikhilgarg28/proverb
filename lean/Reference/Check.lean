@@ -89,6 +89,8 @@ structure BSt where
   unsupported : Option String := none
   /-- checking logical code: a proposition, a quantifier, a proof -/
   logic : Bool := false
+  /-- The immediate argument of a logical or as yet unresolved call. -/
+  logicalArg : Option Nat := none
   /-- integer literals of logical code, `Nat`s unless fixed (`Int`s if
   negative) -/
   logicLiterals : Array (Ty × Bool) := #[]
@@ -3211,7 +3213,7 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
 
 /-- The arguments of a call against the parameters, each with its mode
 (`values.modes.call-site`). -/
-partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
+partial def args (n : Nat) (params : Array (Mode × Ty)) (logical : Bool := false) : B Unit := do
   let f ← file
   let some a := f.child n "Args" | return
   let given := f.nodes a
@@ -3228,7 +3230,10 @@ partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
         else (.val, g)
       if written != m then report "P0202" g
       if written == .mut then changeable inner g
+      let outer := (← get).logicalArg
+      if logical then modify fun st => {st with logicalArg := some inner}
       let _ ← expr inner (some t)
+      if logical then modify fun st => {st with logicalArg := outer}
     | none =>
       let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
       let _ ← expr inner (some .unknown)
@@ -3270,7 +3275,10 @@ partial def unknownArgs (n : Nat) : B Unit := do
   let some a := f.child n "Args" | return
   for g in f.nodes a do
     let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
+    let outer := (← get).logicalArg
+    modify fun st => {st with logicalArg := some inner}
     let _ ← expr inner (some .unknown)
+    modify fun st => {st with logicalArg := outer}
 
 partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
@@ -3284,7 +3292,7 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
       | some (m, _), some o => #[(m, o.subst vs)] ++ ps
       | _, _ => ps
     else ps
-  args n ps
+  args n ps s.logic
   if !s.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
   let t := s.ret.subst vs
@@ -3322,7 +3330,10 @@ partial def uncheckedArgs (n : Nat) : B Unit := do
   for g in f.nodes a do
     let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]? else some g
     if let some e := inner then
+      let outer := (← get).logicalArg
+      modify fun st => {st with logicalArg := some e}
       let t ← expr e none
+      modify fun st => {st with logicalArg := outer}
       let _ ← unify t .unknown
 
 /-- A trait value built from one argument (`gen.any.construct`): the
@@ -3943,7 +3954,7 @@ partial def fieldOf (n : Nat) : B Ty := do
   | .unknown | .error | .var _ => return .unknown
   | .ptr _ =>
     if name == "addr" then
-      if !(← get).logic then
+      if !(← get).logic && !(← read).sig.logic && (← get).logicalArg != some n then
         report "P0213" tok
         return .error
       if let some key := (← read).w.lang.get? "mem.addr" then return .adt key []
@@ -4463,10 +4474,19 @@ def signatureHasLogicalIndices (w : World) (s : FnSig) : Bool :=
 
 /-- A logical declaration with a permission contract has a statement body. -/
 private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
-  let isAlive : Ty → Bool := fun t => match t with
+  -- A permission record is a permission even when its owned fields
+  -- are themselves records. Do not follow field types to classify it.
+  let isRecord := fun key => match w.adts[key]? with
+    | some a => w.files[a.file]!.src.isPermRecord a.node
+    | none => false
+  let isPermission : Ty → Bool := fun t => match t with
     | .adt "Alive" [_] => true
+    | .adt key _ => isRecord key
     | _ => false
-  if isAlive s.ret || s.params.any (fun p => isAlive p.ty) then return true
+  if s.params.any (fun p => isPermission p.ty) then return true
+  match s.ret with
+  | .tuple parts => if parts.any isPermission then return true
+  | ty => if isPermission ty then return true
   let tf := w.files[s.file]!
   let f := tf.src
   for kind in ["Needs", "Gives"] do
@@ -4478,7 +4498,7 @@ private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
       let some path := path | continue
       let some last := (segments f path).1.back? | continue
       if let some (.item key) := tf.names[last]? then
-        if w.kinds[key]? == some "PermItem" then return true
+        if w.kinds[key]? == some "PermItem" || isRecord key then return true
   return false
 
 private def hasTypedDeedPort (s : FnSig) : Bool :=

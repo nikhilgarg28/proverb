@@ -155,6 +155,10 @@ pub struct Env {
     /// associated types each bound fixes (`T: Tr<N = U>`), in order, by its
     /// path: what a call passes before its arguments.
     pub logic_generics: LayeredMap<String, Vec<LogicGeneric>>,
+    /// Additional snapshot binders for the pointees in a pure function's
+    /// signature. A model such as Nat cannot identify the target of Ptr.
+    #[serde(default)]
+    pub pointer_snapshots: LayeredMap<String, Vec<usize>>,
     /// Each trait's associated types, by its path: what a `where` bound
     /// naming it hides (`gen.trait.where`).
     pub trait_assocs: LayeredMap<String, Vec<String>>,
@@ -230,6 +234,7 @@ impl Env {
         self.witnesses.freeze();
         self.fn_proofs.freeze();
         self.logic_generics.freeze();
+        self.pointer_snapshots.freeze();
         self.trait_assocs.freeze();
         self.bound.freeze();
         self.steps.freeze();
@@ -267,6 +272,38 @@ pub(crate) fn bound_name(lang: &str) -> Option<String> {
 /// A logic fn's type parameter: its name and each bound's trait with the
 /// associated types that bound fixes.
 pub type LogicGeneric = (String, Vec<(String, Vec<String>)>);
+
+/// Only the signature determines the extra binders. A pointer observes
+/// the target's snapshot type, including inside a composite target.
+fn pointer_snapshots(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<usize> {
+    fn visit<'a>(d: &'a t::TypedDecl, ty: t::TyId, inside: bool, used: &mut BTreeSet<&'a str>) {
+        match d.ty(ty) {
+            t::Ty::Param(name) if inside => {
+                used.insert(name);
+            }
+            t::Ty::Ptr(target) => visit(d, *target, true, used),
+            t::Ty::Array { elem, .. } | t::Ty::Slice(elem) | t::Ty::Snap(elem) => {
+                visit(d, *elem, inside, used)
+            }
+            t::Ty::Tuple(args) | t::Ty::Adt { args, .. } => {
+                for arg in args {
+                    visit(d, *arg, inside, used);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut used = BTreeSet::new();
+    for p in &f.params {
+        visit(d, p.ty, false, &mut used);
+    }
+    visit(d, f.ret, false, &mut used);
+    f.type_params
+        .iter()
+        .enumerate()
+        .filter_map(|(i, q)| used.contains(q.name.as_str()).then_some(i))
+        .collect()
+}
 
 /// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
 /// logical structure `name` over the receiver `Self`, the trait's
@@ -437,6 +474,7 @@ impl Env {
             witnesses: LayeredMap::new(),
             fn_proofs: LayeredMap::new(),
             logic_generics: LayeredMap::new(),
+            pointer_snapshots: LayeredMap::new(),
             trait_assocs: LayeredMap::new(),
             logical_fields: LayeredMap::new(),
             own_models: LayeredMap::new(),
@@ -530,6 +568,12 @@ impl Env {
                         })
                         .collect();
                     env.logic_generics.insert(path.clone(), generics);
+                    if !f.type_params.is_empty() {
+                        let indices = pointer_snapshots(d, f);
+                        if !indices.is_empty() {
+                            env.pointer_snapshots.insert(path.clone(), indices);
+                        }
+                    }
                     env.logic_decls.insert(path);
                 }
                 t::DeclKind::Impl(i) => {

@@ -10021,3 +10021,185 @@ fn f(p: Ptr<u64>, r: &Receipt(p.addr)) -> u32 { read(p, &r) }
         );
     }
 }
+
+#[test]
+fn partial_values_storage_wrappers_keep_the_inner_permission() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("wrapped.prvb", s);
+        w.run(&["check", "wrapped.prvb", "--chapter13"])
+    };
+    let source = storage_charter()
+        + r#"
+#[derive(!Discard)]
+perm Stamp<T: ?Discard>(a: Asset<Piece>) {
+    slot: Snap<T>, state: Piece, authority: Deed<Piece>(a, state)
+}
+#[derive(!Discard)]
+perm Shell<T: ?Discard>(a: Asset<Piece>) { storage: Stamp<T>(a) }
+logic fn seal<T: ?Discard, a: Asset<Piece>>(s: Stamp<T>(a)) -> Shell<T>(a) {
+    Shell { storage: s }
+}
+logic fn reveal<T: ?Discard, a: Asset<Piece>>(r: Shell<T>(a)) -> Stamp<T>(a) {
+    let Shell { storage } = r;
+    storage
+}
+logic fn relay<T: ?Discard, a: Asset<Piece>>(r: Shell<T>(a)) -> Shell<T>(a) { r }
+#[derive(!Discard)]
+perm Envelope<T: ?Discard>(a: Asset<Piece>) { inner: Shell<T>(a) }
+logic fn pass<T: ?Discard, a: Asset<Piece>>(e: Envelope<T>(a)) -> Envelope<T>(a) {
+    let Envelope { inner } = e;
+    let forwarded = relay(inner);
+    Envelope { inner: forwarded }
+}
+logic fn send<a: Asset<Piece>>(s: Envelope<u64>(a)) -> Envelope<u64>(a) { pass(s) }
+"#;
+    let storage = r#"use std::mem::{CellId, Addr};
+use std::partial::Slot;
+#[derive(!Discard)]
+perm Storage<T: ?Discard>(id: CellId, addr: Addr) { value: Snap<Slot<T>> }
+#[derive(!Discard)]
+perm Wrapper<T: ?Discard>(id: CellId, addr: Addr) { storage: Storage<T>(id, addr) }
+logic fn wrap<T: ?Discard, id: CellId, addr: Addr>(s: Storage<T>(id,addr)) -> Wrapper<T>(id,addr) {
+    Wrapper { storage: s }
+}
+logic fn unwrap<T: ?Discard, id: CellId, addr: Addr>(s: Wrapper<T>(id,addr)) -> Storage<T>(id,addr) {
+    let Wrapper { storage } = s;
+    storage
+}
+"#;
+    for good in [source.as_str(), storage] {
+        let out = check(good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    for (bad, code) in [
+        (
+            source
+                .replace(
+                    "fn seal<T: ?Discard,",
+                    "fn seal<T: ?Discard, b: Asset<Piece>,",
+                )
+                .replacen("-> Shell<T>(a)", "-> Shell<T>(b)", 1),
+            "P0224",
+        ),
+        (
+            source.replace(
+                "let Shell { storage } = r;",
+                "let Shell { storage } = r; let Shell { storage: spare } = r;",
+            ),
+            "P0310",
+        ),
+        (
+            source.replace("-> Envelope<u64>(a)", "-> Envelope<usize>(a)"),
+            "P0200",
+        ),
+        (
+            storage
+                .replace("fn wrap<T: ?Discard,", "fn wrap<T: ?Discard, j: CellId,")
+                .replace("-> Wrapper<T>(id,addr)", "-> Wrapper<T>(j,addr)"),
+            "P0224",
+        ),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{code}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_generic_pointer_in_logic_and_permission_steps() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("address.prvb", s);
+        w.run(&["check", "address.prvb", "--chapter13"])
+    };
+    let proof = r#"use std::mem::{Ptr, Addr};
+logic fn address<T: ?Discard>(p: Ptr<T>) -> Addr { p.addr }
+fn copy(p: Ptr<u32>) -> (q: Ptr<u32>)
+   gives(@(address<u32>(p) === address<u32>(q)))
+{ p }
+"#;
+    let steps = r#"use std::mem::{Ptr, Addr};
+#[derive(!Discard)]
+perm Receipt(index: Addr) { held: Nat }
+logic fn step<T: ?Discard>(p: Ptr<T>, r: Receipt(p.addr)) -> Receipt(p.addr) { r }
+logic fn relay(p: Ptr<u32>, r: Receipt(p.addr)) -> Receipt(p.addr) {
+    step(p, r)
+}
+"#;
+    for good in [
+        proof.to_owned(),
+        proof
+            .replace("fn copy(", "fn copy<U: ?Discard>(")
+            .replace("u32", "U"),
+        proof
+            .replace("Ptr<T>", "Ptr<(T, bool)>")
+            .replace("Ptr<u32>", "Ptr<(u32, bool)>"),
+        steps.to_owned(),
+        steps
+            .replace("fn relay(", "fn relay<U: ?Discard>(")
+            .replace("u32", "U"),
+    ] {
+        let out = check(&good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    for (bad, code) in [
+        (
+            steps
+                .replace("fn relay(", "fn relay(q: Ptr<u32>, ")
+                .replace("step(p, r)", "step(q, r)"),
+            "P0224",
+        ),
+        (
+            proof
+                .replace("fn copy(", "fn copy(other: Ptr<u32>, ")
+                .replace("{ p }", "{ other }"),
+            "P0312",
+        ),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{bad}\n{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_cannot_hide_a_linear_field_in_a_discardable_wrapper() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("ticket.prvb", s);
+        w.run(&["check", "ticket.prvb", "--chapter13"])
+    };
+    let good = r#"#[derive(!Discard)]
+perm Ticket() { value: Nat }
+#[derive(!Discard)]
+perm Boxed() { held: Ticket }
+logic fn pass(t: Boxed) -> Boxed { t }
+"#;
+    for ok in [good.to_owned(), good.replace("#[derive(!Discard)]\n", "")] {
+        let out = check(&ok);
+        assert!(out.status.success(), "{ok}\n{}", text(&out));
+    }
+    let weak = good.replace("#[derive(!Discard)]\nperm Boxed", "perm Boxed");
+    for bad in [
+        weak.split("logic fn").next().unwrap().to_owned(),
+        weak + "logic fn seal(t: Ticket) -> Boxed { Boxed { held: t } }\nfn lose(_b: Boxed) {}",
+    ] {
+        let out = check(&bad);
+        let why = text(&out);
+        assert!(
+            !out.status.success()
+                && why.contains("P0216")
+                && why.contains("`Boxed` holds the linear permission `held`")
+                && why.contains("add `#[derive(!Discard)]` to `Boxed`")
+                && !why.contains("P0900"),
+            "{bad}\n{why}"
+        );
+    }
+}

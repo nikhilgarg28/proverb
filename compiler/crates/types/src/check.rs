@@ -558,6 +558,9 @@ struct Fcx<'c, 'r> {
     normalizations: FastMap<Ty, Ty>,
     /// checking logical code: a proposition, a quantifier, a proof
     logic: bool,
+    /// An immediate argument of a logical call, or one whose signature
+    /// is unavailable. Its context does not establish a runtime read.
+    logical_arg: Option<u32>,
     /// integer literals of logical code, which are `Nat`s unless something
     /// fixes another type (`types.logical`)
     logic_literals: Vec<(Ty, bool)>,
@@ -802,6 +805,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_defaults: Vec::new(),
             default_notes: FastMap::default(),
             logic: false,
+            logical_arg: None,
             logic_literals: Vec::new(),
             by_operands: false,
             model_expected: None,
@@ -7074,7 +7078,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(*a)
             };
             if let Some(e) = inner {
+                let outer = self.logical_arg.replace(e.index());
                 let t = self.check(e, None);
+                self.logical_arg = outer;
                 self.absorb(t);
             }
         }
@@ -7649,7 +7655,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.report(d);
         }
         for (&argument, &(name, mode, ty, span, file)) in args.iter().zip(&params) {
+            let outer = self.logical_arg;
+            if f.logic {
+                self.logical_arg = Some(argument.index());
+            }
             self.check_parameter_argument(argument, &f.name, (name, mode, ty, span, file));
+            self.logical_arg = outer;
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
         if self.cx.locals {
@@ -8678,7 +8689,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         match bkind {
             Kind::Std(Std::Ptr, _) if name == "addr" => {
-                if !self.logic {
+                if !self.logic && !self.f.logic && self.logical_arg != Some(n.index()) {
                     self.report(
                         Diagnostic::new(
                             codes::LOGICAL_IN_RUNTIME,

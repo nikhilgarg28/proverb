@@ -6605,6 +6605,17 @@ fn check_program_bodies(
     super::founded::founded_ok(p)?;
     super::founded::finite_ok(p)?;
     bound_ok(p, st)?;
+    // An erased wrapper has no runtime destructor to discharge its
+    // fields. Require explicit linearity even if no function uses it.
+    for r in &p.records {
+        if !r.linear && r.fields.iter().any(|(_, ty)| k.is_linear(ty)) {
+            return Err(CoreError::new(
+                Rule::SyntaxDecls,
+                "a discardable permission record has a linear field",
+            )
+            .in_decl(&r.name));
+        }
+    }
     copy_decls_ok(p)?;
     lengths_ok(&k, st)?;
     for (name, sig) in &p.fns {

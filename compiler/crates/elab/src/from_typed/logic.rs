@@ -553,6 +553,14 @@ impl Types<'_> {
             t::Ty::Prop => Sort::Prop,
             t::Ty::Param(_) | t::Ty::Snap(_) | t::Ty::Arrow { .. } => Sort::Other(ty),
             t::Ty::Tuple(_) | t::Ty::Float { .. } => Sort::Other(ty),
+            // Ptr is an opaque definition. Function binders may refer
+            // to it, but inductives (including structural models) are
+            // admitted before those definitions.
+            t::Ty::Ptr(_)
+                if matches!(self.d.kind, t::DeclKind::Fn(_) | t::DeclKind::LogicFn(_)) =>
+            {
+                Sort::Other(ty)
+            }
             t::Ty::Assoc { args, .. }
                 if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_)))
                     || args.first().is_some_and(|a| self.bound_param(*a).is_some()) =>
@@ -595,7 +603,7 @@ impl Types<'_> {
             return self.model_type(node, x);
         }
         match self.d.ty(ty) {
-            t::Ty::Float { .. } => self.snapshot_type(node, ty),
+            t::Ty::Float { .. } | t::Ty::Ptr(_) => self.snapshot_type(node, ty),
             t::Ty::Param(n) => Ok(c::TmTree::Var {
                 x: self.model_var(n),
             }),
@@ -2924,7 +2932,12 @@ impl Types<'_> {
             // A step already uses A for its logical model. A record
             // over A also needs the snapshot type, even for a payload
             // whose model is absent or forgets information.
-            t::Ty::Param(a) if matches!(&self.d.kind, t::DeclKind::Fn(f) if f.attrs.erased) => {
+            t::Ty::Param(a)
+                if matches!(&self.d.kind, t::DeclKind::Fn(f) if f.attrs.erased)
+                    || matches!(&self.d.kind, t::DeclKind::LogicFn(f) if
+                    self.env.pointer_snapshots.get(self.d.path_of(self.d.path))
+                    .is_some_and(|indices| indices.iter().any(|&i| f.type_params[i].name == *a))) =>
+            {
                 Ok(c::TmTree::Var {
                     x: format!("{a}::snapshot"),
                 })
@@ -3271,7 +3284,7 @@ impl Types<'_> {
             }
             // a `char` is seen as its snapshot, its scalar value
             // (`types.logical.model.structural`)
-            t::Ty::Bool | t::Ty::Char | t::Ty::Float { .. } => at,
+            t::Ty::Bool | t::Ty::Char | t::Ty::Float { .. } | t::Ty::Ptr(_) => at,
             // a logic fn's own type parameter is a logical type, its own
             // model; a run-time one's model is its model function at the
             // snapshot, which instantiating `a` at `u32` makes the
@@ -3477,6 +3490,13 @@ impl Types<'_> {
                 .find(|(p, _)| p == x)
                 .map(|(_, t)| t.clone())
                 .expect("a part")),
+            // A pointer binder already holds the opaque pointer snapshot.
+            K::Local(x)
+                if matches!(self.d.ty(e.ty), t::Ty::Ptr(_))
+                    && let Some(v) = s.local_at(*x) =>
+            {
+                Ok(v)
+            }
             // a logical local, as a permission step's logical generic of a
             // type parameter (`old: C`), is its own snapshot
             K::Local(x) if s.modeled.contains(x) || s.logical.contains(x) => Ok(c::TmTree::Var {
@@ -4057,6 +4077,11 @@ impl Types<'_> {
                 }
             }
         }
+        if let Some(indices) = self.env.pointer_snapshots.get(path) {
+            for &i in indices {
+                out.push(self.snapshot_type(node, callee.types[i])?);
+            }
+        }
         Ok(out)
     }
 
@@ -4113,6 +4138,14 @@ impl Types<'_> {
                 out.push((
                     k::dict_name(&q.name, &self.core_name(tr)),
                     t_::apps(t_::c(&iface.name, &[]), args),
+                ));
+            }
+        }
+        if let Some(indices) = self.env.pointer_snapshots.get(self.d.path_of(self.d.path)) {
+            for &i in indices {
+                out.push((
+                    format!("{}::snapshot", params[i].name),
+                    c::TmTree::Sort { u: 1 },
                 ));
             }
         }

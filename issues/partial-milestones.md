@@ -187,6 +187,12 @@ conversion. The caller cannot supply a representation witness.
   equality even for two pointers known to have the same address.
 - [x] Expose pointer placement in contracts and permission indices.
   Keep the logical address and cell keys opaque and distinct.
+- [x] Transfer a nested permission and its dependent state, rejecting
+  an attempt to discard an inner linear permission at the declaration.
+- [x] Pass pointers through generic logical helpers and permission steps
+  with the correct snapshot type for each target.
+- [ ] Carry a proof of an inner permission's current state in a wrapper.
+  Check it when packing and recover it on consuming the wrapper.
 - [ ] Preserve the implicit cell index in each checked memory operation.
   A standalone address is insufficient evidence of the cell identity.
 - [ ] Connect these steps to source permissions and checked storage
@@ -1053,3 +1059,47 @@ focused driver tests passed, including these errors, the whole-value
 conversion requirement and the four replay tests. The Lean source
 comparison reported no disagreements on 888 programs at 32 bits and
 890 at 64 bits. The two diagnostic examples were added between passes.
+
+### 2026-12-14, nested permission records
+
+The original source classifier recognized a direct deed. A helper that
+only forwarded an outer record failed with P0900. The declaration now
+identifies a permission, independent of nesting or the order of files.
+A helper can pack, transfer and open a pair of nested wrappers. A
+mismatched asset and a different cell at the same address failed with
+P0224. Taking the inner permission twice failed with P0310. Changing
+a u64 payload to usize failed with P0200.
+
+A separate experiment with an unannotated outer record allowed a
+linear ticket to disappear. The old executable checked the program and
+only warned about an unused parameter. The new declaration check
+enforces `types.class.discard.fields`. A wrapper containing a linear
+permission must account for it explicitly. The Core check also applies
+to unused declarations. A separate Lean run generated 72 chains of one
+to six records in both declaration orders. All matched the expected
+result, including 40 rejections.
+
+A logical helper over `Ptr<T>` needs the target's snapshot type at
+instantiation. Passing only the model made the generic call at u32
+fail even for the same pointer. Tests now also exercise a tuple target
+and abstract forwarding. This still leaves heap authorization and
+implicit cell selection to the memory operations.
+
+The first twelve driver checks passed. The recorded source suite then
+found P0213 on two arguments in the allocator example with a missing
+standard library declaration. The source checker now distinguishes an
+immediate argument of a logical or unresolved call from a runtime read.
+No expected result was changed.
+
+Five paired warm development checks changed median CPU time from 1.81
+to 1.86 seconds on the range control and 2.16 to 2.07 seconds on the
+record control. The samples overlap under load. These compare the
+wrapper classification before adding the separate linearity checks.
+
+All 13 driver tests passed, including the whole-input diagnostic,
+the authority tests and replay. All 20 Chapter 13 tests passed over
+835 programs. The recorded source types, typed trees, elaboration
+and workspace Clippy passed. Lean and Rust agreed on 890 source
+programs at 32 bits. The previous push failed three GitHub tests.
+The type, elaboration and diagnostic mark recordings all pointed to
+the same allocator regression. The marks test still needs a rerun.

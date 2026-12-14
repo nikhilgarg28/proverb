@@ -1009,7 +1009,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut adts: Vec<&AdtSig> = sigs.adts.values().collect();
     adts.sort_by_key(|a| a.item.0);
     for adt in adts {
-        if adt.logical || adt.kind == AdtKind::Union {
+        if (adt.logical && !sigs.has_permission_indices(adt.item)) || adt.kind == AdtKind::Union {
             continue;
         }
         let parts: Vec<(&str, Span, Ty, bool)> = adt
@@ -1098,6 +1098,22 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         }
         match (linear_parts.first(), adt.not_discard, drops) {
             (Some((name, span, ty, _)), false, None) => {
+                if adt.logical {
+                    out.push((
+                        adt.file,
+                        Diagnostic::new(
+                            codes::LINEAR_FIELD,
+                            format!("`{}` holds the linear permission `{name}`", adt.name),
+                            *span,
+                            format!("`{}` must be consumed exactly once", shown(*ty)),
+                        )
+                        .help(format!(
+                            "add `#[derive(!Discard)]` to `{}` to keep the permission linear",
+                            adt.name
+                        )),
+                    ));
+                    continue;
+                }
                 let what = if adt.kind == AdtKind::Enum {
                     "variant"
                 } else {

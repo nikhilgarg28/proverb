@@ -3611,6 +3611,13 @@ def Program.check (P : Program) : Chk Unit := do
   P.foundedOk
   P.finiteOk
   P.boundOk
+  -- A permission wrapper is erased and has no runtime destructor.
+  -- A linear field requires an explicit linear declaration
+  -- (`types.class.discard.fields`, `perm.linear`).
+  for r in P.records do
+    if !r.linear && r.fields.any (fun field => (logic P).isLinear field.2) then
+      throw { decl := r.name, rule := "core.syntax.decls"
+              detail := "a discardable permission record has a linear field" }
   -- A Copy type has no cleanup: no `Drop`, not `!Discard` (`types.class.copy`).
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then

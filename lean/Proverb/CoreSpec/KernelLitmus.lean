@@ -2546,6 +2546,41 @@ def slotIs (A : KTm) (s : KTm) (want : String) (name := "Slot") : KTy :=
   .ty (eq (c "Bool") (.cases shape s (c "Bool") (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
     (c "Bool.true"))
 
+/-- A wrapper owns its inner permission even when it has no state of
+its own. Opening it once returns the same Box at the same asset. -/
+def wrappedBox (name : String) (changeAsset reopen : Bool) (expect : String) : TraitCase :=
+  let shell : PermRecord :=
+    { name := "Shell", linear := true
+      indices := [("a", Deeds.asset U)], fields := [("storage", box.type [v "a"])] }
+  let sig : Sig :=
+    { generic := [("x", .ty (Deeds.asset U)), ("y", .ty (Deeds.asset U))]
+      needs := [{ name := "owned", ty := boxTy, perm := true }]
+      ret := .owned .bool, gives := [("out", boxTy)] }
+  let openShell (r : String) (rest : S) : S :=
+    .erasedCall [r] {callee := .fn "Shell::open", indices := [v "x"]} [k "sealed"] rest
+  let finish := retTrue [k "returned"]
+  let body : S :=
+    .erasedCall ["sealed", "state"] {callee := .fn "Shell::new", indices := [v (if changeAsset then "y" else "x")]}
+      [k "owned"] (openShell "returned" (if reopen then openShell "again" finish else finish))
+  { name, expect, records := [shell], impls := [], sig, body }
+
+/-- Even an unused declaration cannot hide a linear permission.
+The inner field may be a permission record or an opaque permission. -/
+def linearWrapper (name : String) (nested outer inner : Bool) (expect : String) : TraitCase :=
+  let ticket : PermRecord := { name := "Ticket", linear := inner, values := [("value", boolTy)] }
+  let held := if nested then ticket.type [] else KTy.perm "Token" .nil
+  let envelope : PermRecord := { name := "Envelope", linear := outer, fields := [("held", held)] }
+  { name, expect, records := [ticket, envelope], impls := [], sig := addressSig, body := retTrue [] }
+
+def wrappedCases : List TraitCase := [
+  linearWrapper "a wrapper declared linear keeps its ticket" true true true "ok",
+  linearWrapper "a wrapper can discard a discardable field" true false false "ok",
+  linearWrapper "a wrapper cannot hide a linear ticket" true false true "core.syntax.decls",
+  linearWrapper "a wrapper cannot hide an opaque token" false false false "core.syntax.decls",
+  wrappedBox "a wrapper returns its inner permission" false false "ok",
+  wrappedBox "a wrapper keeps its inner asset" true false "core.check.call",
+  wrappedBox "a wrapper opens only once" false true "core.check.call"]
+
 /-- A record carries both type identity and snapshot. Substituting
 only the latter would authorize an unrelated cell of the same width. -/
 def storageArgument (name : String) (received wanted : Ty) (expect : String) : TraitCase :=
@@ -2792,6 +2827,7 @@ def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
   (cases ++ filledCases ++ arithCases ++ elemCases).map (fun t =>
     (s!"kernel proofs, {t.name}", { P with fns := P.fns ++ [("main", t.sig)], bodies := [("main", t.body)] })) ++
+  wrappedCases.map (fun t => (s!"kernel proofs, {t.name}", traitProgram P t)) ++
   traitCases.map (fun t => (s!"trait members, {t.name}", traitProgram P t)) ++
   staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++
   primCases.map (fun t => (s!"primitive operations, {t.name}", traitProgram P t)) ++
