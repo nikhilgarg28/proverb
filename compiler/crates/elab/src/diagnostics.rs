@@ -82,6 +82,12 @@ pub fn rejection<'a>(
     else {
         return Err(failure);
     };
+    if let Some(Cause::LogicalBinding(index)) = &e.cause
+        && let Some(node) = f.logical_bindings.get(*index)
+        && let Some((tree, text)) = file(f.file)
+    {
+        return Ok((f.file, failure.at(tree.node(node.0), text)));
+    }
     if e.rule == Rule::SyntaxDecls
         && let Some((error, node)) = f.rejected_proof()
         && let Some((tree, text)) = file(error.file)
@@ -137,6 +143,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             306,
             "a mutable argument is missing a value when this function returns",
             "Replace the moved value on every path before returning to the caller.",
+        ),
+        Some(Cause::MoveFromShared) => Failure::new(
+            crate::codes::MOVED_FROM_SHARED.0,
+            "a value cannot be moved through a shared borrow",
+            "Borrow the value, or pass it by value if the caller can give it up.",
         ),
         Some(Cause::AliasIncomplete) => Failure::new(
             309,
@@ -225,7 +236,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "the permission does not have the required type",
             "Check that the permission and all its indices match the required permission.",
         ),
-        Some(Cause::BindingType) => Failure::new(
+        Some(Cause::BindingType | Cause::LogicalBinding(_)) => Failure::new(
             200,
             "the term does not have the expected logical type",
             "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",

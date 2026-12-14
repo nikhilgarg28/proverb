@@ -1341,11 +1341,20 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckPut,
                     "a place of permission type is not moved"
                 );
-                need!(
-                    self.can_write(s, &rp),
-                    Rule::CheckHold,
-                    "the place is held, or is not the function's to move"
-                );
+                if !self.can_write(s, &rp) {
+                    let error = CoreError::new(
+                        Rule::CheckHold,
+                        "the place is held, or is not the function's to move",
+                    );
+                    // Moving through a shared parameter or alias differs
+                    // from moving the owner while another place holds it.
+                    if let Root::Loc(x) = &rp.root
+                        && s.lookup(x).is_some_and(|l| l.access == Access::Lent(false))
+                    {
+                        return Err(error.because(Cause::MoveFromShared));
+                    }
+                    return Err(error);
+                }
                 let s1 = self.writes(s.clone(), &rp, Content::Moved)?;
                 Ok((t, w, s1))
             }
@@ -7170,8 +7179,12 @@ fn check_program_bodies(
         .map(|old| &old.admission);
     let admission_reused = retained.is_some();
     let k = Kernel::new_over(st, p, library, retained);
-    if let Some((decl, why)) = k.admission_error() {
-        return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
+    if let Some(e) = k.admission_error() {
+        let mut error = CoreError::new(Rule::SyntaxDecls, e.why).in_decl(&e.decl);
+        if let Some(index) = e.binding {
+            error = error.because(Cause::LogicalBinding(index));
+        }
+        return Err(error);
     }
     // Capture before declaration and body checks populate local caches.
     // Publish only if every remaining check succeeds.
