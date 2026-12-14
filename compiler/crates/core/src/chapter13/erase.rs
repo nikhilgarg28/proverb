@@ -96,7 +96,7 @@ pub fn erased_sig(k: &Kernel<'_>, fs: &FnSig) -> Chk<()> {
         );
     }
     need!(
-        !fs.c_abi && !fs.scope_enter && !fs.scope_exit && !fs.drop_def,
+        !fs.c_abi && fs.scope_enter.is_none() && !fs.scope_exit && !fs.drop_def,
         Rule::FnEraseSignature,
         "an erased function has no C ABI and implements no scope or drop"
     );

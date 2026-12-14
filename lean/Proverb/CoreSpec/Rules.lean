@@ -366,7 +366,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   the result's type may name them (`core.check.call`). -/
   | call {S S2 S3 S3' S4 f args largs binds us fs σ σ1 σ' ws used pu R r} :
       Passes K D S f args largs us fs σ S2 ws used pu →
-      fs.scopeEnter = false → fs.scopeExit = false → fs.ret = .owned R →
+      fs.scopeEnter = none → fs.scopeExit = false → fs.ret = .owned R →
       WritesAll K D S2 ws S3 →
       GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
       S3'.fresh r →
@@ -377,16 +377,22 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   /-- `core.check.enter.pinned`: `exit` takes the pinned permission by value, with
   `&x` for the hold it is pinned to, and only the function the same
   implementation names for `exit`. -/
-  | exitCall {S f fs x pin h pv R r} :
-      D.sig f.callee = some fs → fs.scopeExit = true → fs.ret = .owned R →
+  | exitCall {S S2 S3 S3' S4 f fs x pin h pv R r binds us σ σ1 σ' ws used pu} :
+      D.sig f.callee = some fs → fs.scopeExit = true →
       h ∈ S.holds → h.name = x → h.entered = true → h.pinned = some pin →
-      h.exitFn = some f → S.perms.lookup pin = some pv → S.fresh r →
-      RValOk S (.call f [.shr (.loc x)] [.perm pin .val] [] []) R (K.var r)
-        { S with
-          logic := S.logic ++ [(r, K.snap R)]
-          perms := S.perms.filter (·.1 ≠ pin)
-          holds := S.holds.map fun h' =>
+      h.exitFn = some f → S.perms.lookup pin = some pv →
+      Passes K D
+        { S with holds := S.holds.map fun h' =>
             if h'.name = x then { h' with pinned := none, exited := true } else h' }
+        f [.shr (.loc x)] [.perm pin .val] us fs σ S2 ws used pu →
+      fs.scopeEnter = none → fs.ret = .owned R →
+      WritesAll K D S2 ws S3 →
+      GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
+      S3'.fresh r →
+      GivesOk K (S3'.addLogic [(r, K.resultTy fs σ1 R)]) (σ1.bind fs.result (K.var r))
+        (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
+      RValOk S (.call f [.shr (.loc x)] [.perm pin .val] binds us) (K.substTy σ1 R) (K.var r)
+        (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.call-pointer`: nothing is passed in a `needs` block and
   nothing is given; no two arguments overlap unless both are `&`. -/
   | callPtr {S S1 S2 S3 o args ms Ts R c σ ws used r} :
@@ -603,7 +609,7 @@ def ErasedSig (fs : FnSig Tm LT) : Prop :=
   (∃ R, fs.ret = .owned R ∧ D.erasable R) ∧
   (∀ q ∈ fs.needs, q.perm = true → D.root q.ty → q.mode = .shr) ∧
   (∀ g ∈ fs.gives, ¬ D.root g.2) ∧
-  fs.cAbi = false ∧ fs.scopeEnter = false ∧ fs.scopeExit = false ∧ fs.dropDef = false
+  fs.cAbi = false ∧ fs.scopeEnter = none ∧ fs.scopeExit = false ∧ fs.dropDef = false
 
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
@@ -614,7 +620,7 @@ partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .assign _ (.call f ..) s => f.callee :: s.callees
   | .assign _ _ s => s.callees
   | .holdCall _ f _ _ _ _ s => f.callee :: s.callees
-  | .enter _ f _ _ _ s => f.callee :: s.callees
+  | .enter _ f _ _ _ _ s => f.callee :: s.callees
   | .case _ _ arms => arms.flatMap fun a => a.2.2.callees
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.callees
   | .join _ _ _ b s => b.callees ++ s.callees
@@ -629,7 +635,7 @@ declarations answer for as for its own type parameters (`Decls`,
 partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
   | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
-  | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
+  | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.openedScope
   | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => b.openedScope ++ s.openedScope
@@ -1071,7 +1077,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   mention `final` are bound now. -/
   | holdCall {J S S2 S3 x f args largs ys us fs σ σ' ws used pu cs es s} :
       Passes K D S f args largs us fs σ S2 ws used pu →
-      fs.scopeEnter = false → fs.scopeExit = false → fs.ret = .places cs → cs ≠ [] →
+      fs.scopeEnter = none → fs.scopeExit = false → fs.ret = .places cs → cs ≠ [] →
       es.length = cs.length → (x :: es).Nodup → (∀ e ∈ x :: es, S2.fresh e) →
       GivesOk K (S2.addLogic ((es.zip cs).map fun e => (e.1, K.snap (K.substTy σ e.2.2))))
         (σ.bind fs.result (resultTerm K (yieldedLocal K σ cs es).ty (es.map K.var))) ys
@@ -1094,27 +1100,29 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `core.check.enter`: `x` is bound by a hold of mode `&` not entered
   before; `v` is the runtime result; the key and the permission are bound as
   for a call, and the permission is pinned to the hold. -/
-  | enter {J S S1 v f fs x key pin h l t self P R σ0 σ' s} :
-      D.sig f.callee = some fs → fs.scopeEnter = true →
+  | enter {J S S0 S1 v f fs x key pin facts exit σ1 h l t self P R σ0 σ' s} :
+      D.sig f.callee = some fs → fs.scopeEnter = some exit → fs.scopeExit = false → fs.results = 1 →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       h ∈ S.holds → h.name = x → h.entered = false →
       S.lookup x = some l → l.access = .lent false → l.content = .whole t →
       fs.params = [(self, .shr, P)] → K.convTy S.logic [] l.ty (K.substTy σ0 P) →
-      fs.needs = [] → fs.ret = .owned R → S.fresh v →
+      fs.needs = [] → fs.ret = .owned R →
+      GivesOk K S (σ0.bind self t) [key] (fs.gives.take 1) S0 σ1 →
+      S0.perms.lookup key = none → S0.fresh v →
       GivesOk K
-        { S with
-          locals := S.locals ++ [(v, { ty := K.substTy σ0 R, content := .whole (K.var v) })]
-          logic := S.logic ++ [(v, K.snap (K.substTy σ0 R))] }
-        ((σ0.bind self t).bind fs.result (K.var v)) [key, pin] fs.gives S1 σ' →
+        { S0 with
+          locals := S0.locals ++ [(v, { ty := K.substTy σ1 R, content := .whole (K.var v) })]
+          logic := S0.logic ++ [(v, K.snap (K.substTy σ1 R))] }
+        (σ1.bind fs.result (K.var v)) (pin :: facts) (fs.gives.drop 1) S1 σ' →
       S1.perms.lookup pin ≠ none →
       Checks J
         { S1 with
           holds := S1.holds.map fun h' =>
             if h'.name = x then
-              { h' with entered := true, pinned := some pin, exitFn := D.exitOf f }
+              { h' with entered := true, pinned := some pin, exitFn := some { f with callee := .fn exit, indices := f.indices ++ [K.var key] } }
             else h' } s →
-      Checks J S (.enter v f x key pin s)
+      Checks J S (.enter v f x key pin facts s)
 
 /-- A function's body checks against its signature, starting from its
 parameters whole at their own names and its `needs` block in `L`

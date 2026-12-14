@@ -990,36 +990,30 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
   | .use o => operand K D O S o
   | .call f as ls binds us => do
     let some fs := D.sig f.callee | throw (noSig f.callee)
-    if fs.scopeExit then
+    let S ← if fs.scopeExit then do
       -- `RValOk.exitCall`
       let [.shr (.loc x)] := as | throw (err "core.check.enter.pinned" "exit is called with &x for the hold")
       let [.perm pin .val] := ls | throw (err "core.check.enter.pinned" "exit takes the pinned permission by value")
-      need (binds.isEmpty && us.isEmpty) (err "core.check.enter.pinned" "exit binds nothing")
-      let .owned R := fs.ret | throw (err "core.check.enter.pinned" "exit yields places")
       let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter.pinned" s!"{x} is not a hold")
       need (h.entered && h.pinned == some pin && h.exitFn == some f)
         (err "core.check.enter.pinned" "the permission is not the one pinned to this hold, or the function is not its exit")
       need (S.perms.lookup pin).isSome (err "core.check.call" s!"no permission {pin} in L")
-      let r ← fresh S
-      pure (R, K.var r,
-        { S with
-          logic := S.logic ++ [(r, K.snap R)]
-          perms := S.perms.filter (·.1 ≠ pin)
-          holds := S.holds.map fun h' =>
-            if h'.name = x then { h' with pinned := none, exited := true } else h' })
-    else
-      let (fs, σ, S2, ws, _, _) ← passes K D O S f as ls us
-      need (!fs.scopeEnter) (err "core.check.enter" "a function implementing Scope::enter is called only by enter")
-      let .owned R := fs.ret | throw (err "core.check.accessor" "an accessor is called only by hold")
-      let S3 ← writesAll K D O S2 ws
-      -- the logical results first, which the result's type may name
-      -- (`core.check.call`)
-      let (S3, σ) ← gives K S3 σ (binds.take fs.results) (fs.gives.take fs.results)
-      let r ← fresh S3
-      let v := K.var r
-      let (S4, _) ← gives K (S3.addLogic [(r, K.resultTy fs σ R)]) (σ.bind fs.result v)
-        (binds.drop fs.results) (fs.gives.drop fs.results)
-      pure (K.substTy σ R, v, S4.close (closedBinds fs.closed binds fs.gives))
+      -- Unpin only for this call, then apply all ordinary call checks.
+      pure { S with holds := S.holds.map fun h' =>
+        if h'.name == x then { h' with pinned := none, exited := true } else h' }
+    else pure S
+    let (fs, σ, S2, ws, _, _) ← passes K D O S f as ls us
+    need (fs.scopeEnter.isNone) (err "core.check.enter" "a function implementing Scope::enter is called only by enter")
+    let .owned R := fs.ret | throw (err "core.check.accessor" "an accessor is called only by hold")
+    let S3 ← writesAll K D O S2 ws
+    -- the logical results first, which the result's type may name
+    -- (`core.check.call`)
+    let (S3, σ) ← gives K S3 σ (binds.take fs.results) (fs.gives.take fs.results)
+    let r ← fresh S3
+    let v := K.var r
+    let (S4, _) ← gives K (S3.addLogic [(r, K.resultTy fs σ R)]) (σ.bind fs.result v)
+      (binds.drop fs.results) (fs.gives.drop fs.results)
+    pure (K.substTy σ R, v, S4.close (closedBinds fs.closed binds fs.gives))
   | .callPtr o as => do
     let (T, _, S1) ← operand K D O S o
     let .fnPtr ms Ts R := T | throw (err "core.check.call-pointer" "the operand is not a function pointer")
@@ -1699,7 +1693,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s
   | .holdCall x f as ls ys us s => do
     let (fs, σ, S2, ws, used, pu) ← passes K D O S f as ls us
-    need (!fs.scopeEnter && !fs.scopeExit) (err "core.check.enter" "a scope function is not called as an accessor")
+    need (fs.scopeEnter.isNone && !fs.scopeExit) (err "core.check.enter" "a scope function is not called as an accessor")
     let .places cs := fs.ret | throw (err "core.check.accessor" "the function does not yield places")
     need (!cs.isEmpty) (err "core.check.accessor" "the accessor yields no place")
     need (decide (x ∉ S2.names)) (err "core.check.accessor" s!"the name {x} is not fresh")
@@ -1720,9 +1714,10 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .release x zs s => do
     let S1 ← releases K D O S x zs
     inRest <| checkStmt sig J S1 s
-  | .enter v f x key pin s => do
+  | .enter v f x key pin facts s => do
     let some fs := D.sig f.callee | throw (err "core.check.enter" "no such function")
-    need fs.scopeEnter (err "core.check.enter" "the function does not implement Scope::enter")
+    let some exit := fs.scopeEnter | throw (err "core.check.enter" "the function does not implement Scope::enter")
+    need (!fs.scopeExit && fs.results == 1) (err "core.check.enter" "enter returns one logical key")
     let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
     closedArgs K S fs f
     let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter" s!"{x} is not bound by a hold")
@@ -1734,17 +1729,21 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (O.convTy S.logic [] l.ty (K.substTy σ0 P)) (err "core.check.enter" "the held place has another type")
     need fs.needs.isEmpty (err "core.check.enter" "enter has a needs block")
     let .owned R := fs.ret | throw (err "core.check.enter" "enter yields places")
-    need (decide (v ∉ S.names)) (err "core.check.enter" s!"the name {v} is not fresh")
+    let (S0, σ) ← gives K S (σ0.bind self t) [key] (fs.gives.take 1)
+    need (S0.perms.lookup key).isNone (err "core.check.enter" "the key is a logical value")
+    need (decide (v ∉ S0.names)) (err "core.check.enter" s!"the name {v} is not fresh")
+    let T := K.substTy σ R
     let (S1, _) ← gives K
-      { S with
-        locals := S.locals ++ [(v, { ty := K.substTy σ0 R, content := .whole (K.var v) })]
-        logic := S.logic ++ [(v, K.snap (K.substTy σ0 R))] }
-      ((σ0.bind self t).bind fs.result (K.var v)) [key, pin] fs.gives
+      { S0 with
+        locals := S0.locals ++ [(v, { ty := T, content := .whole (K.var v) })]
+        logic := S0.logic ++ [(v, K.snap T)] }
+      (σ.bind fs.result (K.var v)) (pin :: facts) (fs.gives.drop 1)
+    let target := { f with callee := .fn exit, indices := f.indices ++ [K.var key] }
     need (S1.perms.lookup pin).isSome (err "core.check.enter" "enter does not give a permission")
     inRest <| checkStmt sig J
       { S1 with
         holds := S1.holds.map fun h' =>
-          if h'.name = x then { h' with entered := true, pinned := some pin, exitFn := D.exitOf f }
+          if h'.name = x then { h' with entered := true, pinned := some pin, exitFn := some target }
           else h' } s
 termination_by s => sizeOf s
 
@@ -1759,7 +1758,7 @@ def erasedSig (fs : FnSig Tm LT) : Chk Unit := do
       (err "fn.erase.signature" s!"the root {q.name} is taken by value or by &mut")
   for g in fs.gives do
     need (!O.root g.2) (err "fn.erase.signature" s!"the root {g.1} is given")
-  need (!fs.cAbi && !fs.scopeEnter && !fs.scopeExit && !fs.dropDef)
+  need (!fs.cAbi && fs.scopeEnter.isNone && !fs.scopeExit && !fs.dropDef)
     (err "fn.erase.signature" "an erased function has no C ABI and implements no scope or drop")
 
 def noStatic (b : Bool) : Chk Unit :=

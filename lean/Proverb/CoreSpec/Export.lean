@@ -76,6 +76,9 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (FnSig
     let j : Lean.Json := match instToJsonFnSig.toJson s, s.closed with
       | .obj kvs, [] => .obj (kvs.erase "closed")
       | j, _ => j
+    let j := match j, s.scopeEnter with
+      | .obj kvs, none => Lean.Json.obj (kvs.insert "scopeEnter" (.bool false))
+      | j, _ => j
     match j, s.held with
     | .obj kvs, [] => .obj (kvs.erase "held")
     | j, _ => j
@@ -85,6 +88,9 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
     | .obj kvs =>
       let kvs := if kvs.contains "closed" then kvs else kvs.insert "closed" (.arr #[])
       let kvs := if kvs.contains "held" then kvs else kvs.insert "held" (.arr #[])
+      let kvs := match kvs.get? "scopeEnter" with
+        | some (.bool false) => kvs.insert "scopeEnter" .null
+        | _ => kvs
       instFromJsonFnSig.fromJson? (.obj kvs)
     | _ => instFromJsonFnSig.fromJson? j
 

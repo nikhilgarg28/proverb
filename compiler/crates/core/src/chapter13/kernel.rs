@@ -3943,10 +3943,6 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn exit_of(&self, _f: &super::Target) -> Option<super::Target> {
-        None
-    }
-
     pub fn usize(&self) -> u32 {
         self.program.pointer_width.unwrap_or(64)
     }
@@ -3998,7 +3994,7 @@ fn erased_sig(
         result: "result".into(),
         gives,
         results: 0,
-        scope_enter: false,
+        scope_enter: None,
         scope_exit: false,
         c_abi: false,
         drop_def: false,

@@ -2003,6 +2003,41 @@ def logicalResultCases : List Case := [
   ⟨"the result's type at another index than the logical result", freshMainSig, freshTagBody (.nat 0),
     "core.check.assign"⟩]
 
+/-- A scope returns a tag indexed by the new key, a pin and a fact.
+Even a call to the right exit must satisfy its full signature. -/
+def scopeCases : List TraitCase :=
+  let token : KTy := .perm "Token" .nil
+  let beginSig : Sig := { freshTagSig with
+    params := [("x", .shr, .bool)],
+    scopeEnter := some "begin_exit",
+    gives := freshTagSig.gives ++ [("p", token), ("b", .ty boolTy)] }
+  let exitSig : Sig := {
+    params := [("x", .shr, .bool)], scopeExit := true,
+    generic := [("k", .ty (c "Nat"))], ret := .owned .bool,
+    needs := [{ name := "p", perm := true, mode := .val, ty := token }],
+    gives := [("done", .ty boolTy)] }
+  let release : S := .release "held" [] (retBool true)
+  let finish (g : String) (idx : KTm) : S :=
+    .var "out" .bool (.assign (loc "out")
+      (.call { callee := .fn g, indices := [idx] } [.shr (loc "held")]
+        [.perm "pin" .val] ["done"] []) release)
+  let endCall := finish "begin_exit" (v "key")
+  let case_ (name : String) (rest : S) (expect : String)
+      (endSig := exitSig) (facts := ["fact"]) : TraitCase :=
+    { name, sig := { params := [("x", .val, .bool)], ret := .owned .bool },
+      fns := [("pair_get", pairGetSig), ("begin", beginSig), ("begin_exit", endSig),
+        ("other_exit", exitSig), ("consume", { exitSig with scopeExit := false })],
+      body := .hold "held" false (loc "x") []
+        (.enter "tag" { callee := .fn "begin" } "held" "key" "pin" facts rest), expect }
+  [ case_ "enter binds key before result and exits" endCall "ok",
+    case_ "release without exit" release "core.check.enter.pinned",
+    case_ "another exit with the same signature" (finish "other_exit" (v "key")) "core.check.enter.pinned",
+    case_ "exit at another index" (finish "begin_exit" (.nat 0)) "core.check.enter.pinned",
+    case_ "ordinary call consumes pin" (finish "consume" (v "key")) "core.check.enter.pinned",
+    case_ "matching exit with incompatible permission" endCall "core.check.call"
+      { exitSig with needs := [{ name := "p", perm := true, mode := .val, ty := .root .abort }] },
+    case_ "enter omits a binding" endCall "core.check.call" exitSig [] ]
+
 def cases : List Case := [
   ⟨"a field's value is proved at return", firstSig "a", firstBody, "ok"⟩,
   ⟨"the proof is of another field", firstSig "b", firstBody, "core.check.join"⟩,
@@ -2548,6 +2583,7 @@ def programs (base : Program) : List (String × Program) :=
   primCases.map (fun t => (s!"primitive operations, {t.name}", traitProgram P t)) ++
   joinCases.map (fun t => (s!"joins, {t.name}", traitProgram P t)) ++
   dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
+  scopeCases.map (fun t => (s!"scope pins, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
