@@ -592,6 +592,24 @@ fn a_loop_without_break_does_not_exit() {
     assert!(matches!(**rest, c::Stmt::Absurd { .. }), "{rest:?}");
 }
 
+#[test]
+fn signature_names_stop_at_the_last_binder_and_keep_shadowing() {
+    let mut b = B::default();
+    let ty = b.i32();
+    b.local("x", ty);
+    let result = b.local("x", ty);
+    b.local("x", ty);
+    let body = b.block(ty, vec![], None);
+    let d = b.func("app::shadow", vec![], ty, body);
+    let t::DeclKind::Fn(mut f) = d.kind else {
+        panic!()
+    };
+    assert!(signature_names(&f).is_empty());
+    f.result_parts.push(result);
+    assert_eq!(signature_names(&f), ["x", "x'1"]);
+    assert_eq!(local_names(&f), ["x", "x'1", "x'2"]);
+}
+
 /// `let x = 1; let x = x; x`: the shadowing local gets a name of its own.
 #[test]
 fn a_shadowing_local_is_named_apart() {
