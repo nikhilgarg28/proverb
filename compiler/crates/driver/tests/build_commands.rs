@@ -6735,3 +6735,36 @@ fn main() {}",
     assert_eq!(d["primary"]["line"], 2, "{d}");
     assert_eq!(d["message"], "cannot prove 2 === 3 by compute");
 }
+
+#[test]
+fn chapter13_decided_examples_with_current_model_and_move_rules() {
+    let w = Workspace::new();
+    let check = |src: &str| {
+        w.write("example.prvb", src);
+        w.run(&["check", "--chapter13", "--loose", "--json", "example.prvb"])
+    };
+    let opt = include_str!("../../../../litmus/logic-hole/constructor-facts.accept.prvb");
+    let missing = check(opt);
+    assert_eq!(missing.status.code(), Some(1));
+    let diagnostic: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(diagnostic["code"], "P0225");
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .unwrap()
+            .contains("PartialEquiv")
+    );
+    success(check(
+        &opt.replace("enum Opt", "#[model(derive(PartialEquiv))] enum Opt"),
+    ));
+
+    let matched =
+        include_str!("../../../../litmus/core-case-consume/generic-enum-matched.reject.prvb");
+    success(check(matched));
+    let moved = check(&matched.replace("    }\n}", "    }\n    let again = m;\n}"));
+    assert_eq!(moved.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&moved.stdout).lines().any(|line| {
+        let d: Value = serde_json::from_str(line).unwrap();
+        d["code"] == "P0310" && d["primary"]["line"] == 12
+    }));
+}
