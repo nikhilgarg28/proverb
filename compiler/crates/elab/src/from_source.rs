@@ -815,6 +815,36 @@ mod tests {
     }
 
     #[test]
+    fn loop_proof_reassignment_on_every_backedge() {
+        let source = r#"logic fn same(n: Nat) -> Prop { n === n }
+fn learn(n: u32) -> (r: u32) gives(@(same(r))) {
+    rewrite same(n) => n === n using prove!(same(n) === unfold!(same(n)));
+    n
+}
+fn example(stop: bool) {
+    let mut n = learn(0);
+    let mut h: @(same(n)) = _;
+    loop {
+        n = learn(1);
+        h = _;
+        if stop { break; } else { continue; }
+    }
+}
+"#;
+        check_example(source).unwrap();
+        let stale = source.replace(
+            "h = _;\n        if stop { break; }",
+            "if stop { h = _; break; }",
+        );
+        assert_ne!(source, stale);
+        assert_eq!(
+            check_example(&stale).unwrap_err().cause,
+            Some(c::error::Cause::JoinProof)
+        );
+        check_example("fn unit() { loop { break; } }").unwrap();
+    }
+
+    #[test]
     fn logical_binding_failure_is_distinct_from_a_bad_return() {
         let example =
             include_str!("../../../../litmus/unfold-term/open-wrong-application.reject.prvb");

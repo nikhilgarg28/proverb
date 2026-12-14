@@ -1947,11 +1947,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     );
                     let want = k.subst(self.st, &inst, a);
                     let t = self.term_here(&s, t, &want)?;
-                    need!(
-                        k.has_type(self.st, &s.logic, &t, &want),
-                        Rule::CheckJoin,
-                        "the proof for {y} does not check"
-                    );
+                    if !k.has_type(self.st, &s.logic, &t, &want) {
+                        let error = CoreError::new(
+                            Rule::CheckJoin,
+                            format!("the proof for {y} does not check"),
+                        );
+                        let prop = LogicalTy::Ty {
+                            r#type: super::terms::mk::sort(self.st, 0),
+                        };
+                        if let LogicalTy::Ty { r#type } = &want
+                            && k.has_type(self.st, &s.logic, r#type, &prop)
+                        {
+                            return Err(error.because(Cause::JoinProof));
+                        }
+                        return Err(error);
+                    }
                     inst = inst.bind(y, t);
                 }
                 (
