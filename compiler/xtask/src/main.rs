@@ -259,41 +259,10 @@ fn valid_code(code: &str) -> bool {
         && code[1..].chars().all(|c| c.is_ascii_digit())
 }
 
-/// Diagnostics documented for the chapter 13 path are exercised with
-/// its declaration checks and elaborator. An unrelated stop must fail
-/// even a positive example, so include the reason in that case.
-fn chapter13_diagnostics(
-    resolved: &proverb_resolve::Resolved,
-    checked: &proverb_types::Checked,
-) -> Vec<String> {
-    use proverb_core::chapter13 as c;
-    use proverb_elab::{from_source::chapter13_program, from_typed::FactSearch};
-    let errors = proverb_types::typed_out::declaration_errors(resolved, checked);
-    if !errors.is_empty() {
-        return errors
-            .into_iter()
-            .map(|(_, d)| d.code.to_string())
-            .collect();
-    }
-    let mut st = c::new_store();
-    let (p, _) = match chapter13_program(&mut st, resolved, checked, 64) {
-        Ok(output) => output,
-        Err(stop) => {
-            return vec![match stop.diagnostic {
-                Some((error, _)) => proverb_syntax::Code(error.code).to_string(),
-                None => stop.why,
-            }];
-        }
-    };
-    let p = p.after(c::prelude());
-    if proverb_core::generics::chapter13::growing_call(&p).is_some() {
-        return vec![proverb_elab::codes::GROWING_RECURSION.to_string()];
-    }
-    c::check::check_program_with(&mut st, &p, Some(&FactSearch))
-        .err()
-        .map(|e| e.to_string())
-        .into_iter()
-        .collect()
+/// These pages still exercise the old compiler until the same diagnostics
+/// are available from Chapter 13. Never retry a failing example elsewhere.
+fn legacy_diagnostic(number: u16) -> bool {
+    matches!(number, 224 | 321 | 322)
 }
 
 fn check(root: &Path) -> bool {
@@ -578,17 +547,6 @@ fn check(root: &Path) -> bool {
                 r.error(&at, format!("core example expected {kind}, got {result:?}"));
             }
         }
-        let chapter13 = text
-            .lines()
-            .any(|line| line == "- **Pipeline:** Chapter 13");
-        if !chapter13
-            && proverb_types::codes::CHAPTER13_ONLY
-                .iter()
-                .chain(proverb_elab::codes::CHAPTER13_ONLY)
-                .any(|code| code.to_string() == *page)
-        {
-            r.error(&at, "this diagnostic requires Chapter 13 examples");
-        }
         for (kind, code) in page_examples(&text) {
             let codes_of = |diags: &[proverb_syntax::Diagnostic]| {
                 let mut found: Vec<String> = diags.iter().map(|d| d.code.to_string()).collect();
@@ -606,39 +564,41 @@ fn check(root: &Path) -> bool {
                 };
                 codes_of(&select(proverb_syntax::parse(code), code, &configuration).diags)
             };
-            let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(code));
-            let checked = proverb_types::check_with_locals(&resolved, 1);
-            let mut all: Vec<proverb_syntax::Diagnostic> = resolved
-                .files
-                .iter()
-                .flat_map(|f| f.diags.iter().cloned())
-                .chain(checked.files.iter().flat_map(|f| f.diags.iter().cloned()))
-                // a warning changes nothing an example shows: the warning
-                // pages give theirs as `cli` examples
-                .filter(|d| !d.code.is_warning())
-                .collect();
-            // These examples go through checking and elaboration when all
-            // earlier stages accepted the source.
-            if !chapter13
-                && ((300..400).contains(&number)
-                    || proverb_elab::codes::ALL
-                        .iter()
-                        .any(|code| code.to_string() == *page))
-                && all.is_empty()
-            {
-                let elaborated = proverb_elab::elaborate(&resolved, &checked, 0);
-                all.extend(elaborated.diags.iter().map(|(_, d)| d.clone()));
-                if all.is_empty()
-                    && let Some((_, d)) = proverb_elab::check_core(&resolved, &elaborated)
-                {
-                    all.push(d);
+            let all = if legacy_diagnostic(number) {
+                let resolved =
+                    proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(code));
+                let checked = proverb_types::check_with_locals(&resolved, 1);
+                let mut all: Vec<_> = resolved
+                    .files
+                    .iter()
+                    .flat_map(|f| &f.diags)
+                    .chain(checked.files.iter().flat_map(|f| &f.diags))
+                    .filter(|d| !d.code.is_warning())
+                    .cloned()
+                    .collect();
+                if all.is_empty() {
+                    let elaborated = proverb_elab::elaborate(&resolved, &checked, 0);
+                    all.extend(elaborated.diags.iter().map(|(_, d)| d.clone()));
+                    if all.is_empty()
+                        && let Some((_, d)) = proverb_elab::check_core(&resolved, &elaborated)
+                    {
+                        all.push(d);
+                    }
                 }
-            }
-            let all = if chapter13 && all.is_empty() {
-                chapter13_diagnostics(&resolved, &checked)
-            } else {
                 codes_of(&all)
+            } else {
+                use proverb_testkit::litmus;
+                let mut errors: Vec<_> = if number >= 300 || matches!(number, 227 | 230 | 237) {
+                    litmus::report(code).all().map(|e| e.code.clone()).collect()
+                } else {
+                    litmus::front_end(code)
+                        .into_iter()
+                        .map(|e| e.code)
+                        .collect()
+                };
+                errors.sort();
+                errors.dedup();
+                errors
             };
             match kind.strip_prefix("reject ") {
                 Some(want) if want != page => r.error(
@@ -650,7 +610,7 @@ fn check(root: &Path) -> bool {
                     &at,
                     format!("its `reject` example is reported as {syntax:?}, not as {page} alone"),
                 ),
-                Some(_) if (100..400).contains(&number) && all != [page.as_str()] => r.error(
+                Some(_) if number >= 100 && all != [page.as_str()] => r.error(
                     &at,
                     format!("its `reject` example is reported as {all:?}, not as {page} alone"),
                 ),
