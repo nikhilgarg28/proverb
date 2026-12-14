@@ -142,6 +142,15 @@ private def associatedClass (w : World) (fi n : Nat) : Bool × Bool := Id.run do
     | _ => pure ()
   return (copy,discard)
 
+/-- A query with no witness for logicalness can check a concrete receiver
+before encoding its head. A tuple includes the empty tuple. Nominal types
+and parameters would require evidence outside this query. -/
+private partial def logicalReceiver : Ty → Bool
+  | .nat | .logicInt | .prop => true
+  | .tuple ts => ts.all logicalReceiver
+  | .adt k [] => ["Abort", "Heap", "Globals"].contains k
+  | _ => false
+
 private def readTrait (w : World) (key : String) : Build Unit := do
   let some (fi,n) := w.locate key | throw "trait declaration is unavailable"
   let tf := w.files[fi]!
@@ -154,12 +163,20 @@ private def readTrait (w : World) (key : String) : Build Unit := do
     key,receiver := .param 0
     arguments := (Array.range gs.size).map (fun i => .param (i+1))}
   let sc : TyScope := {file := fi,generics := #[selfParam] ++ gs,selfTy := some (.param 0),traitContext := some selfApp}
+  let mut logicalSelf := false
+  let mut supers := #[]
   for b in (((f.child n "Bounds").map f.nodes).getD #[]) do
-    let name := ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
+    let path := f.child b "PathType"
+    let name := (path.bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
     match name with
+    | some (.builtin _ "Logical") =>
+      if f.has b "Question" || f.has b "Bang" || path.any (fun p => (f.nodes p).any
+          (fun c => f.kind c == "ValueArgs" || (f.child c "GenericArgs").isSome)) then
+        throw "unrepresented Logical requirement"
+      logicalSelf := true
     | some (.builtin ..) | some (.planned ..) => throw "unrepresented trait Self class requirement"
-    | _ => pure ()
-  let inherited ← bounds w sc (.param 0) (((f.child n "Bounds").map f.nodes).getD #[]) true
+    | _ => supers := supers.push b
+  let inherited ← bounds w sc (.param 0) supers true
   -- a `where` bound on another receiver (`where ModelOf<Self>:
   -- PartialOrder`) is checked of each implementation by its own rule
   -- (`core.check.impl.founded`) and assumed where the trait is
@@ -202,6 +219,9 @@ private def readTrait (w : World) (key : String) : Build Unit := do
       let sc : TyScope := {file := source,generics := gs,selfTy := none}
       let some selfNode := ts[1]? | throw "missing implementation receiver"
       let receiver := readTy w sc selfNode
+      -- Check every candidate, even one unrelated to the selected type.
+      if logicalSelf && !logicalReceiver receiver then
+        throw "unrepresented logical receiver"
       -- omitted arguments take the trait's defaults, as `impl Sum for Nat`
       -- is `impl Sum<Nat> for Nat`
       let arguments := readTraitArguments w sc key (argNodes f (segments f path).2) receiver
@@ -345,7 +365,8 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
   if requiresItself state.program then throw "a trait requires itself"
   -- an associated type defined against its rule is not worked out
   -- (`core.check.impl.founded.assoc`, reported as `P0236`)
-  if state.program.traits.any (fun t => w.invalidAssociated.any (traitName · == t.name)) then
+  let some rejected := w.invalidAssociated | throw "implementation forms have not been checked"
+  if state.program.traits.any (fun t => rejected.any (traitName · == t.name)) then
     throw "an associated type defined against its rule"
   Proverb.Generics.checkDeclarations state.program
   return (state.program,s,args,goals)

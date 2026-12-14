@@ -425,9 +425,9 @@ structure World where
   `impl<I: Tr<N = U>> ..`, which each use of it must meet -/
   implEqualities : Bool := false
   associatedBounds : Std.HashMap (String × String) (Array TraitApplication) := {}
-  /-- Components already rejected by static termination; suppress dependent
-  type-mismatch cascades without treating an unsupported query as accepted. -/
-  invalidAssociated : List String := []
+  /-- Components rejected by the implementation form checks. None until
+  those checks run. A raw declaration index cannot authorize normalization. -/
+  invalidAssociated : Option (List String) := none
   /-- the functions of each `impl` block with no interface, by the key of
   the type's declaration: the type's own methods -/
   methods : Std.HashMap String (Array Nat)
@@ -1324,7 +1324,7 @@ def unsupportedShortAssociated (w : World) (sc : TyScope) (root : Nat) : Bool :=
       | _ => false
 
 partial def hasInvalidAssociated (w : World) : Ty → Bool
-  | .assoc key _ args => w.invalidAssociated.contains key || args.any (hasInvalidAssociated w)
+  | .assoc key _ args => w.invalidAssociated.any (·.contains key) || args.any (hasInvalidAssociated w)
   | .adt _ args | .tuple args => args.any (hasInvalidAssociated w)
   | .ptr t | .snap t | .slice t | .array t _ => hasInvalidAssociated w t
   | .arrow a b => hasInvalidAssociated w a || hasInvalidAssociated w b
