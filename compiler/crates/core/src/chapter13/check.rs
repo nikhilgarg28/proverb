@@ -6415,6 +6415,8 @@ pub struct Changes {
     /// Declaration checks were retained after admission and comparison
     /// of the visible environment and the presence of ordinary definitions.
     pub declarations_reused: bool,
+    /// All inputs to erased-call expansion match a successful check.
+    pub erased_graph_reused: bool,
 }
 
 struct EnvironmentChanges {
@@ -6748,20 +6750,33 @@ fn check_program_bodies(
     let changes = session.as_deref().and_then(|s| {
         let old = s.previous.as_ref()?;
         let delta = old.environment_changes(st, p)?;
-        let reuse = delta.unchanged() && old.defined == defined;
-        Some((delta, reuse))
+        // Matching covers traits, implementations, signatures and the
+        // entire erased_fns table. The bitmap also detects removals.
+        let same_set = old.defined == defined;
+        let declarations = same_set && delta.unchanged();
+        // Permission steps can also live in ordinary body storage.
+        let graph = same_set
+            && bodies.iter().all(|b| {
+                b.checked
+                    || !b.sig.erased
+                    || matches!(b.slot, Slot::Erased(_))
+                    || old.bodies.get(b.name) == Some(b.body)
+            });
+        Some((delta, declarations, graph))
     });
-    let declarations_reused = changes.as_ref().is_some_and(|(_, reuse)| *reuse);
+    let declarations_reused = changes.as_ref().is_some_and(|(_, reuse, _)| *reuse);
     if !declarations_reused {
         declaration_checks(&k, st, &defined)?;
     }
-    // Check one graph, including erased permission steps stored in bodies.
-    let erased_bodies: Vec<_> = bodies
-        .iter()
-        .filter(|b| b.sig.erased)
-        .map(|b| (b.name, b.body))
-        .collect();
-    erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
+    let erased_graph_reused = changes.as_ref().is_some_and(|(_, _, graph)| *graph);
+    if !erased_graph_reused {
+        let erased_bodies: Vec<_> = bodies
+            .iter()
+            .filter(|b| b.sig.erased)
+            .map(|b| (b.name, b.body))
+            .collect();
+        erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
+    }
     // Implementation checking reads signatures, witnesses and the
     // pinned library prefix. Preserve its position after cycle diagnostics.
     if !declarations_reused {
@@ -6774,7 +6789,7 @@ fn check_program_bodies(
         let previous = session
             .previous
             .as_mut()
-            .zip(changes.map(|(delta, _)| delta));
+            .zip(changes.map(|(delta, _, _)| delta));
         let mut invalidated = Vec::new();
         let mut reads = Dependencies::default();
         let mut changed = Vec::new();
@@ -6787,7 +6802,9 @@ fn check_program_bodies(
                 }
                 // The matching environment includes the entire erased_fns
                 // row, including its body. Ordinary bodies compare by name.
-                if matches!(job.slot, Slot::Erased(_)) || old.bodies.get(job.name) == Some(job.body)
+                if matches!(job.slot, Slot::Erased(_))
+                    || (erased_graph_reused && job.sig.erased)
+                    || old.bodies.get(job.name) == Some(job.body)
                 {
                     if delta.definitions
                         || (!delta.initializers.is_empty()
@@ -6869,6 +6886,7 @@ fn check_program_bodies(
                 bodies: edits,
                 initializers: delta.initializers,
                 declarations_reused,
+                erased_graph_reused,
             });
         } else {
             session.changed = None;
