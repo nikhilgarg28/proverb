@@ -84,17 +84,12 @@ BOUND_CASES = ("projected", "wrapped", "primitive")
 CONSTRUCTION_CASES = tuple(prefix + name for prefix in ("empty_", "contract_")
                            for name in BOUND_CASES)
 
-# Maximum measured extra bytes in the Cranelift implementation, excluding
-# its identical entry adapter. LLVM must match the direct controls.
-VIEW_CASES = {
-    "record_read": 5, "record_write": 5, "array_write": 19,
-    "slice_read": 30, "slice_write": 77,
-}
+VIEW_CASES = ("record_read", "record_write", "array_write", "slice_read", "slice_write")
 
 
 def check_views(obj, backend):
     implementation = implementations(obj)
-    for name, limit in VIEW_CASES.items():
+    for name in VIEW_CASES:
         actual = implementation(name)
         control = implementation(name + "_direct")
         size = sum(map(len, actual[0]))
@@ -102,9 +97,11 @@ def check_views(obj, backend):
         print(obj.stem, name, size, "bytes vs", direct, "direct")
         if actual == control:
             continue
-        if (backend != "cranelift" or size - direct > limit
+        # The two Cranelift slice reads schedule their input loads
+        # differently. Neither an extra call nor a larger body is OK.
+        if (backend != "cranelift" or name != "slice_read" or size > direct
                 or actual[0][:-1] != control[0][:-1] or actual[1] != control[1]):
-            raise ValueError(f"{obj.stem} {name} exceeds its release control")
+            raise ValueError(f"{obj.stem} {name} differs from its release control")
 
 
 

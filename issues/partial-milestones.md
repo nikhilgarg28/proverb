@@ -111,7 +111,7 @@ conversion. The caller cannot supply a representation witness.
   interval. Retain the distinction between slot snapshots and models.
 - [x] Forward a private field accessor through its borrowed argument
   on Cranelift. Keep effects and independent compilation boundaries.
-- [ ] Eliminate extra Cranelift stack traffic on projected reads and
+- [x] Eliminate extra Cranelift stack traffic on projected reads and
   writes through full aggregate loans.
 
 ### Generic filling
@@ -1553,3 +1553,24 @@ variants, including treating the inner tag as evidence for the outer
 one, claiming a different payload state, and upgrading a read share
 to exclusive ownership. No new trusted declaration is involved. The
 private wrappers still need the concrete heap instance and accessors.
+
+### 2026-12-14, borrowed release controls
+
+After b58546be all 124 selected driver and replay tests passed.
+The expanded Lean run passed 564 behavior, 122 deed and 667 JSON
+cases. The new straight-line placement pass then passed all eight
+Cranelift unit tests, the five array, native ABI and Cranelift testkit
+tests, workspace Clippy and 3,200 placement calls. All 48 isolated
+release comparisons still match. The four borrowed record, array
+and slice update controls now also match byte for byte on Cranelift.
+The slice read reuses one argument register and is four bytes shorter.
+All five match byte for byte on LLVM. See the [assembly comparison](../perf/partial/README.md#borrowing-full-storage).
+
+With a warm library, one pinned worker and the same 225 native
+functions rebuilt from scratch, ten alternating pairs of debug-built
+compilers on the borrowed sample gave median Cranelift times of 45.6
+and 36.3 ms. Native lowering work went from 4.40 to 3.52 ms. Median
+total CPU time went from 4.10 to 3.92 s. An earlier eight pairs during
+concurrent testing had higher times in both builds. These controls
+show no compile slowdown on this sample. They do not measure a cold
+standard library build or establish end-to-end compiler speedups.

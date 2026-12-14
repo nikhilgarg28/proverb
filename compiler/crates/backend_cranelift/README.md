@@ -51,6 +51,18 @@ An additional assertion, another destination or a tagged layout keeps
 the normal call. The [builder comparison](../../../perf/runtime/SLOTS.md#scalar-write-helpers)
 checks the generated code and runtime cost.
 
+The [local placement analysis](src/placement.rs) handles straight-line
+release bodies. A scalar whose address is never observed can stay in a
+register. An untagged scalar wrapper must have only full definitions and
+be used solely as a whole array element for this optimization. The
+analysis omits chains of simple copies whose results are never observed.
+It keeps calls, cleanup and reads used as indices. An aggregate can
+transfer storage on its last use if its address has stayed private. An
+earlier borrow restricts sharing to a fresh destination read immediately
+as scalar arguments, before a call can modify the input. The [borrowed
+controls](../../../perf/partial/README.md#borrowing-full-storage) compare
+the resulting release code with the corresponding ordinary operations.
+
 Both profiles preserve overflow checks, assertions and explicit aborts.
 Remainder and shifts use unsigned instructions; the core proves nonzero
 divisors and counts below 32 before erasure. Bitwise instructions preserve

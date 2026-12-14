@@ -2,6 +2,7 @@
 mod abi;
 mod layout;
 mod lower;
+mod placement;
 
 use abi::Abi;
 use cranelift_codegen::{

@@ -1116,26 +1116,31 @@ on Cranelift have an additional identical 32-byte entry adapter.
 
 | Operation | LLVM view / direct | Cranelift view / direct |
 |---|---:|---:|
-| Read a pair | 9 / 9 | 89 / 84 |
-| Change a pair field | 9 / 9 | 122 / 117 |
-| Change an array element | 9 / 9 | 108 / 89 |
-| Read two elements of a slice | 9 / 9 | 166 / 136 |
-| Write a slice, then read the parent | 9 / 9 | 236 / 159 |
+| Read a pair | 9 / 9 | 75 / 75 |
+| Change a pair field | 9 / 9 | 79 / 79 |
+| Change an array element | 9 / 9 | 66 / 66 |
+| Read two elements of a slice | 9 / 9 | 122 / 126 |
+| Write a slice, then read the parent | 9 / 9 | 134 / 134 |
 
-The script compares the two LLVM bodies byte for byte. On Cranelift it
-rejects any surviving call or growth beyond the recorded difference.
-Keeping temporary addresses in registers removed 10, 15, 15, 21 and
-40 bytes respectively. The first case still saves an extra copy
-of the pair. Its stack frame occupies 64 bytes against 48 for the
-control, down from 80 bytes. These are whole functions,
-including initialization and result placement. The byte counts do not
-measure elapsed time.
+The script requires a byte match on LLVM and on four Cranelift cases.
+The Cranelift slice read reuses a register holding the second argument
+where the control reloads that argument from the stack. The test allows
+different instruction selection for this read while requiring the same
+entry adapter and call targets and no larger body. These measurements
+cover initialization, the loan and the result. They measure code size.
+
+In the preceding Cranelift build these pairs were 89 / 84, 122 / 117,
+108 / 89, 166 / 136 and 236 / 159. Temporary scalars now stay in registers
+when their addresses are hidden. A full slot used only to initialize an
+array passes its scalar payload directly to the element store. The empty
+variant has no scalar payload. A discarded chain of copies of the old
+value can disappear. A live saved value across a write must survive.
+The overlapping-write cases in `separate.prvb` check that distinction.
 
 The subrange write reads the updated slot and its untouched left
 neighbor through the original array. Before forwarding the borrowed
 projection, Cranelift emitted a 302-byte body with two calls to a
 24-byte accessor. That accessor stored its argument on the stack
-and returned the same address. The new body has no calls. It still
-contains extra copies of the slots. The optimization
-only applies when the entire private accessor returns a fixed field
-address and the caller and callee are compiled together.
+and returned the same address. The new body has no calls. Accessor
+forwarding only applies when the entire private accessor returns a
+fixed field address and caller and callee are compiled together.

@@ -411,3 +411,28 @@ adding the fullness predicate. Both hashes began with `e664c6268890`.
 The earlier recording above predates other code generation changes.
 The [separate contract checks](../partial/README.md#generic-fullness-contracts)
 cover the cost of passing initialization evidence through generic calls.
+
+### Borrowed storage and scalar placement
+
+The public two-push Filling check was repeated before and after the
+Cranelift local placement changes, with both compilers using the same
+standard library. The comparison used the public path of
+`compare_filling.py`, CPU 3, x86-64 Linux, release objects and nine
+shuffled timed rounds after calibration. Each object was also checked
+on five inputs. Entries are median ns per call including the harness
+adapter.
+
+| Release object | Before | After |
+|---|---:|---:|
+| LLVM arithmetic control | 1.66 | 1.71 |
+| LLVM Filling | 1.68 | 1.71 |
+| Cranelift arithmetic control | 4.99 | 4.85 |
+| Cranelift Filling | 15.29 | 14.56 |
+
+The LLVM machine code hashes matched across all four objects. On
+Cranelift, two pushes still cost about three times direct arithmetic.
+An earlier run overlapping the test suite measured 15.44 and 13.29 ns
+for the two Cranelift Filling objects. The repeats support a smaller
+gap after the change, with uncertainty about its size. The separate
+[borrowed storage tests](../partial/README.md#borrowing-full-storage)
+cover a different question, the cost of a full view of existing data.

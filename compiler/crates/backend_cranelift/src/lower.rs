@@ -1,3 +1,4 @@
+use super::placement::{aggregate_views, copy_input, direct_scalars, unused_copies};
 use super::{Decl, Job, Kind, Shared};
 use crate::abi::{self, Abi, Pass};
 use cranelift_codegen::ir::condcodes::IntCC;
@@ -235,61 +236,14 @@ fn wrapping_op(f: &Function) -> Option<Op> {
     .then_some(*op)
 }
 
-/// In a straight-line body a pointer temporary can stay in an SSA value
-/// unless the address of the *pointer itself* is observed. An assignment
-/// through it changes the pointee, and does not require a stack slot for
-/// the pointer. Leave ABI parameters and shared stack placement alone.
-fn direct_pointers(p: &Program, f: &Function) -> Vec<bool> {
-    use proverb_erase::Value as V;
-    if !f
-        .locals
-        .iter()
-        .any(|l| matches!(p.types[l.ty.0], Type::Pointer(_)))
-    {
-        return vec![];
-    }
-    let mut direct = f
-        .locals
-        .iter()
-        .map(|l| matches!(p.types[l.ty.0], Type::Pointer(_)))
-        .collect::<Vec<_>>();
-    for a in &f.params {
-        direct[a.local.0] = false;
-    }
-    for s in &f.statements {
-        let v = match s {
-            Stmt::Block(_) | Stmt::End(_) | Stmt::Return(_) => continue,
-            Stmt::Assign(_, v) => v,
-            _ => return vec![],
-        };
-        let mut require_address = |place: &Place| {
-            if let Some(l) = place.as_local() {
-                direct[l.0] = false;
-            }
-        };
-        match v {
-            V::Address(place) | V::Len(place, _) | V::Range(place, _, _) => require_address(place),
-            V::Call(_, args) | V::CallPtr(_, args) => {
-                for arg in args {
-                    if let Arg::Shared(place) | Arg::Mutable(place) = arg {
-                        require_address(place);
-                    }
-                }
-            }
-            V::Load(l) => direct[l.0] = false,
-            _ => (),
-        }
-    }
-    direct
-}
-
 struct Lower<'a, 'b> {
     b: FunctionBuilder<'b>,
     shared: &'a Shared<'a>,
     f: &'a Function,
     abi: &'a Abi,
     locals: Vec<Option<ir::Value>>,
-    direct: Vec<bool>,
+    direct: Vec<Option<TypeId>>,
+    unused: Vec<bool>,
     sret: Option<ir::Value>,
     refs: HashMap<cranelift_module::FuncId, ir::FuncRef>,
     loops: HashMap<usize, (ir::Block, ir::Block)>,
@@ -303,7 +257,7 @@ impl Lower<'_, '_> {
         self.shared.type_ids[&t]
     }
     fn direct(&self, l: LocalId) -> bool {
-        self.direct.get(l.0) == Some(&true)
+        matches!(self.direct.get(l.0), Some(Some(_)))
     }
     fn local(&self, l: LocalId) -> ir::Value {
         self.locals[l.0].expect("local storage or SSA value assigned before use")
@@ -457,8 +411,7 @@ impl Lower<'_, '_> {
                 } else {
                     Place::local(l)
                 };
-                let (address, ty) = self.place(&place);
-                let v = self.load(address, ty).value;
+                let v = self.operand(&Operand::Read(place)).value;
                 if self.b.func.dfg.value_type(v) == types::I64 {
                     v
                 } else {
@@ -882,10 +835,10 @@ impl Lower<'_, '_> {
             }
             Operand::Read(ref p) => {
                 if let Some(l) = p.as_local()
-                    && self.direct(l)
+                    && let Some(&Some(ty)) = self.direct.get(l.0)
                 {
                     return Value {
-                        ty: self.f.locals[l.0].ty,
+                        ty,
                         value: self.local(l),
                     };
                 }
@@ -1581,11 +1534,28 @@ impl Lower<'_, '_> {
                 self.place(p);
             }
             Stmt::Assign(p, v) => {
+                if p.as_local()
+                    .is_some_and(|x| self.unused.get(x.0) == Some(&true))
+                {
+                    return Ok(true);
+                }
                 if let Some(dst) = p.as_local()
                     && self.direct(dst)
                 {
-                    let v = self.value(v, self.f.locals[dst.0].ty)?;
-                    self.locals[dst.0] = Some(v.value);
+                    let ty = self.direct[dst.0].unwrap();
+                    let value = if let Some(input) = self.shared.forward.input(v) {
+                        let src = self.operand(input);
+                        // A transparent aggregate used as a scalar arrives
+                        // as an address. Read its payload at the conversion.
+                        if self.scalar(src.ty).is_none() {
+                            self.load(src.value, ty).value
+                        } else {
+                            src.value
+                        }
+                    } else {
+                        self.value(v, ty)?.value
+                    };
+                    self.locals[dst.0] = Some(value);
                     return Ok(true);
                 }
                 if let proverb_erase::Value::Call(id, args) = v
@@ -1597,7 +1567,7 @@ impl Lower<'_, '_> {
                     self.write_record(ptr, ty, &fields);
                     return Ok(true);
                 }
-                let value = if let Some(input) = self.shared.forward.input(v) {
+                let value = if let Some(input) = copy_input(&self.shared.forward, v) {
                     // Placement leaves this single-definition result
                     // unallocated until the source projection is reached.
                     if let Some(dst) = p.as_local()
@@ -1804,6 +1774,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         abi: &job.decl.abi,
         locals: vec![None; f.locals.len()],
         direct: vec![],
+        unused: vec![],
         sret: job.decl.abi.sret.then(|| params[0]),
         refs: HashMap::new(),
         loops: HashMap::new(),
@@ -1827,8 +1798,22 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
                 payload_write(shared.p, &shared.forward, &shared.p.functions[id])
             });
         }
-        if aliases.is_empty() && shared.forward.enabled() {
-            lower.direct = direct_pointers(shared.p, f);
+        if shared.forward.enabled() {
+            lower.direct = direct_scalars(shared.p, f, &shared.forward);
+            if !lower.direct.is_empty() {
+                lower.unused = unused_copies(f);
+                if aliases.is_empty() {
+                    views = aggregate_views(shared.p, f, &shared.forward);
+                }
+                // Each member of a shared storage group must keep using
+                // its common address, including the group's representative.
+                for (i, parent) in aliases.iter().enumerate() {
+                    if let Some(x) = parent {
+                        lower.direct[i] = None;
+                        lower.direct[x.0] = None;
+                    }
+                }
+            }
         }
     }
     let mut next = usize::from(job.decl.abi.sret);
@@ -1882,6 +1867,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             // temporaries once, in the actual implementation's entry block.
             for i in 0..f.locals.len() {
                 if lower.locals[i].is_none()
+                    && lower.unused.get(i) != Some(&true)
                     && !lower.direct(LocalId(i))
                     && !views.get(i).copied().unwrap_or(false)
                 {
@@ -2066,7 +2052,8 @@ mod tests {
         let ptr = Place::local(LocalId(2));
         f.statements[0] = Stmt::Assign(ptr.clone(), V::Address(Place::local(LocalId(1))));
         f.statements[1] = Stmt::Assign(ptr.clone().deref(), V::Use(Operand::U32(3)));
-        assert_eq!(direct_pointers(&p, &f), [false, false, true]);
+        let plan = proverb_codegen::forward::Forward::default();
+        assert_eq!(direct_scalars(&p, &f, &plan), [None, None, Some(TypeId(3))]);
         for v in [
             V::Address(ptr.clone()),
             V::Call(0, vec![Arg::Shared(ptr.clone())]),
@@ -2074,10 +2061,139 @@ mod tests {
             V::Load(LocalId(2)),
         ] {
             f.statements[1] = Stmt::Assign(Place::local(LocalId(0)), v);
-            assert!(!direct_pointers(&p, &f)[2]);
+            assert!(direct_scalars(&p, &f, &plan)[2].is_none());
         }
         f.statements[1] = Stmt::Loop(0, StmtId(2));
-        assert!(direct_pointers(&p, &f).is_empty());
+        assert!(direct_scalars(&p, &f, &plan).is_empty());
+    }
+
+    #[test]
+    fn discarded_copy_chain_keeps_observed_values_and_dynamic_indices() {
+        use proverb_erase::Value as V;
+        let (_, mut f) = payload_fixture();
+        f.locals.push(f.locals[1].clone());
+        let local = |id| Place::local(LocalId(id));
+        let copy = |i, j| Stmt::Assign(local(i), V::Use(Operand::Read(local(j))));
+        f.statements = vec![
+            copy(2, 1),
+            copy(3, 2),
+            Stmt::End(LocalId(3)),
+            Stmt::Return(Operand::Unit),
+        ];
+        assert_eq!(unused_copies(&f), [false, false, true, true]);
+        for use_ in [
+            Stmt::Return(Operand::Read(local(3))),
+            Stmt::Assign(local(0), V::Address(local(3))),
+            Stmt::Assign(local(0), V::Call(0, vec![Arg::Shared(local(3))])),
+            Stmt::Assign(
+                local(0),
+                V::Range(local(1), Index::Local(LocalId(3)), Index::Literal(5)),
+            ),
+            Stmt::Assign(
+                local(0).element(Index::Deref(LocalId(3))),
+                V::Use(Operand::U32(0)),
+            ),
+            Stmt::Return(Operand::Read(local(0).element(Index::Local(LocalId(3))))),
+            Stmt::Assign(local(3), V::Use(Operand::U32(5))),
+        ] {
+            f.statements[2] = use_;
+            assert_eq!(unused_copies(&f), [false; 4]);
+        }
+        f.statements[2] = Stmt::Loop(0, StmtId(0));
+        assert!(unused_copies(&f).is_empty());
+    }
+
+    #[test]
+    fn aggregate_transfer_and_immediate_read_have_different_escape_rules() {
+        use proverb_codegen::forward::Forward;
+        use proverb_erase::Value as V;
+        let (mut p, mut f) = payload_fixture();
+        let a = TypeId(p.types.len());
+        p.types.push(Type::Array(TypeId(1), 2));
+        let ptr = TypeId(p.types.len());
+        p.types.push(Type::Pointer(a));
+        f.params.clear();
+        f.locals[0].ty = a;
+        f.locals[1].ty = a;
+        f.locals[2].ty = ptr;
+        let plan = Forward::default();
+        let place = |i| Place::local(LocalId(i));
+        let borrow = |i| Stmt::Assign(place(2), V::Address(place(i)));
+        let copy = Stmt::Assign(place(1), V::SlotArray(Operand::Read(place(0))));
+        let read = |i| {
+            Stmt::Assign(
+                place(2),
+                V::Call(
+                    1,
+                    vec![Arg::Value(Operand::Read(
+                        place(i).element(Index::Literal(0)),
+                    ))],
+                ),
+            )
+        };
+        let init = Stmt::Assign(place(0), V::ArrayRepeat(Operand::U32(7)));
+        let can_share = |mut f: Function, mut body: Vec<Stmt>| {
+            f.body = Some(StmtId(body.len()));
+            body.push(Stmt::Block((0..body.len()).map(StmtId).collect()));
+            f.statements = body;
+            aggregate_views(&p, &f, &plan)[1]
+        };
+        // An unexposed source hands storage to a fresh owner.
+        assert!(can_share(
+            f.clone(),
+            vec![init.clone(), copy.clone(), borrow(1)]
+        ));
+        // The original must stay independent if either address escapes.
+        for which in [0, 1] {
+            assert!(!can_share(
+                f.clone(),
+                vec![init.clone(), borrow(which), copy.clone(), borrow(1)]
+            ));
+        }
+        assert!(!can_share(
+            f.clone(),
+            vec![init.clone(), copy.clone(), borrow(1), read(0)]
+        ));
+        // Previously borrowed storage can be read before anyone calls
+        // out or writes through another address.
+        assert!(can_share(
+            f.clone(),
+            vec![init.clone(), borrow(0), copy.clone(), read(1)]
+        ));
+        assert!(!can_share(
+            f.clone(),
+            vec![init.clone(), borrow(0), copy.clone(), read(0), read(1)]
+        ));
+        assert!(!can_share(f, vec![init, borrow(0), copy, read(1), read(1)]));
+    }
+
+    #[test]
+    fn scalar_wrapper_must_be_full_and_used_only_for_array_elements() {
+        use proverb_codegen::{forward::Forward, native_layout::layouts};
+        use proverb_erase::Value as V;
+        let (mut p, mut f) = payload_fixture();
+        p.types.push(Type::Array(TypeId(0), 3));
+        let plan = Forward::analyze(&p, &layouts(&p).unwrap());
+        f.locals[0].ty = TypeId(3);
+        let src = Place::local(LocalId(2));
+        let dst = Place::local(LocalId(0));
+        for v in [
+            V::ArrayRepeat(Operand::Read(src.clone())),
+            V::Array(vec![Operand::Read(src.clone()); 3]),
+        ] {
+            f.statements[1] = Stmt::Assign(dst.clone(), v);
+            assert_eq!(direct_scalars(&p, &f, &plan)[2], Some(TypeId(1)));
+        }
+        for v in [
+            V::Address(src.clone()),
+            V::Use(Operand::Read(src.clone())),
+            V::Call(0, vec![Arg::Shared(src.clone())]),
+        ] {
+            f.statements[2] = Stmt::Assign(dst.clone(), v);
+            assert_eq!(direct_scalars(&p, &f, &plan)[2], None);
+        }
+        f.statements[2] = Stmt::Assign(src, V::Enum(0, 0, vec![]));
+        assert_eq!(direct_scalars(&p, &f, &plan)[2], None);
     }
 
     #[test]
