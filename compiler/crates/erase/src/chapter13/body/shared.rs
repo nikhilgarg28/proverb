@@ -23,6 +23,18 @@ use super::*;
 use std::collections::HashSet;
 use std::rc::Rc;
 
+/// Choose the shared ABI in the callee's declaration scope. Both
+/// callers and definitions must see the same fixed projections before
+/// deciding which arguments and results travel by address.
+fn shared_sig(cx: &Cx<'_>, name: &str) -> Result<c::FnSig> {
+    let sig = cx
+        .fns
+        .get(name)
+        .copied()
+        .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+    Ok(close_sig_in(cx, sig, &Subst::new(), &sig.type_params))
+}
+
 /// The state of a shared body.
 pub(super) struct Shared {
     /// The size and alignment of each type parameter, loaded from its
@@ -824,9 +836,7 @@ impl Fx<'_, '_> {
                 if !types.iter().any(mentions_param) {
                     return Ok(None);
                 }
-                let sig = self.cx.fns.get(g.as_str()).copied().ok_or_else(|| {
-                    unsupported("a call of a function the program does not declare")
-                })?;
+                let sig = &shared_sig(self.cx, g)?;
                 if sig.intrinsic == Some(c::Intrinsic::Drop) {
                     // `drop<T>(move p)` (`core.ctx.drop`): the drop entry of
                     // `T`'s record on `p`.
@@ -911,12 +921,7 @@ impl Fx<'_, '_> {
             Callee::Fn { .. } => return Ok(false),
         };
         let start = self.stmts.len();
-        let sig = self
-            .cx
-            .fns
-            .get(g.as_str())
-            .copied()
-            .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+        let sig = &shared_sig(self.cx, g)?;
         let FnResult::Places { components: decl } = &sig.ret else {
             return Err(unsupported("a hold of a call that yields no place"));
         };
@@ -1193,11 +1198,7 @@ impl Fx<'_, '_> {
 /// The shared body of a generic function: its type parameters stay
 /// parameters, each given by witnesses and member tables at run time.
 pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
-    let sig = cx
-        .fns
-        .get(inst.name.as_str())
-        .copied()
-        .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+    let sig = &shared_sig(cx, &inst.name)?;
     let mut fx = Fx::new(cx, vec![]);
     fx.scope = sig.type_params.clone();
     let u64t = cx.usize_rty();
@@ -1735,11 +1736,7 @@ impl Fx<'_, '_> {
 /// shared body: the witnesses of its type arguments, the member tables of
 /// its bounds and the addresses of its arguments of generic type.
 pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
-    let sig = cx
-        .fns
-        .get(inst.name.as_str())
-        .copied()
-        .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+    let sig = &shared_sig(cx, &inst.name)?;
     let s = bind(&sig.type_params, &inst.types)?;
     let closed = close_sig(cx, sig, &s);
     let mut fx = Fx::new(cx, s.clone());

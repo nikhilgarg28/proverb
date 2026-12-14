@@ -1551,6 +1551,14 @@ def closeSig (sig : FnSig KTm KTy) (types : List (String × Kernel.Ty))
    | .owned t => .owned (c t)
    | .places cs => .places (cs.map fun (m, t) => (m, c t)))
 
+/-- The ABI of a shared function is chosen in its own declaration
+scope. A projection fixed by the bounds has the same representation
+for every caller. An unfixed projection still travels by address. -/
+def sharedSig (g : String) : Option (FnSig KTm KTy) := do
+  let sig ← runtimeSig P g
+  let (params, ret) := closeSig P sig [] sig.typeParams
+  return { sig with params, ret }
+
 def bindTypes (params : List Kernel.TyParam) (args : List Kernel.Ty) :
     Except String (List (String × Kernel.Ty)) :=
   if params.length != args.length then .error (unsupported "a type argument list of the wrong length")
@@ -2078,7 +2086,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
     pure (some (← sharedResult P msig.ret ret dest out (.callPtr entry)))
   | .fn g => do
     if !types.any mentionsParam then return none
-    let some sig := runtimeSig P g
+    let some sig := sharedSig P g
       | throwE (unsupported "a call of a function the program does not declare")
     -- `drop<T>(move p)` (`core.ctx.drop`): the drop entry of `T`'s record
     -- on `p`.
@@ -2339,7 +2347,7 @@ def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM 
         throwE (unsupported "a trait member that returns places, through a bound")
       return false
     | .fn g => if types.any mentionsParam then pure g else return false
-  let some sig := runtimeSig P g
+  let some sig := sharedSig P g
     | throwE (unsupported "a call of a function the program does not declare")
   let .places decl := sig.ret | throwE (unsupported "a hold of a call that yields no place")
   let (ret, callArgs) ← sharedFnArgs P sig types as
@@ -2722,7 +2730,7 @@ def lowerSpecialized (word : Nat) (inst : Instance) : Except EraseError Lowered 
 /-- The shared body of a generic function: its type parameters stay
 parameters, each given by witnesses and member tables at run time. -/
 def lowerShared (word : Nat) (inst : Instance) : Except EraseError Lowered := do
-  let some sig := runtimeSig P inst.name
+  let some sig := sharedSig P inst.name
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let go : FxM (List (Nat × IMode) × RTy × IStmt) := do
     let mut params := []
@@ -2824,7 +2832,7 @@ end
 its shared body: the witnesses of its type arguments, the member tables of
 its bounds and the addresses of its arguments of generic type. -/
 def lowerAdapter (word : Nat) (inst : Instance) : Except EraseError Lowered := do
-  let some sig := runtimeSig P inst.name
+  let some sig := sharedSig P inst.name
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let s ← bindTypes sig.typeParams inst.types
   let (closed, closedRet) := closeSig P sig s
