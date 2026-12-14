@@ -778,6 +778,13 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Writes K D S1 rp (.whole t) S2 →
       Checks J S2 s →
       Checks J S (.assign p r s)
+  /-- `core.check.construct`: only a pure term of the field's type can
+  initialize a logical field without transferring a permission. -/
+  | assignTerm {J S S1 p f rp A t s} :
+      PlaceOk K D S (.field p f) rp (.logical A) .moved → S.canWrite K rp →
+      K.isPerm A = false → K.hasType S.logic t A →
+      Writes K D S rp (.whole t) S1 → Checks J S1 s →
+      Checks J S (.assign (.field p f) (.term t) s)
   /-- `let x := t`: a pure term, checked by the kernel; never a permission
   (`core.syntax.terms`). -/
   | letE {J S x A t s} :

@@ -490,6 +490,10 @@ pub struct Target {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RVal {
+    /// A checked term for a pure logical field of an open destination.
+    Term {
+        value: Tm,
+    },
     Use {
         o: Operand,
     },

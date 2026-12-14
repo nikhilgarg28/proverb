@@ -2205,6 +2205,7 @@ def zero (t : Kernel.Ty) : LM (Option IValue) := do
 
 def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
   match r with
+  | .term _ => return none
   | .use o => return (← operand P o).map IValue.use
   | .call f as _ _ _ => do
     match ← call P f as with

@@ -1854,6 +1854,15 @@ def dropDefCases : List TraitCase :=
     case_ "a drop of a type declared with no cleanup" [flag] [flag] "core.check.drop-def" (plain := true),
     case_ "a drop not marked as a Drop implementation's" [flag] [flag] "core.check.drop-def" (dropDef := false) ]
 
+/-- A pure logical field is initialized only at its declared type. -/
+def logicalInit (name : String) (T : Ty) (t : KTm) (expect : String) : TraitCase :=
+  let holder : Ty := .named "Holder" [] []
+  let p := loc "h"
+  let finish : S := .pack p [] (.ret (.const (.bool true)) [])
+  { name, structs := [{name := "Holder", fields := [("x", T)], plain := true}],
+    sig := { ret := .owned .bool },
+    body := .var "h" holder (.unpack p (.assign (.field p "x") (.term t) finish)), expect }
+
 /-- `clear p` (RFC 0032, `core.check.clear`): `fn main(..) -> bool`. -/
 def clearCases : List TraitCase :=
   let case_ (name : String) (sig : Sig) (body : S) (expect : String) (statics : List StaticDecl := []) :
@@ -1864,7 +1873,11 @@ def clearCases : List TraitCase :=
   let overwrite (p : Place KTm KTy) (rest : S) : S :=
     .clear p (.assign p (.use (.const (.bool true))) rest)
   let back (x : String) : S := .ret (.copy (loc x)) []
-  [ case_ "a plain local overwritten" (boolSig [])
+  [ logicalInit "construct a logical field" (.logical (.ty boolTy)) (c "Bool.true") "ok",
+    logicalInit "construct a logical field with the wrong type" (.logical (.ty boolTy)) (.nat 3) "core.check.construct",
+    logicalInit "a term cannot grant a permission field" (.logical (.root .abort)) (c "Bool.true") "core.check.put",
+    logicalInit "construct a runtime field with a term" .bool (c "Bool.true") "core.check.assign",
+    case_ "a plain local overwritten" (boolSig [])
       (.var "x" .bool (.assign (.loc "x") (.use (.const (.bool false))) (overwrite (.loc "x") (back "x"))))
       "ok",
     case_ "a &mut parameter overwritten" (boolSig [("r", .mut, .bool)])
