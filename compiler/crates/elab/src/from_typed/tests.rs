@@ -164,6 +164,7 @@ impl B {
             ret,
             K::Call {
                 callee: t::Callee {
+                    record_binds: vec![],
                     item,
                     types: vec![],
                     logical: vec![],
@@ -2770,6 +2771,7 @@ fn calls_in_contract(f: &str) -> t::TypedDecl {
         Role::Term,
         K::Call {
             callee: t::Callee {
+                record_binds: vec![],
                 item,
                 types: vec![],
                 logical: vec![],
@@ -3216,6 +3218,7 @@ fn a_logical_field_is_its_recursors_projection() {
         Role::Term,
         K::Call {
             callee: t::Callee {
+                record_binds: vec![],
                 item,
                 types: vec![],
                 logical: vec![],
@@ -3583,6 +3586,7 @@ fn a_structural_recursive_call_is_the_induction_hypothesis() {
         Role::Term,
         K::Call {
             callee: t::Callee {
+                record_binds: vec![],
                 item,
                 types: vec![],
                 logical: vec![],

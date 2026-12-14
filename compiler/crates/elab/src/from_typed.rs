@@ -975,7 +975,8 @@ impl Env {
             let path = d.path_of(d.path);
             let tys = Types { env: &env, d };
             if !f.attrs.erased
-                && (f.needs.iter().any(|q| tys.record_ty(q.ty))
+                && (f.params.iter().any(|p| tys.record_ty(p.ty))
+                    || f.needs.iter().any(|q| tys.record_ty(q.ty))
                     || f.gives.iter().any(|q| tys.record_ty(q.ty)))
                 && let Ok(requests) = tys.record_requests(f)
             {
@@ -5072,7 +5073,7 @@ impl<'a> Body<'a> {
             self.holds.push(x.clone());
             return Ok(c::Place::Loc { x });
         }
-        let indices = self.call_indices(e.node, callee, args)?;
+        let indices = self.call_indices(e.node, callee, args, needs)?;
         let requests = self.instantiate_requests(callee, args, &indices)?;
         let f = self.target_at(e.node, callee, indices)?;
         let (explicit, args) = self.explicit_arguments(args)?;
@@ -5086,11 +5087,11 @@ impl<'a> Body<'a> {
             .get(&path)
             .copied()
             .unwrap_or(0);
-        let binds: Vec<_> = (0..gives.saturating_sub(finals))
+        let mut binds: Vec<_> = (0..gives.saturating_sub(finals))
             .map(|_| self.fresh("given"))
             .collect();
         let args = self.args(args)?;
-        self.returned_records(e.node, requests, &binds)?;
+        self.returned_records(e.node, callee, requests, &mut binds)?;
         let x = self.fresh(&HELD[1..]);
         if self
             .tys
@@ -7958,6 +7959,7 @@ impl<'a> Body<'a> {
         node: t::NodeId,
         callee: &t::Callee,
         args: &[t::Expr],
+        needs: &[t::Entry],
     ) -> R<Vec<c::TmTree>> {
         if !callee
             .logical
@@ -7967,27 +7969,11 @@ impl<'a> Body<'a> {
             return self.indices(callee);
         }
         let path = self.tys.path(callee.item);
-        let Some((generics, props)) = self.tys.env.fn_proofs.get(&path) else {
-            if let Some(req) = self.tys.env.record_requests.get(&path)
-                && let Some((name, _)) = req
-                    .generics
-                    .iter()
-                    .zip(&callee.logical)
-                    .find(|(_, e)| matches!(e.kind, t::ExprKind::Hole))
-            {
-                return Err(Unsupported {
-                    node,
-                    construct: "a missing logical argument in a permission contract",
-                    diagnostic: Some(SourceError {
-                        file: self.tys.d.file,
-                        code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                        message: "this call must fix the index before looking up a permission",
-                        help: format!("write the generic argument {name} at the call"),
-                    }),
-                    internal: false,
-                });
-            }
-            return unsupported(node, "a generic logical argument left to infer");
+        let records = self.tys.env.record_requests.get(&path);
+        let (generics, props) = match self.tys.env.fn_proofs.get(&path) {
+            Some((generics, props)) => (generics, props.as_slice()),
+            None if let Some(req) = records => (&req.generics, &[][..]),
+            None => return unsupported(node, "a generic logical argument left to infer"),
         };
         let mut solved: Vec<(String, Option<c::TmTree>)> = vec![];
         for (g, a) in generics.iter().zip(&callee.logical) {
@@ -8010,10 +7996,24 @@ impl<'a> Body<'a> {
                 logic::first_order_match(pattern, &r#type, &mut solved);
             }
         }
+        if let Some(req) = records {
+            self.solve_record_indices(req, args, needs, &mut solved)?;
+        }
         solved
             .into_iter()
-            .map(|(_, t)| match t {
+            .map(|(name, t)| match t {
                 Some(t) => Ok(t),
+                None if records.is_some() => Err(Unsupported {
+                    node,
+                    construct: "a missing logical argument in a permission contract",
+                    diagnostic: Some(SourceError {
+                        file: self.tys.d.file,
+                        code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                        message: "this call must fix the index before looking up a permission",
+                        help: format!("write the generic argument {name} at the call"),
+                    }),
+                    internal: false,
+                }),
                 None => unsupported(
                     node,
                     "a generic logical argument this call does not determine",
@@ -8190,13 +8190,28 @@ impl<'a> Body<'a> {
         requests: &[(usize, c::LogicalTy)],
         mut out: Vec<c::LArg>,
     ) -> R<Vec<c::LArg>> {
+        // Reserve explicit contract arguments even when a preceding
+        // entry is omitted. Core receives them in declaration order.
+        let mut written: Vec<(usize, c::LArg)> = Vec::new();
+        for (at, ty) in requests {
+            if let Some(t::Entry::Given(p)) = needs.get(*at) {
+                let (x, mode) = contracts::written_record(p)?;
+                let reserved = out.iter().chain(written.iter().map(|(_, arg)| arg));
+                let arg = self.take_record(p.node, ty, mode, Some(x), reserved)?;
+                written.push((*at, arg));
+            }
+        }
         for (at, q) in needs.iter().enumerate() {
+            if let Some((_, arg)) = written.iter().find(|(i, _)| *i == at) {
+                out.push(arg.clone());
+                continue;
+            }
             out.push(match q {
                 t::Entry::Perm {ty, mode: m} if self.tys.record_ty(*ty) => {
                     let Some((_, indices)) = requests.iter().find(|(i, _)| *i == at) else {
                         return unsupported(node, "a record without a checked contract type");
                     };
-                    self.take_record(node, indices, mode(*m), &out)?
+                    self.take_record(node, indices, mode(*m), None, out.iter().chain(written.iter().map(|(_,arg)|arg)))?
                 }
                 t::Entry::Given(p) => c::LArg::Term {
                     t: self.logic_id(p)?,
@@ -8308,7 +8323,7 @@ impl<'a> Body<'a> {
         for i in 0..self.gives {
             if let Some((_, ty)) = self.record_outputs.iter().find(|(at, _)| *at == i) {
                 let ty = ty.clone();
-                gives.push(self.take_record(self.at, &ty, c::Mode::Val, &gives)?);
+                gives.push(self.take_record(self.at, &ty, c::Mode::Val, None, gives.iter())?);
             } else {
                 let id = self.next_id;
                 self.next_id += 1;
@@ -8386,13 +8401,7 @@ impl<'a> Body<'a> {
                     t: self.logic_id(a)?,
                 });
             } else if self.tys.record_ty(a.ty) {
-                let (m, place) = match &a.kind {
-                    t::ExprKind::Borrow { mode, place } => (*mode, &**place),
-                    _ => (t::Mode::Val, a),
-                };
-                let Some(x) = logic::named_local(place) else {
-                    return unsupported(a.node, "a permission argument that is not a local");
-                };
+                let (x, mode) = contracts::written_record(a)?;
                 let k = self
                     .seg
                     .flow
@@ -8401,10 +8410,10 @@ impl<'a> Body<'a> {
                     .find(|r| r.binding == Some(x))
                     .map(|r| r.name.clone())
                     .unwrap_or_else(|| self.names[x.0 as usize].clone());
-                if m == t::Mode::Val {
+                if mode == c::Mode::Val {
                     self.seg.flow.records.retain(|r| r.name != k);
                 }
-                largs.push(c::LArg::Perm { k, mode: mode(m) });
+                largs.push(c::LArg::Perm { k, mode });
             } else {
                 runtime.push(a);
             }
@@ -8597,7 +8606,7 @@ impl<'a> Body<'a> {
                 args,
                 needs,
             } => {
-                let indices = self.call_indices(e.node, callee, args)?;
+                let indices = self.call_indices(e.node, callee, args, needs)?;
                 let requests = self.instantiate_requests(callee, args, &indices)?;
                 let f = self.target_at(e.node, callee, indices)?;
                 // proof arguments first, as the callee's `needs` entries
@@ -8606,11 +8615,11 @@ impl<'a> Body<'a> {
                 // A name for each fact the callee gives, which joins `L`
                 // for what follows the call.
                 let gives = self.tys.env.gives.get(&self.tys.path(callee.item)).copied();
-                let binds: Vec<_> = (0..gives.unwrap_or(0))
+                let mut binds: Vec<_> = (0..gives.unwrap_or(0))
                     .map(|_| self.fresh("given"))
                     .collect();
                 let args = self.args(args)?;
-                self.returned_records(e.node, requests, &binds)?;
+                self.returned_records(e.node, callee, requests, &mut binds)?;
                 let apart = (0..apart_pairs(&args, &largs))
                     .map(|_| {
                         let id = self.next_id;

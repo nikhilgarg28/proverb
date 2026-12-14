@@ -1673,6 +1673,7 @@ impl Types<'_> {
                 // type arguments and what meets its bounds
                 // (`core.check.trait`)
                 let callee = t::Callee {
+                    record_binds: vec![],
                     item: *path,
                     types: args.clone(),
                     logical: vec![],
@@ -2113,6 +2114,7 @@ impl Types<'_> {
             return Ok((w.clone(), assocs.clone()));
         }
         let callee = t::Callee {
+            record_binds: vec![],
             item: self.d.path,
             types: args.to_vec(),
             logical: vec![],

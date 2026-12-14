@@ -1640,6 +1640,7 @@ impl<'a> Emit<'a> {
         Ok((
             sig,
             t::Callee {
+                record_binds: vec![],
                 item,
                 types,
                 logical,
@@ -1664,6 +1665,15 @@ impl<'a> Emit<'a> {
         };
         for (i, entry) in crate::items::contract_entries(callee_decl, K::Needs).enumerate() {
             if let Some(&Some(given)) = givens.get(i) {
+                if let Some(q) = sig.record_needs.iter().find(|q| q.position == i) {
+                    if given.kind() == K::Hole {
+                        let (mode, ty) = self.permission_ty(n, sig, entry, Some(types))?;
+                        out.push(t::Entry::Perm { ty, mode });
+                    } else {
+                        out.push(t::Entry::Given(Box::new(self.argument(given, q.mode)?)));
+                    }
+                    continue;
+                }
                 if entry.child(K::ProofType).is_none() {
                     return unsupported(given, "a permission passed with `#`");
                 }
@@ -1957,6 +1967,36 @@ impl<'a> Emit<'a> {
             .take_while(|c| c.kind() != K::Eq)
             .find(|c| c.kind() == K::ProofType);
         let mut init = init;
+        if let Some(list) = s.child(K::PermBinds)
+            && let Some(t::Expr {
+                node,
+                kind: t::ExprKind::Call { callee, .. },
+                ..
+            }) = &mut init
+            && let Some(call) = self.body.calls.get(&node.0)
+        {
+            let sig = &self.sigs.fns[call.function.0 as usize];
+            if !sig.record_gives.is_empty() {
+                let file = self.resolved.world.file(sig.file);
+                let declaration = file.parsed.tree.node(sig.node);
+                let Some(bindings) =
+                    crate::items::output_bindings(list, self.text, declaration, &file.text)
+                else {
+                    return unsupported(list, "invalid permission result labels");
+                };
+                for q in &sig.record_gives {
+                    let Some(&Some(token)) = bindings.get(q.position) else {
+                        continue;
+                    };
+                    let Some(local) = self.body.locals.get(&token.index()) else {
+                        return unsupported(token, "a record result without its contract type");
+                    };
+                    let ty = self.ty(token, local.ty)?;
+                    let x = self.declare(token, token.text(self.text), ty, false);
+                    callee.record_binds.push((q.position, x));
+                }
+            }
+        }
         let proof = match written {
             Some(pt)
                 if init

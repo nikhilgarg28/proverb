@@ -874,6 +874,33 @@ fn relay() needs(&Share(1)) { inspect<1>(); }
         }
     }
 
+    fn check_record_call(program: &str, expected: bool) {
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(program));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(
+            checked.errors(),
+            0,
+            "{program}\n{}",
+            checked.render(&resolved)
+        );
+        let own = own_trees(&resolved, &checked).expect("typed trees");
+        let st = &mut c::new_store();
+        let env = Env::of(st, 64, &own);
+        let lowered = elaborate_program_with_origins(st, &env, &own);
+        if !expected {
+            let Err(error) = lowered else {
+                panic!("invalid transfer accepted: {program}")
+            };
+            assert_eq!(error.diagnostic.expect("missing permission").code, 224);
+            return;
+        }
+        let (p, _) = lowered.unwrap_or_else(|e| panic!("{program}\n{e:?}"));
+        let mut p = p.after(c::prelude());
+        crate::from_typed::fill_holes(st, &mut p).unwrap_or_else(|e| panic!("{program}\n{e:?}"));
+        c::check::check_program(st, &p).expect("the selected permissions match");
+    }
+
     #[test]
     fn erased_record_contract_borrows_only_the_fixed_row() {
         let source = r#"
@@ -907,25 +934,7 @@ logic fn relay(row: Nat, pass: Seat(0)) -> Seat(0)
                 false,
             ),
         ] {
-            let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&program));
-            let checked = proverb_types::check_with_locals(&resolved, 1);
-            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-            let own = own_trees(&resolved, &checked).expect("typed trees");
-            let st = &mut c::new_store();
-            let env = Env::of(st, 64, &own);
-            let lowered = elaborate_program_with_origins(st, &env, &own);
-            if !expected {
-                let Err(error) = lowered else {
-                    panic!("wrong permission accepted")
-                };
-                assert_eq!(error.diagnostic.expect("missing permission").code, 224);
-                continue;
-            }
-            let (p, _) = lowered.expect("erased contract");
-            let mut p = p.after(c::prelude());
-            crate::from_typed::fill_holes(st, &mut p).expect("agreement");
-            c::check::check_program(st, &p).expect("a reborrow with no transfer");
+            check_record_call(&program, expected);
         }
     }
 
@@ -974,25 +983,7 @@ logic fn relay(row: Nat) needs(pass: Seat(row)) gives(Seat(row)) {
                 false,
             ),
         ] {
-            let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&program));
-            let checked = proverb_types::check_with_locals(&resolved, 1);
-            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-            let own = own_trees(&resolved, &checked).expect("typed trees");
-            let st = &mut c::new_store();
-            let env = Env::of(st, 64, &own);
-            let lowered = elaborate_program_with_origins(st, &env, &own);
-            if !expected {
-                let Err(error) = lowered else {
-                    panic!("invalid transfer accepted: {program}")
-                };
-                assert_eq!(error.diagnostic.expect("missing permission").code, 224);
-                continue;
-            }
-            let (p, _) = lowered.expect("erased transfer");
-            let mut p = p.after(c::prelude());
-            crate::from_typed::fill_holes(st, &mut p).expect("agreement");
-            c::check::check_program(st, &p).expect("the same ticket is returned");
+            check_record_call(&program, expected);
         }
     }
 
@@ -1065,26 +1056,88 @@ fn relay(flag: bool) needs(pass: Seat(0)) gives(Seat(0)) {
                 true,
             ),
         ] {
-            let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&program));
-            let checked = proverb_types::check_with_locals(&resolved, 1);
-            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-            let own = own_trees(&resolved, &checked).expect("typed trees");
-            let st = &mut c::new_store();
-            let env = Env::of(st, 64, &own);
-            let lowered = elaborate_program_with_origins(st, &env, &own);
-            if !expected {
-                let Err(error) = lowered else {
-                    panic!("invalid transfer accepted: {program}")
-                };
-                assert_eq!(error.diagnostic.expect("missing permission").code, 224);
-                continue;
-            }
-            let (p, _) = lowered.expect("runtime transfer");
-            let mut p = p.after(c::prelude());
-            crate::from_typed::fill_holes(st, &mut p)
-                .unwrap_or_else(|e| panic!("{program}\n{e:?}"));
-            c::check::check_program(st, &p).expect("the same ticket is returned");
+            check_record_call(&program, expected);
+        }
+    }
+
+    #[test]
+    fn explicit_record_contract_reserves_the_written_arguments_first() {
+        let source = r#"
+use std::perm::Fungible;
+#[derive(!Discard)]
+perm Seat(row: Nat) { fixed: @(true) }
+impl<row: Nat> Fungible for Seat(row) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+fn inspect() needs(spare: &Seat(1), used: Seat(1)) gives(Seat(1)) {}
+fn relay() needs(first: Seat(1), second: Seat(1)) gives(Seat(1), Seat(1)) {
+    inspect() # {used: second};
+}
+"#;
+        let generic = source.replace(
+            "inspect() needs(spare: &Seat(1), used: Seat(1)) gives(Seat(1))",
+            "inspect<row: Nat>() needs(spare: &Seat(row), used: Seat(row)) gives(Seat(row))",
+        );
+        let ordinary = generic
+            .replace(
+                "() needs(spare: &Seat(row), used: Seat(row))",
+                "(used: Seat(row)) needs(spare: &Seat(row))",
+            )
+            .replace("inspect() # {used: second}", "inspect(second)");
+        for (program, expected) in [
+            (ordinary.clone(), true),
+            (
+                ordinary.replace("second: Seat(1)", "second: Seat(2)"),
+                false,
+            ),
+            (ordinary.replace(" needs(spare: &Seat(row))", ""), true),
+            (generic.clone(), true),
+            (generic.replace("inspect() #", "inspect<2>() #"), false),
+            (generic.replace("\nfn ", "\nlogic fn "), true),
+            (source.to_owned(), true),
+            (source.replace("{used: second}", "(&first, second)"), true),
+            (source.replace("{used: second}", "(&second, second)"), false),
+            (source.replace("first: Seat(1)", "first: Seat(2)"), false),
+            (source.replace("second: Seat(1)", "second: Seat(2)"), false),
+            (source.replace("\nfn ", "\nlogic fn "), true),
+        ] {
+            check_record_call(&program, expected);
+        }
+    }
+
+    #[test]
+    fn named_record_outputs_come_from_the_selected_call() {
+        let source = r#"
+use std::perm::Fungible;
+#[derive(!Discard)]
+perm Seat(row: Nat) { fixed: @(true) }
+impl<row: Nat> Fungible for Seat(row) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+fn forward() -> u32 needs(Seat(1), Seat(2)) gives(left: Seat(1), right: Seat(2)) { 7u32 }
+fn inspect() needs(&Seat(2)) {}
+fn relay() -> u32 needs(Seat(1), Seat(2)) gives(Seat(1), Seat(2)) {
+    let n # {right: kept} = forward();
+    inspect() # (&kept);
+    n
+}
+"#;
+        let erased = source
+            .replace("\nfn ", "\nlogic fn ")
+            .replace(" -> u32", "")
+            .replace(" 7u32 ", "")
+            .replace("let n #", "let () #")
+            .replace("\n    n\n", "\n");
+        for (program, expected) in [
+            (erased.clone(), true),
+            (erased.replace("{right: kept}", "{left: kept}"), false),
+            (erased.replace("{right: kept}", "(_, kept)"), true),
+            (source.to_owned(), true),
+            (source.replace("{right: kept}", "(_, kept)"), true),
+            (source.replace("{right: kept}", "{left: kept}"), false),
+            (source.replace("{right: kept}", "(kept, _)"), false),
+        ] {
+            check_record_call(&program, expected);
         }
     }
 

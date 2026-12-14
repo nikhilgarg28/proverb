@@ -10580,3 +10580,46 @@ fn relay(x: Ptr<u32>, y: Ptr<u32>, flag: bool)
         );
     }
 }
+
+#[test]
+fn partial_values_storage_explicit_arguments_fix_indices_and_named_outputs() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("tickets.prvb", s);
+        w.run(&["check", "tickets.prvb", "--chapter13"])
+    };
+    let source = r#"use std::perm::Fungible;
+#[derive(!Discard)]
+pub perm Ticket(row: Nat) { fixed: @(true) }
+impl<row: Nat> Fungible for Ticket(row) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+fn forward() -> u32 needs(Ticket(1), Ticket(2)) gives(left: Ticket(1), right: Ticket(2)) { 7u32 }
+fn inspect<r: Nat>() needs(at: &Ticket(r)) {}
+fn relay() -> u32 needs(Ticket(1), Ticket(2)) gives(Ticket(1), Ticket(2)) {
+    let n # {right: kept} = forward();
+    inspect() # {at: &kept};
+    inspect<2>() # (&kept);
+    n
+}
+"#;
+    for good in [
+        source.to_owned(),
+        source.replace("{right: kept}", "(_, kept)"),
+    ] {
+        let out = check(&good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    for bad in [
+        source.replace("{right: kept}", "{left: kept}"),
+        source.replace("{right: kept}", "(kept, _)"),
+        source.replace("inspect<2>", "inspect<1>"),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains("P0224") && !msg.contains("P09"),
+            "{bad}\n{msg}"
+        );
+    }
+}

@@ -510,6 +510,10 @@ pub enum ImplRef {
 /// implicit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Callee {
+    /// Named record outputs by position in the declaration's `gives`.
+    /// An omitted position enters scope unnamed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub record_binds: Vec<(usize, LocalId)>,
     pub item: PathId,
     pub types: Vec<TyId>,
     pub logical: Vec<Expr>,
@@ -926,7 +930,7 @@ pub enum Entry {
     /// A proposition with nothing written: the callee's proposition at
     /// the call's arguments, proved later (the kernel fills it).
     Hole,
-    /// A proof written at the call (role `Proof`).
+    /// A proof or permission argument explicitly written with `#`.
     Given(Box<Expr>),
     /// A permission, with its exact type at this call: the value consumed
     /// or borrowed is chosen from what is in scope.

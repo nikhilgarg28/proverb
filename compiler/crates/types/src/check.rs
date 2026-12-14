@@ -4525,27 +4525,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let declaration = self.cx.reader.node(function.file, function.node);
         let text = self.cx.reader.text(function.file);
-        let bindings = if let Some(named) = list.child(K::NamedPerms) {
-            let labels = crate::items::contract_entries(declaration, K::Gives)
-                .map(|entry| entry.child(K::Ident).map(|name| name.text(text)))
-                .collect::<Vec<_>>();
-            let Ok(slots) = crate::items::contract_labels(named, self.text, &labels) else {
-                return;
-            };
-            slots
-                .into_iter()
-                .map(|entry| {
-                    entry?
-                        .children()
-                        .filter(|node| node.kind() == K::Ident)
-                        .nth(1)
-                })
-                .collect::<Vec<_>>()
-        } else {
-            list.children()
-                .filter(|node| matches!(node.kind(), K::Ident | K::Underscore))
-                .map(|node| (node.kind() == K::Ident).then_some(node))
-                .collect()
+        let Some(bindings) = crate::items::output_bindings(list, self.text, declaration, text)
+        else {
+            return;
         };
         let locals = function
             .record_gives

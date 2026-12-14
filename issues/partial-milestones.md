@@ -210,8 +210,10 @@ conversion. The caller cannot supply a representation witness.
   erased steps. Track owned, shared and exclusive entries across calls.
 - [x] Pass owned records across runtime calls, returns, ordinary
   conditional joins and loop heads and exits. Check every transfer.
-- [ ] Support named and positional record arguments and results.
+- [x] Support named and positional record arguments and results at calls.
   Preserve the exact type when a returned permission gets a name.
+- [ ] Invoke erased permission steps in runtime functions and check
+  their effect on later runtime calls. Verify the steps erase.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1327,3 +1329,18 @@ owned input, duplicating a result, changing the payload type and using
 the same permission twice. All 21 selected driver and replay tests and
 10 source test groups passed. Workspace Clippy passed. These are
 compiler tests on permission records, ahead of real heap operations.
+
+### Explicit entries and named results
+
+Ordinary arguments and explicit permission entries can determine a
+direct logical index. The checker reserves written entries first and
+never infers an index from an omitted permission. A sparse result
+pattern can bind one returned permission by label. An unbound returned
+permission is still available at its own type. This works with runtime
+calls and erased steps.
+
+All 12 source test groups and workspace Clippy passed. The tests
+include positional and named outputs, wrong labels selecting the other
+index, and attempts to share a permission reserved for consumption.
+The recorded types, typed trees and elaboration passed on the named
+output revision.

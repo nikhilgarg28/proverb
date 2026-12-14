@@ -322,6 +322,39 @@ pub fn contract_entries(declaration: Node<'_>, clause: K) -> impl Iterator<Item 
         .filter(|entry| entry.kind() == K::ContractItem)
 }
 
+/// Positional and sparse named output bindings, in declaration order.
+/// Both the checker and the typed tree use the public labels.
+pub(crate) fn output_bindings<'a>(
+    list: Node<'a>,
+    source: &str,
+    declaration: Node<'_>,
+    text: &str,
+) -> Option<Vec<Option<Node<'a>>>> {
+    let bindings = if let Some(named) = list.child(K::NamedPerms) {
+        let labels = contract_entries(declaration, K::Gives)
+            .map(|entry| entry.child(K::Ident).map(|name| name.text(text)))
+            .collect::<Vec<_>>();
+        let Ok(slots) = contract_labels(named, source, &labels) else {
+            return None;
+        };
+        slots
+            .into_iter()
+            .map(|entry| {
+                entry?
+                    .children()
+                    .filter(|node| node.kind() == K::Ident)
+                    .nth(1)
+            })
+            .collect::<Vec<_>>()
+    } else {
+        list.children()
+            .filter(|node| matches!(node.kind(), K::Ident | K::Underscore))
+            .map(|node| (node.kind() == K::Ident).then_some(node))
+            .collect()
+    };
+    Some(bindings)
+}
+
 pub enum ContractLabelError<'a> {
     Missing(Node<'a>),
     Unknown(Node<'a>),

@@ -20,6 +20,7 @@ pub(super) struct Requests {
     types: Vec<String>,
     pub(super) generics: Vec<String>,
     params: Vec<String>,
+    ordinary: Vec<Requirement>,
     needs: Vec<Requirement>,
     gives: Vec<Requirement>,
 }
@@ -71,6 +72,7 @@ impl Types<'_> {
             }
             Ok(out)
         };
+        let ordinary = collect(&mut f.params.iter().map(|p| p.ty))?;
         let needs = collect(&mut f.needs.iter().map(|q| q.ty))?;
         let gives = collect(&mut f.gives.iter().map(|q| q.ty))?;
         Ok(Requests {
@@ -85,6 +87,7 @@ impl Types<'_> {
                 .iter()
                 .map(|p| names[p.local.0 as usize].clone())
                 .collect(),
+            ordinary,
             needs,
             gives,
         })
@@ -92,6 +95,44 @@ impl Types<'_> {
 }
 
 impl Body<'_> {
+    /// A written permission is evidence for a direct logical parameter.
+    /// Never infer from an omitted entry or invert an index expression.
+    pub(super) fn solve_record_indices(
+        &self,
+        req: &Requests,
+        args: &[t::Expr],
+        needs: &[t::Entry],
+        solved: &mut Vec<(String, Option<c::TmTree>)>,
+    ) -> R<()> {
+        let ordinary = req
+            .ordinary
+            .iter()
+            .filter_map(|q| Some((q, args.get(q.position)?)));
+        let explicit = req
+            .needs
+            .iter()
+            .filter_map(|q| match needs.get(q.position)? {
+                t::Entry::Given(arg) => Some((q, arg.as_ref())),
+                _ => None,
+            });
+        for (q, arg) in ordinary.chain(explicit) {
+            let (x, _) = written_record(arg)?;
+            let Some(have) = self.seg.flow.records.iter().find(|r| r.binding == Some(x)) else {
+                continue;
+            };
+            if let c::LogicalTy::Perm { name, indices } = &have.ty
+                && *name == q.name
+            {
+                for (pattern, given) in q.indices.iter().zip(indices) {
+                    if matches!(pattern, c::TmTree::Var { .. }) {
+                        logic::first_order_match(pattern, &c::tree::tree(self.st, *given), solved);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn instantiate_requests(
         &mut self,
         callee: &t::Callee,
@@ -163,19 +204,20 @@ impl Body<'_> {
         })
     }
 
-    pub(super) fn take_record(
+    pub(super) fn take_record<'r>(
         &mut self,
         node: t::NodeId,
         wanted: &c::LogicalTy,
         mode: c::Mode,
-        reserved: &[c::LArg],
+        binding: Option<t::LocalId>,
+        reserved: impl Iterator<Item = &'r c::LArg> + Clone,
     ) -> R<c::LArg> {
         let live = &mut self.seg.flow.records;
         let candidates = live
             .iter()
-            .filter(|r| permits(r.mode, mode))
+            .filter(|r| (binding.is_none() || binding == r.binding) && permits(r.mode, mode))
             .map(|r| (r.binding.is_none(), r.name.as_str(), &r.ty));
-        let Some(arg) = select_record(mode, candidates, reserved.iter(), wanted) else {
+        let Some(arg) = select_record(mode, candidates, reserved, wanted) else {
             let c::LogicalTy::Perm { name, .. } = wanted else {
                 return unsupported(node, "a missing permission type");
             };
@@ -269,21 +311,42 @@ impl Body<'_> {
     pub(super) fn returned_records(
         &mut self,
         node: t::NodeId,
+        callee: &t::Callee,
         actual: Actual,
-        binds: &[String],
+        binds: &mut [String],
     ) -> R<()> {
         for (at, ty) in actual.gives {
-            let Some(name) = binds.get(at) else {
+            let Some(name) = binds.get_mut(at) else {
                 return unsupported(node, "a delayed accessor permission result");
             };
+            let binding = callee
+                .record_binds
+                .iter()
+                .find(|(i, _)| *i == at)
+                .map(|(_, x)| *x);
+            if let Some(x) = binding {
+                name.clone_from(&self.names[x.0 as usize]);
+            }
             self.seg.flow.records.push(Live {
                 name: name.clone(),
                 ty,
                 mode: c::Mode::Val,
-                binding: None,
+                binding,
             });
         }
         Ok(())
+    }
+}
+
+/// The source has already checked the spelling of the argument mode.
+pub(super) fn written_record(e: &t::Expr) -> R<(t::LocalId, c::Mode)> {
+    let (place, mode) = match &e.kind {
+        t::ExprKind::Borrow { place, mode } => (&**place, super::mode(*mode)),
+        _ => (e, c::Mode::Val),
+    };
+    match logic::named_local(place) {
+        Some(local) => Ok((local, mode)),
+        None => unsupported(e.node, "a permission argument that is not a local"),
     }
 }
 

@@ -400,6 +400,7 @@ impl StepBody<'_, '_> {
         node: t::NodeId,
         wanted: &c::LogicalTy,
         mode: c::Mode,
+        binding: Option<t::LocalId>,
         reserved: impl Iterator<Item = &'a c::LArg> + Clone,
     ) -> R<c::LArg> {
         let t::DeclKind::Fn(f) = &self.tys.d.kind else {
@@ -408,6 +409,7 @@ impl StepBody<'_, '_> {
         let held = self
             .deeds
             .iter()
+            .filter(|(local, _)| binding.is_none_or(|b| **local == b))
             .filter(|(_, (name, _))| {
                 let have = self
                     .sig
@@ -423,6 +425,7 @@ impl StepBody<'_, '_> {
         let outputs = self
             .returned
             .iter()
+            .filter(|_| binding.is_none())
             .map(|(name, ty)| (true, name.as_str(), ty));
         let Some(arg) =
             super::contracts::select_record(mode, held.chain(outputs), reserved, wanted)
@@ -453,7 +456,7 @@ impl StepBody<'_, '_> {
     fn ret(&mut self, node: t::NodeId, mut gives: Vec<c::LArg>) -> R<c::Stmt> {
         let sig = self.sig;
         for (_, ty) in &sig.gives[self.results..] {
-            gives.push(self.take_entry(node, ty, c::Mode::Val, gives.iter())?);
+            gives.push(self.take_entry(node, ty, c::Mode::Val, None, gives.iter())?);
         }
         Ok(c::Stmt::Ret {
             o: c::Operand::Const { c: c::Const::Unit },
@@ -841,6 +844,35 @@ impl StepBody<'_, '_> {
                 }
             }
         }
+        let Some(explicit) = largs.len().checked_sub(needs.len()) else {
+            return unsupported(node, "more contract arguments than step entries");
+        };
+        // As for runtime calls, infer only from entries the caller
+        // actually passes, before any search for omitted arguments.
+        for (entry, q) in needs.iter().zip(&step.sig.needs[explicit..]) {
+            let t::Entry::Given(arg) = entry else {
+                continue;
+            };
+            let (x, _) = super::contracts::written_record(arg)?;
+            if let Some((_, c::LogicalTy::Perm { name, indices })) = self.deeds.get(&x)
+                && let c::LogicalTy::Perm {
+                    name: wanted,
+                    indices: patterns,
+                } = &q.ty
+                && name == wanted
+            {
+                for (p, v) in patterns.iter().zip(indices) {
+                    let pattern = c::tree::tree(self.st, *p);
+                    if matches!(pattern, c::TmTree::Var { .. }) {
+                        logic::first_order_match(
+                            &pattern,
+                            &c::tree::tree(self.st, *v),
+                            &mut solved,
+                        );
+                    }
+                }
+            }
+        }
         let mut indices = vec![];
         let mut subst = vec![];
         for (x, v) in solved {
@@ -853,20 +885,32 @@ impl StepBody<'_, '_> {
         // Substitution happens only after all explicit arguments have
         // been reserved and every generic has been determined. An omitted
         // permission must never be used to solve a missing index.
-        let Some(explicit) = largs.len().checked_sub(needs.len()) else {
-            return unsupported(node, "more contract arguments than step entries");
-        };
-        for (i, entry) in needs.iter().enumerate() {
+        let entries = || needs.iter().enumerate();
+        let written = entries().filter(|(_, e)| matches!(e, t::Entry::Given(_)));
+        let omitted = entries().filter(|(_, e)| !matches!(e, t::Entry::Given(_)));
+        for (i, entry) in written.chain(omitted) {
             let at = explicit + i;
             let q = &step.sig.needs[at];
-            if !matches!(entry, t::Entry::Perm { mode, ty } if self.tys.record_ty(*ty) && super::mode(*mode) == q.mode)
-                || !q.perm
-                || largs[at].is_some()
-            {
+            if !q.perm || largs[at].is_some() {
                 return unsupported(node, "this permission step argument");
             }
+            let binding = match entry {
+                t::Entry::Perm { mode, ty }
+                    if self.tys.record_ty(*ty) && super::mode(*mode) == q.mode =>
+                {
+                    None
+                }
+                t::Entry::Given(p) if self.tys.record_ty(p.ty) => {
+                    let (x, mode) = super::contracts::written_record(p)?;
+                    if mode != q.mode {
+                        return unsupported(node, "a record passed in another mode");
+                    }
+                    Some(x)
+                }
+                _ => return unsupported(node, "this permission step argument"),
+            };
             let wanted = subst_logical(self.st, &q.ty, &subst);
-            let arg = self.take_entry(node, &wanted, q.mode, largs.iter().flatten())?;
+            let arg = self.take_entry(node, &wanted, q.mode, binding, largs.iter().flatten())?;
             if let c::LArg::Perm { k, .. } = &arg {
                 subst.push((q.name.clone(), c::TmTree::Var { x: k.clone() }));
             }
@@ -881,7 +925,14 @@ impl StepBody<'_, '_> {
         let mut given = vec![];
         let mut bound = vec![];
         for (i, (g, ty)) in step.sig.gives.iter().enumerate() {
-            let b = binds.get(i).unwrap_or(&None);
+            let written = i.checked_sub(step.results).and_then(|position| {
+                callee
+                    .record_binds
+                    .iter()
+                    .find(|(at, _)| *at == position)
+                    .map(|(_, x)| *x)
+            });
+            let b = binds.get(i).unwrap_or(&written);
             let name = match b {
                 Some(l) => self.names[l.0 as usize].clone(),
                 None => self.fresh("given"),
@@ -890,7 +941,11 @@ impl StepBody<'_, '_> {
             let ty = subst_logical(self.st, ty, &subst);
             let perm = matches!(ty, c::LogicalTy::Perm { .. });
             if i >= step.results {
-                self.returned.push((name.clone(), ty));
+                if let Some(local) = written {
+                    self.deeds.insert(local, (name.clone(), ty));
+                } else {
+                    self.returned.push((name.clone(), ty));
+                }
                 bound.push(name);
                 continue;
             }
