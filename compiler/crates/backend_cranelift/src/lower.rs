@@ -3,9 +3,27 @@ use crate::abi::{self, Abi, Pass};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
-use proverb_codegen::{Binding, Result};
+use proverb_codegen::{Binding, Result, native_layout::MAX_INLINE_BYTES};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
+
+/// Read every chunk before returning the first write, including for
+/// overlapping places. Cranelift's small-copy helpers can import libc
+/// even for a five-byte record. Use exact-width, unaligned accesses so
+/// a qualified unit never needs those imports or reads past the value.
+fn inline_chunks<T>(bytes: u32, mut read: impl FnMut(ir::Type, i32) -> T) -> [Option<(T, i32)>; 5] {
+    let mut offset = 0;
+    let values = [types::I64, types::I64, types::I32, types::I16, types::I8].map(|ty| {
+        if offset + ty.bytes() > bytes {
+            return None;
+        }
+        let at = offset as i32;
+        offset += ty.bytes();
+        Some((read(ty, at), at))
+    });
+    debug_assert_eq!(offset, bytes);
+    values
+}
 
 #[derive(Clone, Copy)]
 struct Value {
@@ -53,7 +71,16 @@ impl Lower<'_, '_> {
         if size == 0 {
             return;
         }
-        // Read before writing, including potentially overlapping addresses.
+        if size <= MAX_INLINE_BYTES {
+            let flags = MemFlagsData::new();
+            for (value, at) in inline_chunks(size, |ty, at| self.b.ins().load(ty, flags, src, at))
+                .into_iter()
+                .flatten()
+            {
+                self.b.ins().store(flags, value, dest, at);
+            }
+            return;
+        }
         self.b.emit_small_memory_copy(
             self.shared.target,
             dest,
@@ -67,6 +94,15 @@ impl Lower<'_, '_> {
     }
     fn zero(&mut self, ptr: ir::Value, bytes: u32) {
         if bytes == 0 {
+            return;
+        }
+        if bytes <= MAX_INLINE_BYTES {
+            for (zero, at) in inline_chunks(bytes, |ty, _| self.b.ins().iconst(ty, 0))
+                .into_iter()
+                .flatten()
+            {
+                self.b.ins().store(MemFlagsData::new(), zero, ptr, at);
+            }
             return;
         }
         self.b.emit_small_memset(
@@ -1505,4 +1541,34 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
     lower.b.seal_all_blocks();
     lower.b.finalize(shared.target);
     Ok(())
+}
+
+#[cfg(test)]
+mod inline_tests {
+    use super::*;
+
+    #[test]
+    fn exact_width_reads_precede_writes_in_both_directions() {
+        for bytes in 0..=MAX_INLINE_BYTES {
+            for (src, dst) in [(0, 1), (1, 0), (0, 0)] {
+                let mut data: Vec<u8> = (0..=MAX_INLINE_BYTES as u8).collect();
+                let mut expected = data.clone();
+                expected.copy_within(src..src + bytes as usize, dst);
+                let mut copied = 0;
+                for (chunk, at) in inline_chunks(bytes, |ty, at| {
+                    let start = src + at as usize;
+                    data[start..start + ty.bytes() as usize].to_vec()
+                })
+                .into_iter()
+                .flatten()
+                {
+                    let start = dst + at as usize;
+                    data[start..start + chunk.len()].copy_from_slice(&chunk);
+                    copied += chunk.len();
+                }
+                assert_eq!(copied, bytes as usize);
+                assert_eq!(data, expected);
+            }
+        }
+    }
 }

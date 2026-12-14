@@ -5083,17 +5083,34 @@ fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
         fn invoke(f: fn(u32) -> X) -> X { f(43u32) }
         #[test] fn aggregate_return() -> Result<(), u32> { Err(n(invoke(create))) }
 
-        struct Large { x: u64, y: u64 }
+        struct Odd { a: u8, b: u8, c: u8, d: u8, e: u8 }
+        fn get(o: Odd) -> u32 {
+            if o.a == 31u8 && o.e == 35u8 { 45u32 } else { 99u32 }
+        }
+        fn odd(f: fn(Odd) -> u32) -> u32 {
+            f(Odd { a: 31u8, b: 32u8, c: 33u8, d: 34u8, e: 35u8 })
+        }
+        #[test] fn aggregate_odd() -> Result<(), u32> { Err(odd(get)) }
+
+        struct Pair { x: u64, y: u64 }
+        fn pair(x: u64) -> Pair { Pair { x: x, y: 8u64 } }
+        fn read_pair(f: fn(u64) -> Pair) -> u32 {
+            let p = f(7u64);
+            if p.x == 7u64 && p.y == 8u64 { 46u32 } else { 99u32 }
+        }
+        #[test] fn aggregate_pair() -> Result<(), u32> { Err(read_pair(pair)) }
+
+        struct Large { x: u64, y: u64, z: u64 }
         fn read_large(x: Large) -> u32 {
             if x.x == x.y { 44u32 } else { 99u32 }
         }
-        fn wide(f: fn(Large) -> u32) -> u32 { f(Large { x: 2u64, y: 2u64 }) }
+        fn wide(f: fn(Large) -> u32) -> u32 { f(Large { x: 2u64, y: 2u64, z: 0u64 }) }
         #[test] fn oversize() -> Result<(), u32> { Err(wide(read_large)) }
         "#,
     );
     for (filter, expected) in [
         ("callback_", &[42, 41, 42][..]),
-        ("aggregate", &[42, 43][..]),
+        ("aggregate", &[42, 45, 46, 43][..]),
         ("oversize", &[44][..]),
     ] {
         let run = |mode| failing_reports(&w, &[mode, "--release", "-j", "2", filter]);
