@@ -289,6 +289,17 @@ pub fn check_with_prefix(
     .0
 }
 
+/// Coordinates for handing off a worker product within one export only.
+/// Jobs publish at most once. Reading occupied slots in order matches
+/// successful tree export, even if some jobs produce no tree. Only `key`
+/// is meaningful across revisions.
+#[derive(Clone, Copy)]
+pub struct ExportSlot {
+    pub key: identity::Identity,
+    pub index: usize,
+    pub capacity: usize,
+}
+
 /// A subscriber to this revision's declaration trees. The callback runs on
 /// the producing worker. It may request another item, but must not block
 /// the worker waiting for it. All outputs are provisional until validation
@@ -298,7 +309,7 @@ pub struct ExportRequests<'a> {
     pub priorities: &'a proverb_work::Requests,
     /// Register interests after identities are known, before body dispatch.
     pub indexed: Option<&'a (dyn Fn(&identity::Identities) + Sync)>,
-    pub ready: &'a (dyn Fn(identity::Identity, &proverb_typed::TypedDecl) + Sync),
+    pub ready: &'a (dyn Fn(ExportSlot, &proverb_typed::TypedDecl) + Sync),
 }
 
 /// Finish each client declaration on its checking worker. An implementation
@@ -534,7 +545,14 @@ fn run(
     let notify =
         |index, tree: &Option<Result<proverb_typed::TypedDecl, typed_out::Unsupported>>| {
             if let (Some(stream), Some(Ok(tree))) = (stream, tree) {
-                (stream.ready)(route(index), tree);
+                (stream.ready)(
+                    ExportSlot {
+                        key: route(index),
+                        index,
+                        capacity: jobs.len(),
+                    },
+                    tree,
+                );
             }
         };
     let mut files: Vec<FileTypes> = resolved

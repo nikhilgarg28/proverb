@@ -726,8 +726,8 @@ fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
         let requests = Requests::default();
         let ticket = Mutex::new(None);
         let observed = Mutex::new(Vec::new());
-        let ready = |id, tree: &proverb_typed::TypedDecl| {
-            assert_eq!(key(tree), id);
+        let ready = |slot: proverb_types::ExportSlot, tree: &proverb_typed::TypedDecl| {
+            assert_eq!(key(tree), slot.key);
             let path = tree.path_of(tree.path);
             observed.lock().unwrap().push(path.to_owned());
             if path == "example::first" {
@@ -802,9 +802,11 @@ fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
         let stream = ExportRequests {
             priorities: &requests,
             indexed: None,
-            ready: &|key, tree| {
-                assert_eq!(key, identity(tree));
-                let i = keys.iter().position(|k| *k == key).unwrap();
+            ready: &|slot, tree| {
+                assert_eq!(slot.key, identity(tree));
+                assert!(slot.index < slot.capacity);
+                let i = keys.iter().position(|k| *k == slot.key).unwrap();
+                assert_eq!(slot.index, i);
                 assert_eq!(typed[i], tree);
                 observed.lock().unwrap().push(i);
             },
