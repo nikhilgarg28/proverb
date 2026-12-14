@@ -388,6 +388,9 @@ inductive Intrinsic where
   | bits (op : BitsOp)
   /-- An integer to or from its bytes (`ops.int.bytes`). -/
   | bytes (op : BytesOp)
+  /-- A float and the unsigned integer of its bits, in either direction
+  (`ops.float.bits`). -/
+  | floatBits
   deriving Repr, DecidableEq, Inhabited
 
 /-- The operation takes a proof that its result is exact. -/

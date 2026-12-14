@@ -333,6 +333,8 @@ partial def prim (i : Intrinsic) (R : Kernel.Ty) (ins : List Kernel.Ty) (operand
     M (List Cell) := do
   -- The total operations on bits and bytes, by the operand's type.
   match i, ins, operands with
+  -- Float cells carry the unsigned encoding, including every NaN payload.
+  | .floatBits, [_], [[.int bits]] => return [.int bits]
   | .bits op, .int w s _ :: _, [.int a] :: rest =>
     let n := match rest with | [[.int n]] => n | _ => 0
     return [.int (Prim.bitsOp op w s a n)]

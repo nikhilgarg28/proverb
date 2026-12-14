@@ -4900,6 +4900,28 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
                 }
         }
         (I::Cmp { .. }, [a, b]) => *r == Ty::Bool && same_scalar(a, b) && logicals == 0,
+        (I::FloatBits, [a]) => {
+            logicals == 0
+                && match (*a, r) {
+                    (
+                        Ty::Float { width: w },
+                        Ty::Int {
+                            width: v,
+                            signed: false,
+                            size: false,
+                        },
+                    )
+                    | (
+                        Ty::Int {
+                            width: v,
+                            signed: false,
+                            size: false,
+                        },
+                        Ty::Float { width: w },
+                    ) => w == v && matches!(w, 32 | 64),
+                    _ => false,
+                }
+        }
         (I::Not, [a]) => {
             same_scalar(r, a) && (int_of(a).is_some() || **a == Ty::Bool) && logicals == 0
         }

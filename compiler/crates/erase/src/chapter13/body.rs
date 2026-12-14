@@ -1077,6 +1077,7 @@ impl Fx<'_, '_> {
                     };
                     Value::Prim(op, Overflow::Checked, a.clone(), b.clone())
                 }
+                (c::Intrinsic::FloatBits, [a]) => Value::FloatBitConversion(a.clone()),
                 (c::Intrinsic::Not, [a]) => Value::Not(a.clone()),
                 (c::Intrinsic::Neg { mode: m }, [a]) => Value::Neg(mode(m, flag), a.clone()),
                 // `drop<T>` (`core.ctx.drop`) at the type erasure

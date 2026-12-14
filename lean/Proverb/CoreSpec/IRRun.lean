@@ -329,7 +329,7 @@ partial def callFn (P : IProgram) (g : String) (args : List (IArg × Frame)) : M
   | _ => stuck s!"{g} ended without returning"
 
 partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Image
-  | .use o => return (← operand P fr o).1
+  | .use o | .floatBits o => return (← operand P fr o).1
   | .prim op mode a b => do
     -- An operation's width is its operands'; a flag's result is a `bool`.
     let width ← if mode == .flag then pure (← operand P fr a).2 else pure dest
