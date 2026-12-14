@@ -7034,9 +7034,13 @@ impl<'a> Body<'a> {
                 entries,
             } => {
                 let i = self.loop_of(e.node, label)?;
+                let dest = self.loops[i].dest.clone();
                 if let Some(v) = value {
-                    let dest = self.loops[i].dest.clone();
                     self.expr_into(v, dest)?;
+                } else {
+                    // A bare break yields unit. A loop used as a tail
+                    // expression still has a destination to initialize.
+                    self.unit_into(dest);
                 }
                 if self.ended() {
                     return Ok(());
