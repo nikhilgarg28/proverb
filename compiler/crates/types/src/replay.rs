@@ -751,6 +751,14 @@ impl Lookup {
         }
         Self { fns, impls }
     }
+
+    pub(crate) fn function_at(&self, at: (FileId, u32)) -> Option<FnId> {
+        self.fns.get(&at).copied().flatten()
+    }
+
+    pub(crate) fn impl_at(&self, at: (FileId, u32)) -> Option<ImplId> {
+        self.impls.get(&at).copied().flatten()
+    }
 }
 
 #[derive(Serialize, Deserialize)]

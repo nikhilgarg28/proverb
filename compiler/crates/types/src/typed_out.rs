@@ -4919,6 +4919,20 @@ pub(super) enum Header {
 }
 
 impl Header {
+    pub(super) fn item(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> Option<Self> {
+        Some(match resolved.world.item(id).kind {
+            ItemKind::Struct | ItemKind::Enum | ItemKind::Union if sigs.adts.get(&id).is_some() => {
+                Self::Adt(id)
+            }
+            ItemKind::Interface if sigs.traits.get(&id).is_some() => Self::Trait(id),
+            ItemKind::Static if sigs.values.get(&id).is_some() => Self::Static(id),
+            ItemKind::Prop => Self::Prop(id),
+            // Only opaque permissions. The prelude supplies std's Deed.
+            ItemKind::Perm if sigs.props.get(&id).is_some() => Self::Perm(id),
+            _ => return None,
+        })
+    }
+
     pub(super) fn source(self, resolved: &Resolved, sigs: &Sigs) -> (FileId, u32) {
         match self {
             Self::Impl(i) => (sigs.impls[i].file, sigs.impls[i].node),
@@ -4983,16 +4997,8 @@ pub(super) fn headers(
             continue;
         }
         let id = ItemId(i as u32);
-        match item.kind {
-            ItemKind::Struct | ItemKind::Enum | ItemKind::Union if sigs.adts.get(&id).is_some() => {
-                out.push(Header::Adt(id))
-            }
-            ItemKind::Interface if sigs.traits.get(&id).is_some() => out.push(Header::Trait(id)),
-            ItemKind::Static if sigs.values.get(&id).is_some() => out.push(Header::Static(id)),
-            ItemKind::Prop => out.push(Header::Prop(id)),
-            // Only opaque permissions. The prelude supplies std's Deed.
-            ItemKind::Perm if sigs.props.get(&id).is_some() => out.push(Header::Perm(id)),
-            _ => {}
+        if let Some(header) = Header::item(resolved, sigs, id) {
+            out.push(header);
         }
     }
     out.sort_unstable();

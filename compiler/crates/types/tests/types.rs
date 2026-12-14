@@ -770,12 +770,15 @@ fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
             .unwrap()
     };
     let keys: Vec<_> = typed.iter().map(|t| identity(t)).collect();
-    for workers in [1, 4] {
+    let memory = Memory::default();
+    let cached = Some((&memory as &dyn SourceCache, true));
+    let cases = [(1, 4, None), (4, 4, cached)]
+        .into_iter()
+        .chain((0..keys.len()).map(|i| (1, i, cached)));
+    for (workers, requested, cache) in cases {
         let requests = Requests::default();
         let observed = Mutex::new(Vec::new());
-        // Pull the implementation first. It needs the associated value,
-        // but does not need the method bodies or the unrelated functions.
-        let _ticket = requests.request(keys[4], Priority::Blocking);
+        let _ticket = requests.request(keys[requested], Priority::Blocking);
         let stream = ExportRequests {
             priorities: &requests,
             indexed: None,
@@ -786,10 +789,11 @@ fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
                 observed.lock().unwrap().push(i);
             },
         };
-        let (checked, _) = stream.check(types, &resolved, workers, target, None);
+        let (checked, _) = stream.check(types, &resolved, workers, target, cache);
+        assert_eq!(requests.dispatched(), 1, "job {requested}");
         let mut ids = observed.into_inner().unwrap();
         if workers == 1 {
-            assert_eq!(ids.first(), Some(&4));
+            assert_eq!(ids.first(), Some(&requested));
         }
         ids.sort_unstable();
         assert_eq!(ids, (0..typed.len()).collect::<Vec<_>>());

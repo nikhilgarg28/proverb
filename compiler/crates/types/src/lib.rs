@@ -473,10 +473,12 @@ fn run(
     });
     // These all read the same sealed signatures. Do not start three
     // separate worker pools or dispatch bodies supplied by the prefix.
-    #[derive(Clone, Copy)]
+    // Export jobs are sorted by construction. The two remaining variants
+    // only occur in batch mode, which never does a reverse lookup.
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     enum Job {
-        Function(usize),
         Header(typed_out::Header),
+        Function(usize),
         Associated(usize, usize),
         Struct(ItemId),
     }
@@ -772,10 +774,30 @@ fn run(
         threads,
         requests: stream.map(|s| s.priorities),
     };
+    // Reuse the declaration indices needed for replay. Binary search
+    // handles holes left by the prefix and filtered declarations.
+    let locate = |key: &identity::Identity| {
+        let at = identities.locate(key)?;
+        let lookup = lookup.as_ref()?;
+        let job = if let Some(id) = lookup.function_at(at) {
+            Job::Function(id.0 as usize)
+        } else if let Some(id) = lookup.impl_at(at) {
+            Job::Header(typed_out::Header::Impl(id.0 as usize))
+        } else {
+            let item = identities.item_at(at.0, at.1)?;
+            Job::Header(typed_out::Header::item(resolved, &sigs, item)?)
+        };
+        jobs.binary_search(&job).ok()
+    };
     schedule
-        .ordered(
+        .ordered_indexed(
             jobs.len(),
             route,
+            if lookup.is_some() {
+                Some(&locate)
+            } else {
+                None
+            },
             work,
             |index, (r, status, used, text, tree)| {
                 for (file, d) in r.diags {

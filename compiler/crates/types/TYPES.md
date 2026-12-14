@@ -72,6 +72,12 @@ the mapping required by `BodySchedule`. A request raises
 the priority of an existing job. Dropping the last ticket at that priority
 withdraws the hint. Jobs already dispatched run to completion.
 
+With a source cache, a pull uses the existing identity and replay indices
+to locate the declaration. A binary search of the sorted export jobs finds
+its pending slot, even when the prefix or a filter excluded earlier jobs.
+The scheduler checks the slot's identity before dispatch. Without a source
+cache the scheduler searches pending jobs on demand.
+
 A nested function or implementation can share its written name with
 another declaration. Its exported path includes the full 32-byte identity
 as hexadecimal. This path is used for linking and cache keys. A module
