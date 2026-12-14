@@ -111,12 +111,12 @@ impl<'e, 'p> Request<'e, 'p> {
     /// Link this instance at slot zero with just its transitive imports.
     /// This is a projection of a checked revision, not the batch erasure
     /// validation gate. Consumers must still verify the resulting IR.
-    pub fn collect(&self, threads: usize) -> Result<Program> {
+    pub fn collect<'a>(&self, schedule: impl Into<c::check::BodySchedule<'a>>) -> Result<Program> {
         let plan = self.plan;
         link::link_with(
             &plan.cx,
             link::Roots::One(&self.instance),
-            threads.into(),
+            schedule.into(),
             |inst| link::lower_one(&plan.cx, plan.policy, &inst).map(|l| (l, ())),
             |_, _| {},
         )
@@ -293,6 +293,26 @@ mod tests {
             assert_eq!(key(true, 9261), expected);
             assert!(c::terms::as_ids());
         });
+    }
+
+    #[test]
+    fn generated_priorities_do_not_depend_on_display_names() {
+        let plan = c::check::BodySchedule {
+            schedule: 1.into(),
+            identity: &|name| {
+                assert_eq!(name, "f");
+                Some([1; 32])
+            },
+        };
+        assert_eq!(InstanceKey::root("f").scheduling_key(plan), [1; 32]);
+        assert_eq!(
+            InstanceKey::Shared("f".into()).scheduling_key(plan),
+            [1; 32]
+        );
+        let tuple = InstanceKey::SharedTupleGlue(3);
+        let named = InstanceKey::SharedNamedGlue("tuple 3".into());
+        assert_eq!(tuple.scheduling_key(plan), tuple.symbol());
+        assert_ne!(tuple.scheduling_key(plan), named.scheduling_key(plan));
     }
 
     #[test]
