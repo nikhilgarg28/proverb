@@ -5,11 +5,7 @@ use super::substitute::{Substitution, term_variables};
 use crate::syntax::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Pattern {
-    Variable(usize),
-    Constructor(String, Vec<Pattern>),
-}
+pub use proverb_unify::{Pattern, overlaps, solve_observed};
 
 pub fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Pattern> {
     let (key, children): (String, Vec<&Ty>) = match t {
@@ -53,64 +49,6 @@ pub fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Patt
             .map(|t| pattern(t, parameters, side))
             .collect::<Option<_>>()?,
     ))
-}
-
-fn chase<'a>(mut p: &'a Pattern, bindings: &'a BTreeMap<usize, Pattern>) -> &'a Pattern {
-    while let Pattern::Variable(v) = p {
-        if let Some(t) = bindings.get(v) {
-            p = t;
-        } else {
-            break;
-        }
-    }
-    p
-}
-fn occurs(v: usize, p: &Pattern, bindings: &BTreeMap<usize, Pattern>) -> bool {
-    match chase(p, bindings) {
-        Pattern::Variable(w) => v == *w,
-        Pattern::Constructor(_, cs) => cs.iter().any(|c| occurs(v, c, bindings)),
-    }
-}
-
-pub fn overlaps(equations: Vec<(Pattern, Pattern)>) -> bool {
-    solve_observed(equations, &[]).is_some()
-}
-
-/// Unify scoped heads and apply the same solution to size observations.
-pub fn solve_observed(
-    mut equations: Vec<(Pattern, Pattern)>,
-    observed: &[Pattern],
-) -> Option<Vec<Pattern>> {
-    let mut bindings = BTreeMap::new();
-    while let Some((a, b)) = equations.pop() {
-        let (a, b) = (chase(&a, &bindings), chase(&b, &bindings));
-        if a == b {
-            continue;
-        }
-        match (a, b) {
-            (Pattern::Variable(v), t) | (t, Pattern::Variable(v)) => {
-                if occurs(*v, t, &bindings) {
-                    return None;
-                }
-                bindings.insert(*v, t.clone());
-            }
-            (Pattern::Constructor(a, as_), Pattern::Constructor(b, bs)) => {
-                if a != b || as_.len() != bs.len() {
-                    return None;
-                }
-                equations.extend(as_.iter().cloned().zip(bs.iter().cloned()));
-            }
-        }
-    }
-    fn apply(p: &Pattern, bindings: &BTreeMap<usize, Pattern>) -> Pattern {
-        match chase(p, bindings) {
-            Pattern::Variable(v) => Pattern::Variable(*v),
-            Pattern::Constructor(n, cs) => {
-                Pattern::Constructor(n.clone(), cs.iter().map(|c| apply(c, bindings)).collect())
-            }
-        }
-    }
-    Some(observed.iter().map(|p| apply(p, &bindings)).collect())
 }
 
 pub fn check_coherence(impls: &[ImplDecl]) -> Result<(), String> {
