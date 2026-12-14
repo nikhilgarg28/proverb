@@ -186,6 +186,11 @@ witness requests still matches, discovery would assign the same numbers.
 Apply the saved relocations only to changed functions. A proof edit that
 produces identical local IR can keep the linked image. `linked_instances`
 counts the functions relocated, independently of how many were lowered.
+For a successful local patch, `Revision::patched_functions_since` supplies
+their ordered slots to a consumer holding a weak reference to the exact
+previous IR. Scalar initializers may also change. A copied or unrelated
+base, or a full relink, gives no such list. An empty list means that the
+functions survived unchanged.
 
 All batch roots have fixed positions before discovery starts. A caller
 may add, remove or redirect calls to those roots if its remaining callees
