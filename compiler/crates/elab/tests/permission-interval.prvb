@@ -60,3 +60,25 @@ logic fn mark<T: ?Discard, lo: Nat>(values: List<Snap<T>>, w: Marker(lo)) -> Mar
     let proof = end_index(lo, size, values, _);
     Marker { slot: n, right: proof }
 }
+
+#[derive(!Discard)]
+perm Pair(lo: Nat, hi: Nat) {
+    left: Marker(lo),
+    right: Marker(hi)
+}
+
+logic fn passthrough<lo: Nat, hi: Nat>(p: Pair(lo, hi)) -> Pair(lo, hi) { p }
+
+logic fn keep<lo: Nat, hi: Nat>(p: Pair(lo, hi))
+    -> (out: Pair(lo, hi), kept: @(out.left.slot === lo)) {
+    let out = passthrough(p);
+    let proof = out.left.right;
+    (out, proof)
+}
+
+fn check_marker<n: Nat>(m: &Marker(n)) needs(@(m.slot === n)) {}
+
+fn check_left<lo: Nat, hi: Nat>(p: &Pair(lo, hi)) {
+    let proof = p.left.right;
+    check_marker(&p.left) # (proof);
+}

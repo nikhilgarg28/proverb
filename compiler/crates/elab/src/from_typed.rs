@@ -8437,6 +8437,15 @@ impl<'a> Body<'a> {
                 let value = self.logic_term(e)?;
                 let prop = match self.tys.lemma_statement(e, *p, &value)? {
                     Some(statement) => statement,
+                    None if matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
+                        && let Some(statement) = self.tys.projection_statement(
+                            self.st,
+                            &self.seg.flow.records,
+                            &value,
+                        ) =>
+                    {
+                        statement
+                    }
                     None => self.logic_term(self.tys.d.term(*p))?,
                 };
                 (prop, value)

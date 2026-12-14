@@ -11,6 +11,7 @@
 // the compiler finds these names here with no declaration
 // (`issues/compiler-reads-std.md`).
 
+use std::alloc::AllocId;
 use std::perm::{Asset, Charter, Deed};
 use std::partial::Slot;
 use std::logical::{List, len, append, len_append, map_list, len_map, map_append};
@@ -373,8 +374,9 @@ logic fn mark_live_range<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, or
     storage: RangeStake<C, T>(asset, origin, base, lo, hi, f, region),
     values: List<Snap<T>>, full: @(storage.state === occupied<T>(values))
 ) -> (out: LiveRangeStake<C, T>(asset, origin, base, lo, hi, f, region),
-    same: @(out.values === values)) {
-    (LiveRangeStake { values, storage, full }, _)
+    same: @(out.values === values),
+    fact: @(out.storage.state === occupied<T>(values))) {
+    (LiveRangeStake { values, storage, full }, _, _)
 }
 
 logic fn mark_vacant_range<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat>(
@@ -414,7 +416,8 @@ logic fn commit_parts<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origi
 ) -> (
     added: LiveRangeStake<C, T>(asset, origin, base, lo, lo + len(values), 1, region),
     spare: VacantRangeStake<C, T>(asset, origin, base, lo + len(values), hi, region),
-    exact: @(added.values === values)
+    exact: @(added.values === values),
+    stored: @(added.storage.state === occupied<T>(values))
 ) {
     let mid = lo + len(values);
     let before = occupied<T>(values);
@@ -423,9 +426,9 @@ logic fn commit_parts<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origi
     let cut = cut_size(lo, len(values), before, occupied_len);
     let end = suffix_size(lo, hi, len(values), before, tail, r.state, span, ready, occupied_len);
     let (l, h, a, _b, _order) = split_range_stake(region, r, mid, before, tail, cut, end, ready, frame);
-    let (added, exact) = mark_live_range(region, l, values, a);
+    let (added, exact, stored) = mark_live_range(region, l, values, a);
     let spare = mark_vacant_range(region, h, _);
-    (added, spare, exact)
+    (added, spare, exact, stored)
 }
 
 logic fn full_append<T: ?Discard>(xs: List<Snap<T>>, ys: List<Snap<T>>)
@@ -451,6 +454,164 @@ logic fn append_live_range<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, 
     let LiveRangeStake { values: ys, storage: h, full: _right } = second;
     let (storage, _order) = join_range_stake(region, l, h, _);
     let _both = full_append<T>(xs, ys);
-    let (out, exact) = mark_live_range(region, storage, append(xs, ys), _);
+    let (out, exact, _state) = mark_live_range(region, storage, append(xs, ys), _);
     (out, exact)
+}
+
+// The allocator and the heap have separate ledgers. Both forms keep
+// the original block and initialized prefix. Only the reservation
+// permits its exclusive suffix to hold arbitrary slot states.
+#[derive(!Discard)]
+perm ReservedStake<A: ?Discard + Charter, C: ?Discard + Charter, T: ?Discard>(
+    owner: AllocId, allocator: Asset<A>, heap: Asset<C>, origin: CellId, base: Addr,
+    used: Nat, capacity: Nat, stride: Nat,
+    block: AllocId -> Addr -> Nat -> A,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+) {
+    allocation: Deed<A>(allocator, block(owner, base, capacity * stride)),
+    prefix: LiveRangeStake<C, T>(heap, origin, base, 0, used, 1, region),
+    spare: RangeStake<C, T>(heap, origin, base, used, capacity, 1, region)
+}
+
+#[derive(!Discard)]
+perm VectorStake<A: ?Discard + Charter, C: ?Discard + Charter, T: ?Discard>(
+    owner: AllocId, allocator: Asset<A>, heap: Asset<C>, origin: CellId, base: Addr,
+    used: Nat, capacity: Nat, stride: Nat,
+    block: AllocId -> Addr -> Nat -> A,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+) {
+    allocation: Deed<A>(allocator, block(owner, base, capacity * stride)),
+    prefix: LiveRangeStake<C, T>(heap, origin, base, 0, used, 1, region),
+    spare: VacantRangeStake<C, T>(heap, origin, base, used, capacity, region)
+}
+
+logic fn reserve_stake<A: ?Discard + Charter, C: ?Discard + Charter, T: ?Discard, owner: AllocId, allocator: Asset<A>, heap: Asset<C>, origin: CellId, base: Addr, used: Nat, capacity: Nat, stride: Nat>(
+    block: AllocId -> Addr -> Nat -> A,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    v: VectorStake<A, C, T>(owner, allocator, heap, origin, base, used, capacity, stride, block, region)
+) -> (
+    r: ReservedStake<A, C, T>(owner, allocator, heap, origin, base, used, capacity, stride, block, region),
+    saved: @(r.prefix.values === v.prefix.values),
+    clear: @(vacant<T>(r.spare.state))
+) {
+    let VectorStake { allocation, prefix, spare } = v;
+    let VacantRangeStake { storage, empty: _empty } = spare;
+    (ReservedStake { allocation, prefix, spare: storage }, _, _)
+}
+
+logic fn appended_payloads<A>(xs: List<A>, ys: List<A>, old: List<A>, values: List<A>, out: List<A>,
+    a: @(xs === old), b: @(ys === values), c: @(out === append(xs, ys)))
+    -> @(out === append(old, values)) {
+    _
+}
+
+// The allocation passes through unchanged. The first transfer accounts
+// for the entire suffix and the second grows the initialized prefix.
+// Neither the length nor the capacity is supplied as a new assertion.
+logic fn commit_stake<A: ?Discard + Charter, C: ?Discard + Charter, T: ?Discard, owner: AllocId, allocator: Asset<A>, heap: Asset<C>, origin: CellId, base: Addr, used: Nat, capacity: Nat, stride: Nat>(
+    block: AllocId -> Addr -> Nat -> A,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    r: ReservedStake<A, C, T>(owner, allocator, heap, origin, base, used, capacity, stride, block, region),
+    values: List<Snap<T>>, tail: List<Snap<Slot<T>>>,
+    ready: @(r.spare.state === append(occupied<T>(values), tail)), clear: @(vacant<T>(tail)),
+    split: @(forall |x: C| C::valid(C::join(region(origin, base, used, capacity, 1, r.spare.state), x))
+        ==> C::valid(C::join(C::join(region(origin, base, used, used + len(values), 1, occupied<T>(values)),
+            region(origin, base, used + len(values), capacity, 1, tail)), x))),
+    merge: @(forall |x: C| C::valid(C::join(C::join(
+        region(origin, base, 0, used, 1, r.prefix.storage.state),
+        region(origin, base, used, used + len(values), 1, occupied<T>(values))), x))
+        ==> C::valid(C::join(region(origin, base, 0, used + len(values), 1,
+            append(r.prefix.storage.state, occupied<T>(values))), x)))
+) -> (
+    v: VectorStake<A, C, T>(owner, allocator, heap, origin, base, used + len(values), capacity, stride, block, region),
+    saved: @(v.prefix.values === append(r.prefix.values, values))
+) {
+    let old = r.prefix.values;
+    let ReservedStake { allocation, prefix, spare } = r;
+    let (added, rest, added_values, _stored) = commit_parts(region, spare, values, tail, _, clear, _);
+
+    let xs = prefix.values;
+    let ys = added.values;
+    let (next, ordered) = append_live_range(region, prefix, added, _);
+    let _saved = appended_payloads(xs, ys, old, values, next.values, _, added_values, ordered);
+    (VectorStake { allocation, prefix: next, spare: rest }, _)
+}
+
+// The part of a reservation held back while the slots are on loan.
+// The borrower receives only the exclusive range after the prefix.
+#[derive(!Discard)]
+perm BackedPrefix<A: ?Discard + Charter, C: ?Discard + Charter, T: ?Discard>(
+    owner: AllocId, allocator: Asset<A>, heap: Asset<C>, origin: CellId, base: Addr,
+    used: Nat, capacity: Nat, stride: Nat,
+    block: AllocId -> Addr -> Nat -> A,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+) {
+    allocation: Deed<A>(allocator, block(owner, base, capacity * stride)),
+    prefix: LiveRangeStake<C, T>(heap, origin, base, 0, used, 1, region)
+}
+
+logic fn release_slots<A: ?Discard + Charter, C: ?Discard + Charter, T: ?Discard, owner: AllocId, allocator: Asset<A>, heap: Asset<C>, origin: CellId, base: Addr, used: Nat, capacity: Nat, stride: Nat>(
+    block: AllocId -> Addr -> Nat -> A,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    r: ReservedStake<A, C, T>(owner, allocator, heap, origin, base, used, capacity, stride, block, region)
+) -> (
+    held: BackedPrefix<A, C, T>(owner, allocator, heap, origin, base, used, capacity, stride, block, region),
+    slots: RangeStake<C, T>(heap, origin, base, used, capacity, 1, region),
+    kept: @(held.prefix.values === r.prefix.values), exact: @(slots.state === r.spare.state),
+    extent: @(used + len(slots.state) === capacity)
+) {
+    let ReservedStake { allocation, prefix, spare } = r;
+    let extent = range_extent(region, &spare);
+    (BackedPrefix { allocation, prefix }, spare, _, _, extent)
+}
+
+// Reattach the final slot list, which can still contain holes.
+// Only commit requires a contiguous occupied prefix.
+logic fn restore_slots<A: ?Discard + Charter, C: ?Discard + Charter, T: ?Discard, owner: AllocId, allocator: Asset<A>, heap: Asset<C>, origin: CellId, base: Addr, used: Nat, capacity: Nat, stride: Nat>(
+    block: AllocId -> Addr -> Nat -> A,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    held: BackedPrefix<A, C, T>(owner, allocator, heap, origin, base, used, capacity, stride, block, region),
+    slots: RangeStake<C, T>(heap, origin, base, used, capacity, 1, region)
+) -> (
+    r: ReservedStake<A, C, T>(owner, allocator, heap, origin, base, used, capacity, stride, block, region),
+    kept: @(r.prefix.values === held.prefix.values), exact: @(r.spare.state === slots.state)
+) {
+    let BackedPrefix { allocation, prefix } = held;
+    (ReservedStake { allocation, prefix, spare: slots }, _, _)
+}
+
+// The one-layer case of partial.cell, on ledger descriptions. Both
+// transfers consume the whole share, retain the same cell and address,
+// and prove the correspondence of the payloads. The physical operation
+// still has to use the closed layout relation for the selected pair.
+logic fn open_slot_cell<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    slots: CellId -> Addr -> Frac -> Snap<Slot<Slot<T>>> -> C,
+    s: LiveStake<C, T>(asset, id, addr, 1, cell),
+    frame: @(forall |r: C| C::valid(C::join(cell(id, addr, 1, s.storage.state), r))
+        ==> C::valid(C::join(slots(id, addr, 1, snap_full<Slot<T>>(snap_full<T>(s.value))), r)))
+) -> (out: LiveStake<C, Slot<T>>(asset, id, addr, 1, slots),
+    exact: @(out.value === snap_full<T>(s.value))) {
+    let LiveStake { value, storage, full: _full } = s;
+    let payload = snap_full<T>(value);
+    let next = snap_full<Slot<T>>(payload);
+    let (updated, _stored) = exchange_cell_stake(cell, slots, storage, next, _);
+    let (out, _same) = mark_live_stake(slots, updated, payload, _);
+    (out, _)
+}
+
+logic fn finish_slot_cell<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    slots: CellId -> Addr -> Frac -> Snap<Slot<Slot<T>>> -> C,
+    s: LiveStake<C, Slot<T>>(asset, id, addr, 1, slots),
+    value: Snap<T>, _full: @(s.value === snap_full<T>(value)),
+    frame: @(forall |r: C| C::valid(C::join(slots(id, addr, 1, s.storage.state), r))
+        ==> C::valid(C::join(cell(id, addr, 1, snap_full<T>(value)), r)))
+) -> (out: LiveStake<C, T>(asset, id, addr, 1, cell),
+    exact: @(out.value === value), original: @(s.value === snap_full<T>(out.value))) {
+    let LiveStake { value: _slot, storage, full: _outer } = s;
+    let next = snap_full<T>(value);
+    let (updated, _stored) = exchange_cell_stake(slots, cell, storage, next, _);
+    let (out, _same) = mark_live_stake(cell, updated, value, _);
+    (out, _, _)
 }

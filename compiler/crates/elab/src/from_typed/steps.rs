@@ -143,6 +143,83 @@ struct StepBody<'t, 'a> {
 }
 
 impl Types<'_> {
+    /// A step result need not have a written type at the call. Start
+    /// from the live entry with its actual indices, then follow only
+    /// saved snapshots through the checked record shapes.
+    fn record_shape(&self, st: &Store, live: &[Live], place: &c::TmTree) -> Option<c::TmTree> {
+        match place {
+            c::TmTree::Var { x } => {
+                let live = live.iter().find(|r| &r.name == x)?;
+                let c::LogicalTy::Perm { name, indices } = &live.ty else {
+                    return None;
+                };
+                let record = self.env.records.get(name)?;
+                let shape = self.env.record_snapshots.get(name)?;
+                let args = record
+                    .indices
+                    .iter()
+                    .zip(indices)
+                    .map(|((n, _), i)| (n.clone(), c::tree::tree(st, *i)))
+                    .collect::<Vec<_>>();
+                Some(holes::subst_under(shape, &args))
+            }
+            c::TmTree::Field { t, f } if f.starts_with(SAVED) => {
+                let c::TmTree::ShapeTy {
+                    s: c::ShapeTree::Record { fields, .. },
+                } = self.record_shape(st, live, t)?
+                else {
+                    return None;
+                };
+                let (_, c::ShapeTree::Scalar { r#type }) =
+                    fields.into_iter().find(|(name, _)| name == f)?
+                else {
+                    return None;
+                };
+                Some(*r#type)
+            }
+            _ => None,
+        }
+    }
+
+    /// The proof predicate in a snapshot is closed over the record's
+    /// data fields. Apply it to projections of this very same record.
+    pub(super) fn projection_statement(
+        &self,
+        st: &Store,
+        live: &[Live],
+        value: &c::TmTree,
+    ) -> Option<c::TmTree> {
+        let c::TmTree::Field { t, f } = value else {
+            return None;
+        };
+        let c::TmTree::ShapeTy {
+            s: c::ShapeTree::Record { fields, name },
+        } = self.record_shape(st, live, t)?
+        else {
+            return None;
+        };
+        let (_, c::ShapeTree::Proof { predicate }) =
+            fields.into_iter().find(|(field, _)| field == f)?
+        else {
+            return None;
+        };
+        let data = &self.env.records.get(&name)?.values;
+        let mut prop = *predicate;
+        for (field, _) in data {
+            let c::TmTree::Lam { body, .. } = prop else {
+                return None;
+            };
+            prop = holes::instantiate(
+                &body,
+                &c::TmTree::Field {
+                    t: t.clone(),
+                    f: field.clone(),
+                },
+            );
+        }
+        Some(prop)
+    }
+
     pub(super) fn is_step_call(&self, e: &t::Expr) -> bool {
         matches!(&e.kind, t::ExprKind::Call { callee, .. }
             if self.env.steps.contains_key(self.d.path_of(callee.item)))
@@ -792,6 +869,12 @@ impl StepBody<'_, '_> {
             let value = self.tys.term(init, &mut scope)?;
             let goal = match self.tys.lemma_statement(init, *prop, &value)? {
                 Some(statement) => statement,
+                None if matches!(self.tys.d.term(*prop).kind, t::ExprKind::Hole)
+                    && let Some(statement) =
+                        self.tys.projection_statement(self.st, &self.deeds, &value) =>
+                {
+                    statement
+                }
                 None => self.tys.term(self.tys.d.term(*prop), &mut scope)?,
             };
             self.next_id = scope.next_id.unwrap_or(self.next_id);

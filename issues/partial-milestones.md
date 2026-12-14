@@ -248,6 +248,13 @@ conversion. The caller cannot supply a representation witness.
 - [x] Model a linear allocator block with a charter per allocator.
   Prove allocation, return, uniqueness at the base address and
   preservation of the exact block over commit, including stride zero.
+- [x] Thread the same allocator block and live prefix through private
+  reservation, release of the spare range, restoration and commit.
+  Preserve both the cell interval and the exact payload order.
+- [x] Check the private one-layer cell ledger conversion in both
+  directions. Require the full share and the exact nested payload.
+- [x] Recover named proof fields from nested permission records in
+  runtime functions and erased steps. Reject a sibling's evidence.
 - [ ] Preserve identities, exact snapshots, cleanup and allocator
   obligations across range operations and erased cell conversions.
 - [ ] Implement RFC 0077 with ordered commit, correct cleanup and
@@ -1643,3 +1650,23 @@ not exclude a small checking regression, and the cold standard
 library incurs extra proof work. These are debug compiler samples
 for release code. The private steps still require a concrete heap and
 allocator implementation before they can provide runtime access.
+
+### 2026-12-13, holding the allocation across a reservation
+
+The private reservation carries one allocator deed for the entire
+capacity. The original prefix and the allocation stay together while
+the spare range is out. Restoration accepts holes but requires the
+same origin, interval, stride and exclusive share. Only commit can
+promote a full prefix with an empty remainder. Lean proves that taking
+the spare range out preserves the combined backing.
+
+An exclusive cell ledger step can add or remove one outer full slot.
+Finishing requires the payload to be exactly the claimed full slot.
+The steps still require the charter's frame proof. They neither access
+bytes nor authorize physical retyping through an arbitrary charter.
+A proof field named with `let` uses the indices and saved state of the
+actual child from which it was read, in both runtime and erased bodies.
+
+Five focused driver tests, all 19 source groups, regenerated type
+snapshots and their unblessed rerun, workspace Clippy, formatting and
+the Lean build passed. The placement checks passed all 3,200 calls.

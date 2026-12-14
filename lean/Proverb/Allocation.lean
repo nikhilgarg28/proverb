@@ -152,6 +152,11 @@ open Partial
 def backing (allocator : Nat) (l : Layout α) (r : Reserve α) : Nat × Stake :=
   (allocator, block r.address (l.size * (r.live.length + r.spare.length)))
 
+theorem release_backing (allocator : Nat) (l : Layout α) (r : Reserve α)
+    (slots : Fin r.spare.length → Option α) :
+    backing allocator l (r.release slots) = backing allocator l r := by
+  simp [backing, Reserve.release]
+
 /-- A reservation keeps its original allocator and exact allocation
     through a commit. The address alone cannot identify the owner. -/
 theorem commit_backing (allocator : Nat) (l : Layout α) (r : Reserve α)

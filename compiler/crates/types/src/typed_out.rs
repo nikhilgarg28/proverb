@@ -2504,7 +2504,12 @@ impl<'a> Emit<'a> {
             };
             return self.value(v);
         }
-        let e = self.expr(n)?;
+        let mut e = self.expr(n)?;
+        // Reading a proof field is a logical projection even when a
+        // runtime body binds it to a name.
+        if n.kind() == K::FieldExpr && matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_)) {
+            e.role = t::Role::Proof;
+        }
         // a proof is not moved or copied, nor a proposition: each is a term;
         // nor is the place an accessor yields
         if self.yields.contains(&n.index())

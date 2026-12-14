@@ -10526,6 +10526,235 @@ logic fn vacant<T:{body}
 }
 
 #[test]
+fn partial_values_storage_reservation_holds_the_original_block_and_prefix() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("reserve.prvb", s);
+        w.run(&["check", "reserve.prvb", "--chapter13"])
+    };
+    let library = include_str!("../../../../std/mem/mem.prvb");
+    let section = |start: &str, end: &str| {
+        let a = library.find(start).unwrap();
+        let b = a + library[a..].find(end).unwrap();
+        &library[a..b]
+    };
+    let range = section("perm RangeStake<", "logic fn joined_span");
+    let states = section("logic fn snap_full<", "logic fn mark_live_range");
+    let reserve = section("perm ReservedStake<", "logic fn commit_stake");
+    let src = format!(
+        r#"use std::logical::{{List, len, append, map_list, len_map}};
+use std::perm::{{Charter, Asset, Deed}};
+use std::partial::Slot;
+use std::mem::{{Addr, CellId, Frac}};
+use std::alloc::AllocId;
+#[derive(!Discard)]
+{range}
+{states}
+#[derive(!Discard)]
+{reserve}"#
+    );
+    let ok = check(&src);
+    assert!(ok.status.success(), "{}", text(&ok));
+    let modified = src.replace(
+        "    v: VectorStake",
+        "    other: AllocId, alternate: Asset<A>, elsewhere: Addr, another: CellId,\n    v: VectorStake"
+    );
+    let indices = "owner, allocator, heap, origin, base, used, capacity, stride";
+    for (index, replacement, field) in [
+        ("owner", "other", None),
+        ("allocator", "alternate", None),
+        ("origin", "another", None),
+        ("base", "elsewhere", None),
+        ("used", "used + 1", Some("prefix")),
+        ("capacity", "capacity + 1", Some("spare")),
+        ("stride", "stride + 1", None),
+    ] {
+        let changed = indices.replace(index, replacement);
+        let bad = modified.replace(
+            &format!("r: ReservedStake<A, C, T>({indices},"),
+            &format!("r: ReservedStake<A, C, T>({changed},"),
+        );
+        assert_ne!(modified, bad);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success()
+                && msg.contains("P0224")
+                && !msg.contains("P0900")
+                && !msg.contains("$snapshot:"),
+            "changed {index}\n{msg}"
+        );
+        if let Some(child) = field {
+            assert!(
+                msg.contains(&format!("the permission for `{child}`")),
+                "{msg}"
+            );
+        }
+    }
+    let reordered = src.replace(
+        "r.prefix.values === v.prefix.values",
+        "r.prefix.values === append(v.prefix.values, v.prefix.values)",
+    );
+    let out = check(&reordered);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+
+    let (_, slots) = library.split_once("perm BackedPrefix<").unwrap();
+    let (slots, _) = slots.split_once("logic fn restore_slots").unwrap();
+    let restore = section("logic fn restore_slots", "\n}\n");
+    let loan = format!("{src}\n#[derive(!Discard)]\nperm BackedPrefix<{slots}{restore}\n}}\n");
+    let ok = check(&loan);
+    assert!(ok.status.success(), "{}", text(&ok));
+    let returned = "slots: RangeStake<C, T>(heap, origin, base, used, capacity, 1, region)\n)";
+    for (bad, code) in [
+        (
+            loan.replace(returned, &returned.replace("base, used", "base, 0")),
+            "P0224",
+        ),
+        (
+            loan.replace(
+                returned,
+                &returned.replace("capacity, 1", "capacity, Frac::half()"),
+            ),
+            "P0224",
+        ),
+        (
+            loan.replace(
+                "r.spare.state === slots.state",
+                "r.spare.state === append(slots.state, slots.state)",
+            ),
+            "P0312",
+        ),
+        (
+            loan.replace(
+                "used + len(slots.state) === capacity",
+                "used + len(slots.state) === capacity + 1",
+            ),
+            "P0312",
+        ),
+    ] {
+        assert_ne!(bad, loan);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains(code) && !msg.contains("P0900"),
+            "wanted {code}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_named_evidence_must_come_from_the_same_child() {
+    let w = Workspace::new();
+    let src = include_str!("../../elab/tests/permission-interval.prvb");
+    let check = |s: &str| {
+        w.write("child.prvb", s);
+        w.run(&["check", "child.prvb", "--chapter13"])
+    };
+    let ok = check(src);
+    assert!(ok.status.success(), "{}", text(&ok));
+    for bad in [
+        src.replace(
+            "let proof = out.left.right;",
+            "let proof = out.right.right;",
+        ),
+        src.replace("let proof = p.left.right;", "let proof = p.right.right;"),
+    ] {
+        assert_ne!(bad, src);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains("P0312") && !msg.contains("P0900"),
+            "{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_exclusive_cell_conversion_preserves_the_payload() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("cell.prvb", s);
+        w.run(&["check", "cell.prvb", "--chapter13"])
+    };
+    let library = include_str!("../../../../std/mem/mem.prvb");
+    let definition = |start: &str| {
+        let a = library.find(start).unwrap();
+        let b = a + library[a..].find("\n}\n").unwrap();
+        &library[a..b + 3]
+    };
+    let mut src = String::from(
+        "use std::perm::{Charter, Asset, Deed};\nuse std::partial::Slot;\nuse std::mem::{Addr, CellId, Frac};\n",
+    );
+    for name in [
+        "perm CellStorage<",
+        "logic fn exchange_cell_stake<",
+        "perm LiveStake<",
+        "logic fn mark_live_stake<",
+    ] {
+        if name.starts_with("perm ") {
+            src.push_str("#[derive(!Discard)]\n");
+        }
+        src.push_str(definition(name));
+    }
+    src.push_str(
+        library
+            .lines()
+            .find(|l| l.starts_with("logic fn snap_full<"))
+            .unwrap(),
+    );
+    src.push('\n');
+    src.push_str(definition("logic fn open_slot_cell<"));
+    src.push_str(definition("logic fn finish_slot_cell<"));
+    let ok = check(&src);
+    assert!(ok.status.success(), "{}", text(&ok));
+    for (before, after, code) in [
+        (
+            "_full: @(s.value === snap_full<T>(value))",
+            "_full: @(matches!(s.value, Slot::Empty))",
+            "P0312",
+        ),
+        (
+            "s: LiveStake<C, T>(asset, id, addr, 1, cell)",
+            "s: LiveStake<C, T>(asset, id, addr, Frac::half(), cell)",
+            "P0224",
+        ),
+        (
+            "s: LiveStake<C, Slot<T>>(asset, id, addr, 1, slots)",
+            "s: LiveStake<C, Slot<T>>(asset, id, addr, Frac::half(), slots)",
+            "P0224",
+        ),
+        (
+            "value: Snap<T>, _full: @(s.value === snap_full<T>(value)),",
+            "value: Snap<T>,",
+            "P0312",
+        ),
+        (
+            "value: Snap<T>, _full: @(s.value === snap_full<T>(value))",
+            "value: Snap<T>, other: Snap<T>, _full: @(s.value === snap_full<T>(other))",
+            "P0312",
+        ),
+        (
+            "s: LiveStake<C, Slot<T>>(asset, id, addr, 1, slots),",
+            "other: CellId, s: LiveStake<C, Slot<T>>(asset, other, addr, 1, slots),",
+            "P0312",
+        ),
+    ] {
+        let bad = src.replace(before, after);
+        assert_ne!(bad, src);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && !msg.contains("P0900") && msg.contains(code),
+            "wanted {code} for {after}\n{msg}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_storage_projects_only_its_own_proof() {
     let w = Workspace::new();
     let check = |s: &str| {
