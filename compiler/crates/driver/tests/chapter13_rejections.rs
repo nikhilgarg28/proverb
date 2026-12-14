@@ -1,5 +1,5 @@
 //! Source acceptance and selected diagnostic locations, independent of
-//! any other compiler. The positive gap list is a migration checklist.
+//! any other compiler. The gap list also records deferred language features.
 use proverb_testkit::litmus;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -22,6 +22,8 @@ fn check_marks(name: &str, text: &str, output: &[u8]) -> Option<String> {
             | "core-semantics/linear-double-move.reject.prvb"
             | "core-semantics/plain-join-read.reject.prvb"
             | "fn-accessor/alias-of-local-returned.reject.prvb"
+            | "life-lend/captured-model.reject.prvb"
+            | "logic-fn/create-is-not-a-term.reject.prvb"
             | "type-numeric/accessor-dependent-parent.reject.prvb"
             | "type-numeric/accessor-forward.reject.prvb"
             | "type-numeric/accessor-replacement.reject.prvb"
@@ -29,7 +31,9 @@ fn check_marks(name: &str, text: &str, output: &[u8]) -> Option<String> {
             | "types-param/generic-discards-param.reject.prvb"
             | "types-param/param-used-twice.reject.prvb"
             | "unfold-term/open-through-callee.reject.prvb"
+            | "unfold-term/open-wrong-application.reject.prvb"
             | "values-alias/alias-left-moved-out.reject.prvb"
+            | "values-alias/alias-shared-moved-out.reject.prvb"
             | "values-local/read-before-assigned.reject.prvb"
     ) {
         return None;
@@ -152,4 +156,47 @@ fn chapter13_single_file_acceptances() {
         gaps.join("\n"),
         include_str!("chapter13_positive_gaps.txt").trim_end()
     );
+}
+
+/// Loose mode flattens the file boundaries these examples exercise.
+/// Preserve every module and run the full source checker in process.
+#[test]
+fn chapter13_multi_file_acceptances() {
+    let mut count = 0;
+    let mut failures = Vec::new();
+    for path in litmus::accepted() {
+        let text = std::fs::read_to_string(&path).unwrap();
+        if litmus::file_starts(&text).len() < 2 {
+            continue;
+        }
+        count += 1;
+        let name = litmus::name(&path);
+        let report = litmus::report(&text);
+        // issues/assurance-arithmetic.md records both missing bounds.
+        // Check the actual failure, then exercise the same name bindings
+        // with the callee's result available to the arithmetic proof.
+        let bound = match name.as_str() {
+            "name-binding/module-and-member.accept.prvb" => Some((3, 1)),
+            "name-binding/module-value-coexist.accept.prvb" => Some((2, 0)),
+            _ => None,
+        };
+        let report = if let Some((line, value)) = bound {
+            let errors = report.all().collect::<Vec<_>>();
+            assert_eq!(errors.len(), 1, "{name}");
+            assert_eq!(errors[0].code, "P0312", "{name}");
+            assert!(errors[0].message.contains("pow2(32)"), "{name}");
+            let main = litmus::file_starts(&text).last().unwrap().1;
+            assert_eq!(errors[0].line, Some(main + line), "{name}");
+            let bounded =
+                text.replacen("-> u32", &format!("-> (r: u32) gives(@(r === {value}))"), 1);
+            litmus::report(&bounded)
+        } else {
+            report
+        };
+        for error in report.all() {
+            failures.push(format!("{name}: {}", error.rendered));
+        }
+    }
+    assert!(count >= 11, "missing multi-file positives");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
