@@ -1484,7 +1484,14 @@ fn elaborate_with_reads(
                     let (s, chain) = body.run(b)?;
                     strings = body.strings;
                     let prims = body.prims;
-                    (Some(s), Origins { chain }, prims)
+                    (
+                        Some(s),
+                        Origins {
+                            chain,
+                            bounds: body.bounds,
+                        },
+                        prims,
+                    )
                 }
                 // The language item "abort" is Core's `abort &k`, `k` its
                 // one permission, `&Abort` (`core.check.abort`).
@@ -4119,6 +4126,8 @@ pub struct Origin {
 /// The origins of a body: one per statement of its chain.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Origins {
+    /// Bounds obligations may occur inside operands of the same statement.
+    pub bounds: BTreeMap<u32, t::NodeId>,
     pub chain: Vec<Origin>,
 }
 
@@ -4739,6 +4748,7 @@ struct Body<'a> {
     drop_self: Option<String>,
     /// The next id of a hole or a current value (`elab.hole`).
     next_id: u32,
+    bounds: BTreeMap<u32, t::NodeId>,
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
     /// names the place it was bound from, as `p` itself would.
     aliases: BTreeMap<t::LocalId, c::Place>,
@@ -5090,6 +5100,7 @@ impl<'a> Body<'a> {
                 .collect(),
             drop_self,
             next_id: 0,
+            bounds: BTreeMap::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
@@ -8143,7 +8154,7 @@ impl<'a> Body<'a> {
                 }
                 let p = self.place(base)?;
                 let index = self.operand(index)?;
-                let proof = self.proof_slot(proof.as_ref())?;
+                let proof = self.bounds_slot(e.node, proof.as_ref())?;
                 Ok(c::Place::Elem {
                     p: Box::new(p),
                     index: Box::new(index),
@@ -8232,7 +8243,7 @@ impl<'a> Body<'a> {
                         };
                         self.id(&tr::apps(tr::c("And.intro", &[]), args))
                     }
-                    _ => self.proof_slot(proof.as_ref())?,
+                    _ => self.bounds_slot(e.node, proof.as_ref())?,
                 };
                 Ok(c::Place::Range {
                     p: Box::new(p),
@@ -8385,6 +8396,15 @@ impl<'a> Body<'a> {
                 indices,
             },
         })
+    }
+
+    fn bounds_slot(&mut self, node: t::NodeId, proof: Option<&t::PrimProof>) -> R<c::Tm> {
+        use c::terms::{Terms, View};
+        let term = self.proof_slot(proof)?;
+        if let View::Hole { id } = self.st.tm_view(term) {
+            self.bounds.insert(id, node);
+        }
+        Ok(term)
     }
 
     /// Evaluate explicit evidence only after the operands it refers to.
