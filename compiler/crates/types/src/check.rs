@@ -6001,7 +6001,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             Some(Def::Member) => {
                 // `Type::name`: an associated function or constant
-                self.unknown()
+                if self.logic
+                    && crate::items::pointer_width_path(n, self.text, |i| {
+                        self.cx.reader.def(self.file, i.index())
+                    })
+                {
+                    self.mk(Kind::Nat)
+                } else {
+                    self.unknown()
+                }
             }
             Some(Def::Unresolved) | Some(Def::Module(_)) => self.error_ty(),
             None => self.unknown(),

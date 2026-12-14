@@ -470,6 +470,8 @@ pub enum LogicOp {
     Shr,
     /// `!a` on an `Int`: `-a - 1`
     Complement,
+    /// The logical Nat shared by usize::BITS and isize::BITS (ops.by.prop).
+    PointerWidth,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
