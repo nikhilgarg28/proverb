@@ -160,6 +160,10 @@ def deriveBounds (name : String) : Tree := node "Bounds"
    node "Bound" [ty name], tok "RParen" ")", tok "RBracket" "]"]
 
 def run : IO Unit := do
+  for (op, kind) in [("<", "Lt"), (">", "Gt")] do
+    for (count, errors) in [("2", []), ("2u8", []), ("2usize", []), ("2u64", []), ("2i32", ["P0200"])] do
+      let shift := node "BinExpr" [lit "1i8", tok kind op, tok kind op, lit count]
+      check s!"shift amount {op}{op} {count}" [fnTree (some (ty "i8")) [stmt shift]] errors
   for marker in ["Copy", "Logical"] do
     let declaration := node "StructItem" [deriveBounds marker, tok "Struct" "struct", tok "Ident" "Sample",
       node "FieldList" [field "value" (ty (if marker == "Logical" then "Nat" else "u32"))]]

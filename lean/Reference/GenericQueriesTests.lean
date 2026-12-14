@@ -13,6 +13,9 @@ private def associated (value : Tree) : Tree :=
 private def implementation (receiver value : Tree) : Tree :=
   node "ImplItem" [tok "Impl" "impl",ty "Family",tok "For" "for",receiver,node "ItemList" [associated value]]
 
+private def prepare (w : World) : World :=
+  (Founded.prepare w (Founded.tables w)).1
+
 private def world (extra : List Tree := []) : World × String × String := Id.run do
   let trait := node "TraitItem" [tok "Trait" "trait",tok "Ident" "Family",node "ItemList" [
     node "TypeItem" [tok "Type" "type",tok "Ident" "Out"]]]
@@ -29,11 +32,28 @@ private def world (extra : List Tree := []) : World × String × String := Id.ru
     f := named f name (.loc tok "generic")
   -- The type selected after a generic receiver is deliberately a member.
   f := named f "Out" .member
-  return (build #[f],keyOf f decls[0]!,keyOf f decls[1]!)
+  return (prepare (build #[f]),keyOf f decls[0]!,keyOf f decls[1]!)
 
 def run : IO Unit := do
   let (w,family,wrap) := world
   let scope : TyScope := {file := 0,generics := #[],selfTy := none}
+  -- The associated type can be selected only if all implementations
+  -- meet the trait's Logical requirement, including unselected heads.
+  let logical := node "TraitItem" [tok "Trait" "trait",tok "Ident" "Family",
+    node "Bounds" [node "Bound" [ty "Logical"]],
+    node "ItemList" [node "TypeItem" [tok "Type" "type",tok "Ident" "Out"]]]
+  let unitTy := node "TupleType" []
+  let select := fun extra => Id.run do
+    let f := named (sourceFile ([logical, implementation unitTy (ty "bool")] ++ extra))
+      "Logical" (.builtin "marker" "Logical")
+    let key := keyOf f (f.src.nodes 0)[0]!
+    return Queries.protocolMember (prepare (build #[f])) scope #[] key "Out" (.tuple [])
+  assertThat "unit satisfies Logical" ((select []).toOption == some (some .bool))
+  for bad in [ty "u32", node "TupleType" [unitTy, ty "u32"]] do
+    assertThat "reject a nonlogical candidate even when selecting unit"
+      (!(select [implementation bad (ty "bool")]).isOk)
+  assertThat "normalization requires implementation form checks"
+    (!(Queries.normalize {w with invalidAssociated := none} scope #[] (.assoc family "Out" [.bool])).isOk)
   let out := fun t => Ty.assoc family "Out" [t]
   let check (label : String) (input expected : Ty) : IO Unit := do
     match Queries.normalize w scope #[] input with
