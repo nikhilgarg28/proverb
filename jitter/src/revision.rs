@@ -29,7 +29,7 @@ pub(crate) fn allocation_size(size: usize, align: usize) -> Result<usize> {
 }
 
 /// Initialized data shared by all objects of one revision. Initial
-/// bytes without relocations travel on first link. Writes in a forked test
+/// bytes and relocation offsets travel on first link. Writes in a forked test
 /// remain private to that test.
 pub struct Initializer {
     pub align: usize,
@@ -205,7 +205,7 @@ impl Snapshot {
 
     /// Image relocations are imports even when no guest executes the
     /// corresponding branch. Check their pinned declarations in one batch.
-    pub(crate) async fn check_initializers(&self) -> Result<()> {
+    pub(crate) async fn check_initializers(&self) -> Result<Vec<&str>> {
         let mut names = BTreeSet::new();
         for region in self.zeroed() {
             ensure!(
@@ -216,13 +216,21 @@ impl Snapshot {
         for (name, init) in self.initialized() {
             ensure!(valid_name(name), "invalid image data name");
             allocation_size(init.size, init.align)?;
-            for (_, name) in &init.functions {
+            let mut end = 0;
+            for &(offset, ref name) in &init.functions {
+                let at = offset as usize;
+                ensure!(
+                    at >= end && init.size.saturating_sub(at) >= 8,
+                    "invalid image relocation"
+                );
+                end = at + 8;
                 ensure!(valid_name(name), "invalid image function name");
                 names.insert(name.as_str());
             }
         }
-        self.check_functions(&names.into_iter().collect::<Vec<_>>())
-            .await
+        let gates = names.into_iter().collect::<Vec<_>>();
+        self.check_functions(&gates).await?;
+        Ok(gates)
     }
 
     async fn check_functions(&self, names: &[&str]) -> Result<()> {
@@ -297,6 +305,17 @@ mod tests {
             let init = Initializer::deferred(size, align, || panic!("unused data was loaded"));
             let snapshot = Snapshot::from(Tables(BTreeMap::from([(name.into(), init)])));
             assert!(snapshot.check_initializers().await.is_err(), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn unused_tables_are_checked_without_loading_their_bytes() {
+        for offsets in [vec![17], vec![8, 12], vec![8, 0], vec![u32::MAX]] {
+            let mut init = Initializer::deferred(24, 8, || panic!("unused table loaded"));
+            init.functions = offsets.into_iter().map(|at| (at, "first".into())).collect();
+            let snapshot = Snapshot::from(Tables(BTreeMap::from([("table".into(), init)])));
+            let error = snapshot.check_initializers().await.unwrap_err();
+            assert!(error.to_string().contains("invalid image relocation"));
         }
     }
 
