@@ -219,6 +219,7 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
     for profile in ["dev", "release"] {
         success(w.run(&[
             "build",
+            "--chapter13",
             ".",
             "--loose",
             "--profile",
@@ -233,20 +234,38 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
         let report: Value =
             serde_json::from_slice(&fs::read(w.0.join("assumptions.json")).unwrap()).unwrap();
         let entries = report["assumptions"].as_array().unwrap();
-        assert_eq!(entries.len(), 3, "{report}");
-        for role in ["ReadSharedRef", "BeginSharedLifetime", "EndSharedLifetime"] {
+        assert_eq!(report["scope"], "all-declarations");
+        for role in ["read", "begin_shared", "end_shared"] {
+            let name = format!("std::lifetime::{role}");
+            let bindings: Vec<_> = entries.iter().filter(|f| f["name"] == name).collect();
+            assert_eq!(bindings.len(), 1, "{name}");
+            let entry = bindings[0];
             assert!(
-                entries.iter().any(|f| f["intrinsic"] == role
-                    && f["trusted"].as_str().is_some_and(|why| !why.is_empty())),
-                "{report}"
+                entry["source"]["reason"]
+                    .as_str()
+                    .is_some_and(|why| !why.is_empty()),
+                "{entry}"
             );
+            let sig: Value =
+                serde_json::from_str(entry["signature_json"].as_str().unwrap()).unwrap();
+            if role == "begin_shared" {
+                assert_eq!(sig["scopeEnter"], "std::lifetime::end_shared");
+            }
+            assert_eq!(sig["scopeExit"], role == "end_shared");
         }
         assert_eq!(
             Command::new(w.0.join("program")).status().unwrap().code(),
             Some(42)
         );
     }
-    let collision = w.run(&["check", ".", "--loose", "--trust-report", "main.prvb"]);
+    let collision = w.run(&[
+        "check",
+        "--chapter13",
+        ".",
+        "--loose",
+        "--trust-report",
+        "main.prvb",
+    ]);
     assert_eq!(collision.status.code(), Some(1));
     assert!(text(&collision).contains("would overwrite an input"));
     assert_eq!(fs::read_to_string(w.0.join("main.prvb")).unwrap(), source);
@@ -283,7 +302,7 @@ fn warm_lending_build_preserves_borrows_after_a_callee_body_edit() {
         "src/main.prvb",
         "mod seed; fn main() -> u32 { let n = seed::value(); using n.lend() as r { r.get() } }",
     );
-    let args = ["run", "--backend", "c", "--timings"];
+    let args = ["run", "--chapter13", "--backend", "c", "--timings"];
     w.write("src/seed.prvb", "pub fn value() -> u32 { 42u32 }");
     let first = w.run(&args);
     assert_eq!(first.status.code(), Some(42), "{}", text(&first));

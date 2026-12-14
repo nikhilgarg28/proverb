@@ -1372,6 +1372,13 @@ fn elaborate_with_reads(
             // `fn drop(self: &mut T)` of a `Drop` implementation, checked as
             // taking `self` by value (`core.check.drop-def`).
             sig.drop_def = env.drop_fns.contains(&name);
+            if f.body.is_none() {
+                match name.as_str() {
+                    SHARED_BEGIN => sig.scope_enter = Some(SHARED_END.into()),
+                    SHARED_END => sig.scope_exit = true,
+                    _ => {}
+                }
+            }
             let mut strings = BTreeMap::new();
             let (body, origins, prims) = match &f.body {
                 Some(b) if f.attrs.erased => (
@@ -4078,6 +4085,14 @@ enum Frame {
     },
     /// A lexical borrow of a path. The name is a Core local for the
     /// duration of the hold, so reborrows are rooted in that local.
+    Enter {
+        v: String,
+        f: c::Target,
+        x: String,
+        key: String,
+        pin: String,
+        facts: Vec<String>,
+    },
     Hold {
         x: String,
         exclusive: bool,
@@ -4235,6 +4250,26 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::Put { p, k } => (c::Stmt::Put { p, k, rest }, vec![], chain),
                 Frame::Take { p, k } => (c::Stmt::Take { p, k, rest }, vec![], chain),
                 Frame::Destruct { p } => (c::Stmt::Destruct { p, rest }, vec![], chain),
+                Frame::Enter {
+                    v,
+                    f,
+                    x,
+                    key,
+                    pin,
+                    facts,
+                } => (
+                    c::Stmt::Enter {
+                        v,
+                        f,
+                        x,
+                        key,
+                        pin,
+                        facts,
+                        rest,
+                    },
+                    vec![],
+                    chain,
+                ),
                 Frame::Hold { x, exclusive, p } => (
                     c::Stmt::Hold {
                         x,
@@ -4475,6 +4510,15 @@ enum Exit {
     Continue(usize),
 }
 
+const SHARED_BEGIN: &str = "std::lifetime::begin_shared";
+const SHARED_END: &str = "std::lifetime::end_shared";
+
+#[derive(Clone)]
+struct ScopeExit {
+    target: c::Target,
+    pin: String,
+}
+
 struct Body<'a> {
     st: &'a mut Store,
     tys: Types<'a>,
@@ -4549,6 +4593,9 @@ struct Body<'a> {
     /// it is bound in: held to the end of that block and released before
     /// each earlier exit from it (`elab.accessor-extent`), innermost last.
     alias_holds: Vec<(usize, String)>,
+    /// Held names with a pinned capability. Every path that releases one
+    /// must call its exit first, including early returns and loop jumps.
+    exits: BTreeMap<String, ScopeExit>,
     /// The holds of accessor calls that yield a tuple of places: each is
     /// a tuple open from the start, never packed (`fn.accessor.one`).
     tuples: BTreeSet<String>,
@@ -4843,6 +4890,7 @@ impl<'a> Body<'a> {
             places: f.ret_places.len(),
             holds: vec![],
             alias_holds: vec![],
+            exits: BTreeMap::new(),
             tuples: BTreeSet::new(),
             level: 0,
             scoped_facts: vec![],
@@ -6121,6 +6169,95 @@ impl<'a> Body<'a> {
         self.released(held)
     }
 
+    fn lend(
+        &mut self,
+        place: &t::Expr,
+        key: t::LocalId,
+        pin: t::LocalId,
+        reference: t::LocalId,
+        body: &t::Block,
+        dest: Dest,
+    ) -> R<()> {
+        let p = self.place(place)?;
+        let ty = self.ty(place)?;
+        let key = self.names[key.0 as usize].clone();
+        let v = self.names[reference.0 as usize].clone();
+        let pin_name = self.names[pin.0 as usize].clone();
+        let x = self.fresh(&HELD[1..]);
+        let key_id = self.id(&c::TmTree::Var { x: key.clone() });
+        let target = c::Target {
+            callee: c::Callee::Fn {
+                g: SHARED_END.into(),
+            },
+            types: vec![ty.clone()],
+            indices: vec![key_id],
+        };
+        self.push(Frame::Hold {
+            x: x.clone(),
+            exclusive: false,
+            p,
+        });
+        let fact = self.fresh("captured");
+        self.push(Frame::Enter {
+            v: v.clone(),
+            f: c::Target {
+                callee: c::Callee::Fn {
+                    g: SHARED_BEGIN.into(),
+                },
+                types: vec![ty],
+                indices: vec![],
+            },
+            x: x.clone(),
+            key,
+            pin: pin_name.clone(),
+            facts: vec![fact],
+        });
+        let depth = self.seg.flow.scope.len();
+        let ref_ty = self
+            .tys
+            .ty(self.st, self.at, self.locals[reference.0 as usize].ty)?;
+        self.owned.insert(v.clone(), ref_ty);
+        self.seg.flow.scope.push(v.clone());
+        self.seg.flow.whole.insert(v);
+        self.perms.push((pin, self.locals[pin.0 as usize].ty));
+        self.alias_holds.push((self.level + 1, x.clone()));
+        self.exits.insert(
+            x.clone(),
+            ScopeExit {
+                target,
+                pin: pin_name,
+            },
+        );
+        let result = self.block(body, dest);
+        self.exits.remove(&x);
+        self.perms.pop();
+        result?;
+        if !self.ended() {
+            self.end_to(depth)?;
+        }
+        Ok(())
+    }
+
+    fn exit_scope(&mut self, x: &str, exit: ScopeExit) {
+        let result = self.temp(c::Ty::Tuple { elems: vec![] });
+        let dead = self.fresh("dead");
+        self.write(
+            c::Place::Loc { x: result },
+            c::RVal::Call {
+                f: exit.target,
+                args: vec![c::Arg::Shr {
+                    p: c::Place::Loc { x: x.into() },
+                }],
+                largs: vec![c::LArg::Perm {
+                    k: exit.pin,
+                    mode: c::Mode::Val,
+                }],
+                binds: vec![dead],
+                apart: vec![],
+            },
+        );
+    }
+
     /// Release, innermost first, every accessor call an alias names that
     /// was bound at block depth `level` or deeper, at an exit from those
     /// blocks. The holds stay listed: each block forgets its own at its end.
@@ -6135,6 +6272,9 @@ impl<'a> Body<'a> {
             .map(|(_, h)| h.clone())
             .collect();
         for x in xs.into_iter().rev() {
+            if let Some(exit) = self.exits.get(&x).cloned() {
+                self.exit_scope(&x, exit);
+            }
             self.seg.flow.whole.remove(&x);
             self.seg.flow.open.remove(&x);
             self.push(Frame::Release { x });
@@ -6459,6 +6599,13 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         match &e.kind {
+            K::Lend {
+                place,
+                key,
+                pin,
+                reference,
+                body,
+            } => self.lend(place, *key, *pin, *reference, body, dest),
             K::Block(b) => self.block(b, dest),
             K::If {
                 cond,
@@ -8509,7 +8656,7 @@ impl<'a> Body<'a> {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),
-            K::Using { .. } => return unsupported(e.node, "a `using` block"),
+            K::Lend { .. } | K::Using { .. } => return unsupported(e.node, "a `using` block"),
             K::Try { .. } => return unsupported(e.node, "the `?` operator"),
             K::Index { .. } | K::IndexRange { .. } => {
                 return unsupported(e.node, "a place read without a move or a copy");

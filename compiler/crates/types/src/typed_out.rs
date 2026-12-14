@@ -625,18 +625,25 @@ impl<'a> Emit<'a> {
     }
 
     fn index_expr(&mut self, at: Node<'_>, part: Ty) -> R<t::Expr> {
-        let Kind::Param(i) = self.view.kind(part) else {
-            return unsupported(at, "an index that is not a parameter in scope");
+        let decl = match self.view.kind(part) {
+            Kind::Param(i) => {
+                self.generics
+                    .get(i as usize)
+                    .ok_or_else(|| Unsupported {
+                        node: at.index(),
+                        what: "a type parameter out of place".into(),
+                    })?
+                    .decl
+            }
+            Kind::ScopedIndex(scope, _) => scope,
+            _ => return unsupported(at, "an index that is not a parameter in scope"),
         };
-        let Some(g) = self.generics.get(i as usize) else {
-            return unsupported(at, "a type parameter out of place");
-        };
-        let Some(&local) = self.local_index.get(&g.decl) else {
+        let Some(&local) = self.local_index.get(&decl) else {
             return unsupported(at, "an index parameter out of place");
         };
         let ty = self.locals[local.0 as usize].ty;
         Ok(t::Expr {
-            node: t::NodeId(g.decl),
+            node: t::NodeId(decl),
             ty,
             role: t::Role::Term,
             kind: t::ExprKind::Local(local),
@@ -2467,6 +2474,68 @@ impl<'a> Emit<'a> {
         })
     }
 
+    fn lend(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let Some(lending) = self.body.lends.get(&n.index()) else {
+            return unsupported(n, "a user-defined scope");
+        };
+        if lending.mode != Mode::Shr {
+            return unsupported(n, "an exclusive lending scope");
+        }
+        let place = Box::new(self.expr(self.node(lending.place))?);
+        let Some(pattern) = n.children().find(|p| is_pattern(p.kind())) else {
+            return unsupported(n, "a lending scope without a binding");
+        };
+        let Some(&ty) = self.body.pats.get(&pattern.index()) else {
+            return unsupported(pattern, "an untyped lending pattern");
+        };
+        let Kind::Adt(_, args) = self.view.kind(ty) else {
+            return unsupported(pattern, "a non-reference lending pattern");
+        };
+        let [index, _] = *self.view.list(args) else {
+            return unsupported(pattern, "a reference without a lifetime");
+        };
+        let Kind::ScopedIndex(scope, item) = self.view.kind(index) else {
+            return unsupported(pattern, "a reference without a scoped index");
+        };
+        if scope != n.index() {
+            return unsupported(pattern, "a reference from another scope");
+        }
+        let key_ty = self.opaque_ty(n, item)?;
+        let key = match n
+            .child(K::UsingKey)
+            .and_then(|k| k.child(K::IdentPat))
+            .and_then(|p| p.child(K::Ident))
+        {
+            Some(token) => self.declare(token, token.text(self.text), key_ty, false),
+            None => self.declare(n, "$key", key_ty, false),
+        };
+        self.local_index.insert(scope, key);
+        let idx = self.index_arg(n, index)?;
+        let path = self.path("std::lifetime::Alive".to_string());
+        let pin_ty = self.intern(t::Ty::Adt {
+            path,
+            args: vec![],
+            indices: vec![idx],
+        });
+        let pin = self.declare(pattern, "$alive", pin_ty, false);
+        let t::PatKind::Bind {
+            local: reference, ..
+        } = self.pattern(pattern)?.kind
+        else {
+            return unsupported(pattern, "a non-binding lending pattern");
+        };
+        let Some(block) = n.child(K::Block) else {
+            return unsupported(n, "a lending scope without a body");
+        };
+        Ok(t::ExprKind::Lend {
+            place,
+            key,
+            pin,
+            reference,
+            body: self.block(block)?,
+        })
+    }
+
     fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
         if matches!(n.kind(), K::FieldExpr | K::PathExpr)
             && self
@@ -2634,6 +2703,7 @@ impl<'a> Emit<'a> {
                 };
                 t::ExprKind::Repeat { value, len }
             }
+            K::UsingExpr => self.lend(n)?,
             K::Block => t::ExprKind::Block(self.block(n)?),
             K::IfExpr => self.if_expr(n)?,
             K::WhileExpr => {
@@ -4699,6 +4769,7 @@ fn is_expr(k: K) -> bool {
             | K::Block
             | K::IfExpr
             | K::WhileExpr
+            | K::UsingExpr
             | K::LoopExpr
             | K::BreakExpr
             | K::ContinueExpr
