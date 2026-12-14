@@ -2520,6 +2520,11 @@ impl<'p> Kernel<'p> {
             // RFC 0031: a slice's contents are a list of its elements'
             // snapshots with the proof that its length fits `usize`, an
             // array's that list with the proof of its length
+            Ty::Str if fuel > 0 => {
+                let byte = int_ty(st, 8, false);
+                let text = slice_ty(st, self.usize(), byte);
+                scalar(st, text)
+            }
             Ty::Slice { elem } if fuel > 0 => {
                 let e = self.shape_of_ty_fuel(st, fuel - 1, elem)?;
                 let e = Shape::as_type(st, Some(e));
@@ -2660,6 +2665,10 @@ impl<'p> Kernel<'p> {
             }
             // an array's or a slice's is the list of its elements' models
             // (`types.logical.model.structural`)
+            Ty::Str if fuel > 0 => {
+                let byte = c(st, "Nat", &[]);
+                Some(list_ty(st, byte))
+            }
             Ty::Array { elem, .. } | Ty::Slice { elem } if fuel > 0 => {
                 let m = match self.model_of_ty_fuel(st, fuel - 1, elem) {
                     Some(m) => m,
@@ -2715,6 +2724,18 @@ impl<'p> Kernel<'p> {
                 let b0 = mk::bound(st, 0);
                 let xs = array_list(st, e, n, b0);
                 return seq(st, &elem, xs);
+            }
+            Ty::Str => {
+                let byte = Ty::Int {
+                    width: 8,
+                    signed: false,
+                    size: false,
+                };
+                let e = int_ty(st, 8, false);
+                let r = slice_range(st, self.usize(), e);
+                let b0 = mk::bound(st, 0);
+                let xs = seq_list(st, e, r, b0);
+                return seq(st, &byte, xs);
             }
             Ty::Slice { elem } => {
                 let e = self.image(st, &elem);
@@ -3285,7 +3306,22 @@ impl<'p> Kernel<'p> {
             // a `char`'s snapshot is its scalar value (`core.syntax.types`)
             Const::Char { scalar } => nat(st, u128::from(*scalar)),
             Const::Unit => c(st, "PUnit.unit", &[1]),
-            Const::Str { .. } => mk::unrepresented(st, "a string"),
+            Const::Str { value } => {
+                // The snapshot is indexed by byte length, independent of
+                // how many Unicode scalar values the spelling contains.
+                let e = int_ty(st, 8, false);
+                let range = slice_range(st, self.usize(), e);
+                let nil = c(st, "List.Nil", &[]);
+                let mut xs = app(st, nil, e);
+                let cons = c(st, "List.Cons", &[]);
+                for b in value.bytes().rev() {
+                    let byte = Integer::new(false, b.into()).expect("a byte fits");
+                    let x = int_const(st, byte, 8, false);
+                    xs = apps(st, cons, [e, x, xs]);
+                }
+                let fits = embed(st, &numeral_le(value.len() as u128, self.usize_max()));
+                seq_mk(st, e, range, xs, fits)
+            }
         }
     }
 
@@ -3355,8 +3391,12 @@ impl<'p> Kernel<'p> {
                 let l = mk::lam(st, nat, body);
                 Some((e, r, l, Some(n)))
             }
-            Ty::Slice { elem } => {
-                let e = self.image(st, elem);
+            Ty::Slice { .. } | Ty::Str => {
+                let e = if let Ty::Slice { elem } = t {
+                    self.image(st, elem)
+                } else {
+                    int_ty(st, 8, false)
+                };
                 let r = slice_range(st, self.usize(), e);
                 let l = c(st, &fits_name(self.usize(), false), &[]);
                 Some((e, r, l, None))
@@ -3404,17 +3444,19 @@ impl<'p> Kernel<'p> {
     /// `len(&p)` of a slice of content `t`: its length, a `usize`.
     pub fn len(&self, st: &mut Store, ty: &Ty, t: &Tm) -> Tm {
         match (ty, self.seq_parts(st, ty)) {
-            (Ty::Slice { .. }, Some((e, r, _, _))) => match int_parts(self.usize(), false) {
-                Ok((domain, range)) => {
-                    let xs = seq_list(st, e, r, *t);
-                    let n = list_len(st, e, xs);
-                    let h = seq_proof(st, e, r, *t);
-                    let f = c(st, "PSigma.mk", &[1, 0]);
-                    let (d, rg) = (embed(st, &domain), embed(st, &range));
-                    apps(st, f, [d, rg, n, h])
+            (Ty::Slice { .. } | Ty::Str, Some((e, r, _, _))) => {
+                match int_parts(self.usize(), false) {
+                    Ok((domain, range)) => {
+                        let xs = seq_list(st, e, r, *t);
+                        let n = list_len(st, e, xs);
+                        let h = seq_proof(st, e, r, *t);
+                        let f = c(st, "PSigma.mk", &[1, 0]);
+                        let (d, rg) = (embed(st, &domain), embed(st, &range));
+                        apps(st, f, [d, rg, n, h])
+                    }
+                    Err(e) => mk::unrepresented(st, &e),
                 }
-                Err(e) => mk::unrepresented(st, &e),
-            },
+            }
             _ => mk::unrepresented(st, "the length of text"),
         }
     }
