@@ -1224,6 +1224,49 @@ pub(super) fn solve(
     derive(k, st, l, a)
         .or_else(|| forward_step(k, st, l, a))
         .or_else(|| equality_step(k, st, l, goal.as_ref()?))
+        .or_else(|| {
+            let eqs = case_values(st, l);
+            if eqs.is_empty() {
+                return None;
+            }
+            along(k, st, l, a, &eqs, CASE_VALUE)
+        })
+}
+
+/// The prefix of a fact restated at a matched value ([`case_values`]).
+const CASE_VALUE: &str = "$case-value:";
+
+/// A matched arm's fact that a local is a variant written out, `x =
+/// V(..)` (`core.check.case`), read as an equation to substitute: every
+/// fact naming `x` (as itself or through its model) is also known at the
+/// variant, where the kernel reads the model of a written variant as the
+/// model's constructor. One equation per local, the last in scope.
+fn case_values(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<Equation> {
+    let mut out: Vec<Equation> = vec![];
+    for (h, a) in l.iter().rev() {
+        if h.starts_with(CASE_VALUE) {
+            continue;
+        }
+        let Some(eq) = prop_of(st, a) else {
+            continue;
+        };
+        let Some(("Eq", _, args)) = spine(&eq) else {
+            continue;
+        };
+        let [ty, x @ c::TmTree::Var { .. }, v @ c::TmTree::Variant { .. }] = args.as_slice() else {
+            continue;
+        };
+        if occurs(x, v) || out.iter().any(|e| e.call == **x) {
+            continue;
+        }
+        out.push(Equation {
+            call: (*x).clone(),
+            to: (*v).clone(),
+            ty: (*ty).clone(),
+            h: c::TmTree::Var { x: h.clone() },
+        });
+    }
+    out
 }
 
 /// Compose two arithmetic equality facts when a model projection and the
@@ -1799,6 +1842,14 @@ fn along(
             changed = true;
         }
         if changed {
+            // a fact that matched on what is now a written value is its
+            // arm, as the recursor reduces by iota (as `derive` reads a goal)
+            while spine(&cur).is_some_and(|(h, _, _)| h.ends_with(".rec"))
+                && let Some(arm) = reduce_head(k, st, l, &cur)
+                && arm != cur
+            {
+                cur = arm;
+            }
             moved.push((name, cur, pf));
         }
     }
@@ -3944,25 +3995,8 @@ fn has_loose(t: &c::TmTree) -> bool {
     super::holes::unshift(t, u32::MAX).is_none()
 }
 
-/// The equations of type `Eq ty x y` in scope whose sides are
-/// constructor values of one inductive type.
-fn constructor_equations<'p>(
-    k: &c::kernel::Kernel<'p>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-) -> Vec<(
-    c::TmTree,
-    c::TmTree,
-    c::TmTree,
-    c::TmTree,
-    CtorValue<'p>,
-    CtorValue<'p>,
-)> {
-    let known = facts(st, l);
-    constructor_equations_of(k, st, l, known)
-}
-
-/// [`constructor_equations`] among the facts `known`.
+/// The equations among the facts `known` of type `Eq ty x y` whose sides
+/// are constructor values of one inductive type.
 fn constructor_equations_of<'p>(
     k: &c::kernel::Kernel<'p>,
     st: &mut Store,
@@ -4008,7 +4042,11 @@ fn constructors_differ(
     if *goal != konst("False") {
         return None;
     }
-    for (h, ty, x, y, cx, cy) in constructor_equations(k, st, l) {
+    let known = facts(st, l);
+    if let Some(p) = variants_differ(&known) {
+        return Some(p);
+    }
+    for (h, ty, x, y, cx, cy) in constructor_equations_of(k, st, l, known) {
         if cx.ctor == cy.ctor {
             continue;
         }
@@ -4019,6 +4057,70 @@ fn constructors_differ(
             continue;
         };
         return Some(forward(&ty, &x, &y, &h, motive, konst("True.intro")));
+    }
+    None
+}
+
+/// `False` from an equation of two written variants of one enum snapshot,
+/// `V(..) = W(..)` with `W` another variant: the decision whether a value
+/// is a `V`, `cases` into `Bool` (as `Kernel::is_variant` states it), is
+/// `true` at the left side, so also at the right, where it computes
+/// `false`; the prelude's `Bool.eq_false.ne` refutes the two.
+fn variants_differ(known: &[(c::TmTree, c::TmTree)]) -> Option<c::TmTree> {
+    for (h, b) in known {
+        let Some(("Eq", [1], args)) = spine(b) else {
+            continue;
+        };
+        let [ty, x, y] = args.as_slice() else {
+            continue;
+        };
+        let (
+            c::TmTree::Variant {
+                s: s @ c::ShapeTree::Enum { variants, .. },
+                v: left,
+                ..
+            },
+            c::TmTree::Variant { v: right, .. },
+        ) = (x, y)
+        else {
+            continue;
+        };
+        if left == right {
+            continue;
+        }
+        let arms = variants
+            .iter()
+            .map(|(w, payload)| {
+                let fields = match payload {
+                    c::ShapeTree::Record { fields, .. } => fields.as_slice(),
+                    _ => &[],
+                };
+                let value = if w == left { "Bool.true" } else { "Bool.false" };
+                fields.iter().rev().fold(konst(value), |body, (_, f)| {
+                    c::tree::lam(c::TmTree::ShapeTy { s: f.clone() }, body)
+                })
+            })
+            .collect::<Vec<_>>();
+        let decide = |t: c::TmTree| c::TmTree::Cases {
+            s: s.clone(),
+            t: Box::new(t),
+            r: Box::new(c::tree::bool_ty()),
+            arms: arms.clone(),
+        };
+        let at = |t: c::TmTree| c::tree::eq(c::tree::bool_ty(), decide(t), konst("Bool.true"));
+        let refl = apps(
+            c::tree::c("Eq.refl", &[1]),
+            [c::tree::bool_ty(), konst("Bool.true")],
+        );
+        let is_left = forward(ty, x, y, h, at(c::TmTree::Bound { i: 1 }), refl);
+        let not_left = apps(
+            c::tree::c("Eq.refl", &[1]),
+            [c::tree::bool_ty(), konst("Bool.false")],
+        );
+        return Some(apps(
+            konst("Bool.eq_false.ne"),
+            [decide((*y).clone()), not_left, is_left],
+        ));
     }
     None
 }
