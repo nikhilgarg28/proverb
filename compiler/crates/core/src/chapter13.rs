@@ -1144,6 +1144,9 @@ impl Intrinsic {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnumDecl {
+    /// Declared `!Discard` independently of the payloads.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub linear: bool,
     pub name: String,
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<Ty>)>,

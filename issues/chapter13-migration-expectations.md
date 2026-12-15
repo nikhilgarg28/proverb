@@ -46,6 +46,7 @@ separately. Add new rows here and append dated changes to the log.
 | M1-23 | Lean's byte round trips now copy the intermediate array. Five old exports still moved it. | Regenerated from the existing Lean definition and preserved all five move cases byte for byte in `compiler/crates/core/tests/byte-moves`. Assert their printed form and exact rejection separately. | Check the generated directory against a clean export. |
 | M1-24 | Frozen 7f242 and e0536 were rejected by the old proof search. | Keep both acceptances under `logic.unfold.open`. The first opens a reflexive proposition at the requested argument. The second explicitly opens both nested calls in the declaration. | Six mutations must fail at P0312. This includes changing the argument, changing the goal and omitting either opening. |
 | M1-25 | Frozen 61974 proves the negated condition outside a block containing a breakless loop. | The program currently checks and returned 42 in a Cranelift dev probe. Count it as unresolved under M1-02. | Check both lexical scope and the loop contract when aligning the examples. |
+| M1-26 | An enum declared `!Discard` lost its own obligation in Chapter 13. The checkers looked only at the payload types. | Carry the linear flag through Core, its JSON and both printers. Rust and Lean reject implicit discard, borrowing followed by discard, and contradictory plain cleanup. An explicit consuming case succeeds. | Source cleanup also needs to distinguish explicit by-value patterns from automatic disposal. |
 
 ## Loop exits
 

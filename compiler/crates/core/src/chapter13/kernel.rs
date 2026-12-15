@@ -3924,6 +3924,9 @@ impl<'p> Kernel<'p> {
                             || d.fields.iter().all(|f| discard(&f.1.subst_types(&s))))
                 } else if let Some(d) = self.program.enums.iter().find(|d| d.name == name) {
                     let s = sigma(&d.type_params);
+                    if d.linear {
+                        return false;
+                    }
                     if d.union {
                         // a union is dropped only where its variant is known
                         // (`values.drop.union`): implicitly, only when plain

@@ -219,6 +219,7 @@ instance : ToJson EnumDecl where
   toJson d := Json.mkObj ([("name", toJson d.name), ("typeParams", toJson d.typeParams),
     ("variants", toJson d.variants), ("plain", toJson d.plain), ("copy", toJson d.copy),
     ("drop", toJson d.drop), ("model", toJson d.model)] ++
+    (if d.linear then [("linear", toJson true)] else []) ++
     (if d.union then [("union", toJson true)] else []))
 
 instance : FromJson EnumDecl where
@@ -234,6 +235,7 @@ instance : FromJson EnumDecl where
              copy := ← opt "copy" false
              drop := ← opt "drop" none
              model := ← opt "model" none
+             linear := ← opt "linear" false
              union := ← opt "union" false }
 deriving instance ToJson, FromJson for BoundDecl
 
