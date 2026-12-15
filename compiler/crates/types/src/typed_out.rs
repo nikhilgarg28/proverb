@@ -875,6 +875,39 @@ impl<'a> Emit<'a> {
         self.intern(t::Ty::Bool)
     }
 
+    /// Recover the types of proof components from the producer. A tuple
+    /// literal carries its actual proofs. For a call each result gets a
+    /// separate slot, filled by the instantiated signature in elaboration.
+    fn value_type(&mut self, n: Node<'a>, kind: &t::ExprKind) -> R<t::TyId> {
+        if let Some(&ty) = self.body.exprs.get(&n.index())
+            && let Kind::Tuple(parts) = self.view.kind(ty)
+            && self.needs_proposition(ty)
+        {
+            match kind {
+                t::ExprKind::Tuple(values) => {
+                    return Ok(self.intern(t::Ty::Tuple(values.iter().map(|v| v.ty).collect())));
+                }
+                t::ExprKind::Call { .. } => {
+                    let raw = self.view.list(parts).to_vec();
+                    let mut result = Vec::with_capacity(raw.len());
+                    for part in raw {
+                        result.push(if self.view.kind(part) == Kind::Proof {
+                            self.proof_from_callee(n)
+                        } else {
+                            self.ty(n, part)?
+                        });
+                    }
+                    return Ok(self.intern(t::Ty::Tuple(result)));
+                }
+                _ => {}
+            }
+        }
+        match kind {
+            t::ExprKind::Block(b) => Ok(b.ty),
+            _ => self.expr_ty(n),
+        }
+    }
+
     /// The type checking found for an expression.
     fn expr_ty(&mut self, n: Node<'a>) -> R<t::TyId> {
         match self.body.exprs.get(&n.index()) {
@@ -2035,6 +2068,25 @@ impl<'a> Emit<'a> {
         let outer = std::mem::take(&mut self.moves);
         let mut pat = match proof {
             Some(ty) => self.proof_pattern(pattern, ty)?,
+            None if pattern.kind() == K::TuplePat
+                && let Some(value) = &init
+                && let t::Ty::Tuple(parts) = &self.tys[value.ty.0 as usize]
+                && parts
+                    .iter()
+                    .any(|p| matches!(self.tys[p.0 as usize], t::Ty::Proof(_))) =>
+            {
+                let parts = parts.clone();
+                let subs = pattern
+                    .children()
+                    .filter(|c| is_pattern(c.kind()) || c.kind() == K::RestPat)
+                    .collect::<Vec<_>>();
+                let patterns = self.with_rest(pattern, &subs, parts.len(), &parts)?;
+                t::Pat {
+                    node: t::NodeId(pattern.index()),
+                    ty: value.ty,
+                    kind: t::PatKind::Tuple(patterns),
+                }
+            }
             None => self.pattern(pattern)?,
         };
         // A written permission retains its indices. A binding without an
@@ -2142,7 +2194,7 @@ impl<'a> Emit<'a> {
                     return unsupported(p, "a tuple pattern of a value that is not a tuple");
                 };
                 let arity = self.view.list(l).len();
-                t::PatKind::Tuple(self.with_rest(p, &subs(p), arity)?)
+                t::PatKind::Tuple(self.with_rest(p, &subs(p), arity, &[])?)
             }
             K::TupleStructPat
                 if matches!(self.variant_def(p), Some(Def::Item(id))
@@ -2153,7 +2205,7 @@ impl<'a> Emit<'a> {
                     return unsupported(p, "a struct pattern of a value that is not a struct");
                 };
                 let arity = self.sigs.adts[&id].fields.len();
-                let parts = self.with_rest(p, &subs(p), arity)?;
+                let parts = self.with_rest(p, &subs(p), arity, &[])?;
                 t::PatKind::Struct {
                     fields: parts
                         .into_iter()
@@ -2168,7 +2220,7 @@ impl<'a> Emit<'a> {
                 let fields = if p.kind() == K::PathPat {
                     Vec::new()
                 } else {
-                    self.with_rest(p, &subs(p), arity)?
+                    self.with_rest(p, &subs(p), arity, &[])?
                 };
                 t::PatKind::Variant {
                     variant: name,
@@ -2387,7 +2439,13 @@ impl<'a> Emit<'a> {
 
     /// The parts of a tuple or variant pattern of `arity` parts, with `..`
     /// written out as wildcards.
-    fn with_rest(&mut self, p: Node<'a>, subs: &[Node<'a>], arity: usize) -> R<Vec<t::Pat>> {
+    fn with_rest(
+        &mut self,
+        p: Node<'a>,
+        subs: &[Node<'a>],
+        arity: usize,
+        components: &[t::TyId],
+    ) -> R<Vec<t::Pat>> {
         let rest = subs.iter().position(|s| s.kind() == K::RestPat);
         let written = subs.len() - usize::from(rest.is_some());
         if written > arity || (rest.is_none() && written != arity) {
@@ -2397,13 +2455,20 @@ impl<'a> Emit<'a> {
         for (i, s) in subs.iter().enumerate() {
             if Some(i) == rest {
                 for _ in 0..arity - written {
-                    let ty = self.part_ty(p, out.len())?;
+                    let ty = match components.get(out.len()) {
+                        Some(&ty) => ty,
+                        None => self.part_ty(p, out.len())?,
+                    };
                     out.push(t::Pat {
                         node: t::NodeId(s.index()),
                         ty,
                         kind: t::PatKind::Wild,
                     });
                 }
+            } else if let Some(&ty) = components.get(out.len())
+                && matches!(self.tys[ty.0 as usize], t::Ty::Proof(_))
+            {
+                out.push(self.proof_pattern(*s, ty)?);
             } else {
                 out.push(self.pattern(*s)?);
             }
@@ -3050,19 +3115,7 @@ impl<'a> Emit<'a> {
             }
             _ => return unsupported(n, format!("this expression ({:?})", n.kind())),
         };
-        let ty = match &kind {
-            t::ExprKind::Tuple(parts)
-                if self
-                    .body
-                    .exprs
-                    .get(&n.index())
-                    .is_some_and(|&ty| self.needs_proposition(ty)) =>
-            {
-                self.intern(t::Ty::Tuple(parts.iter().map(|p| p.ty).collect()))
-            }
-            t::ExprKind::Block(b) => b.ty,
-            _ => self.expr_ty(n)?,
-        };
+        let ty = self.value_type(n, &kind)?;
         let ty = self.coerced_whole(ty, &kind);
         Ok(self.node_expr(n, ty, kind))
     }

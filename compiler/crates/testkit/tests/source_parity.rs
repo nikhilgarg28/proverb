@@ -721,3 +721,24 @@ fn logical_fields_supply_expected_types_before_core() {
         panic!("{}", error.rendered);
     }
 }
+
+#[test]
+fn permission_step_results_bind_the_evidence_for_the_returned_value() {
+    let source = include_str!("../../elab/tests/deed-call-tuples.prvb");
+    let report = litmus::report(source);
+    if let Some(error) = report.all().next() {
+        panic!("{}", error.rendered);
+    }
+    let returned = "(saved_asset, n, saved_deed, proof)\n}";
+    for (original, replacement, code) in [
+        (returned, "(saved_asset, 8, saved_deed, proof)\n}", "P0312"),
+        (returned, "(asset, n, saved_deed, proof)\n}", "P0200"),
+        ("(asset, 7, deed, _)", "(asset, 8, deed, _)", "P0312"),
+    ] {
+        let stale = source.replace(original, replacement);
+        assert_ne!(stale, source);
+        let report = litmus::report(&stale);
+        let error = report.all().next().expect("stale result accepted");
+        assert_eq!(error.code, code, "{}", error.rendered);
+    }
+}
