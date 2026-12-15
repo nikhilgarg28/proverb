@@ -221,7 +221,7 @@ fn recovered_generic_execution_inputs_return_42() {
         "81bd57340c67d48caebf", // a failed guard keeps outer writes
         "bface17c567001d97e1a", // a winning arm mutates the payload its guard read
         "d624dd9d2c72ddd75ba0", // a generic guarded match runs only its own guard
-        "364c72d82a506f3f254d", // a Copy enum matched by value is copied, M1-202
+        "364c72d82a506f3f254d", // a Copy enum matched by value is copied, M1-202 and M1-600
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
