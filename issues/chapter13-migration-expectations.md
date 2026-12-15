@@ -21,7 +21,7 @@ separately. Add new rows here and append dated changes to the log.
 
 | ID | Review item | What PR #242 does | Remaining review |
 |---|---|---|---|
-| M1-01 | [Owned Alive](alive-linearity.md). The declaration permits discard, the legacy test and P0311 require consumption. | No change to std. Both empty runtime and erased bodies accepting an owned input without returning it pass. Three compiler tests now transfer to required trait methods. Ownership is still required for transfers and promised outputs. | **Open decision.** Recommend declaring it linear and retaining the old rejection under P0311. |
+| M1-01 | [Owned Alive](alive-linearity.md). The old std declaration permitted discard despite P0311 and the legacy rejection. | 2dcacfd2 declares Alive linear and uses the general P0311 diagnostic. Three tests transfer through required trait methods. | **Decided.** Verify the new exit tests, audit consumers and align the chapter 10 listing separately. |
 | M1-02 | [Loop exits](#loop-exits). Chapter 5 and the later owner decision differ. | 5fb511b0 supplies the negated scalar condition after a loop with no targeting break or else. This accepts the single-file example and conflicts with the later decision. | **Open alignment.** Check the package rejection and reconcile the rule and both examples. |
 | M1-03 | [Generic enum match](#matching-a-generic-enum). A decided rejection predates the move decision. | dcd36a2d consumes all arms. The driver explicitly expects acceptance and tests P0310 on subsequent use. | Align the example in design. Check exact payload drop counts. |
 | M1-04 | [Permission selection](../design/rfcs/0003-fungible-contracts.md). Chapter 4 still requires uniqueness. | 5a1b894e follows chapter 18. Resolve the lifetime first, then prefer the newest available unnamed match before named matches. The old ambiguity example omits an index and still fails. | Align chapter 4 and the example's stated reason. |
@@ -96,3 +96,10 @@ M1-09 passed both wrong-asset controls and all six runtime cases. The
 shared ABI originally tried to find the erased operation in a runtime
 table. 36c06f3d uses the declaration to erase the call first. 40981e5c
 reports the source of a cycle through a helper and an override as P0200.
+
+### 2026-12-15, PR #242, owned permissions
+
+M1-01 follows the recommendation to require consumption or transfer.
+The new check targets the existing linear permission rule for both
+runtime and erased exits. The earlier 75 passing tests predate the std
+change. Verification of this change is pending.
