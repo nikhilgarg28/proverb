@@ -672,3 +672,21 @@ fn runtime_results_cannot_silently_use_a_logical_slot() {
         panic!("{}", error.rendered);
     }
 }
+
+#[test]
+fn logical_fields_supply_expected_types_before_core() {
+    let decl = "use std::logical::Nat;
+                #[derive(Logical, Copy)]
+                struct Record { count: Nat }";
+    for (params, init) in [("", "count: true"), ("count: bool", "count")] {
+        let source = format!("{decl} logic fn wrong({params}) -> Record {{ Record {{ {init} }} }}");
+        let report = litmus::report(&source);
+        let errors: Vec<_> = report.all().collect();
+        assert_eq!(errors.len(), 1, "{source}");
+        assert_eq!(errors[0].code, "P0200", "{}", errors[0].rendered);
+    }
+    let source = format!("{decl} logic fn valid() -> Record {{ Record {{ count: 42 }} }}");
+    if let Some(error) = litmus::report(&source).all().next() {
+        panic!("{}", error.rendered);
+    }
+}

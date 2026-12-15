@@ -399,3 +399,23 @@ fn comparison_uses_the_actual_library_impl_bounds() {
         }
     }
 }
+
+#[test]
+fn logical_tuple_fields_check_literals_and_reject_wrong_types() {
+    let decl = "use std::logical::Nat;
+                #[derive(Logical, Copy)]
+                struct Count(Nat);";
+    for (value, valid) in [("42", true), ("true", false)] {
+        let r = resolve(PackageSource::from_example(&format!(
+            "{decl} logic fn build() -> Count {{ Count({value}) }}"
+        )));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        for c in [check(&r, 1), proverb_types::check_with_locals(&r, 1)] {
+            let diagnostics = c.render(&r);
+            assert_eq!(c.errors(), usize::from(!valid), "{diagnostics}");
+            if !valid {
+                assert!(diagnostics.contains("P0200"), "{diagnostics}");
+            }
+        }
+    }
+}
