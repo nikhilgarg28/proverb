@@ -2075,6 +2075,7 @@ fn a_linear_match_moves_only_at_the_winning_arm() {
         litmus::report(&source).all().next().is_some(),
         "accepted {source}"
     );
+}
 
 /// Owner decision 6 finds only facts that are the same on every arrival,
 /// and `&&`/`||` reach a loop's exit by separate paths that share none, so
