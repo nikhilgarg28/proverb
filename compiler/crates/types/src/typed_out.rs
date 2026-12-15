@@ -5150,7 +5150,18 @@ pub fn emit_adt(
     let path = e.path(item_path(resolved, item));
     // its opaque indices (`types.logical.opaque`): locals first, which the
     // field types may name
-    let indices = e.opaque_indices(decl, &adt.generics)?;
+    let mut indices = e.opaque_indices(decl, &adt.generics)?;
+    for index in &adt.indices {
+        let token = file.parsed.tree.node(index.decl);
+        let ty = e.ty(token, index.ty)?;
+        e.declare(token, &index.name, ty, false);
+        indices.push(t::LogicalParam {
+            name: index.name.clone(),
+            ty,
+            default: None,
+            opaque: false,
+        });
+    }
     // each parameter with the bounds whose receiver it is (`Asset<C:
     // Charter>`); a bound on another type has no place in a type's tree
     let (type_params, wheres) = e.type_params(decl, &adt.generics, &adt.bounds, false)?;

@@ -174,20 +174,41 @@ impl<'a> Emit<'a> {
             }
         }
         if let Kind::Std(Std::Deed, l) = self.view.kind(ty) {
-            return self.deed_ty(syntax, self.view.list(l)[0]);
+            let charter = self.ty(syntax, self.view.list(l)[0])?;
+            let path = self.lang_path("deed");
+            return self.indexed_ty(syntax, path, vec![charter], vec![]);
         }
         let id = self.ty(syntax, ty)?;
+        if syntax.child(K::ValueArgs).is_some()
+            && let Kind::Adt(item, _) = self.view.kind(ty)
+            && self
+                .sigs
+                .adts
+                .get(&item)
+                .is_some_and(|a| !a.indices.is_empty())
+            && let t::Ty::Adt {
+                path,
+                args,
+                indices,
+            } = self.tys[id.0 as usize].clone()
+        {
+            return self.indexed_ty(syntax, path, args, indices);
+        }
         self.with_indices(syntax, id)
     }
 
-    /// `Deed<C>(asset, stake)` as written: its indices are the terms
-    /// written (`perm.deed`).
-    fn deed_ty(&mut self, syntax: Node<'a>, charter: crate::ty::Ty) -> R<t::TyId> {
+    /// Keep checked index expressions in the local term table, distinct
+    /// from the nominal type's ordinary type arguments.
+    fn indexed_ty(
+        &mut self,
+        syntax: Node<'a>,
+        path: t::PathId,
+        type_args: Vec<t::TyId>,
+        mut indices: Vec<t::TermId>,
+    ) -> R<t::TyId> {
         let Some(args) = syntax.child(K::ValueArgs) else {
-            return unsupported(syntax, "a type of the standard library's permissions");
+            return unsupported(syntax, "a permission without its indices");
         };
-        let charter = self.ty(syntax, charter)?;
-        let mut indices = Vec::new();
         for arg in args.children().filter(|c| !c.is_token()) {
             let was = std::mem::replace(&mut self.logic, true);
             let term = self.term(arg);
@@ -196,10 +217,9 @@ impl<'a> Emit<'a> {
             indices.push(t::TermId(self.terms.len() as u32));
             self.terms.push(term);
         }
-        let path = self.lang_path("deed");
         Ok(self.intern(t::Ty::Adt {
             path,
-            args: vec![charter],
+            args: type_args,
             indices,
         }))
     }
