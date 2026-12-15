@@ -1577,3 +1577,31 @@ logic fn invoke(n: Nat) -> Nat {
         "P0200",
     );
 }
+
+#[test]
+fn result_joins_transport_only_the_written_postcondition() {
+    for (id, expected) in [
+        ("58167b74ff1f564742ac", "n"),
+        ("787ff3d19f238685faf8", "model(n)"),
+    ] {
+        let (_, _, _, source) = include_str!("parity/inputs.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
+            .find(|(key, ..)| key == id)
+            .unwrap();
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{id}: {}", error.rendered);
+        }
+        // Each branch must prove the result. A separate proof in the
+        // continuation cannot see anonymous facts from inside the branches.
+        let wrong = source.replace("else { keep(n) }", "else { keep(7) }");
+        let outside = source.replace(
+            "; answer }",
+            &format!("; prove(answer === {expected}); answer }}"),
+        );
+        for invalid in [wrong, outside] {
+            assert_ne!(source, invalid);
+            expect_source_error(&invalid, "P0312");
+        }
+    }
+}
