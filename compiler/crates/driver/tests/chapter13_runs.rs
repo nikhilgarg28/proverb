@@ -41,14 +41,26 @@ fn run_one(path: &Path, scratch: &Path) -> Option<Vec<String>> {
         return None;
     }
     let name = path.file_stem().unwrap().to_string_lossy().to_string();
-    let dir = scratch.join(&name);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("main.prvb"), &text).unwrap();
     let expected = text
         .lines()
         .find_map(|l| l.trim().strip_prefix("//~ exit "))
         .and_then(|n| n.trim().parse::<u8>().ok())
         .unwrap_or_else(|| panic!("{name} needs a valid //~ exit N expectation"));
+    Some(run_source(&name, &text, expected, scratch))
+}
+
+#[test]
+fn diverging_initializers_preserve_the_runtime_returns() {
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-migration");
+    let source = include_str!("../../elab/tests/generic-diverging-initializers.prvb");
+    let failures = run_source("generic-diverging-initializers", source, 42, &scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+fn run_source(name: &str, text: &str, expected: u8, scratch: &Path) -> Vec<String> {
+    let dir = scratch.join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.prvb"), text).unwrap();
     let mut failures = Vec::new();
     // Dev builds go through shared bodies, release builds specialize.
     for (backend, profile) in [
@@ -82,7 +94,7 @@ fn run_one(path: &Path, scratch: &Path) -> Option<Vec<String>> {
             ));
         }
     }
-    Some(failures)
+    failures
 }
 
 /// A single file builds against the stored library, which must name std's
