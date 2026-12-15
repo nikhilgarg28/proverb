@@ -152,8 +152,11 @@ fn proof_search_cannot_supply_a_data_argument() {
     }
 }
 
+/// Decision 7 (`ops.reachable`): code after a statement that cannot
+/// finish is rejected as unreachable (P0255) before anything checks the
+/// proofs in it, and so is plain code there.
 #[test]
-fn proof_statements_require_a_reachable_context() {
+fn unreachable_statements_are_rejected_before_their_proofs() {
     let mut count = 0;
     for line in include_str!("parity/inputs.jsonl").lines() {
         let (_, _, case, source) =
@@ -176,18 +179,17 @@ fn proof_statements_require_a_reachable_context() {
             .all()
             .next()
             .unwrap_or_else(|| panic!("accepted {source}"));
-        assert!(
-            error
-                .message
-                .contains("a proof statement in unreachable source"),
-            "{}",
-            error.rendered
-        );
+        assert_eq!(error.code, "P0255", "{}", error.rendered);
         count += 1;
     }
     assert_eq!(count, 10);
+    // the old spelling of plain dead code, now rejected; its migration and
+    // a reachable near miss stay accepted
+    let report = litmus::report("fn f(x: u32) -> u32 { return x; let y = x; }");
+    let error = report.all().next().expect("rejected");
+    assert_eq!(error.code, "P0255", "{}", error.rendered);
     for source in [
-        "fn f(x: u32) -> u32 { return x; let y = x; }",
+        "fn f(x: u32) -> u32 { return x; }",
         "fn f(x: u32) -> u32 { if x == 0 { return x; } prove(x === x); x }",
     ] {
         if let Some(error) = litmus::report(source).all().next() {
