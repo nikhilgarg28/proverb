@@ -1177,3 +1177,19 @@ All nine and three extra controls returned 42 on both backends in both
 profiles. The controls cover reversed component order and dependent
 proofs. This does not implement arbitrary checked tuples, forwarding
 without destructuring or reordering the evaluation of effectful data.
+
+### 2026-12-15, PR #242, generic permission fields
+
+M1-100 and M1-101 restore cff0be. Its two concrete charters carry
+different values through the same generic record. Only the original
+counts toward parity. With it the replay has 171/277 logical tests,
+254/426 primary owners and 379/616 sources unchanged. Of 237 gaps,
+50 need source decisions or migrations and 187 need existing behavior
+preserved. The additional executable is still 1/1.
+
+The original, a renamed parameter and a specialized unpack each returned
+42 across both backends and profiles. The record tests also reject an
+unbounded declaration, another charter's asset and the wrong asset of
+the same charter. The other six inputs previously blocked on the missing
+field bound remain open. Four stop at a borrowed permission binding,
+one at a permission type and one at a runtime value in logic.
