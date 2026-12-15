@@ -3894,13 +3894,21 @@ impl<'p> Kernel<'p> {
     /// nothing in it is declared `!Discard`, is a linear permission, or is
     /// a type parameter marked `?Discard` (`Kernel.isDiscardF`). A type with
     /// a `Drop` implementation is `Discard` whatever its fields are.
-    fn discard(&self, st: &mut Store, fuel: u32, t: &Ty) -> bool {
+    pub(super) fn discard(&self, st: &mut Store, fuel: u32, t: &Ty) -> bool {
         let Some(n) = fuel.checked_sub(1) else {
             return false;
         };
         let t = self.norm_ty(st, t);
         let mut discard = |u: &Ty| self.discard(st, n, u);
         match t {
+            Ty::Assoc { r#trait, name, .. } => self
+                .program
+                .traits
+                .iter()
+                .find(|tr| tr.name == r#trait)
+                .is_some_and(|tr| {
+                    tr.assocs.contains(&name) && !tr.maybe_linear_assocs.contains(&name)
+                }),
             Ty::Tuple { elems } => elems.iter().all(discard),
             Ty::Array { elem, .. } => discard(&elem),
             Ty::Any { binders, body, .. } => self

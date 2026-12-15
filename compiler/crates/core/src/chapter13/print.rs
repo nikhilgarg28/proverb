@@ -1194,7 +1194,12 @@ fn trait_decl(st: &Store, t: &TraitDecl) -> String {
         &format!("interface := {};", term(st, &t.interface)),
     );
     for n in &t.assocs {
-        line(&mut out, 1, &format!("type {n};"));
+        let bound = if t.maybe_linear_assocs.contains(n) {
+            ": ?Discard"
+        } else {
+            ""
+        };
+        line(&mut out, 1, &format!("type {n}{bound};"));
     }
     for (m, s) in &t.members {
         for l in format!("{};", signature(st, "fn", m, s)).split('\n') {

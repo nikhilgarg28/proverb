@@ -1776,7 +1776,22 @@ def dropCases : List TraitCase :=
   let drop (name : String) (sig : Sig) (body : S) (expect : String) (prim := dropPrimSig) : TraitCase :=
     { name, fns := [("pair_get", pairGetSig), ("drop", prim)], bodies := [("pair_get", pairGetBody)],
       sig, body, expect }
-  [ drop "a value of a type parameter dropped" (ignoreSig false) (ignoreBody) "ok",
+  let family (linear : Bool) : TraitDecl :=
+    { name := "Family", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Out"]
+      maybeLinearAssocs := if linear then ["Out"] else [] }
+  let out : Ty := .assoc "Family" "Out" [.param "T"] []
+  let projection (name : String) (linear : Bool) (expect : String) : TraitCase :=
+    let sig := { ignoreSig false out with typeParams := [{ name := "T", bounds := ["Family"] }] }
+    { drop name sig (ignoreBody out) expect with traits := [family linear] }
+  let implementation (name : String) (linear : Bool) (expect : String) : TraitCase :=
+    { name, traits := [family linear], sig := concreteSig, body := getOf pair "p", expect
+      structs := [{ name := "Ticket", fields := [("id", u8)], linear := true }]
+      impls := [flagImpl, { ty := pair, trait := "Family", witness := star, assocTys := [("Out", .named "Ticket" [] [])] }] }
+  [ projection "a default Discard projection dropped" false "ok",
+    projection "a potentially linear projection dropped" true "core.ctx.drop",
+    implementation "a linear associated value without permission" false "core.check.trait",
+    implementation "a linear associated value with explicit opt out" true "ok",
+    drop "a value of a type parameter dropped" (ignoreSig false) (ignoreBody) "ok",
     drop "a value of a type parameter left whole at the return" (ignoreSig false)
       (ignoreBody (drops := false)) "core.check.return",
     drop "a value of a ?Discard type parameter dropped" (ignoreSig true) (ignoreBody) "core.ctx.drop",
