@@ -998,3 +998,21 @@ suites, eight runtime tests and 47 source elaborator tests passed.
 All 22 parity checks passed, including the 1,459-input comparison with
 only those two IDs removed from the disagreement list. The 14 type
 decision tests, seven typed export tests and 43 type tests also passed.
+
+### 2026-12-15, PR #242, proofs in function types
+
+10058023 and 0a275cd0 preserve the propositions inside an arrow and
+use Core's existing equality of proofs. The first replay recovered
+15870d but accepted ed981a. That second verdict was a bug. Automatic
+instantiation of a function on data violates logic.hole.narrow even when
+the resulting proof is valid in Core. Guarding the two implication
+rules alone still left the contradiction rules. e8cf33f6 checks the
+domain in all four places. The new tests include explicit application,
+logical implication and two ways of obtaining a contradiction.
+
+The frozen comparison passed with only 15870d removed in this step.
+All 35 original decisions remain accounted for. This brings the total to
+234 of 426 primary tests and 344 of 616 positive sources. 272 gaps remain,
+50 with migration decisions and 222 with behavior to preserve. The
+separate permission tuple test under development still failed at that
+point, so this is a result for the comparison alone.
