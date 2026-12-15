@@ -904,14 +904,17 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J S1 s →
       Checks J S (.destruct p s)
   /-- `core.check.pack`: no field is moved-out, and each field's type equals
-  its declared type at the fields' values, given the proofs. -/
+  its declared type at the fields' values, given the proofs. A permission
+  put into a field uses the same conversion as a permission local. -/
   | pack {J S S1 p rp T cs ob fs ts proofs s} :
       PlaceOk K D S p rp T (.opened cs ob) → D.fieldsOf T = some fs →
       cs.map Prod.fst = fs.map Prod.fst →
       Forall₂ (fun (c : String × CTy Tm LT × Content Tm LT) t => c.2.2 = .whole t) cs ts →
       (∀ c ∈ cs, ∀ U, fs.lookup c.1 = some U →
-        K.convTy S.logic proofs c.2.1
-          (K.substTy { terms := (cs.map Prod.fst).zip ts } U)) →
+        let expected := K.substTy { terms := (cs.map Prod.fst).zip ts } U
+        K.convTy S.logic proofs c.2.1 expected ∨
+          ∃ A B, c.2.1 = .logical A ∧ expected = .logical B ∧
+            K.isPerm A = true ∧ K.isPerm B = true ∧ K.conv S.logic [] A B) →
       S.canWrite K rp →
       Writes K D S rp (.whole (K.struct T ((cs.map Prod.fst).zip ts))) S1 →
       Checks J S1 s →

@@ -1963,6 +1963,21 @@ def dependentInit (name : String) (first correct change : Bool) (expect : String
     sig := { params := [("x", .val, .bool)], ret := .owned .bool },
     body := .var "h" (.named "Holder" [] []) (.unpack p body), expect }
 
+/-- The declared stake reduces to true. Packing should agree with putting
+the deed into a permission local, including rejection of a different stake. -/
+def packDeed (name : String) (stake : KTm) (expect : String) : TraitCase :=
+  let p := loc "h"
+  let ty : Ty := .named "Holder" [] [v "x"]
+  let expected := KTm.app (.lam U (.bound 0)) star
+  { name, structs := [{
+      name := "Holder", indices := ["x"],
+      fields := [("d", .logical (deedOf (v "x") expected))]}],
+    sig := { generic := [("x", .ty (Deeds.asset U))], params := [],
+             needs := [{ name := "k", ty := deedOf (v "x") stake, perm := true }],
+             ret := .owned ty },
+    body := .var "h" ty (.unpack p (.put (.field p "d") "k" (.pack p [] (.ret (.move p) [])))),
+    expect }
+
 /-- `clear p` (RFC 0032, `core.check.clear`): `fn main(..) -> bool`. -/
 def clearCases : List TraitCase :=
   let case_ (name : String) (sig : Sig) (body : S) (expect : String) (statics : List StaticDecl := []) :
@@ -1973,7 +1988,9 @@ def clearCases : List TraitCase :=
   let overwrite (p : Place KTm KTy) (rest : S) : S :=
     .clear p (.assign p (.use (.const (.bool true))) rest)
   let back (x : String) : S := .ret (.copy (loc x)) []
-  [ dependentInit "proof of the initialized sibling" true true false "ok",
+  [ packDeed "pack a deed with a convertible stake" star "ok",
+    packDeed "pack a deed with a different stake" no "core.check.pack",
+    dependentInit "proof of the initialized sibling" true true false "ok",
     dependentInit "proof of another sibling value" true false false "core.check.construct",
     dependentInit "proof before its sibling is initialized" false true false "core.check.construct",
     dependentInit "sibling changed after its proof" true true true "core.check.pack",
