@@ -2363,7 +2363,8 @@ impl Types<'_> {
     /// `ty` is a permission type the core knows: a declared or root one
     /// (`entry_type` reads any other as a logical value).
     pub(super) fn perm_ty(&self, ty: t::TyId) -> bool {
-        matches!(self.d.ty(ty), t::Ty::Adt { path, .. }
+        super::contracts::indexed(self.env, self.d, ty)
+            || matches!(self.d.ty(ty), t::Ty::Adt { path, .. }
             if self.env.perms.contains(self.d.path_of(*path))
                 || root_perm(self.d.path_of(*path)).is_some())
     }
@@ -2451,6 +2452,9 @@ impl Types<'_> {
                 let [carrier] = args[..] else {
                     return unsupported(node, "a deed without its charter");
                 };
+                if indices.len() != 2 {
+                    return unsupported(node, "a deed without its asset and stake");
+                }
                 let mut tms = vec![
                     self.model_type(node, carrier)?,
                     self.charter_witness(node, carrier)?,
@@ -4376,7 +4380,7 @@ impl Types<'_> {
     /// parameters: each type parameter in `Type`, then for each bound
     /// whose trait has logical members its associated types in `Type` and
     /// its witness, at the trait's interface.
-    fn generic_binders(
+    pub(super) fn generic_binders(
         &self,
         node: t::NodeId,
         params: &[t::TyParam],
