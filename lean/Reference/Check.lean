@@ -3556,7 +3556,10 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               unknownArgs n
               return .unknown
         let owner ← match ← nameOf toks[toks.size - 2]! with
-          | .item key => pure (some key)
+          | .item key =>
+            -- The method table is keyed by the type representation, while
+            -- resolution gives us the declaration behind this path.
+            pure (some (if isLang w (.item key) "deed" then "Deed" else key))
           | .selfType => match (← read).sig.owner with
             | some (.adt k _) => pure (some k)
             | _ => pure none

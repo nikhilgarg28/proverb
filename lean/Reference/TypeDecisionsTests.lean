@@ -370,6 +370,21 @@ def run : IO Unit := do
   check "nested nominal bound with evidence" [marker, needs, witness, header] []
   let indexed := node "StructItem" [tok "Ident" "Sample", node "Generics"
     [node "GenericParam" [tok "Ident" "k", node "Bounds" [node "Bound" [ty "Nat"]]]]]
+  -- In an indexed impl a static method may have no dependency on the
+  -- receiver's value index. A mention in the signature must retain it.
+  let sampleImpl := node "ImplItem" [
+    node "Generics" [node "GenericParam" [tok "Ident" "prior", node "Bounds" [node "Bound" [ty "Nat"]]]],
+    node "PathType" [node "PathSeg" [tok "Ident" "Sample"], node "ValueArgs" [path "prior"]],
+    node "ItemList" [
+      node "FnItem" [tok "Ident" "fresh", node "Params" [], node "Ret" [ty "bool"]],
+      node "FnItem" [tok "Ident" "related", node "Params" [], node "Ret" [
+        node "PathType" [node "PathSeg" [tok "Ident" "Sample"], node "ValueArgs" [path "prior"]]]]]]
+  let indexedInput := sourceFile [indexed, sampleImpl]
+  let prior := (List.range indexedInput.src.elems.size).find? fun i =>
+    indexedInput.src.kind i == "Ident" && indexedInput.src.text i == "prior"
+  let indexedWorld := build #[named indexedInput "prior" (.loc prior.get! "generic")]
+  assertThat "retain exactly the referenced receiver index"
+    (indexedWorld.fns.map (fun s => (s.name, s.generics.size, s.unusedIndices)) == #[("fresh", 1, 1), ("related", 1, 0)])
   let indexedTy := node "PathType" [node "PathSeg" [tok "Ident" "Sample", node "GenericArgs" [lit "0"]]]
   let sigOnly := node "FnItem" [tok "Ident" "test", node "Params" [], node "Ret" [indexedTy]]
   let (indexedFiles, _) := checkAll #[sourceFile [indexed, sigOnly]] false
