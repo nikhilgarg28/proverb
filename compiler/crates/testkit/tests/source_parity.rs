@@ -11,12 +11,21 @@ fn source_parity() {
     assert_eq!(inputs.len(), 1459);
     assert!(inputs.windows(2).all(|pair| pair[0].0 < pair[1].0));
     assert_eq!(inputs.iter().filter(|x| x.1 == "ok").count(), 616);
+    // Programs confirmed executable on the old path after the freeze.
+    // Keep the original 616/426 denominators reproducible. A rejection
+    // here is still a migration gap, even if the frozen stages agree.
+    let additional = ["f9834fdf1d24c7b50d8a"]; // nested shared references, M1-82
+    for id in additional {
+        assert!(inputs.iter().any(|i| i.0 == id && i.1 != "ok"));
+    }
     let expected = include_str!("parity/differences.txt");
     let results = proverb_resolve::in_parallel(inputs.len(), 4, |i| {
         let (id, stage, cases, source) = &inputs[i];
         let report = litmus::report(source);
         let result = report.all().next().map(|error| error.rendered.as_str());
-        let difference = match (stage == "ok", &result) {
+        let extra = additional.contains(&id.as_str());
+        let difference = match (stage == "ok" || extra, &result) {
+            (true, Some(_)) if extra => Some(format!("{id} additional_positive_gap")),
             (true, Some(_)) => Some(format!("{id} legacy_only")),
             (false, None) => Some(format!("{id} chapter13_only")),
             _ => None,
@@ -26,7 +35,7 @@ fn source_parity() {
         {
             eprintln!("{line} {cases} {result:?}");
         }
-        let blocker = (stage == "ok")
+        let blocker = (stage == "ok" || extra)
             .then(|| {
                 report
                     .all()
@@ -84,6 +93,17 @@ fn source_parity() {
     }
     let passed = by_test.values().filter(|ok| **ok).count();
     eprintln!("{passed}/426 primary tests accepted unchanged");
+    let recovered = inputs
+        .iter()
+        .zip(&results)
+        .filter(|((id, ..), (difference, _))| {
+            additional.contains(&id.as_str()) && difference.is_none()
+        })
+        .count();
+    eprintln!(
+        "{recovered}/{} additional executable sources accepted",
+        additional.len()
+    );
     let observed = results
         .into_iter()
         .filter_map(|(difference, _)| difference)
