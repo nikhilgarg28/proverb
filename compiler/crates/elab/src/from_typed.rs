@@ -7005,6 +7005,15 @@ impl<'a> Body<'a> {
             t::Stmt::Rewrite { from, .. } => from.node,
         };
         match s {
+            // A diverging initializer produces no binding, even when
+            // the annotation names a proof. Its runtime exits still run.
+            t::Stmt::Let {
+                init: Some(e),
+                els: None,
+                ..
+            } if self.tys.d.ty(e.ty) == &t::Ty::Never => {
+                self.expr_into(e, Dest::Discard)?;
+            }
             t::Stmt::Let {
                 pat,
                 init: Some(e),
