@@ -142,6 +142,8 @@ pub struct Stop {
     pub diagnostic: Option<(crate::from_typed::SourceError, proverb_typed::NodeId)>,
     /// A compiler bug, not a form left for later (P0907).
     pub internal: bool,
+    /// The source node the stop is about, when its declaration is known.
+    pub at: Option<(u32, proverb_typed::NodeId)>,
 }
 
 /// The chapter 13 program of a resolved, type-checked package (checked with
@@ -199,9 +201,9 @@ fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::Typ
                     "Write the lifetime as a generic argument to the call.",
                 ),
                 None => (
-                    900,
+                    crate::codes::NOT_YET.0,
                     SourceMessage::Unsupported(why.what.clone().into()),
-                    "This construct has no Chapter 13 translation yet.",
+                    crate::codes::NOT_YET_HELP,
                 ),
             };
             Stop {
@@ -217,6 +219,7 @@ fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::Typ
                 )),
                 why: why.what,
                 internal: false,
+                at: Some((file, proverb_typed::NodeId(why.node))),
             }
         })?);
     }
@@ -235,6 +238,7 @@ fn std_trees(
             why: format!("the standard library's `{path}`: {}", why.what),
             diagnostic: None,
             internal: false,
+            at: None,
         })?);
     }
     Ok(std)
@@ -246,6 +250,7 @@ fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
         why: e.to_string(),
         diagnostic: e.diagnostic.map(|d| (d, e.node)),
         internal: e.internal,
+        at: e.file.map(|file| (file, e.node)),
     }
 }
 
@@ -1146,7 +1151,7 @@ logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { <T as Bad>::law(n) }
         let st = &mut c::new_store();
         let env = Env::empty(64).source(&own).with(st, &own);
         let error = elaborate_program_with_origins(st, &env, &own).unwrap_err();
-        let diagnostic = error.diagnostic.expect(error.construct);
+        let diagnostic = error.diagnostic.expect(&error.construct);
         assert_eq!(diagnostic.code, 312);
         diagnostic.help
     }

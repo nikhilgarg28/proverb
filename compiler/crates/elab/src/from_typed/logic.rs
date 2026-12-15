@@ -1523,10 +1523,13 @@ impl Types<'_> {
     ) -> R<c::TmTree> {
         let path = self.d.path_of(callee.item);
         let Some(m) = self.env.members.get(path) else {
-            return unsupported(node, "a logical member this stage did not lower");
+            return unsupported(node, "a logical member the compiler could not lower");
         };
         let Some(iface) = self.env.interfaces.get(&m.r#trait) else {
-            return unsupported(node, "a logical member of a trait this stage did not lower");
+            return unsupported(
+                node,
+                "a logical member of a trait the compiler could not lower",
+            );
         };
         Ok(self.member_at(node, m, iface, callee, interface)?.0)
     }
@@ -2152,7 +2155,7 @@ impl Types<'_> {
                         ),
                     });
                 let ty = t_::lower_under(params, &ty).or_else(|_| {
-                    unsupported(node, "a logical type the kernel does not represent")
+                    unsupported(node, "a logical type the proof checker does not represent")
                 })?;
                 Ok(Ctor {
                     name: format!("{name}.{c}"),
@@ -2199,7 +2202,7 @@ impl PartialWitness<'_, '_> {
     ) -> R<c::TmTree> {
         use c::TmTree as T;
         let Some(def) = self.tys.definition(path) else {
-            return unsupported(self.node, "a helper whose proof is not available yet");
+            return unsupported(self.node, "a helper whose proof is not available");
         };
         if def.level != 0
             || !def.holes.is_empty()
@@ -2250,7 +2253,8 @@ impl PartialWitness<'_, '_> {
                     .join(", ");
                 return Err(super::Unsupported {
                     node: self.node,
-                    construct: "a circular logical default",
+                    file: None,
+                    construct: "a circular logical default".into(),
                     diagnostic: Some(super::SourceError {
                         file: self.tys.d.file,
                         code: crate::codes::PROOF_NOT_FOUND.0,
@@ -2847,7 +2851,8 @@ impl Types<'_> {
                 let Some(proof) = super::search::by_compute(&goal) else {
                     return Err(super::Unsupported {
                         node: p.node,
-                        construct: "a proof by compute",
+                        file: None,
+                        construct: "a proof by compute".into(),
                         diagnostic: Some(super::SourceError::cannot_compute(self.d.file)),
                         internal: false,
                     });
@@ -2977,7 +2982,7 @@ impl Types<'_> {
                     s.width_predecessor.is_some(),
                 )
                 .map_or_else(
-                    || unsupported(e.node, "a lemma whose result is not known yet"),
+                    || unsupported(e.node, "a lemma whose result is not known"),
                     Ok,
                 ),
             t::ExprKind::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.1),
@@ -3837,7 +3842,8 @@ impl Types<'_> {
                 };
                 return Err(super::Unsupported {
                     node: at,
-                    construct: "a mismatched proof parameter",
+                    file: None,
+                    construct: "a mismatched proof parameter".into(),
                     diagnostic: Some(super::SourceError {
                         file: self.d.file,
                         code: proverb_types::codes::MISMATCH.0,
@@ -5342,7 +5348,8 @@ impl Types<'_> {
         {
             return Err(super::Unsupported {
                 node,
-                construct: "a circular logical default",
+                file: None,
+                construct: "a circular logical default".into(),
                 diagnostic: Some(super::SourceError {
                     file: self.d.file,
                     code: crate::codes::PROOF_NOT_FOUND.0,

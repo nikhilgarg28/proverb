@@ -4518,7 +4518,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if !self.is_place(place) {
             self.report(Diagnostic::new(
                 codes::NOT_A_PLACE,
-                "a lending scope requires a place",
+                "`lend` and `lend_mut` require a place",
                 place.span(),
                 "this expression does not name a place",
             ));

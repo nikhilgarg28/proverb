@@ -117,7 +117,7 @@ pub fn declaration_errors(
                     item.file,
                     Diagnostic::new(
                         Code(300),
-                        "Chapter 13 cannot yet emit this initializer",
+                        "the compiler cannot yet emit this initializer",
                         item.name_span,
                         "only constants and immutable statics initialized by literals or literal constants are supported",
                     ),

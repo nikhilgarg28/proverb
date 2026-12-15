@@ -47,7 +47,8 @@ impl Types<'_> {
             if !perm || &written.core(st) != actual {
                 return Err(Unsupported {
                     node: local.node,
-                    construct: "a permission binding with different indices",
+                    file: None,
+                    construct: "a permission binding with different indices".into(),
                     internal: false,
                     diagnostic: Some(SourceError {
                         file: self.d.file,
