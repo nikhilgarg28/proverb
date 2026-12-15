@@ -7783,11 +7783,10 @@ fn proof_type_arguments_report_the_universe_gap_without_collapsing_sorts() {
 
 #[test]
 fn a_runtime_type_does_not_satisfy_a_logical_type_parameter() {
-    let (core, diagnostics) = elaborate(
+    let (_, diagnostics) = elaborate(
         "logic fn identity<A: Logical + Copy>(value: A) -> A { value }\nlogic fn bad(value: bool) -> bool { identity<bool>(value) }",
     );
-    assert_eq!(core.diags.len(), 1, "{diagnostics}");
-    assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
+    assert!(diagnostics.contains("P0225"), "{diagnostics}");
     assert!(
         diagnostics.contains("runtime type argument"),
         "{diagnostics}"
