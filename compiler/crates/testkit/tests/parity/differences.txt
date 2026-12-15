@@ -227,7 +227,6 @@ c732149d9e749d46d09c legacy_only
 c7abcdcce418b03739d8 legacy_only
 c8f72993fc5486109edd legacy_only
 c9bf383c983d2dec12a6 legacy_only
-c9d43c0ff0e7e38a7978 chapter13_only
 cc5cb5b8cdaed5e5fb50 legacy_only
 ccf78bde023d975a0255 legacy_only
 cd925dea681dcd66fb19 legacy_only
@@ -256,7 +255,6 @@ ded4b4e64d580d2e78a9 chapter13_only
 e0e4c7c88494857a626e legacy_only
 e24d83f432ed3952bc1a legacy_only
 e2b262ede6937a231532 legacy_only
-e461ae70b9904d49a301 chapter13_only
 e501ea8c065a896a9102 legacy_only
 e5091de0ea136cdb00f1 legacy_only
 e55e947a23c404f8f71c legacy_only

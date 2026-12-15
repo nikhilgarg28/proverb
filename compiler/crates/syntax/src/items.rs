@@ -845,7 +845,7 @@ impl P<'_> {
         }
     }
 
-    /// `A + ?B + !C`
+    /// `A + ?B`
     pub(crate) fn bounds(&mut self) {
         let m = self.open();
         loop {
@@ -857,11 +857,21 @@ impl P<'_> {
         self.close(m, Bounds);
     }
 
-    /// One bound: `A`, `?A` or `!A`.
+    /// One bound: `A` or `?A`.
     pub(crate) fn bound(&mut self) {
         let b = self.open();
-        if !self.eat(Question) {
-            self.eat(Bang);
+        if self.at(Bang) {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a bound cannot require the absence of a trait",
+                    p.tok(0).span(),
+                    "remove `!` for a required trait, or use `?Discard` to allow linear values",
+                )
+            });
+            self.bump();
+        } else {
+            self.eat(Question);
         }
         // the trait of a bound may fix its associated types
         self.bound_args = self.at_any(&[Ident, SelfUpper, ColonColon]);
@@ -938,6 +948,10 @@ impl P<'_> {
                 });
             }
             self.bump();
+            if class {
+                // The obsolete class spelling above has its own diagnostic.
+                self.eat(Bang);
+            }
             self.bounds();
         }
         if self.at(Where) {
