@@ -1954,9 +1954,9 @@ impl<'a> Emit<'a> {
         let mut init = init;
         let proof = match written.filter(|w| w.kind() == K::ProofType) {
             Some(pt)
-                if init
-                    .as_ref()
-                    .is_none_or(|e| matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_))) =>
+                if init.as_ref().is_none_or(|e| {
+                    matches!(self.tys[e.ty.0 as usize], t::Ty::Never | t::Ty::Proof(_))
+                }) =>
             {
                 let ty = self.proof_ty(pt)?;
                 if let Some(e) = init.as_mut().filter(|e| e.kind == t::ExprKind::Hole) {

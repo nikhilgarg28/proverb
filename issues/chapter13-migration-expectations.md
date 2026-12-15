@@ -39,6 +39,7 @@ separately. Add new rows here and append dated changes to the log.
 | M1-16 | A C struct was marked internal during direct Core erasure without a publication map. | a02e953a preserves the checked C layout even without an exported spelling. | Verify all three representation policies for Wire. |
 | M1-17 | Comparing the captured model of a reference to a reference against a number failed based on which side was written first. | 6d5ecdde projects an explicit capture of a runtime struct or enum to its declared model before establishing the other operand's expected type. | Verify the nested reference and unrelated-loan controls. |
 | M1-18 | Ten programs reached checked Core after a return had silently removed a proof, rewrite or logical call from the continuation. | During typed tree emission, reject unreachable evidence at its source site. Check the ten diagnostics, reachable branch evidence and ordinary dead code separately. | Keep the existing unsupported diagnostic pending a decision on checking proofs in unreachable code. |
+| M1-19 | A proof annotation on an initializer returning from both branches prevented translation, even though no value reaches the binding. | Preserve the written proposition and lower the diverging expression for its runtime exits before handling proof or permission bindings. | Verify the nested generic control returns 42 under both profiles and backends. |
 
 ## Loop exits
 
