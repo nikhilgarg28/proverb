@@ -425,3 +425,23 @@ older compiler. Keep the old rejection pending resolution.
   helpers and attributes the error to a source helper reaching the cycle.
   All 30 generic, five mark and 40 execution tests passed in release.
   The eleven remaining assembled charter sources still require work.
+
+### 2026-12-15, PR #242, CI measurements
+
+- [Instruction gate](https://github.com/nikhilgarg28/proverb/actions/runs/49432267629/job/152160425443)
+  at 02c8ca05 against main. Resolution grew from 428,188,634 to
+  471,854,283 instructions (+10.20%). Types grew from 3,948,077,365
+  to 5,098,883,039 (+29.15%). Both exceed the 5% limit. The mixed
+  package repeats the litmus corpus 20 times. Profile repeated lookup
+  and generated comparison implementations on that input before
+  attributing costs. The elaboration workload changed. Do not count
+  its lower result as an offset.
+- The runtime benchmark job timed out on its first object at both
+  86b0ca37 and 02c8ca05. 4e4313c6 charges checked host library setup
+  to a separate command. All kernel builds still have 120 seconds each.
+
+- The [workspace run](https://github.com/nikhilgarg28/proverb/actions/runs/49432267629/job/152160289676)
+  passed 1,365 of 1,375 tests run and skipped four. The new Alive test
+  passed. See M1-13 through M1-17 for follow-up. For the other legacy
+  deed errors, pass both shared arguments by reference so the return
+  obligation is reached, and check the current P0210 wording.
