@@ -170,3 +170,38 @@ fn failed_guards_preserve_the_linear_enum_and_outer_effects() {
     let failures = run_source("guarded-place-transfer", source, 42, &scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+/// A trust declaration provides a contract. It cannot supply executable
+/// code. Preserve the original source and test at the binding boundary.
+#[test]
+fn a_header_contract_still_needs_an_executable_binding() {
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("missing-header-binding");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let (_, stage, _, text) = include_str!("../../testkit/tests/parity/inputs.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
+        .find(|(id, ..)| id == "ded4b4e64d580d2e78a9")
+        .unwrap();
+    assert_eq!(stage, "elab");
+    std::fs::write(scratch.join("main.prvb"), text).unwrap();
+    let output = proverb(&scratch, &["check", "--loose", "main.prvb"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for backend in ["c", "cranelift"] {
+        let output = proverb(
+            &scratch,
+            &["build", "--loose", "--backend", backend, "main.prvb"],
+        );
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{backend}: {error}");
+        assert!(
+            error.contains("P0901")
+                && error.contains("read_sensor")
+                && error.contains("no trusted runtime binding"),
+            "{backend}: {error}"
+        );
+    }
+}
