@@ -6332,7 +6332,13 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
         }
     }
     for d in &p.enums {
-        if d.copy && !d.plain {
+        if d.linear && d.plain {
+            return Err(
+                CoreError::new(Rule::CheckDropDef, "a linear enum cannot be plain")
+                    .in_decl(&d.name),
+            );
+        }
+        if d.copy && (!d.plain || d.linear) {
             return cleanup(&d.name);
         }
     }

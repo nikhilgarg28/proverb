@@ -1009,6 +1009,8 @@ structure EnumDecl where
   /-- Declared with no cleanup: not `!Discard` and no `Drop`. The enum is
   plain when this holds and its payloads' types are plain. -/
   plain : Bool := false
+  /-- The enum itself is declared `!Discard`, independently of its payloads. -/
+  linear : Bool := false
   /-- Declared `Copy` (`types.class.copy`). The enum is Copy when this
   holds and its payloads' types are Copy. -/
   copy : Bool := false
@@ -2442,7 +2444,8 @@ def isDiscardF (P : Program) : Nat → Ty → Bool
       -- (`values.drop.union`): implicitly, only when it is plain
       | none, some d =>
         let σ := (d.typeParams.map (·.name)).zip args
-        if d.union then d.plain && d.variants.all fun v => v.2.all fun u => isPlainF P n (u.subst σ id id)
+        if d.linear then false
+        else if d.union then d.plain && d.variants.all fun v => v.2.all fun u => isPlainF P n (u.subst σ id id)
         else d.drop.isSome || d.variants.all fun v => v.2.all fun u => isDiscardF P n (u.subst σ id id)
       | none, none => false
     | _ => true
@@ -3250,7 +3253,9 @@ def Program.check (P : Program) : Chk Unit := do
     if d.copy && (!d.plain || d.linear) then
       throw { decl := d.name, rule := "core.check.copy", detail := "a type declared Copy has cleanup" }
   for d in P.enums do
-    if d.copy && !d.plain then
+    if d.linear && d.plain then
+      throw { decl := d.name, rule := "core.check.drop-def", detail := "a linear enum cannot be plain" }
+    if d.copy && (!d.plain || d.linear) then
       throw { decl := d.name, rule := "core.check.copy", detail := "a type declared Copy has cleanup" }
   -- A `Drop` implementation's `drop` (`core.check.drop-def`): a function
   -- written `fn drop(self: &mut T)` for the type at its own parameters,

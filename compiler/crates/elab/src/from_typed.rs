@@ -1719,6 +1719,7 @@ fn elaborate_with_reads(
                 type_params: tys.ty_params(st, d.node, &e.type_params)?,
                 variants,
                 plain: !e.linear && !e.drops,
+                linear: e.linear,
                 copy: e.copy,
                 drop: e.drop.map(|f| d.path_of(f).to_string()),
                 union: e.union,
