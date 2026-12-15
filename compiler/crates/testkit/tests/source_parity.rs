@@ -2170,6 +2170,30 @@ fn compound_loop_conditions_migrate_to_written_exits() {
     );
     assert_ne!(stronger, migrated[0]);
     expect_source_error(&stronger, "P0312");
+/// A trait's proof member called through a generic bound states its
+/// declared law at the bound's witness; the law is checked, not assumed
+/// (M1-603).
+#[test]
+fn a_law_called_through_a_bound_proves_only_its_own_statement() {
+    let source = r#"
+use std::logical::ModelOf;
+trait Order {
+    logic fn below(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a));
+}
+fn same<T: Copy + Order>(a: T, b: T) -> T needs(@(T::below(a,b))) { b }
+fn diagonal<T: Copy + Order>(x: T, y: T) -> T {
+    let law = T::refl(x);
+    same<T>(x, x)
+}
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let wrong = source.replace("T::refl(x)", "T::refl(y)");
+    assert_ne!(wrong, source);
+    let report = litmus::report(&wrong);
+    assert!(report.all().any(|e| e.code == "P0312"), "{wrong}");
 }
 
 /// A write through an enum payload lent out by `match &mut p` leaves `p`

@@ -3042,14 +3042,45 @@ impl Types<'_> {
             c::TmTree::Const { name, .. } if self.env.logic_types.contains_key(name) => name,
             _ => path,
         };
-        let mut ty = self.env.logic_types.get(path)?.at(symbolic).clone();
-        for a in spine.iter().rev() {
+        let (mut ty, args) = match self.member_at_bound(path, value) {
+            Some(at_bound) => at_bound,
+            None => (self.env.logic_types.get(path)?.at(symbolic).clone(), spine),
+        };
+        for a in args.iter().rev() {
             let c::TmTree::Pi { body, .. } = ty else {
                 return None;
             };
             ty = super::holes::instantiate(&body, a);
         }
         Some(ty)
+    }
+
+    /// A trait member called through a bound projects its field from the
+    /// bound's interface witness: `Tr.interface.rec params motive arm w
+    /// args..`. The field's type is the motive at the witness, applied to
+    /// the call's arguments (`core.check.trait`). Returns that type and the
+    /// arguments, last first, as `call_result_at` reads a spine.
+    fn member_at_bound(
+        &self,
+        path: &str,
+        value: &c::TmTree,
+    ) -> Option<(c::TmTree, Vec<c::TmTree>)> {
+        let (owner, _) = path.rsplit_once("::")?;
+        let interface = self.env.interfaces.get(owner)?;
+        let (head, _, args) = super::search::spine(value)?;
+        if head.strip_suffix(".rec") != Some(interface.name.as_str()) {
+            return None;
+        }
+        let n = interface.params.len();
+        let (Some(c::TmTree::Lam { body, .. }), Some(witness)) = (args.get(n), args.get(n + 2))
+        else {
+            return None;
+        };
+        let ty = super::holes::instantiate(body, witness);
+        Some((
+            ty,
+            args[n + 3..].iter().rev().map(|a| (*a).clone()).collect(),
+        ))
     }
 
     /// Apply the same scoped substitutions to a written proposition that

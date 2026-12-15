@@ -223,6 +223,8 @@ fn recovered_generic_execution_inputs_return_42() {
         "d624dd9d2c72ddd75ba0", // a generic guarded match runs only its own guard
         "364c72d82a506f3f254d", // a Copy enum matched by value is copied, M1-202 and M1-600
         "2ebb3829f6d9f874e116", // an accessor call does not hold a copied index, M1-601
+        "61ac92ccb1378a8e4bfe", // a trait law called through a bound, M1-603
+        "99cff356d57b716dca24", // likewise, its fact meets a call's requirement
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
@@ -553,6 +555,30 @@ fn shared_deed_fields_leave_the_record_owned() {
     );
     let scratch = &Workspace::new().0;
     let failures = run_source("borrowed-deed", &source, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// The max programs prove each branch's result reflexive by calling the
+/// bound's law, as the migration ledger records: search does not try a
+/// trait's proof members (logic.hole). The frozen inputs stay gaps; this
+/// runs only the reviewed substitution (M1-603).
+#[test]
+fn max_migrations_call_the_reflexivity_law() {
+    let scratch = &Workspace::new().0;
+    let mut failures = Vec::new();
+    for id in [
+        "4d45a71ef2724f757295",
+        "800adab2c6d3c31c6d46",
+        "d3e14d4a7b11496e74fe",
+    ] {
+        let original = frozen_source(id);
+        let migrated = original.replace(
+            "{ b } else { a }",
+            "{ let law = T::refl(b); b } else { let law = T::refl(a); a }",
+        );
+        assert_ne!(migrated, original);
+        failures.extend(run_source(id, &migrated, 42, scratch));
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
