@@ -474,6 +474,10 @@ pub struct Sigs {
     /// contents
     #[serde(skip)]
     pub list_adt: Option<ItemId>,
+    /// std's `Drop` (lang item `drop`): what runs when a value goes out
+    /// of scope (`values.drop`)
+    #[serde(skip)]
+    pub drop_trait: Option<ItemId>,
     /// std's `unreachable(p: @False) -> !` (lang item `unreachable`), the
     /// one run-time function logical code may call
     /// (`logic.unreachable.logic`)
@@ -525,6 +529,17 @@ pub struct Sigs {
 }
 
 impl Sigs {
+    /// A type's implementation of std's `Drop`, if it has one.
+    pub(crate) fn drop_impl(&self, item: ItemId) -> Option<&ImplSig> {
+        let drop = self.drop_trait?;
+        self.impls_of
+            .get(&item)
+            .into_iter()
+            .flatten()
+            .map(|i| &self.impls[i.0 as usize])
+            .find(|imp| matches!(imp.interface, Some((Def::Item(id), _)) if id == drop))
+    }
+
     /// Whether a value of this kind is a logical value (`types.logical`):
     /// a logical primitive, a model `ModelOf<T>` (the `Model` trait's
     /// projection) or a logical struct or enum. A field of such a type
@@ -3139,6 +3154,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     sigs.model_trait = resolved.world.lang_item("model");
     runtime_parameters_in_logic(&mut sigs, done);
     sigs.list_adt = resolved.world.lang_item("list");
+    sigs.drop_trait = resolved.world.lang_item("drop");
     sigs.unreachable = resolved.world.lang_item("unreachable");
     sigs
 }

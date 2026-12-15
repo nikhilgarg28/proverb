@@ -5,6 +5,7 @@
 // `Copy`, `Discard` and `Logical`, the other classes of this module, are
 // declared by `mod.std.builtin` and have no source.
 
+#[attr(Lang { item: "drop" })]
 pub trait Drop {
     fn drop(&mut self);
 }

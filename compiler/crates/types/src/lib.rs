@@ -1442,10 +1442,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             .iter()
             .filter(|(_, _, ty, logical)| !logical && linear(sigs, *ty) == Some(true))
             .collect();
-        let drops =
-            sigs.impls_of.get(&adt.item).into_iter().flatten().find(
-                |i| matches!(&sigs.impls[i.0 as usize].interface, Some((_, n)) if n == "Drop"),
-            );
+        let drops = sigs.drop_impl(adt.item);
         // a `Copy` value is duplicated and dropped freely, so it has no
         // `drop` to run and is never linear (`types.class.copy`)
         if adt.copy && (adt.not_discard || drops.is_some()) {
@@ -1517,8 +1514,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 ));
                 out.push((adt.file, d));
             }
-            (_, true, Some(i)) => {
-                let imp = &sigs.impls[i.0 as usize];
+            (_, true, Some(imp)) => {
                 let at = reader.node(imp.file, imp.node).span();
                 let d = Diagnostic::new(
                     codes::LINEAR_FIELD,

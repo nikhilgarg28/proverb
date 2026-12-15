@@ -804,13 +804,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         {
             return Err("unrepresented data class dependencies".into());
         }
-        if self.sigs.impls_of.get(&id).into_iter().flatten().any(|i| {
-            let imp = &self.sigs.impls[i.0 as usize];
-            imp.interface.as_ref().is_some_and(|(def, _)| {
-                matches!(std_name(Some(*def)), Some(("Drop", _, _)))
-                    || self.reader.std().prelude.get("Drop") == Some(def)
-            })
-        }) {
+        if self.sigs.drop_impl(id).is_some() {
             return Err("unrepresented Drop implementation".into());
         }
         let node = self.reader.node(a.file, self.reader.item(id).node);
@@ -1260,12 +1254,10 @@ pub(crate) fn iteration_item(
     receiver: Ty,
 ) -> Result<Option<(Ty, bool)>> {
     let world = &reader.resolved().world;
-    let standard_trait = |name: &str| -> Result<ItemId> {
+    let standard_trait = |lang: &str| -> Result<ItemId> {
         let id = world
-            .std_module("iter")
-            .and_then(|m| world.module(m).names.get(name))
-            .and_then(|ids| ids.iter().find(|id| sigs.traits.contains_key(id)))
-            .copied()
+            .lang_item(lang)
+            .filter(|id| sigs.traits.contains_key(id))
             .ok_or("missing standard iteration protocol")?;
         if crate::record::derived(1, &sigs.invalid_associated_traits, &id) {
             return Err("invalid iteration protocol".into());
@@ -1299,7 +1291,7 @@ pub(crate) fn iteration_item(
         env.normalize(scope, &member).map(Some)
     }
     let trait_scope = scope.trait_owner.is_some();
-    let iterator = standard_trait("Iterator")?;
+    let iterator = standard_trait("iterator")?;
     let mut builder = Builder::new(reader, sigs, &*store);
     let receiver = builder.encode(receiver, trait_scope)?;
     let context = builder.function_scope(scope, &scope.bounds)?;
@@ -1310,7 +1302,7 @@ pub(crate) fn iteration_item(
         if let Some(item) = project(&mut env, &context, iterator, receiver.clone(), "Item")? {
             (item, false)
         } else {
-            let consume = standard_trait("Consume")?;
+            let consume = standard_trait("consume")?;
             builder.require(Dependency::Trait(consume));
             builder.finish()?;
             let mut env = Environment::new(&builder.program);
