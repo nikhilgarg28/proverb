@@ -210,7 +210,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             seen: vec![],
         }
     }
-    fn function_scope(&mut self, scope: &FnSig, bounds: &[TraitApplication]) -> Result<Scope> {
+    fn parameter_scope(&self, scope: &FnSig) -> Result<Scope> {
         if self
             .reader
             .node(scope.file, scope.node)
@@ -219,15 +219,21 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         {
             return Err("unrepresented function requirements".into());
         }
-        let trait_scope = scope.trait_owner.is_some();
         self.generic_bounds(scope.file, &scope.generics)?;
-        let mut bounds = self.bounds(bounds, trait_scope)?;
-        bounds.extend(self.model_images(&bounds));
-        bounds.extend(self.model_bounds(&scope.generics, trait_scope)?);
         Ok(Scope {
-            parameters: parameters(&scope.generics, trait_scope)?,
-            bounds,
+            parameters: parameters(&scope.generics, scope.trait_owner.is_some())?,
+            bounds: Vec::new(),
         })
+    }
+    fn function_scope(&mut self, scope: &FnSig, bounds: &[TraitApplication]) -> Result<Scope> {
+        let mut context = self.parameter_scope(scope)?;
+        let trait_scope = scope.trait_owner.is_some();
+        context.bounds = self.bounds(bounds, trait_scope)?;
+        context.bounds.extend(self.model_images(&context.bounds));
+        context
+            .bounds
+            .extend(self.model_bounds(&scope.generics, trait_scope)?);
+        Ok(context)
     }
     /// Every type has a model (`logic.model`): a type parameter in scope
     /// implements `Model`, so its projection `<T as Model>::M` is a type.
@@ -1560,10 +1566,14 @@ pub(crate) fn parameter_requirements(
     if actual.is_empty() && generics.is_empty() && required.is_empty() {
         return Ok(CallEvidence::Satisfied(Vec::new(), Vec::new()));
     }
-    // Scalars have intrinsic classes and bare parameters carry their own.
-    // Neither needs nominal trait implementations to establish these facts.
-    let intrinsic_classes_only = required.is_empty()
-        && !actual.is_empty()
+    // Scalar classes are intrinsic and bare parameters carry their own.
+    // Exact bounds on those parameters already supply the dictionaries.
+    // Class checks still run, but need neither projections nor impl search.
+    let direct = required.iter().all(|goal| {
+        matches!(store.kind(goal.receiver), Kind::Param(_))
+            && goal.arguments.is_empty()
+            && scope.bounds.contains(goal)
+    }) && !actual.is_empty()
         && generics.iter().all(|p| p.kind == GenericKind::Type)
         && actual.iter().all(|t| {
             matches!(
@@ -1575,7 +1585,11 @@ pub(crate) fn parameter_requirements(
         let mut b = Builder::new(reader, sigs, store);
         b.generic_bounds(file, generics)?;
         let trait_scope = scope.trait_owner.is_some();
-        let context = b.function_scope(scope, bounds)?;
+        let context = if direct {
+            b.parameter_scope(scope)?
+        } else {
+            b.function_scope(scope, bounds)?
+        };
         let args = actual
             .iter()
             .zip(generics)
@@ -1583,7 +1597,11 @@ pub(crate) fn parameter_requirements(
             .filter(|(_, (_, p))| p.kind == GenericKind::Type)
             .map(|(i, (t, p))| Ok((i, b.encode(*t, trait_scope)?, p)))
             .collect::<Result<Vec<_>>>()?;
-        let goals = b.bounds(required, trait_scope)?;
+        let goals = if direct {
+            vec![]
+        } else {
+            b.bounds(required, trait_scope)?
+        };
         b.finish()?;
         let mut env = Environment::new(&b.program);
         for (i, t, p) in &args {
@@ -1599,6 +1617,12 @@ pub(crate) fn parameter_requirements(
                     return Ok(CallEvidence::Missing(RequirementFailure::Discard(*i)));
                 }
             }
+        }
+        if direct {
+            return Ok(CallEvidence::Satisfied(
+                Vec::new(),
+                required.iter().map(|_| Picked::Bound).collect(),
+            ));
         }
         let mut picked = Vec::with_capacity(goals.len());
         for (i, goal) in goals.iter().enumerate() {
@@ -1621,7 +1645,7 @@ pub(crate) fn parameter_requirements(
             picked,
         ))
     };
-    if intrinsic_classes_only || scope.bounds.is_empty() {
+    if direct || scope.bounds.is_empty() {
         return check(&[]);
     }
     let verdict = check(&scope.bounds);

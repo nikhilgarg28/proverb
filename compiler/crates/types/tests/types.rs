@@ -1575,3 +1575,34 @@ fn replay_relocates_a_named_permission_output_with_its_call() {
         previous = Some(token);
     }
 }
+
+#[test]
+fn forwarding_a_dictionary_preserves_receiver_and_class_requirements() {
+    let source = "
+        trait Marker {}
+        fn take<T: Marker + Copy>(value: &T) {}
+        fn pass<T: Marker + Copy>(value: &T) { take(&value); }
+        fn wrong_receiver<T: Marker, U: Copy>(t: &T, value: &U) { take(&value); }
+        fn missing_copy<T: Marker>(value: &T) { take(&value); }
+        fn drop_value<T: Marker>(value: &T) {}
+        fn missing_discard<T: ?Discard + Marker>(value: &T) { drop_value(&value); }";
+    let r = resolve(PackageSource::from_example(source));
+    assert_eq!(r.errors(), 0, "{}", r.render());
+    for checked in [check(&r, 1), check_with_locals(&r, 4)] {
+        let rendered = checked.render(&r);
+        assert_eq!(checked.errors(), 3, "{rendered}");
+        assert_eq!(
+            checked
+                .files
+                .iter()
+                .flat_map(|f| &f.diags)
+                .filter(|d| d.code == codes::GENERIC_REQUIREMENT)
+                .count(),
+            3,
+            "{rendered}"
+        );
+        for name in ["wrong_receiver", "missing_copy", "missing_discard"] {
+            assert!(rendered.contains(name), "{rendered}");
+        }
+    }
+}
