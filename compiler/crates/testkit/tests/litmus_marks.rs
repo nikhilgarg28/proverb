@@ -75,10 +75,12 @@ fn status(code: &str, line: usize, r: &Report) -> String {
             None => "wrong: reported in the standard library".into(),
         };
     }
-    let not_yet = |code: &str| matches!(code, "P0300" | "P0900");
+    // An unsupported construct and a compiler bug are not the program's
+    // errors: neither answers a mark.
+    let not_yet = |code: &str| code == "P0300";
     let mut there: Vec<&str> = all
         .iter()
-        .filter(|e| e.line == Some(line) && !not_yet(&e.code))
+        .filter(|e| e.line == Some(line) && !not_yet(&e.code) && e.code != "P0907")
         .map(|e| e.code.as_str())
         .collect();
     there.sort();
@@ -104,7 +106,7 @@ fn status(code: &str, line: usize, r: &Report) -> String {
     {
         let what = e
             .message
-            .strip_prefix("the chapter 13 path cannot compile this program yet: ")
+            .strip_prefix("the compiler does not support ")
             .and_then(|m| m.strip_suffix(" yet"))
             .unwrap_or(&e.message);
         return format!("not yet: {what}");
@@ -178,8 +180,7 @@ fn a_status_names_what_stops_the_mark() {
     let at = |code: &str, line: usize| Error {
         code: code.into(),
         line: Some(line),
-        message: "the chapter 13 path cannot compile this program yet: generic functions yet"
-            .into(),
+        message: "the compiler does not support generic functions yet".into(),
         prose: String::new(),
         rendered: String::new(),
     };
@@ -192,12 +193,12 @@ fn a_status_names_what_stops_the_mark() {
     assert_eq!(status("P0310", 5, &front), "wrong: reports P0200");
     assert_eq!(status("P0310", 7, &front), "stopped: P0100 on line 3");
     let elab = Report {
-        elaboration: vec![at("P0900", 2)],
+        elaboration: vec![at("P0300", 2)],
         ..Report::default()
     };
     assert_eq!(status("P0310", 7, &elab), "not yet: generic functions");
     let core = Report {
-        core: Some(at("P0900", 7)),
+        core: Some(at("P0907", 7)),
         ..Report::default()
     };
     assert_eq!(status("P0311", 7, &core), "core rejects");

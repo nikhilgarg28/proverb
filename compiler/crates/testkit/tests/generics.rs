@@ -284,7 +284,7 @@ fn arguments_on_associated_paths_are_not_silently_erased() {
         "trait Family { type Out; } fn bad<T: Family>(x: T<u32>::Out) -> T::Out { x }",
         "trait Family { type Out; fn bad(x: Self<u32>::Out) -> Self::Out { x } }",
     ] {
-        rejected(source, "a type this");
+        rejected(source, "a type the compiler does not check");
     }
 }
 

@@ -3044,9 +3044,10 @@ fn an_unsupported_form_is_reported_at_its_node() {
     let decls = [f];
     let err = elab_program(&env(&decls), &decls).expect_err("unsupported");
     assert_eq!(err.node, node);
+    assert_eq!(err.file, Some(decls[0].file));
     assert_eq!(
         err.to_string(),
-        "an index into this type is not supported yet"
+        "the compiler does not support an index into this type yet"
     );
 }
 
