@@ -111,3 +111,32 @@ fn unused_proof_parameters_still_have_to_match() {
         }
     }
 }
+
+#[test]
+fn final_of_a_mutable_accessor_result_is_known_at_release() {
+    let program = r#"
+        fn view(p: &mut u32) -> (out: &mut u32)
+            gives(@(out === p), @(final!(p) === final!(out))) { p }
+        fn main() -> u32 {
+            let mut n: u32 = 7;
+            { let value = &mut view(&mut n); prove!(value === 7); value = 42; }
+            prove!(n === 42);
+            n
+        }
+    "#;
+    if let Some(error) = litmus::report(program).all().next() {
+        panic!("{}", error.rendered);
+    }
+    for wrong in [
+        program.replace("value === 7", "value === 42"),
+        program.replace("n === 42", "n === 7"),
+        program.replace("final!(out)", "out"),
+    ] {
+        let report = litmus::report(&wrong);
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted {wrong}"));
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
+    }
+}

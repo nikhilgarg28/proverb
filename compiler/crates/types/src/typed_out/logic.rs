@@ -781,6 +781,7 @@ impl<'a> Emit<'a> {
     /// `final!(x)`: the model of what the local `x` holds when its
     /// exclusive borrow ends.
     fn final_value(&mut self, n: Node<'a>) -> R<t::Expr> {
+        self.mentions_final = true;
         let Some(place) = n.children().find(|c| !c.is_token()) else {
             return unsupported(n, "`final!` with no place");
         };

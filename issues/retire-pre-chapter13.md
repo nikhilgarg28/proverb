@@ -445,3 +445,23 @@ older compiler. Keep the old rejection pending resolution.
   passed. See M1-13 through M1-17 for follow-up. For the other legacy
   deed errors, pass both shared arguments by reference so the return
   obligation is reached, and check the current P0210 wording.
+
+### 2026-12-15, PR #242, frozen source replay
+
+- d00607bb froze 1,459 distinct inputs at 8e4faff2. Replay with
+  `cargo test --release -p proverb-testkit --test source_parity`. The
+  oracle includes legacy source fact scopes. See the testkit README for
+  capture limits. Each input retains its original source and outcome.
+- 5d68590e recovered two diverging initializer programs. Of 616 original
+  successes, 349 check unchanged. b178c40a demonstrates six further cases
+  after updating only the built-in spelling. This leaves 261 to reconcile.
+  The 267 raw differences include those six. Keep both counts visible.
+- eef1874d and 56e09ccf restored eleven of the 35 lost rejections. The
+  other 24 still require review. Shared rejection alone does not establish
+  agreement on the cause. Runtime fixtures, diagnostic marks, direct Core
+  checks and removal of legacy consumers remain independent gates.
+- [Runtime benchmark validation](https://github.com/nikhilgarg28/proverb/actions/runs/49454750003)
+  fails on the Fibonacci entry's missing Abort permission. An exported
+  function cannot require that permission. A scratch probe replacing the
+  assertion with a range guard revealed unproved arithmetic in all six
+  kernels. Preserve the input domains and checked arithmetic when migrating.

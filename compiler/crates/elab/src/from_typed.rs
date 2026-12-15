@@ -94,6 +94,14 @@ impl LogicSignature {
     }
 }
 
+/// The two sets of result binders are a single dependency. Moving a
+/// fact between them invalidates callers even if the total stays fixed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GiveCounts {
+    immediate: usize,
+    release: usize,
+}
+
 /// What elaborating one declaration may know of the others: built once
 /// from their headers before any body is elaborated, and frozen.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -130,7 +138,7 @@ pub struct Env {
     logic_types: LayeredMap<String, LogicSignature>,
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
-    pub gives: LayeredMap<String, usize>,
+    pub gives: LayeredMap<String, GiveCounts>,
     /// The functions that are the language item "abort", by path.
     pub abort_fns: LayeredSet<String>,
     /// The accessors, by path: a call of one is a hold
@@ -587,7 +595,14 @@ impl Env {
                         }
                     }
                     if !f.gives.is_empty() {
-                        env.gives.insert(path.to_string(), f.gives.len());
+                        let release = f.gives.iter().filter(|g| g.at_release).count();
+                        env.gives.insert(
+                            path.to_string(),
+                            GiveCounts {
+                                immediate: f.gives.len() - release,
+                                release,
+                            },
+                        );
                     }
                     if f.attrs.erased {
                         steps.push((d, f));
@@ -3150,13 +3165,13 @@ impl<'a> Types<'a> {
 
     // Record absent entries too. Adding the first postcondition changes
     // the number of binders a previously unchanged caller must emit.
-    fn gives_count(&self, path: &str) -> usize {
+    fn gives_count(&self, path: &str) -> GiveCounts {
         if let Some(reads) = self.reads {
             reads
                 .borrow_mut()
                 .insert(live::Read::Gives(path.to_owned()));
         }
-        self.env.gives.get(path).copied().unwrap_or(0)
+        self.env.gives.get(path).copied().unwrap_or_default()
     }
 
     fn proof_patterns(&self, path: &str) -> Option<&'a (Vec<String>, Vec<c::TmTree>)> {
@@ -4435,6 +4450,7 @@ enum Frame {
     /// `release x` (`core.check.release`).
     Release {
         x: String,
+        binds: Vec<String>,
     },
     /// A loop: the rest of the block is its exit.
     Loop {
@@ -4625,15 +4641,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     vec![],
                     chain,
                 ),
-                Frame::Release { x } => (
-                    c::Stmt::Release {
-                        x,
-                        binds: vec![],
-                        rest,
-                    },
-                    vec![],
-                    chain,
-                ),
+                Frame::Release { x, binds } => (c::Stmt::Release { x, binds, rest }, vec![], chain),
                 Frame::LetE { x, ty, value } => {
                     (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
                 }
@@ -5170,6 +5178,8 @@ struct Body<'a> {
     /// The accessor calls held now, innermost last: each is released
     /// once the value read through it is copied out (`elab.accessor-extent`).
     holds: Vec<String>,
+    /// Kept across sibling exit paths, like the accessor hold itself.
+    release_counts: BTreeMap<String, usize>,
     /// The accessor calls an alias names, each with the depth of the block
     /// it is bound in: held to the end of that block and released before
     /// each earlier exit from it (`elab.accessor-extent`), innermost last.
@@ -5492,6 +5502,7 @@ impl<'a> Body<'a> {
             places: f.ret_places.len(),
             holds: vec![],
             alias_holds: vec![],
+            release_counts: BTreeMap::new(),
             exits: BTreeMap::new(),
             tuples: BTreeSet::new(),
             level: 0,
@@ -5716,8 +5727,11 @@ impl<'a> Body<'a> {
         let args = self.args(&args)?;
         largs.extend(self.entries(e.node, needs)?);
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
-        let binds = (0..gives).map(|_| self.fresh("given")).collect();
+        let binds = (0..gives.immediate).map(|_| self.fresh("given")).collect();
         let x = self.fresh(&HELD[1..]);
+        if gives.release != 0 {
+            self.release_counts.insert(x.clone(), gives.release);
+        }
         if self
             .tys
             .env
@@ -5770,7 +5784,7 @@ impl<'a> Body<'a> {
         self.write_at(e.node, p, c::RVal::Use { o });
         while self.holds.len() > depth {
             let h = self.holds.pop().expect("a hold above the depth");
-            self.push(Frame::Release { x: h });
+            self.release_hold(h);
         }
         self.unit_into(dest);
         Ok(())
@@ -5798,7 +5812,7 @@ impl<'a> Body<'a> {
         );
         while self.holds.len() > depth {
             let h = self.holds.pop().expect("a hold above the depth");
-            self.push(Frame::Release { x: h });
+            self.release_hold(h);
         }
         Ok(c::Operand::Copy {
             p: c::Place::Loc { x },
@@ -5821,6 +5835,12 @@ impl<'a> Body<'a> {
         ));
     }
 
+    fn release_hold(&mut self, x: String) {
+        let count = self.release_counts.get(&x).copied().unwrap_or_default();
+        let binds = (0..count).map(|_| self.fresh("given")).collect();
+        self.push(Frame::Release { x, binds });
+    }
+
     fn push(&mut self, f: Frame) {
         match &f {
             Frame::HoldCall { x, largs, .. } => {
@@ -5833,7 +5853,7 @@ impl<'a> Body<'a> {
                     }
                 }
             }
-            Frame::Release { x } => {
+            Frame::Release { x, .. } => {
                 for p in &mut self.seg.flow.perms {
                     p.holds.retain(|(h, _)| h != x);
                 }
@@ -5846,7 +5866,8 @@ impl<'a> Body<'a> {
                     r: c::RVal::Call { binds, .. },
                     ..
                 }
-                | Frame::HoldCall { binds, .. } => {
+                | Frame::HoldCall { binds, .. }
+                | Frame::Release { binds, .. } => {
                     self.scoped_facts.extend(binds.iter().cloned());
                 }
                 _ => {}
@@ -6978,7 +6999,7 @@ impl<'a> Body<'a> {
             }
             self.seg.flow.whole.remove(&x);
             self.seg.flow.open.remove(&x);
-            self.push(Frame::Release { x });
+            self.release_hold(x);
         }
     }
 
@@ -7174,13 +7195,14 @@ impl<'a> Body<'a> {
             finish(self, tail.as_deref())?;
             self.released(held)
         })();
-        // the accessor calls aliases in this block name end here, after
-        // the block's value is read and before its locals end
-        self.release_aliases(level);
-        self.alias_holds.retain(|(l, _)| *l < level);
         self.level -= 1;
         r?;
+        // Close the block's facts before releasing its aliases. Facts
+        // about the values left by the caller become available at this
+        // boundary and belong to the enclosing continuation (fn.accessor.yield).
         self.end_facts(first_fact, result);
+        self.release_aliases(level);
+        self.alias_holds.retain(|(l, _)| *l < level);
         if !self.ended() {
             self.end_to(depth)?;
         }
@@ -7582,7 +7604,7 @@ impl<'a> Body<'a> {
                 self.replace_operand(e, place, p, c::Operand::Copy { p: result }, Dest::Discard)?;
                 while self.holds.len() > depth {
                     let h = self.holds.pop().expect("a hold above the depth");
-                    self.push(Frame::Release { x: h });
+                    self.release_hold(h);
                 }
                 self.unit_into(dest);
                 Ok(())
@@ -9496,7 +9518,7 @@ impl<'a> Body<'a> {
                 // A nested call may consume or produce one.
                 let args = self.args(&args)?;
                 largs.extend(self.entries(e.node, needs)?);
-                let gives = self.tys.gives_count(&target);
+                let gives = self.tys.gives_count(&target).immediate;
                 let mut binds: Vec<_> = (0..gives).map(|_| self.fresh("given")).collect();
                 for (slot, g) in &callee.permissions {
                     let Some(name) = binds.get_mut(*slot) else {
@@ -9871,7 +9893,7 @@ impl<'a> Body<'a> {
                     exclusive: *mode == t::Mode::Mut,
                     p: p.clone(),
                 });
-                self.push(Frame::Release { x });
+                self.release_hold(x);
                 (p, false)
             }
             // An owned `!Discard` struct taken apart by a pattern is taken

@@ -426,6 +426,8 @@ struct Emit<'a> {
     moves: bool,
     /// inside logical code: expressions are terms and propositions
     logic: bool,
+    /// Set by a checked final-place read during the current contract entry.
+    mentions_final: bool,
     /// The call of `f(..) # (..)` being emitted, with what is written for
     /// each entry of its `needs`.
     givens: Option<(u32, Vec<Option<Node<'a>>>)>,
@@ -550,6 +552,7 @@ impl<'a> Emit<'a> {
             local_index: HashMap::new(),
             moves: false,
             logic: false,
+            mentions_final: false,
             givens: None,
             loop_binds: None,
             loops: Vec::new(),
@@ -1128,11 +1131,16 @@ impl<'a> Emit<'a> {
     fn gives(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<Vec<t::Give>> {
         let mut out = Vec::new();
         for entry in crate::items::contract_entries(decl, K::Gives) {
+            self.mentions_final = false;
             let (local, mode, ty) = self.contract_entry(entry, f)?;
             if mode != t::Mode::Val {
                 return unsupported(entry, "a borrowed entry in `gives`");
             }
-            out.push(t::Give { local, ty });
+            out.push(t::Give {
+                local,
+                ty,
+                at_release: f.ret_mode != Mode::Val && self.mentions_final,
+            });
         }
         Ok(out)
     }
@@ -1605,7 +1613,14 @@ impl<'a> Emit<'a> {
             } else {
                 self.declare(n, "_", ty, false)
             };
-            permissions.push((g.position, t::Give { local, ty }));
+            permissions.push((
+                g.position,
+                t::Give {
+                    local,
+                    ty,
+                    at_release: false,
+                },
+            ));
         }
         Ok((
             sig,

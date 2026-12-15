@@ -422,7 +422,7 @@ mod tests {
         let initial = st.len();
         let env = Env::of(&mut st, 64, &decls);
         let header = st.len();
-        assert_eq!(env.gives["example::value"], 1);
+        assert_eq!(env.gives["example::value"].immediate, 1);
         let (_, patterns) = &env.fn_proofs["example::value"];
         assert_eq!(patterns.len(), 1);
         let Elaborated::Fn(item) = elaborate(&mut st, &env, &decls[0]).unwrap() else {
