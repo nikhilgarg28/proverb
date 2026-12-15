@@ -857,3 +857,20 @@ The Lean build-time tests and all 41 model executables passed locally
 in batches of at most four linked executables to limit disk usage.
 This covers the lookup and comparison work. It does not establish
 agreement of the source references or close the generic omissions.
+
+### 2026-12-15, PR #242, forwarding declared evidence
+
+M1-56 recovers 3,298 type comparisons per width across the same 889
+programs. The new totals are 49,138 compared types and 151 generic
+requirement omissions (previously 272). Keep all nine disagreements
+visible. The newly reached `litmus/logic-fn/create-is-not-a-term.reject.prvb`
+has an unknown result for `Deed::create(v, ok)` in Lean and a pair of
+asset and deed in Rust. This comparison concerns intermediate types,
+separate from whether the source is rejected.
+
+M1-57 left both widths' comparison output byte-identical to M1-56.
+Repeating the mixed package profile above on 63b1cd30d and with the
+Rust change reduced type checking from 5,176,139,244 to 4,143,554,358
+instructions (19.95%). Both runs counted 1,620 errors. Inclusive cost of
+`parameter_requirements` fell from 2,503,486,270 to 1,476,531,108.
+This measures the change locally. CI compares the branch with main.
