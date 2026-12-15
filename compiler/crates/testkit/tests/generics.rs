@@ -632,3 +632,15 @@ fn owned_alive_must_be_consumed_or_returned_but_a_loan_can_end() {
         accepted(&source.replace(" {}", " gives(Alive(k)) {}"));
     }
 }
+
+#[test]
+fn a_model_capture_requires_a_place_before_elaboration() {
+    let report = proverb_testkit::litmus::report(
+        "fn temporary(x: u32) -> (r: u32) gives(@(r === model!(x + 0))) { x }",
+    );
+    assert_eq!(report.front_end.len(), 1);
+    let error = &report.front_end[0];
+    assert_eq!(error.code, "P0220", "{}", error.rendered);
+    assert_eq!(error.line, Some(1));
+    assert!(error.message.contains("place"));
+}
