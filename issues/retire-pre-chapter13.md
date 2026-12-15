@@ -1117,3 +1117,25 @@ separately. Source checking exercises those helpers. All four driver
 acceptance tests, twelve runtime tests and 32 source comparisons passed.
 The CI model and instruction gates passed on baea2b77f. The new commits
 still need their own checks. Keep legacy retirement open.
+
+### 2026-12-15, PR #242, ordinary permission arguments
+
+M1-93 and M1-94 move primitive permission parameters into the same checked
+slots as explicit requirements. The original 28 first failures reporting a
+permission type now split into five accepted programs, three still stopped
+on permission types, eight on proof results and eleven on logical reads.
+The remaining input 7f29c8 requires an Abort permission (P0224). The separate driver acceptance
+list loses type-numeric/permission-field without changing its source.
+
+The 1,459 inputs now give 248/426 primary owners, with logical at 165/277
+and generic execution at 4/55. Of 616 unchanged positives 367 check. The
+249 remaining gaps include 50 source decisions or migrations. The five
+recovered cases include two without a source main. In particular 283b29
+still needs an execution adapter for owned Alive, as the old Rust test
+injected mint and redeem operations. This result counts checking only.
+
+8d1ce2a98 passed the CI instruction gate. On the new changes, the local
+four driver acceptance tests, twelve runtime tests, 34 source comparisons,
+14 type decisions and seven typed export tests passed. The three restored
+runnable inputs (8d6aca, dd4c2f, e5a029) each returned 42 on C and
+Cranelift in dev and release. Clippy and the PR scope check passed.
