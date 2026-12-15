@@ -505,3 +505,58 @@ fn spelling_suggestions_count_characters_on_both_sides() {
         );
     }
 }
+
+#[test]
+fn comparison_macro_follows_a_renamed_language_item() {
+    use proverb_syntax::Kind;
+    let mut sources = PackageSource::from_example(
+        "use std::cmp::Same as Equal;
+         trait Marker {}
+         #[derive(Equal)] struct Pair<T: Marker // keep the bound
+             = u32> { first: T, second: T }",
+    );
+    sources.insert(
+        0,
+        PackageSource {
+            name: "std".into(),
+            standard: true,
+            shown_under: String::new(),
+            files: vec![(
+                "cmp/cmp.prvb".into(),
+                r#"#[attr(Lang { item: "cmp.partial_eq" })]
+               pub trait Same { fn eq(&self, other: &Self) -> bool; }"#
+                    .into(),
+            )],
+        },
+    );
+    let resolved = resolve(sources);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let file = resolved
+        .world
+        .files
+        .iter()
+        .find(|f| f.comparison_start.is_some())
+        .unwrap();
+    let item = file.parsed.tree.root().child(Kind::ImplItem).unwrap();
+    let parameter = item
+        .child(Kind::Generics)
+        .unwrap()
+        .child(Kind::GenericParam)
+        .unwrap();
+    assert!(parameter.child(Kind::Eq).is_none());
+    assert_eq!(
+        parameter
+            .child(Kind::Bounds)
+            .unwrap()
+            .children()
+            .filter(|c| c.kind() == Kind::Bound)
+            .count(),
+        2
+    );
+    let method = item
+        .child(Kind::ItemList)
+        .unwrap()
+        .child(Kind::FnItem)
+        .unwrap();
+    assert_eq!(method.child(Kind::Ident).unwrap().text(&file.text), "eq");
+}
