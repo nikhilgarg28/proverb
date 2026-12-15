@@ -13,6 +13,7 @@ mod by;
 pub(crate) use by::builtin_len;
 pub(crate) mod chain;
 mod patterns;
+mod type_applications;
 mod unused;
 pub(crate) mod usefulness;
 use crate::items::{
@@ -777,10 +778,14 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     // a logic fn's body is logical code (`logic.fn`)
     let logic = f.logic && !f.permission_step;
     let names = |tok: u32| cx.reader.def(f.file, tok);
-    if written.is_none() && !has_propositions(decl, &names) {
-        return FnResult::default();
-    }
     let mut fcx = Fcx::new(cx, f);
+    fcx.signature_arguments();
+    if !fcx.diags.is_empty() || (written.is_none() && !has_propositions(decl, &names)) {
+        return FnResult {
+            diags: fcx.diags,
+            ..FnResult::default()
+        };
+    }
     fcx.params(decl);
     fcx.signature(decl);
     fcx.signature_unfolds = fcx.unfolds.len();
