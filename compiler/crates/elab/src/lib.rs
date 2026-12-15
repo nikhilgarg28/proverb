@@ -27,7 +27,7 @@ mod source_std;
 
 use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
 use proverb_resolve::{FileId, ItemId, Resolved};
-use proverb_syntax::{Diagnostic, Kind as SyntaxKind, Source};
+use proverb_syntax::{Diagnostic, Kind as SyntaxKind};
 use proverb_types::replay::{Reuse, SourceCache};
 use proverb_types::ty::FastMap;
 use proverb_types::{AdtKind, Checked, FnId, Kind};
@@ -73,10 +73,7 @@ impl Elaborated {
         let mut out = String::new();
         for (file, d) in &self.diags {
             let f = resolved.world.file(*file);
-            out.push_str(&proverb_syntax::render_text(
-                &Source::new(&f.path, &f.text),
-                d,
-            ));
+            out.push_str(&proverb_syntax::render_text(&f.source(), d));
             out.push('\n');
         }
         out

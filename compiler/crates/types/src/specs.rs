@@ -14,7 +14,7 @@ use crate::codes;
 use crate::items::{FnId, FnSig, ImplId, Reader, Sigs};
 use crate::ty::{Kind, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemId, Resolved};
-use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
+use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 use std::collections::HashMap;
 
 /// Fold each restating `impl` block into the `impl` its spec declares, and
@@ -409,11 +409,7 @@ impl<'a, 'r> Compare<'a, 'r> {
             d.also(spec.name_span, "the spec's declaration")
         } else {
             let f = self.reader.unrecorded().world.file(spec.file);
-            d.related(
-                &Source::new(&f.path, &f.text),
-                spec.name_span,
-                "the spec's declaration",
-            )
+            d.related(&f.source(), spec.name_span, "the spec's declaration")
         })
     }
 
@@ -774,7 +770,7 @@ fn fields(reader: &Reader<'_>, sigs: &mut Sigs, diags: &mut Vec<(FileId, Diagnos
                 d.also(at, label)
             } else {
                 let f = world.file(spec_file);
-                d.related(&Source::new(&f.path, &f.text), at, label)
+                d.related(&f.source(), at, label)
             }
         };
         // the same generic parameters, classes, bounds and defaults

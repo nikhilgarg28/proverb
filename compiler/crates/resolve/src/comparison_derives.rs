@@ -2,7 +2,7 @@
 //! selected module tree, so disabled items stay disabled and the indices
 //! of handwritten declarations and their source spans are unchanged.
 use crate::{Def, FileId, World};
-use proverb_syntax::{Kind as K, expansion::Tokens, quote};
+use proverb_syntax::{Expansion, Kind as K, Origin, Span, expansion::Tokens, quote};
 
 mod template;
 use template::Declaration;
@@ -27,6 +27,9 @@ pub(super) fn expand(world: &mut World, done: usize) {
         let mut expanded = vec![];
         let mut output = Tokens::default();
         let mut names = None;
+        // (generated range in `output` or `suffix`, request, what)
+        let mut imported: Vec<(u32, u32, Span, String)> = vec![];
+        let mut generated: Vec<(u32, u32, Span, String)> = vec![];
         for decl in file
             .parsed
             .tree
@@ -39,7 +42,7 @@ pub(super) fn expand(world: &mut World, done: usize) {
             };
             let mut imports = std::collections::BTreeMap::new();
             let mut direct = Vec::new();
-            let mut model = Vec::new();
+            let mut model: Vec<(&'static str, Span)> = Vec::new();
             for attr in decl.children().filter(|n| n.kind() == K::Attr) {
                 let words = attr.children().map(|c| c.text(text)).collect::<Vec<_>>();
                 if let [
@@ -59,7 +62,7 @@ pub(super) fn expand(world: &mut World, done: usize) {
                         if let [name] = arg
                             && let Some(key) = model_relation(world, name)
                         {
-                            model.push(key);
+                            model.push((key, attr.span()));
                         }
                     }
                 }
@@ -97,7 +100,7 @@ pub(super) fn expand(world: &mut World, done: usize) {
                                 && nested.peek().is_some();
                             for bound in nested {
                                 match model_relation(world, bound.text(text)) {
-                                    Some(r) => model.push(r),
+                                    Some(r) => model.push((r, b.span())),
                                     None => complete = false,
                                 }
                             }
@@ -111,7 +114,7 @@ pub(super) fn expand(world: &mut World, done: usize) {
                             .into_iter()
                             .find(|key| world.is_lang(id, key))
                     }) {
-                        direct.push((relation, Tokens::capture(path, text)));
+                        direct.push((relation, Tokens::capture(path, text), id, b.span()));
                         if b.child(K::DeriveArgs).is_none() {
                             expanded.push(b.index());
                         }
@@ -134,10 +137,24 @@ pub(super) fn expand(world: &mut World, done: usize) {
                 prefix.push('X');
             }
             let receiver = input.receiver();
-            for (relation, path) in direct {
-                suffix.splice(&input.expand(relation, &path, &receiver, &path));
+            let mut generate = |suffix: &mut Tokens, item: Tokens, at: Span, what: String| {
+                let start = suffix.text_len();
+                suffix.splice(&item);
+                generated.push((start, suffix.text_len(), at, what));
+            };
+            let first = direct
+                .first()
+                .map(|d| d.3)
+                .or_else(|| model.first().map(|m| m.1));
+            for (relation, path, id, at) in direct {
+                let what = format!(
+                    "the `{}` implementation derived for `{name}`",
+                    world.item(id).name
+                );
+                let item = input.expand(relation, &path, &receiver, &path);
+                generate(&mut suffix, item, at, what);
             }
-            for relation in model {
+            for (relation, at) in model {
                 let Some(trait_id) = world.lang_item(relation) else {
                     continue;
                 };
@@ -159,18 +176,44 @@ pub(super) fn expand(world: &mut World, done: usize) {
                     };
                     import(world, id, &prefix, &mut imports)
                 };
-                suffix.splice(&input.expand(relation, &path, &target, &bound));
+                let what = format!(
+                    "the `{}` implementation derived for the model of `{name}`",
+                    world.item(trait_id).name
+                );
+                let item = input.expand(relation, &path, &target, &bound);
+                generate(&mut suffix, item, at, what);
             }
+            let start = output.text_len();
             for item in imports.values() {
                 output.splice(item);
+            }
+            if let Some(at) = first
+                && output.text_len() > start
+            {
+                let what = format!("the implementations derived for `{name}`");
+                imported.push((start, output.text_len(), at, what));
             }
         }
         if suffix.is_empty() {
             continue;
         }
+        let base = output.text_len();
         output.splice(&suffix);
         let file = &mut world.files[i];
-        let start = file.parsed.tree.len() as u32;
+        let written = file.text.len() as u32;
+        let origins = imported
+            .into_iter()
+            .chain(
+                generated
+                    .into_iter()
+                    .map(|(s, e, at, what)| (s + base, e + base, at, what)),
+            )
+            .map(|(s, e, at, what)| Origin {
+                generated: Span::new(written + s, written + e),
+                at,
+                what,
+            })
+            .collect();
         if output
             .append_items(&mut file.parsed.tree, &mut file.text)
             .is_err()
@@ -184,7 +227,7 @@ pub(super) fn expand(world: &mut World, done: usize) {
             continue;
         }
         file.expanded_derives = expanded.into_boxed_slice();
-        file.comparison_start = Some(start);
+        file.expansion = Some(Expansion { written, origins });
     }
 }
 

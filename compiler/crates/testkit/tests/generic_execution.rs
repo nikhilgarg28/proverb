@@ -730,10 +730,7 @@ fn shared_reference_reads_export_the_captured_value_model() {
     let (resolved, lowered) = compile(&wrong);
     let (file, diagnostic) = proverb_elab::check_core(&resolved, &lowered).unwrap();
     let found = resolved.world.file(file);
-    let rendered = proverb_syntax::render_text(
-        &proverb_syntax::Source::new(&found.path, &found.text),
-        &diagnostic,
-    );
+    let rendered = proverb_syntax::render_text(&found.source(), &diagnostic);
     assert!(
         rendered.contains("P0312") && rendered.contains("model!(unrelated)"),
         "{rendered}"

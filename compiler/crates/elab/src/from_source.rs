@@ -272,7 +272,7 @@ pub fn std_library(
     let env = Env::of(st, pointer_width, &std);
     let render = |(file, diagnostic): (u32, proverb_syntax::Diagnostic)| {
         let f = &resolved.world.files[file as usize];
-        let source = proverb_syntax::Source::new(&f.path, &f.text);
+        let source = f.source();
         proverb_syntax::render_text(&source, &diagnostic)
     };
     let (program, origins) = elaborate_program_with_origins(st, &env, &std).map_err(|e| {

@@ -17,6 +17,12 @@ impl Tokens {
         self.tokens.is_empty()
     }
 
+    /// The length of the text the tokens are spelled in, separators
+    /// included: where the next splice starts.
+    pub fn text_len(&self) -> u32 {
+        self.spellings.len() as u32
+    }
+
     fn push(&mut self, kind: Kind, spelling: &str, joint: bool) {
         if !joint {
             self.spellings.push(' ');
