@@ -6169,11 +6169,18 @@ impl<'a> Body<'a> {
         if self.drop_impl(ty).is_some() {
             return self.drop_call(p, ty);
         }
-        // A whole explicitly linear struct needs a source consumption.
+        // A whole explicitly linear struct or enum needs a source consumption.
         // Automatically unpacking its fields cannot discharge the outer
         // obligation, even if all the fields are plain.
         if let c::Ty::Named { name, .. } = ty
-            && self.linear_struct_named(name)
+            && (self.linear_struct_named(name)
+                || self
+                    .tys
+                    .env
+                    .adts
+                    .1
+                    .iter()
+                    .any(|e| e.name == *name && e.linear))
         {
             return Err(Unsupported {
                 node: self.at,
@@ -6209,22 +6216,7 @@ impl<'a> Body<'a> {
                     );
                     return self.end(&x);
                 }
-                let e = self
-                    .tys
-                    .env
-                    .adts
-                    .1
-                    .iter()
-                    .find(|e| e.name == *name)
-                    .cloned();
-                let e = e.expect("the enum is declared");
-                let sigma: Vec<(String, c::Ty)> = e
-                    .type_params
-                    .iter()
-                    .map(|q| q.name.clone())
-                    .zip(args.iter().cloned())
-                    .collect();
-                self.drop_enum(p, &e, &sigma)
+                self.consume_enum(p, name, args)
             }
             c::Ty::Named { .. } => {
                 self.push(Frame::Unpack { p: p.clone() });
@@ -6551,11 +6543,30 @@ impl<'a> Body<'a> {
         }
     }
 
-    /// The drop of an enum value in `p` (`elab.table`, RFC 0034): a `case`
+    /// Take the enum apart and end its remaining payloads. A linear enum
+    /// requires a successful by-value pattern before we may do this.
+    fn consume_enum(&mut self, p: c::Place, name: &str, args: &[c::Ty]) -> R<()> {
+        let e = self.tys.env.adts.1.iter().find(|e| e.name == name).cloned();
+        let e = e.expect("the enum is declared");
+        let sigma: Vec<(String, c::Ty)> = e
+            .type_params
+            .iter()
+            .map(|q| q.name.clone())
+            .zip(args.iter().cloned())
+            .collect();
+        self.consume_variants(p, &e, &sigma)
+    }
+
+    /// The consumption of an enum value in `p` (`elab.table`, RFC 0034): a `case`
     /// that moves it in every arm, each arm binding the variant's whole
     /// runtime payload and dropping it as its locals end, then a join where
     /// the rest of the block goes on.
-    fn drop_enum(&mut self, p: c::Place, e: &c::EnumDecl, sigma: &[(String, c::Ty)]) -> R<()> {
+    fn consume_variants(
+        &mut self,
+        p: c::Place,
+        e: &c::EnumDecl,
+        sigma: &[(String, c::Ty)],
+    ) -> R<()> {
         let j = self.fresh("j");
         let h = self.fresh("h");
         let base = self.seg.flow.clone();
@@ -9651,6 +9662,9 @@ struct Row<'e> {
 /// An arm of a decision tree: the pattern it was written with, its guard,
 /// and what it runs once it matches.
 struct ArmRef<'e> {
+    /// An owned linear enum whose Copy bindings were provisional until
+    /// this arm won. A failed guard still has the original place.
+    commit: Option<&'e t::Expr>,
     node: t::NodeId,
     pat: Option<&'e t::Pat>,
     guard: Option<&'e t::Expr>,
@@ -9758,10 +9772,21 @@ impl<'a> Body<'a> {
             self.end_with(stmt, vec![]);
             return Ok(());
         }
+        // A payload can be Copy even when its parent is linear. Only
+        // a by-value source match may consume that parent. For guarded
+        // patterns, test the borrowed place and commit at the winning
+        // leaf so failure can still pass the parent to a fallback arm.
+        let linear = matches!(scrutinee.kind, t::ExprKind::Local(_))
+            && matches!(&place, c::Place::Loc { x } if self.owned.contains_key(x))
+            && matches!(self.tys.d.ty(scrutinee.ty), t::Ty::Adt { path, .. }
+                if self.tys.env.adts.1.iter().any(|e| e.linear && e.name == self.tys.d.path_of(*path)));
+        let guarded = linear && arms.iter().any(|a| a.guard.is_some());
+        let by_value = by_value || (linear && !guarded);
         let refs: Vec<ArmRef> = arms
             .iter()
             .zip(names)
             .map(|(a, name)| ArmRef {
+                commit: (guarded && !pat_locals(&a.pat).is_empty()).then_some(scrutinee),
                 node: a.pat.node,
                 pat: Some(&a.pat),
                 guard: a.guard.as_ref(),
@@ -10321,6 +10346,7 @@ impl<'a> Body<'a> {
                 }
                 let arms = [
                     ArmRef {
+                        commit: None,
                         node: pat.node,
                         pat: Some(pat),
                         guard: None,
@@ -10328,6 +10354,7 @@ impl<'a> Body<'a> {
                         name: None,
                     },
                     ArmRef {
+                        commit: None,
                         node: pat.node,
                         pat: None,
                         guard: None,
@@ -10514,6 +10541,7 @@ impl<'a> Body<'a> {
         let depth = scope.len();
         let jk = self.fresh("j");
         let mut arms = vec![ArmRef {
+            commit: None,
             node: pat.node,
             pat: Some(pat),
             guard: None,
@@ -10534,6 +10562,7 @@ impl<'a> Body<'a> {
         }];
         if let Some(b) = els {
             arms.push(ArmRef {
+                commit: None,
                 node: b.node,
                 pat: None,
                 guard: None,
@@ -11166,6 +11195,14 @@ impl<'a> Body<'a> {
         }
         self.at = at;
         let go = |fx: &mut Self, arrivals: &mut Vec<(String, Flow)>| -> R<()> {
+            if let Some(subject) = arm.commit {
+                let p = fx.place(subject)?;
+                let c::Ty::Named { name, args, .. } = fx.ty(subject)? else {
+                    return unsupported(subject.node, "a guard on a non-enum subject");
+                };
+                fx.moved(subject.node, &p)?;
+                fx.consume_enum(p, &name, &args)?;
+            }
             match &exits[row.arm] {
                 ArmExit::Inline => {
                     let outer = fx.match_depths.last().copied().unwrap_or(depth);

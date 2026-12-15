@@ -162,3 +162,11 @@ fn mutable_final_spelling_migrations() {
     assert_eq!(count, 6);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+#[test]
+fn failed_guards_preserve_the_linear_enum_and_outer_effects() {
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-migration");
+    let source = include_str!("../../elab/tests/guarded-place-transfer.prvb");
+    let failures = run_source("guarded-place-transfer", source, 42, &scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
