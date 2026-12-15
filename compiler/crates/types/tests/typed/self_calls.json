@@ -844,7 +844,8 @@
           ],
           "default": null,
           "maybe_linear": true,
-          "copy": false
+          "copy": false,
+          "logical": true
         }
       ],
       "generic": [],
@@ -1063,7 +1064,8 @@
           ],
           "default": null,
           "maybe_linear": true,
-          "copy": false
+          "copy": false,
+          "logical": true
         }
       ],
       "generic": [],

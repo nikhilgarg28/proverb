@@ -2649,7 +2649,10 @@ impl Types<'_> {
                 if self.logical_value(e.ty) {
                     return self.snapshot(e, s);
                 }
-                unsupported(e.node, "a run-time value in logic outside `Model`")
+                // A run-time local read in logic is observed through its
+                // model (`types.logical.model`, decision 4); the typed tree
+                // does not wrap such a read.
+                self.model(e, s)
             }
             K::Model(inner) => self.model(inner, s),
             K::Snap(inner) => self.snap(e, inner, s),
