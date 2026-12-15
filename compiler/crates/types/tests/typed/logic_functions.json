@@ -68,12 +68,6 @@
     },
     {
       "proof": 5
-    },
-    {
-      "proof": 6
-    },
-    {
-      "proof": 7
     }
   ],
   "terms": [
@@ -203,12 +197,6 @@
       }
     },
     {
-      "node": 126,
-      "ty": 1,
-      "role": "prop",
-      "kind": "hole"
-    },
-    {
       "node": 151,
       "ty": 1,
       "role": "prop",
@@ -245,12 +233,6 @@
           ]
         }
       }
-    },
-    {
-      "node": 159,
-      "ty": 1,
-      "role": "prop",
-      "kind": "hole"
     },
     {
       "node": 112,
@@ -328,18 +310,18 @@
         },
         {
           "name": "h",
-          "ty": 8,
+          "ty": 7,
           "mutable": false,
           "node": 152
         }
       ],
       "body": {
         "node": 109,
-        "ty": 10,
+        "ty": 8,
         "stmts": [],
         "tail": {
           "node": 112,
-          "ty": 10,
+          "ty": 8,
           "role": "runtime",
           "kind": {
             "match": {
@@ -366,7 +348,7 @@
                   "guard": null,
                   "body": {
                     "node": 126,
-                    "ty": 7,
+                    "ty": 3,
                     "role": "runtime",
                     "kind": {
                       "block": {
@@ -432,7 +414,7 @@
                   "guard": null,
                   "body": {
                     "node": 159,
-                    "ty": 9,
+                    "ty": 4,
                     "role": "runtime",
                     "kind": {
                       "block": {
@@ -462,7 +444,7 @@
                               },
                               "proof": {
                                 "node": 174,
-                                "ty": 8,
+                                "ty": 7,
                                 "role": "proof",
                                 "kind": {
                                   "local": 5
