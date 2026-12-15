@@ -392,6 +392,7 @@ impl StepBody<'_, '_> {
     /// arguments, in order.
     fn call(&mut self, e: &t::Expr, binds: Vec<Option<t::LocalId>>) -> R<Vec<c::LArg>> {
         let (call, given) = Call {
+            places: Default::default(),
             level: 0,
             tys: self.tys,
             st: self.st,
@@ -412,6 +413,7 @@ impl StepBody<'_, '_> {
 /// A step has the same arguments and results in a runtime function as
 /// in another step. Keep the caller's control flow outside this operation.
 struct Call<'t, 'a> {
+    places: std::collections::BTreeMap<usize, (c::Place, c::LogicalTy)>,
     level: usize,
     tys: &'t Types<'a>,
     st: &'t mut Store,
@@ -431,6 +433,53 @@ impl Call<'_, '_> {
             self.lets,
             e,
         )
+    }
+
+    /// Both kinds of permission supply indices to the same inference
+    /// below. Only the permission context can transfer ownership.
+    fn permission_argument(
+        &mut self,
+        index: usize,
+        a: &t::Expr,
+        mode: c::Mode,
+    ) -> R<(c::LArg, c::LogicalTy)> {
+        if let Some((p, ty)) = self.places.remove(&index) {
+            if mode != c::Mode::Shr {
+                return Err(self.tys.missing_permission(a.node));
+            }
+            return Ok((
+                c::LArg::Place {
+                    p,
+                    exclusive: false,
+                },
+                ty,
+            ));
+        }
+        let Some(l) = read_local(a) else {
+            return unsupported(a.node, "a permission argument without a binding or place");
+        };
+        let held = if mode == c::Mode::Val {
+            PermissionInput::take(self.perms, l)
+        } else {
+            let loan = if mode == c::Mode::Shr {
+                t::Mode::Shr
+            } else {
+                t::Mode::Mut
+            };
+            self.perms
+                .iter()
+                .find(|p| p.local == l && !p.pinned && p.can_pass(self.locals, loan))
+                .cloned()
+        };
+        let Some(PermissionInput {
+            name: k,
+            core: Some(ty),
+            ..
+        }) = held
+        else {
+            return Err(self.tys.missing_permission(a.node));
+        };
+        Ok((c::LArg::Perm { k, mode }, ty))
     }
 
     fn lower(&mut self, e: &t::Expr, binds: Vec<Option<t::LocalId>>) -> R<(c::RVal, Vec<c::LArg>)> {
@@ -474,7 +523,7 @@ impl Call<'_, '_> {
         };
         // the logical values passed, and the deeds and proofs, in order
         let mut largs: Vec<Option<c::LArg>> = vec![None; step.sig.needs.len()];
-        for (a, slot) in args.iter().zip(&step.params) {
+        for (index, (a, slot)) in args.iter().zip(&step.params).enumerate() {
             match slot {
                 Slot::Generic(x) => {
                     let v = self.term(a)?;
@@ -485,36 +534,7 @@ impl Call<'_, '_> {
                 Slot::Need(i) => {
                     let need = &step.sig.needs[*i];
                     if need.perm {
-                        let Some(l) = read_local(a) else {
-                            return unsupported(a.node, "a deed passed that is not a local");
-                        };
-                        let held = if need.mode == c::Mode::Val {
-                            PermissionInput::take(self.perms, l)
-                        } else {
-                            self.perms
-                                .iter()
-                                .find(|p| {
-                                    p.local == l
-                                        && !p.pinned
-                                        && p.can_pass(
-                                            self.locals,
-                                            if need.mode == c::Mode::Shr {
-                                                t::Mode::Shr
-                                            } else {
-                                                t::Mode::Mut
-                                            },
-                                        )
-                                })
-                                .cloned()
-                        };
-                        let Some(PermissionInput {
-                            name: k,
-                            core: Some(ty),
-                            ..
-                        }) = held
-                        else {
-                            return Err(self.tys.missing_permission(a.node));
-                        };
+                        let (argument, ty) = self.permission_argument(index, a, need.mode)?;
                         if let (
                             c::LogicalTy::Perm { indices: want, .. },
                             c::LogicalTy::Perm { indices: have, .. },
@@ -526,7 +546,7 @@ impl Call<'_, '_> {
                                 logic::first_order_match(&w, &h, &mut solved);
                             }
                         }
-                        largs[*i] = Some(c::LArg::Perm { k, mode: need.mode });
+                        largs[*i] = Some(argument);
                     } else {
                         let t = self.term(a)?;
                         largs[*i] = Some(c::LArg::Term {
@@ -646,7 +666,16 @@ impl super::Body<'_> {
             Some(p) => StepBody::bindings(p)?.into_iter().map(Some).collect(),
             None => vec![],
         };
+        let mut places = std::collections::BTreeMap::new();
+        if let t::ExprKind::Call { args, .. } = &e.kind {
+            for (i, arg) in args.iter().enumerate() {
+                if let Some(place) = self.permission_place(arg)? {
+                    places.insert(i, place);
+                }
+            }
+        }
         let (r, _) = Call {
+            places,
             level: self.level,
             tys: &self.tys,
             st: self.st,

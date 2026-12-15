@@ -1807,6 +1807,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             k.conv(self.st, &s.logic, &a, &w)
                         },
                         Rule::CheckCall,
+                        Cause::PermissionType,
                         "the permission for {name} has another type"
                     );
                     if *exclusive {

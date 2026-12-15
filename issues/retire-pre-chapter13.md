@@ -1193,3 +1193,23 @@ unbounded declaration, another charter's asset and the wrong asset of
 the same charter. The other six inputs previously blocked on the missing
 field bound remain open. Four stop at a borrowed permission binding,
 one at a permission type and one at a runtime value in logic.
+
+### 2026-12-15, PR #242, shared permission fields and Abort authority
+
+M1-102 through M1-104 cover direct, named and repeated shared field
+loans. The hold belongs to the existing place. Both direct and aliased
+fields contribute their indices to the same step inference used for
+named permissions. No new Core premise is needed. A disagreement now
+uses the permission type diagnostic instead of reporting a compiler bug.
+
+Of the eight reviewed Abort migrations, five pass after making authority
+explicit. The driver runs 33a939, d19e48 and d2ffff with their grants on
+both backends in both profiles. They return 42. The two generic execution
+fixtures are compared back to their frozen inputs after stripping only
+the new import and grant. The proof scope tests for 356c8d and fe97e0
+also check that facts from inside a block or loop do not escape it.
+
+At this checkpoint 2d04a2 still stops on a name used as a value, 939578
+on dropping an associated type and 7f29c8 on returning a computed
+permission. None of these migrations changes the frozen comparison.
+Unchanged coverage remains 254/426 primary tests and 379/616 sources.

@@ -5206,6 +5206,9 @@ struct Body<'a> {
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
     /// names the place it was bound from, as `p` itself would.
     aliases: BTreeMap<t::LocalId, c::Place>,
+    // Permission fields are places, not owned tokens. Their holds follow
+    // the ordinary alias scope. Keep the field indices for step inference.
+    permission_aliases: BTreeMap<t::LocalId, c::LogicalTy>,
     /// Temporaries an alias's place reads (a frozen index): they live to
     /// the end of the block, as the alias does, not to the end of the
     /// statement.
@@ -5549,6 +5552,7 @@ impl<'a> Body<'a> {
             next_id: 0,
             bounds: BTreeMap::new(),
             aliases: BTreeMap::new(),
+            permission_aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
             gives: &f.gives,

@@ -1262,3 +1262,99 @@ fn deed_fields_use_the_enclosing_records_charter_bound() {
         assert_eq!(error.code, code, "{}", error.rendered);
     }
 }
+
+#[test]
+fn shared_deed_fields_keep_their_owners_and_indices() {
+    let source = include_str!("../../elab/tests/charter-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/borrowed-deed-field.prvb"),
+    );
+    let (prefix, _) = source.split_once("fn inspect<").unwrap();
+    let paired = format!(
+        r#"{prefix}
+logic fn same<R: ?Discard + Charter, k: Asset<R>>(
+    first: &Deed<R>(k, R::empty()), second: &Deed<R>(k, R::empty())
+) -> @(R::valid(R::empty())) {{
+    Deed<R>::validate(&first)
+}}
+
+fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>, other: &Wrapped<R>) -> u32 {{
+    let held = &record.owned;
+    let good = same(&held, &record.owned);
+    record.value
+}}
+"#
+    );
+    for good in [&source, &paired] {
+        if let Some(error) = litmus::report(good).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
+    for (bad, code) in [
+        (
+            paired.replace("same(&held, &record.owned)", "same(&held, &other.owned)"),
+            "P0200",
+        ),
+        (
+            paired.replace("let held = &record.owned;", "let held = record.owned;"),
+            "P0224",
+        ),
+        (
+            paired.replace("let held = &record.owned;", "let held = &mut record.owned;"),
+            "P0210",
+        ),
+        (
+            paired.replace(
+                "let held = &record.owned;",
+                "let (other_key, extra) = Deed<R>::create(R::empty(), R::valid_empty());
+             let held: Deed<R>(other_key, R::empty()) = &record.owned;",
+            ),
+            "P0224",
+        ),
+        (
+            source
+                .replace(
+                    "let extracted = inspect_across_regions",
+                    "let loan = &wrapped.owned; let extracted = inspect_across_regions",
+                )
+                .replace(
+                    "if observed == extracted",
+                    "let proof = Deed<Piece>::validate(&loan); if observed == extracted",
+                ),
+            "P0307",
+        ),
+        (source.replace("needs(&Abort)", ""), "P0224"),
+        (source.replace("needs(Abort)", ""), "P0224"),
+    ] {
+        expect_source_error(&bad, code);
+    }
+}
+
+#[test]
+fn assertions_with_abort_preserve_their_lexical_proof_scope() {
+    // 356c8d and fe97e0 with explicit authority, plus controls where
+    // the assertion is inside the block or loop being exited.
+    for (body, valid) in [
+        ("assert(c); { prove(c); }; prove(c);", true),
+        ("{ assert(c); }; prove(c);", false),
+        (
+            "assert(c); loop { if c { break; } else { continue; } } prove(c);",
+            true,
+        ),
+        ("loop { assert(c); break; } prove(c);", false),
+    ] {
+        let source = format!(
+            "use std::perm::Abort;
+            fn keep(n:u32)->(r:u32) gives(@(r === n)) {{ n }}
+            fn f(n:u32,c:bool) needs(&Abort) {{ {body} }}"
+        );
+        if valid {
+            if let Some(error) = litmus::report(&source).all().next() {
+                panic!("{}", error.rendered);
+            }
+            expect_source_error(&source.replace("needs(&Abort)", ""), "P0224");
+        } else {
+            expect_source_error(&source, "P0312");
+        }
+    }
+}
