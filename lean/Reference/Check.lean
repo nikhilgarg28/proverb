@@ -5546,6 +5546,23 @@ def impliedEqualities (w : World) (tb : Founded.Tables) : World := Id.run do
     return {s with equalities := own}
   return {w with fns}
 
+/-- Visit written applications before an enclosing model or snapshot can
+erase the nominal head. An unsupported query gives no negative evidence. -/
+private partial def checkWrittenApplications (w : World) (sc : TyScope)
+    (declared : Array TraitApplication) (n : Nat) : StateM (List Ty) Bool := do
+  let f := w.files[sc.file]!.src
+  let mut failed := false
+  for c in f.nodes n do
+    if isType (f.kind c) || ["PathSeg", "GenericArgs"].contains (f.kind c) then
+      if ← checkWrittenApplications w sc declared c then failed := true
+  if failed || f.kind n != "PathType" then return failed
+  let t := readTy w sc n
+  let .adt key args := t | return false
+  let some a := w.adts[key]? | return false
+  if args.isEmpty || (← get).contains t then return false
+  modify (t :: ·)
+  return (Queries.nominalRequirements w sc declared a args.toArray) matches .ok (some _)
+
 def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Array FileResult × Array String := Id.run do
   let mut w := build files pointerBits
   let mut out : Array FileResult := files.map fun tf =>
@@ -5766,10 +5783,19 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         (f.nodes c).filterMap fun entry =>
           if (f.child entry "ProofType").isSome || (f.child entry "If").isSome then none
           else (f.child entry "RefType").orElse fun _ => f.child entry "PathType").getD #[])
+    let mut visited := []
+    let mut invalid := false
     for t in written do
       if isType (f.kind t) then
-        let errs := (typeErrors w s.file t (some {file := s.file,generics := s.generics,selfTy := s.owner,traitContext := s.traitContext})).map fun (c, tok) => (c, f.line tok)
+        let errs := (typeErrors w s.file t (some sc)).map fun (c, tok) => (c, f.line tok)
         out := out.modify s.file fun r => { r with errors := r.errors ++ errs }
+        if errs.isEmpty then
+          let (failed, seen) := (checkWrittenApplications w sc s.bounds t).run visited
+          visited := seen
+          if failed then
+            invalid := true
+            out := out.modify s.file fun r => {r with errors := r.errors.push ("P0225", f.line t)}
+    if invalid then continue
     match checkFn w tb s with
     | none => pure ()
     | some (.error why) =>

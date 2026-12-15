@@ -607,22 +607,16 @@ def comparisonPrerequisites (w : World) (scope : TyScope) (candidate : TraitInst
     receiver := b.receiver.subst subst, arguments := b.arguments.map (·.subst subst)}
   return ((args.zip ps).map (fun (t,p) => (t,p.copy,p.discard)), required)
 
-def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
-    (callee : FnSig) (actual : Array Ty) : Except String (Option RequirementFailure) := do
-  if actual.size != callee.generics.size then throw "unresolved generic argument count"
-  if (w.files[callee.file]!.src.child callee.node "WhereClause").isSome then
-    throw "unrepresented function prerequisites"
-  let calleeScope : TyScope := {
-    file := callee.file,generics := callee.generics
-    selfTy := callee.owner,traitContext := callee.traitContext}
-  let traitScope := callee.traitOwner.isSome
+private def applicationRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
+    (calleeScope : TyScope) (traitScope : Bool) (requirements : Array TraitApplication)
+    (actual : Array Ty) : Except String (Option RequirementFailure) := do
   let validate : Build Unit := do discard <| genericBounds w calleeScope traitScope
   discard <| validate.run {}
-  let ps ← parameters w callee.file callee.generics
+  let ps ← parameters w calleeScope.file calleeScope.generics
   let ps := ps.zipIdx.map fun (p,i) => {p with discard := if traitScope && i == 0 then false else p.discard}
   let arguments := actual.toList.zip ps |>.map fun (t,p) => (t,p.copy,p.discard)
   -- every type meets `Model` (`types.logical.model`): it asks nothing
-  let required := (callee.bounds.filter fun b => w.lang.get? "model" != some b.key).map fun b => {b with
+  let required := (requirements.filter fun b => w.lang.get? "model" != some b.key).map fun b => {b with
     receiver := b.receiver.subst actual,arguments := b.arguments.map (·.subst actual)}
   -- A bound on a caller parameter already supplies its dictionary. Looking
   -- for concrete implementations here would pull unrelated declarations
@@ -632,6 +626,26 @@ def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplic
     | .param _ => !goal.arguments.isEmpty || !declared.contains goal
     | _ => true
   checkRequirements w scope declared arguments pending
+
+def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
+    (callee : FnSig) (actual : Array Ty) : Except String (Option RequirementFailure) := do
+  if actual.size != callee.generics.size then throw "unresolved generic argument count"
+  if (w.files[callee.file]!.src.child callee.node "WhereClause").isSome then
+    throw "unrepresented function prerequisites"
+  let calleeScope : TyScope := {
+    file := callee.file,generics := callee.generics
+    selfTy := callee.owner,traitContext := callee.traitContext}
+  let traitScope := callee.traitOwner.isSome
+  applicationRequirements w scope declared calleeScope traitScope callee.bounds actual
+
+/-- Check the supplied arguments independently of the nominal's field representation.
+For example the implicit Discard requirement applies even to an empty enum. -/
+def nominalRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
+    (a : Adt) (actual : Array Ty) : Except String (Option RequirementFailure) := do
+  if actual.size != a.generics.size || (w.files[a.file]!.src.child a.node "WhereClause").isSome then
+    throw "unrepresented nominal requirements"
+  let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}
+  applicationRequirements w scope declared sc false (boundsOf w sc) actual
 
 #guard (decode false (.named (atomName "usize"))).toOption == some (.int "usize")
 #guard (decode false (.named (atomName "u64"))).toOption == some (.int "u64")
