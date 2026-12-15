@@ -8329,11 +8329,15 @@ impl<'a> Body<'a> {
                             c::Operand::Move { p: tp }
                         };
                     }
+                    // A value that moved the old one out (`x = f(x)`)
+                    // leaves nothing to end (`elab.overwrite`).
                     let ty = self.ty(place)?;
-                    if self.plain(&ty) {
-                        self.push(Frame::Clear { p: p.clone() });
-                    } else {
-                        self.drop_value(p.clone(), &ty)?;
+                    if matches!(&p, c::Place::Loc { x } if self.seg.flow.whole.contains(x)) {
+                        if self.plain(&ty) {
+                            self.push(Frame::Clear { p: p.clone() });
+                        } else {
+                            self.drop_value(p.clone(), &ty)?;
+                        }
                     }
                     self.write_at(e.node, p, c::RVal::Use { o });
                 }
