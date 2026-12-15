@@ -1213,3 +1213,11 @@ At this checkpoint 2d04a2 still stops on a name used as a value, 939578
 on dropping an associated type and 7f29c8 on returning a computed
 permission. None of these migrations changes the frozen comparison.
 Unchanged coverage remains 254/426 primary tests and 379/616 sources.
+
+### 2026-12-15, PR #242, permission steps in return positions
+
+The 7f29c8 migration now passes with both explicit Abort borrows.
+The old program remains in the comparison. Six of eight Abort migrations
+now have positive coverage. The two remaining programs need a logical
+function value and a drop for an associated type respectively. See
+M1-105 and M1-106 for the two errors that the source change exposed.
