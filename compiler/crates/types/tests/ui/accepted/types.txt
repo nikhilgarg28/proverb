@@ -145,7 +145,7 @@ std/logical/mod.prvb:
   69:26 i: Nat
   75:27 a: Int
   75:35 w: Nat
-  171:36 a: A
+  171:59 a: A
   173:42 a: Nat
   174:42 a: Int
   175:42 a: Nat
@@ -199,10 +199,10 @@ std/logical/mod.prvb:
   225:27 ys: List<T>
   231:20 a: List<T>
   231:29 b: List<T>
-  238:21 l: List<T>
+  238:37 l: List<T>
   241:23 rest: List<T>
-  247:21 l: List<T>
-  247:33 i: Nat
+  247:37 l: List<T>
+  247:49 i: Nat
   253:17 z: @(..)
   256:20 x: T
   256:23 rest: List<T>

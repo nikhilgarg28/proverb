@@ -4,7 +4,8 @@
 // one type. Dev builds pass the tables (`T: Join<T>`, `Mix<u8>`, `Mix<u16>`).
 use std::logical::ModelOf;
 
-trait Total<Rhs = Self> {
+// a trait on models is a logical one (owner decision 4)
+trait Total<Rhs: Logical + Copy = Self>: Logical {
     type Output;
     logic fn total(a: Self, b: Rhs) -> Output;
 }

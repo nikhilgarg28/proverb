@@ -8,7 +8,7 @@ pub enum Chain<T> {
     Link(T, Chain<T>),
 }
 
-logic fn length<T>(c: Chain<T>) -> Nat {
+logic fn length<T: Logical + Copy>(c: Chain<T>) -> Nat {
     match c {
         Chain::End => 0,
         Chain::Link(_, rest) => length(rest) + 1,
