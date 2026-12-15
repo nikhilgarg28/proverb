@@ -41,6 +41,9 @@ pub enum Slot {
     Generic(Option<String>),
     /// The `needs` entry at this index: a permission or a proof.
     Need(usize),
+    /// A permission record taken whole, flattened: each field's slot, by
+    /// name, in declaration order. Its logical fields are generics.
+    Record(Vec<(String, Slot)>),
 }
 
 /// A permission step as a call reaches it.
@@ -57,6 +60,72 @@ pub struct PermStep {
     pub from: Vec<Gen>,
     /// For each parameter, in order.
     pub params: Vec<Slot>,
+    /// For each part of the result, the permission record it gives
+    /// flattened, one `gives` entry for each field; none for one entry.
+    #[serde(default)]
+    pub parts: Vec<Option<RecordPart>>,
+}
+
+/// A permission record a step gives, flattened.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RecordPart {
+    pub fields: Vec<String>,
+    /// Its type over the step's type parameters (`type_params`, by name),
+    /// generics and earlier `gives`.
+    pub ty: c::Ty,
+    pub type_params: Vec<String>,
+}
+
+impl PermStep {
+    /// The parts of its result a call binds: one for each record and each
+    /// other `gives` entry its result has.
+    pub(super) fn part_count(&self) -> usize {
+        match self.parts.is_empty() {
+            true => self.sig.gives.len() - self.contract_outputs,
+            false => self.parts.len(),
+        }
+    }
+}
+
+/// A permission record held flattened (`fn.erase`): each field a
+/// permission held under a Core name or a logical value's term.
+#[derive(Debug, Clone)]
+pub(super) struct Bundle {
+    pub local: t::LocalId,
+    pub fields: Vec<(String, Field)>,
+    /// Its type, where a step gave it.
+    pub ty: Option<c::Ty>,
+    /// Declared `!Discard`: a step must pass it on or take it apart.
+    pub linear: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum Field {
+    Perm { k: String, ty: c::LogicalTy },
+    Term(c::TmTree),
+}
+
+impl Bundle {
+    pub(super) fn take(records: &mut Vec<Bundle>, local: t::LocalId) -> Option<Bundle> {
+        let i = records.iter().rposition(|b| b.local == local)?;
+        Some(records.remove(i))
+    }
+
+    /// Its fields as the arguments of a call or return, in order.
+    fn largs(&self, st: &mut Store) -> Vec<c::LArg> {
+        self.fields
+            .iter()
+            .map(|(_, f)| match f {
+                Field::Perm { k, .. } => c::LArg::Perm {
+                    k: k.clone(),
+                    mode: c::Mode::Val,
+                },
+                Field::Term(t) => c::LArg::Term {
+                    t: c::tree::id(st, t),
+                },
+            })
+            .collect()
+    }
 }
 
 /// `t` with `s` for its variables.
@@ -105,6 +174,8 @@ struct StepBody<'t, 'a> {
     logical: Vec<t::LocalId>,
     locals: &'t [t::LocalDecl],
     perms: Vec<PermissionInput>,
+    /// The permission records held, flattened.
+    records: Vec<Bundle>,
     outputs: &'t [t::Give],
     frames: Vec<Frame>,
     fresh: u32,
@@ -132,8 +203,38 @@ impl Types<'_> {
         let step = self.step(st, f, names, String::new())?;
         let mut logical = super::contract_locals(self.d, f);
         let mut perms = vec![];
+        let mut records = vec![];
         for (p, slot) in f.params.iter().zip(&step.params) {
             match slot {
+                Slot::Record(fields) => {
+                    let mut held = vec![];
+                    for (field, slot) in fields {
+                        held.push((
+                            field.clone(),
+                            match slot {
+                                Slot::Need(i) => Field::Perm {
+                                    k: sig.needs[*i].name.clone(),
+                                    ty: sig.needs[*i].ty.clone(),
+                                },
+                                Slot::Generic(Some(x)) => {
+                                    Field::Term(c::TmTree::Var { x: x.clone() })
+                                }
+                                _ => {
+                                    return unsupported(
+                                        self.d.node,
+                                        "a record field the step does not take",
+                                    );
+                                }
+                            },
+                        ));
+                    }
+                    records.push(Bundle {
+                        local: p.local,
+                        fields: held,
+                        ty: None,
+                        linear: self.linear_record(p.ty),
+                    });
+                }
                 Slot::Generic(_) => logical.push(p.local),
                 Slot::Need(i) if sig.needs[*i].perm => {
                     let n = &sig.needs[*i];
@@ -153,6 +254,7 @@ impl Types<'_> {
             names: names.to_vec(),
             logical,
             perms,
+            records,
             locals: &f.locals,
             outputs: &f.gives,
             frames: vec![],
@@ -245,6 +347,9 @@ impl StepBody<'_, '_> {
     }
 
     fn ret(&mut self, mut gives: Vec<c::LArg>) -> R<c::Stmt> {
+        if self.records.iter().any(|b| b.linear) {
+            return Err(self.tys.unconsumed_linear(self.node()));
+        }
         for output in self.outputs {
             if matches!(self.tys.d.ty(output.ty), t::Ty::Proof(_)) {
                 gives.push(proof_hole(self.st, &mut self.next_id));
@@ -295,7 +400,19 @@ impl StepBody<'_, '_> {
     }
 
     fn let_(&mut self, pat: &t::Pat, init: &t::Expr) -> R<()> {
+        if let t::PatKind::Struct { fields, .. } = &pat.kind {
+            return self.let_record(pat, fields, init);
+        }
         let binds = Self::bindings(pat)?;
+        if let [to] = binds.as_slice()
+            && let Some(bundle) = self.record(init)?
+        {
+            self.records.push(Bundle {
+                local: *to,
+                ..bundle
+            });
+            return Ok(());
+        }
         if self.tys.is_step_call(init) {
             let given = self.call(init, binds.iter().map(|l| Some(*l)).collect())?;
             debug_assert_eq!(given.len(), binds.len());
@@ -352,10 +469,105 @@ impl StepBody<'_, '_> {
         unsupported(init.node, "this value in a permission step")
     }
 
+    /// The record `e` stands for, taken: a record held, moved, or one
+    /// built from its fields. None where `e` is no record.
+    fn record(&mut self, e: &t::Expr) -> R<Option<Bundle>> {
+        if let Some(l) = read_local(e)
+            && let Some(b) = Bundle::take(&mut self.records, l)
+        {
+            return Ok(Some(b));
+        }
+        let t::ExprKind::Struct { fields, base: None } = &e.kind else {
+            return Ok(None);
+        };
+        let x = self.fresh("record");
+        let mut s = logic::Scope::new(&self.logical, &[], &self.names);
+        let Some(declared) = self.tys.record_fields(self.st, e.node, e.ty, &x, &mut s)? else {
+            return Ok(None);
+        };
+        let mut out = vec![];
+        for (name, ty) in declared {
+            let f = &name[x.len() + 1..];
+            let Some((_, v)) = fields.iter().find(|(g, _)| g == f) else {
+                return unsupported(e.node, "a permission record with a field left out");
+            };
+            let field = match ty {
+                c::LogicalTy::Perm { .. } | c::LogicalTy::Root { .. } => {
+                    let Some(PermissionInput {
+                        name: k,
+                        core: Some(ty),
+                        ..
+                    }) = read_local(v).and_then(|l| PermissionInput::take(&mut self.perms, l))
+                    else {
+                        return Err(self.tys.missing_permission(v.node));
+                    };
+                    Field::Perm { k, ty }
+                }
+                _ => {
+                    let mut scope = logic::Scope::in_body(&self.logical, &self.names, self.next_id);
+                    let t = logical_term(self.tys, &mut scope, &self.lets, v)?;
+                    self.next_id = scope.next_id.unwrap_or(self.next_id);
+                    Field::Term(t)
+                }
+            };
+            out.push((f.to_string(), field));
+        }
+        Ok(Some(Bundle {
+            local: t::LocalId(u32::MAX),
+            fields: out,
+            ty: None,
+            linear: self.tys.linear_record(e.ty),
+        }))
+    }
+
+    /// `let R { f: p, .. } = r;`: each field bound by name, the record's
+    /// permissions passing to the names that bind them.
+    fn let_record(&mut self, pat: &t::Pat, fields: &[(String, t::Pat)], init: &t::Expr) -> R<()> {
+        let Some(bundle) = self.record(init)? else {
+            return unsupported(pat.node, "this pattern in a permission step");
+        };
+        for (f, field) in bundle.fields {
+            let Some((_, p)) = fields.iter().find(|(g, _)| *g == f) else {
+                if matches!(field, Field::Perm { .. }) {
+                    return unsupported(pat.node, "omitting a permission field of a record");
+                }
+                continue;
+            };
+            let local = match &p.kind {
+                t::PatKind::Bind {
+                    local,
+                    mode: t::BindMode::ByValue,
+                    sub: None,
+                } => *local,
+                t::PatKind::Wild if !matches!(field, Field::Perm { .. }) => continue,
+                _ => return unsupported(p.node, "a nested pattern in a permission record"),
+            };
+            match field {
+                Field::Perm { k, ty } => {
+                    let held = PermissionInput::owned(local, k, p.ty, ty, 0);
+                    self.perms.push(held);
+                }
+                Field::Term(t) => {
+                    self.logical.push(local);
+                    self.lets.push((self.names[local.0 as usize].clone(), t));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The step's result: what `e` gives, each part as the step's `gives`.
     fn give(&mut self, e: &t::Expr) -> R<c::Stmt> {
         let gives = if self.tys.is_step_call(e) {
-            let parts = self.sig.gives.len() - self.outputs.len();
+            let parts = match &e.kind {
+                t::ExprKind::Call { callee, .. } => self
+                    .tys
+                    .env
+                    .steps
+                    .get(self.tys.d.path_of(callee.item))
+                    .map_or(0, |s| s.part_count()),
+                _ => 0,
+            };
             self.call(e, vec![None; parts])?
         } else {
             let parts: Vec<&t::Expr> = match &e.kind {
@@ -364,6 +576,13 @@ impl StepBody<'_, '_> {
             };
             let mut out = vec![];
             for p in parts {
+                if let Some(bundle) = self.record(p)? {
+                    out.extend(bundle.largs(self.st));
+                    continue;
+                }
+                if self.tys.is_record(p.ty) {
+                    return Err(self.tys.missing_permission(p.node));
+                }
                 out.push(
                     match read_local(p).and_then(|l| PermissionInput::take(&mut self.perms, l)) {
                         Some(PermissionInput { name: k, .. }) => c::LArg::Perm {
@@ -405,6 +624,7 @@ impl StepBody<'_, '_> {
             names: &self.names,
             logical: &mut self.logical,
             perms: &mut self.perms,
+            records: &mut self.records,
             locals: self.locals,
             lets: &self.lets,
             next_id: &mut self.next_id,
@@ -427,6 +647,7 @@ struct Call<'t, 'a> {
     names: &'t [String],
     logical: &'t mut Vec<t::LocalId>,
     perms: &'t mut Vec<PermissionInput>,
+    records: &'t mut Vec<Bundle>,
     locals: &'t [t::LocalDecl],
     lets: &'t [(String, c::TmTree)],
     next_id: &'t mut u32,
@@ -512,13 +733,35 @@ impl Call<'_, '_> {
         let Some(step) = self.tys.env.steps.get(path) else {
             return unsupported(node, "a call of a permission step not known here");
         };
-        let ordinary = binds.len();
-        let mut binds = binds;
-        if args.len() != step.params.len()
-            || ordinary + step.contract_outputs != step.sig.gives.len()
-        {
+        if args.len() != step.params.len() || binds.len() != step.part_count() {
             return unsupported(node, "a step call of another arity");
         }
+        // each part bound, a record's fields each as its own entry
+        let mut fields: Vec<Option<(t::LocalId, String)>> = vec![];
+        let mut record_tys: Vec<(t::LocalId, &RecordPart)> = vec![];
+        let mut binds_out = vec![];
+        for (i, b) in binds.into_iter().enumerate() {
+            match step.parts.get(i) {
+                Some(Some(part)) => {
+                    for f in &part.fields {
+                        fields.push(b.map(|l| (l, f.clone())));
+                        binds_out.push(None);
+                    }
+                    if let Some(l) = b {
+                        record_tys.push((l, part));
+                    }
+                }
+                _ => {
+                    fields.push(None);
+                    binds_out.push(b);
+                }
+            }
+        }
+        let ordinary = binds_out.len();
+        if ordinary + step.contract_outputs != step.sig.gives.len() {
+            return unsupported(node, "a step call of another arity");
+        }
+        let mut binds = binds_out;
         // A proof with no binding still gets a fresh name in Core. Keep
         // later permissions in their declared positions even across gaps.
         binds.resize(step.sig.gives.len(), None);
@@ -551,6 +794,38 @@ impl Call<'_, '_> {
         let mut largs: Vec<Option<c::LArg>> = vec![None; step.sig.needs.len()];
         for (index, (a, slot)) in args.iter().zip(&step.params).enumerate() {
             match slot {
+                Slot::Record(slots) => {
+                    let held = read_local(a).and_then(|l| Bundle::take(self.records, l));
+                    let Some(held) = held else {
+                        return Err(self.tys.missing_permission(a.node));
+                    };
+                    for ((_, slot), (_, field)) in slots.iter().zip(held.fields) {
+                        match (slot, field) {
+                            (Slot::Need(i), Field::Perm { k, ty }) => {
+                                if let (
+                                    c::LogicalTy::Perm { indices: want, .. },
+                                    c::LogicalTy::Perm { indices: have, .. },
+                                ) = (&step.sig.needs[*i].ty, &ty)
+                                {
+                                    for (w, h) in want.iter().zip(have) {
+                                        let (w, h) = (
+                                            c::tree::tree(self.st, *w),
+                                            c::tree::tree(self.st, *h),
+                                        );
+                                        logic::first_order_match(&w, &h, &mut solved);
+                                    }
+                                }
+                                largs[*i] = Some(c::LArg::Perm {
+                                    k,
+                                    mode: c::Mode::Val,
+                                });
+                            }
+                            (Slot::Generic(Some(x)), Field::Term(t)) => at(&mut solved, x, t),
+                            (Slot::Generic(None), Field::Term(_)) => {}
+                            _ => return unsupported(a.node, "a record of another layout"),
+                        }
+                    }
+                }
                 Slot::Generic(x) => {
                     let v = self.term(a)?;
                     if let Some(x) = x {
@@ -633,10 +908,13 @@ impl Call<'_, '_> {
         // what it gives, by the names bound
         let mut given = vec![];
         let mut bound = vec![];
-        for ((g, ty), b) in step.sig.gives.iter().zip(&binds) {
-            let name = match b {
-                Some(l) => self.names[l.0 as usize].clone(),
-                None => {
+        let mut made: Vec<Bundle> = vec![];
+        for (i, ((g, ty), b)) in step.sig.gives.iter().zip(&binds).enumerate() {
+            let field = fields.get(i).cloned().flatten();
+            let name = match (b, &field) {
+                (Some(l), _) => self.names[l.0 as usize].clone(),
+                (None, Some((l, f))) => format!("{}.{f}", self.names[l.0 as usize]),
+                (None, None) => {
                     *self.fresh += 1;
                     format!("$given{}", self.fresh)
                 }
@@ -644,6 +922,24 @@ impl Call<'_, '_> {
             subst.push((g.clone(), c::TmTree::Var { x: name.clone() }));
             let ty = subst_logical(self.st, ty, &subst);
             let perm = matches!(ty, c::LogicalTy::Perm { .. });
+            if let Some((l, f)) = field {
+                let value = match perm {
+                    true => Field::Perm {
+                        k: name.clone(),
+                        ty: ty.clone(),
+                    },
+                    false => Field::Term(c::TmTree::Var { x: name.clone() }),
+                };
+                match made.iter_mut().find(|m| m.local == l) {
+                    Some(m) => m.fields.push((f, value)),
+                    None => made.push(Bundle {
+                        local: l,
+                        fields: vec![(f, value)],
+                        ty: None,
+                        linear: self.tys.linear_record(self.locals[l.0 as usize].ty),
+                    }),
+                }
+            }
             match (b, perm) {
                 (Some(l), true) => {
                     let local = &self.locals[l.0 as usize];
@@ -692,6 +988,40 @@ impl Call<'_, '_> {
             apart: vec![],
         };
         given.truncate(ordinary);
+        for (l, part) in record_tys {
+            let c::Ty::Named {
+                name,
+                args,
+                indices,
+            } = &part.ty
+            else {
+                return unsupported(node, "a record of this type given by a step");
+            };
+            let mut sigma = vec![];
+            for (i, q) in part.type_params.iter().enumerate() {
+                let Some(&ty) = callee.types.get(i) else {
+                    return unsupported(node, "a missing type argument at a permission step");
+                };
+                sigma.push((q.clone(), self.tys.ty(self.st, node, ty)?));
+            }
+            let args = args.iter().map(|a| a.subst_types(&sigma)).collect();
+            let indices = indices
+                .iter()
+                .map(|i| {
+                    let i = c::tree::tree(self.st, *i);
+                    super::contracts::instantiate_index(self.st, &i, &subst)
+                })
+                .collect();
+            let ty = c::Ty::Named {
+                name: name.clone(),
+                args,
+                indices,
+            };
+            if let Some(m) = made.iter_mut().find(|m| m.local == l) {
+                m.ty = Some(ty);
+            }
+        }
+        self.records.extend(made);
         Ok((call, given))
     }
 }
@@ -720,9 +1050,13 @@ impl super::Body<'_> {
         e: &t::Expr,
         binds: Vec<Option<t::LocalId>>,
     ) -> R<Vec<c::LArg>> {
-        let (r, outputs) = self.step_rval(e, binds)?;
+        let mut records = vec![];
+        let (r, outputs) = self.step_rval_with(e, binds, &mut records)?;
         let x = self.temp(c::Ty::Tuple { elems: vec![] });
         self.write_at(e.node, c::Place::Loc { x }, r);
+        for bundle in records {
+            self.pack_record(e.node, bundle)?;
+        }
         Ok(outputs)
     }
 
@@ -731,9 +1065,45 @@ impl super::Body<'_> {
         e: &t::Expr,
         binds: Vec<Option<t::LocalId>>,
     ) -> R<(c::RVal, Vec<c::LArg>)> {
+        let mut records = vec![];
+        let r = self.step_rval_with(e, binds, &mut records)?;
+        if !records.is_empty() {
+            return unsupported(e.node, "a permission record a step gives, used as a value");
+        }
+        Ok(r)
+    }
+
+    /// [`Self::step_rval`], the records it takes taken apart before it,
+    /// and the records it gives left in `records` to be built after it.
+    fn step_rval_with(
+        &mut self,
+        e: &t::Expr,
+        binds: Vec<Option<t::LocalId>>,
+        records: &mut Vec<Bundle>,
+    ) -> R<(c::RVal, Vec<c::LArg>)> {
         let mut places = std::collections::BTreeMap::new();
-        if let t::ExprKind::Call { args, .. } = &e.kind {
+        if let t::ExprKind::Call { callee, args, .. } = &e.kind {
+            let slots = self
+                .tys
+                .env
+                .steps
+                .get(self.tys.d.path_of(callee.item))
+                .map(|s| s.params.clone())
+                .unwrap_or_default();
             for (i, arg) in args.iter().enumerate() {
+                if matches!(slots.get(i), Some(Slot::Record(_))) {
+                    let Some(local) = read_local(arg) else {
+                        return unsupported(arg.node, "a permission record other than a local");
+                    };
+                    let fields = self.unpack_record(arg)?;
+                    records.push(Bundle {
+                        local,
+                        fields,
+                        ty: None,
+                        linear: false,
+                    });
+                    continue;
+                }
                 if let Some(place) = self.permission_place(arg)? {
                     places.insert(i, place);
                 }
@@ -747,6 +1117,7 @@ impl super::Body<'_> {
             names: &self.names,
             logical: &mut self.contract,
             perms: &mut self.seg.flow.perms,
+            records,
             locals: self.locals,
             lets: &[],
             next_id: &mut self.next_id,
