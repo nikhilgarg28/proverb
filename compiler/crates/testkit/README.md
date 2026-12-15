@@ -73,6 +73,13 @@ fact scopes. The initial checked-Core replay differed on 269 successes and
 35 rejections. Each difference is identified separately in `differences.txt`.
 Remove a row only after checking why its outcome changed.
 
+Use `-- --nocapture` for the summary by original test. Each distinct
+positive source belongs to the first recorded origin in its row. All
+positive variants assigned to that origin must check unchanged for the
+test to count. This gives 426 primary origins. Counting every alias
+would give 483. The report measures acceptance only. Runtime suites
+check execution separately.
+
 Sources were captured at the example loader and generics helper in the
 logical, generics and generic_execution integrations, supplemented with 13
 charter inputs and 80 recorded litmus positives from 81091682. The capture
