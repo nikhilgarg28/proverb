@@ -4993,8 +4993,9 @@ impl Types<'_> {
     fn mismatched_permission(&self, node: t::NodeId) -> Unsupported {
         Unsupported {
             node,
-            construct: "a permission at another type",
+            construct: "a permission at another type".into(),
             internal: false,
+            file: None,
             diagnostic: Some(SourceError {
                 file: self.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
