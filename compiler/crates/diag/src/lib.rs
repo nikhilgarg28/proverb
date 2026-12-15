@@ -159,6 +159,7 @@ impl Diagnostic {
     /// A place in another file, or far off in this one, shown with its own
     /// line of source.
     pub fn related(mut self, src: &Source, span: Span, label: impl Into<String>) -> Self {
+        let span = src.shown(span);
         let (line, column) = src.line_col(span.start);
         let text = src.line(line);
         let from = column - 1;
@@ -209,14 +210,114 @@ impl Diagnostic {
     }
 }
 
+/// What the compiler generated into a file after its text as written,
+/// such as the implementation a derive asks for, with the source each
+/// generated item comes from. Generated text is never shown: a
+/// diagnostic about it is shown at its origin.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Expansion {
+    /// The length of the text as written. Every position past it is
+    /// generated.
+    pub written: u32,
+    pub origins: Vec<Origin>,
+}
+
+/// One generated item: where it is, and the written source it comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    pub generated: Span,
+    /// the request in the written text, such as a derive's bound
+    pub at: Span,
+    /// what was generated, in the program's words: "the `PartialEq`
+    /// implementation derived for `Point`"
+    pub what: String,
+}
+
+impl Expansion {
+    /// The generated item that holds a position, if the position is
+    /// generated.
+    pub fn origin(&self, pos: u32) -> Option<&Origin> {
+        if pos < self.written {
+            return None;
+        }
+        self.origins
+            .iter()
+            .find(|o| o.generated.start <= pos && pos < o.generated.end)
+            .or_else(|| self.origins.iter().rev().find(|o| o.generated.start <= pos))
+    }
+
+    /// The diagnostic with every generated place moved to the request
+    /// it comes from, and a note naming what was generated. An edit of
+    /// generated text is dropped: there is nothing written to change.
+    pub fn anchor(&self, d: &Diagnostic) -> Diagnostic {
+        let mut d = d.clone();
+        let mut notes: Vec<String> = Vec::new();
+        let mut place = |span: &mut Span| {
+            if span.start < self.written {
+                return;
+            }
+            match self.origin(span.start) {
+                Some(o) => {
+                    *span = o.at;
+                    let note = format!("this is in {}", o.what);
+                    if !notes.contains(&note) {
+                        notes.push(note);
+                    }
+                }
+                None => *span = Span::at(self.written),
+            }
+        };
+        place(&mut d.primary.span);
+        for l in &mut d.secondary {
+            place(&mut l.span);
+        }
+        let written = self.written;
+        for h in &mut d.help {
+            h.edits.retain(|e| e.span.start < written);
+        }
+        notes.append(&mut d.notes);
+        d.notes = notes;
+        d
+    }
+}
+
 /// A source file: its name, its text, and where its lines start.
 pub struct Source<'a> {
     pub name: &'a str,
     pub text: &'a str,
     line_starts: Vec<u32>,
+    expansion: Option<&'a Expansion>,
 }
 
 impl<'a> Source<'a> {
+    /// A file with generated text after what was written: only the
+    /// written text is shown.
+    pub fn expanded(name: &'a str, text: &'a str, expansion: Option<&'a Expansion>) -> Source<'a> {
+        let written = expansion.map_or(text.len(), |e| (e.written as usize).min(text.len()));
+        Source {
+            expansion,
+            ..Source::new(name, &text[..written])
+        }
+    }
+
+    /// Where a place is shown: a generated one at its origin.
+    pub fn shown(&self, span: Span) -> Span {
+        match self.expansion {
+            Some(e) if span.start >= e.written => {
+                e.origin(span.start).map_or(Span::at(e.written), |o| o.at)
+            }
+            _ => span,
+        }
+    }
+
+    /// The diagnostic as it is shown: generated places at their origin.
+    pub fn anchor<'d>(&self, d: &'d Diagnostic) -> std::borrow::Cow<'d, Diagnostic> {
+        match self.expansion {
+            Some(e) => std::borrow::Cow::Owned(e.anchor(d)),
+            None => std::borrow::Cow::Borrowed(d),
+        }
+    }
+
     pub fn new(name: &'a str, text: &'a str) -> Source<'a> {
         let mut line_starts = vec![0];
         line_starts.extend(
@@ -229,6 +330,7 @@ impl<'a> Source<'a> {
             name,
             text,
             line_starts,
+            expansion: None,
         }
     }
 
@@ -291,6 +393,7 @@ fn mark<'d>(src: &Source, label: &'d Label, primary: bool) -> Mark<'d> {
 
 /// The diagnostic as a person reads it.
 pub fn render_text(src: &Source, d: &Diagnostic) -> String {
+    let d = &*src.anchor(d);
     let mut out = String::new();
     let _ = writeln!(out, "{}[{}]: {}", d.code.severity(), d.code, d.message);
 
@@ -446,6 +549,7 @@ fn json_label(out: &mut String, src: &Source, l: &Label) {
 /// `render_text` shows. Positions are bytes from 0; lines and columns are
 /// from 1 and columns count characters.
 pub fn render_json(src: &Source, d: &Diagnostic) -> String {
+    let d = &*src.anchor(d);
     let mut out = String::from("{\"code\":");
     json_str(&mut out, &d.code.to_string());
     out.push_str(",\"severity\":");
@@ -507,4 +611,46 @@ pub fn render_json(src: &Source, d: &Diagnostic) -> String {
     }
     out.push_str("]}");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_places_are_shown_at_their_origin() {
+        let written = "#[derive(Eq)]\nstruct P {}\n";
+        let text = format!("{written}impl Eq for P {{}}");
+        let generated = Span::new(written.len() as u32, text.len() as u32);
+        let expansion = Expansion {
+            written: written.len() as u32,
+            origins: vec![Origin {
+                generated,
+                at: Span::new(9, 11),
+                what: "the `Eq` implementation derived for `P`".into(),
+            }],
+        };
+        let inside = Span::new(generated.start + 5, generated.start + 7);
+        let d = Diagnostic::new(Code(225), "no", inside, "here")
+            .also(Span::new(0, 1), "written")
+            .fix("change it", inside, "x")
+            .fix("change this", Span::new(14, 20), "y");
+        let source = Source::expanded("a.prvb", &text, Some(&expansion));
+        assert_eq!(source.text, written);
+        let shown = source.anchor(&d);
+        assert_eq!(shown.primary.span, Span::new(9, 11));
+        assert_eq!(shown.secondary[0].span, Span::new(0, 1));
+        assert_eq!(
+            shown.notes,
+            ["this is in the `Eq` implementation derived for `P`"]
+        );
+        assert!(shown.help[0].edits.is_empty());
+        assert_eq!(shown.help[1].edits.len(), 1);
+        let rendered = render_text(&source, &d);
+        assert!(rendered.contains("a.prvb:1:10"), "{rendered}");
+        assert!(!rendered.contains("impl Eq"), "{rendered}");
+        // without an expansion nothing moves
+        let plain = Source::new("a.prvb", &text);
+        assert_eq!(plain.anchor(&d).primary.span, inside);
+    }
 }

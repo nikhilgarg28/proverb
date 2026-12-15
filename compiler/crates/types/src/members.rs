@@ -7,7 +7,7 @@ use crate::codes;
 use crate::items::{FnSig, GenericKind, ImplId, ImplSig, Reader, Sigs, TraitSig};
 use crate::ty::{Kind, Store, Ty, Types};
 use proverb_resolve::{Def, FileId};
-use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
+use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
@@ -137,7 +137,7 @@ fn required(
             d.also(there, label)
         } else {
             let f = reader.resolved().world.file(file);
-            d.related(&Source::new(&f.path, &f.text), there, label)
+            d.related(&f.source(), there, label)
         };
     }
     Some(d.help(format!(
@@ -449,7 +449,7 @@ impl Member<'_, '_> {
             d.also(there, label)
         } else {
             let f = self.reader.resolved().world.file(self.declared.file);
-            d.related(&Source::new(&f.path, &f.text), there, label)
+            d.related(&f.source(), there, label)
         };
         self.found = Some(d);
     }

@@ -967,7 +967,7 @@ mod tests {
             .world
             .files
             .iter()
-            .find(|f| f.comparison_start.is_some())
+            .find(|f| f.expansion.is_some())
             .expect("the fixture should expand an implementation");
         let cases = [Case {
             name: "derived".into(),

@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use proverb_core::chapter13 as core;
 use proverb_erase::chapter13::{Checked13, erase};
 use proverb_resolve::{PackageSource, parse_all, resolve_beside};
-use proverb_syntax::{Source, render_text};
+use proverb_syntax::render_text;
 use proverb_target::Target;
 use proverb_testkit::{litmus, test_options};
 use proverb_types::check_with_prefix;
@@ -54,7 +54,7 @@ fn front(text: &str, threads: usize) -> String {
     let mut out = resolved.render();
     for (i, types) in checked.files.iter().enumerate() {
         let f = &resolved.world.files[i];
-        let source = Source::new(&f.path, &f.text);
+        let source = f.source();
         for d in &types.diags {
             out.push_str(&render_text(&source, d));
         }

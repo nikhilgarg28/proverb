@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::checked::{Rejection, verify};
 use proverb_elab::diagnostics;
 use proverb_resolve::{PackageSource, parse_all, resolve_beside};
-use proverb_syntax::{Diagnostic, Source, render_text};
+use proverb_syntax::{Diagnostic, render_text};
 
 /// Each coded mark: its code and the line of the program it is about.
 pub fn marks(text: &str) -> Vec<(String, usize)> {
@@ -151,12 +151,12 @@ fn collect(text: &str, front_only: bool) -> Report {
     let resolved = resolve_beside(&prefix.resolved, sources, parsed, 1);
     let error = |file: usize, d: &Diagnostic| {
         let f = &resolved.world.files[file];
-        let source = Source::new(&f.path, &f.text);
+        let source = f.source();
         let line = starts
             .iter()
             .rev()
             .find(|(p, _)| *p == f.path)
-            .map(|(_, start)| start + source.line_col(d.primary.span.start).0);
+            .map(|(_, start)| start + source.line_col(source.shown(d.primary.span).start).0);
         Error {
             code: d.code.to_string(),
             line,

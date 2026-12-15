@@ -472,7 +472,7 @@ fn comparison_derives_do_not_depend_on_file_order() {
             .world
             .files
             .iter()
-            .filter(|file| file.comparison_start.is_some())
+            .filter(|file| file.expansion.is_some())
             .map(|file| (&file.path, &file.text))
             .collect::<Vec<_>>();
         generated.sort();
@@ -535,7 +535,7 @@ fn comparison_macro_follows_a_renamed_language_item() {
         .world
         .files
         .iter()
-        .find(|f| f.comparison_start.is_some())
+        .find(|f| f.expansion.is_some())
         .unwrap();
     let item = file.parsed.tree.root().child(Kind::ImplItem).unwrap();
     let parameter = item

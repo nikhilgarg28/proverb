@@ -46,6 +46,7 @@ pub struct SourceFile {
     pub path: String,
     pub text: String,
     tree: proverb_syntax::Tree,
+    expansion: Option<proverb_syntax::Expansion>,
 }
 impl SourceFile {
     pub fn trust_reason(&self, node: u32) -> Option<String> {
@@ -145,7 +146,7 @@ impl Metadata {
 }
 
 pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
-    let source = Source::new(&file.path, &file.text);
+    let source = Source::expanded(&file.path, &file.text, file.expansion.as_ref());
     if json {
         println!("{}", proverb_syntax::render_json(&source, d));
     } else {
@@ -159,7 +160,7 @@ pub(crate) fn report_source(
     json: bool,
 ) {
     let f = &resolved.world.files[file];
-    let source = Source::new(&f.path, &f.text);
+    let source = f.source();
     if json {
         println!("{}", proverb_syntax::render_json(&source, d));
     } else {
@@ -953,6 +954,7 @@ fn source_files(resolved: proverb_resolve::Resolved) -> Vec<SourceFile> {
             path: f.path,
             text: f.text,
             tree: f.parsed.tree,
+            expansion: f.expansion,
         })
         .collect()
 }
