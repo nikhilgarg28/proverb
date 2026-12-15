@@ -6211,6 +6211,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 };
             } else if f.generics[offset + i].kind == GenericKind::Type {
                 arguments[offset + i] = if is_type_node(given.kind()) {
+                    if let Some(error) = f.generics[offset + i].logical_argument_error(
+                        &self.cx.reader,
+                        self.file,
+                        given,
+                    ) {
+                        self.report(error);
+                    }
                     self.lower(given)
                 } else {
                     self.report(

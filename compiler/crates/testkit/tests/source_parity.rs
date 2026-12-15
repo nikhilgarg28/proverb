@@ -413,3 +413,53 @@ fn member_contracts_preserve_structure_before_conversion() {
         );
     }
 }
+
+#[test]
+fn written_logical_arguments_keep_their_source_class() {
+    let identity = "logic fn identity<A: Logical + Copy>(value: A) -> A { value }";
+    for ty in ["bool", "u32", "R", "(Nat, bool)"] {
+        let source = format!(
+            "#[derive(Copy)] struct R {{ n: u32 }} {identity}
+            logic fn bad(value: {ty}) -> {ty} {{ identity<{ty}>(value) }}"
+        );
+        let report = litmus::report(&source);
+        assert!(
+            report
+                .front_end
+                .iter()
+                .any(|d| d.code == "P0225" && d.message.contains("logical type")),
+            "{source}"
+        );
+    }
+    for ty in ["Nat", "Snap<bool>", "ModelOf<bool>"] {
+        let source = format!(
+            "use std::logical::ModelOf; {identity}
+            logic fn keep(value: {ty}) -> {ty} {{ identity<{ty}>(value) }}"
+        );
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+}
+
+#[test]
+fn logical_requirements_apply_to_defaults_and_nominal_arguments() {
+    for declaration in [
+        "logic fn identity<A: Logical + Copy = bool>(x: A) -> A { x }",
+        "#[derive(Logical)] struct Boxed<A: Logical + Copy> { value: A } logic fn f(x: Boxed<bool>) {}",
+        "trait Read<A: Logical + Copy> {} fn f<T: Read<bool>>() {}",
+    ] {
+        let report = litmus::report(declaration);
+        assert!(
+            report
+                .front_end
+                .iter()
+                .any(|d| d.code == "P0225" && d.message.contains("logical type")),
+            "{declaration}"
+        );
+        let current = declaration.replace("bool", "Nat");
+        if let Some(error) = litmus::report(&current).front_end.first() {
+            panic!("{current}: {}", error.rendered);
+        }
+    }
+}
