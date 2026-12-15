@@ -1827,19 +1827,28 @@ fn along(
         };
         let mut pf = c::TmTree::Var { x: x.clone() };
         let mut changed = false;
-        for e in eqs {
-            let Some(at) = abstract_outside_proofs(&cur, &e.call, 0) else {
-                continue;
-            };
-            if at == cur {
-                continue;
+        // a right side may name another equation's left side: one pass
+        // per equation reaches every chain, and no more can change
+        for _ in 0..eqs.len() {
+            let mut again = false;
+            for e in eqs {
+                let Some(at) = abstract_outside_proofs(&cur, &e.call, 0) else {
+                    continue;
+                };
+                if at == cur {
+                    continue;
+                }
+                let Some(body) = abstract_outside_proofs(&cur, &e.call, 1) else {
+                    continue;
+                };
+                pf = forward(&e.ty, &e.call, &e.to, &e.h, body, pf);
+                cur = super::holes::instantiate(&at, &e.to);
+                again = true;
             }
-            let Some(body) = abstract_outside_proofs(&cur, &e.call, 1) else {
-                continue;
-            };
-            pf = forward(&e.ty, &e.call, &e.to, &e.h, body, pf);
-            cur = super::holes::instantiate(&at, &e.to);
-            changed = true;
+            changed |= again;
+            if !again {
+                break;
+            }
         }
         if changed {
             // a fact that matched on what is now a written value is its
@@ -4061,9 +4070,11 @@ fn constructors_differ(
     None
 }
 
-/// `False` from an equation of two written variants of one enum snapshot,
-/// `V(..) = W(..)` with `W` another variant: the decision whether a value
-/// is a `V`, `cases` into `Bool` (as `Kernel::is_variant` states it), is
+/// `False` from an equation of two written variants of one enum snapshot
+/// that differ at some variant, `V(..)` against `W(..)` or, through equal
+/// variants, inside a payload (`Item(Ready(..)) = Item(Later(..))`): the
+/// decision whether a value has the left side's variants down to that
+/// point, `cases` into `Bool` (as `Kernel::is_variant` states one), is
 /// `true` at the left side, so also at the right, where it computes
 /// `false`; the prelude's `Bool.eq_false.ne` refutes the two.
 fn variants_differ(known: &[(c::TmTree, c::TmTree)]) -> Option<c::TmTree> {
@@ -4074,39 +4085,10 @@ fn variants_differ(known: &[(c::TmTree, c::TmTree)]) -> Option<c::TmTree> {
         let [ty, x, y] = args.as_slice() else {
             continue;
         };
-        let (
-            c::TmTree::Variant {
-                s: s @ c::ShapeTree::Enum { variants, .. },
-                v: left,
-                ..
-            },
-            c::TmTree::Variant { v: right, .. },
-        ) = (x, y)
-        else {
-            continue;
-        };
-        if left == right {
+        if variant_decider(x, y, c::TmTree::Bound { i: 0 }).is_none() {
             continue;
         }
-        let arms = variants
-            .iter()
-            .map(|(w, payload)| {
-                let fields = match payload {
-                    c::ShapeTree::Record { fields, .. } => fields.as_slice(),
-                    _ => &[],
-                };
-                let value = if w == left { "Bool.true" } else { "Bool.false" };
-                fields.iter().rev().fold(konst(value), |body, (_, f)| {
-                    c::tree::lam(c::TmTree::ShapeTy { s: f.clone() }, body)
-                })
-            })
-            .collect::<Vec<_>>();
-        let decide = |t: c::TmTree| c::TmTree::Cases {
-            s: s.clone(),
-            t: Box::new(t),
-            r: Box::new(c::tree::bool_ty()),
-            arms: arms.clone(),
-        };
+        let decide = |t: c::TmTree| variant_decider(x, y, t).expect("the sides differ");
         let at = |t: c::TmTree| c::tree::eq(c::tree::bool_ty(), decide(t), konst("Bool.true"));
         let refl = apps(
             c::tree::c("Eq.refl", &[1]),
@@ -4123,6 +4105,67 @@ fn variants_differ(known: &[(c::TmTree, c::TmTree)]) -> Option<c::TmTree> {
         ));
     }
     None
+}
+
+/// For written variants `x` and `y` that differ at a variant, the `Bool`
+/// decision at `z` whether `z` has `x`'s variants along the way to that
+/// point: `true` at `x`, `false` at `y`. `None` where no such point is
+/// written out.
+fn variant_decider(x: &c::TmTree, y: &c::TmTree, z: c::TmTree) -> Option<c::TmTree> {
+    let (
+        c::TmTree::Variant {
+            s: s @ c::ShapeTree::Enum { variants, .. },
+            v: left,
+            values: xs,
+        },
+        c::TmTree::Variant {
+            v: right,
+            values: ys,
+            ..
+        },
+    ) = (x, y)
+    else {
+        return None;
+    };
+    // under the payload's binders, the decision for the component that
+    // differs; `true` alone where the variants already differ
+    let inner = if left != right {
+        konst("Bool.true")
+    } else {
+        let k = xs.len() as u32;
+        xs.iter().zip(ys).enumerate().find_map(|(i, (a, b))| {
+            variant_decider(
+                a,
+                b,
+                c::TmTree::Bound {
+                    i: k - 1 - i as u32,
+                },
+            )
+        })?
+    };
+    let arms = variants
+        .iter()
+        .map(|(w, payload)| {
+            let fields = match payload {
+                c::ShapeTree::Record { fields, .. } => fields.as_slice(),
+                _ => &[],
+            };
+            let body = if w == left {
+                inner.clone()
+            } else {
+                konst("Bool.false")
+            };
+            fields.iter().rev().fold(body, |body, (_, f)| {
+                c::tree::lam(c::TmTree::ShapeTy { s: f.clone() }, body)
+            })
+        })
+        .collect();
+    Some(c::TmTree::Cases {
+        s: s.clone(),
+        t: Box::new(z),
+        r: Box::new(c::tree::bool_ty()),
+        arms,
+    })
 }
 
 /// [`cases_along`] where a fact `x = v` gives the scrutinee's value (`s`
