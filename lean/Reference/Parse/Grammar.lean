@@ -782,7 +782,7 @@ partial def genericDefault : P Unit := do
   if ← eat "Eq" then
     if ← atGenericArg then genericArg else expected
 
-/-- `A + ?B + !C` -/
+/-- `A + ?B` -/
 partial def bounds : P Unit := do
   let m ← openN
   repeat
@@ -790,10 +790,11 @@ partial def bounds : P Unit := do
     if !(← eat "Plus") then break
   discard <| close m "Bounds"
 
-/-- One bound: `A`, `?A` or `!A`. -/
+/-- One bound: `A` or `?A`. -/
 partial def bound : P Unit := do
   let b ← openN
-  if !(← eat "Question") then discard <| eat "Bang"
+  if ← at_ "Bang" then expected
+  discard <| eat "Question"
   -- the trait of a bound may fix its associated types
   let isPath ← atAny ["Ident", "SelfUpper", "ColonColon"]
   modify fun s => { s with boundArgs := isPath }
