@@ -200,8 +200,30 @@ def checkDeclaredEvidence : IO Unit := do
     (test {callee with bounds := #[bound, bound]} (.param 0) == none)
   assertThat "a relation does not waive Copy" (test copying (.param 0) == none)
 
+  let runtime := {w with lang := w.lang.insert "cmp.partial_eq" key}
+  let explicit := fun (arg : Ty) => evalWorld runtime
+    (relationEvidence runtime (Founded.tables runtime) callee {callee with traitOwner := some key} #[arg])
+  assertThat "explicit equality on a scalar" (explicit .bool == some true)
+  assertThat "no implicit equality on a function" (explicit (.fnPtr [] .bool false) == some false)
+
+def checkStructuralHeads : IO Unit := do
+  let trait := node "TraitItem" [tok "Ident" "Model",
+    node "ItemList" [node "TypeItem" [tok "Ident" "M"]]]
+  let data := node "StructItem" [tok "Ident" "Row"]
+  let replacement := node "ImplItem" [ty "Model", tok "For" "for", ty "Row", node "ItemList" []]
+  for custom in [false, true] do
+    let f := sourceFile ([trait, data] ++ if custom then [replacement] else [])
+    let model := keyOf f (f.src.nodes 0)[0]!
+    let row := Ty.adt (keyOf f (f.src.nodes 0)[1]!) []
+    let w := build #[f]
+    let w := {w with lang := w.lang.insert "model" model}
+    let head := implementationReceiver w (.assoc model "M" [row])
+    assertThat "only a structural projection is rigid" (head.isSome == !custom)
+    assertThat "an unrelated projection stays abstract" (implementationReceiver w (.assoc model "Other" [row])).isNone
+
 def run : IO Unit := do
   checkDeclaredEvidence
+  checkStructuralHeads
   for (op, errors) in [("==", ["P0206"]), ("!=", ["P0206"]), ("===", []), ("!==", [])] do
     let pair := node "TupleExpr" [lit "1u32", lit "2u32"]
     let cmp := node "BinExpr" [pair, tok "Eq" op, pair]
