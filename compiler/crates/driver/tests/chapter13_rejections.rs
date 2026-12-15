@@ -162,6 +162,7 @@ fn chapter13_single_file_acceptances() {
 /// Preserve every module and run the full source checker in process.
 #[test]
 fn chapter13_multi_file_acceptances() {
+    let mut gaps = Vec::new();
     let mut count = 0;
     let mut failures = Vec::new();
     for path in litmus::accepted() {
@@ -172,31 +173,35 @@ fn chapter13_multi_file_acceptances() {
         count += 1;
         let name = litmus::name(&path);
         let report = litmus::report(&text);
-        // issues/assurance-arithmetic.md records both missing bounds.
-        // Check the actual failure, then exercise the same name bindings
-        // with the callee's result available to the arithmetic proof.
-        let bound = match name.as_str() {
-            "name-binding/module-and-member.accept.prvb" => Some((3, 1)),
-            "name-binding/module-value-coexist.accept.prvb" => Some((2, 0)),
+        // Two frozen positives fail overflow checking. Count them as
+        // gaps and pin the reason against the original source (M1-05).
+        let offset = match name.as_str() {
+            "name-binding/module-and-member.accept.prvb" => Some(3),
+            "name-binding/module-value-coexist.accept.prvb" => Some(2),
             _ => None,
         };
-        let report = if let Some((line, value)) = bound {
+        if let Some(line) = offset {
             let errors = report.all().collect::<Vec<_>>();
             assert_eq!(errors.len(), 1, "{name}");
             assert_eq!(errors[0].code, "P0312", "{name}");
             assert!(errors[0].message.contains("pow2(32)"), "{name}");
             let main = litmus::file_starts(&text).last().unwrap().1;
             assert_eq!(errors[0].line, Some(main + line), "{name}");
-            let bounded =
-                text.replacen("-> u32", &format!("-> (r: u32) gives(@(r === {value}))"), 1);
-            litmus::report(&bounded)
-        } else {
-            report
-        };
+            gaps.push(name);
+            continue;
+        }
         for error in report.all() {
             failures.push(format!("{name}: {}", error.rendered));
         }
     }
+    gaps.sort();
+    assert_eq!(
+        gaps,
+        [
+            "name-binding/module-and-member.accept.prvb",
+            "name-binding/module-value-coexist.accept.prvb"
+        ]
+    );
     assert!(count >= 11, "missing multi-file positives");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
