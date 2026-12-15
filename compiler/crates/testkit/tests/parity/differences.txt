@@ -8,7 +8,6 @@
 038bd4c426121b8354c2 legacy_only
 04a916beeeff315f2550 legacy_only
 08fce38a363440f64e72 legacy_only
-09819a9956637982d58f chapter13_only
 0a03c6439eba01bcfe04 legacy_only
 0a247c954cada7e9f002 legacy_only
 0b9ecb73244f1619b116 legacy_only
@@ -99,7 +98,6 @@
 52df3fd10ae9b2ad149e legacy_only
 530d4047aed87cc709cc legacy_only
 53714a597f02c5f9f36e legacy_only
-547a167441c3622dd3a3 chapter13_only
 55695bb44d760742c207 legacy_only
 57052df55688d9bc976e legacy_only
 58861daf44c2a577c1a9 legacy_only
@@ -200,7 +198,6 @@ ae2e90e216d153d7d51b legacy_only
 af1aec656c0f4a2831f2 chapter13_only
 af50eb375dab47c07981 legacy_only
 af6ec8c8901dc560a93c legacy_only
-af767dba1b43b3dc0d70 chapter13_only
 afa7b5ee781ab980dc88 legacy_only
 afaf01cde26cf13f0ad2 legacy_only
 afd8a6a0018e6e731811 legacy_only
