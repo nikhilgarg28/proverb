@@ -1036,3 +1036,97 @@ fn ordinary_alive_inputs_are_linear_and_cannot_be_duplicated_by_packing() {
         assert_eq!(error.code, code, "{}", error.rendered);
     }
 }
+
+#[test]
+fn returned_deeds_check_the_written_binding_on_runtime_and_erased_calls() {
+    let runtime = include_str!("../../elab/tests/charter-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/deed-runtime-return.prvb"),
+    );
+    let erased = runtime
+        .replace("fn send<", "logic fn send<")
+        .replace("v: &mut u32, ", "")
+        .replace("v = 42;", "")
+        .replace("&mut answer, ", "");
+    for source in [runtime, erased] {
+        let annotated = source.replace(
+            "let next =",
+            "let (other, extra) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let next: Deed<Piece>(key, Piece::empty()) =",
+        );
+        assert_ne!(annotated, source);
+        if let Some(error) = litmus::report(&annotated).all().next() {
+            panic!("{}", error.rendered);
+        }
+        for bad in [
+            annotated.replace("next: Deed<Piece>(key,", "next: Deed<Piece>(other,"),
+            source.replace("validate(&next)", "validate(&own)"),
+        ] {
+            let report = litmus::report(&bad);
+            let error = report
+                .all()
+                .next()
+                .unwrap_or_else(|| panic!("accepted {bad}"));
+            assert_eq!(error.code, "P0224", "{}", error.rendered);
+        }
+    }
+}
+
+#[test]
+fn an_owned_permission_result_moves_the_named_token() {
+    let header = "use std::lifetime::{Alive, Lifetime};";
+    let choose = "fn choose<k: Lifetime>(flag: bool, token: Alive(k)) -> Alive(k) {
+        if flag { return token; }
+        token
+    }";
+    if let Some(error) = litmus::report(&format!("{header}{choose}")).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let paired =
+        "fn paired<k: Lifetime>(token: Alive(k), other: Alive(k)) -> Alive(k) gives(Alive(k)) {
+        let next = choose(true, token);
+        next
+    }";
+    let valid = format!("{header}{choose}{paired}");
+    if let Some(error) = litmus::report(&valid).all().next() {
+        panic!("{}", error.rendered);
+    }
+    // The two remaining tokens have the right type. Neither may
+    // silently replace the moved token named by the return expression.
+    let stale = paired.replace("        next", "        token");
+    assert_ne!(paired, stale);
+    for (body, code) in [
+        (stale.as_str(), "P0224"),
+        (
+            "fn leak<k: Lifetime>(token: &Alive(k)) -> Alive(k) { token }",
+            "P0224",
+        ),
+        (
+            "fn swap<k: Lifetime, j: Lifetime>(token: Alive(k)) -> Alive(j) { token }",
+            "P0200",
+        ),
+        (
+            "fn duplicate<k: Lifetime>(token: Alive(k)) -> Alive(k) {
+            let first = choose(true, token);
+            let second = choose(false, token);
+            second
+        }",
+            "P0224",
+        ),
+        (
+            "fn lose<k: Lifetime>(token: Alive(k)) -> u32 {
+            let left = choose(true, token);
+            7
+        }",
+            "P0311",
+        ),
+    ] {
+        let source = format!("{header}{choose}{body}");
+        let report = litmus::report(&source);
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted {source}"));
+        assert_eq!(error.code, code, "{}", error.rendered);
+    }
+}
