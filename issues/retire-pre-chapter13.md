@@ -1039,3 +1039,34 @@ All 889 programs were compared with 49,215 types per width and no
 disagreements. The previously recorded omissions remain. The PR guard
 passed against 9c9c8afd3. Model CI passed on 9e9ccba4d before these
 proof changes. A full CI run on the new revision is still required.
+
+### December 15 — CI follow-up and executable inputs (M1-81–82)
+
+On 9e9ccba4d, [CI](https://github.com/nikhilgarg28/proverb/actions/runs/49494633304)
+passed the model, runtime, reproducibility and compile-cost jobs. Instructions
+for types rose from 3,952,465,085 to 4,098,405,366 (+3.69%) and package
+from 428,147,459 to 440,291,120 (+2.84%). Both are within 5% on that revision.
+The repository job was superseded. Three observed failures now pass locally.
+Two expected an obsolete diagnostic or stage. The third exposed a real failure
+to substitute the arguments of a declaration-wide model. The new test checks
+both the resulting carrier and the boundary with specialized implementations.
+
+Of the five frozen non-OK sources owned by generic_execution, distinguish
+
+- f9834f is the unchanged nested shared-reference program. Its owner checks
+  exit 42, erasure and rejection of a proof about a different capture. Track
+  it separately in source_parity so the original 616 sources and 426 primary
+  tests remain comparable.
+- 6b5ac6 is the deliberate mutable-access negative. Its owner checks P0210.
+- 150eea, 2101c1 and 79da09 supply their own standard package. The normal
+  litmus environment cannot measure these executions. Keep the dedicated
+  tests that mark that package standard. The first is unchanged. The latter
+  two now declare the PartialEq language item in their fixture.
+
+All five owners passed together locally. These are distinct from a full CI
+pass and from executing all accepted programs through Chapter 13.
+
+The 1,459-input replay passed with 235/426 primary owners unchanged and
+0/1 additional executions accepted. Chapter 13 reports P0312 on
+`value === view` for f9834f. Both Lean type reports are byte-identical to
+the previous reports (889 programs, 49,215 types each, zero disagreements).
