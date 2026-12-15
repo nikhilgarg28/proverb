@@ -816,3 +816,29 @@ fn record_equality_supplies_corresponding_fields() {
     let error = report.all().next().expect("reversed the field comparison");
     assert_eq!(error.code, "P0312", "{}", error.rendered);
 }
+
+#[test]
+fn runtime_deed_contracts_preserve_asset_and_stake() {
+    let source = r#"
+        use std::perm::{Asset, Charter, Deed};
+        fn relay<R: ?Discard + Charter, key: Asset<R>, other: Asset<R>, stake: R, different: R>(data: u32) -> u32
+            needs(held: Deed<R>(key, stake))
+            gives(Deed<R>(key, stake))
+        { data }
+    "#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    for wrong in ["other, stake", "key, different"] {
+        let changed = source.replace(
+            "gives(Deed<R>(key, stake))",
+            &format!("gives(Deed<R>({wrong}))"),
+        );
+        let report = litmus::report(&changed);
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted {changed}"));
+        assert_eq!(error.code, "P0224", "{}", error.rendered);
+    }
+}
