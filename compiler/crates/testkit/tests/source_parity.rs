@@ -492,3 +492,23 @@ logic fn nonzero() -> @(choose(3) === 3) {
         assert_eq!(errors[0].code, "P0312", "{}", errors[0].rendered);
     }
 }
+
+#[test]
+fn an_unsupported_supertrait_cannot_be_dropped() {
+    for extra in ["", "struct R { x: u32 } impl RequiresCopy for R {}"] {
+        let source = format!("trait RequiresCopy: Copy {{}} {extra}");
+        let report = litmus::report(&source);
+        assert_eq!(report.front_end.len(), 1, "{source}");
+        assert_eq!(report.front_end[0].code, "P0225");
+        assert!(
+            report.front_end[0]
+                .message
+                .contains("supertrait prerequisite")
+        );
+    }
+    let source = "trait Base {} trait Derived: Base {}
+        struct R { x: u32 } impl Base for R {} impl Derived for R {}";
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+}
