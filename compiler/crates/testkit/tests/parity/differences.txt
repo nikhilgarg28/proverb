@@ -122,7 +122,6 @@
 6cb6cc1215386998dfcf legacy_only
 6cda8d7feb0838415a42 legacy_only
 6cde084eea37f4d741e5 legacy_only
-6e25f0340d700dc1b0e4 chapter13_only
 6e45c5d7d024fde81061 legacy_only
 6e8cf69301ff70aa2058 legacy_only
 6e9ef5e4cbc4c9a1e52a legacy_only
@@ -284,4 +283,3 @@ fd24aec09a206db3e052 legacy_only
 fe35ddeb561c1215c50d legacy_only
 fe97e0d42ebceae928bb legacy_only
 ff32200f7db8b32b83d5 legacy_only
-ffd4dc93d361a6bc5052 chapter13_only
