@@ -1815,10 +1815,11 @@ impl<'a> Emit<'a> {
     }
 
     /// Proof propositions live on expressions, not in the checker's bare
-    /// Proof kind. This applies recursively to products containing proofs.
+    /// Proof kind. Products and arrows can contain such types.
     fn needs_proposition(&self, ty: Ty) -> bool {
         match self.view.kind(ty) {
             Kind::Proof => true,
+            Kind::Arrow(param, ret) => self.needs_proposition(param) || self.needs_proposition(ret),
             Kind::Tuple(parts) => self
                 .view
                 .list(parts)
