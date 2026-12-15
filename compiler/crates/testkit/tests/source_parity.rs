@@ -85,3 +85,29 @@ fn proof_statements_require_a_reachable_context() {
         }
     }
 }
+
+#[test]
+fn unused_proof_parameters_still_have_to_match() {
+    for (quantified, parameter) in [("Nat", "bool"), ("bool", "Nat")] {
+        for found in [parameter, quantified] {
+            let source =
+                format!("logic fn f()->@(forall |x:{quantified}| x === x) {{ |x:{found}| _ }}");
+            let report = litmus::report(&source);
+            let errors: Vec<_> = report.all().collect();
+            if found == quantified {
+                assert!(errors.is_empty(), "{source}");
+            } else {
+                assert_eq!(errors.len(), 1, "{source}");
+                let error = errors[0];
+                assert_eq!(error.code, "P0200", "{}", error.rendered);
+                assert!(
+                    error.rendered.contains(&format!(
+                        "type `{quantified}`, but this parameter has type `{found}`"
+                    )),
+                    "{}",
+                    error.rendered
+                );
+            }
+        }
+    }
+}
