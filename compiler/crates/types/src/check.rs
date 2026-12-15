@@ -1020,20 +1020,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         restates: None,
     };
     let mut fcx = Fcx::new(cx, &scope);
-    for index in &a.indices {
-        fcx.locals.insert(
-            index.decl,
-            Local {
-                name: index.name.clone(),
-                ty: index.ty,
-                mutable: false,
-                mode: Mode::Val,
-                span: cx.reader.node(imp.file, index.decl).span(),
-                deferred: false,
-                origin: Origin::Param,
-            },
-        );
-    }
+    fcx.bind_indices(&a.indices);
     for p in found {
         fcx.proposition(p);
     }
@@ -1159,6 +1146,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         ..item_scope(cx.reader.resolved().world.item(item), ret)
     };
     let mut fcx = Fcx::new(cx, &scope);
+    fcx.bind_indices(&adt.indices);
     for ((name, _), field) in fields.iter().zip(&adt.fields) {
         fcx.locals.insert(
             name.index(),
@@ -1204,9 +1192,8 @@ fn proposition_at<'t>(n: Node<'t>, names: Names<'_>, out: &mut Vec<Node<'t>>) {
     }
 }
 
-/// `P<..>(e, ..)`: a type of an item written with value indices. Those of
-/// `Deed` are logical code (`perm.deed`); a type that checking finds is
-/// not `Deed` keeps its indices unchecked here.
+/// `P<..>(e, ..)`: a type of an item written with value indices. The declaration
+/// determines the expected types of the logical arguments.
 fn value_indexed(n: Node<'_>, names: Names<'_>) -> bool {
     n.kind() == K::PathType
         && n.child(K::ValueArgs).is_some()
@@ -2314,14 +2301,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         }
         if value_indexed(n, &|tok| reader.def(file, tok)) {
-            self.deed_indices(n);
+            self.value_indices(n);
             return;
         }
         // `@Name(e, ..)`: a declared `prop` applied to its arguments
         if let Some(path) = n.child(K::PathType)
             && value_indexed(path, &|tok| reader.def(file, tok))
         {
-            self.deed_indices(path);
+            self.value_indices(path);
             return;
         }
         // `@true` and `@false` are `@(true)` and `@(false)`
@@ -2360,9 +2347,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
         });
     }
 
+    fn bind_indices(&mut self, indices: &[crate::items::LogicalIndex]) {
+        for index in indices {
+            self.locals.insert(
+                index.decl,
+                Local {
+                    name: index.name.clone(),
+                    ty: index.ty,
+                    mutable: false,
+                    mode: Mode::Val,
+                    span: self.cx.reader.node(self.file, index.decl).span(),
+                    deferred: false,
+                    origin: Origin::Param,
+                },
+            );
+        }
+    }
+
     /// `Deed<C>(asset, stake)`: `asset` is logical code of type
     /// `Asset<C>` and `stake` of type `C` (`perm.deed`).
-    fn deed_indices(&mut self, path: Node<'r>) {
+    fn value_indices(&mut self, path: Node<'r>) {
         // `@Dead(k)`: a declared proposition's arguments are logical code,
         // each of its parameter's type (`logic.prop.decl`)
         if let Some(prop) = last_segment(path)
@@ -2382,15 +2386,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
             lower.diags = &mut scratch;
             lower.ty(path)
         };
+        if let Kind::Adt(id, args) = self.kind(ty)
+            && let Some(adt) = self.cx.sigs.adts.get(&id)
+            && !adt.indices.is_empty()
+            && let Some(values) = path.child(K::ValueArgs)
+        {
+            let args = self.tys.list(args).to_vec();
+            for (term, index) in values
+                .children()
+                .filter(|c| !c.is_token())
+                .zip(&adt.indices)
+            {
+                let exp = Exp {
+                    ty: self.tys.subst(index.ty, &args),
+                    why: self.why(
+                        path.span(),
+                        Reason::Said("the index must have the type declared by the permission"),
+                    ),
+                };
+                self.logical(|s| s.check(term, Some(&exp)));
+            }
+            return;
+        }
         let Kind::Std(Std::Deed, l) = self.kind(ty) else {
             return;
         };
         let charter = self.tys.list(l)[0];
-        let world = &self.cx.reader.unrecorded().world;
-        let asset = world
-            .std_module("perm")
-            .and_then(|m| world.module(m).names.get("Asset"))
-            .and_then(|ids| ids.first().copied());
+        let asset = self.cx.reader.std().lang_item("asset");
         let asset = match asset {
             Some(id) => {
                 let args = self.tys.mk_list(&[charter]);

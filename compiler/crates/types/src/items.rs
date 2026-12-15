@@ -104,6 +104,9 @@ pub struct AdtSig {
     pub file: FileId,
     pub generics: Vec<Generic>,
     pub bounds: Vec<TraitApplication>,
+    /// Parenthesized permission indices, separate from the type arguments.
+    #[serde(default)]
+    pub indices: Vec<LogicalIndex>,
     pub fields: Vec<FieldSig>,
     pub variants: Vec<VariantSig>,
     /// declared `: Copy`, `: !Discard`, `: Logical`
@@ -171,15 +174,15 @@ pub struct AssociatedSig {
     pub logical: bool,
     /// The member's own logical parameters, `type Bound<p: Prop>`.
     #[serde(default)]
-    pub indices: Vec<AssociatedIndex>,
+    pub indices: Vec<LogicalIndex>,
     pub indexed: bool,
     pub bounds: Vec<TraitApplication>,
     pub value: Option<Ty>,
 }
 
-/// A logical parameter of an associated type member.
+/// A logical parameter of a permission record or associated type member.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct AssociatedIndex {
+pub struct LogicalIndex {
     pub name: String,
     /// the token that declares it
     pub decl: u32,
@@ -1750,7 +1753,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                         Some(bound) => self.ty(bound),
                         None => self.unknown(),
                     };
-                    Some(AssociatedIndex {
+                    Some(LogicalIndex {
                         name: name.text(self.reader.text(self.file)).into(),
                         decl: name.index(),
                         ty,
@@ -3419,6 +3422,23 @@ fn collect_file(
                 _ => {}
             }
         }
+        let mut indices = Vec::new();
+        if proverb_resolve::package::is_perm_record(decl)
+            && let Some(params) = decl.child(K::Params)
+        {
+            for p in params.children().filter(|p| p.kind() == K::Param) {
+                if let (Some(name), Some(written)) = (
+                    p.child(K::Ident),
+                    p.children().find(|c| is_type_node(c.kind())),
+                ) {
+                    indices.push(LogicalIndex {
+                        decl: name.index(),
+                        name: name.text(text).to_owned(),
+                        ty: lower.ty(written),
+                    });
+                }
+            }
+        }
         let bounds = lower.bounds(decl);
         sigs.adts.insert(
             id,
@@ -3431,6 +3451,7 @@ fn collect_file(
                 file,
                 generics,
                 bounds,
+                indices,
                 fields,
                 variants,
                 copy,
@@ -3780,6 +3801,9 @@ fn merge(
                     for t in &mut b.arguments {
                         *t = mv(*t);
                     }
+                }
+                for index in &mut adt.indices {
+                    index.ty = mv(index.ty);
                 }
                 for f in &mut adt.fields {
                     f.ty = mv(f.ty);
