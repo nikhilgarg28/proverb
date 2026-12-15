@@ -285,7 +285,7 @@ impl Walk<'_, '_> {
             c::TmTree::LetE { ty, value, body } => {
                 let ty = self.term(ty)?;
                 let value = go(self, value)?;
-                let body = self.under(&ty, body)?;
+                let body = self.under_let(&ty, &value, body)?;
                 c::TmTree::LetE {
                     ty: Box::new(ty),
                     value,
@@ -378,13 +378,36 @@ impl Walk<'_, '_> {
     /// The body of a binder of type `domain`, its variable a named local
     /// while the walk is under it.
     fn under(&mut self, domain: &c::TmTree, body: &c::TmTree) -> Result<c::TmTree, Unfilled> {
+        let domain = search::prop(self.st, domain);
+        self.open_binder(domain, body)
+    }
+
+    /// The body of `let x: ty = value;`, its variable a named local that
+    /// keeps its value (`core.ctx`), as Core checks the body.
+    fn under_let(
+        &mut self,
+        ty: &c::TmTree,
+        value: &c::TmTree,
+        body: &c::TmTree,
+    ) -> Result<c::TmTree, Unfilled> {
+        let defined = c::LogicalTy::Defined {
+            r#type: std::sync::Arc::new(search::prop(self.st, ty)),
+            value: c::tree::id(self.st, value),
+        };
+        self.open_binder(defined, body)
+    }
+
+    fn open_binder(
+        &mut self,
+        domain: c::LogicalTy,
+        body: &c::TmTree,
+    ) -> Result<c::TmTree, Unfilled> {
         if !body_has_hole(body) {
             return Ok(body.clone());
         }
         let x = format!("$b{}", self.fresh);
         self.fresh += 1;
         let open = instantiate(body, &c::TmTree::Var { x: x.clone() });
-        let domain = search::prop(self.st, domain);
         self.l.push((x.clone(), domain));
         self.open.push(open.clone());
         let filled = self.term(&open);
