@@ -177,24 +177,35 @@ pub(crate) fn type_namespace(world: &World, def: Def) -> bool {
     }
 }
 
-/// How far apart two names are: the number of single-character changes,
-/// if it is at most `limit`.
-fn distance(a: &str, b: &str, limit: usize) -> Option<usize> {
-    // the lengths alone bound the distance from below
-    let ascii = a.is_ascii() && b.is_ascii();
-    let (la, lb) = if ascii {
-        (a.len(), b.len())
-    } else {
-        (a.chars().count(), b.chars().count())
-    };
-    if la.abs_diff(lb) > limit {
-        return None;
+/// Compare many suggestions to one spelling. Every ASCII character
+/// absent from the spelling costs at least one insertion or substitution.
+/// Swapping neighbours cannot supply a missing character.
+fn distances_from(a: &str) -> impl Fn(&str, usize) -> Option<usize> + '_ {
+    let mut present = [false; 256];
+    for byte in a.bytes() {
+        present[byte as usize] = true;
     }
-    if ascii {
-        return levenshtein(a.as_bytes(), b.as_bytes()).filter(|d| *d <= limit);
+    let len = a.chars().count();
+    move |b, limit| {
+        if a.len() == len && b.is_ascii() {
+            if len.abs_diff(b.len()) > limit {
+                return None;
+            }
+            let mut missing = 0;
+            for byte in b.bytes() {
+                missing += usize::from(!present[byte as usize]);
+                if missing > limit {
+                    return None;
+                }
+            }
+            return levenshtein(a.as_bytes(), b.as_bytes()).filter(|d| *d <= limit);
+        }
+        if len.abs_diff(b.chars().count()) > limit {
+            return None;
+        }
+        let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+        levenshtein(&a, &b).filter(|d| *d <= limit)
     }
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    levenshtein(&a, &b).filter(|d| *d <= limit)
 }
 
 /// The edit distance of two sequences, counting a swap of two neighbours
@@ -1413,13 +1424,15 @@ impl<'w> R<'w> {
     /// The names in scope that `name` could be a slip for.
     fn nearest<'a>(&self, name: &str, among: impl Iterator<Item = &'a str>) -> Option<String> {
         // a short name is one change away from too many others
-        if name.chars().count() < 4 {
+        let len = name.chars().count();
+        if len < 4 {
             return None;
         }
-        let limit = name.chars().count() / 3;
+        let limit = len / 3;
+        let distance = distances_from(name);
         among
-            .filter(|c| *c != name && c.len() > 3)
-            .filter_map(|c| distance(name, c, limit).map(|d| (d, c)))
+            .filter(|c| *c != name && c.len() > 3 && (c.is_ascii() || c.chars().count() > 3))
+            .filter_map(|c| distance(c, limit).map(|d| (d, c)))
             .min()
             .map(|(_, c)| c.to_string())
     }
@@ -4037,7 +4050,9 @@ fn has_let_link(cond: Node<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::distance;
+    fn distance(a: &str, b: &str, limit: usize) -> Option<usize> {
+        super::distances_from(a)(b, limit)
+    }
 
     #[test]
     fn distances() {
