@@ -5,6 +5,52 @@ use super::*;
 use crate::queries::{CallEvidence, RequirementFailure as Failure};
 
 impl Fcx<'_, '_> {
+    /// Only demand evidence at the declaration for fully determined
+    /// applications. A type parameter anywhere in the receiver or trait
+    /// arguments can make this a real obligation of the caller.
+    fn ground(&self, ty: Ty) -> bool {
+        let list = match self.tys.kind(ty) {
+            Kind::Int(_)
+            | Kind::Float(_)
+            | Kind::Bool
+            | Kind::Char
+            | Kind::Str
+            | Kind::Never
+            | Kind::Nat
+            | Kind::LogicInt
+            | Kind::Prop => return true,
+            Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => l,
+            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => return self.ground(t),
+            Kind::Arrow(a, b) => return self.ground(a) && self.ground(b),
+            Kind::FnPtr(l, result, _) if self.ground(result) => l,
+            _ => return false,
+        };
+        (0..self.tys.len(list)).all(|i| self.ground(self.tys.at(list, i)))
+    }
+
+    pub(super) fn where_requirements(&mut self, clause: Node<'_>, bounds: &[TraitApplication]) {
+        for bound in bounds {
+            if self.ground(bound.receiver)
+                && bound.arguments.iter().all(|&t| self.ground(t))
+                && let Ok(false) = crate::queries::ground_requirement(
+                    &self.cx.reader,
+                    self.cx.sigs,
+                    &self.tys,
+                    bound,
+                )
+            {
+                let receiver = self.show(bound.receiver);
+                let name = &self.cx.reader.item(bound.interface).name;
+                self.report(Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("`{receiver}` does not satisfy `{name}`"),
+                    clause.span(),
+                    "this requirement must hold independently of the caller",
+                ));
+            }
+        }
+    }
+
     pub(super) fn signature_arguments(&mut self) {
         let mut visited = Vec::new();
         for i in 0..self.f.params.len() {

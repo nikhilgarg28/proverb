@@ -54,6 +54,7 @@ separately. Add new rows here and append dated changes to the log.
 | M1-31 | The parser treated negative classes as positive obligations in c9d43 and e461a. | Reject negative bounds at the bang, including in where clauses and supertraits. Preserve declaration derives and relaxed bounds. | The default argument case af1ae is separate. Review whether that default must be implemented or rejected. |
 | M1-32 | Five execution fixtures used equations as implicit rewrites. | Write the rewrites in assurance-members, lemma-calls, member-models, opaque-indices and restated-contracts. Explicitly establish the two concrete member facts before calling. | Keep the original runtime calls, profiles and exits. |
 | M1-33 | The consuming match now rejects f3ac2 when its proof reads the moved parent. | Record agreement on rejection only. The guard fallback in be1d6 runs on both backends. | Core still catches f3ac2 with P0900. Give a source diagnostic for the read and check the named evidence independently. |
+| M1-34 | A declaration could assume an impossible concrete requirement in 24f181. | Check fully determined trait applications from function where clauses with the existing solver in an empty scope. P0225 rejects the missing implementation even on an unused function. | Positive controls supply the implementation or leave the choice to a generic caller. Applications outside the solver fragment and non-function declarations still need review. |
 
 ## Loop exits
 

@@ -338,3 +338,19 @@ fn relaxed_enum_payload_must_still_be_consumed() {
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].code, "P0311", "{}", errors[0].rendered);
 }
+
+#[test]
+fn ground_requirements_cannot_be_their_own_evidence() {
+    for signature in ["logic fn f() -> Nat", "fn f() -> u32", "fn f<T>() -> u32"] {
+        let source = format!("trait Need {{}} {signature} where bool: Need {{ 1 }}");
+        let report = litmus::report(&source);
+        assert_eq!(report.front_end.len(), 1, "{source}");
+        assert_eq!(report.front_end[0].code, "P0225");
+        let valid = format!("{source} impl Need for bool {{}}");
+        if let Some(error) = litmus::report(&valid).front_end.first() {
+            panic!("{}", error.rendered);
+        }
+    }
+    let generic = "trait Need {} fn f<T>(x: T) -> T where T: Need { x }";
+    assert!(litmus::report(generic).front_end.is_empty());
+}

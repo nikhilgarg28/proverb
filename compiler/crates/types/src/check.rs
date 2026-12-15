@@ -779,6 +779,9 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let logic = f.logic && !f.permission_step;
     let names = |tok: u32| cx.reader.def(f.file, tok);
     let mut fcx = Fcx::new(cx, f);
+    if let Some(clause) = decl.child(K::WhereClause) {
+        fcx.where_requirements(clause, &f.bounds);
+    }
     fcx.signature_arguments();
     if !fcx.diags.is_empty() || (written.is_none() && !has_propositions(decl, &names)) {
         return FnResult {
