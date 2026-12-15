@@ -233,3 +233,37 @@ fn a_returned_deed_needs_evidence_for_its_updated_stake() {
         "{error}"
     );
 }
+
+#[test]
+fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
+    let source = include_str!("../../resolve/tests/ui/proof-procedure/app/main.prvb");
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-computation");
+    let failures = run_source("proof-procedure", source, 42, &scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+
+    // Keep the executable and its result identical for the first three.
+    // Each unused definition must be checked before any proof is erased.
+    for (name, before, after) in [
+        (
+            "opaque",
+            "rewrite identity(n) => n using prove!(identity(n) === unfold!(identity(n)));",
+            "",
+        ),
+        ("false-alternatives", "2 <= 3", "4 <= 3"),
+        ("local-proof", "by (compute)", "by compute"),
+        ("false-sum", "2 + 5 === 7", "2 + 5 === 8"),
+    ] {
+        let wrong = source.replace(before, after);
+        assert_ne!(wrong, source);
+        let dir = scratch.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.prvb"), wrong).unwrap();
+        let output = proverb(&dir, &["check", "--loose", "main.prvb"]);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{name}: {error}");
+        assert!(
+            error.contains("P0312") && error.contains("by compute"),
+            "{name}: {error}"
+        );
+    }
+}

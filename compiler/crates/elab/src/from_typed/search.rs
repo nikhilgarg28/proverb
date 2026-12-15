@@ -3199,19 +3199,45 @@ fn decider(goal: &c::TmTree) -> Option<(&'static str, &c::TmTree, &c::TmTree)> {
 
 /// During elaboration, parameters can still be de Bruijn indices.
 /// Ordinary search sees them only after opening those binders.
-pub(super) fn closed_computation(goal: &c::TmTree) -> bool {
+fn closed_computation(goal: &c::TmTree) -> bool {
     !loose_bound(goal, 0) && closed(goal)
 }
 
-/// `logic.prove.procedure`: an explicit computation uses no local facts,
-/// rewrites or search. Two reads at the same site can still be reflexive
-/// despite their distinct current-value slots. Core checks the resulting
-/// certificate after filling the slots, including the decider's answer.
+/// `logic.prove.procedure`: the caller supplies the proposition after
+/// explicit rewrites. Computation uses no local facts or proof search.
+/// Core still checks the final proof after filling the current-value slots.
 pub(super) fn by_compute(goal: &c::TmTree) -> Option<c::TmTree> {
+    // Share one prelude environment across all the closed alternatives.
+    let mut environment = None;
+    compute_branch(goal, false, &mut |claim, proof| {
+        let (st, admission) = environment.get_or_insert_with(|| {
+            let mut st = Box::new(c::new_store());
+            let admission = c::kernel::Admission::new_after(&mut st, c::prelude(), c::prelude());
+            (st, admission)
+        });
+        let expected = prop(st, claim);
+        let k = admission.view();
+        if has_type(k, st, &[], proof, &expected) {
+            return Some(true);
+        }
+        // Client constants may be unknown in the prelude. Only diagnose
+        // a bad answer if the proposition itself checks here.
+        let sort = prop(st, &c::TmTree::Sort { u: 0 });
+        has_type(k, st, &[], claim, &sort).then_some(false)
+    })
+}
+
+fn compute_branch(
+    goal: &c::TmTree,
+    choosing: bool,
+    verify: &mut impl FnMut(&c::TmTree, &c::TmTree) -> Option<bool>,
+) -> Option<c::TmTree> {
     if closed_computation(goal)
         && let Some(t) = compute(goal)
     {
-        return Some(t);
+        // A candidate asserts a Boolean answer. An unknown answer
+        // can wait for Core, but cannot justify choosing a disjunct.
+        return verify(goal, &t).unwrap_or(!choosing).then_some(t);
     }
     let (head, levels, args) = spine(goal)?;
     match (head, args.as_slice()) {
@@ -3224,8 +3250,20 @@ pub(super) fn by_compute(goal: &c::TmTree) -> Option<c::TmTree> {
         }
         ("And", [p, q]) => Some(apps(
             konst("And.intro"),
-            [(*p).clone(), (*q).clone(), by_compute(p)?, by_compute(q)?],
+            [
+                (*p).clone(),
+                (*q).clone(),
+                compute_branch(p, choosing, verify)?,
+                compute_branch(q, choosing, verify)?,
+            ],
         )),
+        ("Or", [p, q]) => {
+            let (intro, proof) = match compute_branch(p, true, verify) {
+                Some(left) => ("Or.inl", left),
+                None => ("Or.inr", compute_branch(q, true, verify)?),
+            };
+            Some(apps(konst(intro), [(*p).clone(), (*q).clone(), proof]))
+        }
         _ => None,
     }
 }
