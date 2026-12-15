@@ -6972,6 +6972,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
         written: Option<Node<'r>>,
         parameters: &[Generic],
     ) -> Option<Vec<Ty>> {
+        // A trait's type and logical arguments occupy the same generic
+        // list. A trailing value list belongs to an indexed type and
+        // cannot be dropped while selecting an implementation.
+        if let Some(values) = qualifier.child(K::ValueArgs) {
+            self.report(
+                Diagnostic::new(
+                    codes::WRONG_COUNT,
+                    "a trait qualifier cannot take a parenthesized argument list",
+                    values.span(),
+                    "unexpected arguments after the trait name",
+                )
+                .help("write the trait's declared generic arguments between `<` and `>`"),
+            );
+            return None;
+        }
         let arguments = written
             .into_iter()
             .flat_map(|a| a.children())
