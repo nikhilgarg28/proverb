@@ -781,3 +781,22 @@ After e42128d5 the resolver comparison disagrees on four of 889 programs,
 all involving generated comparison implementations. The earlier type
 comparison found 12 disagreements at each width. Repeat both comparisons
 after the macro migration.
+
+### 2026-12-15, PR #242, index binding and comparison requirements
+
+At 1398aab4 the 1,459-input replay kept every recorded outcome.
+46 positive gaps changed first diagnostic. Of the 42 inputs reporting
+a name outside the declaration, 26 now stop on an untyped expression,
+12 on an indexed logical struct, two on deed contracts and one on a
+proof type. Only ac011a still reports that name error, on a proof
+returned through a permission argument. Three other inputs changed
+from a function scope error to a call error and two reached the
+indexed struct check. Keep all 276 gaps open. Exporting the declaration
+is only one step toward checking a permission program.
+
+Both widths now agree on Budget. At 1398aab4, Lean resolution disagreed
+on four of 889 programs and types on 11 of 889 at each width.
+69fa6626 removes the aggregate shortcut from both models. The 13
+comparison and type decision tests pass, including a library whose
+equality implementation imposes a different requirement. The three
+type dump updates track std attribute line offsets.
