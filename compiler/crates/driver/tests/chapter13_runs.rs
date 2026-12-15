@@ -546,6 +546,8 @@ fn indexed_deed_records_erase_after_checked_moves_and_borrows() {
         "1c3e414121d7b1d41178",
         "658c009df9826864ab95",
         "ec876f072b76b17504f4",
+        "00c632e62fd81aadd095",
+        "387c5d091c1763f16c00",
     ] {
         let failures = run_source(id, &frozen_source(id), 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
