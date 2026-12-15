@@ -463,21 +463,43 @@ mod tests {
         }
     }
 
+    fn check_logical_definition(text: &str, valid: bool) {
+        let r = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let checked = proverb_types::check_with_locals(&r, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&r));
+        let own = own_trees(&r, &checked).expect(text);
+        let st = &mut c::new_store();
+        let env = Env::empty(64).source(&own).with(st, &own);
+        let (p, _) = elaborate_program_with_origins(st, &env, &own).expect(text);
+        let mut program = p.after(c::prelude());
+        let result = crate::from_typed::fill_holes(st, &mut program);
+        assert_eq!(result.is_ok(), valid, "{text}: {result:?}");
+    }
+
+    #[test]
+    fn proof_equality_requires_one_proposition() {
+        check_logical_definition(
+            "logic fn same(p: Prop, a: @p, b: @p) -> @(a === b) { _ }",
+            true,
+        );
+        check_logical_definition(
+            "logic fn apply(p: Prop, a: @p, b: @p, f: @p -> Prop, h: @(f(a))) -> @(f(b)) { h }",
+            true,
+        );
+        for (other, valid) in [("p", true), ("q", false)] {
+            let text = format!(
+                "logic fn compare(p: Prop, q: Prop, a: @p, b: @{other}) -> @(a === b) {{ prove!(a === a) by compute }}"
+            );
+            check_logical_definition(&text, valid);
+        }
+    }
+
     #[test]
     fn proof_arrows_keep_both_outer_propositions() {
         for (result, valid) in [("@p -> @q", true), ("@q -> @q", false), ("@p -> @p", false)] {
             let text = format!("logic fn keep(p: Prop, q: Prop, f: @p -> @q) -> {result} {{ f }}");
-            let r = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
-            assert_eq!(r.errors(), 0, "{}", r.render());
-            let checked = proverb_types::check_with_locals(&r, 1);
-            assert_eq!(checked.errors(), 0, "{}", checked.render(&r));
-            let own = own_trees(&r, &checked).expect(&text);
-            let st = &mut c::new_store();
-            let env = Env::empty(64).source(&own).with(st, &own);
-            let (p, _) = elaborate_program_with_origins(st, &env, &own).expect(&text);
-            let mut program = p.after(c::prelude());
-            let result = crate::from_typed::fill_holes(st, &mut program);
-            assert_eq!(result.is_ok(), valid, "{text}: {result:?}");
+            check_logical_definition(&text, valid);
         }
     }
 
