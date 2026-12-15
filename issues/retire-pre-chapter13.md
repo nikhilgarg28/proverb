@@ -1016,3 +1016,26 @@ All 35 original decisions remain accounted for. This brings the total to
 50 with migration decisions and 222 with behavior to preserve. The
 separate permission tuple test under development still failed at that
 point, so this is a result for the comparison alone.
+
+### 2026-12-15, PR #242, dependent permission results
+
+2336aba6 restores 22e627 without a fixture edit. It passes its proof
+and permission through a generic call, a destructuring binding and a
+tail call. The main function exits 42 on C and Cranelift in both
+profiles. The permission operations erase. Stale results and an invalid
+proof hole have independent negative checks (M1-80).
+
+The 1,459-input replay passed. Every variant passes unchanged for
+235 of 426 primary tests. This includes 153 of 277 logical, 3 of 55
+generic execution, 0 of 1 other generics, 2 of 13 charter and 77 of 80
+litmus tests. Of 616 positive sources, 345 pass unchanged. Of the 271
+remaining, 50 have explicit migration decisions and 221 are behaviors
+to preserve. No newly accepted negative was added to the exception list.
+
+Four driver source suites, nine runtime tests, 24 parity checks, 14
+type decision tests, seven typed export tests and 43 type tests passed
+locally. The Rust and Lean type reports are unchanged at both widths.
+All 889 programs were compared with 49,215 types per width and no
+disagreements. The previously recorded omissions remain. The PR guard
+passed against 9c9c8afd3. Model CI passed on 9e9ccba4d before these
+proof changes. A full CI run on the new revision is still required.
