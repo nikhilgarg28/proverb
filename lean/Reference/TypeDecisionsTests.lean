@@ -357,6 +357,17 @@ def run : IO Unit := do
     let (results, _) := checkAll #[input] false
     assertThat "primitive associated byte constructor signature"
       (results.toList.flatMap (fun f => f.errors.toList.map Prod.fst) == errors && results.all (fun f => f.skipped.isEmpty))
+  -- A declaration without a body has no call site at which to recover a
+  -- missed prerequisite. Check the nested application on the return itself.
+  let marker := node "TraitItem" [tok "Ident" "Marker"]
+  let needs := node "StructItem" [tok "Ident" "Needs", node "Generics"
+    [node "GenericParam" [tok "Ident" "T", node "Bounds" [node "Bound" [ty "Marker"]]]]]
+  let needsBool := node "PathType" [node "PathSeg" [tok "Ident" "Needs", node "GenericArgs" [ty "bool"]]]
+  let header := node "FnItem" [tok "Ident" "test", node "Params" [],
+    node "Ret" [node "TupleType" [needsBool, needsBool]]]
+  check "missing nested nominal bound, diagnosed once" [marker, needs, header] ["P0225"]
+  let witness := node "ImplItem" [ty "Marker", tok "For" "for", ty "bool", node "ItemList" []]
+  check "nested nominal bound with evidence" [marker, needs, witness, header] []
   let indexed := node "StructItem" [tok "Ident" "Sample", node "Generics"
     [node "GenericParam" [tok "Ident" "k", node "Bounds" [node "Bound" [ty "Nat"]]]]]
   let indexedTy := node "PathType" [node "PathSeg" [tok "Ident" "Sample", node "GenericArgs" [lit "0"]]]

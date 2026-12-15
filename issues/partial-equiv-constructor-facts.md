@@ -39,3 +39,11 @@ checks P0225 on the original program and successful checking after adding
 only `#[model(derive(PartialEquiv))]` to a temporary copy of the enum.
 This is the smallest tested change to restore the example's intended
 coverage. The decision on editing the fixture remains open.
+
+### 2026-12-15, checking the handwritten implementation header
+
+There is a second, independent mismatch. The declaration `Opt<T>` requires
+Discard and the implementation admits `T: ?Discard`. Even the argument
+`other: &Self` therefore names a type that need not be well formed.
+Align these bounds as part of any authorized fixture migration. Supplying
+model equivalence alone cannot make this signature valid.
