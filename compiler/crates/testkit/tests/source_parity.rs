@@ -927,3 +927,40 @@ fn returned_permissions_are_only_implicit_in_their_binding_scope() {
         assert_eq!(error.code, "P0224", "{}", error.rendered);
     }
 }
+
+#[test]
+fn written_deeds_determine_the_same_asset_across_slots() {
+    let (_, _, _, source) = include_str!("parity/inputs.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
+        .find(|(key, ..)| key == "8e9ce8acd9c21b5142e1")
+        .unwrap();
+    if let Some(error) = litmus::report(&source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let omitted = source.replace("retain(data) # {take: newer}", "retain(data)");
+    assert_ne!(omitted, source);
+    let report = litmus::report(&omitted);
+    let error = report
+        .all()
+        .next()
+        .expect("guessed an index from ambient permissions");
+    assert_eq!(error.code, "P0224", "{}", error.rendered);
+    assert!(
+        error.message.contains("does not determine"),
+        "{}",
+        error.rendered
+    );
+    let wrong = source.replace(
+        "let result # {second: kept} = pair(value) # {right: older, left: returned};",
+        "let (other_key, other) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+         let result # {second: kept} = pair(value) # {right: other, left: returned};",
+    );
+    assert_ne!(wrong, source);
+    let report = litmus::report(&wrong);
+    let error = report
+        .all()
+        .next()
+        .expect("inferred two distinct assets as one");
+    assert_eq!(error.code, "P0224", "{}", error.rendered);
+}
