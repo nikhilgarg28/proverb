@@ -2734,18 +2734,20 @@ fn logic_fn(path: &str, lang: Option<&str>) -> t::TypedDecl {
     d
 }
 
-/// `logic fn double(n: Nat) -> Nat { if n === 0 { 8 } else { n + n } }`:
-/// the condition is a proposition, so it is lowered to its decider,
-/// `Nat.beq n 0`, which `Bool.rec` takes (`logic.if`).
+/// `logic fn double(n: Nat) -> Nat { if decide!(n === 0) { 8 } else { n + n } }`:
+/// `decide!` lowers the proposition to its decider, `Nat.beq n 0`, which
+/// `Bool.rec` takes (`logic.decide`, `logic.if`).
 #[test]
-fn a_logic_if_on_a_proposition_tests_its_decider() {
+fn a_logic_if_on_a_decided_proposition_tests_its_decider() {
     use c::tree as k;
     let mut b = B::default();
     let nat = b.nat();
     let prop = b.prop();
     let n = b.local("n", nat);
     let (l, zero) = (b.lvar(n), b.nat_lit(0));
-    let cond = b.op(prop, t::LogicOp::StrictEq, vec![l, zero]);
+    let prop_cond = b.op(prop, t::LogicOp::StrictEq, vec![l, zero]);
+    let boolean = b.bool();
+    let cond = b.logic(boolean, Role::Term, K::Decide(Box::new(prop_cond)));
     let eight = b.nat_lit(8);
     let then = b.block(nat, vec![], Some(eight));
     let (l, r) = (b.lvar(n), b.lvar(n));

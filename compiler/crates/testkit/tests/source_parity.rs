@@ -273,6 +273,55 @@ fn proof_search_cannot_supply_a_data_argument() {
     }
 }
 
+/// Decision 1 (`logic.decide`): a condition in logic is a `bool`. 026921's
+/// `if n === 0` is rejected with a fix-it; its migration `decide!(n === 0)`
+/// checks, and each branch knows the decision. A proposition with no
+/// decider is P0325, and `decide!` in run-time code P0213.
+#[test]
+fn logical_conditions_decide_their_propositions_explicitly() {
+    let first = |source: &str| {
+        let report = litmus::report(source);
+        report
+            .all()
+            .next()
+            .map(|e| (e.code.to_string(), e.rendered.clone()))
+    };
+    let (code, rendered) =
+        first("logic fn pending(n:Nat)->Nat { if n === 0 { 0 } else { n } }").expect("rejected");
+    assert_eq!(code, "P0200", "{rendered}");
+    assert!(rendered.contains("decide!(n === 0)"), "{rendered}");
+    for source in [
+        "logic fn pending(n:Nat)->Nat { if decide!(n === 0) { 0 } else { n } }",
+        "logic fn both(a:Nat, b:Int)->Nat { if decide!(a < 3 && b >= 0) { 1 } else { 0 } }",
+        "logic fn flag(b:bool)->Nat { if b { 1 } else { 0 } }",
+        "logic fn bit(n:Nat)->bool { decide!(n % 2 === 1) }",
+        // the then branch knows the decided fact
+        "logic fn pick(n:Nat)->Nat { if decide!(n === 0) { let h: @(n === 0) = _; 0 } else { n } }",
+    ] {
+        if let Some((_, rendered)) = first(source) {
+            panic!("{source}\n{rendered}");
+        }
+    }
+    for (source, code) in [
+        (
+            "logic fn f(n:Nat)->Nat { if decide!(forall |x: Nat| x === x) { n } else { 0 } }",
+            "P0325",
+        ),
+        (
+            "fn f(n:u32)->u32 { if decide!(n === 0) { 0 } else { n } }",
+            "P0213",
+        ),
+        // the else branch does not know it
+        (
+            "logic fn pick(n:Nat)->Nat { if decide!(n === 0) { 0 } else { let h: @(n === 0) = _; n } }",
+            "P0312",
+        ),
+    ] {
+        let (found, rendered) = first(source).unwrap_or_else(|| panic!("accepted {source}"));
+        assert_eq!(found, code, "{rendered}");
+    }
+}
+
 /// Decision 7 (`ops.reachable`): code after a statement that cannot
 /// finish is rejected as unreachable (P0255) before anything checks the
 /// proofs in it, and so is plain code there.
@@ -662,18 +711,20 @@ fn logical_requirements_apply_to_defaults_and_nominal_arguments() {
     }
 }
 
-/// The frozen conditional 026921 was unsupported in the old compiler.
-/// Make the branches observably distinct, then try both wrong results.
+/// The frozen conditional 026921 was unsupported in the old compiler, and
+/// owner decision 1 makes its condition a `bool` written with `decide!`
+/// (M1-128). Make the branches observably distinct, then try both wrong
+/// results.
 #[test]
 fn a_decidable_natural_equality_selects_only_its_own_branch() {
     let source = r#"
-logic fn choose(n: Nat) -> Nat { if n === 0 { 42 } else { n } }
+logic fn choose(n: Nat) -> Nat { if decide!(n === 0) { 42 } else { n } }
 logic fn zero() -> @(choose(0) === 42) {
-    rewrite choose(0) => (if 0 === 0 { 42 } else { 0 }) using prove!(choose(0) === unfold!(choose(0)));
+    rewrite choose(0) => (if decide!(0 === 0) { 42 } else { 0 }) using prove!(choose(0) === unfold!(choose(0)));
     _
 }
 logic fn nonzero() -> @(choose(3) === 3) {
-    rewrite choose(3) => (if 3 === 0 { 42 } else { 3 }) using prove!(choose(3) === unfold!(choose(3)));
+    rewrite choose(3) => (if decide!(3 === 0) { 42 } else { 3 }) using prove!(choose(3) === unfold!(choose(3)));
     _
 }
 "#;

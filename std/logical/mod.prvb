@@ -40,13 +40,13 @@ impl Equiv for bool {}
 #[attr(Lang { item: "logic.pow" })]
 #[decreases(e)]
 pub logic fn pow(b: Nat, e: Nat) -> Nat {
-    if e === 0 { 1 } else { b * pow(b, e - 1) }
+    if decide!(e === 0) { 1 } else { b * pow(b, e - 1) }
 }
 pub logic fn pow2(n: Nat) -> Nat { pow(2, n) }
 // `b` to the power `e` over the integers, for the signed `pow` methods.
 #[decreases(e)]
 pub logic fn pow_int(b: Int, e: Nat) -> Int {
-    if e === 0 { 1 } else { b * pow_int(b, e - 1) }
+    if decide!(e === 0) { 1 } else { b * pow_int(b, e - 1) }
 }
 
 // An `Int` known to be at least zero, as a `Nat`. Where logical code has an
@@ -60,21 +60,21 @@ pub logic fn bit_xor(a: Nat, b: Nat) -> Nat { a ^ b }
 // the complement within `w` bits: each of the low `w` bits of `a` flipped
 #[decreases(w)]
 pub logic fn bit_not(a: Nat, w: Nat) -> Nat {
-    if w === 0 { 0 } else { (if a % 2 === 0 { 1 } else { 0 }) + 2 * bit_not(a / 2, w - 1) }
+    if decide!(w === 0) { 0 } else { (if decide!(a % 2 === 0) { 1 } else { 0 }) + 2 * bit_not(a / 2, w - 1) }
 }
 pub logic fn shl(a: Nat, n: Nat) -> Nat { a * pow2(n) }
 // floor division: `/` on `Nat` rounds down
 pub logic fn shr(a: Nat, n: Nat) -> Nat { a / pow2(n) }
 // bit `i` of `n`
-pub logic fn bit(n: Nat, i: Nat) -> bool { if (n / pow2(i)) % 2 === 1 { true } else { false } }
+pub logic fn bit(n: Nat, i: Nat) -> bool { if decide!((n / pow2(i)) % 2 === 1) { true } else { false } }
 
 // Finite-bit population count used by public method contracts. The odd
 // branch removes its low bit before division, so negative inputs sign-extend.
 // This is ordinary logical code; it adds no trusted primitive.
 #[decreases(w)]
 pub logic fn count_finite(a: Int, w: Nat) -> Nat {
-    if w === 0 { 0 }
-    else if a % 2 === 0 { count_finite(a / 2, w - 1) }
+    if decide!(w === 0) { 0 }
+    else if decide!(a % 2 === 0) { count_finite(a / 2, w - 1) }
     else { 1 + count_finite((a - 1) / 2, w - 1) }
 }
 
@@ -256,7 +256,7 @@ pub logic fn get<T: Logical + Copy>(l: List<T>, i: Nat) -> T
         List::Cons(x, rest) => {
             // one layer of `len`: `len(l) === len(rest) + 1`, so `i - 1 < len(rest)`
             let e = prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))));
-            if i === 0 { x } else { get(rest, i - 1) }
+            if decide!(i === 0) { x } else { get(rest, i - 1) }
         }
     }
 }

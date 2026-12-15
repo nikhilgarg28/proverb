@@ -2656,6 +2656,7 @@ impl Types<'_> {
             }
             K::Model(inner) => self.model(inner, s),
             K::Snap(inner) => self.snap(e, inner, s),
+            K::Decide(p) => self.decide_written(p, s),
             K::LogicOp { op, args } => self.logic_op(e, *op, args, s),
             K::Quant {
                 quantifier: t::Quantifier::Forall,
@@ -4676,10 +4677,9 @@ impl Types<'_> {
         // `Eq.refl c`. The branches are values of a type, never proofs, so
         // the motive is into `Type` (`Prop` itself is a type in `Sort 1`).
         let ty = self.logical_type(e.node, e.ty)?;
-        let decided = |s: &mut Scope| match self.sort(cond.node, cond.ty)? {
-            Sort::Bool => self.term(cond, s),
-            _ => self.decide(cond, s),
-        };
+        // the condition is a `bool`; a proposition is decided where it is
+        // written, with `decide!` (`logic.decide`)
+        let decided = |s: &mut Scope| self.term(cond, s);
         let c = decided(s)?;
         let under_c = s.under(None, decided)?;
         let motive = c::TmTree::Lam {
@@ -4704,6 +4704,29 @@ impl Types<'_> {
             t_::c("Bool.rec", &[1]),
             [motive, arm(fact(false), b), arm(fact(true), a), c, refl],
         ))
+    }
+
+    /// `decide!(p)` (`logic.decide`): the decider of `p`; a proposition
+    /// with no decider is the user's error (P0325), not a form left for
+    /// later.
+    fn decide_written(&self, p: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
+        self.decide(p, s).map_err(|e| {
+            if e.diagnostic.is_some() || e.internal {
+                return e;
+            }
+            super::Unsupported {
+                node: e.node,
+                construct: e.construct,
+                internal: false,
+                file: e.file,
+                diagnostic: Some(super::SourceError {
+                    file: self.d.file,
+                    code: crate::codes::NO_DECIDER.0,
+                    message: super::SourceMessage::Plain("this proposition has no decider"),
+                    help: "`decide!` decides `===`, `==`, `!=`, `<`, `<=`, `>` and `>=` between numbers, `===` and `==` between `bool`s, and `&&`, `||`, `!`, `==>` and `<==>` of those".into(),
+                }),
+            }
+        })
     }
 
     /// The decider of a condition `if` tests (`logic.if`): comparisons are

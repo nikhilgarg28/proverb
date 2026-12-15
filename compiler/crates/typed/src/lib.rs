@@ -955,6 +955,10 @@ pub enum ExprKind {
         args: Vec<Expr>,
     },
     Assume(Box<Expr>),
+    /// `decide!(p)` (`logic.decide`): the `bool` that decides the
+    /// proposition `p`, a comparison of numbers or of `bool`s or a
+    /// connective of such; `true` exactly when `p` holds.
+    Decide(Box<Expr>),
     Model(Box<Expr>),
     Snap(Box<Expr>),
     /// `final!(x)`: the model of what `x` holds when its exclusive borrow

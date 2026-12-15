@@ -24,7 +24,7 @@ logic fn get(l: L, i: Nat) -> Nat
         L::Nil => 0,
         L::Cons(x, rest) => {
             let e = prove!(len(L::Cons(x, rest)) === unfold!(len(L::Cons(x, rest))));
-            if i === 0 { x } else { get(rest, i - 1) }
+            if decide!(i === 0) { x } else { get(rest, i - 1) }
         }
     }
 }

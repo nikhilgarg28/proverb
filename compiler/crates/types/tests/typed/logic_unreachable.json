@@ -309,6 +309,7 @@
     {
       "proof": 1
     },
+    "bool",
     "intLogic"
   ],
   "terms": [
@@ -558,47 +559,54 @@
                       "if": {
                         "cond": {
                           "node": 250,
-                          "ty": 3,
-                          "role": "prop",
+                          "ty": 6,
+                          "role": "term",
                           "kind": {
-                            "logicOp": {
-                              "op": "strictEq",
-                              "args": [
-                                {
-                                  "node": 251,
-                                  "ty": 2,
-                                  "role": "term",
-                                  "kind": {
-                                    "local": 1
-                                  }
-                                },
-                                {
-                                  "node": 255,
-                                  "ty": 2,
-                                  "role": "term",
-                                  "kind": {
-                                    "lit": {
-                                      "int": "0"
+                            "decide": {
+                              "node": 254,
+                              "ty": 3,
+                              "role": "prop",
+                              "kind": {
+                                "logicOp": {
+                                  "op": "strictEq",
+                                  "args": [
+                                    {
+                                      "node": 255,
+                                      "ty": 2,
+                                      "role": "term",
+                                      "kind": {
+                                        "local": 1
+                                      }
+                                    },
+                                    {
+                                      "node": 259,
+                                      "ty": 2,
+                                      "role": "term",
+                                      "kind": {
+                                        "lit": {
+                                          "int": "0"
+                                        }
+                                      }
                                     }
-                                  }
+                                  ]
                                 }
-                              ]
+                              }
                             }
                           }
                         },
                         "then": {
-                          "node": 257,
+                          "node": 262,
                           "ty": 0,
                           "stmts": [],
                           "tail": {
-                            "node": 260,
+                            "node": 265,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
                               "use": {
                                 "mode": "copy",
                                 "place": {
-                                  "node": 260,
+                                  "node": 265,
                                   "ty": 0,
                                   "role": "term",
                                   "kind": {
@@ -610,16 +618,16 @@
                           }
                         },
                         "els": {
-                          "node": 265,
+                          "node": 270,
                           "ty": 0,
                           "role": "runtime",
                           "kind": {
                             "block": {
-                              "node": 265,
+                              "node": 270,
                               "ty": 0,
                               "stmts": [],
                               "tail": {
-                                "node": 268,
+                                "node": 273,
                                 "ty": 0,
                                 "role": "term",
                                 "kind": {
@@ -634,14 +642,14 @@
                                     },
                                     "args": [
                                       {
-                                        "node": 274,
+                                        "node": 279,
                                         "ty": 1,
                                         "role": "runtime",
                                         "kind": {
                                           "use": {
                                             "mode": "move",
                                             "place": {
-                                              "node": 274,
+                                              "node": 279,
                                               "ty": 1,
                                               "role": "runtime",
                                               "kind": {
@@ -652,7 +660,7 @@
                                         }
                                       },
                                       {
-                                        "node": 278,
+                                        "node": 283,
                                         "ty": 2,
                                         "role": "term",
                                         "kind": {
@@ -665,15 +673,15 @@
                                             },
                                             "args": [
                                               {
-                                                "node": 278,
-                                                "ty": 6,
+                                                "node": 283,
+                                                "ty": 7,
                                                 "role": "term",
                                                 "kind": {
                                                   "logicOp": {
                                                     "op": "sub",
                                                     "args": [
                                                       {
-                                                        "node": 279,
+                                                        "node": 284,
                                                         "ty": 2,
                                                         "role": "term",
                                                         "kind": {
@@ -681,7 +689,7 @@
                                                         }
                                                       },
                                                       {
-                                                        "node": 283,
+                                                        "node": 288,
                                                         "ty": 2,
                                                         "role": "term",
                                                         "kind": {
