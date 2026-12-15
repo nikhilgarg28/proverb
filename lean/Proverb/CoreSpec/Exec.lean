@@ -1454,7 +1454,12 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       let σ : Inst Tm LT := { terms := (cs.map Prod.fst).zip ts }
       need (cs.all fun e =>
           match fs.lookup e.1 with
-          | some U => O.convTy S.logic proofs e.2.1 (K.substTy σ U)
+          | some U =>
+            let expected := K.substTy σ U
+            O.convTy S.logic proofs e.2.1 expected ||
+              match e.2.1, expected with
+              | .logical A, .logical B => K.isPerm A && K.isPerm B && O.conv S.logic [] A B
+              | _, _ => false
           | none => true)
         (err "core.check.pack" "a field's type is not its declared type at the fields' values")
       need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")
