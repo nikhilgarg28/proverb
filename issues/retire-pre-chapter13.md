@@ -1070,3 +1070,26 @@ The 1,459-input replay passed with 235/426 primary owners unchanged and
 0/1 additional executions accepted. Chapter 13 reports P0312 on
 `value === view` for f9834f. Both Lean type reports are byte-identical to
 the previous reports (889 programs, 49,215 types each, zero disagreements).
+
+### December 15 — Shared reads and proof search (M1-83–86)
+
+All 27 source parity tests and four driver acceptance and rejection tests
+passed. Of 1,459 frozen inputs, only f9834f changed its outcome. The original
+primary count stays 235/426 (345/616 sources), plus 1/1 additional executable
+checked unchanged. The driver reads those original bytes and requires 42 in
+both profiles on both backends. Related negative examples use another
+reference and must fail before erasure. Retain the original evidence and the
+separate count even after deleting the old execution harness.
+
+The proof search changes close an unintended general transitivity rule,
+including a path through opaque applications. Keep the controls for Nat,
+abstract logical types and record fields. The compiler-only generic symmetry
+fixture now writes the rewrite itself. Range iteration still uses the
+unchanged library proof. A failed library proof now identifies its source.
+The remaining canonical paths at shared lifetime erasure need review before
+retirement. No incremental or Jitter milestone advanced.
+
+After the explicit symmetry migration all ten driver runtime tests passed,
+including the 93-program matrix. Clippy passed for types, elab, erase,
+testkit and driver. The CI instruction gate passed on 9c41a577f. The new
+commits require their own Lean and instruction checks.
