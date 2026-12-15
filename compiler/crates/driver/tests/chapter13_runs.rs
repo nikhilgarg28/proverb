@@ -309,3 +309,11 @@ fn nested_shared_reads_preserve_their_capture() {
         assert!(error.contains("P0312"), "{name}: {error}");
     }
 }
+
+#[test]
+fn explicit_mutable_deed_reserves_the_correct_input() {
+    let source = frozen_source("b35db691c8067b502096");
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-deed-inputs");
+    let failures = run_source("explicit-mutable", &source, 42, &scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
