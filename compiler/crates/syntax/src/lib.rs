@@ -8,6 +8,7 @@ mod builtin;
 pub mod codes;
 pub mod configuration;
 pub mod diag;
+pub mod expansion;
 mod exprs;
 pub mod hash;
 pub mod identity;
