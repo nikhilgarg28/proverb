@@ -329,7 +329,8 @@
           "bounds": [],
           "default": null,
           "maybe_linear": false,
-          "copy": true
+          "copy": true,
+          "logical": true
         }
       ],
       "generic": [],

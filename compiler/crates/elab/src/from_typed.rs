@@ -9148,7 +9148,9 @@ impl<'a> Body<'a> {
             .collect()
     }
 
-    fn indices(&self, callee: &t::Callee) -> R<Vec<c::TmTree>> {
+    /// A call's logical arguments. A run-time value among them, as `y` in
+    /// `take(y)` with `n: Nat`, is its model where the call reads it.
+    fn indices(&mut self, callee: &t::Callee) -> R<Vec<c::TmTree>> {
         callee
             .logical
             .iter()
@@ -9156,9 +9158,7 @@ impl<'a> Body<'a> {
                 t::ExprKind::Hole => {
                     unsupported(a.node, "a generic logical argument left to infer")
                 }
-                _ => self
-                    .tys
-                    .term(a, &mut logic::Scope::new(&self.contract, &[], &self.names)),
+                _ => self.logic_term(a),
             })
             .collect()
     }

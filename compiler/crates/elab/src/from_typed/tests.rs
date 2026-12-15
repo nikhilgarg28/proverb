@@ -1147,6 +1147,7 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
         default: None,
         maybe_linear: false,
         copy: false,
+        logical: false,
     }];
     let p = checks(&[d]);
     let text = serde_json::to_string(body_of(&p, "app::ignore")).unwrap();
@@ -1176,6 +1177,7 @@ fn generic_opt() -> t::TypedDecl {
                 default: None,
                 maybe_linear: false,
                 copy: false,
+                logical: false,
             }],
             variants: vec![
                 ("None".into(), vec![]),
@@ -1225,6 +1227,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
         default: None,
         maybe_linear: false,
         copy: false,
+        logical: false,
     }];
     let p = checks(&[e, d]);
     let text = show(body_of(&p, "app::ignore"));
@@ -1255,6 +1258,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         default: None,
         maybe_linear: false,
         copy: false,
+        logical: false,
     };
     let st = t::TypedDecl {
         lang: None,
@@ -1333,6 +1337,7 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
         default: None,
         maybe_linear: false,
         copy: false,
+        logical: false,
     }];
     let p = checks(&[d]);
     let text = serde_json::to_string(body_of(&p, "app::id")).unwrap();
@@ -1349,6 +1354,7 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
         default: None,
         maybe_linear: false,
         copy: false,
+        logical: false,
     }];
     d
 }
@@ -1459,6 +1465,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         default: None,
         maybe_linear: false,
         copy: false,
+        logical: false,
     };
     let st = t::TypedDecl {
         lang: None,
@@ -1543,6 +1550,7 @@ fn generic_choice() -> t::TypedDecl {
                 default: None,
                 maybe_linear: false,
                 copy: false,
+                logical: false,
             }],
             variants,
             logical: false,
@@ -1848,6 +1856,7 @@ fn a_trait_and_its_implementation_reach_core() {
                 default: None,
                 maybe_linear: false,
                 copy: false,
+                logical: false,
             }],
             generic: vec![],
             params: vec![t::Param {
@@ -3105,6 +3114,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
                     default: None,
                     maybe_linear: false,
                     copy: false,
+                    logical: false,
                 }],
                 variants: vec![
                     ("None".into(), vec![]),

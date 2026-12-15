@@ -36,3 +36,117 @@ fn a_hole_after_a_logical_let_knows_the_value() {
         "P0312",
     );
 }
+
+/// A charter with one stake, shared by the permission tests below.
+const PIECE: &str = r#"use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        rewrite Self::valid(Self::join(a, b)) => (0 === 0) using prove!(Self::valid(Self::join(a, b)) === unfold!(Self::valid(Self::join(a, b))));
+        rewrite Self::valid(a) => (0 === 0) using prove!(Self::valid(a) === unfold!(Self::valid(a)));
+        v
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        rewrite Self::valid(Self::empty()) => (0 === 0) using prove!(Self::valid(Self::empty()) === unfold!(Self::valid(Self::empty())));
+        _
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Asset, Deed};
+"#;
+
+/// M1-301 (4db8da, a634a7, b06670): a run-time function's by-value
+/// parameter of a logical type (`place: Asset<Piece>`, `stake: R` with
+/// `R: Charter`) is a logical parameter: a call passes the argument as a
+/// term, whether it is a logical call, a logical result or a run-time
+/// value read at its model. Before, any such call failed in the checker.
+#[test]
+fn logical_parameters_of_runtime_functions_take_terms() {
+    let relay = "fn relay(place: Asset<Piece>, stake: Piece, share: Deed<Piece>(place, stake))
+            -> Deed<Piece>(place, stake) { share }";
+    accepts(&format!(
+        "{PIECE}{relay}
+        fn main() -> u32 {{
+            let (a, d) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+            let d = relay(a, Piece::empty(), d);
+            let v = Deed<Piece>::validate(&d);
+            1
+        }}"
+    ));
+    accepts(&format!(
+        "{PIECE}fn relay<R: ?Discard + Charter>(place: Asset<R>, stake: R, share: Deed<R>(place, stake))
+            -> Deed<R>(place, stake) {{ share }}
+        fn main() -> u32 {{
+            let (a, d) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+            let d = relay<Piece>(a, Piece::empty(), d);
+            let v = Deed<Piece>::validate(&d);
+            1
+        }}"
+    ));
+    accepts(&format!(
+        "{PIECE}fn take(n: Nat, x: u32) -> (r: u32) needs(@(n === 5)) {{ x }}
+        fn main() -> u32 {{ let y: u32 = 5; take(y, 1) }}"
+    ));
+    // The deed must still be at the asset passed beside it.
+    rejects(
+        &format!(
+            "{PIECE}{relay}
+            fn main() -> u32 {{
+                let (a, d) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+                let (b, e) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+                let d = relay(b, Piece::empty(), d);
+                let v = Deed<Piece>::validate(&d);
+                let w = Deed<Piece>::validate(&e);
+                1
+            }}"
+        ),
+        "P0224",
+    );
+    // A logical argument is checked against the contract as any other.
+    rejects(
+        &format!(
+            "{PIECE}fn take(n: Nat, x: u32) -> (r: u32) needs(@(n === 5)) {{ x }}
+            fn main() -> u32 {{ take(4, 1) }}"
+        ),
+        "P0312",
+    );
+    rejects(
+        &format!(
+            "{PIECE}fn take(n: Nat, x: u32) -> (r: u32) needs(@(n === 5)) {{ x }}
+            fn main() -> u32 {{ let y: u32 = 4; take(y, 1) }}"
+        ),
+        "P0312",
+    );
+    rejects(
+        &format!(
+            "{PIECE}fn take(n: Nat, x: u32) -> (r: u32) gives(@(n === 5)) {{ x }}
+            fn main() -> u32 {{ take(5, 1) }}"
+        ),
+        "P0312",
+    );
+}
