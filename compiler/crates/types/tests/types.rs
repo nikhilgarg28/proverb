@@ -1145,7 +1145,7 @@ fn trusted_returns_require_the_same_root_by_value() {
         (format!("struct Abort {{}} {grant}"), None),
         (
             format!(
-                "struct Wrap<T> {{ value: T }} {}",
+                "struct Wrap<T: ?Discard> {{ value: T }} {}",
                 grant.replace("gives(Abort)", "-> Wrap<Heap>")
             ),
             Some("Heap"),
@@ -1172,7 +1172,7 @@ fn trusted_returns_require_the_same_root_by_value() {
         ),
         (
             format!(
-                "use std::mem::Ptr; struct Wrap<T> {{ ptr: Ptr<T> }} {}",
+                "use std::mem::Ptr; struct Wrap<T: ?Discard> {{ ptr: Ptr<T> }} {}",
                 grant.replace("gives(Abort)", "-> Wrap<Heap>")
             ),
             None,
