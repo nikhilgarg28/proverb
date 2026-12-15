@@ -64,43 +64,48 @@ inductive PartsOk (excl : Bool) : State Tm LT → List (Place Tm LT) → List (R
 place passed by `&mut` gets a fresh variable for its content after the
 call, bound to `final x`; the write of that variable to the place is
 returned, to be done when the call returns or the hold of an accessor call
-is released. Every place used is returned for the overlap check. -/
+is released. Every place used is returned for the overlap check, and,
+apart, the places passed by `&` or `&mut`: those an accessor call keeps
+held until its release. An operand passed by value is read or moved at the
+call and is not held (`core.check.accessor`). -/
 inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × CTy Tm LT) →
     Inst Tm LT → State Tm LT → Inst Tm LT → List (RPlace Tm × Tm) →
-    List (RPlace Tm × Mode) → Prop
-  | nil {S σ} : ArgsOk S [] [] σ S σ [] []
-  | val {S S1 S2 o x T P t as ps σ σ2 ws u used} :
+    List (RPlace Tm × Mode) → List (RPlace Tm × Mode) → Prop
+  | nil {S σ} : ArgsOk S [] [] σ S σ [] [] []
+  | val {S S1 S2 o x T P t as ps σ σ2 ws u used held} :
       OperandOk K D S o T t S1 → OperandUses K D S o u → K.convTy S.logic [] T (K.substTy σ P) →
-      ArgsOk S1 as ps (σ.bind x t) S2 σ2 ws used →
-      ArgsOk S (.val o :: as) ((x, .val, P) :: ps) σ S2 σ2 ws (u ++ used)
-  | shr {S S2 p rp x T P t as ps σ σ2 ws used} :
+      ArgsOk S1 as ps (σ.bind x t) S2 σ2 ws used held →
+      ArgsOk S (.val o :: as) ((x, .val, P) :: ps) σ S2 σ2 ws (u ++ used) held
+  | shr {S S2 p rp x T P t as ps σ σ2 ws used held} :
       PlaceOk K D S p rp T (.whole t) → S.canRead K rp → K.convTy S.logic [] T (K.substTy σ P) →
-      ArgsOk S as ps (σ.bind x t) S2 σ2 ws used →
+      ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
       ArgsOk S (.shr p :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws ((rp, .shr) :: used)
-  | mut {S S2 p rp x T P t v as ps σ σ2 ws used} :
+        ((rp, .shr) :: held)
+  | mut {S S2 p rp x T P t v as ps σ σ2 ws used held} :
       PlaceOk K D S p rp T (.whole t) → S.canWrite K rp → K.convTy S.logic [] T (K.substTy σ P) →
       S.fresh v →
       ArgsOk (S.addLogic [(v, K.snap T)]) as ps ((σ.bind x t).bind (finalName x) (K.var v))
-        S2 σ2 ws used →
+        S2 σ2 ws used held →
       ArgsOk S (.mut p :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((rp, K.var v) :: ws)
-        ((rp, .mut) :: used)
+        ((rp, .mut) :: used) ((rp, .mut) :: held)
   /-- `core.check.place-tuple`: each part is read as a `&` argument; the
   tuple's type and content are its parts'. -/
-  | shrs {S S2 qs rps Ts ts x P as ps σ σ2 ws used} :
+  | shrs {S S2 qs rps Ts ts x P as ps σ σ2 ws used held} :
       PartsOk K D false S qs rps Ts ts →
       K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) →
-      ArgsOk S as ps (σ.bind x (K.tuple (.tuple Ts) ts)) S2 σ2 ws used →
+      ArgsOk S as ps (σ.bind x (K.tuple (.tuple Ts) ts)) S2 σ2 ws used held →
       ArgsOk S (.shrs qs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
+        (rps.map (·, .shr) ++ held)
   /-- Each part is written as a `&mut` argument; after the call part `i`
   holds component `i` of the tuple's fresh content. -/
-  | muts {S S2 qs rps Ts ts x P v as ps σ σ2 ws used} :
+  | muts {S S2 qs rps Ts ts x P v as ps σ σ2 ws used held} :
       PartsOk K D true S qs rps Ts ts →
       K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) → S.fresh v →
       ArgsOk (S.addLogic [(v, K.snap (.tuple Ts))]) as ps
-        ((σ.bind x (K.tuple (.tuple Ts) ts)).bind (finalName x) (K.var v)) S2 σ2 ws used →
+        ((σ.bind x (K.tuple (.tuple Ts) ts)).bind (finalName x) (K.var v)) S2 σ2 ws used held →
       ArgsOk S (.muts qs :: as) ((x, .mut, P) :: ps) σ S2 σ2
         (rps.mapIdx (fun i rp => (rp, K.part (K.var v) (.field (toString i)))) ++ ws)
-        (rps.map (·, .mut) ++ used)
+        (rps.map (·, .mut) ++ used) (rps.map (·, .mut) ++ held)
 
 /-- The logical arguments of a call against its `needs` block
 (`core.check.call`).
@@ -183,20 +188,21 @@ inductive GivesOk : State Tm LT → Inst Tm LT → List String → List (String 
 (`core.check.call`, `core.check.trait`, `core.check.apart`): the generic
 arguments, the runtime arguments, the `needs` arguments, and the proofs that
 the places used are apart. It gives the signature, the substitution, the
-writes to do when the call returns, and what the call used. -/
+writes to do when the call returns, and the places and permissions it
+borrows, which an accessor call keeps held. -/
 inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (LArg Tm LT) →
     List Tm → FnSig Tm LT → Inst Tm LT → State Tm LT → List (RPlace Tm × Tm) →
     List (RPlace Tm × Mode) → List (String × Mode) → Prop
-  | intro {S S1 S2 f args largs us fs0 fs σ0 σ1 σ2 ws lws used lused pu} :
+  | intro {S S1 S2 f args largs us fs0 fs σ0 σ1 σ2 ws lws used held lused pu} :
       D.sig f.callee = some fs0 → fs = D.settle fs0 f.types →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
       (fs.intrinsic = some .drop → ∀ T ∈ f.types, D.droppable T) →
-      ArgsOk K D S args fs.params σ0 S1 σ1 ws used →
+      ArgsOk K D S args fs.params σ0 S1 σ1 ws used held →
       LArgsOk K D fs.erased S1 σ1 largs fs.needs S2 σ2 lws lused pu →
       ApartAll K S.logic (used ++ lused) us → PermsApart pu →
-      Passes S f args largs us fs σ2 S2 (ws ++ lws) (used ++ lused) pu
+      Passes S f args largs us fs σ2 S2 (ws ++ lws) (held ++ lused) pu
 
 /-- The arguments of a `jump`, `continue`, `break` or `return` against
 logical parameters: terms checked by the kernel, permissions passed by value
@@ -395,9 +401,9 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.call-pointer`: nothing is passed in a `needs` block and
   nothing is given; no two arguments overlap unless both are `&`. -/
-  | callPtr {S S1 S2 S3 o args ms Ts R c σ ws used r} :
+  | callPtr {S S1 S2 S3 o args ms Ts R c σ ws used held r} :
       OperandOk K D S o (.fnPtr ms Ts R) c S1 → ms.length = Ts.length →
-      ArgsOk K D S1 args (pointerParams ms Ts) {} S2 σ ws used →
+      ArgsOk K D S1 args (pointerParams ms Ts) {} S2 σ ws used held →
       ApartAll K S1.logic used [] → WritesAll K D S2 ws S3 → S3.fresh r →
       RValOk S (.callPtr o args) R (K.var r) (S3.addLogic [(r, K.snap R)])
   /-- A struct value. Its logical fields are pure terms: a struct that holds

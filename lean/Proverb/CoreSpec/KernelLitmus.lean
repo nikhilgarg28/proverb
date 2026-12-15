@@ -1978,6 +1978,23 @@ def packDeed (name : String) (stake : KTm) (expect : String) : TraitCase :=
     body := .var "h" ty (.unpack p (.put (.field p "d") "k" (.pack p [] (.ret (.move p) [])))),
     expect }
 
+/-- `fn hold_pick(t: &Pair, i: bool) -> &bool`, trusted: an accessor that also
+takes a value. -/
+def pickSig : Sig :=
+  { params := [("t", .shr, .named "Pair" [] []), ("i", .val, .bool)], ret := .places [(false, .bool)] }
+
+/-- `fn main(p: Pair, y: bool) -> bool { var x = y; hold h = hold_pick(&p, copy x);
+<change>; r := copy h; release h; return copy r }`: the hold keeps `p`
+borrowed; `x` was copied at the call and is not held (`core.check.accessor`). -/
+def pickMainSig : Sig :=
+  { params := [("p", .val, .named "Pair" [] []), ("y", .val, .bool)], ret := .owned .bool }
+def pickMainBody (changed : Place KTm KTy) : S :=
+  .var "x" .bool <| .assign (loc "x") (.use (.copy (loc "y"))) <|
+  .holdCall "h" { callee := .fn "hold_pick" } [.shr (loc "p"), .val (.copy (loc "x"))] [] [] [] <|
+  .clear changed <| .assign changed (.use (.const (.bool true))) <|
+  .var "r" .bool <| .assign (loc "r") (.use (.copy (loc "h"))) <|
+  .release "h" [] <| .ret (.copy (loc "r")) []
+
 /-- `clear p` (RFC 0032, `core.check.clear`): `fn main(..) -> bool`. -/
 def clearCases : List TraitCase :=
   let case_ (name : String) (sig : Sig) (body : S) (expect : String) (statics : List StaticDecl := []) :
@@ -2018,7 +2035,13 @@ def clearCases : List TraitCase :=
       (statics := [limit]),
     case_ "a value of a type parameter cleared"
       { typeParams := [{ name := "T" }], params := [("x", .val, .param "T")], ret := .owned .bool }
-      (.clear (loc "x") (retBool true)) "core.check.clear" ]
+      (.clear (loc "x") (retBool true)) "core.check.clear",
+    { name := "a value copied into an accessor call is not held by it"
+      fns := [("pair_get", pairGetSig), ("hold_pick", pickSig)]
+      sig := pickMainSig, body := pickMainBody (loc "x"), expect := "ok" },
+    { name := "a place lent by & to an accessor call is held by it"
+      fns := [("pair_get", pairGetSig), ("hold_pick", pickSig)]
+      sig := pickMainSig, body := pickMainBody (.field (loc "p") "a"), expect := "core.check.hold" } ]
 
 structure Case where
   name : String
