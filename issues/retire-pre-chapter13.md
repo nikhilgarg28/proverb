@@ -1328,3 +1328,23 @@ in parallel. The printer and serialization checks agree as well.
 The record classification uses the existing erased permission record
 query. It does not establish support for indexed permission records,
 record arguments to erased helpers, or whole records in contracts.
+
+### December 15 · Explicit record indices
+
+M1-120 through M1-122 recover 1c3e41, 658c00 and ec876f. The original
+sources returned 42 on C and Cranelift in development and release.
+Both primary tests have other variants open, leaving 260/426 primary
+tests and 394/616 unchanged sources. Of the 222 positive gaps, 172
+retain behavior to implement and 50 have source decisions. The seven
+reviewed acceptances are unchanged.
+
+Opening an indexed record now requires its declared argument count in
+both Core implementations. Three new Lean cases bring the corpus to
+845 with all 842 prior exports unchanged. The source suite also covers
+the previously untested omission on immediate unpack, including an
+index independent of all fields.
+
+Direct result indices use the logical binder's identity from the
+callee declaration. Computed indices (031fac) and transporting an
+index along a proof (e5091d) remain open. The generic charter variants
+00c632 and 387c5d reach pack and fail the stake comparison.

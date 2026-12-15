@@ -1444,6 +1444,40 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         Ok(x)
     }
 
+    /// Retain the particular disagreement for the source diagnostic.
+    /// The conversion judgement and portable error text are unchanged.
+    fn require_type(
+        &mut self,
+        actual: &Ty,
+        expected: &Ty,
+        rule: Rule,
+        detail: impl FnOnce() -> String,
+    ) -> Chk<()> {
+        if self.k.conv_ty(self.st, actual, expected) {
+            return Ok(());
+        }
+        let mut error = CoreError::new(rule, detail());
+        if let (
+            Ty::Named {
+                name: a,
+                args: xs,
+                indices: i,
+            },
+            Ty::Named {
+                name: b,
+                args: ys,
+                indices: j,
+            },
+        ) = (actual, expected)
+            && a == b
+            && xs == ys
+            && i != j
+        {
+            error = error.because(Cause::RecordIndices);
+        }
+        Err(error)
+    }
+
     /// `ArgsOk`.
     fn args(
         &mut self,
@@ -1463,14 +1497,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 (Some(Arg::Val { o }), Some((x, (Mode::Val, p)))) => {
                     let u = self.operand_uses(&s, o)?;
                     let (t, v, s1) = self.operand(&s, o)?;
-                    need!(
-                        {
-                            let w = k.subst_ty(self.st, &inst, p);
-                            k.conv_ty(self.st, &t, &w)
-                        },
-                        Rule::CheckCall,
-                        "the argument for {x} has another type"
-                    );
+                    let w = k.subst_ty(self.st, &inst, p);
+                    self.require_type(&t, &w, Rule::CheckCall, || {
+                        format!("the argument for {x} has another type")
+                    })?;
                     s = s1;
                     inst = inst.bind(x, v);
                     used.extend(u);
@@ -1485,14 +1515,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::CheckHold,
                         "the place passed for {x} is held by &mut"
                     );
-                    need!(
-                        {
-                            let w = k.subst_ty(self.st, &inst, p);
-                            k.conv_ty(self.st, &t, &w)
-                        },
-                        Rule::CheckCall,
-                        "the argument for {x} has another type"
-                    );
+                    let w = k.subst_ty(self.st, &inst, p);
+                    self.require_type(&t, &w, Rule::CheckCall, || {
+                        format!("the argument for {x} has another type")
+                    })?;
                     inst = inst.bind(x, v);
                     used.push((rp, Mode::Shr));
                 }
@@ -1506,14 +1532,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::CheckHold,
                         "the place passed for {x} is held, or is not exclusive"
                     );
-                    need!(
-                        {
-                            let w = k.subst_ty(self.st, &inst, p);
-                            k.conv_ty(self.st, &t, &w)
-                        },
-                        Rule::CheckCall,
-                        "the argument for {x} has another type"
-                    );
+                    let w = k.subst_ty(self.st, &inst, p);
+                    self.require_type(&t, &w, Rule::CheckCall, || {
+                        format!("the argument for {x} has another type")
+                    })?;
                     let fv = self.fresh(&s)?;
                     s = s.add_logic([(fv.clone(), k.snap(self.st, &t))]);
                     inst = inst.bind(x, v).bind(&final_name(x), var(self.st, &fv));
@@ -1525,14 +1547,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let t = Ty::Tuple {
                         elems: parts.iter().map(|e| e.1.clone()).collect(),
                     };
-                    need!(
-                        {
-                            let w = k.subst_ty(self.st, &inst, p);
-                            k.conv_ty(self.st, &t, &w)
-                        },
-                        Rule::CheckCall,
-                        "the argument for {x} has another type"
-                    );
+                    let w = k.subst_ty(self.st, &inst, p);
+                    self.require_type(&t, &w, Rule::CheckCall, || {
+                        format!("the argument for {x} has another type")
+                    })?;
                     let v = k.tuple(self.st, &t, parts.iter().map(|e| e.2).collect());
                     inst = inst.bind(x, v);
                     used.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
@@ -1542,14 +1560,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let t = Ty::Tuple {
                         elems: parts.iter().map(|e| e.1.clone()).collect(),
                     };
-                    need!(
-                        {
-                            let w = k.subst_ty(self.st, &inst, p);
-                            k.conv_ty(self.st, &t, &w)
-                        },
-                        Rule::CheckCall,
-                        "the argument for {x} has another type"
-                    );
+                    let w = k.subst_ty(self.st, &inst, p);
+                    self.require_type(&t, &w, Rule::CheckCall, || {
+                        format!("the argument for {x} has another type")
+                    })?;
                     let v = k.tuple(self.st, &t, parts.iter().map(|e| e.2).collect());
                     let fv = self.fresh(&s)?;
                     s = s.add_logic([(fv.clone(), k.snap(self.st, &t))]);
@@ -3258,11 +3272,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     return Ok(Some((self.init_term(s, q, f, r)?, rest)));
                 }
                 let (t2, v, s1) = self.rval(&s, &t, r)?;
-                need!(
-                    k.conv_ty(self.st, &t2, &t),
-                    Rule::CheckAssign,
-                    "the value has another type"
-                );
+                self.require_type(&t2, &t, Rule::CheckAssign, || {
+                    "the value has another type".into()
+                })?;
                 let s2 = self.writes(s1, &rp, Content::Whole(v))?;
                 Ok(Some((s2, rest)))
             }
@@ -4055,11 +4067,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fail!(Rule::CheckReturn, "an accessor returns places")
                 };
                 let (t, v, s1) = self.operand(&s, o)?;
-                need!(
-                    k.conv_ty(self.st, &t, r),
-                    Rule::CheckReturn,
-                    "the result has another type"
-                );
+                self.require_type(&t, r, Rule::CheckReturn, || {
+                    "the result has another type".into()
+                })?;
                 need!(
                     s1.locals.iter().all(|e| !e.1.content.has_any_open()),
                     Rule::AnyExit,

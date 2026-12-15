@@ -395,11 +395,7 @@ fn explicit_receivers_and_trait_qualifiers_keep_their_requirements() {
             "Bag",
         ),
     ] {
-        let (_, _, _, source) = include_str!("parity/inputs.jsonl")
-            .lines()
-            .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
-            .find(|(key, ..)| key == id)
-            .unwrap();
+        let source = frozen_source(id);
         let report = litmus::report(&source);
         let errors: Vec<_> = report.all().collect();
         assert_eq!(errors.len(), 1, "{source}");
@@ -444,11 +440,7 @@ fn member_contracts_preserve_structure_before_conversion() {
         ("ffd4dc93d361a6bc5052", "n === n + 0", "n === (n)"),
         ("6e25f0340d700dc1b0e4", "2+1 === 3", "1+2 === 3"),
     ] {
-        let (_, _, _, source) = include_str!("parity/inputs.jsonl")
-            .lines()
-            .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
-            .find(|(key, ..)| key == id)
-            .unwrap();
+        let source = frozen_source(id);
         let report = litmus::report(&source);
         assert_eq!(report.front_end.len(), 1, "{source}");
         assert_eq!(report.front_end[0].code, "P0200");
@@ -930,11 +922,7 @@ fn returned_permissions_are_only_implicit_in_their_binding_scope() {
 
 #[test]
 fn written_deeds_determine_the_same_asset_across_slots() {
-    let (_, _, _, source) = include_str!("parity/inputs.jsonl")
-        .lines()
-        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
-        .find(|(key, ..)| key == "8e9ce8acd9c21b5142e1")
-        .unwrap();
+    let source = frozen_source("8e9ce8acd9c21b5142e1");
     if let Some(error) = litmus::report(&source).all().next() {
         panic!("{}", error.rendered);
     }
@@ -1131,6 +1119,15 @@ fn an_owned_permission_result_moves_the_named_token() {
     }
 }
 
+fn frozen_source(id: &str) -> String {
+    include_str!("parity/inputs.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<[String; 4]>(line).unwrap())
+        .find(|input| input[0] == id)
+        .unwrap_or_else(|| panic!("missing parity source {id}"))[3]
+        .clone()
+}
+
 fn expect_source_error(source: &str, code: &str) {
     let report = litmus::report(source);
     let error = report
@@ -1169,11 +1166,7 @@ fn a_tuple_annotation_cannot_replace_the_returned_proposition() {
 
 #[test]
 fn a_returned_deed_retains_its_asset_and_moves_once() {
-    let (_, _, _, source) = include_str!("parity/inputs.jsonl")
-        .lines()
-        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
-        .find(|(key, ..)| key == "456a10720f7dcc0f5c5d")
-        .unwrap();
+    let source = frozen_source("456a10720f7dcc0f5c5d");
     let annotated = source.replace(
         "let (answer, carried) =",
         "let (other, extra) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
@@ -1198,11 +1191,7 @@ fn a_returned_deed_retains_its_asset_and_moves_once() {
 
 #[test]
 fn deed_fields_use_the_enclosing_records_charter_bound() {
-    let (_, _, _, source) = include_str!("parity/inputs.jsonl")
-        .lines()
-        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
-        .find(|(key, ..)| key == "cff0bebefb777738499b")
-        .unwrap();
+    let source = frozen_source("cff0bebefb777738499b");
     let (decl, _) = source.split_once("fn make_wrapped").unwrap();
     // A field's formal parameter is independent of the parameter of
     // the function opening the record. Also open a concrete instance.
@@ -1584,11 +1573,7 @@ fn result_joins_transport_only_the_written_postcondition() {
         ("58167b74ff1f564742ac", "n"),
         ("787ff3d19f238685faf8", "model(n)"),
     ] {
-        let (_, _, _, source) = include_str!("parity/inputs.jsonl")
-            .lines()
-            .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
-            .find(|(key, ..)| key == id)
-            .unwrap();
+        let source = frozen_source(id);
         if let Some(error) = litmus::report(&source).all().next() {
             panic!("{id}: {}", error.rendered);
         }
@@ -1634,11 +1619,7 @@ fn erased_steps_require_evidence_at_each_call_and_return() {
             "P0312",
         ),
     ] {
-        let (_, _, _, source) = include_str!("parity/inputs.jsonl")
-            .lines()
-            .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
-            .find(|(key, ..)| key == id)
-            .unwrap();
+        let source = frozen_source(id);
         assert_eq!(source.matches(before).count(), 1);
         expect_source_error(&source.replace(before, after), code);
     }
@@ -1646,11 +1627,7 @@ fn erased_steps_require_evidence_at_each_call_and_return() {
 
 #[test]
 fn step_proof_bindings_follow_the_written_contract() {
-    let (_, _, _, source) = include_str!("parity/inputs.jsonl")
-        .lines()
-        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
-        .find(|(key, ..)| key == "6f914a0a597b233f8196")
-        .unwrap();
+    let source = frozen_source("6f914a0a597b233f8196");
     for variant in [
         source.replace("{valid: certified, returned: owned}", "(certified, owned)"),
         source.replace(
@@ -1678,11 +1655,7 @@ fn step_proof_bindings_follow_the_written_contract() {
 
 #[test]
 fn a_logical_deed_wrapper_cannot_be_copied_or_forgotten() {
-    let (_, _, _, source) = include_str!("parity/inputs.jsonl")
-        .lines()
-        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
-        .find(|(key, ..)| key == "a4bb3f83ea8c8ccc3b08")
-        .unwrap();
+    let source = frozen_source("a4bb3f83ea8c8ccc3b08");
     let duplicate = source.replace("observe(right)", "let _ = observe(right); observe(right)");
     expect_source_error(&duplicate, "P0310");
     expect_source_error(&source.replace("observe(right)", "data"), "P0311");
@@ -1690,11 +1663,7 @@ fn a_logical_deed_wrapper_cannot_be_copied_or_forgotten() {
 
 #[test]
 fn packed_proofs_follow_sibling_values_and_pattern_names() {
-    let (_, _, _, source) = include_str!("parity/inputs.jsonl")
-        .lines()
-        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
-        .find(|(key, ..)| key == "57052df55688d9bc976e")
-        .unwrap();
+    let source = frozen_source("57052df55688d9bc976e");
     let renamed = source
         .replace(
             "key, count, check, deed",
@@ -1718,5 +1687,80 @@ fn packed_proofs_follow_sibling_values_and_pattern_names() {
             &program.replace("prove(n === 42)", "prove(n === 43)"),
             "P0200",
         );
+    }
+}
+
+#[test]
+fn indexed_records_require_the_declared_arguments_even_when_unpacked_immediately() {
+    let source = frozen_source("658c009df9826864ab95");
+    let direct = source
+        .replace("let right = forward<k>(right);", "")
+        .replace("observe<k>(right)", "let Right { owned } = right; 42");
+    for (annotation, code) in [
+        ("", "P0201"),
+        (": Right", "P0201"),
+        (": Right()", "P0201"),
+        (": Right(k, k)", "P0201"),
+        (": Right(7)", "P0200"),
+    ] {
+        let bad = direct.replace("let right: Right(k)", &format!("let right{annotation}"));
+        expect_source_error(&bad, code);
+    }
+    let second = source
+        .replace(
+            "forward<k: Asset<Piece>>",
+            "forward<j: Asset<Piece>, k: Asset<Piece>>",
+        )
+        .replace(
+            "let right: Right(k)",
+            "let (j, other) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+             let right: Right(k)",
+        )
+        .replace("forward<k>(right)", "forward<j, k>(right)");
+    if let Some(error) = litmus::report(&second).all().next() {
+        panic!("{}", error.rendered);
+    }
+    expect_source_error(
+        &second.replace("observe<k>(right)", "observe<j>(right)"),
+        "P0200",
+    );
+    expect_source_error(
+        &second.replace("Right { owned };", "Right { owned: other };"),
+        "P0312",
+    );
+}
+
+#[test]
+fn independent_record_indices_survive_moves_and_borrows() {
+    let source = frozen_source("ec876f072b76b17504f4");
+    // The index does not occur in a field, so omitting it cannot be
+    // detected by checking the deed against its siblings.
+    let (start, _) = source.split_once("let right = forward<7>").unwrap();
+    let missing = start.replace("let right: Right(7)", "let right");
+    expect_source_error(
+        &format!("{missing}let Right {{ asset, owned }} = right; 42 }}"),
+        "P0201",
+    );
+    // Keep the call well formed so the failure is at the return.
+    let wrong_return = source
+        .replace("forward<k: Nat>", "forward<k: Nat, j: Nat>")
+        .replace("-> Right(k)", "-> Right(j)")
+        .replace("forward<7>", "forward<7, 7>");
+    expect_source_error(&wrong_return, "P0200");
+    for (written, changed) in [
+        (
+            "let right = forward<7>(right)",
+            "let right: Right(8) = right",
+        ),
+        ("let right = forward<7>", "let right: Right(8) = forward<7>"),
+    ] {
+        let bad = source.replace(written, changed);
+        assert_ne!(source, bad);
+        expect_source_error(&bad, "P0200");
+    }
+    for member in ["forward", "observe", "check_borrow"] {
+        let bad = source.replace(&format!("{member}<7>"), &format!("{member}<8>"));
+        assert_ne!(source, bad);
+        expect_source_error(&bad, "P0200");
     }
 }

@@ -73,6 +73,8 @@ pub struct Member {
 /// A struct's fields in declaration order, with whether each is logical.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StructFields {
+    #[serde(default)]
+    value_indices: usize,
     permissions: bool,
     pub fields: Vec<(String, bool)>,
 }
@@ -919,6 +921,7 @@ impl Env {
                     env.structs.insert(
                         path,
                         StructFields {
+                            value_indices: s.indices.iter().filter(|i| !i.opaque).count(),
                             fields,
                             permissions,
                         },
@@ -1677,7 +1680,9 @@ fn elaborate_with_reads(
         t::DeclKind::Struct(s) => {
             // an index is opaque (`types.logical.opaque`): Core keys the
             // struct's type by it, outside its fields' values
-            if s.indices.iter().any(|i| !i.opaque) {
+            if s.indices.iter().any(|i| !i.opaque)
+                && !(s.linear && s.fields.iter().any(|f| tys.is_permission(f.ty)))
+            {
                 return unsupported(d.node, "a struct with indices");
             }
             // Indices and logical siblings denote their terms directly.
@@ -3341,6 +3346,10 @@ impl Types<'_> {
     /// An index term of a type: a logical parameter of the declaration
     /// (`types.logical.opaque`), by its Core name.
     fn index_tm(&self, node: t::NodeId, id: t::TermId) -> R<c::TmTree> {
+        let e = self.d.term(id);
+        if let t::ExprKind::Lit(lit) = &e.kind {
+            return self.lit_at(e.node, e.ty, lit);
+        }
         let t::ExprKind::Local(l) = self.d.term(id).kind else {
             return unsupported(node, "an index term that is not a parameter");
         };
@@ -3483,6 +3492,19 @@ impl Types<'_> {
             } => {
                 if self.env.perms.contains(self.d.path_of(*path)) {
                     return unsupported(node, "a permission type");
+                }
+                if let Some(record) = self.env.structs.get(self.d.path_of(*path))
+                    && record.value_indices > 0
+                    && indices.len() != record.value_indices
+                {
+                    return Err(Unsupported {
+                        node, construct: "a record without its logical indices", internal: false,
+                        diagnostic: Some(SourceError {
+                            file: self.d.file, code: proverb_types::codes::WRONG_COUNT.0,
+                            message: SourceMessage::Plain("this record needs its logical indices"),
+                            help: "Write a type annotation with the record's index arguments in parentheses.".into(),
+                        }),
+                    });
                 }
                 // a root permission is the root Core declares (`perm.root`)
                 if let Some(r) = self.root_of(id) {
