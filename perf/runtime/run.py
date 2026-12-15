@@ -198,6 +198,11 @@ def main():
         alg=job["algorithm"]
         workload = programs[alg] if alg != "overhead" else {"input": 9, "expected": [9,8,7,6], "checks": [[0,0],[1,1],[1234,1234]], "optimized_checks": []}
         checks = workload["checks"] + (workload["optimized_checks"] if job["variant"] == "optimized" else [])
+        if job["config"].startswith("proverb"):
+            # An exported function cannot abort. Check the reserved error
+            # result just beyond the domain and at the largest ABI input.
+            first_invalid = {"fibonacci": 47, "ackermann": 13, "collatz": 100001}[alg]
+            checks += [(first_invalid, 0xffffffff), (0xffffffff, 0xffffffff)]
         for n, expected in checks:
             got=int(command(["taskset","-c",cpu,job["exe"],"--one",n],timeout=30).stdout)
             if got != expected:
