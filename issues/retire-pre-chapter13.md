@@ -874,3 +874,12 @@ Rust change reduced type checking from 5,176,139,244 to 4,143,554,358
 instructions (19.95%). Both runs counted 1,620 errors. Inclusive cost of
 `parameter_requirements` fell from 2,503,486,270 to 1,476,531,108.
 This measures the change locally. CI compares the branch with main.
+
+### 2026-12-15, PR #242, runtime benchmark exports
+
+M1-58 addresses the [failed runtime job on 63b1cd30d](https://github.com/nikhilgarg28/proverb/actions/runs/49478751518).
+The C host does not grant Abort. All six Proverb kernels now check the
+input domain before computing and report failure by a reserved result.
+The same 31 configurations passed local `run.py --validate-only`, including
+24 new boundary checks and all timed checksums. All 12 Python tests
+passed. No compiler rules, timed inputs or expected results changed.
