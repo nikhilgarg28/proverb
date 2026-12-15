@@ -800,3 +800,29 @@ on four of 889 programs and types on 11 of 889 at each width.
 comparison and type decision tests pass, including a library whose
 equality implementation imposes a different requirement. The three
 type dump updates track std attribute line offsets.
+
+### 2026-12-15, PR #242, logical field expectations and Lean lookup
+
+The type checker used to ignore the expected type of an erased field.
+A numeric literal in a logical record could stop at export and a Boolean
+in a Nat field reached Core as an internal error. c34b6342 checks the
+declared type at the initializer. See M1-52 for the positive and negative
+regressions. Compared with the previous replay, the first diagnostic
+changed for 30 inputs. 21 from 14 primary tests now reach a call with
+permission records in its contract, eight from eight tests reach a proof
+type and one reaches an indexed logical record. Those owner sets may
+overlap. Five inputs still report an unsupported type. All 22 parity
+tests passed with the frozen outcomes unchanged, as did 14 type decision
+tests and six typed export tests. No new acceptance credit.
+
+The comparison test in Reference.TypeDecisionsTests now builds explicitly
+marked interfaces and checks that a bare enum gets no implementation
+by virtue of its name. The reference builds and that test passes.
+24ec6331 restores receiver-specific prerequisites in method lookup.
+Across 889 programs on each pointer width, the reference disagreed on
+eight programs after the change, previously 11. The optional bound
+litmus now agrees. Do not count the entire decrease as fixes. Unsupported
+generic query reports increased from 239 to 272 and the number of types
+compared fell from 47,487 to 45,840. The report now includes the specific
+unsupported reason. Investigate these omissions before claiming parity.
+The comparison used the Rust comparison changes before c34b6342.
