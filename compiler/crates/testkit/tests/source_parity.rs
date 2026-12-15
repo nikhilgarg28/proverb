@@ -213,3 +213,39 @@ fn conversion_requires_the_written_applications() {
     }
     assert_eq!(reviewed, 2);
 }
+
+#[test]
+fn a_linear_enum_needs_a_consuming_use_even_with_plain_payloads() {
+    for body in [
+        "0",
+        "match t { _ => 0 }",
+        "match t { Ticket::Seat(n) if n == 1 => n, _ => 0 }",
+        "match &t { Ticket::Seat(n) => n, Ticket::Row(n) => n }",
+    ] {
+        let source = format!(
+            "#[derive(!Discard)] enum Ticket {{ Seat(u32), Row(u32) }}
+             fn f(t: Ticket) -> u32 {{ {body} }}"
+        );
+        let report = litmus::report(&source);
+        let errors: Vec<_> = report.all().collect();
+        assert_eq!(errors.len(), 1, "{source}");
+        assert_eq!(errors[0].code, "P0311", "{}", errors[0].rendered);
+        let ordinary = source.replace("#[derive(!Discard)]", "");
+        if let Some(error) = litmus::report(&ordinary).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
+    for body in [
+        "match t { Ticket::Seat(n) => n, Ticket::Row(n) => n }",
+        "redeem(t)",
+    ] {
+        let source = format!(
+            "#[derive(!Discard)] enum Ticket {{ Seat(u32), Row(u32) }}
+             fn redeem(t: Ticket) -> u32 {{ match t {{ Ticket::Seat(n) => n, Ticket::Row(n) => n }} }}
+             fn f(t: Ticket) -> u32 {{ {body} }}"
+        );
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
+}
