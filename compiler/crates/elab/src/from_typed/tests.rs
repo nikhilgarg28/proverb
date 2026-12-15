@@ -324,6 +324,14 @@ fn fill(p: &mut c::Program) -> Result<(), c::error::CoreError> {
     st(|st| fill_holes(st, p))
 }
 
+/// Filling, which finds each join's common facts (`elab.join.common`),
+/// then the check of what it wrote.
+fn fill_check(p: &c::Program) -> Result<(), c::error::CoreError> {
+    let mut p = p.clone();
+    fill(&mut p)?;
+    check(&p)
+}
+
 fn env(decls: &[t::TypedDecl]) -> Env {
     st(|st| Env::of(st, 64, decls))
 }
@@ -869,7 +877,7 @@ fn a_core_error_maps_back_to_its_source_node() {
     let f = b.func("app::again", vec![(cond, t::Mode::Val)], i32, body);
     let decls = [f];
     let p = elaborated(&decls);
-    let e = check(&p).expect_err("rejected");
+    let e = fill_check(&p).expect_err("rejected");
     assert_eq!(e.rule, Rule::CheckCall);
     assert!(e.path.len() > 1, "inside an arm: {:?}", e.path);
     let Elaborated::Fn(f) = elab_one(&env(&decls), &decls[0]).unwrap() else {
@@ -976,7 +984,7 @@ fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
     assert!(arms[1].1.0.is_none(), "Empty binds nothing");
     // `s` is moved in the `Dot` arm only; its enum is plain, so the join
     // after the match takes it as unavailable (`values.open.join`).
-    check(&p).expect("a plain scrutinee merges at the join");
+    fill_check(&p).expect("a plain scrutinee merges at the join");
 }
 
 /// The same match on a place: `case` on the place, the payload copied.
@@ -1448,7 +1456,7 @@ fn fields_moved_out_differently_on_two_paths_do_not_join() {
         body,
     ));
     let p = elaborated(&[d]);
-    let e = check(&p).expect_err("rejected");
+    let e = fill_check(&p).expect_err("rejected");
     assert_eq!(e.rule, Rule::CheckJoin, "{e}\n{}", show_p(&p));
 }
 

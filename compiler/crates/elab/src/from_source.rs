@@ -1260,16 +1260,26 @@ fn inspect(x: u8) {
     }
 
     #[test]
-    fn only_written_contracts_export_loop_exit_facts() {
-        assert!(check_example(include_str!("../tests/generic-while-conditions.prvb")).is_err());
+    fn loop_exits_keep_what_every_exit_knows() {
+        // Owner decision 11 (M1-500): the facts shared by the
+        // condition-false exit and every `break` are known after the loop,
+        // so a lone condition-false exit exports the negated condition.
+        check_example(include_str!("../tests/generic-while-conditions.prvb")).unwrap();
+        check_example(
+            "fn f(mut x: bool) { while x { loop { x = false; break; } } prove(x === false); }",
+        )
+        .unwrap();
         check_example("fn climb(n: u32) -> (r: u32) gives(@(r >= n)) { let mut i = 0u32; while i < n gives(@(i >= n)) { i += 1; } i }").unwrap();
-        for body in ["loop { x = false; break; }", "break;"] {
-            assert!(
-                check_example(&format!(
-                    "fn f(mut x: bool) {{ while x {{ {body} }} prove(x === false); }}"
-                ))
-                .is_err()
-            );
+        // A `break` that knows nothing about `x` keeps the negated
+        // condition from the loop's exits; the claim the condition-false
+        // exit refutes is not known either; a loop's facts end with the
+        // block that holds it.
+        for wrong in [
+            "fn f(mut x: bool) { while x { break; } prove(x === false); }",
+            "fn f(mut x: bool) { while x { loop { x = false; break; } } prove(x === true); }",
+            "fn f(mut x: bool) { { while x { x = false; }; } prove(x === false); }",
+        ] {
+            assert!(check_example(wrong).is_err(), "{wrong}");
         }
     }
 
