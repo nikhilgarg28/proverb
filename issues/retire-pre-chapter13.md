@@ -457,7 +457,8 @@ older compiler. Keep the old rejection pending resolution.
   after updating only the built-in spelling. This leaves 261 to reconcile.
   The 267 raw differences include those six. Keep both counts visible.
 - eef1874d and 56e09ccf restored eleven of the 35 lost rejections. The
-  other 24 still require review. Shared rejection alone does not establish
+  24 remaining differences include two reviewed acceptances under
+  M1-24, leaving 22 unresolved. Shared rejection alone does not establish
   agreement on the cause. Runtime fixtures, diagnostic marks, direct Core
   checks and removal of legacy consumers remain independent gates.
 - [Runtime benchmark validation](https://github.com/nikhilgarg28/proverb/actions/runs/49454750003)

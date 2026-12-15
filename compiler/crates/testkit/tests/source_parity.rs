@@ -140,3 +140,49 @@ fn final_of_a_mutable_accessor_result_is_known_at_release() {
         assert_eq!(error.code, "P0312", "{}", error.rendered);
     }
 }
+
+/// M1-24. Both programs were rejected before logic.unfold.open. The
+/// explicit openings allow conversion, even when ordinary rewrites alone
+/// would visit the calls in the wrong order.
+#[test]
+fn conversion_requires_the_written_applications() {
+    let inputs = include_str!("parity/inputs.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap());
+    let mut reviewed = 0;
+    for (id, stage, _, source) in inputs {
+        let changes = match id.as_str() {
+            "7f242ccf78dfd63531f9" => [
+                ("let h = prove!(relation(n) === unfold!(relation(n))); ", ""),
+                ("n === n", "n === 0"),
+                ("@(relation(n))", "@(relation(0))"),
+            ],
+            "e0536199c2539709439d" => [
+                (
+                    "rewrite first(n) => (n) using prove!(first(n) === unfold!(first(n))); ",
+                    "",
+                ),
+                (
+                    "rewrite second(n) => (first(n)) using prove!(second(n) === unfold!(second(n))); ",
+                    "",
+                ),
+                ("@(second(n) === n)", "@(second(n) === 0)"),
+            ],
+            _ => continue,
+        };
+        assert_eq!(stage, "elab");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{id}: {}", error.rendered);
+        }
+        for (original, replacement) in changes {
+            let changed = source.replace(original, replacement);
+            assert_ne!(source, changed);
+            let report = litmus::report(&changed);
+            let errors: Vec<_> = report.all().collect();
+            assert_eq!(errors.len(), 1, "{changed}");
+            assert_eq!(errors[0].code, "P0312", "{}", errors[0].rendered);
+        }
+        reviewed += 1;
+    }
+    assert_eq!(reviewed, 2);
+}
