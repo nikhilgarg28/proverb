@@ -584,6 +584,24 @@ fn max_migrations_call_the_reflexivity_law() {
 }
 
 #[test]
+fn bool_comparison_migration_branches_on_the_left_operand() {
+    // M1-605: `a < b` on bool states `r = !a && b`, and search splits on one
+    // atom only, so the original cannot prove `b` from `r`. The migration
+    // writes the comparison as a branch (owner choice, 12-15).
+    let scratch = &Workspace::new().0;
+    let id = "fd24aec09a206db3e052";
+    let original = frozen_source(id);
+    let comparison = "unfold!(before(a,b)));\n    a < b";
+    assert!(original.contains(comparison));
+    let migrated = original.replace(
+        comparison,
+        "unfold!(before(a,b)));\n    if a { false } else { b }",
+    );
+    let failures = run_source(id, &migrated, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
 fn generic_assertions_require_an_explicit_abort_grant() {
     let scratch = &Workspace::new().0;
     for (id, source) in [
