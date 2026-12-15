@@ -624,7 +624,14 @@ def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplic
   -- every type meets `Model` (`types.logical.model`): it asks nothing
   let required := (callee.bounds.filter fun b => w.lang.get? "model" != some b.key).map fun b => {b with
     receiver := b.receiver.subst actual,arguments := b.arguments.map (·.subst actual)}
-  checkRequirements w scope declared arguments required
+  -- A bound on a caller parameter already supplies its dictionary. Looking
+  -- for concrete implementations here would pull unrelated declarations
+  -- into the query. Still check the actual types and their class constraints.
+  let pending := required.filter fun goal =>
+    match goal.receiver with
+    | .param _ => !goal.arguments.isEmpty || !declared.contains goal
+    | _ => true
+  checkRequirements w scope declared arguments pending
 
 #guard (decode false (.named (atomName "usize"))).toOption == some (.int "usize")
 #guard (decode false (.named (atomName "u64"))).toOption == some (.int "u64")
