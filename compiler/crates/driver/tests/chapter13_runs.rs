@@ -267,3 +267,11 @@ fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
         );
     }
 }
+
+#[test]
+fn dependent_permission_results_erase_after_checking() {
+    let source = include_str!("../../elab/tests/deed-call-tuples.prvb");
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-deed-tuple");
+    let failures = run_source("deed-call-tuples", source, 42, &scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}

@@ -525,7 +525,7 @@ impl<'a> Emit<'a> {
             K::IndexExpr => return self.logic_index(n),
             _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
         };
-        let ty = self.expr_ty(n)?;
+        let ty = self.value_type(n, &kind)?;
         Ok(t::Expr {
             node: t::NodeId(n.index()),
             ty,
