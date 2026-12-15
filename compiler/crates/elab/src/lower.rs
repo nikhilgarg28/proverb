@@ -5623,7 +5623,7 @@ impl<'a> Lw<'a> {
                             self.tys.parameters.iter().find(|parameter| {
                                 parameter.decl == local.decl
                                     && parameter.opaque_index.is_some_and(|ty| {
-                                        self.resolved.world.is_std_item(ty, "lifetime", "Lifetime")
+                                        self.resolved.world.is_lang(ty, "lifetime")
                                     })
                             })
                         }

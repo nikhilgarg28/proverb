@@ -2152,12 +2152,15 @@ partial def proposition (n : Nat) : B Unit := do
           return
     match readTy cx.w (← scope) n, f.child n "ValueArgs" with
     | .adt "Deed" [c], some args =>
-      let asset := match cx.w.adts.toList.find? (fun (key, _) =>
-          standardItem cx.w (.item key) "perm" "StructItem" "Asset") with
-        | some (key, _) => Ty.adt key [c]
+      let asset := match cx.w.lang.get? "asset" with
+        | some key => Ty.adt key [c]
         | none => .unknown
       for (term, ty) in (f.nodes args).zip #[asset, c] do
         logical do let _ ← expr term (some ty)
+    | .adt key actuals, some args =>
+      if let some record := cx.w.adts[key]? then
+        for (term, (_, ty)) in (f.nodes args).zip record.indices do
+          logical do let _ ← expr term (some (ty.subst actuals.toArray))
     | _, _ => pure ()
     return
   -- `@Name(e, ..)`: a declared `prop` applied to its arguments
@@ -4901,7 +4904,9 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
   let names := w.files[a.file]!.names
   let fields := namedFields f a.node
   let props := fields.flatMap fun (_, t) =>
-    if f.kind t == "ProofType" then #[t] else propositionsIn f names t
+    if f.kind t == "ProofType" || valueIndexed f names t || (indexTerms f names t).isSome then
+      #[t]
+    else propositionsIn f names t
   if props.isEmpty then none
   let some first := a.fields[0]? | none
   let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}
@@ -4910,6 +4915,8 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
     generics := a.generics, receiver := none, params := #[], ret := first.ty,
     retMode := .val, logic := true, owner := none, bounds := boundsOf w sc }
   let run : B Unit := do
+    for (name, ty) in a.indices do
+      modify fun st => { st with locals := st.locals.insert name { ty, mode := .val, mutable := false } }
     for ((name, _), fl) in fields.zip a.fields do
       modify fun st => { st with locals := st.locals.insert name { ty := fl.ty, mode := .val, mutable := false } }
     for p in props do proposition p
