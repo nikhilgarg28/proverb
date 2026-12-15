@@ -29,6 +29,7 @@ use proverb_store::terms::Store;
 use proverb_typed as t;
 
 mod arrays;
+mod common;
 mod contracts;
 mod fuel;
 mod holes;
@@ -5493,7 +5494,9 @@ struct Body<'a> {
     level: usize,
     /// Names introduced by calls, proofs and rewrites. Each is visible
     /// to implicit proof search until the end of its source block.
-    scoped_facts: Vec<String>,
+    /// The facts the enclosing source blocks established, each with the
+    /// level of the block it belongs to.
+    scoped_facts: Vec<(String, usize)>,
     /// For a join point the result reaches the return through, its
     /// parameters: the `gives` at the value each arm jumps with.
     join_proofs: BTreeMap<String, Vec<(String, c::LogicalTy)>>,
@@ -5965,14 +5968,16 @@ impl<'a> Body<'a> {
                 self.ret(o, ty, None)?;
             }
         }
+        let tail = self.seg.tail.take().expect("a body ends");
+        let (mut body, origins) = close(mem::take(&mut self.seg.frames), tail);
+        common::mark(self.st, &mut body, &mut self.next_id);
         if self.next_id >= holes::LIMIT {
             return unsupported(
                 b.node,
                 "too many proof and current-value slots in one function",
             );
         }
-        let tail = self.seg.tail.take().expect("a body ends");
-        Ok(close(mem::take(&mut self.seg.frames), tail))
+        Ok((body, origins))
     }
 
     /// Return `o`, of type `ty`, after dropping every owned local in scope.
@@ -6194,7 +6199,22 @@ impl<'a> Body<'a> {
         self.push(Frame::Release { x, binds });
     }
 
-    fn push(&mut self, f: Frame) {
+    fn push(&mut self, mut f: Frame) {
+        // A join point's and a loop exit's common facts are established at
+        // its statement, so they belong to the block it is in.
+        if let Frame::Join { params, .. }
+        | Frame::Loop {
+            exit_params: params,
+            ..
+        } = &mut f
+        {
+            let id = self.next_id;
+            self.next_id += 1;
+            let x = common::placeholder(self.st, id, params);
+            if self.level > 0 {
+                self.scoped_facts.push((x, self.level));
+            }
+        }
         match &f {
             Frame::HoldCall { x, largs, .. } => {
                 for arg in largs {
@@ -6221,7 +6241,9 @@ impl<'a> Body<'a> {
                 }
                 | Frame::HoldCall { binds, .. }
                 | Frame::Release { binds, .. } => {
-                    self.scoped_facts.extend(binds.iter().cloned());
+                    let level = self.level;
+                    self.scoped_facts
+                        .extend(binds.iter().map(|x| (x.clone(), level)));
                 }
                 _ => {}
             }
@@ -7608,7 +7630,7 @@ impl<'a> Body<'a> {
                 if matches!(e.kind, t::ExprKind::If { .. }) {
                     self.kept.insert(*local, self.loops.len());
                     self.kept_assign(*local, e)?;
-                    self.scoped_facts.push(self.local(*local));
+                    self.scoped_facts.push((self.local(*local), self.level));
                 } else {
                     self.fact(x, e, Some(*written))?;
                 }
@@ -7730,8 +7752,10 @@ impl<'a> Body<'a> {
         let depth = self.seg.flow.scope.len();
         self.level += 1;
         let level = self.level;
+        let mut tail_first = first_fact;
         let r = (|| {
             let tail = self.statements(b, result)?;
+            tail_first = self.scoped_facts.len();
             let held = self.holds.len();
             finish(self, tail.as_deref())?;
             self.released(held)
@@ -7741,7 +7765,18 @@ impl<'a> Body<'a> {
         // Close the block's facts before releasing its aliases. Facts
         // about the values left by the caller become available at this
         // boundary and belong to the enclosing continuation (fn.accessor.yield).
+        // So do the facts its tail established: they go where its value
+        // goes (`elab.join.common`).
+        let tail: Vec<_> = self
+            .scoped_facts
+            .split_off(tail_first.max(first_fact))
+            .into_iter()
+            .map(|(x, _)| (x, self.level))
+            .collect();
         self.end_facts(first_fact, result);
+        if self.level > 0 {
+            self.scoped_facts.extend(tail);
+        }
         self.leave_scope(level);
         self.alias_holds.retain(|(l, _)| *l < level);
         if !self.ended() {
@@ -7785,7 +7820,7 @@ impl<'a> Body<'a> {
         };
         let x = self.fresh("rewrite");
         self.let_fact(x.clone(), &c::tree::eq(ty, t, u), &h);
-        self.scoped_facts.push(x);
+        self.scoped_facts.push((x, self.level));
         Ok(())
     }
 
@@ -7799,13 +7834,35 @@ impl<'a> Body<'a> {
             return;
         }
         while self.scoped_facts.len() > first {
-            let x = self.scoped_facts.pop().unwrap();
-            let end = format!("{}{x}", search::END_FACT);
-            self.let_fact(
-                end,
-                &c::tree::c("True", &[]),
-                &c::tree::c("True.intro", &[]),
-            );
+            let (x, _) = self.scoped_facts.pop().unwrap();
+            self.end_fact(&x);
+        }
+    }
+
+    fn end_fact(&mut self, x: &str) {
+        let end = format!("{}{x}", search::END_FACT);
+        self.let_fact(
+            end,
+            &c::tree::c("True", &[]),
+            &c::tree::c("True.intro", &[]),
+        );
+    }
+
+    /// A `break` leaves the blocks inside the loop: the facts they
+    /// established are not known on the exit (`elab.join.common`).
+    fn end_facts_from(&mut self, level: usize) {
+        if self.ended() {
+            return;
+        }
+        let ended: Vec<String> = self
+            .scoped_facts
+            .iter()
+            .rev()
+            .filter(|(_, l)| *l >= level)
+            .map(|(x, _)| x.clone())
+            .collect();
+        for x in ended {
+            self.end_fact(&x);
         }
     }
 
@@ -8326,6 +8383,7 @@ impl<'a> Body<'a> {
             let t = self.id(&c::TmTree::Var { x });
             args.push(c::LArg::Term { t });
         }
+        self.end_facts_from(self.loops[i].level + 1);
         self.leave_scope(self.loops[i].level + 1);
         self.end_to(self.loops[i].depth)?;
         self.loops[i].breaks.push(self.seg.flow.clone());
@@ -9786,7 +9844,7 @@ impl<'a> Body<'a> {
     /// proposition.
     fn fact(&mut self, x: String, e: &t::Expr, written: Option<t::TyId>) -> R<()> {
         if self.level > 0 {
-            self.scoped_facts.push(x.clone());
+            self.scoped_facts.push((x.clone(), self.level));
         }
         self.fact_value(x, e, written)
     }

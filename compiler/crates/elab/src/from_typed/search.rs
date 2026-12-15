@@ -171,7 +171,11 @@ fn visible(l: &[(String, c::LogicalTy)]) -> std::borrow::Cow<'_, [(String, c::Lo
     }
     std::borrow::Cow::Owned(
         l.iter()
-            .filter(|(x, _)| !x.starts_with(END_FACT) && !ended.contains(x.as_str()))
+            .filter(|(x, _)| {
+                !x.starts_with(END_FACT)
+                    && !ended.contains(x.as_str())
+                    && !super::common::found_for(x).is_some_and(|p| ended.contains(p))
+            })
             .cloned()
             .collect(),
     )
@@ -205,6 +209,14 @@ impl c::check::Search for FactSearch {
                 .map(|(i, f)| (i, c::tree::id(st, &f)))
                 .collect(),
         )
+    }
+    fn common(
+        &self,
+        context: c::check::SearchContext<'_, '_>,
+        st: &mut Store,
+        join: &c::check::CommonJoin<'_>,
+    ) -> Vec<(c::Tm, Vec<c::Tm>)> {
+        super::common::common(context.kernel, st, join)
     }
 }
 

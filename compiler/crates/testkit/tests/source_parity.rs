@@ -1758,14 +1758,19 @@ fn result_joins_transport_only_the_written_postcondition() {
         if let Some(error) = litmus::report(&source).all().next() {
             panic!("{id}: {}", error.rendered);
         }
-        // Each branch must prove the result. A separate proof in the
-        // continuation cannot see anonymous facts from inside the branches.
+        // Each branch must prove the result. The fact every branch's
+        // result carries is known after the join too (owner decision 6,
+        // M1-500), so a separate proof in the continuation succeeds; a
+        // claim no branch established is not.
         let wrong = source.replace("else { keep(n) }", "else { keep(7) }");
-        let outside = source.replace(
-            "; answer }",
-            &format!("; prove(answer === {expected}); answer }}"),
-        );
-        for invalid in [wrong, outside] {
+        let prove = format!("; prove(answer === {expected}); answer }}");
+        let outside = source.replace("; answer }", &prove);
+        assert_ne!(source, outside);
+        if let Some(error) = litmus::report(&outside).all().next() {
+            panic!("{id} with a proof after the join: {}", error.rendered);
+        }
+        let unfounded = source.replace("; answer }", "; prove(answer === 7); answer }");
+        for invalid in [wrong, unfounded] {
             assert_ne!(source, invalid);
             expect_source_error(&invalid, "P0312");
         }
@@ -2070,4 +2075,47 @@ fn a_linear_match_moves_only_at_the_winning_arm() {
         litmus::report(&source).all().next().is_some(),
         "accepted {source}"
     );
+
+/// Owner decision 6 finds only facts that are the same on every arrival,
+/// and `&&`/`||` reach a loop's exit by separate paths that share none, so
+/// a compound `while` condition exports nothing; the owner chose to
+/// migrate these programs to a written `gives` with explicit exits
+/// (M1-502). The frozen originals keep their legacy-only difference.
+#[test]
+fn compound_loop_conditions_migrate_to_written_exits() {
+    for id in [
+        "530d4047aed87cc709cc",
+        "f07260c59448f46c5f49",
+        "8e7c2137325fbf95c3b8",
+        "c732149d9e749d46d09c",
+        "8d3fcfea84bcccd2ab18",
+        "2beed351135dd251c495",
+    ] {
+        expect_source_error(&frozen_source(id), "P0312");
+    }
+    let migrated = [
+        // 530d40, and `both` in 2beed3
+        "fn f(a:bool,b:bool)->bool { let mut a=a; loop gives(@(a === false || b === false)) { if a { if b { a=false; } else { break; } } else { break; } } prove(a === false || b === false); a }",
+        // f07260, and `either` in 2beed3
+        "fn f(a:bool,b:bool)->bool { let mut a=a; let mut b=b; loop gives(@(a === false && b === false)) { if a { a=false; b=false; } else { if b { a=false; b=false; } else { break; } } } prove(a === false && b === false); a }",
+        // 8e7c21, and `mixed` in 2beed3
+        "fn f(a:bool,n:u32)->bool { let mut a=a; loop gives(@(a === false || 7 <= n)) { if a { if n < 7 { a=false; } else { break; } } else { break; } } prove(a === false || 7 <= n); a }",
+        // c73214
+        "fn f(a:bool,b:bool)->bool { let mut a=a; loop gives(@(a === true || b === true)) { if a { break; } else { if b { break; } else { a=true; } } } prove(a === true || b === true); a }",
+        // 8d3fcf
+        "fn f(a:bool,b:bool,c:bool)->bool { let mut a=a; let mut c=c; loop gives(@((a === false || b === false) && c === false)) { if c { a=false; c=false; } else { if a { if b { a=false; } else { break; } } else { break; } } } prove((a === false || b === false) && c === false); a }",
+    ];
+    for source in migrated {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+    // A written exit fact is checked at every exit: claiming more than an
+    // exit knows fails.
+    let stronger = migrated[0].replace(
+        "gives(@(a === false || b === false))",
+        "gives(@(a === false && b === false))",
+    );
+    assert_ne!(stronger, migrated[0]);
+    expect_source_error(&stronger, "P0312");
 }

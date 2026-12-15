@@ -6,6 +6,7 @@
 //! and `absurd`; every term of a statement is written here, so a site the
 //! pass resolves later needs no change.
 
+use super::terms::{Terms, View};
 use super::{Arg, Callee, LArg, LogicalTy, Operand, Place, RVal, Stmt, Target, Tm, Ty};
 use proverb_store::terms::Store;
 
@@ -326,5 +327,98 @@ impl Stmt {
 fn params_map(ps: &mut [(String, LogicalTy)], m: &mut dyn Map) {
     for (_, a) in ps {
         *a = m.lty(a);
+    }
+}
+
+impl Stmt {
+    /// The statements written directly in this one: its continuation, a
+    /// join point's or loop's body, and the arms of a `case`.
+    fn parts_mut(&mut self) -> Vec<&mut Stmt> {
+        match self {
+            Stmt::Var { rest, .. }
+            | Stmt::Assign { rest, .. }
+            | Stmt::LetE { rest, .. }
+            | Stmt::Take { rest, .. }
+            | Stmt::Put { rest, .. }
+            | Stmt::Unpack { rest, .. }
+            | Stmt::Destruct { rest, .. }
+            | Stmt::Pack { rest, .. }
+            | Stmt::Select { rest, .. }
+            | Stmt::SelectVal { rest, .. }
+            | Stmt::EndE { rest, .. }
+            | Stmt::Clear { rest, .. }
+            | Stmt::Hold { rest, .. }
+            | Stmt::HoldCall { rest, .. }
+            | Stmt::Release { rest, .. }
+            | Stmt::Enter { rest, .. }
+            | Stmt::AnyHold { rest, .. } => vec![&mut **rest],
+            Stmt::OpenAny { body, .. } => vec![&mut **body],
+            Stmt::Join { body, rest, .. } | Stmt::Loop { body, rest, .. } => {
+                vec![&mut **body, &mut **rest]
+            }
+            Stmt::Case { arms, .. } => arms.iter_mut().map(|(_, (_, a))| a).collect(),
+            Stmt::CasePlace { arms, .. } => arms.iter_mut().map(|(_, a)| a).collect(),
+            Stmt::Jump { .. }
+            | Stmt::Continue { .. }
+            | Stmt::Break { .. }
+            | Stmt::Ret { .. }
+            | Stmt::RetPlaces { .. }
+            | Stmt::Abort { .. }
+            | Stmt::Absurd { .. } => vec![],
+        }
+    }
+
+    /// Each statement of the body, this one first (`f` sees a statement
+    /// before the statements in it).
+    pub fn each_mut(&mut self, f: &mut dyn FnMut(&mut Stmt)) {
+        let mut todo = vec![self];
+        while let Some(s) = todo.pop() {
+            f(s);
+            todo.extend(s.parts_mut());
+        }
+    }
+
+    /// The common facts filling found written in (`elab.join.common`): a
+    /// join point's or loop exit's parameter whose type is a spliced hole
+    /// becomes one parameter for each fact, `x.n`, and a jump's argument
+    /// that is one becomes the proofs.
+    pub fn splice(&mut self, st: &Store, sp: &[(u32, Vec<Tm>)]) {
+        if sp.is_empty() {
+            return;
+        }
+        let spliced = |t: Tm| match st.tm_view(t) {
+            View::Hole { id } => sp.iter().find(|e| e.0 == id).map(|e| &e.1),
+            _ => None,
+        };
+        let params = |ps: &mut Vec<(String, LogicalTy)>| {
+            *ps = std::mem::take(ps)
+                .into_iter()
+                .flat_map(|(x, a)| match &a {
+                    LogicalTy::Ty { r#type } if let Some(facts) = spliced(*r#type) => facts
+                        .iter()
+                        .enumerate()
+                        .map(|(n, p)| (format!("{x}.{n}"), LogicalTy::Ty { r#type: *p }))
+                        .collect(),
+                    _ => vec![(x, a)],
+                })
+                .collect();
+        };
+        let args = |args: &mut Vec<LArg>| {
+            *args = std::mem::take(args)
+                .into_iter()
+                .flat_map(|a| match &a {
+                    LArg::Term { t } if let Some(proofs) = spliced(*t) => {
+                        proofs.iter().map(|t| LArg::Term { t: *t }).collect()
+                    }
+                    _ => vec![a],
+                })
+                .collect();
+        };
+        self.each_mut(&mut |s| match s {
+            Stmt::Join { params: ps, .. } => params(ps),
+            Stmt::Loop { exit_params, .. } => params(exit_params),
+            Stmt::Jump { args: a, .. } | Stmt::Break { args: a, .. } => args(a),
+            _ => {}
+        });
     }
 }
