@@ -289,3 +289,44 @@ fn lifetime_capabilities_follow_the_marked_declarations() {
         assert_eq!(indices.len(), 1);
     }
 }
+
+#[test]
+fn a_mixed_return_keeps_each_proof_on_its_own_component() {
+    use proverb_typed::{DeclKind, ExprKind, Ty};
+    // Even when the written results have the same order, the exported
+    // body must describe the evidence supplied, not the evidence required.
+    for (values, order) in [("a, b", [0, 1, 2]), ("b, a", [0, 2, 1])] {
+        let source = format!(
+            "fn pair(x: u32, a: @(x > 0), b: @(x < 42)) ->
+        (y: u32, first: @(x > 0), second: @(x < 42)) {{ (x, {values}) }}"
+        );
+        let r = resolve(PackageSource::from_example(&source));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let checked = check_beside_checked_std(&r, 1, true, proverb_target::Target::host());
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&r));
+        let mut seen = false;
+        for (_, tree) in typed_out::emit_all(&r, &checked) {
+            let d = tree.unwrap();
+            let DeclKind::Fn(f) = &d.kind else { continue };
+            let block = f.body.as_ref().unwrap();
+            let tail = block.tail.as_ref().unwrap();
+            assert_eq!(block.ty, tail.ty);
+            let Ty::Tuple(types) = d.ty(block.ty) else {
+                panic!()
+            };
+            let ExprKind::Tuple(parts) = &tail.kind else {
+                panic!()
+            };
+            assert_eq!(types.len(), 3);
+            for i in 0..3 {
+                assert_eq!(types[i], parts[i].ty);
+                assert_eq!(types[i], f.params[order[i]].ty);
+            }
+            assert!(matches!(d.ty(types[1]), Ty::Proof(_)));
+            assert!(matches!(d.ty(types[2]), Ty::Proof(_)));
+            assert_ne!(types[1], types[2]);
+            seen = true;
+        }
+        assert!(seen);
+    }
+}
