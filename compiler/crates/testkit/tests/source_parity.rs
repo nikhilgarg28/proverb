@@ -762,3 +762,57 @@ fn permission_step_results_bind_the_evidence_for_the_returned_value() {
         assert_eq!(error.code, code, "{}", error.rendered);
     }
 }
+
+#[test]
+fn equality_chains_require_arithmetic_or_an_explicit_proof() {
+    for second in ["b === c", "c === b"] {
+        let source = format!(
+            "logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, ab: @(a === b), bc: @({second})) -> @(a === c) {{ _ }}"
+        );
+        let report = litmus::report(&source);
+        let error = report.all().next().expect("inferred abstract transitivity");
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
+        let arithmetic = source
+            .replace("<A: Logical + Copy>", "")
+            .replace(": A", ": Nat");
+        if let Some(error) = litmus::report(&arithmetic).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
+}
+
+#[test]
+fn an_opaque_application_is_not_a_match_pattern() {
+    for (left, right, goal) in [
+        ("a === opaque(b)", "opaque(b) === c", "a === c"),
+        ("b === opaque(a)", "c === b", "c === opaque(a)"),
+    ] {
+        let source = format!(
+            "logic fn opaque<A: Logical + Copy>(x: A) -> A {{ x }}
+             logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, ab: @({left}), bc: @({right})) -> @({goal}) {{ _ }}"
+        );
+        let report = litmus::report(&source);
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted {source}"));
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
+    }
+}
+
+#[test]
+fn record_equality_supplies_corresponding_fields() {
+    let source = r#"
+        #[derive(Logical, Copy)]
+        struct Pair { start: Nat, end: Nat }
+        logic fn carry(a: Pair, b: Pair, same: @(a === b), h: @(b.start <= b.end))
+            -> @(a.start <= a.end) { _ }
+    "#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let wrong = source.replace("a.start <= a.end", "a.end <= a.start");
+    let report = litmus::report(&wrong);
+    let error = report.all().next().expect("reversed the field comparison");
+    assert_eq!(error.code, "P0312", "{}", error.rendered);
+}
