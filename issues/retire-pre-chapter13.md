@@ -554,25 +554,230 @@ a second, current defect. Recheck the rest of each input after migration.
   The full set is 011a8e, 258ea2, 2e18da, 4ce7c8, 52df3f, 53714a,
   6f91dd, 6fe75e, 7b217d, 9706a2, 9d7f34, afaf01, b5c3f0, e501ea,
   ef3cde and ff3220.
-- Arithmetic contracts (M1-05). Keep both multi-file originals. The
-  missing range evidence needs a source decision.
+- Arithmetic contracts (M1-05). Keep both multi-file originals
+  2747fa and 6e9ef5. The missing range evidence needs a source decision.
+- Abort authority (M1-46). Under
+  [fn.entry.roots and ops.abort.authority](../spec/18-proposed-fungible-contracts.md#root-permissions),
+  an executable lists Abort by value. 2d04a2, 33a939, 939578 and d19e48
+  assert in main without that grant. 356c8d and fe97e0 assert in an
+  ordinary function. 7f29c8 and d2ffff abort in a helper. Those four
+  helpers need a borrow, threaded back to any calling entry. Keep the
+  proof scope, match transfer and record ownership tests after migration.
+  This group spans seven primary tests. Do not grant Abort to an extern
+  definition to make a benchmark pass.
 
-This identifies 32 inputs with retired constructs and two arithmetic
-cases. Continue reviewing the remaining 242 before opening coverage work.
+The 40 sources with obsolete or missing requirements belong to 27 primary
+tests. Count the two arithmetic cases separately.
 
-#### Remaining extra acceptances
+#### Lifetime and lending review
 
-The manifest now has eleven. Keep the following reviews independent.
+These 18 additional inputs cover 15 primary tests. They exercise operations
+the old path supported. Keep the underlying operations under review even
+when a fixture also needs migration.
 
-- 6e25f and ffd4d concern structural contract comparison. Permit the
-  specified one-layer member restatement without general arithmetic
-  conversion. Check both logical and runtime signatures.
-- 12775, 5ec2a, 88b3f and a5ae3 concern the distinction between runtime
-  types, their models, opaque logical values and Copy evidence.
-- 67b34 and af1ae concern a class supertrait and a generic default.
-  Establish whether callers and implementations enforce them.
-- 02692 and 471c4 were unsupported by the old elaborator. Verify that a
-  conditional on a proposition and the constructed receiver follow the
-  current rules before treating the acceptances as intentional.
-- ded4b needs an executable binding check. Distinguish acceptance of a
-  declaration from availability at build time.
+- Current [using blocks](../spec/32-proposed-using-blocks.md) include
+  shared lending with generic record, enum and slice projections (008a9d,
+  39cffc, c4475a, f9a1bf, 1710b8), indexed model projections (17252e),
+  nested scopes and nonlocal exits (6b17ff), mutable dereference (d02d8d)
+  and borrowing permission evidence in a scope (038bd4, 3f5b98). Test
+  the projected place and final value, including the out-of-range
+  fallback. Do not substitute a copy for a borrowed place.
+- Mixed case 1a74f5 exercises mutable lending and freezing. It also adds
+  two to x after comparing x to the return of write_through. The
+  signature does not establish that either is 40. Supply the missing
+  range evidence separately from the lending test.
+- Current owned transfers (0a247c, 2f3a5f, 5191d6, ba6ef2, 283b29)
+  move Alive through a field, a branch, a call or a return. Keep the
+  obligation on each reaching path. A call may borrow it before moving
+  it. Recheck the standalone permission return in ba6ef2 against the
+  logical call result convention. Never mark Alive as Discard.
+- Keep the pure opaque key and explicit rewrite in 17ae0d. The runtime
+  result restriction in M1-45 does not apply. In b6885d keep the
+  explicit Dead proof and model projection across generic forwarding.
+
+#### Ordered matching review
+
+Under [ops.match.order](../spec/31-proposed-patterns-and-matching.md),
+a guard sees shared bindings, and successful selection commits the arm.
+Keep these eleven inputs from ten primary tests.
+
+- The five P0311s need an ownership trace. 0fd211 observes a nested
+  Ticket through a shared borrow before redemption. 5cb872 consumes a
+  Ticket or passes the nested remainder to finish. 5db4d1 and d624dd
+  inspect only the matching variant and pass the original to unpack
+  on fallback. bface1 mutates the binding only after success. A fallback
+  that explicitly passes the parent onward is different from silently
+  dropping it. Retain the rejection control for an unused linear enum.
+- 1a8121 and d8028a cover nested matching with and without Copy.
+  364c72 and 81bd57 preserve effects on unrelated locals. In 81bd57
+  the guard can exit early and borrows s despite the mutable binding.
+  None require mutation of a guard binding.
+- 58861d and d6607c name the selected pattern fact and prove reflexivity
+  of that fact. Check the proof scope and the transfer independently.
+  The failed guard's proof must not reach the next arm.
+
+#### Charter and permission review
+
+118 of the original 276 gaps from 79 primary tests use the Piece setup
+ending with empty_is_valid<Piece>(). The setup implements the laws of
+[perm.charter](../spec/08-permissions.md) with explicit rewrites. It is
+also present in previously passing tests. Rejecting the common prelude
+would obscure the actual coverage. The following groups identify the
+current behaviors to retain by the additional declarations after that
+setup. Exclude 283b29 and d2ffff, reviewed above. These 116 sources have
+77 distinct primary owners. Counts of owners across rows overlap.
+
+| Additional record or enum | Inputs | Primary tests | Behavior to preserve |
+| --- | ---: | ---: | --- |
+| None | 48 | 28 | Select the indexed Deed, track each move or loan and check proof results at the call. |
+| CapturedRight | 27 | 19 | Require a Fungible witness for contract entries. Keep a field proof tied to the snapshot at the read. |
+| Right alone | 18 | 10 | Transfer the record as a whole or destructure it. Require evidence for changed indices. |
+| Wrapped alone | 10 | 10 | Check branches and loops over an owned record and preserve shared or exclusive projections. |
+| PackedRight | 4 | 4 | Preserve key, count and evidence with the deed through shared calls. |
+| Packet | 3 | 2 | Select the owner and its indices at an inherent method call. |
+| Key and Right | 3 | 2 | Keep the projected key and the proof of agreement for opaque records. |
+| Other and Key | 1 | 1 | Distinguish assets of separate charter types. |
+| Alternate and Wrapped | 1 | 1 | Use each concrete charter witness at its own instantiation. |
+| BoundedRight | 1 | 1 | Check CarrierModel before normalizing the associated output. |
+
+Specific checks for future migrations
+
+- In 87da51 reserve the explicitly named owned input before selecting
+  the shared one. In 8d6aca and e5a029 check the selected identity, not
+  just that some deed remains. In 517663 the unnamed returned permission
+  can meet the caller's output. Apply
+  [fn.contract.find.choice](../spec/18-proposed-fungible-contracts.md).
+- e5091d has an actual proof of equal indices for the typed move.
+  [perm.index-eq](../spec/08-permissions.md) allows that proof. Keep
+  omitted-argument lookup exact.
+- The three CapturedRight snapshot programs 510e23, b3d8e2 and d5db5d
+  have no contract entries. For the other records distinguish a contract
+  on a proof about the record from passing the record in the contract.
+  The former does not require the record itself to implement Fungible.
+- In a06b6b the snapshot of a primitive Deed is unit. The original
+  permission remains available to validate. A snapshot never confers
+  ownership.
+
+#### Proof and contract migrations
+
+- 41bf80, f00140 and 71227d declare refl but never call it. Rewriting
+  related to the selected relation does not prove that relation.
+  Call T::refl(x) in identity. 4d45a7, 800ada and d3e14d need the same
+  change for max. Comparison supplies the cross-operand inequality.
+  The chosen operand still needs reflexivity. Call the appropriate
+  law in each branch. Keep 99cff3 as a current control with an explicit
+  call. Do not extend [logic.hole](../spec/05-logic.md#holes) to search
+  arbitrary trait members.
+- 6e45c5 combines ordinary overwrite tests with replace_loop. The
+  assignment x = b in the loop does not export x === b. Give that
+  guarantee at break under [ops.loop.gives](../spec/40-proposed-loop-exits.md).
+  Keep the self-assignment, consume-before-replace and borrowed overwrite
+  cases separate from this change.
+- The parser accepts both prove and prove! on this branch. Where an
+  archived test uses the old spelling, use prove! in a new example as
+  specified by logic.prove. Do not infer that a spelling change fixes
+  an obligation, or rewrite the archived inputs.
+
+#### Remaining current behaviors
+
+For each group preserve the listed behavior in a focused test even if
+a larger input needs separate proof or spelling changes. These are
+review decisions about the language feature, not assertions that every
+line in a legacy program is valid.
+
+- 00468b and a123eb use a checked default across a file boundary and a
+  default calling a required method. Reuse the proof checked in the
+  defining scope. Do not unfold a private body at the caller.
+- 15b4aa and d0934d use an associated output for dispatch and a Copy
+  bound on that output. 61ac92 and 6cb6cc carry an explicit law through
+  a wrapper. Compare generic methods up to renaming U to V while still
+  checking the declared contract. 5cf750 keeps the receiver on a
+  proof-valued argument.
+- 3cf25a, 6cde08 and 25fe37 access disjoint fields while one is borrowed.
+  Check overlap on places, including the writes in a failed guard.
+  2ebb38 takes a shared view at the original index. Later writes to the
+  index variable do not retarget the alias (values.alias.fixed).
+- 00cfc3, 14e61e, 196b4e, 2519ba, 252801, 3c014e, ccf78b, d2d427,
+  fbb21b and fc0961 require ordered selection, facts about earlier failed
+  arms or constructor evidence. Distinguish inspecting the tag and then
+  returning the parent from moving a payload and using the parent again.
+  Keep the latter rejection. Test named facts against the value at
+  selection, including when an alias changes later.
+- 34d4ec, 421420 and d53725 use constructor facts in logic. 632808,
+  a58123 and c1c1d0 match snapshots of enums. 46caf6, 8ad4bc, e8d9f5
+  and edc853 require model evidence through joins, returns and loops.
+  A value unchanged across a loop keeps its evidence. None authorize
+  exporting a negated loop condition.
+- 08fce3, 888d21, c67e3a, c9bf38 and cc5cb5 introduce or eliminate
+  declared propositions. Respect visibility, recursion and proof erasure.
+  93cfbb eliminates False, including a proof obtained from a call.
+  b3bd41 checks quantified proof closures against the written domains.
+- 154ee8, 3daca0, 467d0a and 8c2ab9 borrow copyable logical values or
+  use the Fungible proof, including aliases and unit. 463539, bd7df9
+  and e0e4c7 require unit handling for omitted and explicit arguments
+  (fn.contract.unit), including distinct mutable temporaries.
+- 22e627, 55695b, 85a64a, ac78a3, b77ade, cd925d, e65267 and f1fcdd
+  use dependent results, explicit borrows, or captured operands in deed
+  operations. 40ee85 and a7841e exercise update and combined validation.
+  Preserve the frame proof, the distinct-stake premise and the proof
+  returned by validation.
+- 12fed9 and 7422a7 pass written witnesses across branches, calls and
+  divergence. 1e76c4, 2aff1c, d7183b and eaef6a export only the result
+  of a proof block. 24323c and 6a1c9e require a fact on both paths of
+  a join. 5ff4ba keeps the evidence about the captured version across
+  reassignment of the mutable local.
+- 15870d, 1dee80, 252f7b, 50b9d2, 6a76ad, 8f0d87, b288f6, ce64f6
+  and ce98e7 use facts, explicit proof terms, computation or linear
+  consequences. Keep the procedure boundary. A proved equation alone
+  does not rewrite a later goal.
+- 6bcb31, 6bec69, 7371d7, 8975ec, c4f140, f692e6, f6e473 and fd24ae
+  use explicit unfolding, scoped rewriting or transport. Keep an
+  exported proof and end the rewrite at the block boundary. In fd24ae
+  check each comparison against its selected model relation.
+
+#### Disposition at f7969a1e
+
+The positive inventory covers all 276 inputs. 50 from 34 primary tests
+have a specific migration or source decision (16 loop conditions, 16
+final spellings, eight Abort contracts, three arithmetic obligations, six
+trait laws and one additional loop guarantee). Preserve the underlying
+current behaviors in the other 226 inputs from 165 primary tests. Three
+primary tests have variants in both groups. This is a first review of
+the intended behaviors. Recheck each original before changing its status.
+Do not subtract a migration from the raw gap count.
+
+Among the original 35 extra acceptances, 30 now reject. That includes
+unsupported cases. Preserve the five reviewed differences in the raw
+manifest with their controls in the source replay and driver tests.
+
+| Input | Why acceptance is intentional | Control |
+| --- | --- | --- |
+| 026921 | Decidable natural equality in logical control flow | Both results and false branch proofs |
+| 471c47 | Constructed receiver selects an override | Recursive dispatch without the override |
+| 5ec2aa | Generic model capture with Copy evidence | Missing evidence and a false result |
+| af1aec | A partial argument list uses a logical default | Missing default and wrong class |
+| ded4b4 | A header can be checked separately | Missing build binding on C and Cranelift |
+
+Run source_parity with --nocapture for the exact source IDs grouped by
+first diagnostic and primary test. A shared failure can hide a second
+cause. For example, the initial pure-carrier check obscured 118 existing
+gaps and broke 15 accepted charter programs. It was revised before
+committing. Do not use diagnostic groups as an acceptance oracle.
+
+
+The full replay at f7969a1e matched the manifest. 230 of 426 primary
+tests still pass all variants unmodified. P0900 is the first error for
+207 inputs from 153 tests. Its largest groups are a name bound outside
+the declaration (42 inputs, 28 tests), an untyped proposition in a proof
+type (21 inputs, 15 tests), an unresolved call (19 inputs, 17 tests)
+and an unsupported permission type (18 inputs, 15 tests). Inspect the
+binding and type information at typed export before adding new checks
+downstream. P0312 accounts for another 42 inputs.
+
+The four driver source suites and six runtime tests passed, including
+the binding control for ded4b4. The parser reference agrees on 5,868
+trees and 14,107 rejections. Configuration agrees on 1,024 predicates.
+After e42128d5 the resolver comparison disagrees on four of 889 programs,
+all involving generated comparison implementations. The earlier type
+comparison found 12 disagreements at each width. Repeat both comparisons
+after the macro migration.
