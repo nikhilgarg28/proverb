@@ -201,6 +201,15 @@ fn perms_apart(uses: &[(String, Mode)]) -> bool {
     })
 }
 
+/// `xs` without its `i`th element.
+fn without<T: Clone>(xs: &[T], i: usize) -> Vec<T> {
+    xs.iter()
+        .enumerate()
+        .filter(|(j, _)| *j != i)
+        .map(|(_, x)| x.clone())
+        .collect()
+}
+
 /// The names an arm gives its payload's components (`payloadNames`).
 fn payload_names(h: &str, n: usize) -> Vec<String> {
     (0..n).map(|i| format!("{h}.{i}")).collect()
@@ -216,6 +225,19 @@ struct Jump {
     moved: Vec<String>,
     /// The partly moved locals among `differ`, with their contents.
     partly: Vec<(String, Content)>,
+    /// Where the join point leaves its common facts to elaboration
+    /// (`elab.join.common`): what this jump knew.
+    edge: Option<Edge>,
+}
+
+/// One arrival at a join point whose common facts elaboration finds: the
+/// hole the jump leaves for their proofs, the facts in scope there, and
+/// each listed place's content with the variable naming it at the join.
+#[derive(Debug, Clone)]
+struct Edge {
+    hole: u32,
+    logic: Vec<(String, LogicalTy)>,
+    contents: Vec<(Tm, String)>,
 }
 
 fn arm_facts(
@@ -282,6 +304,9 @@ pub struct Checker<'k, 'p, 'x> {
     /// With no search a program holding one is rejected.
     search: Option<&'k dyn Search>,
     fills: Vec<(u32, Tm)>,
+    /// The common facts found for each join point that leaves them to
+    /// elaboration, and their proofs at each jump (`elab.join.common`).
+    splices: Vec<(u32, Vec<Tm>)>,
     reads: BodyReads,
 }
 
@@ -326,8 +351,49 @@ impl<'p> SearchContext<'_, 'p> {
 type Dependencies = crate::intern::FxMap<String, BodyReads>;
 
 struct BodyResult {
-    fills: Vec<(u32, Tm)>,
+    fills: BodyFills,
     reads: BodyReads,
+}
+
+/// What filling found in one body (`elab.hole`): a term for each hole and
+/// current value, and the terms spliced where a join point leaves its
+/// common facts (`elab.join.common`): the facts for the parameter's hole,
+/// and at each jump's hole their proofs there.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BodyFills {
+    pub terms: Vec<(u32, Tm)>,
+    pub splices: Vec<(u32, Vec<Tm>)>,
+}
+
+impl BodyFills {
+    fn is_empty(&self) -> bool {
+        self.terms.is_empty() && self.splices.is_empty()
+    }
+
+    fn terms_mut(&mut self) -> impl Iterator<Item = &mut Tm> {
+        self.terms
+            .iter_mut()
+            .map(|e| &mut e.1)
+            .chain(self.splices.iter_mut().flat_map(|e| e.1.iter_mut()))
+    }
+}
+
+/// A join point whose common facts elaboration finds (`elab.join.common`):
+/// the names in scope after it, and what each arrival at it knew.
+pub struct CommonJoin<'a> {
+    /// Whether a name is in scope in the join's body: declared before the
+    /// join statement, one of its listed variables, or another parameter.
+    pub visible: &'a dyn Fn(&str) -> bool,
+    pub edges: Vec<CommonEdge<'a>>,
+}
+
+/// One arrival: its facts (`logic`, of which those from `fresh` on are not
+/// in scope at the join statement) and the content of each listed place
+/// there, with the variable that names it in the join's body.
+pub struct CommonEdge<'a> {
+    pub logic: &'a [(String, LogicalTy)],
+    pub fresh: Vec<usize>,
+    pub contents: &'a [(Tm, String)],
 }
 
 /// Elaboration's search for the proofs it leaves as holes (`elab.hole`):
@@ -356,6 +422,19 @@ pub trait Search: Sync {
     ) -> Option<Vec<(u32, Tm)>> {
         None
     }
+
+    /// The propositions every arrival at a join point knows, each with its
+    /// proof at each arrival, in the order of `join.edges`
+    /// (`elab.join.common`). The checker checks each proof at its jump and
+    /// that each proposition names only what is in scope after the join.
+    fn common(
+        &self,
+        _context: SearchContext<'_, '_>,
+        _st: &mut Store,
+        _join: &CommonJoin<'_>,
+    ) -> Vec<(Tm, Vec<Tm>)> {
+        vec![]
+    }
 }
 
 impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
@@ -367,6 +446,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             diffs: vec![],
             search: None,
             fills: vec![],
+            splices: vec![],
             reads: BodyReads::default(),
         }
     }
@@ -2128,6 +2208,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// forgotten.
     fn take_diffs(&mut self, j: &str) -> (Vec<String>, Vec<String>, Vec<(String, Content)>) {
         let jumps = self.take_jumps(j);
+        Self::diffs_of(&jumps)
+    }
+
+    /// [`Self::take_diffs`] of jumps already taken.
+    fn diffs_of(jumps: &[Jump]) -> (Vec<String>, Vec<String>, Vec<(String, Content)>) {
         let d: Vec<String> = erase_dups(
             jumps
                 .iter()
@@ -2159,7 +2244,39 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// `Arrives`, with the unavailable locals computed.
     fn arrives(&mut self, s: &State, j: &str, sig: &JoinSig, args: &[LArg]) -> Chk<()> {
         let inst = Self::listed_whole(s, &sig.listed, Inst::default())?;
-        let s2 = self.jump_args(s.clone(), inst, args, &sig.params)?;
+        let (s2, edge) = match self.placeholder(&sig.params) {
+            None => (self.jump_args(s.clone(), inst, args, &sig.params)?, None),
+            Some((i, _)) => {
+                let hole = match args.get(i) {
+                    Some(LArg::Term { t }) => match self.st.tm_view(*t) {
+                        View::Hole { id } => id,
+                        _ => fail!(Rule::CheckJoin, "a jump passes its common facts explicitly"),
+                    },
+                    _ => fail!(
+                        Rule::CheckJoin,
+                        "a jump passes no hole for the common facts"
+                    ),
+                };
+                let (args, params) = (without(args, i), without(&sig.params, i));
+                let s2 = self.jump_args(s.clone(), inst, &args, &params)?;
+                let mut contents = vec![];
+                for (x, v) in &sig.listed {
+                    if let Some(Local {
+                        content: Content::Whole(t),
+                        ..
+                    }) = s.lookup(x)
+                    {
+                        contents.push((*t, v.clone()));
+                    }
+                }
+                let edge = Edge {
+                    hole,
+                    logic: s.logic.clone(),
+                    contents,
+                };
+                (s2, Some(edge))
+            }
+        };
         need!(
             self.no_linear(&s2),
             Rule::CheckReturn,
@@ -2202,9 +2319,141 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 differ: d,
                 moved,
                 partly,
+                edge,
             },
         );
         Ok(())
+    }
+
+    /// The parameter a join point leaves for its common facts while
+    /// filling (`elab.join.common`): one whose type is a bare hole, with
+    /// that hole.
+    fn placeholder(&self, ps: &[(String, LogicalTy)]) -> Option<(usize, u32)> {
+        self.search?;
+        ps.iter().enumerate().find_map(|(i, (_, a))| match a {
+            LogicalTy::Ty { r#type } => match self.st.tm_view(*r#type) {
+                View::Hole { id } => Some((i, id)),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+
+    /// The join point's parameters, with the common facts of its arrivals
+    /// `jumps` written for its placeholder (`elab.join.common`): elaboration
+    /// finds them, each is checked to name only what is in scope after the
+    /// join and its proof at each jump against the facts there, and the
+    /// facts and proofs are recorded for the placeholder's holes.
+    fn common_params(
+        &mut self,
+        base: &State,
+        listed: &[(String, String)],
+        params: &[(String, LogicalTy)],
+        jumps: &[Jump],
+    ) -> Chk<Vec<(String, LogicalTy)>> {
+        let Some((i, hole)) = self.placeholder(params) else {
+            return Ok(params.to_vec());
+        };
+        let Some(search) = self.search else {
+            return Ok(params.to_vec());
+        };
+        let name = &params[i].0;
+        let mut edges = vec![];
+        for e in jumps {
+            match &e.edge {
+                Some(edge) => edges.push(edge),
+                None => fail!(
+                    Rule::CheckJoin,
+                    "a jump leaves no hole for the common facts"
+                ),
+            }
+        }
+        let before: crate::intern::FxSet<&str> = base.logic.iter().map(|e| e.0.as_str()).collect();
+        let scope: crate::intern::FxSet<&str> = before
+            .iter()
+            .copied()
+            .chain(listed.iter().map(|e| e.1.as_str()))
+            .chain(
+                params
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != i)
+                    .map(|(_, e)| e.0.as_str()),
+            )
+            .collect();
+        let visible = |x: &str| scope.contains(x);
+        let found = if edges.is_empty() {
+            vec![]
+        } else {
+            let join = CommonJoin {
+                visible: &visible,
+                edges: edges
+                    .iter()
+                    .map(|e| CommonEdge {
+                        logic: &e.logic,
+                        fresh: e
+                            .logic
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, x)| !before.contains(x.0.as_str()))
+                            .map(|(j, _)| j)
+                            .collect(),
+                        contents: &e.contents,
+                    })
+                    .collect(),
+            };
+            let context = SearchContext {
+                hole: None,
+                kernel: self.k,
+                reads: &mut self.reads,
+            };
+            search.common(context, self.st, &join)
+        };
+        let k = self.k;
+        let mut facts = vec![];
+        let mut proofs: Vec<Vec<Tm>> = vec![vec![]; edges.len()];
+        for (p, ps) in found {
+            need!(
+                ps.len() == edges.len() && !p.any_var(self.st, &|x| !visible(x)),
+                Rule::ElabHole,
+                "a common fact names what is not in scope after the join"
+            );
+            let a = LogicalTy::Ty { r#type: p };
+            for ((edge, q), out) in edges.iter().zip(&ps).zip(&mut proofs) {
+                let inst = edge
+                    .contents
+                    .iter()
+                    .fold(Inst::default(), |inst, (t, v)| inst.bind(v, *t));
+                let want = k.subst(self.st, &inst, &a);
+                need!(
+                    k.has_type(self.st, &edge.logic, q, &want),
+                    Rule::ElabHole,
+                    "the proof found for a common fact does not prove it"
+                );
+                out.push(*q);
+            }
+            facts.push(p);
+        }
+        for (edge, ps) in edges.iter().zip(proofs) {
+            self.splice(edge.hole, ps);
+        }
+        let mut out = params.to_vec();
+        out.splice(
+            i..=i,
+            facts
+                .iter()
+                .enumerate()
+                .map(|(n, p)| (format!("{name}.{n}"), LogicalTy::Ty { r#type: *p })),
+        );
+        self.splice(hole, facts);
+        Ok(out)
+    }
+
+    /// Record what a hole is spliced with; a later finding for the same
+    /// hole (a loop body checked again) replaces it.
+    fn splice(&mut self, hole: u32, ts: Vec<Tm>) {
+        self.splices.retain(|e| e.0 != hole);
+        self.splices.push((hole, ts));
     }
 
     /// `Enters`.
@@ -3986,8 +4235,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 self.check_stmt(sig, Joins::Cons(name, &js, &j), s.clone(), rest)
                     .map_err(|e| e.here().child(1))?;
-                let (u, moved, shaped) = self.take_diffs(name);
+                let jumps = self.take_jumps(name);
+                let (u, moved, shaped) = Self::diffs_of(&jumps);
                 self.put_jumps(name, outer);
+                let params = &self.common_params(&s, listed, params, &jumps)?;
                 let sb = self.enters(&s, listed, params, &u, &moved, &shaped)?;
                 self.check_stmt(sig, j, sb, body)
                     .map_err(|e| e.here().child(0))
@@ -4058,10 +4309,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 );
                 // A loop's exit takes no shapes: a partly moved local there
                 // merges as the plain rule says (`core.check.loop`).
-                let (mut ue, moved_e, shaped_e) = self.take_diffs(&exit_name);
+                let exits = self.take_jumps(&exit_name);
+                let (mut ue, moved_e, shaped_e) = Self::diffs_of(&exits);
                 ue.extend(shaped_e.into_iter().map(|e| e.0));
                 self.put_jumps(l, outer_head);
                 self.put_jumps(&exit_name, outer_exit);
+                let exit_params = &self.common_params(&s, exit_listed, exit_params, &exits)?;
                 let sa = self.enters(&s, exit_listed, exit_params, &ue, &moved_e, &[])?;
                 self.check_stmt(sig, j, sa, rest)
                     .map_err(|e| e.here().child(1))
@@ -4526,7 +4779,7 @@ pub fn check_fn_with<'k>(
     body: &Stmt,
     search: Option<&'k dyn Search>,
 ) -> Chk<Vec<(u32, Tm)>> {
-    check_recorded(k, st, sig, body, search).map(|r| r.fills)
+    check_recorded(k, st, sig, body, search).map(|r| r.fills.terms)
 }
 
 fn check_recorded<'k>(
@@ -4546,7 +4799,10 @@ fn check_recorded<'k>(
     c.check_stmt(sig, Joins::Nil, entry, body)
         .map_err(CoreError::here)?;
     Ok(BodyResult {
-        fills: c.fills,
+        fills: BodyFills {
+            terms: c.fills,
+            splices: c.splices,
+        },
         reads: c.reads,
     })
 }
@@ -6598,7 +6854,7 @@ enum Slot {
     Ordinary(usize),
     Erased(usize),
 }
-type Answers = Vec<(Slot, Vec<(u32, super::Tm)>)>;
+type Answers = Vec<(Slot, BodyFills)>;
 
 impl Slot {
     fn name(self, p: &Program) -> &str {
@@ -6612,7 +6868,12 @@ impl Slot {
 fn named(p: &Program, fills: Answers) -> super::Fills {
     fills
         .into_iter()
-        .map(|(slot, terms)| (slot.name(p).to_owned(), terms))
+        .map(|(slot, fills)| {
+            // Only elaboration's programs leave common facts to find, and
+            // they are filled in place (`check_and_fill`).
+            debug_assert!(fills.splices.is_empty());
+            (slot.name(p).to_owned(), fills.terms)
+        })
         .collect()
 }
 
@@ -6640,7 +6901,8 @@ fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers) {
                 body.as_mut().expect("admitted erased function has a body")
             }
         };
-        body.fill(st, &terms);
+        body.fill(st, &terms.terms);
+        body.splice(st, &terms.splices);
     }
 }
 
@@ -6867,7 +7129,7 @@ struct Snapshot {
     bodies: crate::intern::FxMap<String, Stmt>,
     // Sparse. Store only solutions that escaped checking, keyed by
     // declaration name. Hole numbers and body positions are both local.
-    solutions: crate::intern::FxMap<String, Vec<(u32, super::Tm)>>,
+    solutions: crate::intern::FxMap<String, BodyFills>,
 }
 
 /// Live checking of elaborated programs with proof holes. Keep search and
@@ -7577,7 +7839,7 @@ fn check_local(
                         // interns these terms in declaration order.
                         let mut terms = Store::over_sealed(shared.clone());
                         let mut moved = Moved::new(&local, &mut terms);
-                        for (_, term) in &mut fills {
+                        for term in fills.terms_mut() {
                             *term = moved.tm(*term);
                         }
                         Ok((reads, Some((terms, fills))))
@@ -7590,7 +7852,7 @@ fn check_local(
                     Ok((reads, Some((terms, mut fills)))) => {
                         record(job.name, reads);
                         let mut moved = Moved::new(&terms, st);
-                        for (_, term) in &mut fills {
+                        for term in fills.terms_mut() {
                             *term = moved.tm(*term);
                         }
                         out.push((job.slot, fills));
