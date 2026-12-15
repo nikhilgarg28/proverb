@@ -589,34 +589,87 @@ fn an_unsupported_supertrait_cannot_be_dropped() {
 }
 
 /// The old elaborator refused a runtime type in a logical signature
-/// (5ec2aa). Its model is available, subject to the original Copy bound.
+/// (5ec2aa). Owner decision 4 keeps that rejection, even with `T: Copy`.
+/// The migrated spelling observes the model, which needs no bound.
 #[test]
-fn model_parameters_check_copy_and_preserve_the_value() {
+fn a_runtime_type_parameter_enters_a_logical_signature_through_its_model() {
+    for original in [
+        "logic fn f<T:Copy>(x:T)->T { x }",
+        "logic fn f<T>(x: T) -> Nat { 0 }",
+        "logic fn f<T>() -> T { _ }",
+        "logic fn f<T>(x: (Nat, T)) -> Nat { 0 }",
+        "trait Tr { logic fn f(x: Self) -> Nat; }",
+        "trait Tr<A> { logic fn f(x: A) -> Nat; }",
+    ] {
+        let report = litmus::report(original);
+        let errors: Vec<_> = report.all().collect();
+        assert_eq!(errors.len(), 1, "{original}");
+        assert_eq!(errors[0].code, "P0225", "{}", errors[0].rendered);
+        assert!(
+            errors[0].message.contains("logical signature"),
+            "{original}"
+        );
+    }
     let source = r#"
-logic fn f<T: Copy>(x: T) -> T { x }
+use std::logical::ModelOf;
+logic fn f<T>(x: ModelOf<T>) -> ModelOf<T> { x }
 logic fn g(x: u32) -> @(f<u32>(x) === x) {
     rewrite f<u32>(x) => x using prove!(f<u32>(x) === unfold!(f<u32>(x)));
     _
 }
+struct R { x: u32 }
+logic fn moved(r: ModelOf<R>) -> ModelOf<R> { f<R>(r) }
 "#;
     if let Some(error) = litmus::report(source).all().next() {
         panic!("{}", error.rendered);
     }
-    for (wrong, code) in [
+    let wrong = source.replace("f<u32>(x) === x)", "f<u32>(x) === 0)");
+    assert!(
+        litmus::report(&wrong).all().any(|e| e.code == "P0312"),
+        "{wrong}"
+    );
+    // Logical parameters, borrows and receivers stay as written.
+    for accepted in [
+        "logic fn f<T: Logical + Copy>(x: T) -> T { x }",
+        "logic fn f<T>(_x: &T) -> Nat { 0 }",
+        "trait Tr { logic fn f(&self) -> Nat; logic fn g(self) -> Nat; }",
+        "trait Tr: Logical { logic fn f(x: Self) -> Nat; }",
+    ] {
+        if let Some(error) = litmus::report(accepted).all().next() {
+            panic!("{accepted}\n{}", error.rendered);
+        }
+    }
+}
+
+/// Two decided litmus positives use a bare logic fn type parameter as a
+/// logical type. Under owner decision 4 they reject at the signature
+/// until their design migration lands. The migrated spelling only adds
+/// the parameter's class; both still check (M1-125).
+#[test]
+fn decision_4_litmus_migrations_check_with_a_logical_bound() {
+    for (original, from, to) in [
         (
-            source.replace("f<u32>(x) === x", "f<u32>(x) === 0"),
-            "P0312",
+            include_str!("../../../../litmus/logic-match-refine/arm-states-variable.accept.prvb"),
+            "<T>(l",
+            "<T: Logical + Copy>(l",
         ),
         (
-            "logic fn f<T:Copy>(x:T)->T { x }
-          struct R { x: u32 }
-          logic fn bad(x:R) -> R { f<R>(x) }"
-                .to_string(),
-            "P0225",
+            include_str!("../../../../litmus/types-logical/snapshot-numeral-inferred.accept.prvb"),
+            "same<A>",
+            "same<A: Logical + Copy>",
         ),
     ] {
-        let report = litmus::report(&wrong);
-        assert!(report.all().any(|e| e.code == code), "{wrong}");
+        let report = litmus::report(original);
+        assert!(
+            report
+                .all()
+                .any(|e| e.code == "P0225" && e.message.contains("logical signature"))
+        );
+        let migrated = original.replace(from, to);
+        assert_ne!(migrated, original);
+        if let Some(error) = litmus::report(&migrated).all().next() {
+            panic!("{}", error.rendered);
+        }
     }
 }
 

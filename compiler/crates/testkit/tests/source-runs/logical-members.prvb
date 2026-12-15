@@ -1,9 +1,12 @@
 // Logical trait members: at a known implementation and through a bound,
 // and `!b` on a bool in a contract.
 //~ exit 42
+// Runtime type parameters appear in logical signatures as their models,
+// and logical ones are `Logical` (owner decision 4).
+use std::logical::ModelOf;
 trait Size {
-    logic fn size(a: Self) -> Nat;
-    logic fn size_eq(a: Self) -> @(Self::size(a) === Self::size(a));
+    logic fn size(a: ModelOf<Self>) -> Nat;
+    logic fn size_eq(a: ModelOf<Self>) -> @(Self::size(a) === Self::size(a));
 }
 impl Size for Nat {
     logic fn size(a: Nat) -> Nat { a + 1 }
@@ -12,7 +15,7 @@ impl Size for Nat {
     }
 }
 
-trait Plus<Rhs> {
+trait Plus<Rhs: Logical + Copy>: Logical {
     type Output;
     logic fn plus(a: Self, b: Rhs) -> Output;
     logic fn plus_eq(a: Self, b: Rhs) -> @(Self::plus(a, b) === Self::plus(a, b));

@@ -3137,9 +3137,89 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         }
     }
     sigs.model_trait = resolved.world.lang_item("model");
+    runtime_parameters_in_logic(&mut sigs, done);
     sigs.list_adt = resolved.world.lang_item("list");
     sigs.unreachable = resolved.world.lang_item("unreachable");
     sigs
+}
+
+/// A logical signature names a run-time type parameter only through its
+/// model (`types.logical.model`): a by-value parameter or result whose
+/// type is the parameter itself, or a logical type built from it, needs
+/// the parameter to be `Logical`. A borrowed parameter is a place, read
+/// through its model or snapshot where it is used (`logic.capture`).
+fn runtime_parameters_in_logic(sigs: &mut Sigs, done: u32) {
+    let mut found = Vec::new();
+    for f in sigs.fns.iter().filter(|f| f.file.0 >= done && f.logic) {
+        let logical = |i: u32| -> bool {
+            let Some(g) = f.generics.get(i as usize) else {
+                return true;
+            };
+            g.kind != GenericKind::Type
+                || g.logical
+                || f.bounds.iter().any(|b| {
+                    matches!(sigs.interner.global_kind(b.receiver), Kind::Param(p) if p == i)
+                        && sigs
+                            .traits
+                            .get(&b.interface)
+                            .and_then(|t| t.generics.first())
+                            .is_some_and(|s| s.logical)
+                })
+        };
+        let written = f
+            .params
+            .iter()
+            .filter(|p| p.mode == Mode::Val)
+            .map(|p| (p.ty, p.span))
+            .chain(f.ret_span.map(|s| (f.ret, s)));
+        let mut reported = Vec::new();
+        for (ty, span) in written {
+            // one error for each parameter of a declaration
+            if let Some(i) = bare_parameter(sigs, ty, &logical)
+                && !reported.contains(&i)
+            {
+                reported.push(i);
+                found.push((f.file, f.generics[i as usize].name.clone(), span));
+            }
+        }
+    }
+    for (file, name, span) in found {
+        sigs.diags.push((
+            file,
+            Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("`{name}` is a run-time type parameter in a logical signature"),
+                span,
+                format!("logic sees `{name}` only through its model"),
+            )
+            .help(format!(
+                "write `ModelOf<{name}>`, or require `{name}: Logical` if it is a logical type"
+            )),
+        ));
+    }
+}
+
+/// The first run-time type parameter reached through logical type
+/// constructors only: tuples, logical functions and logical structs and
+/// enums. A model, a snapshot, a borrow or a run-time type stops the walk.
+fn bare_parameter(sigs: &Sigs, ty: Ty, logical: &impl Fn(u32) -> bool) -> Option<u32> {
+    match sigs.interner.global_kind(ty) {
+        Kind::Param(i) => (!logical(i)).then_some(i),
+        Kind::Tuple(items) => sigs
+            .interner
+            .global_list(items)
+            .iter()
+            .find_map(|&t| bare_parameter(sigs, t, logical)),
+        Kind::Arrow(a, b) => {
+            bare_parameter(sigs, a, logical).or_else(|| bare_parameter(sigs, b, logical))
+        }
+        Kind::Adt(id, args) if sigs.adts.get(&id).is_some_and(|d| d.logical) => sigs
+            .interner
+            .global_list(args)
+            .iter()
+            .find_map(|&t| bare_parameter(sigs, t, logical)),
+        _ => None,
+    }
 }
 
 fn check_class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId) {
