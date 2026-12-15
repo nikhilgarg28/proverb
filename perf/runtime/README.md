@@ -128,7 +128,10 @@ Each record contains:
   stage timings (including erasure and code generation). Each kernel is built
   once into a fresh object. OS caches are not flushed; these are neither a cold
   cache measurement nor an incremental-build benchmark. Compilation timing does
-  not include building the compiler itself.
+  not include building the compiler itself. The harness checks a small
+  standalone program first so a missing host standard library is built
+  outside the first kernel's time limit. The command log records this
+  separately as `prepare-std`.
 - Optional separate process profiles, including unavailable status/reasons.
 
 The ratio labels distinguish a shared algorithm with differing overflow policies
