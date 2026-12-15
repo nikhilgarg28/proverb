@@ -1,9 +1,12 @@
 // Generic logic fns: type arguments, witnesses of known implementations,
 // a bound passed on, an associated type in the result, and `unfold!`.
 //~ exit 42
+// Runtime type parameters appear in logical signatures as their models,
+// and logical ones are `Logical` (owner decision 4).
+use std::logical::ModelOf;
 trait Size {
-    logic fn size(a: Self) -> Nat;
-    logic fn size_eq(a: Self) -> @(Self::size(a) === Self::size(a));
+    logic fn size(a: ModelOf<Self>) -> Nat;
+    logic fn size_eq(a: ModelOf<Self>) -> @(Self::size(a) === Self::size(a));
 }
 impl Size for Nat {
     logic fn size(a: Nat) -> Nat { a + 1 }
@@ -12,7 +15,7 @@ impl Size for Nat {
     }
 }
 
-trait Widen<B> {
+trait Widen<B: Logical + Copy>: Logical {
     type Out;
     logic fn widen(a: Self, b: B) -> Out;
     logic fn widen_eq(a: Self, b: B) -> @(Self::widen(a, b) === Self::widen(a, b));
@@ -25,11 +28,11 @@ impl Widen<Nat> for Nat {
     }
 }
 
-logic fn twice<T: Size>(t: T) -> Nat { T::size(t) + T::size(t) }
+logic fn twice<T: Size>(t: ModelOf<T>) -> Nat { T::size(t) + T::size(t) }
 
-logic fn through<T: Size>(t: T) -> Nat { unfold!(twice(t)) }
+logic fn through<T: Size>(t: ModelOf<T>) -> Nat { unfold!(twice(t)) }
 
-logic fn wide<A: Widen<B>, B>(a: A, b: B) -> A::Out { A::widen(a, b) }
+logic fn wide<A: Widen<B> + Copy, B: Logical + Copy>(a: A, b: B) -> A::Out { A::widen(a, b) }
 
 fn sizes(x: u32) -> u32 needs(@(twice(3) === 8)) { x }
 

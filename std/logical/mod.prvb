@@ -87,75 +87,75 @@ pub logic fn count_finite(a: Int, w: Nat) -> Nat {
 
 // `a + b`
 #[attr(Lang { item: "logic.sum" })]
-pub trait Sum<Rhs = Self> {
-    type Output;
+pub trait Sum<Rhs: Logical + Copy = Self>: Logical {
+    type Output: Logical;
     logic fn sum(a: Self, b: Rhs) -> Output;
 }
 // `a - b`
 #[attr(Lang { item: "logic.difference" })]
-pub trait Difference<Rhs = Self> {
-    type Output;
+pub trait Difference<Rhs: Logical + Copy = Self>: Logical {
+    type Output: Logical;
     logic fn difference(a: Self, b: Rhs) -> Output;
 }
 // `a * b`
 #[attr(Lang { item: "logic.product" })]
-pub trait Product<Rhs = Self> {
-    type Output;
+pub trait Product<Rhs: Logical + Copy = Self>: Logical {
+    type Output: Logical;
     logic fn product(a: Self, b: Rhs) -> Output;
 }
 // `a / b`
 #[attr(Lang { item: "logic.quotient" })]
-pub trait Quotient<Rhs = Self> {
-    type Output;
+pub trait Quotient<Rhs: Logical + Copy = Self>: Logical {
+    type Output: Logical;
     logic fn quotient(a: Self, b: Rhs) -> Output;
 }
 // `a % b`
 #[attr(Lang { item: "logic.remainder" })]
-pub trait Remainder<Rhs = Self> {
-    type Output;
+pub trait Remainder<Rhs: Logical + Copy = Self>: Logical {
+    type Output: Logical;
     logic fn remainder(a: Self, b: Rhs) -> Output;
 }
 // `-a`
 #[attr(Lang { item: "logic.negation" })]
-pub trait Negation {
-    type Output;
+pub trait Negation: Logical {
+    type Output: Logical;
     logic fn negation(a: Self) -> Output;
 }
 // `a & b`: on bits, the positions set in both
 #[attr(Lang { item: "logic.intersection" })]
-pub trait Intersection<Rhs = Self> {
-    type Output;
+pub trait Intersection<Rhs: Logical + Copy = Self>: Logical {
+    type Output: Logical;
     logic fn intersection(a: Self, b: Rhs) -> Output;
 }
 // `a | b`: the positions set in either. The member is `unite`, since
 // `union` is a keyword.
 #[attr(Lang { item: "logic.union" })]
-pub trait Union<Rhs = Self> {
-    type Output;
+pub trait Union<Rhs: Logical + Copy = Self>: Logical {
+    type Output: Logical;
     logic fn unite(a: Self, b: Rhs) -> Output;
 }
 // `a ^ b`: the positions set in exactly one
 #[attr(Lang { item: "logic.symmetric_difference" })]
-pub trait SymmetricDifference<Rhs = Self> {
-    type Output;
+pub trait SymmetricDifference<Rhs: Logical + Copy = Self>: Logical {
+    type Output: Logical;
     logic fn symmetric_difference(a: Self, b: Rhs) -> Output;
 }
 // `a << n`
 #[attr(Lang { item: "logic.shift_left" })]
-pub trait ShiftLeft<Rhs = Self> {
-    type Output;
+pub trait ShiftLeft<Rhs: Logical + Copy = Self>: Logical {
+    type Output: Logical;
     logic fn shift_left(a: Self, n: Rhs) -> Output;
 }
 // `a >> n`
 #[attr(Lang { item: "logic.shift_right" })]
-pub trait ShiftRight<Rhs = Self> {
-    type Output;
+pub trait ShiftRight<Rhs: Logical + Copy = Self>: Logical {
+    type Output: Logical;
     logic fn shift_right(a: Self, n: Rhs) -> Output;
 }
 // `!a`: the positions not set
 #[attr(Lang { item: "logic.complement" })]
-pub trait Complement {
-    type Output;
+pub trait Complement: Logical {
+    type Output: Logical;
     logic fn complement(a: Self) -> Output;
 }
 
@@ -164,11 +164,11 @@ pub trait Complement {
 // states its result with it where the logic's result is wider than the
 // output's model, as `u32 - u32`: a `u32`, whose model is a `Nat`, but
 // logic `Nat - Nat` is an `Int`.
-pub trait Widen<T> {
+pub trait Widen<T: Logical + Copy>: Logical {
     logic fn widen(a: Self) -> T;
 }
 
-pub logic fn widen<A: Widen<B>, B>(a: A) -> B { A::widen(a) }
+pub logic fn widen<A: Widen<B> + Copy, B: Logical + Copy>(a: A) -> B { A::widen(a) }
 
 impl Widen<Nat> for Nat { logic fn widen(a: Nat) -> Nat { a } }
 impl Widen<Int> for Int { logic fn widen(a: Int) -> Int { a } }
@@ -235,7 +235,7 @@ impl<T: Equiv> Equiv for List<T> {}
 
 // the number of elements
 #[attr(Lang { item: "list.len" })]
-pub logic fn len<T>(l: List<T>) -> Nat {
+pub logic fn len<T: Logical + Copy>(l: List<T>) -> Nat {
     match l {
         List::Nil => 0,
         List::Cons(_, rest) => len(rest) + 1,
@@ -244,7 +244,7 @@ pub logic fn len<T>(l: List<T>) -> Nat {
 
 // the element at `i`, which must be within the list
 #[attr(Lang { item: "list.get" })]
-pub logic fn get<T>(l: List<T>, i: Nat) -> T
+pub logic fn get<T: Logical + Copy>(l: List<T>, i: Nat) -> T
     needs(@(i < len(l)))
 {
     match l {

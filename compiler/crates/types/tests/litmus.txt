@@ -28,6 +28,7 @@ gen-instance/argument-not-copy.reject.prvb: P0225
 gen-instance/unequal-keys-miss-bound.reject.prvb: P0225
 gen-param/field-of-parameter.reject.prvb: P0203
 logic-hole/constructor-facts.accept.prvb: P0225 P0225
+logic-match-refine/arm-states-variable.accept.prvb: P0225 P0225
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0203
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225
@@ -70,6 +71,7 @@ types-finite/through-argument.reject.prvb: P0248
 types-finite/through-associated.reject.prvb: P0248
 types-logical/size-declared-by-source.reject.prvb: P0219
 types-logical/snapshot-numeral-generic.reject.prvb: P0200
+types-logical/snapshot-numeral-inferred.accept.prvb: P0225
 types-logical/snapshot-numeral-range.reject.prvb: P0207
 types-logical/snapshot-numeral-sum.reject.prvb: P0200
 types-logical/snapshot-numeral-unsigned-negation.reject.prvb: P0206

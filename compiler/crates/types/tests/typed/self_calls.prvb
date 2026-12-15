@@ -26,12 +26,14 @@ impl P {
     fn twice(self) -> bool { self.same(&self) }
 }
 
-pub trait Join {
+// a trait whose members take `Self` by value is a logical one (owner decision 4)
+pub trait Join: Logical {
     logic fn join(a: Self, b: Self) -> Self;
     // a law of the trait: its signature calls a member on `Self`
     logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a));
 }
 
+#[derive(Logical)]
 pub enum E { A, B }
 
 impl Join for E {

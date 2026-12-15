@@ -5014,6 +5014,43 @@ partial def mentions (i : Nat) : Ty → Bool
   | .fnPtr ps r _ => ps.any (mentions i) || mentions i r
   | _ => false
 
+/-- The first run-time type parameter a logical signature names bare: reached
+through tuples, logical functions and logical records only. A model, a
+snapshot, a borrow or a run-time type stops the walk (`types.logical.model`,
+owner decision 4 of the Chapter 13 migration). -/
+partial def bareParameter (w : World) (logical : Nat → Bool) : Ty → Option Nat
+  | .param i => if logical i then none else some i
+  | .tuple ts => ts.findSome? (bareParameter w logical)
+  | .arrow a b => (bareParameter w logical a).orElse fun _ => bareParameter w logical b
+  | .adt k ts => match w.adts[k]? with
+    | some a => if hasClass w a.file a.node "Logical" then ts.findSome? (bareParameter w logical) else none
+    | none => none
+  | _ => none
+
+/-- The by-value parameters and written result of a logic fn whose types
+name a run-time type parameter bare (`P0225`), once per parameter: the
+node of each parameter's name, or of the result. Receivers and borrowed
+parameters are places, read through their models where they are used. -/
+def runtimeParameters (w : World) (s : FnSig) : Array Nat := Id.run do
+  if !s.logic then return #[]
+  let f := w.files[s.file]!.src
+  let logicalAt (i : Nat) : Bool := match s.generics[i]? with
+    | none => true
+    | some g => g.kind != .type || genericLogical w s.file g ||
+        s.bounds.any fun b => b.receiver == .param i && traitLogical w b.key
+  let params := (s.params.filter (·.mode == .val)).map fun p => (p.ty, p.decl)
+  let ret := ((f.child s.node "Ret").map fun r => #[(s.ret, r)]).getD #[]
+  let mut reported : List Nat := []
+  let mut out := #[]
+  for (ty, at_) in params ++ ret do
+    match bareParameter w logicalAt ty with
+    | some i =>
+      if !reported.contains i then
+        reported := i :: reported
+        out := out.push at_
+    | none => pure ()
+  return out
+
 /-- The errors of a declaration's defaults (`gen.param.default.check`): a
 type default against its parameter's class and bounds, the other
 parameters abstract under theirs; a const default against its type. The
@@ -5751,6 +5788,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       for g in s.generics.extract (s.generics.size - own) s.generics.size do
         if g.closed then
           out := out.modify s.file fun r => {r with errors := r.errors.push ("P0225", f.line g.decl)}
+    for at_ in runtimeParameters w s do
+      out := out.modify s.file fun r => {r with errors := r.errors.push ("P0225", f.line at_)}
     let sc : TyScope := {file := s.file,generics := s.generics,selfTy := s.owner,traitContext := s.traitContext}
     if unsupportedShortAssociated w sc s.node then
       let stop := f.elems[s.node]!.next
