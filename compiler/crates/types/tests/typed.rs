@@ -176,3 +176,55 @@ fn naming_a_function_reads_only_its_declaration() {
     }
     assert!(seen);
 }
+
+#[test]
+fn permission_indices_precede_fields_and_follow_their_use_site() {
+    use proverb_typed::{DeclKind, ExprKind, LocalId, Ty};
+    let source = "use std::perm::{Asset, Charter, Deed};
+        #[derive(!Discard)]
+        perm Right<R: ?Discard + Charter>(key: Asset<R>, stake: R) {
+            owned: Deed<R>(key, stake),
+        }
+        fn pass<R: ?Discard + Charter>(value: R, at: Asset<R>, right: Right<R>(at, value)) -> Right<R>(at, value) { right }";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let mut seen = 0;
+    for (_, tree) in typed_out::emit_all(&resolved, &checked) {
+        let d = tree.unwrap();
+        let check_indices = |ty, expected: [u32; 2]| {
+            let Ty::Adt { indices, args, .. } = d.ty(ty) else {
+                panic!("expected indexed type")
+            };
+            assert_eq!(args.len(), 1);
+            assert_eq!(indices.len(), 2);
+            for (&index, local) in indices.iter().zip(expected) {
+                assert_eq!(d.term(index).kind, ExprKind::Local(LocalId(local)));
+            }
+        };
+        match &d.kind {
+            DeclKind::Struct(s) => {
+                assert_eq!(s.indices.len(), 2);
+                assert_eq!(s.locals.len(), 3);
+                check_indices(s.fields[0].ty, [0, 1]);
+                seen += 1;
+            }
+            DeclKind::Fn(f) => {
+                check_indices(f.params[2].ty, [1, 0]);
+                check_indices(f.ret, [1, 0]);
+                seen += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(seen, 2);
+    let bad = source.replace("right: Right<R>(at, value)", "right: Right<R>(value, at)");
+    let resolved = resolve(PackageSource::from_example(&bad));
+    let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
+    assert!(
+        checked.render(&resolved).contains("P0200"),
+        "{}",
+        checked.render(&resolved)
+    );
+}
