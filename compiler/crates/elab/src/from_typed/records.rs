@@ -48,6 +48,7 @@ impl Body<'_> {
             k,
             self.locals[local.0 as usize].ty,
             ty,
+            self.level,
         ));
     }
 
@@ -70,6 +71,7 @@ impl Body<'_> {
             self.seg.flow.perms.push(PermissionInput {
                 local,
                 unnamed: false,
+                level: self.level,
                 ..held
             });
             return Ok(());

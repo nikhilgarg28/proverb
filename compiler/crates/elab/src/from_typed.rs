@@ -29,6 +29,7 @@ use proverb_store::terms::Store;
 use proverb_typed as t;
 
 mod arrays;
+mod contracts;
 mod fuel;
 mod holes;
 mod linear;
@@ -139,6 +140,8 @@ pub struct Env {
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
     pub gives: LayeredMap<String, GiveCounts>,
+    #[serde(default)]
+    indexed_contracts: LayeredMap<String, contracts::Contract>,
     /// The functions that are the language item "abort", by path.
     pub abort_fns: LayeredSet<String>,
     /// The accessors, by path: a call of one is a hold
@@ -266,6 +269,7 @@ impl Env {
         self.trait_assocs.freeze();
         self.bound.freeze();
         self.steps.freeze();
+        self.indexed_contracts.freeze();
         self.logical_fields.freeze();
         self.own_models.freeze();
         self.own_model_fns.freeze();
@@ -531,6 +535,7 @@ impl Env {
             simple_supers: LayeredMap::new(),
             bound: LayeredMap::new(),
             steps: LayeredMap::new(),
+            indexed_contracts: LayeredMap::new(),
             logic_decls: LayeredSet::new(),
             impl_members: LayeredMap::new(),
             source_logic: BTreeMap::new(),
@@ -849,6 +854,13 @@ impl Env {
             let names = signature_names(f);
             if let Ok(step) = (Types::new(&env, d)).step(st, f, &names, callee) {
                 env.steps.insert(path, step);
+            }
+        }
+        for (&path, &(d, f)) in &inputs.contracts {
+            if let Ok(Some(contract)) = contracts::Contract::collect(&env, d, f) {
+                env.indexed_contracts.insert(path.to_string(), contract);
+                env.logic_generics
+                    .insert(path.to_string(), logic_generics(d, &f.type_params));
             }
         }
         // Proof parameters for generic inference and folding written arguments.
@@ -4732,6 +4744,7 @@ impl Types<'_> {
                 mode: q.mode,
                 pinned: false,
                 holds: vec![],
+                level: 0,
                 unnamed: f.locals[q.local.0 as usize].name == "_",
             })
             .collect()
@@ -4802,6 +4815,7 @@ impl Types<'_> {
     /// arguments can share a borrow but reserve every exclusive use.
     fn permission_input<'b>(
         &self,
+        locals: &[t::LocalDecl],
         perms: &mut Vec<PermissionInput>,
         node: t::NodeId,
         request: PermissionRequest<'_>,
@@ -4817,7 +4831,7 @@ impl Types<'_> {
         let found = perms
             .iter()
             .filter(|p| {
-                p.available(requested)
+                p.can_pass(locals, requested)
                     && !(erased && p.pinned)
                     && explicit.is_none_or(|l| l == p.local)
                     && match (&p.core, exact) {
@@ -5052,6 +5066,7 @@ struct PermissionInput {
     local: t::LocalId,
     ty: t::TyId,
     mode: t::Mode,
+    level: usize,
     unnamed: bool,
     /// A lending scope pins its token. An erased call cannot take even
     /// a shared loan of the pin (`core.check.enter.pinned`).
@@ -5061,8 +5076,15 @@ struct PermissionInput {
 }
 
 impl PermissionInput {
-    fn owned(local: t::LocalId, name: String, ty: t::TyId, core: c::LogicalTy) -> Self {
+    fn owned(
+        local: t::LocalId,
+        name: String,
+        ty: t::TyId,
+        core: c::LogicalTy,
+        level: usize,
+    ) -> Self {
         Self {
+            level,
             local,
             name,
             ty,
@@ -5072,6 +5094,16 @@ impl PermissionInput {
             pinned: false,
             holds: vec![],
         }
+    }
+
+    // Ownership permits a move, but an exclusive loan additionally
+    // requires a mutable binding. Reborrowing an existing exclusive
+    // loan does not require rebinding the parameter.
+    fn can_pass(&self, locals: &[t::LocalDecl], requested: t::Mode) -> bool {
+        self.available(requested)
+            && (requested != t::Mode::Mut
+                || self.mode == t::Mode::Mut
+                || locals[self.local.0 as usize].mutable)
     }
 
     fn available(&self, requested: t::Mode) -> bool {
@@ -5702,6 +5734,7 @@ impl<'a> Body<'a> {
             return unsupported(e.node, "an accessor that does not return");
         }
         let indices = self.call_indices(e.node, callee, args)?;
+        let contract = self.applied_contract(e.node, callee, &indices)?;
         let f = self.target_at(e.node, callee, indices)?;
         let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
             .iter()
@@ -5713,7 +5746,7 @@ impl<'a> Body<'a> {
             });
         }
         let args = self.args(&args)?;
-        largs.extend(self.entries(e.node, needs)?);
+        largs.extend(self.entries(e.node, needs, &contract.needs)?);
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
         let binds = (0..gives.immediate).map(|_| self.fresh("given")).collect();
         let x = self.fresh(&HELD[1..]);
@@ -6928,6 +6961,7 @@ impl<'a> Body<'a> {
         self.seg.flow.whole.insert(v);
         self.seg.flow.perms.push(PermissionInput {
             local: pin,
+            level: self.level + 1,
             name: pin_name.clone(),
             core: None,
             ty: self.locals[pin.0 as usize].ty,
@@ -6982,6 +7016,15 @@ impl<'a> Body<'a> {
     /// Release, innermost first, every accessor call an alias names that
     /// was bound at block depth `level` or deeper, at an exit from those
     /// blocks. The holds stay listed: each block forgets its own at its end.
+    fn leave_scope(&mut self, level: usize) {
+        self.release_aliases(level);
+        // Nested permissions cease to be candidates for implicit arguments
+        // and returns. Core still checks consumption of the actual binders.
+        if !self.ended() {
+            self.seg.flow.perms.retain(|p| p.level < level);
+        }
+    }
+
     fn release_aliases(&mut self, level: usize) {
         if self.ended() {
             return;
@@ -7200,7 +7243,7 @@ impl<'a> Body<'a> {
         // about the values left by the caller become available at this
         // boundary and belong to the enclosing continuation (fn.accessor.yield).
         self.end_facts(first_fact, result);
-        self.release_aliases(level);
+        self.leave_scope(level);
         self.alias_holds.retain(|(l, _)| *l < level);
         if !self.ended() {
             self.end_to(depth)?;
@@ -7529,7 +7572,7 @@ impl<'a> Body<'a> {
             K::Call { callee, needs, .. }
                 if self.tys.env.abort_fns.contains(&self.tys.path(callee.item)) =>
             {
-                let entries = self.entries(e.node, needs)?;
+                let entries = self.entries(e.node, needs, &[])?;
                 let [c::LArg::Perm { k, .. }] = entries.as_slice() else {
                     return unsupported(e.node, "an `abort` call without one permission");
                 };
@@ -7702,7 +7745,7 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
-        self.release_aliases(self.loops[i].level + 1);
+        self.leave_scope(self.loops[i].level + 1);
         self.end_to(self.loops[i].depth)?;
         self.loops[i].conts.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
@@ -7770,7 +7813,7 @@ impl<'a> Body<'a> {
             let t = self.id(&c::TmTree::Var { x });
             args.push(c::LArg::Term { t });
         }
-        self.release_aliases(self.loops[i].level + 1);
+        self.leave_scope(self.loops[i].level + 1);
         self.end_to(self.loops[i].depth)?;
         self.loops[i].breaks.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
@@ -9110,7 +9153,12 @@ impl<'a> Body<'a> {
     /// The logical arguments of a call, one per entry of the callee's
     /// `needs`: a written proof is its term; a permission is the caller's
     /// own entry of that exact type (`fn.contract.find`).
-    fn entries(&mut self, node: t::NodeId, needs: &[t::Entry]) -> R<Vec<c::LArg>> {
+    fn entries(
+        &mut self,
+        node: t::NodeId,
+        needs: &[t::Entry],
+        indexed: &[(usize, c::LogicalTy)],
+    ) -> R<Vec<c::LArg>> {
         let mut out = vec![None; needs.len()];
         for (slot, q) in ordered_entries(needs) {
             out[slot] = Some(match q {
@@ -9142,6 +9190,7 @@ impl<'a> Body<'a> {
                     explicit,
                 } if !self.tys.perm_ty(*ty) && !self.tys.held_ty(*ty) => {
                     let x = self.tys.permission_input(
+                        self.locals,
                         &mut self.seg.flow.perms,
                         node,
                         PermissionRequest {
@@ -9163,8 +9212,12 @@ impl<'a> Body<'a> {
                     explicit,
                 } => {
                     let mut scope = logic::Scope::new(&self.contract, &[], &self.names);
-                    let exact = self.tys.entry_type(node, *ty, &mut scope)?.0.core(self.st);
+                    let exact = match indexed.iter().find(|(i, _)| *i == slot) {
+                        Some((_, ty)) => ty.clone(),
+                        None => self.tys.entry_type(node, *ty, &mut scope)?.0.core(self.st),
+                    };
                     let x = self.tys.permission_input(
+                        self.locals,
                         &mut self.seg.flow.perms,
                         node,
                         PermissionRequest {
@@ -9296,7 +9349,7 @@ impl<'a> Body<'a> {
                 };
             }
         }
-        self.entries(self.at, &entries)
+        self.entries(self.at, &entries, &[])
     }
 
     /// A logical term of the body, its current values numbered on.
@@ -9492,6 +9545,7 @@ impl<'a> Body<'a> {
                 needs,
             } => {
                 let indices = self.call_indices(e.node, callee, args)?;
+                let contract = self.applied_contract(e.node, callee, &indices)?;
                 let f = self.target_at(e.node, callee, indices)?;
                 // proof arguments first, as the callee's `needs` entries
                 let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
@@ -9516,7 +9570,7 @@ impl<'a> Body<'a> {
                 // Evaluate arguments before choosing implicit permissions.
                 // A nested call may consume or produce one.
                 let args = self.args(&args)?;
-                largs.extend(self.entries(e.node, needs)?);
+                largs.extend(self.entries(e.node, needs, &contract.needs)?);
                 let gives = self.tys.gives_count(&target).immediate;
                 let mut binds: Vec<_> = (0..gives).map(|_| self.fresh("given")).collect();
                 for (slot, g) in &callee.permissions {
@@ -9524,15 +9578,17 @@ impl<'a> Body<'a> {
                         return unsupported(e.node, "a permission outside the callee's outputs");
                     };
                     let mut scope = logic::Scope::new(&self.contract, &[], &self.names);
-                    let (entry, perm) = self.tys.entry_type(e.node, g.ty, &mut scope)?;
-                    if perm {
+                    let entry = match contract.gives.iter().find(|(i, _)| i == slot) {
+                        Some((_, ty)) => Some(ty.clone()),
+                        None => {
+                            let (entry, perm) = self.tys.entry_type(e.node, g.ty, &mut scope)?;
+                            perm.then(|| entry.core(self.st))
+                        }
+                    };
+                    if let Some(entry) = entry {
                         *name = self.local(g.local);
-                        let mut held = PermissionInput::owned(
-                            g.local,
-                            name.clone(),
-                            g.ty,
-                            entry.core(self.st),
-                        );
+                        let mut held =
+                            PermissionInput::owned(g.local, name.clone(), g.ty, entry, self.level);
                         held.unnamed = self.locals[g.local.0 as usize].name == "_";
                         self.seg.flow.perms.push(held);
                     }
@@ -10279,7 +10335,7 @@ impl<'a> Body<'a> {
                         self.named_fact(*h, then.node, true)?;
                     }
                     self.block(then, dest.clone())?;
-                    self.release_aliases(self.level);
+                    self.leave_scope(self.level);
                     self.leave_to(*depth, *depth, end, arrivals)
                 }
                 ChainEnd::While { body, i, name, .. } => {
@@ -10424,7 +10480,7 @@ impl<'a> Body<'a> {
         }
         match ce {
             ChainEnd::If { els, depth, .. } => {
-                self.release_aliases(self.level);
+                self.leave_scope(self.level);
                 self.drop_doomed(els)?;
                 self.end_to(*depth)?;
                 arrivals.push((els.clone(), self.seg.flow.clone()));
@@ -10443,7 +10499,7 @@ impl<'a> Body<'a> {
                 ..
             } => {
                 // the name of `while h: let ..` is the body's alone
-                self.release_aliases(self.level);
+                self.leave_scope(self.level);
                 let outer = self
                     .alias_holds
                     .partition_point(|(level, _)| *level < self.level);
@@ -11195,7 +11251,7 @@ impl<'a> Body<'a> {
                     let outer = fx.match_depths.last().copied().unwrap_or(depth);
                     if arm_scope && let ArmCode::Expr(body) = &arm.code {
                         fx.expr_into(body, dest.clone())?;
-                        fx.release_aliases(fx.level);
+                        fx.leave_scope(fx.level);
                         fx.leave_to(depth, outer.min(depth), end, arrivals)?;
                     } else {
                         fx.arm_code(&arm.code, depth, outer.min(depth), end, dest, arrivals)?;
@@ -11261,7 +11317,7 @@ impl<'a> Body<'a> {
             let child = Seg::new(self.seg.flow.clone());
             let parent = mem::replace(&mut self.seg, child);
             if arm_scope {
-                self.release_aliases(self.level);
+                self.leave_scope(self.level);
             }
             leave_arm(self);
             let r = self.end_to(bound_from).and_then(|()| {

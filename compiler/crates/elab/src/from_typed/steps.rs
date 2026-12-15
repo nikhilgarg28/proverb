@@ -63,17 +63,16 @@ pub(super) fn subst_logical(
     t: &c::LogicalTy,
     s: &[(String, c::TmTree)],
 ) -> c::LogicalTy {
-    let mut under = |t: &c::Tm| {
-        let t = holes::subst_under(&c::tree::tree(st, *t), s);
-        c::tree::id(st, &t)
-    };
     match t {
         c::LogicalTy::Ty { r#type } => c::LogicalTy::Ty {
-            r#type: under(r#type),
+            r#type: c::tree::id(st, &holes::subst_under(&c::tree::tree(st, *r#type), s)),
         },
         c::LogicalTy::Perm { name, indices } => c::LogicalTy::Perm {
             name: name.clone(),
-            indices: indices.iter().map(under).collect(),
+            indices: indices
+                .iter()
+                .map(|i| super::contracts::instantiate_index(st, &c::tree::tree(st, *i), s))
+                .collect(),
         },
         other => other.clone(),
     }
@@ -138,7 +137,7 @@ impl Types<'_> {
                     let n = &sig.needs[*i];
                     perms.push(PermissionInput {
                         mode: p.mode,
-                        ..PermissionInput::owned(p.local, n.name.clone(), p.ty, n.ty.clone())
+                        ..PermissionInput::owned(p.local, n.name.clone(), p.ty, n.ty.clone(), 0)
                     });
                 }
                 Slot::Need(_) => logical.push(p.local),
@@ -246,6 +245,7 @@ impl StepBody<'_, '_> {
     fn ret(&mut self, mut gives: Vec<c::LArg>) -> R<c::Stmt> {
         for output in self.outputs {
             let k = self.tys.permission_input(
+                self.locals,
                 &mut self.perms,
                 self.tys.d.node,
                 super::PermissionRequest {
@@ -392,6 +392,7 @@ impl StepBody<'_, '_> {
     /// arguments, in order.
     fn call(&mut self, e: &t::Expr, binds: Vec<Option<t::LocalId>>) -> R<Vec<c::LArg>> {
         let (call, given) = Call {
+            level: 0,
             tys: self.tys,
             st: self.st,
             names: &self.names,
@@ -411,6 +412,7 @@ impl StepBody<'_, '_> {
 /// A step has the same arguments and results in a runtime function as
 /// in another step. Keep the caller's control flow outside this operation.
 struct Call<'t, 'a> {
+    level: usize,
     tys: &'t Types<'a>,
     st: &'t mut Store,
     names: &'t [String],
@@ -494,11 +496,14 @@ impl Call<'_, '_> {
                                 .find(|p| {
                                     p.local == l
                                         && !p.pinned
-                                        && p.available(if need.mode == c::Mode::Shr {
-                                            t::Mode::Shr
-                                        } else {
-                                            t::Mode::Mut
-                                        })
+                                        && p.can_pass(
+                                            self.locals,
+                                            if need.mode == c::Mode::Shr {
+                                                t::Mode::Shr
+                                            } else {
+                                                t::Mode::Mut
+                                            },
+                                        )
                                 })
                                 .cloned()
                         };
@@ -549,6 +554,7 @@ impl Call<'_, '_> {
             };
             let exact = subst_logical(self.st, &step.sig.needs[first + i].ty, &subst);
             let k = self.tys.permission_input(
+                self.locals,
                 self.perms,
                 node,
                 super::PermissionRequest {
@@ -585,7 +591,8 @@ impl Call<'_, '_> {
             match (b, perm) {
                 (Some(l), true) => {
                     let local = &self.locals[l.0 as usize];
-                    let mut held = PermissionInput::owned(*l, name.clone(), local.ty, ty);
+                    let mut held =
+                        PermissionInput::owned(*l, name.clone(), local.ty, ty, self.level);
                     held.unnamed = local.name == "_";
                     self.perms.push(held);
                 }
@@ -634,6 +641,7 @@ impl super::Body<'_> {
             None => vec![],
         };
         let (r, _) = Call {
+            level: self.level,
             tys: &self.tys,
             st: self.st,
             names: &self.names,

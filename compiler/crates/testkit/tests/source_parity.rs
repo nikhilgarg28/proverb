@@ -842,3 +842,88 @@ fn runtime_deed_contracts_preserve_asset_and_stake() {
         assert_eq!(error.code, "P0224", "{}", error.rendered);
     }
 }
+
+#[test]
+fn runtime_calls_instantiate_the_callees_deed_indices() {
+    let source = r#"
+        use std::perm::{Asset, Charter, Deed};
+        fn relay<R: ?Discard + Charter, key: Asset<R>, stake: R>(data: u32) -> u32
+            needs(held: Deed<R>(key, stake))
+            gives(Deed<R>(key, stake))
+        { data }
+
+        fn forward<C: ?Discard + Charter, chosen: Asset<C>, other: Asset<C>, part: C, different: C>(data: u32) -> u32
+            needs(first: Deed<C>(chosen, part), second: Deed<C>(other, part))
+            gives(Deed<C>(chosen, part), Deed<C>(other, part))
+        {
+            let result # saved = relay<C, chosen, part>(data) # (first);
+            let valid = Deed<C>::validate(&saved);
+            result
+        }
+    "#;
+    for valid in [source.to_string(), source.replace(" # (first)", "")] {
+        if let Some(error) = litmus::report(&valid).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
+    for wrong in [
+        source.replace("relay<C, chosen, part>", "relay<C, other, part>"),
+        source.replace("relay<C, chosen, part>", "relay<C, chosen, different>"),
+        source.replace("# (first)", "# (second)"),
+    ] {
+        assert_ne!(wrong, source);
+        let report = litmus::report(&wrong);
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted {wrong}"));
+        assert_eq!(error.code, "P0224", "{}", error.rendered);
+    }
+}
+
+#[test]
+fn implicit_exclusive_loans_respect_binding_mutability_and_choice_order() {
+    let source = include_str!("../../elab/tests/charter-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/deed-mutable-contract-reserved.prvb"),
+    );
+    let implicit = source.replace(" # { write: &mut later }", "");
+    assert_ne!(implicit, source);
+    // The shared argument takes later first. The immutable older
+    // binding cannot then satisfy the exclusive requirement.
+    let report = litmus::report(&implicit);
+    let error = report
+        .all()
+        .next()
+        .expect("borrowed an immutable deed exclusively");
+    assert_eq!(error.code, "P0224", "{}", error.rendered);
+    for valid in [
+        source,
+        implicit.replace("(older, mut later)", "(mut older, mut later)"),
+    ] {
+        if let Some(error) = litmus::report(&valid).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
+}
+
+#[test]
+fn returned_permissions_are_only_implicit_in_their_binding_scope() {
+    let source = include_str!("../../elab/tests/charter-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/deed-contract-unnamed.prvb"),
+    );
+    if let Some(error) = litmus::report(&source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    for binding in ["inner", "inner # returned"] {
+        let nested = source.replace(
+            "let value = relay<R, k>(data) # (held);",
+            &format!("let value = {{ let {binding} = relay<R, k>(data) # (held); inner }};"),
+        );
+        assert_ne!(nested, source);
+        let report = litmus::report(&nested);
+        let error = report.all().next().expect("returned an out-of-scope deed");
+        assert_eq!(error.code, "P0224", "{}", error.rendered);
+    }
+}
