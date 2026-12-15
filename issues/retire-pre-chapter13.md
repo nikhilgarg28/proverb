@@ -1273,3 +1273,18 @@ intermediate join and remains open. The replay now has 172/277 logical
 tests, 255/426 primary owners and 380/616 unchanged sources. Of the 236
 remaining gaps, 50 need source decisions or migrations and 186 require
 existing behavior. The additional executable remains 1/1.
+
+### 2026-12-15, PR #242, review of the two additional acceptances
+
+The original 35 still split into 30 rejections and five reviewed
+acceptances. Two more frozen rejections now pass. Both 58167b and
+787ff3 return a local immediately after initializing it from two calls.
+The written postcondition is checked on every incoming edge. In 58167b
+it is equality with the input. In 787ff3 it is equality with a sealed
+logical application. No opening is needed at the caller.
+
+This is a review decision to treat an immediately returned binding like
+a direct return. A separate statement after the branches cannot use
+their anonymous guarantees. See M1-113 and the paired controls in
+`result_joins_transport_only_the_written_postcondition`. The manifest
+therefore records seven reviewed acceptances and 236 positive gaps.
