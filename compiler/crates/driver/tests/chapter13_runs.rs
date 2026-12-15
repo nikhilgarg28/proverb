@@ -397,3 +397,46 @@ fn mixed_results_return_only_the_data_at_runtime() {
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     }
 }
+
+#[test]
+fn shared_deed_fields_leave_the_record_owned() {
+    // d2ffff with explicit Abort authority at both call boundaries.
+    let source = include_str!("../../elab/tests/charter-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/borrowed-deed-field.prvb"),
+    );
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-borrowed-deed");
+    let failures = run_source("borrowed-deed", &source, 42, &scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn generic_assertions_require_an_explicit_abort_grant() {
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-abort-grants");
+    for (id, source) in [
+        (
+            "33a9395f0cb26e5f774a",
+            include_str!("migrations/self-member.prvb"),
+        ),
+        (
+            "d19e482ac8f8a418319e",
+            include_str!("migrations/abstract-model.prvb"),
+        ),
+    ] {
+        // The executable is a separate checked-in migration. Compare back
+        // to the frozen input so the assertion and its operands cannot drift.
+        let original = frozen_source(id);
+        let without_grant = source
+            .strip_prefix("use std::perm::Abort;\n")
+            .unwrap()
+            .replacen("fn main() -> u32 needs(Abort)", "fn main() -> u32", 1);
+        assert!(
+            without_grant
+                .split_whitespace()
+                .eq(original.split_whitespace()),
+            "{id}"
+        );
+        let failures = run_source(id, source, 42, &scratch);
+        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+}
