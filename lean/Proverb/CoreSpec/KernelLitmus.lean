@@ -1809,6 +1809,8 @@ def consumeCases : List TraitCase :=
   let goptDecl : EnumDecl :=
     { name := "GOpt", typeParams := [{ name := "T" }], variants := [("None", []), ("Some", [.param "T"])] }
   let token : KTy := .perm "Token" .nil
+  let ticket : EnumDecl := { name := "Ticket", linear := true, variants := [("Seat", [.bool])] }
+  let ticketSig : Sig := { params := [("o", .val, .named "Ticket" [] [])], ret := .owned (.tuple []) }
   let heldDecl : EnumDecl := { name := "Held", variants := [("Full", [.logical token])] }
   let held : Ty := .named "Held" [] []
   let unit : S := .ret (.const .unit) []
@@ -1840,7 +1842,14 @@ def consumeCases : List TraitCase :=
       (.case (.move (loc "o")) "h" [("Full", some [], .ret (.const .unit) [.perm "h.0" .val])]) "ok" [heldDecl],
     case_ "a permission payload taken by a moving arm and left in L"
       { params := [("o", .val, held)], ret := .owned (.tuple []) }
-      (.case (.move (loc "o")) "h" [("Full", some [], unit)]) "core.check.return" [heldDecl] ]
+      (.case (.move (loc "o")) "h" [("Full", some [], unit)]) "core.check.return" [heldDecl],
+    case_ "discarding a linear enum with ordinary payload" ticketSig unit "core.check.return" [ticket],
+    case_ "borrowing a linear enum leaves it live" ticketSig
+      (.casePlace false (loc "o") "h" [("Seat", unit)]) "core.check.return" [ticket],
+    case_ "consuming a linear enum with ordinary payload" ticketSig
+      (.case (.move (loc "o")) "h" [("Seat", some ["x"], .endE "x" unit)]) "ok" [ticket],
+    case_ "a linear enum cannot claim plain cleanup" ticketSig unit
+      "core.check.drop-def" [{ ticket with plain := true }] ]
 
 /-- Copy (`core.check.copy`, `core.check.generic`, `types.class.copy`):
 `fn twice(x: T) -> (T, T) { (x, x) }` at several `T`. -/
