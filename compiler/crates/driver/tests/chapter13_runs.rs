@@ -355,3 +355,44 @@ fn an_erased_deed_result_preserves_the_callers_mutation() {
     let failures = run_source("deed-result", &source, 42, &scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+#[test]
+fn mixed_results_return_only_the_data_at_runtime() {
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-mixed-results");
+    let reversed = frozen_source("456a10720f7dcc0f5c5d")
+        .replace(
+            "(answer: u32, back: Deed<R>(k, R::empty()))",
+            "(back: Deed<R>(k, R::empty()), answer: u32)",
+        )
+        .replace("(data, carried)", "(carried, data)")
+        .replace("(answer, carried)", "(carried, answer)");
+    assert!(reversed.contains("(carried, answer)"));
+    for (name, source) in [
+        ("permission-first", reversed.as_str()),
+        (
+            "proof-first",
+            include_str!("../../elab/tests/proof-first-result.prvb"),
+        ),
+        (
+            "dependent",
+            include_str!("../../elab/tests/dependent-result.prvb"),
+        ),
+    ] {
+        let failures = run_source(name, source, 42, &scratch);
+        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+    for id in [
+        "34d0ccb55dae2077e23f",
+        "456a10720f7dcc0f5c5d",
+        "7a6aa2265fcce5e35f1d",
+        "9a9c8f0625623cb2d6f5",
+        "9e55e6e8999edd35a7e7",
+        "af50eb375dab47c07981",
+        "d4a00aac5471220766ea",
+        "dbdbce78d39c776317c7",
+        "eb62031dd8dc04e4fa15",
+    ] {
+        let failures = run_source(id, &frozen_source(id), 42, &scratch);
+        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+}

@@ -1,0 +1,6 @@
+fn pair() -> (data: u32, checked: @(model!(data) === 42)) { (42, prove!(42 === 42)) }
+fn use_it(value: u32, p: @(model!(value) === 42)) -> u32 { value }
+fn main() -> u32 {
+    let (answer, proof) = pair();
+    use_it(answer, proof)
+}
