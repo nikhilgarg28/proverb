@@ -132,3 +132,33 @@ fn a_single_file_runs_a_range_loop() {
         );
     }
 }
+
+/// These archived inputs predate the built-in spelling (logic.forms).
+/// Leave their original bytes in the parity gate and exercise only the
+/// reviewed substitutions here. In particular, preserve every contract.
+#[test]
+fn mutable_final_spelling_migrations() {
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-migration");
+    let mut count = 0;
+    let mut failures = Vec::new();
+    for line in include_str!("../../testkit/tests/parity/inputs.jsonl").lines() {
+        let (id, stage, _, source) =
+            serde_json::from_str::<(String, String, String, String)>(line).unwrap();
+        let name = match id.as_str() {
+            "258ea276931f1ec7efc5" => "loop-final",
+            "2e18da66d86e0d90e3b9" => "linear-exchange",
+            "4ce7c8c5667d46b1e706" => "erased-proof-input",
+            "7b217df9526989e8aa81" => "reversed-arguments",
+            "e501ea8c065a896a9102" => "entry-and-final",
+            "ef3cde39fb41a72eafdc" => "final-snapshots",
+            _ => continue,
+        };
+        assert_eq!(stage, "ok");
+        let current = source.replace("final(", "final!(");
+        assert_ne!(source, current);
+        failures.extend(run_source(name, &current, 42, &scratch));
+        count += 1;
+    }
+    assert_eq!(count, 6);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
