@@ -301,9 +301,7 @@ fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
 
 #[test]
 fn generic_while_conditions_execute_in_both_profiles() {
-    assert_source_returns_42(include_str!(
-        "../../elab/tests/generic-while-conditions.prvb"
-    ));
+    assert_source_returns_42(include_str!("source-runs/explicit-while-conditions.prvb"));
 }
 
 #[test]
