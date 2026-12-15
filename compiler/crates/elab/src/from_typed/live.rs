@@ -322,7 +322,7 @@ pub(super) fn deliver(
                     }),
                 );
             }
-            publish(cursor, item)?;
+            publish(cursor, item).map_err(|e| e.in_file(decls[cursor].file))?;
             cursor += 1;
         }
         while cursor < end {
@@ -332,7 +332,8 @@ pub(super) fn deliver(
             publish(
                 cursor,
                 output.map_or_else(|| entry.output.clone(), |item| item.1),
-            )?;
+            )
+            .map_err(|e| e.in_file(decls[cursor].file))?;
             next.insert(key(cursor), entry);
             cursor += 1;
         }
@@ -363,6 +364,7 @@ pub(super) fn deliver(
                     tracking.then_some(&reads),
                     bindings,
                 )
+                .map_err(|e| e.in_file(decls[index(j)].file))
                 .map(|item| (own, item, reads.into_inner()))
             },
             |j, result| {

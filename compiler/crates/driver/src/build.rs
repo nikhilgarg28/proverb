@@ -265,12 +265,9 @@ fn build(
     let policy = options.specialization();
     let unsupported = |e: proverb_erase::Error| {
         let failure = Failure::new(
-            900,
-            format!(
-                "the chapter 13 path cannot compile this program yet: {}",
-                e.message
-            ),
-            "Please report this unsupported construct with a small example.",
+            proverb_elab::codes::NOT_YET.0,
+            e.message,
+            proverb_elab::codes::NOT_YET_HELP,
         );
         loaded.report_chapter13(
             source,

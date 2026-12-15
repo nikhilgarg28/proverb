@@ -323,7 +323,7 @@ pub fn emit_impl(
         Some(_) => {
             return unsupported(
                 decl,
-                "an implementation of a trait this stage does not know",
+                "an implementation of a trait the compiler does not know",
             );
         }
     };
@@ -714,7 +714,10 @@ impl<'a> Emit<'a> {
                 Kind::LogicInt => t::Ty::IntLogic,
                 Kind::Prop => t::Ty::Prop,
                 Kind::Proof => {
-                    return unsupported(at, "a proof type, whose proposition is not typed yet");
+                    return unsupported(
+                        at,
+                        "a proof type whose proposition the compiler cannot type",
+                    );
                 }
                 Kind::Arrow(a, b) => t::Ty::Arrow {
                     param: self.ty_in(at, a, args)?,
@@ -873,7 +876,7 @@ impl<'a> Emit<'a> {
                 // a type the type checker leaves to elaboration, which fixes it
                 // from the propositions of the proofs given
                 Kind::Var(_) => t::Ty::Infer,
-                Kind::Unknown => return unsupported(at, "a type this stage does not check yet"),
+                Kind::Unknown => return unsupported(at, "this type"),
                 Kind::Error => return unsupported(at, "a type with an error"),
             };
         Ok(self.intern(out))
@@ -1003,7 +1006,7 @@ impl<'a> Emit<'a> {
                 Ok(self.locals[id.0 as usize].ty)
             }
             Some(&ty) => self.ty(n, ty),
-            None => unsupported(n, "an expression this stage did not type"),
+            None => unsupported(n, "an expression the compiler could not type"),
         }
     }
 
@@ -1118,7 +1121,7 @@ impl<'a> Emit<'a> {
             .filter(|c| c.kind() == K::Param)
             .collect();
         if written.len() != f.params.len() {
-            return unsupported(decl, "a parameter list this stage did not read");
+            return unsupported(decl, "a parameter list the compiler could not read");
         }
         for (p, syntax) in f.params.iter().zip(written) {
             let token = tree.node(p.decl);
@@ -1406,10 +1409,10 @@ impl<'a> Emit<'a> {
     /// Lower the definition's written indices once in their own scope.
     fn permission_ty(&mut self, at: Node<'a>, f: &FnSig, entry: Node<'a>) -> R<(t::Mode, t::TyId)> {
         let Some(e) = f.contract_tys.iter().find(|e| e.node == entry.index()) else {
-            return unsupported(at, "a permission this stage did not type");
+            return unsupported(at, "a permission the compiler could not type");
         };
         if matches!(self.view.kind(e.ty), Kind::Unknown | Kind::Error) {
-            return unsupported(at, "a permission this stage did not type");
+            return unsupported(at, "a permission the compiler could not type");
         }
         // Use the same path as parameters. A compact permission type
         // contains its carrier but omits the asset and stake terms.
@@ -1664,14 +1667,17 @@ impl<'a> Emit<'a> {
     fn any_callee(&mut self, n: Node<'a>) -> R<(&'a FnSig, t::Callee)> {
         let body = self.body;
         let Some(call) = body.calls.get(&n.index()) else {
-            return unsupported(n, "a call this stage did not resolve to a function");
+            return unsupported(n, "a call the compiler could not resolve to a function");
         };
         let sig = &self.sigs.fns[call.function.0 as usize];
         if !sig.record_needs.is_empty() || !sig.record_gives.is_empty() {
             return unsupported(n, "a call of a function with `needs` or `gives`");
         }
         let Some(found) = &call.impls else {
-            return unsupported(n, "a call whose implementations this stage did not find");
+            return unsupported(
+                n,
+                "a call whose implementations the compiler could not find",
+            );
         };
         let item = self.path(fn_path(self.resolved, self.sigs, call.function));
         // Keep explicit logical arguments distinct from omitted ones.
@@ -1832,11 +1838,11 @@ impl<'a> Emit<'a> {
                 out.push(t::Entry::Hole);
             } else {
                 let Some(slot) = entry.permission else {
-                    return unsupported(n, "a permission this stage did not type");
+                    return unsupported(n, "a permission the compiler could not type");
                 };
                 let e = &sig.contract_tys[slot];
                 if matches!(self.view.kind(e.ty), Kind::Unknown | Kind::Error) {
-                    return unsupported(n, "a permission this stage did not type");
+                    return unsupported(n, "a permission the compiler could not type");
                 }
                 // A call must determine the key from its arguments.
                 // Neither its result nor the permissions available to the
@@ -2264,7 +2270,7 @@ impl<'a> Emit<'a> {
         }
         let ty = match self.body.pats.get(&p.index()) {
             Some(&ty) => ty,
-            None => return unsupported(p, "a pattern this stage did not type"),
+            None => return unsupported(p, "a pattern the compiler could not type"),
         };
         let pat_ty = self.ty(p, ty)?;
         let subs = |p: Node<'a>| -> Vec<Node<'a>> {
@@ -2306,7 +2312,7 @@ impl<'a> Emit<'a> {
                     return unsupported(p, "a proof named after its constructor");
                 }
                 let t::PatKind::Bind { local, mode, .. } = self.binding(name, pat_ty)? else {
-                    return unsupported(p, "a binding this stage did not type");
+                    return unsupported(p, "a binding the compiler could not type");
                 };
                 t::PatKind::Bind {
                     local,
@@ -2404,7 +2410,7 @@ impl<'a> Emit<'a> {
                         None => {
                             // `name` alone binds the field to `name`
                             let Some(local) = self.body.locals.get(&name.index()).copied() else {
-                                return unsupported(f, "a binding this stage did not type");
+                                return unsupported(f, "a binding the compiler could not type");
                             };
                             let ty = if self.view.kind(local.ty) == Kind::Proof {
                                 self.proof_from_callee(f)
@@ -2463,7 +2469,7 @@ impl<'a> Emit<'a> {
                 self.local_index.get(&l.decl),
                 self.body.locals.get(&l.decl).copied(),
             ) else {
-                return unsupported(name, "a binding this stage did not type");
+                return unsupported(name, "a binding the compiler could not type");
             };
             return Ok(t::PatKind::Bind {
                 local: id,
@@ -2476,7 +2482,7 @@ impl<'a> Emit<'a> {
             });
         }
         let Some(local) = self.body.locals.get(&name.index()).copied() else {
-            return unsupported(name, "a binding this stage did not type");
+            return unsupported(name, "a binding the compiler could not type");
         };
         if local.mode == Mode::Val && !self.is_copy(local.ty) {
             self.moves = true;
@@ -2572,7 +2578,7 @@ impl<'a> Emit<'a> {
                 let rest_ty = match (&name, len) {
                     (Some(n), _) => match self.body.locals.get(&n.index()).copied() {
                         Some(local) => self.ty(*n, local.ty)?,
-                        None => return unsupported(r, "a binding this stage did not type"),
+                        None => return unsupported(r, "a binding the compiler could not type"),
                     },
                     (None, Some(t::LenKey::Lit(len))) => {
                         let written = (prefix.len() + suffix.len()) as u64;
@@ -2660,7 +2666,7 @@ impl<'a> Emit<'a> {
             }
             Kind::Adt(id, l) => {
                 let Some(Def::Variant(_, v)) = self.variant_def(p) else {
-                    return unsupported(p, "a pattern of a variant this stage did not find");
+                    return unsupported(p, "a pattern of a variant the compiler could not find");
                 };
                 let args = self.view.list(l).to_vec();
                 let args = self.ty_list(p, &args)?;
@@ -2683,7 +2689,7 @@ impl<'a> Emit<'a> {
         let (Some(Def::Variant(id, v)), Kind::Adt(of, _)) =
             (self.variant_def(p), self.view.kind(carrier))
         else {
-            return unsupported(p, "a pattern of a variant this stage did not find");
+            return unsupported(p, "a pattern of a variant the compiler could not find");
         };
         if id != of {
             return unsupported(p, "a pattern of a variant of another type");
@@ -2906,7 +2912,7 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a user-defined scope");
         };
         if lending.mode != Mode::Shr {
-            return unsupported(n, "an exclusive lending scope");
+            return unsupported(n, "a `lend_mut` scope");
         }
         let place = Box::new(self.expr(self.node(lending.place))?);
         let Some(pattern) = n.children().find(|p| is_pattern(p.kind())) else {
@@ -3333,7 +3339,7 @@ impl<'a> Emit<'a> {
             }
             K::Char => {
                 let Some(c) = proverb_syntax::lex::char_value(text) else {
-                    return unsupported(at, "a character literal this stage cannot read");
+                    return unsupported(at, "a character literal the compiler cannot read");
                 };
                 if text.starts_with('b') {
                     t::Lit::Int((c as u32).to_string())
@@ -3343,7 +3349,7 @@ impl<'a> Emit<'a> {
             }
             K::Str => match proverb_syntax::lex::string_value(text) {
                 Some(s) => t::Lit::Str(s),
-                None => return unsupported(at, "a string literal this stage cannot read"),
+                None => return unsupported(at, "a string literal the compiler cannot read"),
             },
             _ => return unsupported(at, "this literal"),
         };
@@ -3363,7 +3369,7 @@ impl<'a> Emit<'a> {
             return unsupported(n, "`#` after something that is not a call");
         }
         let Some(target) = self.body.calls.get(&call.index()).map(|c| c.function) else {
-            return unsupported(call, "a call this stage did not resolve");
+            return unsupported(call, "a call the compiler could not resolve");
         };
         let sig = &self.sigs.fns[target.0 as usize];
         let slots = match crate::check::contract_inputs(n, self.text, sig) {
@@ -3996,7 +4002,7 @@ impl<'a> Emit<'a> {
             _ => {
                 return Err(Unsupported::new(
                     at.0,
-                    "a named branch on a value whose model is not computed yet",
+                    "a named branch on a value whose model the compiler does not compute",
                 ));
             }
         };
@@ -4487,7 +4493,7 @@ impl<'a> Emit<'a> {
         let lhs_ty = match a {
             Operand::Node(a) => match self.body.exprs.get(&a.index()) {
                 Some(&ty) => ty,
-                None => return unsupported(a, "an operand this stage did not type"),
+                None => return unsupported(a, "an operand the compiler could not type"),
             },
             Operand::Temp { ty, .. } => ty,
         };
@@ -4638,7 +4644,7 @@ impl<'a> Emit<'a> {
     /// Binds an operand's value to a new local, read in place of it.
     fn bind_operand(&mut self, o: Node<'a>, stmts: &mut Vec<t::Stmt>) -> R<Operand<'a>> {
         let Some(&ty) = self.body.exprs.get(&o.index()) else {
-            return unsupported(o, "an operand this stage did not type");
+            return unsupported(o, "an operand the compiler could not type");
         };
         if self.place_expr(o) && !self.is_copy(ty) {
             // a place is borrowed by its links, never moved out
@@ -4722,7 +4728,7 @@ impl<'a> Emit<'a> {
         }
         let ty = match self.body.exprs.get(&operand.index()) {
             Some(&ty) => ty,
-            None => return unsupported(operand, "an operand this stage did not type"),
+            None => return unsupported(operand, "an operand the compiler could not type"),
         };
         let op = match op {
             "-" => t::PrimOp::Neg,
@@ -4759,7 +4765,7 @@ impl<'a> Emit<'a> {
         let rhs = Box::new(self.value(value)?);
         if let Some(binary) = compound_operator(op) {
             let Some(&ty) = self.body.exprs.get(&place.index()) else {
-                return unsupported(place, "a place this stage did not type");
+                return unsupported(place, "a place the compiler could not type");
             };
             let op = self.primitive_operator(n, binary, ty)?;
             return Ok(t::ExprKind::CompoundAssign {

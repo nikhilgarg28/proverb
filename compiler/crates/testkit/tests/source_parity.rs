@@ -19,9 +19,14 @@ fn source_parity() {
         assert!(inputs.iter().any(|i| i.0 == id && i.1 != "ok"));
     }
     let expected = include_str!("parity/differences.txt");
+    let banned = litmus::banned_words(include_str!("../../../../diagnostics/banned-words.txt"))
+        .expect("diagnostics/banned-words.txt");
+    let diagnostics = std::sync::Mutex::new((0..inputs.len()).map(|_| None).collect::<Vec<_>>());
     let results = proverb_resolve::in_parallel(inputs.len(), 4, |i| {
         let (id, stage, cases, source) = &inputs[i];
         let report = litmus::report(source);
+        *diagnostics.lock().unwrap().get_mut(i).unwrap() =
+            Some(diagnostic_quality(&report, &banned));
         let result = report.all().next().map(|error| error.rendered.as_str());
         let extra = additional.contains(&id.as_str());
         let difference = match (stage == "ok" || extra, &result) {
@@ -104,6 +109,7 @@ fn source_parity() {
         "{recovered}/{} additional executable sources accepted",
         additional.len()
     );
+    check_diagnostics(&inputs, diagnostics.into_inner().unwrap());
     let observed = results
         .into_iter()
         .filter_map(|(difference, _)| difference)
@@ -118,6 +124,121 @@ fn source_parity() {
     assert!(
         !changed && observed.join("\n") == expected.trim_end(),
         "review source parity differences"
+    );
+}
+
+/// What one input's diagnostics show: the first one's code and line, and
+/// every problem with any of them against `design/diagnostics.md`.
+struct Quality {
+    first: Option<(String, Option<usize>)>,
+    problems: Vec<String>,
+}
+
+/// A source diagnostic uses only the program's words, never the code
+/// reserved for invalid serialized Core, and is located in the program.
+/// A compiler bug (P0907) names the broken rule for the report.
+fn diagnostic_quality(report: &litmus::Report, banned: &[litmus::Banned]) -> Quality {
+    let mut problems = vec![];
+    for e in report.all() {
+        if e.code == "P0900" {
+            problems.push(format!(
+                "uses the code of invalid serialized Core: {}",
+                e.message
+            ));
+        }
+        if e.code != "P0907" {
+            for b in litmus::leaks(&e.prose, banned) {
+                problems.push(format!("uses {b:?}: {}", e.message));
+            }
+        }
+    }
+    Quality {
+        first: report.all().next().map(|e| (e.code.clone(), e.line)),
+        problems,
+    }
+}
+
+/// Every first diagnostic's code and line are recorded, so that a change
+/// of either is reviewed (`BLESS=1` re-records `parity/diagnostics.txt`).
+/// Expected rejections stopped by an unsupported construct (P0300) or a
+/// compiler bug (P0907) have not reached the rule they test.
+fn check_diagnostics(inputs: &[(String, String, String, String)], quality: Vec<Option<Quality>>) {
+    let mut recorded = String::new();
+    let mut problems = vec![];
+    let mut kinds = std::collections::BTreeMap::<&str, usize>::new();
+    for ((id, stage, ..), q) in inputs.iter().zip(quality) {
+        let q = q.unwrap();
+        problems.extend(q.problems.iter().map(|p| format!("{id} {p}")));
+        if let Some((code, line)) = q.first {
+            let line = line.map_or("-".to_owned(), |l| l.to_string());
+            recorded.push_str(&format!("{id} {code} {line}\n"));
+            if stage != "ok" {
+                let kind = match code.as_str() {
+                    "P0300" => "unsupported",
+                    "P0907" => "compiler bug",
+                    _ => "a source diagnostic",
+                };
+                *kinds.entry(kind).or_default() += 1;
+            }
+        }
+    }
+    for (kind, n) in &kinds {
+        eprintln!("expected rejections stopped by {kind}: {n}");
+    }
+    assert!(
+        problems.is_empty(),
+        "diagnostics below the bar:\n{}",
+        problems.join("\n")
+    );
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/parity/diagnostics.txt");
+    if std::env::var_os("BLESS").is_some() {
+        std::fs::write(path, &recorded).unwrap();
+        return;
+    }
+    let expected = std::fs::read_to_string(path).unwrap_or_default();
+    if expected != recorded {
+        let old: std::collections::BTreeSet<_> = expected.lines().collect();
+        let new: std::collections::BTreeSet<_> = recorded.lines().collect();
+        for line in old.difference(&new) {
+            eprintln!("- {line}");
+        }
+        for line in new.difference(&old) {
+            eprintln!("+ {line}");
+        }
+        panic!("first diagnostics changed (BLESS=1 re-records parity/diagnostics.txt)");
+    }
+}
+
+#[test]
+fn the_diagnostic_bar_notices_internal_words_and_codes() {
+    let banned =
+        litmus::banned_words(include_str!("../../../../diagnostics/banned-words.txt")).unwrap();
+    let error = |code: &str, message: &str| litmus::Error {
+        code: code.into(),
+        line: Some(1),
+        message: message.into(),
+        prose: message.into(),
+        rendered: String::new(),
+    };
+    let report = |e| litmus::Report {
+        elaboration: vec![e],
+        ..litmus::Report::default()
+    };
+    let quality = |e| diagnostic_quality(&report(e), &banned).problems.len();
+    assert_eq!(
+        quality(error(
+            "P0300",
+            "the compiler does not support this type yet"
+        )),
+        0
+    );
+    assert_eq!(quality(error("P0900", "the input is not valid")), 1);
+    assert_eq!(quality(error("P0312", "the kernel cannot prove this")), 1);
+    assert_eq!(quality(error("P0312", "cannot prove `$fact5`")), 1);
+    // a compiler bug names the broken rule for the report
+    assert_eq!(
+        quality(error("P0907", "rule `core.check.move` did not hold")),
+        0
     );
 }
 
@@ -391,7 +512,7 @@ fn explicit_receivers_and_trait_qualifiers_keep_their_requirements() {
         ),
         (
             "161db635ea40e9f6cda4",
-            "P0900",
+            "P0300",
             "Deref target",
             "Handle",
             "Bag",
@@ -1047,7 +1168,7 @@ fn ordinary_permission_arguments_respect_order_indices_and_ownership() {
         (wrong_key, "P0200"),
         (duplicate, "P0224"),
         (after_move, "P0224"),
-        (reversed, "P0900"),
+        (reversed, "P0300"),
     ] {
         let report = litmus::report(&bad);
         let error = report

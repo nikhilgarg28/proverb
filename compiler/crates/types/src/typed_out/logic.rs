@@ -69,7 +69,7 @@ impl<'a> Emit<'a> {
             return unsupported(path, "a name bound outside this declaration");
         };
         let Some(&checked) = self.body.exprs.get(&path.index()) else {
-            return unsupported(path, "an expression this stage did not type");
+            return unsupported(path, "an expression the compiler could not type");
         };
         let ty = self.locals[id.0 as usize].ty;
         let local = t::Expr {
@@ -82,7 +82,7 @@ impl<'a> Emit<'a> {
             return Ok(self.as_expected(path, local));
         }
         let Some(model) = self.model_ty(path, checked)? else {
-            return unsupported(path, "a value whose model is not computed yet");
+            return unsupported(path, "a value whose model the compiler does not compute");
         };
         let read = t::Expr {
             node: t::NodeId(path.index()),
@@ -612,7 +612,7 @@ impl<'a> Emit<'a> {
                 return unsupported(p, "a parameter of a logical closure that is not a name");
             };
             let Some(local) = self.body.locals.get(&name.index()).copied() else {
-                return unsupported(name, "a binding this stage did not type");
+                return unsupported(name, "a binding the compiler could not type");
             };
             // a hypothesis: its proposition is the binder's it stands for
             let ty = if self.view.kind(local.ty) == Kind::Proof {
@@ -843,10 +843,10 @@ impl<'a> Emit<'a> {
             return unsupported(place, "a name bound outside this declaration");
         };
         let Some(&checked) = self.body.exprs.get(&n.index()) else {
-            return unsupported(n, "an expression this stage did not type");
+            return unsupported(n, "an expression the compiler could not type");
         };
         let Some(model) = self.model_ty(n, checked)? else {
-            return unsupported(n, "a value whose model is not computed yet");
+            return unsupported(n, "a value whose model the compiler does not compute");
         };
         Ok(t::Expr {
             node: t::NodeId(n.index()),
@@ -952,7 +952,7 @@ impl<'a> Emit<'a> {
             });
         }
         let Some(model) = self.model_ty(name, local.ty)? else {
-            return unsupported(init, "a value whose model is not computed yet");
+            return unsupported(init, "a value whose model the compiler does not compute");
         };
         let place = t::Expr {
             node,
@@ -1010,7 +1010,7 @@ impl<'a> Emit<'a> {
             _ => self.lit(n)?,
         };
         let Some(&ty) = self.body.exprs.get(&n.index()) else {
-            return unsupported(n, "an expression this stage did not type");
+            return unsupported(n, "an expression the compiler could not type");
         };
         let ty = match self.model_ty(n, ty)? {
             Some(m) => m,
@@ -1046,7 +1046,7 @@ impl<'a> Emit<'a> {
             });
         }
         let Some(&checked) = self.body.exprs.get(&n.index()) else {
-            return unsupported(n, "an expression this stage did not type");
+            return unsupported(n, "an expression the compiler could not type");
         };
         if matches!(self.view.kind(checked), Kind::Tuple(_) | Kind::Proof)
             && let Some(expr) = self.evidence_place(n)
@@ -1135,18 +1135,23 @@ impl<'a> Emit<'a> {
             Kind::Param(_) | Kind::Associated(..) | Kind::Adt(..) => {
                 match self.model_projection(at, ty)? {
                     Some(m) => m,
-                    None => return unsupported(at, "a value whose model is not computed yet"),
+                    None => {
+                        return unsupported(
+                            at,
+                            "a value whose model the compiler does not compute",
+                        );
+                    }
                 }
             }
             Kind::Var(_) => return unsupported(at, "a number whose type inference did not settle"),
-            _ => return unsupported(at, "a value whose model is not computed yet"),
+            _ => return unsupported(at, "a value whose model the compiler does not compute"),
         };
         Ok(Some(self.intern(m)))
     }
 
     fn list_model(&mut self, at: Node<'a>, elem: t::TyId) -> R<t::Ty> {
         let Some(list) = self.resolved.world.lang_item("list") else {
-            return unsupported(at, "a value whose model is not computed yet");
+            return unsupported(at, "a value whose model the compiler does not compute");
         };
         Ok(t::Ty::Adt {
             path: self.path(super::item_path(self.resolved, list)),
@@ -1177,7 +1182,7 @@ impl<'a> Emit<'a> {
         };
         let base = self.term(base)?;
         let Some(&checked) = self.body.exprs.get(&n.index()) else {
-            return unsupported(n, "an expression this stage did not type");
+            return unsupported(n, "an expression the compiler could not type");
         };
         let ty = match self.model_ty(n, checked)? {
             Some(m) => m,
@@ -1569,7 +1574,7 @@ impl<'a> Emit<'a> {
                 return unsupported(p, "a quantifier binder that is not a name");
             };
             let Some(local) = self.body.locals.get(&name.index()).copied() else {
-                return unsupported(name, "a binding this stage did not type");
+                return unsupported(name, "a binding the compiler could not type");
             };
             let ty = self.ty(name, local.ty)?;
             binders.push(self.declare(name, name.text(self.text), ty, false));

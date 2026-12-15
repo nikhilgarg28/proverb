@@ -6684,7 +6684,7 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
         (
             "impl-termination/derive-field-without.reject",
             false,
-            Some("P0900"),
+            Some("P0300"),
         ),
         ("trust-roots/import-lists-abort.accept", false, None),
         (

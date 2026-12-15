@@ -394,10 +394,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     );
                     vs.push((i, *t));
                 }
-                _ => fail!(
-                    Rule::SyntaxTerms,
-                    "{x} is not whole where its value is read"
-                ),
+                content => {
+                    // The source read a value that is moved or partly moved
+                    // here: the same causes as an operand's (`core.check.move`).
+                    // An opening the compiler made, or a name not in
+                    // scope, has no source cause: a compiler bug.
+                    let e = CoreError::new(
+                        Rule::SyntaxTerms,
+                        format!("{x} is not whole where its value is read"),
+                    );
+                    return Err(match content {
+                        Some(Content::Moved) => e.because(Cause::UnavailableMove),
+                        Some(c) if c.partly_moved() => e.because(Cause::PartlyMoved),
+                        _ => e,
+                    });
+                }
             }
         }
         self.fills.extend(vs.iter().cloned());

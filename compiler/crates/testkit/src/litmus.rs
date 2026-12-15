@@ -240,8 +240,8 @@ pub enum Banned {
     /// A dotted rule identifier with this first part, such as `core.`
     /// followed by more parts.
     RulePrefix(String),
-    /// A sigil followed by a digit: a name the compiler invents, such as
-    /// `%3`.
+    /// A sigil followed by a letter, digit or `_`: a name the compiler
+    /// invents, such as `%3` or `$fact5`.
     Fresh(char),
 }
 
@@ -299,7 +299,7 @@ pub fn leaks<'b>(text: &str, banned: &'b [Banned]) -> Vec<&'b Banned> {
             }
             Banned::Fresh(c) => text
                 .match_indices(*c)
-                .any(|(at, m)| text[at + m.len()..].starts_with(|d: char| d.is_ascii_digit())),
+                .any(|(at, m)| text[at + m.len()..].starts_with(word_char)),
             Banned::RulePrefix(p) => text.match_indices(&format!("{p}.")).any(|(at, m)| {
                 let before = text[..at].chars().next_back();
                 let rest = &text[at + m.len()..];
@@ -327,6 +327,7 @@ mod tests {
         assert_eq!(hit("self.fn.call"), 0);
         assert_eq!(hit("cannot prove $1 > 0"), 1);
         assert_eq!(hit("costs $ x"), 0);
+        assert_eq!(hit("cannot prove `$fact5`"), 1);
     }
 
     #[test]

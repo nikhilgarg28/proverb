@@ -6,6 +6,13 @@ pub const PERMISSION_NOT_IN_SCOPE: Code = Code(224);
 pub const CHARTER_STEP_TERM: Code = Code(230);
 pub const GROWING_RECURSION: Code = Code(237);
 pub const NOT_YET: Code = Code(300);
+/// What P0300 asks of the programmer: it marks a limit of the compiler,
+/// never an error in the program.
+pub const NOT_YET_HELP: &str = "This is a limitation of the compiler, not an error in the program. Please report it with a small example.";
+/// A compiler bug (`design/diagnostics.md`, "Errors that are the
+/// compiler's fault"): never blames the program.
+pub const COMPILER_BUG: Code = Code(907);
+pub const COMPILER_BUG_HELP: &str = "This is a bug in the compiler, not an error in the program. Please report it with the program.";
 pub const CORE_REJECTED: Code = Code(301);
 pub const ASSIGNED_TWICE: Code = Code(302);
 pub const NOT_ASSIGNED: Code = Code(303);

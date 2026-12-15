@@ -1124,13 +1124,24 @@ pub struct LogicDef {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unsupported {
     pub node: t::NodeId,
-    /// The construct, in the words of the language reference.
-    pub construct: &'static str,
+    /// The construct, in the words of the language reference, or for a
+    /// compiler bug the rule that did not hold.
+    pub construct: std::borrow::Cow<'static, str>,
     /// A source error the driver can report at this node.
     pub diagnostic: Option<SourceError>,
     /// Not a form left for later but a compiler bug: an invariant
     /// elaboration relies on did not hold (P0907).
     pub internal: bool,
+    /// The file of `node`, once the declaration it belongs to is known.
+    pub file: Option<u32>,
+}
+
+impl Unsupported {
+    /// Locate `node` in the file of the declaration being elaborated.
+    pub(crate) fn in_file(mut self, file: u32) -> Self {
+        self.file.get_or_insert(file);
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1190,9 +1201,7 @@ pub fn arithmetic_requirement(op: c::ArithOp, signed: bool, width: Option<u32>) 
 impl SourceMessage {
     pub fn render(&self, source: &str) -> String {
         match self {
-            Self::Unsupported(what) => {
-                format!("the chapter 13 path cannot compile this program yet: {what}")
-            }
+            Self::Unsupported(what) => format!("the compiler does not support {what} yet"),
             Self::ArithmeticBound(goal) => format!("this term does not prove `{goal}`"),
             Self::Plain(text) => (*text).to_owned(),
             Self::CannotCompute => format!("cannot prove {source} by compute"),
@@ -1255,7 +1264,7 @@ impl fmt::Display for Unsupported {
         match &self.diagnostic {
             Some(d) => f.write_str(&d.message.render("this proposition")),
             None if self.internal => write!(f, "{}", self.construct),
-            None => write!(f, "{} is not supported yet", self.construct),
+            None => write!(f, "the compiler does not support {} yet", self.construct),
         }
     }
 }
@@ -1265,9 +1274,10 @@ type R<T> = Result<T, Unsupported>;
 fn unsupported<T>(node: t::NodeId, construct: &'static str) -> R<T> {
     Err(Unsupported {
         node,
-        construct,
+        construct: construct.into(),
         diagnostic: None,
         internal: false,
+        file: None,
     })
 }
 
@@ -1276,9 +1286,10 @@ fn unsupported<T>(node: t::NodeId, construct: &'static str) -> R<T> {
 fn bug<T>(node: t::NodeId, invariant: &'static str) -> R<T> {
     Err(Unsupported {
         node,
-        construct: invariant,
+        construct: invariant.into(),
         diagnostic: None,
         internal: true,
+        file: None,
     })
 }
 
@@ -1358,6 +1369,8 @@ impl Elaborated {
 pub struct Pending {
     pub name: String,
     pub file: u32,
+    /// The declaration, where an error with no hole of its own is shown.
+    pub node: t::NodeId,
     pub def: LogicDef,
 }
 
@@ -1596,6 +1609,7 @@ fn elaborate_with_reads(
                 return Ok(Elaborated::Pending(Box::new(Pending {
                     name,
                     file: d.file,
+                    node: d.node,
                     def,
                 })));
             }
@@ -1603,8 +1617,9 @@ fn elaborate_with_reads(
                 ty, value, opaque, ..
             } = def;
             let lower = |t: &c::TmTree| {
-                c::tree::lower_closed(t)
-                    .or_else(|_| unsupported(d.node, "a logic fn the kernel does not represent"))
+                c::tree::lower_closed(t).or_else(|_| {
+                    unsupported(d.node, "a logic fn the proof checker does not represent")
+                })
             };
             let value = lower(&value)?;
             if constants(&value).contains(name.as_str()) {
@@ -1940,8 +1955,9 @@ fn elaborate_with_reads(
                 .rev()
                 .fold(c::tree::c("True", &[]), |r, a| c::tree::lam(a.clone(), r));
             let lower = |t: &c::TmTree| {
-                c::tree::lower_closed(t)
-                    .or_else(|_| unsupported(d.node, "a proposition the kernel does not represent"))
+                c::tree::lower_closed(t).or_else(|_| {
+                    unsupported(d.node, "a proposition the proof checker does not represent")
+                })
             };
             Ok(Elaborated::Definitions(vec![
                 proverb_core::proof_kernel::Definition {
@@ -2222,6 +2238,9 @@ fn elaborate_program_over(
     let mut defaults: BTreeSet<String> = BTreeSet::new();
     let mut pending: Vec<Pending> = vec![];
     let mut sigs: Vec<PendingSig> = vec![];
+    // Where each ready definition was declared, for errors found when
+    // they are admitted together.
+    let mut sites: BTreeMap<String, (u32, t::NodeId)> = BTreeMap::new();
     live::deliver(st, env, decls, schedule, ids, cache, |i, elaborated| {
         let d = &decls[i];
         let path = d.path_of(d.path).to_string();
@@ -2354,7 +2373,12 @@ fn elaborate_program_over(
                 p.inductives.extend(interface);
             }
             Elaborated::Impl(i) => p.impls.push(i),
-            Elaborated::Definitions(ds) => p.definitions.extend(ds),
+            Elaborated::Definitions(ds) => {
+                for def in &ds {
+                    sites.insert(def.name.clone(), (d.file, d.node));
+                }
+                p.definitions.extend(ds);
+            }
             Elaborated::Pending(def) => pending.push(*def),
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Bound(b) => p.bound.extend(b),
@@ -2366,7 +2390,15 @@ fn elaborate_program_over(
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     if !pending.is_empty() || !sigs.is_empty() {
-        fill_definitions(st, &mut p, pending, sigs, base, env.pow_fn.as_deref())?;
+        fill_definitions(
+            st,
+            &mut p,
+            pending,
+            sigs,
+            base,
+            env.pow_fn.as_deref(),
+            &sites,
+        )?;
     }
     p.definitions = in_dependency_order(mem::take(p.definitions.make_mut())).into();
     // Each published trait has one source, in the same order. Language
@@ -2456,6 +2488,7 @@ fn fill_definitions(
     sigs: Vec<PendingSig>,
     base: &c::Program,
     pow: Option<&str>,
+    sites: &BTreeMap<String, (u32, t::NodeId)>,
 ) -> R<()> {
     // Admission reads the data and logic declarations. Keep client
     // executable bodies and signatures out of the temporary program.
@@ -2516,20 +2549,26 @@ fn fill_definitions(
         if i < ready.len() {
             let d = ready[i].take().unwrap();
             k.admit_definition(st, d.clone())
-                .map_err(|_| not_admitted())?;
+                .map_err(|why| not_admitted(&d.name, why, sites.get(&d.name).copied()))?;
             p.definitions.push(d);
             continue;
         }
-        let Pending { name, file, def } = pending[i - ready.len()].take().unwrap();
-        let node = def.holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
+        let Pending {
+            name,
+            file,
+            node: decl,
+            def,
+        } = pending[i - ready.len()].take().unwrap();
+        let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
         let value = match holes::fill(k.view(), st, &def.value) {
             Ok(v) => Ok(v),
             Err(holes::Unfilled::Unproved(id)) => {
                 let h = def.holes.iter().find(|h| h.id == id);
                 Err(Unsupported {
                     node: h.map(|h| h.node).unwrap_or(node),
-                    construct: "a proof",
+                    construct: "a proof".into(),
                     internal: false,
+                    file: None,
                     diagnostic: Some(
                         Unproved {
                             file,
@@ -2545,7 +2584,7 @@ fn fill_definitions(
         }?;
         let lower = |t: &c::TmTree| {
             c::tree::lower_closed(t)
-                .or_else(|_| unsupported(node, "a logic fn the kernel does not represent"))
+                .or_else(|_| unsupported(node, "a logic fn the proof checker does not represent"))
         };
         if let Some(shape) = &def.fuel {
             // `f.body`, `f.fuel`, `f`, then the equation `f.unfold`
@@ -2567,7 +2606,7 @@ fn fill_definitions(
             }
             for d in defs {
                 k.admit_definition(st, d.clone())
-                    .map_err(|_| not_admitted())?;
+                    .map_err(|why| not_admitted(&d.name, why, Some((file, decl))))?;
                 p.definitions.push(d);
             }
             if shape.level == 1 {
@@ -2620,8 +2659,9 @@ fn fill_definitions(
                         None => {
                             return Err(Unsupported {
                                 node,
-                                construct: "a power whose recursion equations are not shown",
+                                construct: "a power whose recursion equations are not shown".into(),
                                 internal: false,
+                                file: None,
                                 diagnostic: None,
                             });
                         }
@@ -2637,7 +2677,7 @@ fn fill_definitions(
             opaque_body: def.opaque,
         };
         k.admit_definition(st, d.clone())
-            .map_err(|_| not_admitted())?;
+            .map_err(|why| not_admitted(&d.name, why, Some((file, decl))))?;
         p.definitions.push(d);
     }
     // Then the contracts, with every definition admitted.
@@ -2651,8 +2691,9 @@ fn fill_definitions(
                 let h = holes.iter().find(|h| h.id == id);
                 Unsupported {
                     node: h.map(|h| h.node).unwrap_or(node),
-                    construct: "a proof",
+                    construct: "a proof".into(),
                     internal: false,
+                    file: None,
                     diagnostic: Some(
                         Unproved {
                             file,
@@ -2664,8 +2705,9 @@ fn fill_definitions(
             }
             holes::Unfilled::Form => Unsupported {
                 node,
-                construct: "a contract whose proofs stand under this form",
+                construct: "a contract whose proofs stand under this form".into(),
                 internal: false,
+                file: None,
                 diagnostic: None,
             },
         })?;
@@ -2814,11 +2856,14 @@ pub fn pow2_lemma(pow: &str) -> String {
     format!("{pow}.pow2")
 }
 
-fn not_admitted() -> Unsupported {
+/// The proof checker rejected a definition the compiler built: the
+/// compiler's fault (`design/diagnostics.md`), located where known.
+fn not_admitted(name: &str, why: String, at: Option<(u32, t::NodeId)>) -> Unsupported {
     Unsupported {
-        node: t::NodeId(0),
-        construct: "a logic fn the kernel does not admit",
-        internal: false,
+        node: at.map_or(t::NodeId(0), |a| a.1),
+        construct: format!("the proof checker rejected the definition of `{name}`: {why}").into(),
+        internal: true,
+        file: at.map(|a| a.0),
         diagnostic: None,
     }
 }
@@ -3498,7 +3543,7 @@ impl Types<'_> {
                     && indices.len() != record.value_indices
                 {
                     return Err(Unsupported {
-                        node, construct: "a record without its logical indices", internal: false,
+                        node, file: None, construct: "a record without its logical indices".into(), internal: false,
                         diagnostic: Some(SourceError {
                             file: self.d.file, code: proverb_types::codes::WRONG_COUNT.0,
                             message: SourceMessage::Plain("this record needs its logical indices"),
@@ -4003,7 +4048,7 @@ impl Types<'_> {
                         "a primitive operation with a body or of another type",
                     );
                 }
-                None => return unsupported(node, "a language item this stage does not bind"),
+                None => return unsupported(node, "a language item the compiler does not bind"),
             },
         };
         // A proof parameter is a `needs` entry of Core's signature, before
@@ -4186,8 +4231,9 @@ impl Types<'_> {
         ) {
             return Err(Unsupported {
                 node,
-                construct: "a logical value in the runtime result slot",
+                construct: "a logical value in the runtime result slot".into(),
                 internal: false,
+                file: None,
                 diagnostic: Some(SourceError {
                     file: self.d.file,
                     code: crate::codes::NOT_YET.0,
@@ -4878,8 +4924,9 @@ impl Types<'_> {
         };
         Unsupported {
             node,
-            construct: "a missing root permission",
+            construct: "a missing root permission".into(),
             internal: false,
+            file: None,
             diagnostic: Some(SourceError {
                 file: self.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
@@ -4944,8 +4991,9 @@ impl Types<'_> {
     fn missing_permission(&self, node: t::NodeId) -> Unsupported {
         Unsupported {
             node,
-            construct: "a missing permission",
+            construct: "a missing permission".into(),
             internal: false,
+            file: None,
             diagnostic: Some(SourceError {
                 file: self.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
@@ -5380,7 +5428,7 @@ fn element_steps(p: &mut c::Place, visit: &mut impl FnMut(&mut c::Operand, &mut 
 fn immutable_assignment(node: t::NodeId, file: u32) -> Unsupported {
     Unsupported {
         node,
-        construct: "a second assignment to an immutable local",
+        construct: "a second assignment to an immutable local".into(),
         diagnostic: Some(SourceError {
             file,
             code: 302,
@@ -5388,6 +5436,7 @@ fn immutable_assignment(node: t::NodeId, file: u32) -> Unsupported {
             help: "Assign it once on each path, or declare it with `let mut`.".into(),
         }),
         internal: false,
+        file: None,
     }
 }
 
@@ -6338,7 +6387,7 @@ impl<'a> Body<'a> {
         {
             return Err(Unsupported {
                 node: self.at,
-                construct: "an unconsumed linear value",
+                construct: "an unconsumed linear value".into(),
                 diagnostic: Some(SourceError {
                     file: self.tys.d.file,
                     code: crate::codes::UNCONSUMED_LINEAR.0,
@@ -6346,6 +6395,7 @@ impl<'a> Body<'a> {
                     help: "Move the value into a consuming call or explicitly take it apart before leaving this scope.".into(),
                 }),
                 internal: false,
+                file: None,
             });
         }
         match ty {
@@ -6980,8 +7030,9 @@ impl<'a> Body<'a> {
         }) {
             return Err(Unsupported {
                 node: self.at,
-                construct: "a permission available on only one path",
+                construct: "a permission available on only one path".into(),
                 internal: false,
+                file: None,
                 diagnostic: Some(SourceError {
                     file: self.tys.d.file,
                     code: crate::codes::PERMISSION_ON_ONE_PATH.0,
@@ -9079,8 +9130,9 @@ impl<'a> Body<'a> {
                 Some(t) => Ok(t),
                 None if contract.is_some_and(|c| c.required_index(&name)) => Err(Unsupported {
                     node,
-                    construct: "an undetermined permission index",
+                    construct: "an undetermined permission index".into(),
                     internal: false,
+                    file: None,
                     diagnostic: Some(SourceError {
                         file: self.tys.d.file,
                         code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
@@ -9264,7 +9316,7 @@ impl<'a> Body<'a> {
             };
             return Err(Unsupported {
                 node: p.node,
-                construct: "a target-specific arithmetic proof",
+                construct: "a target-specific arithmetic proof".into(),
                 diagnostic: Some(SourceError {
                     file: self.tys.d.file,
                     code: 312,
@@ -9276,6 +9328,7 @@ impl<'a> Body<'a> {
                     },
                 }),
                 internal: false,
+                file: None,
             });
         }
         self.next_id = scope.next_id.unwrap_or(self.next_id);

@@ -53,21 +53,33 @@ pub fn elaboration(
             source_error(error, f.parsed.tree.node(node.0), &f.text),
         ));
     }
-    if stop.internal {
-        return Err(Failure::new(
-            907,
+    let failure = if stop.internal {
+        Failure::new(
+            crate::codes::COMPILER_BUG.0,
             format!("the compiler broke one of its own rules: {}", stop.why),
-            "This is a compiler bug; please report it with the program.",
-        ));
+            crate::codes::COMPILER_BUG_HELP,
+        )
+    } else {
+        Failure::new(
+            crate::codes::NOT_YET.0,
+            stop.why.clone(),
+            crate::codes::NOT_YET_HELP,
+        )
+    };
+    match stop.at {
+        Some((file, node)) if let Some(f) = resolved.world.files.get(file as usize) => {
+            let at = f.parsed.tree.node(node.0);
+            let label = if stop.internal {
+                "while compiling this"
+            } else {
+                "not supported yet"
+            };
+            let d = Diagnostic::new(Code(failure.code), failure.message, at.span(), label)
+                .help(failure.help);
+            Ok((file, d))
+        }
+        _ => Err(failure),
     }
-    Err(Failure::new(
-        900,
-        format!(
-            "the chapter 13 path cannot compile this program yet: {}",
-            stop.why
-        ),
-        "Please report this unsupported construct with a small example.",
-    ))
 }
 
 pub fn rejection<'a>(
@@ -184,11 +196,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             let Some(requirement) =
                 crate::from_typed::arithmetic_requirement(op, signed, (!size).then_some(width))
             else {
-                return Failure::new(
-                    900,
-                    e.detail.clone(),
-                    "This operation should have no proof argument.",
-                );
+                return compiler_bug(e);
             };
             Failure::new(
                 312,
@@ -273,13 +281,24 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
                 e.detail.clone(),
                 "Use the alias, or end its block before accessing an overlapping place.",
             ),
-            _ => Failure::new(
-                900,
-                format!("the chapter 13 checker rejected this program: {}", e.detail),
-                "Please report this compiler bug with the program.",
-            ),
+            _ => compiler_bug(e),
         },
     }
+}
+
+/// The checker rejected what the compiler produced from an accepted
+/// source program without a source-level reason: the compiler's fault
+/// (`design/diagnostics.md`). Name the broken rule for the report.
+fn compiler_bug(e: &CoreError) -> Failure {
+    Failure::new(
+        crate::codes::COMPILER_BUG.0,
+        format!(
+            "the compiler produced a program its own checker rejects (rule `{}`: {})",
+            e.rule.id(),
+            e.detail
+        ),
+        crate::codes::COMPILER_BUG_HELP,
+    )
 }
 
 pub fn growth(

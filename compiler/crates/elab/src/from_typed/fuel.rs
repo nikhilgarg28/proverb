@@ -718,7 +718,7 @@ impl Cong<'_> {
     fn lowered(&mut self, t: &c::TmTree) -> Result<proverb_core::proof_kernel::Term, Refused> {
         let names: Vec<String> = self.ctx.iter().map(|(x, _)| x.clone()).collect();
         let t = c::tree::id(self.st, t);
-        lower_under(self.st, &names, t).map_err(|_| "a term the kernel does not represent")
+        lower_under(self.st, &names, t).map_err(|_| "a term the proof checker does not represent")
     }
 
     fn domains(&mut self) -> Result<Vec<proverb_core::proof_kernel::Term>, Refused> {
@@ -728,7 +728,7 @@ impl Cong<'_> {
             let d = c::tree::id(self.st, d);
             out.push(
                 lower_under(self.st, &names[..i], d)
-                    .map_err(|_| "a binder the kernel does not represent")?,
+                    .map_err(|_| "a binder the proof checker does not represent")?,
             );
         }
         Ok(out)
