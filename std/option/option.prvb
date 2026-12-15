@@ -3,6 +3,7 @@
 use std::logical::{False, ModelOf, PartialEquiv, Equiv};
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
+#[attr(Lang { item: "option" })]
 pub enum Option<T: ?Discard> {
     Some(T),
     None,
