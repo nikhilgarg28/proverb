@@ -26,10 +26,10 @@ enum Dependency {
 /// The executable comparison methods are needed only in runtime code.
 pub(crate) fn logical_bound(resolved: &Resolved, checked: &Checked, id: ItemId) -> ItemId {
     let w = &resolved.world;
-    if w.is_model_relation(id) || w.is_std_item(id, "cmp", "Eq") {
+    if w.is_model_relation(id) || w.is_lang(id, "cmp.eq") {
         return w.lang_item("logic.partial_equiv").unwrap_or(id);
     }
-    if !w.is_std_item(id, "cmp", "PartialEq") {
+    if !w.is_lang(id, "cmp.partial_eq") {
         return id;
     }
     let Some(relation) = w.lang_item("logic.partial_equiv") else {
@@ -426,4 +426,62 @@ fn uses_private_field(node: Node<'_>, text: &str, field: &str) -> bool {
             .children()
             .filter(|part| !part.is_token())
             .any(|part| uses_private_field(part, text, field))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::logical_bound;
+    use proverb_resolve::{PackageSource, resolve};
+
+    #[test]
+    fn logical_comparison_bounds_use_the_marked_interfaces() {
+        let library = PackageSource {
+            name: "std".into(),
+            standard: true,
+            shown_under: String::new(),
+            files: vec![
+                ("marker/mod.prvb".into(), String::new()),
+                (
+                    "logical/mod.prvb".into(),
+                    r#"
+                    #[attr(Lang { item: "model" })]
+                    pub trait Model { type M; }
+                    #[attr(Lang { item: "logic.partial_equiv" })]
+                    pub trait Related: Logical {}
+                "#
+                    .into(),
+                ),
+                (
+                    "cmp/cmp.prvb".into(),
+                    r#"
+                    use std::logical::{ModelOf, Related};
+                    #[attr(Lang { item: "cmp.partial_eq" })]
+                    pub trait Same: Model where ModelOf<Self>: Related {}
+                    #[attr(Lang { item: "cmp.eq" })]
+                    pub trait Total: Same {}
+                    pub trait Eq {}
+                "#
+                    .into(),
+                ),
+            ],
+        };
+        let resolved = resolve(vec![library]);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let world = &resolved.world;
+        let related = world.lang_item("logic.partial_equiv").unwrap();
+        for name in ["cmp.partial_eq", "cmp.eq"] {
+            let id = world.lang_item(name).unwrap();
+            assert_eq!(logical_bound(&resolved, &checked, id), related, "{name}");
+        }
+        let ordinary = checked
+            .sigs
+            .traits
+            .keys()
+            .copied()
+            .find(|&id| world.item(id).name == "Eq")
+            .unwrap();
+        assert_eq!(logical_bound(&resolved, &checked, ordinary), ordinary);
+    }
 }
