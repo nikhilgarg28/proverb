@@ -443,8 +443,7 @@ mod tests {
             let result = elaborate_program_with_origins(st, &env, &own);
             let diagnostic = if blame {
                 result
-                    .err()
-                    .expect("false computation")
+                    .expect_err("false computation")
                     .diagnostic
                     .expect("source diagnostic")
             } else {
