@@ -1133,6 +1133,10 @@ impl<'a> Emit<'a> {
                 None => self.ty(token, p.ty)?,
             };
             let local = self.declare(token, &p.name, ty, p.mutable);
+            if self.logical_parameter(f, p.mode, p.ty) {
+                generic.push((local, None));
+                continue;
+            }
             if self.permission_parameter(f, p.ty) {
                 permission_params.push(t::Need {
                     local,
@@ -1505,6 +1509,7 @@ impl<'a> Emit<'a> {
                 default,
                 maybe_linear: g.maybe_linear,
                 copy: g.copy,
+                logical: g.logical,
             });
         }
         for b in bounds {
@@ -4875,6 +4880,42 @@ impl<'a> Emit<'a> {
         !sig.logic && matches!(self.view.kind(ty), Kind::Std(Std::Alive | Std::Deed, _))
     }
 
+    /// A by-value parameter of a logical type of a run-time function, as
+    /// `place: Asset<C>` or `stake: C` with `C: Charter`: a logical value
+    /// (`types.logical`), which holds nothing at run time. The typed tree
+    /// lists it with the generic logical parameters, and a call passes its
+    /// argument as a term, as it passes a written logical argument. A
+    /// trait's member and its implementations keep the trait's signature.
+    fn logical_parameter(&self, sig: &FnSig, m: Mode, ty: Ty) -> bool {
+        let in_trait = sig.trait_owner.is_some()
+            || sig
+                .owner
+                .is_some_and(|id| self.sigs.impls[id.0 as usize].interface.is_some());
+        if sig.logic || in_trait || m != Mode::Val {
+            return false;
+        }
+        match self.view.kind(ty) {
+            Kind::Proof => false,
+            Kind::Param(i) => sig.generics.get(i as usize).is_some_and(|g| g.logical),
+            // A value that grants something is no logical value of this
+            // kind: a permission record (`perm R(i..) { .. }`), or a
+            // logical struct declared `!Discard` or holding a permission,
+            // which is passed and consumed as a value is.
+            Kind::Adt(id, _)
+                if self.sigs.adts.get(&id).is_some_and(|a| {
+                    !a.indices.is_empty()
+                        || a.not_discard
+                        || a.fields.iter().any(|f| {
+                            matches!(self.view.kind(f.ty), Kind::Std(Std::Alive | Std::Deed, _))
+                        })
+                }) =>
+            {
+                false
+            }
+            k => self.sigs.logical_value(k),
+        }
+    }
+
     fn direct_call(
         &mut self,
         n: Node<'a>,
@@ -4886,10 +4927,17 @@ impl<'a> Emit<'a> {
         if written.len() != offset + sig.params.len() {
             return unsupported(n, "a call with a different number of arguments");
         }
+        let mut callee = callee;
         let mut args = Vec::with_capacity(written.len());
         let mut permissions = vec![];
         for (i, (a, m)) in written.into_iter().zip(Self::modes(sig)).enumerate() {
-            if i >= offset && self.permission_parameter(sig, sig.params[i - offset].ty) {
+            let logical = i >= offset && {
+                let p = &sig.params[i - offset];
+                self.logical_parameter(sig, p.mode, p.ty)
+            };
+            if logical {
+                callee.logical.push(self.term(a)?);
+            } else if i >= offset && self.permission_parameter(sig, sig.params[i - offset].ty) {
                 let local = self.permission_local(a)?;
                 permissions.push(t::Entry::Perm {
                     ty: self.locals[local.0 as usize].ty,

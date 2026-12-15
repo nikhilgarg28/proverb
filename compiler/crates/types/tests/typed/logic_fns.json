@@ -16,7 +16,8 @@
           "bounds": [],
           "default": null,
           "maybe_linear": false,
-          "copy": true
+          "copy": true,
+          "logical": true
         }
       ],
       "supertraits": [],
@@ -95,14 +96,16 @@
           ],
           "default": null,
           "maybe_linear": true,
-          "copy": false
+          "copy": false,
+          "logical": true
         },
         {
           "name": "T",
           "bounds": [],
           "default": null,
           "maybe_linear": false,
-          "copy": true
+          "copy": true,
+          "logical": true
         }
       ],
       "generic": [],
@@ -1217,14 +1220,16 @@
           ],
           "default": null,
           "maybe_linear": false,
-          "copy": true
+          "copy": true,
+          "logical": true
         },
         {
           "name": "B",
           "bounds": [],
           "default": null,
           "maybe_linear": false,
-          "copy": true
+          "copy": true,
+          "logical": true
         }
       ],
       "generic": [],

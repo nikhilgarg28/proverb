@@ -211,7 +211,12 @@ fn permission_indices_precede_fields_and_follow_their_use_site() {
                 seen += 1;
             }
             DeclKind::Fn(f) => {
-                check_indices(f.params[2].ty, [1, 0]);
+                // `value: R` and `at: Asset<R>` are logical parameters,
+                // listed with the generic ones; the record stays a parameter
+                let generic: Vec<_> = f.generic.iter().map(|(x, _)| *x).collect();
+                assert_eq!(generic, [LocalId(0), LocalId(1)]);
+                assert_eq!(f.params.len(), 1);
+                check_indices(f.params[0].ty, [1, 0]);
                 check_indices(f.ret, [1, 0]);
                 seen += 1;
             }

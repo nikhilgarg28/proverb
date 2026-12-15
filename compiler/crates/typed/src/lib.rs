@@ -125,6 +125,10 @@ pub struct TyParam {
     /// `T: Copy`: a value of the parameter is copied, not moved.
     #[serde(default)]
     pub copy: bool,
+    /// `T: Logical`, written or through a supertrait (`Charter`): a value
+    /// of the parameter is a logical value (`types.logical`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logical: bool,
 }
 
 /// `Trait<T..>` as a bound or an implemented trait.
