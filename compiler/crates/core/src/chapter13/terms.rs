@@ -731,7 +731,24 @@ pub fn fill(st: &mut Store, t: TmId, fs: &[(u32, TmId)]) -> TmId {
     TmId(st.rewrite(
         t.0,
         &|i| !i.has_hole() && !i.has_now(),
-        &mut |_, n| {
+        &mut |st, n| {
+            // Read the component of a known current value directly, like
+            // Kernel::part. A dependent sibling can mention fields which
+            // cannot be reconstructed as a standalone product in logic.
+            // Only a checked current value qualifies, never a written term.
+            if n.tag == tag::FIELD
+                && let View::Now { id, .. } = st.tm_view(TmId(Id(n.ops[0])))
+                && let Some((_, value)) = fs.iter().find(|(i, _)| *i == id)
+                && let View::Record { s, values } = st.tm_view(*value)
+                && let ShapeView::Record { fields, .. } = st.shape_view(s)
+            {
+                return st
+                    .parts_items(fields)
+                    .iter()
+                    .zip(st.tms_items(values))
+                    .find(|((name, _), _)| *name == Sym(n.ops[1]))
+                    .map(|(_, t)| t.0);
+            }
             (n.tag == tag::HOLE || n.tag == tag::NOW)
                 .then(|| fs.iter().find(|(i, _)| *i == n.ops[0]).map(|(_, v)| v.0))
                 .flatten()
@@ -1107,6 +1124,28 @@ mod tests {
     use proverb_store::Bytes;
     use proverb_store::terms::Frozen;
     use std::sync::Arc;
+
+    #[test]
+    fn current_field_reads_select_a_checked_component_only() {
+        let st = &mut Store::new();
+        let nat = mk::c(st, "Nat", &[]);
+        let scalar = mk::scalar(st, nat);
+        let shape = mk::record_shape(st, "Pair", &[("a".into(), scalar), ("b".into(), scalar)]);
+        let a = mk::nat(st, 7);
+        let b = mk::nat(st, 42);
+        let pair = mk::record(st, shape, &[a, b]);
+        let now = mk::now(st, 0, "p");
+        let read = mk::field(st, now, "b");
+        assert_eq!(fill(st, read, &[(0, pair)]), b);
+        assert_eq!(fill(st, read, &[(1, pair)]), read);
+        let written = mk::field(st, pair, "b");
+        assert_eq!(fill(st, written, &[(0, pair)]), written);
+        let missing = mk::field(st, now, "missing");
+        assert_eq!(
+            fill(st, missing, &[(0, pair)]),
+            mk::field(st, pair, "missing")
+        );
+    }
 
     /// Every term of the exported chapter 13 corpus.
     pub(crate) fn corpus_terms() -> Vec<Tm> {

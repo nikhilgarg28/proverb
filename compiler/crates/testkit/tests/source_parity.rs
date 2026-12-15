@@ -1675,3 +1675,48 @@ fn step_proof_bindings_follow_the_written_contract() {
         );
     expect_source_error(&wrong, "P0200");
 }
+
+#[test]
+fn a_logical_deed_wrapper_cannot_be_copied_or_forgotten() {
+    let (_, _, _, source) = include_str!("parity/inputs.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
+        .find(|(key, ..)| key == "a4bb3f83ea8c8ccc3b08")
+        .unwrap();
+    let duplicate = source.replace("observe(right)", "let _ = observe(right); observe(right)");
+    expect_source_error(&duplicate, "P0310");
+    expect_source_error(&source.replace("observe(right)", "data"), "P0311");
+}
+
+#[test]
+fn packed_proofs_follow_sibling_values_and_pattern_names() {
+    let (_, _, _, source) = include_str!("parity/inputs.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
+        .find(|(key, ..)| key == "57052df55688d9bc976e")
+        .unwrap();
+    let renamed = source
+        .replace(
+            "key, count, check, deed",
+            "key, count: n, check: proof, deed",
+        )
+        .replace(
+            "let still_valid",
+            "prove(n === 42) by proof; let still_valid",
+        );
+    let reordered = renamed.replace(
+        "key, count: 42, check: count_is_42(), deed",
+        "check: count_is_42(), count: 42, key, deed",
+    );
+    assert_ne!(renamed, reordered);
+    for program in [&renamed, &reordered] {
+        if let Some(error) = litmus::report(program).all().next() {
+            panic!("{}", error.rendered);
+        }
+        expect_source_error(&program.replace("count: 42,", "count: 41,"), "P0200");
+        expect_source_error(
+            &program.replace("prove(n === 42)", "prove(n === 43)"),
+            "P0200",
+        );
+    }
+}
