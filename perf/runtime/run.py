@@ -141,11 +141,17 @@ def main():
         "commands": [], "correctness": [], "results": [],
         "sources": {str(p.relative_to(HERE)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(HERE.rglob("*")) if p.suffix in {".c", ".rs", ".prvb", ".py"} and BUILD not in p.parents},
     }
-    def build(cmd, name):
+    def build(cmd, name, *, timeout=120):
         start = time.monotonic()
-        out = command(cmd, cwd=ROOT, timeout=120)
+        out = command(cmd, cwd=ROOT, timeout=timeout)
         metadata["commands"].append({"name": name, "args": list(map(str,cmd)), "seconds": time.monotonic()-start})
         (BUILD / (name+".log")).write_text(out.stdout+out.stderr)
+    # A fresh toolchain checks and installs std on its first use. Charge
+    # that work to setup, independently of the first kernel and its limit.
+    setup = BUILD / "prepare_std.prvb"
+    setup.write_text("fn main() -> u32 { 42 }\n")
+    build([proverb, "check", "--loose", setup], "prepare-std", timeout=900)
+
     harness = BUILD / "harness.o"
     build([cc,"-std=c11","-O3","-march=x86-64","-Wall","-Wextra","-Werror","-c",HERE/"harness.c","-o",harness],"harness")
     configs = ["c", "rust", "rust-checked", "proverb-dev", "proverb-release"]
