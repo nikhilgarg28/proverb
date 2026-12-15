@@ -2087,7 +2087,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     Ok(fx.finish(instance_name(inst), linkage, params, result, body))
 }
 
-// Runtime implementations of the three trusted, bodyless declarations
+// Runtime implementations of the trusted, bodyless declarations
 // in std/lifetime. Selection uses the declaration, never the caller's
 // syntax. Only the pointer survives erasure of Ref's captured model.
 impl Fx<'_, '_> {
@@ -2101,16 +2101,24 @@ impl Fx<'_, '_> {
         const BEGIN: &str = "std::lifetime::begin_shared";
         const END: &str = "std::lifetime::end_shared";
         const READ: &str = "std::lifetime::read";
-        if !matches!(name, BEGIN | END | READ) {
+        const DEREF: &str = "$ref.deref";
+        if !matches!(name, BEGIN | END | READ | DEREF) {
             return Ok(None);
         }
         let invalid = || unsupported("invalid shared lifetime binding");
-        let ([(_, (mode, input))], FnResult::Owned { ty: output }, [param], [t]) = (
-            sig.params.as_slice(),
-            &sig.ret,
-            params,
-            sig.type_params.as_slice(),
-        ) else {
+        let output = match &sig.ret {
+            FnResult::Owned { ty } if name != DEREF => ty,
+            FnResult::Places { components } if name == DEREF => {
+                let [(false, ty)] = components.as_slice() else {
+                    return Err(invalid());
+                };
+                ty
+            }
+            _ => return Err(invalid()),
+        };
+        let ([(_, (mode, input))], [param], [t]) =
+            (sig.params.as_slice(), params, sig.type_params.as_slice())
+        else {
             return Err(invalid());
         };
         if sig.c_abi || sig.erased || sig.intrinsic.is_some() {
@@ -2135,7 +2143,11 @@ impl Fx<'_, '_> {
             {
                 (output, input)
             }
-            READ if t.copy && *mode == CMode::Val && borrows(CMode::Shr) => (input, output),
+            READ | DEREF
+                if (name == DEREF || t.copy) && *mode == CMode::Val && borrows(CMode::Shr) =>
+            {
+                (input, output)
+            }
             _ => return Err(invalid()),
         };
         if !matches!(reference, Ty::Named {name, args, ..} if name == "std::lifetime::Ref" && args.as_slice() == std::slice::from_ref(pointee))
@@ -2156,7 +2168,11 @@ impl Fx<'_, '_> {
         let start = self.stmts.len();
         let arg = Place::local(param.local);
         let ptr = Place::local(self.temp(pointer));
-        let value = if name == BEGIN {
+        let value = if name == DEREF {
+            // Yield the held address. Loading the referent here would
+            // copy a possibly linear value and break place identity.
+            Operand::Read(arg.field(0))
+        } else if name == BEGIN {
             self.emit(Stmt::Assign(ptr.clone(), Value::Address(arg)));
             let reference = Place::local(self.temp(self.rty(output)?));
             self.emit(Stmt::Assign(

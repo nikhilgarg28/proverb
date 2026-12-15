@@ -123,6 +123,17 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
         return format!("{}::{}", item_path(resolved, trait_id), f.name);
     }
     if let Some(owner) = f.owner {
+        // A reserved ABI symbol carries the trusted accessor's identity
+        // through Core. No source identifier can spell this symbol.
+        if f.ret_mode == Mode::Shr {
+            let file = resolved.world.file(f.file);
+            if resolved.world.in_std(file.module)
+                && proverb_resolve::lang_attr(file.parsed.tree.node(f.node), &file.text).as_deref()
+                    == Some("ref.deref")
+            {
+                return "$ref.deref".into();
+            }
+        }
         return format!("{}::{}", impl_path(resolved, sigs, owner), f.name);
     }
     // A function declared in a block: its identity tells it apart.
