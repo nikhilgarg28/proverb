@@ -346,7 +346,7 @@ impl Body<'_> {
             self.next_id += 1;
             let x = self.fresh("index");
             self.let_fact(x.clone(), &prop, &c::TmTree::Hole { id });
-            self.scoped_facts.push(x);
+            self.scoped_facts.push((x, self.level));
         }
         let p = self.place(e)?;
         let Some(snapshot) = self.place_snapshot(&p) else {
