@@ -958,3 +958,24 @@ passed. Source agreement and the instruction gate remain open.
   comparison. Recheck both jobs on the updated branch. The legacy
   elaborator still has nine standard item lookups by spelling. Reassess
   their consumers as part of retirement.
+
+### 2026-12-15, PR #242, rechecking the macro and the failed CI tests
+
+The optimized macro reproduced both reference summaries above, including
+all omission counts. The four comparison tests, direct syntax regression
+and 12 resolver tests passed. On the same local Callgrind resolution input,
+the initial expansion took 453,136,814 instructions. Contiguous token
+storage took 440,000,315, a 2.90% reduction. The comparison before either
+change was 435,680,573. The earlier CI pass on 1851b088 measured +1.78%
+for package and +3.73% for types against its base. Local measurements are
+not the CI gate.
+
+The three failures in the canceled repository job were reproduced or
+checked against the emitted snapshot. All three passed locally after
+M1-72 and M1-73. The [missing binding list](../compiler/crates/erase/tests/missing-bindings.tsv)
+records a binding and the fixture's name on each line. It is checked
+against eager selection for each policy, and requested selection must
+still match eager selection. Missing bindings are not counted as native
+coverage. Relative to 67a54618d, 20 new accepted programs include three
+new calls to the unbound helper in Unicode round trips. The other 55 missing pairs are from the earlier corpus. Its
+count limit alone cannot establish their historical identities.
