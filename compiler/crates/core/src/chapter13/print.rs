@@ -1194,12 +1194,21 @@ fn trait_decl(st: &Store, t: &TraitDecl) -> String {
         &format!("interface := {};", term(st, &t.interface)),
     );
     for n in &t.assocs {
-        let bound = if t.maybe_linear_assocs.contains(n) {
-            ": ?Discard"
-        } else {
-            ""
-        };
-        line(&mut out, 1, &format!("type {n}{bound};"));
+        let mut bounds = vec![];
+        if t.maybe_linear_assocs.contains(n) {
+            bounds.push("?Discard".to_string());
+        }
+        for (name, b) in &t.assoc_bounds {
+            if name == n {
+                bounds.push(bound(st, b));
+            }
+        }
+        let sep = if bounds.is_empty() { "" } else { ": " };
+        line(
+            &mut out,
+            1,
+            &format!("type {n}{sep}{};", bounds.join(" + ")),
+        );
     }
     for (m, s) in &t.members {
         for l in format!("{};", signature(st, "fn", m, s)).split('\n') {

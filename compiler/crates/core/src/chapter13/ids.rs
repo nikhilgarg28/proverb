@@ -205,6 +205,7 @@ impl TraitDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         self.interface = m.tm(self.interface);
         logical(&mut self.indices, m);
+        named(&mut self.assoc_bounds, m, Bound::ids);
         self.supers.iter_mut().for_each(|b| b.ids(m));
         named(&mut self.members, m, FnSig::ids);
     }
