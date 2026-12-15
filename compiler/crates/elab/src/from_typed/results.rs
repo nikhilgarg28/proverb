@@ -90,24 +90,30 @@ impl Body<'_> {
         if self.ended() {
             return Ok(());
         }
-        let entry = if t::is_evidence(&self.tys.d.tys, layout.output) {
-            t::Entry::Given(Box::new(checked.clone()))
+        // Reserve the explicit output before matching any implicit gives.
+        let output = if self.tys.is_step_call(checked) {
+            let mut outputs = self.emit_step(checked, vec![None])?;
+            let Some(output @ c::LArg::Perm { .. }) = outputs.pop() else {
+                return unsupported(checked.node, "a permission step without an owned result");
+            };
+            output
+        } else if t::is_evidence(&self.tys.d.tys, layout.output) {
+            c::LArg::Term {
+                t: self.logic_id(checked)?,
+            }
         } else {
-            // Never replace a moved token with a different live one.
             let Some(local) = steps::read_local(checked) else {
                 return unsupported(checked.node, "a computed permission result");
             };
-            t::Entry::Perm {
+            let entry = t::Entry::Perm {
                 ty: layout.output,
                 explicit: Some(local),
                 mode: t::Mode::Val,
-            }
+            };
+            self.entries(checked.node, &[entry], &[])?.remove(0)
         };
-        let entries = self.giving.get_or_insert_with(Vec::new);
-        entries.resize_with(self.gives.len(), || t::Entry::Hole);
-        entries.push(entry);
         let ty = layout.runtime_type(&self.tys, self.st, e.node)?;
-        self.ret(operand, Some(ty))
+        self.ret(operand, Some(ty), Some(output))
     }
 
     pub(super) fn bind_split(&mut self, layout: Split, pat: &t::Pat, e: &t::Expr) -> R<()> {

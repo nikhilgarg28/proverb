@@ -1358,3 +1358,71 @@ fn assertions_with_abort_preserve_their_lexical_proof_scope() {
         }
     }
 }
+
+#[test]
+fn an_erased_call_can_supply_the_owned_return_directly() {
+    let source = "use std::lifetime::{Alive, Lifetime};
+        logic fn relay<k: Lifetime>(own: Alive(k)) -> Alive(k) { own }
+        fn terminal<k: Lifetime>(own: Alive(k), flag: bool) -> Alive(k) {
+            return match flag {
+                true => relay(own),
+                false => relay(own)
+            };
+        }";
+    let paired = source
+        .replace(
+            "own: Alive(k), flag",
+            "own: Alive(k), other: Alive(k), flag",
+        )
+        .replace(
+            "flag: bool) -> Alive(k) {",
+            "flag: bool) -> Alive(k) gives(Alive(k)) {",
+        );
+    for good in [source, &paired] {
+        if let Some(error) = litmus::report(good).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
+    for bad in [
+        source.replace("own: Alive(k), flag", "own: &Alive(k), flag"),
+        source.replace(
+            "return match flag",
+            "let first = relay(own); return match flag",
+        ),
+        paired.replace(
+            "return match flag",
+            "let first = relay(own); return match flag",
+        ),
+    ] {
+        expect_source_error(&bad, "P0224");
+    }
+    expect_source_error(
+        &source
+            .replace(
+                "terminal<k: Lifetime>",
+                "terminal<k: Lifetime, j: Lifetime>",
+            )
+            .replace("flag: bool) -> Alive(k)", "flag: bool) -> Alive(j)"),
+        "P0200",
+    );
+}
+
+#[test]
+fn unit_permission_steps_work_as_statements_and_tail_expressions() {
+    // 7f29c8, with Abort borrowed explicitly by the helper and caller.
+    let source = include_str!("../../elab/tests/permission-match-arms.prvb");
+    let statement = source.replace("=> inspect(&own),", "=> { inspect(&own); },");
+    assert_ne!(statement, source);
+    for good in [source, &statement] {
+        if let Some(error) = litmus::report(good).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
+    expect_source_error(&source.replace("needs(&Abort)", ""), "P0224");
+    let prefix = "use std::lifetime::{Alive, Lifetime};
+        logic fn inspect<k: Lifetime>(own: &Alive(k)) {}";
+    let tail = "fn inspect_again<k: Lifetime>(own: &Alive(k)) { inspect(&own) }";
+    if let Some(error) = litmus::report(&format!("{prefix}{tail}")).all().next() {
+        panic!("{}", error.rendered);
+    }
+}

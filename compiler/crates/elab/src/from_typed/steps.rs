@@ -666,6 +666,35 @@ impl super::Body<'_> {
             Some(p) => StepBody::bindings(p)?.into_iter().map(Some).collect(),
             None => vec![],
         };
+        self.emit_step(e, binds)?;
+        if let Some(p) = pat
+            && matches!(p.kind, t::PatKind::Tuple(_))
+        {
+            for local in StepBody::bindings(p)? {
+                self.check_proof_binding(local)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A return can consume a step's output directly. The fresh binder
+    /// belongs to that call and is never an ambient permission candidate.
+    pub(super) fn emit_step(
+        &mut self,
+        e: &t::Expr,
+        binds: Vec<Option<t::LocalId>>,
+    ) -> R<Vec<c::LArg>> {
+        let (r, outputs) = self.step_rval(e, binds)?;
+        let x = self.temp(c::Ty::Tuple { elems: vec![] });
+        self.write_at(e.node, c::Place::Loc { x }, r);
+        Ok(outputs)
+    }
+
+    pub(super) fn step_rval(
+        &mut self,
+        e: &t::Expr,
+        binds: Vec<Option<t::LocalId>>,
+    ) -> R<(c::RVal, Vec<c::LArg>)> {
         let mut places = std::collections::BTreeMap::new();
         if let t::ExprKind::Call { args, .. } = &e.kind {
             for (i, arg) in args.iter().enumerate() {
@@ -674,7 +703,7 @@ impl super::Body<'_> {
                 }
             }
         }
-        let (r, _) = Call {
+        Call {
             places,
             level: self.level,
             tys: &self.tys,
@@ -686,17 +715,7 @@ impl super::Body<'_> {
             lets: &[],
             fresh: &mut self.fresh,
         }
-        .lower(e, binds)?;
-        let x = self.temp(c::Ty::Tuple { elems: vec![] });
-        self.write_at(e.node, c::Place::Loc { x }, r);
-        if let Some(p) = pat
-            && matches!(p.kind, t::PatKind::Tuple(_))
-        {
-            for local in StepBody::bindings(p)? {
-                self.check_proof_binding(local)?;
-            }
-        }
-        Ok(())
+        .lower(e, binds)
     }
 }
 

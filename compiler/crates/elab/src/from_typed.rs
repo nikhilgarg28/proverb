@@ -5684,7 +5684,7 @@ impl<'a> Body<'a> {
                     Some(e) => Some(self.ty(e)?),
                     None => None,
                 };
-                self.ret(o, ty)?;
+                self.ret(o, ty, None)?;
             }
         }
         if self.next_id >= holes::LIMIT {
@@ -5701,7 +5701,10 @@ impl<'a> Body<'a> {
     /// Where there is something to drop, a result read from a place is
     /// moved to a temporary first, outside the scope the drops end, so that
     /// no drop ends what it reads.
-    fn ret(&mut self, o: c::Operand, ty: Option<c::Ty>) -> R<()> {
+    fn ret(&mut self, o: c::Operand, ty: Option<c::Ty>, output: Option<c::LArg>) -> R<()> {
+        if self.split_result.is_some() != output.is_some() {
+            return unsupported(self.at, "a missing checked result");
+        }
         // the value is read out before the drops and before the places
         // aliases name are released
         let drops = !self.alias_holds.is_empty()
@@ -5726,14 +5729,16 @@ impl<'a> Body<'a> {
         // the proofs written are read before the drops
         let given = match self.giving.take() {
             Some(entries) => Some(self.return_entries(entries)?),
+            None if output.is_some() => Some(self.return_entries(vec![])?),
             None => None,
         };
         self.release_aliases(0);
         self.drop_all()?;
-        let gives = match given {
+        let mut gives = match given {
             Some(gives) => gives,
             None => self.return_entries(vec![])?,
         };
+        gives.extend(output);
         self.end_with(c::Stmt::Ret { o, gives }, vec![]);
         Ok(())
     }
@@ -7417,7 +7422,9 @@ impl<'a> Body<'a> {
         }
         if matches!(dest, Dest::SplitReturn)
             && let Some(layout) = self.split_result
-            && (steps::read_local(e).is_some() || matches!(e.kind, K::Tuple(_)))
+            && (steps::read_local(e).is_some()
+                || matches!(e.kind, K::Tuple(_))
+                || self.tys.is_step_call(e))
         {
             return self.return_split(layout, e);
         }
@@ -7608,7 +7615,7 @@ impl<'a> Body<'a> {
                         Some(v) => Some(self.ty(v)?),
                         None => None,
                     };
-                    self.ret(o, ty)?;
+                    self.ret(o, ty, None)?;
                 }
                 Ok(())
             }
@@ -9433,13 +9440,7 @@ impl<'a> Body<'a> {
     /// Only propositions may be left to proof search. A permission in
     /// `gives` consumes an owned binding even when the return omits `#`.
     fn return_entries(&mut self, mut entries: Vec<t::Entry>) -> R<Vec<c::LArg>> {
-        if self.split_result.is_some() {
-            if entries.len() != self.gives.len() + 1 {
-                return unsupported(self.at, "a missing checked result");
-            }
-        } else {
-            entries.resize_with(self.gives.len(), || t::Entry::Hole);
-        }
+        entries.resize_with(self.gives.len(), || t::Entry::Hole);
         for (entry, give) in entries.iter_mut().zip(self.gives) {
             if matches!(entry, t::Entry::Hole) && !matches!(self.tys.d.ty(give.ty), t::Ty::Proof(_))
             {
@@ -9569,6 +9570,12 @@ impl<'a> Body<'a> {
     fn rval_with_result(&mut self, e: &t::Expr, result: Option<t::LocalId>) -> R<c::RVal> {
         use t::ExprKind as K;
         Ok(match &e.kind {
+            // A unit step can also be a tail expression, including at
+            // the end of a match arm. Core expects its logical arguments
+            // in permission slots even when no result is bound.
+            K::Call { .. } if self.tys.is_step_call(e) && result.is_none() => {
+                self.step_rval(e, vec![])?.0
+            }
             K::Lit(_) | K::Use { .. } | K::FnItem(_) => c::RVal::Use {
                 o: self.operand(e)?,
             },
