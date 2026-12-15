@@ -9565,16 +9565,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if !self.field_visible(adt, i) {
                         self.field_not_visible(name_tok, adt, i);
                     }
-                    // a proof field takes a proof
-                    if adt.fields[i].logical
-                        && !matches!(
-                            self.tys.kind(adt.fields[i].ty),
-                            Kind::Std(Std::Alive, _) | Kind::Proof
-                        )
-                    {
-                        self.field_init(*init, None);
-                        continue;
-                    }
+                    // Erasure does not remove a field's expected type. In particular,
+                    // a literal in a permission record may need a logical number type.
                     let mut ty = self.tys.subst(adt.fields[i].ty, &args);
                     if let Some(view) = model {
                         ty = self.part_model(view, ty);
@@ -10184,11 +10176,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             if !self.field_visible(adt, i) {
                 self.field_not_visible(a, adt, i);
-            }
-            if field.logical && !matches!(self.tys.kind(field.ty), Kind::Std(Std::Alive, _)) {
-                let t = self.check(a, None);
-                self.absorb(t);
-                continue;
             }
             let mut ty = self.tys.subst(field.ty, &targs);
             if let Some(view) = model {
