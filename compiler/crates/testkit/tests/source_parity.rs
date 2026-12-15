@@ -293,3 +293,48 @@ fn nominal_requirements_survive_logical_annotations() {
         }
     }
 }
+
+#[test]
+fn explicit_receivers_and_trait_qualifiers_keep_their_requirements() {
+    for (id, code, text, old, new) in [
+        (
+            "5ff509b282eb06ae9ae2",
+            "P0201",
+            "trait qualifier",
+            "Truth(7)",
+            "Truth",
+        ),
+        (
+            "161db635ea40e9f6cda4",
+            "P0900",
+            "Deref target",
+            "Handle",
+            "Bag",
+        ),
+    ] {
+        let (_, _, _, source) = include_str!("parity/inputs.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
+            .find(|(key, ..)| key == id)
+            .unwrap();
+        let report = litmus::report(&source);
+        let errors: Vec<_> = report.all().collect();
+        assert_eq!(errors.len(), 1, "{source}");
+        assert_eq!(errors[0].code, code, "{}", errors[0].rendered);
+        assert!(errors[0].message.contains(text), "{}", errors[0].rendered);
+        let valid = source.replace("struct Handle {}", "").replace(old, new);
+        if let Some(error) = litmus::report(&valid).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
+}
+
+#[test]
+fn relaxed_enum_payload_must_still_be_consumed() {
+    let source = "enum Maybe<T: ?Discard> { Nothing, Just(T) }
+        fn keep<T: ?Discard>(m: Maybe<T>) {}";
+    let report = litmus::report(source);
+    let errors: Vec<_> = report.all().collect();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "P0311", "{}", errors[0].rendered);
+}
