@@ -320,6 +320,7 @@ kinds! {
         ProveExpr,
         UnfoldExpr,
         AssumeExpr,
+        DecideExpr,
         ModelExpr,
         SnapExpr,
         FinalExpr,

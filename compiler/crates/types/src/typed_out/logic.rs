@@ -537,6 +537,10 @@ impl<'a> Emit<'a> {
             K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
             K::MatchesExpr => self.matches_form(n)?,
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
+            K::DecideExpr => match n.children().find(|c| !c.is_token()) {
+                Some(p) => t::ExprKind::Decide(Box::new(self.term(p)?)),
+                None => return unsupported(n, "`decide!` without a proposition"),
+            },
             K::UnfoldExpr => return self.unfold(n),
             K::FinalExpr => return self.final_value(n),
             K::SnapExpr => return self.snap_value(n),

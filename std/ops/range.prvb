@@ -29,7 +29,7 @@ impl Iterator for Range<u8> {
     type Item = u8;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u8>>, a: ModelOf<Self>) -> Prop {
-        if b.start < b.end {
+        if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
         } else {
             item === None && a === b
@@ -67,7 +67,7 @@ impl Iterator for Range<u16> {
     type Item = u16;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u16>>, a: ModelOf<Self>) -> Prop {
-        if b.start < b.end {
+        if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
         } else {
             item === None && a === b
@@ -105,7 +105,7 @@ impl Iterator for Range<u32> {
     type Item = u32;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
-        if b.start < b.end {
+        if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
         } else {
             item === None && a === b
@@ -143,7 +143,7 @@ impl Iterator for Range<u64> {
     type Item = u64;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u64>>, a: ModelOf<Self>) -> Prop {
-        if b.start < b.end {
+        if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
         } else {
             item === None && a === b
@@ -181,7 +181,7 @@ impl Iterator for Range<u128> {
     type Item = u128;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u128>>, a: ModelOf<Self>) -> Prop {
-        if b.start < b.end {
+        if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
         } else {
             item === None && a === b
@@ -219,7 +219,7 @@ impl Iterator for Range<usize> {
     type Item = usize;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
-        if b.start < b.end {
+        if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
         } else {
             item === None && a === b
@@ -257,7 +257,7 @@ impl Iterator for Range<i8> {
     type Item = i8;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<i8>>, a: ModelOf<Self>) -> Prop {
-        if b.start < b.end {
+        if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
         } else {
             item === None && a === b
@@ -295,7 +295,7 @@ impl Iterator for Range<i16> {
     type Item = i16;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<i16>>, a: ModelOf<Self>) -> Prop {
-        if b.start < b.end {
+        if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
         } else {
             item === None && a === b
@@ -333,7 +333,7 @@ impl Iterator for Range<i32> {
     type Item = i32;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<i32>>, a: ModelOf<Self>) -> Prop {
-        if b.start < b.end {
+        if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
         } else {
             item === None && a === b
@@ -371,7 +371,7 @@ impl Iterator for Range<i64> {
     type Item = i64;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<i64>>, a: ModelOf<Self>) -> Prop {
-        if b.start < b.end {
+        if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
         } else {
             item === None && a === b
@@ -409,7 +409,7 @@ impl Iterator for Range<i128> {
     type Item = i128;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<i128>>, a: ModelOf<Self>) -> Prop {
-        if b.start < b.end {
+        if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
         } else {
             item === None && a === b
@@ -447,7 +447,7 @@ impl Iterator for Range<isize> {
     type Item = isize;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<isize>>, a: ModelOf<Self>) -> Prop {
-        if b.start < b.end {
+        if decide!(b.start < b.end) {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
         } else {
             item === None && a === b

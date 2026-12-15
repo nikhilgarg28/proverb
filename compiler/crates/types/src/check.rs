@@ -5246,6 +5246,36 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // `unfold!(f(args))`: a logical term of `f`'s result type, one
             // layer of `f`'s body at `args` (`logic.unfold.application`)
             K::UnfoldExpr => self.unfold(n, exp),
+            // `decide!(p)` (`logic.decide`): the `bool` deciding a
+            // proposition, in logical code
+            K::DecideExpr => {
+                if !self.logic {
+                    self.report(
+                        Diagnostic::new(
+                            codes::LOGICAL_IN_RUNTIME,
+                            "`decide!` is logical code",
+                            n.span(),
+                            "this decides a proposition, which run-time code cannot",
+                        )
+                        .help(
+                            "a run-time condition is already a `bool`: write it without `decide!`",
+                        ),
+                    );
+                }
+                let prop = self.mk(Kind::Prop);
+                if let Some(&p) = exprs(n).first() {
+                    self.logical(|s| {
+                        let exp = Exp {
+                            ty: prop,
+                            why: s.why(p.span(), Reason::Said("`decide!` decides a proposition")),
+                        };
+                        s.check(p, Some(&exp));
+                    });
+                }
+                let b = self.bool();
+                self.expect(n, b, exp);
+                b
+            }
             K::ProveExpr | K::AssumeExpr => {
                 let prop = self.mk(Kind::Prop);
                 let proof = self.mk(Kind::Proof);
@@ -10460,23 +10490,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unknown();
         };
         let kw = n.child(K::If).map_or(n.span(), |k| k.span());
-        // in logical code the condition is a proposition, a `bool` taken
-        // as one (`b === true`)
-        let cexp = if self.logic {
-            Exp {
-                ty: self.mk(Kind::Prop),
-                why: self.why(
-                    kw,
-                    Reason::Said("the condition of `if` in logical code is a proposition"),
-                ),
+        // the condition is a `bool`, in logical code too (`logic.if`): a
+        // proposition is decided with `decide!` (`logic.decide`)
+        let cexp = Exp {
+            ty: self.bool(),
+            why: self.why(kw, Reason::Said("the condition of `if` is a `bool`")),
+        };
+        if self.logic {
+            let found = self.check(cond, None);
+            if matches!(self.kind(found), Kind::Prop) {
+                let written = cond.text(self.text);
+                let d = Diagnostic::new(
+                    codes::MISMATCH,
+                    "the condition of `if` is a `bool`, and this is a proposition",
+                    cond.span(),
+                    "this is `Prop`",
+                )
+                .fix(
+                    "decide the proposition",
+                    cond.span(),
+                    format!("decide!({written})"),
+                );
+                self.report(d);
+            } else {
+                self.expect(cond, found, Some(&cexp));
             }
         } else {
-            Exp {
-                ty: self.bool(),
-                why: self.why(kw, Reason::Said("the condition of `if` is a `bool`")),
-            }
-        };
-        self.check(cond, Some(&cexp));
+            self.check(cond, Some(&cexp));
+        }
         self.condition_links(n, cond, "the `else` of this `if let`");
         match els {
             None => {
