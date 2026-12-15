@@ -424,6 +424,20 @@ pub struct Expr {
     pub kind: ExprKind,
 }
 
+impl Expr {
+    /// Whether this operand can require statements before the containing
+    /// call or aggregate. Even a place can invoke an indexer or accessor.
+    pub fn may_emit(&self) -> bool {
+        match &self.kind {
+            ExprKind::Lit(_) | ExprKind::FnItem(_) => false,
+            ExprKind::Use { place, .. } | ExprKind::Borrow { place, .. } => {
+                !matches!(place.kind, ExprKind::Local(_))
+            }
+            _ => true,
+        }
+    }
+}
+
 /// A literal, typed after literal fallback.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

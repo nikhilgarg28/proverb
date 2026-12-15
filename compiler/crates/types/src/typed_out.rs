@@ -1041,6 +1041,7 @@ impl<'a> Emit<'a> {
                 ty,
             });
         }
+        let mut permission_params = vec![];
         let written: Vec<Node<'a>> = decl
             .child(K::Params)
             .into_iter()
@@ -1060,6 +1061,15 @@ impl<'a> Emit<'a> {
                 None => self.ty(token, p.ty)?,
             };
             let local = self.declare(token, &p.name, ty, p.mutable);
+            if self.permission_parameter(f, p.ty) {
+                permission_params.push(t::Need {
+                    local,
+                    mode: mode(p.mode),
+                    ty,
+                    after: None,
+                });
+                continue;
+            }
             params.push(t::Param {
                 local,
                 mode: mode(p.mode),
@@ -1088,7 +1098,9 @@ impl<'a> Emit<'a> {
             result,
             parts: result_parts,
         } = self.result(decl, f, written_ret)?;
-        let needs = self.needs(decl, f)?;
+        let mut needs = self.needs(decl, f)?;
+        // Written contract slots retain their original numbering.
+        needs.extend(permission_params);
         let gives = self.gives(decl, f)?;
         // `#[decreases(e)]`: the measure, logical code over the parameters
         // (`logic.fn.total`)
@@ -4694,16 +4706,50 @@ impl<'a> Emit<'a> {
             .child(K::Args)
             .ok_or_else(|| Unsupported::new(n.index(), "a call with no arguments list"))?;
         let written: Vec<Node<'a>> = args_node.children().filter(|c| !c.is_token()).collect();
-        let modes = Self::modes(sig);
-        if written.len() != modes.len() {
+        self.direct_call(n, sig, callee, written)
+    }
+
+    // Ordinary permission parameters have no runtime slot. In the typed
+    // call they are explicit needs, using the same local and passing mode
+    // as a written contract argument. Erased steps already describe their
+    // own argument order, including logical values.
+    fn permission_parameter(&self, sig: &FnSig, ty: Ty) -> bool {
+        !sig.logic && matches!(self.view.kind(ty), Kind::Std(Std::Alive | Std::Deed, _))
+    }
+
+    fn direct_call(
+        &mut self,
+        n: Node<'a>,
+        sig: &'a FnSig,
+        callee: t::Callee,
+        written: Vec<Node<'a>>,
+    ) -> R<t::ExprKind> {
+        let offset = usize::from(sig.receiver.is_some());
+        if written.len() != offset + sig.params.len() {
             return unsupported(n, "a call with a different number of arguments");
         }
-        let args = written
-            .into_iter()
-            .zip(modes)
-            .map(|(a, m)| self.argument(a, m))
-            .collect::<R<Vec<_>>>()?;
-        let needs = self.call_needs(n, sig, &callee.types)?;
+        let mut args = Vec::with_capacity(written.len());
+        let mut permissions = vec![];
+        for (i, (a, m)) in written.into_iter().zip(Self::modes(sig)).enumerate() {
+            if i >= offset && self.permission_parameter(sig, sig.params[i - offset].ty) {
+                let local = self.permission_local(a)?;
+                permissions.push(t::Entry::Perm {
+                    ty: self.locals[local.0 as usize].ty,
+                    explicit: Some(local),
+                    mode: mode(m),
+                });
+            } else {
+                let arg = self.argument(a, m)?;
+                // Needs are selected after runtime arguments have executed.
+                // Never move a permission use past a nested call or write.
+                if !permissions.is_empty() && arg.may_emit() {
+                    return unsupported(a, "an effectful argument after a permission argument");
+                }
+                args.push(arg);
+            }
+        }
+        let mut needs = self.call_needs(n, sig, &callee.types)?;
+        needs.extend(permissions);
         Ok(t::ExprKind::Call {
             callee,
             args,
@@ -4771,26 +4817,14 @@ impl<'a> Emit<'a> {
             .find(|c| is_expr(c.kind()))
             .ok_or_else(|| Unsupported::new(n.index(), "a method call with no receiver"))?;
         let (sig, callee) = self.callee(n)?;
-        let Some((recv_mode, _)) = sig.receiver else {
+        if sig.receiver.is_none() {
             return unsupported(n, "a method call of a function with no `self`");
-        };
-        let mut args = vec![self.argument(recv, recv_mode)?];
-        let written: Vec<Node<'a>> = match n.child(K::Args) {
-            Some(list) => list.children().filter(|c| !c.is_token()).collect(),
-            None => Vec::new(),
-        };
-        if written.len() != sig.params.len() {
-            return unsupported(n, "a call with a different number of arguments");
         }
-        for (a, p) in written.into_iter().zip(&sig.params) {
-            args.push(self.argument(a, p.mode)?);
+        let mut written = vec![recv];
+        if let Some(list) = n.child(K::Args) {
+            written.extend(list.children().filter(|c| !c.is_token()));
         }
-        let needs = self.call_needs(n, sig, &callee.types)?;
-        Ok(t::ExprKind::Call {
-            callee,
-            args,
-            needs,
-        })
+        self.direct_call(n, sig, callee, written)
     }
 
     /// `match`: the arms first, so that the scrutinee is read by a move

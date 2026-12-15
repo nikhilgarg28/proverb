@@ -26,8 +26,9 @@ pub(super) struct Applied {
 }
 
 pub(super) fn indexed(env: &Env, d: &t::TypedDecl, ty: t::TyId) -> bool {
-    matches!(d.ty(ty), t::Ty::Adt { path, .. }
-        if env.bound.get(d.path_of(*path)).is_some_and(|name| name == "Deed"))
+    matches!(d.ty(ty), t::Ty::Adt { path, indices, .. }
+        if env.bound.get(d.path_of(*path)).is_some_and(|name| name == "Deed")
+        || (env.perms.contains(d.path_of(*path)) && !indices.is_empty()))
 }
 
 impl Contract {
