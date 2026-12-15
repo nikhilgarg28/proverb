@@ -524,3 +524,17 @@ fn erased_step_proofs_preserve_permissions_and_runtime_results() {
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     }
 }
+
+#[test]
+fn logical_deed_wrappers_transfer_their_ownership_before_erasure() {
+    let scratch = &Workspace::new().0;
+    for id in [
+        "0a03c6439eba01bcfe04",
+        "a4bb3f83ea8c8ccc3b08",
+        "f0524f0938a94acf0c51",
+        "57052df55688d9bc976e",
+    ] {
+        let failures = run_source(id, &frozen_source(id), 42, scratch);
+        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+}

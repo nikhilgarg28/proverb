@@ -166,8 +166,13 @@ impl Body<'_> {
         let x = self.temp(ty);
         let p = c::Place::Loc { x };
         self.push(Frame::Unpack { p: p.clone() });
+        // Evaluate operands and transfer permissions in source order.
+        // Install the pure terms in declaration order once their sibling
+        // values are present, even if the literal wrote a proof first.
+        let mut terms = Vec::new();
         for (f, v) in fields {
-            let Some((_, field)) = declared.iter().find(|(g, _)| g == f) else {
+            let Some((index, (_, field))) = declared.iter().enumerate().find(|(_, (g, _))| g == f)
+            else {
                 return unsupported(v.node, "an unknown field of a permission record");
             };
             let target = c::Place::Field {
@@ -182,13 +187,17 @@ impl Body<'_> {
                 }
                 c::Ty::Logical { .. } => {
                     let value = self.logic_id(v)?;
-                    self.write_at(v.node, target, c::RVal::Term { value });
+                    terms.push((index, v.node, target, value));
                 }
                 _ => {
                     let o = self.operand(v)?;
                     self.write_at(v.node, target, c::RVal::Use { o });
                 }
             }
+        }
+        terms.sort_unstable_by_key(|entry| entry.0);
+        for (_, node, target, value) in terms {
+            self.write_at(node, target, c::RVal::Term { value });
         }
         self.push(Frame::Pack { p: p.clone() });
         Ok(c::RVal::Use {
