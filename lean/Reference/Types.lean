@@ -408,6 +408,7 @@ structure FnSig where
   owner : Option Ty
   traitOwner : Option String := none
   implementedTrait : Option String := none
+  unusedIndices : Nat := 0
   traitContext : Option TraitApplication := none
   bounds : Array TraitApplication := #[]
   /-- what the bounds' bindings fix, `T: Tr<N = U>` -/
@@ -1548,6 +1549,25 @@ partial def equalitiesApplied (eqs : Array Equality) (t : Ty) : Ty :=
     | .arrow a b => .arrow (go a) (go b)
     | t => t
 
+/-- Call evidence does not depend on the value indices of an impl when
+a static method mentions none of them. Only recognize a direct trailing
+sequence, so every type parameter keeps its declaration position. -/
+private def unusedReceiverIndices (tf : TFile) (owner : Option Nat) (m : Nat)
+    (gens : Array Generic) : Nat := Id.run do
+  let f := tf.src
+  let some head := owner | return 0
+  let some indices := f.child head "ValueArgs" | return 0
+  let args := f.nodes indices
+  if args.size > gens.size || (f.child m "Generics").isSome ||
+      ((f.child m "Params").bind (fun p => f.child p "SelfParam")).isSome then return 0
+  for (idx, g) in args.zip (gens.extract (gens.size - args.size) gens.size) do
+    if f.kind idx != "PathExpr" then return 0
+    let (path, arguments) := segments f idx
+    if arguments.isSome || path.size != 1 || tf.names[path[0]!]? != some (.loc g.decl "generic") then return 0
+    for i in [m:f.elems[m]!.next] do
+      if tf.names[i]? == some (.loc g.decl "generic") || f.kind i == "SelfUpper" then return 0
+  return args.size
+
 def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
   Id.run do
   let f := w.files[fi]!.src
@@ -1755,7 +1775,9 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
         for m in f.nodes l do
           if f.kind m != "FnItem" then continue
           let id := w.fns.size
-          let mut sig := { (collectFn w fi m gens (some selfTy) traitContext) with implementedTrait }
+          let unusedIndices := if iface || (f.child n "WhereClause").isSome then 0
+            else unusedReceiverIndices tf selfNode m gens
+          let mut sig := { (collectFn w fi m gens (some selfTy) traitContext) with implementedTrait, unusedIndices }
           if iface then
             if let some ip := tys[0]? then
               if let some tok := (segments f ip).1.back? then

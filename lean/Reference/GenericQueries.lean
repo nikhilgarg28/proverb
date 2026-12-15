@@ -632,11 +632,14 @@ def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplic
   if actual.size != callee.generics.size then throw "unresolved generic argument count"
   if (w.files[callee.file]!.src.child callee.node "WhereClause").isSome then
     throw "unrepresented function prerequisites"
+  -- Preserve the full declaration and inferred arguments. Only the
+  -- ordinary requirement query can omit unused receiver value indices.
+  let arity := callee.generics.size - callee.unusedIndices
   let calleeScope : TyScope := {
-    file := callee.file,generics := callee.generics
+    file := callee.file,generics := callee.generics.extract 0 arity
     selfTy := callee.owner,traitContext := callee.traitContext}
   let traitScope := callee.traitOwner.isSome
-  applicationRequirements w scope declared calleeScope traitScope callee.bounds actual
+  applicationRequirements w scope declared calleeScope traitScope callee.bounds (actual.extract 0 arity)
 
 /-- Check the supplied arguments independently of the nominal's field representation.
 For example the implicit Discard requirement applies even to an empty enum. -/
