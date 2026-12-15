@@ -401,7 +401,8 @@ inductive Args where
 def forms : List (String × String × Args) :=
   [("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
    ("final", "FinalExpr", .exprs 1 1), ("held", "HeldExpr", .exprs 1 1),
-   ("assume", "AssumeExpr", .exprs 1 1), ("cfg", "CfgExpr", .predicate),
+   ("assume", "AssumeExpr", .exprs 1 1), ("decide", "DecideExpr", .exprs 1 1),
+   ("cfg", "CfgExpr", .predicate),
    ("abort", "AbortExpr", .none), ("debug", "DebugExpr", .format),
    ("assert", "AssertExpr", .exprs 1 2), ("assert_eq", "AssertEqExpr", .exprs 2 3),
    ("matches", "MatchesExpr", .matchArgs)]

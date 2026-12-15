@@ -32,10 +32,12 @@ pub const UNFOLD_ACCESS: Code = Code(319);
 pub const DISCARD_REQUIRED: Code = Code(320);
 pub const UNDETERMINED_NEED: Code = Code(321);
 pub const PERMISSION_ON_ONE_PATH: Code = Code(322);
+/// `logic.decide`: `decide!` of a proposition with no decider
+pub const NO_DECIDER: Code = Code(325);
 
 /// Only the Chapter 13 path emits these. Its diagnostic examples run
 /// in xtask and the CLI suite, outside the default pipeline UI tests.
-pub const CHAPTER13_ONLY: &[Code] = &[GROWING_RECURSION, UNCONSUMED_LINEAR];
+pub const CHAPTER13_ONLY: &[Code] = &[GROWING_RECURSION, UNCONSUMED_LINEAR, NO_DECIDER];
 
 /// Every code emitted by this stage of the default pipeline.
 pub const ALL: &[Code] = &[

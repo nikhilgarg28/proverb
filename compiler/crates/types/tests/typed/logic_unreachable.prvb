@@ -16,6 +16,6 @@ pub logic fn get<T: Logical + Copy>(l: L<T>, i: Nat) -> T
 {
     match l {
         L::Nil => unreachable(_),
-        L::Cons(x, rest) => if i === 0 { x } else { get(rest, i - 1) },
+        L::Cons(x, rest) => if decide!(i === 0) { x } else { get(rest, i - 1) },
     }
 }

@@ -1998,6 +1998,13 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
           report "P0249" c
           return .error
     return t
+  | "DecideExpr" =>
+    -- `decide!(p)` (`logic.decide`): the `bool` deciding a proposition
+    if !(← get).logic then report "P0213" n
+    logical do
+      if let some p := parts[0]? then let _ ← expr p (some .prop)
+    expect n .bool exp
+    return .bool
   | "ProveExpr" | "AssumeExpr" =>
     logical do
       if f.kind n == "ProveExpr" then
@@ -2427,8 +2434,14 @@ partial def letStmt (n : Nat) : B Bool := do
 partial def ifExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   let f ← file
   let parts := f.nodes n
-  -- in logical code the condition is a proposition, a `bool` taken as one
-  let _ ← expr parts[0]! (some (if (← get).logic then .prop else .bool))
+  -- the condition is a `bool`, in logical code too (`logic.if`); a
+  -- proposition is decided with `decide!` (`logic.decide`)
+  if (← get).logic then
+    let found ← expr parts[0]! none
+    if (← shallow found) == .prop then report "P0200" parts[0]!
+    else expect parts[0]! found (some .bool)
+  else
+    let _ ← expr parts[0]! (some .bool)
   conditionLinks n parts[0]!
   match parts[2]? with
   | none =>

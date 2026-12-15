@@ -6401,9 +6401,14 @@ fn logical_conditionals_cannot_exchange_or_export_branch_facts() {
             "logic fn wrong(b:bool)->Nat { if b { 1 } else { true } }",
             "P0200",
         ),
+        // decision 1: a proposition is no condition; 026921's spelling
         (
             "logic fn pending(n:Nat)->Nat { if n === 0 { 0 } else { n } }",
-            "P0300",
+            "P0200",
+        ),
+        (
+            "fn pending(n:u32)->u32 { if decide!(n === 0) { 0 } else { n } }",
+            "P0213",
         ),
         ("logic fn pending(b:bool)->Nat { if b { 1 } }", "P0200"),
         (
