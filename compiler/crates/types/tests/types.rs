@@ -1713,3 +1713,42 @@ fn replay_relocates_primitive_calls_and_their_operands() {
         previous = Some(found[0].0);
     }
 }
+
+#[test]
+fn a_generic_model_definition_applies_at_its_declared_head() {
+    // Compare only the carriers here. The proof itself is a separate
+    // obligation, and a model type supplies no equality of values.
+    for (head, actual, passes) in [
+        ("Wrap<T>", "bool", true),
+        ("Wrap<T>", "u32", false),
+        ("Wrap<(T, T)>", "bool", false),
+    ] {
+        let text = format!(
+            r#"
+            use std::logical::Model;
+            struct Wrap<T> {{ value: T }}
+            impl<T> Model for {head} {{
+                type M = bool;
+                logic fn model(s: Snap<Self>) -> bool {{ true }}
+            }}
+            fn same(r: Wrap<u32>, b: {actual}) {{ prove!(model!(r) === model!(b)); }}
+        "#
+        );
+        let r = resolve(PackageSource::from_example(&text));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let checked = check_with_locals(&r, 1);
+        assert_eq!(
+            checked.errors() == 0,
+            passes,
+            "{text}: {}",
+            checked.render(&r)
+        );
+        if !passes {
+            assert!(
+                checked.render(&r).contains("P0200"),
+                "{}",
+                checked.render(&r)
+            );
+        }
+    }
+}
