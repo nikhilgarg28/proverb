@@ -21,7 +21,7 @@ separately. Add new rows here and append dated changes to the log.
 
 | ID | Review item | What PR #242 does | Remaining review |
 |---|---|---|---|
-| M1-01 | [Owned Alive](alive-linearity.md). The old std declaration permitted discard despite P0311 and the legacy rejection. | 2dcacfd2 declares Alive linear and uses the general P0311 diagnostic. Three tests transfer through required trait methods. | **Decided.** Verify the new exit tests, audit consumers and align the chapter 10 listing separately. |
+| M1-01 | [Owned Alive](alive-linearity.md). The old std declaration permitted discard despite P0311 and the legacy rejection. | 2dcacfd2 declares Alive linear and uses the general P0311 diagnostic. Three tests transfer through required trait methods. | **Decided.** New exit regressions passed in CI at 02c8ca05. Audit remaining consumers and align the chapter 10 listing separately. |
 | M1-02 | [Loop exits](#loop-exits). Chapter 5 and the later owner decision differ. | 5fb511b0 supplies the negated scalar condition after a loop with no targeting break or else. This accepts the single-file example and conflicts with the later decision. | **Open alignment.** Check the package rejection and reconcile the rule and both examples. |
 | M1-03 | [Generic enum match](#matching-a-generic-enum). A decided rejection predates the move decision. | dcd36a2d consumes all arms. The driver explicitly expects acceptance and tests P0310 on subsequent use. | Align the example in design. Check exact payload drop counts. |
 | M1-04 | [Permission selection](../design/rfcs/0003-fungible-contracts.md). Chapter 4 still requires uniqueness. | 5a1b894e follows chapter 18. Resolve the lifetime first, then prefer the newest available unnamed match before named matches. The old ambiguity example omits an index and still fails. | Align chapter 4 and the example's stated reason. |
@@ -33,6 +33,11 @@ separately. Add new rows here and append dated changes to the log.
 | M1-10 | [Constructor facts](partial-equiv-constructor-facts.md). The example supplies runtime equality without model equivalence. | 9be68ff3 adapts PartialEquiv from #254 without ExactEquiv. The driver checks P0225 on the original and accepts a temporary copy with a model derive. | **Open decision.** Require a derive or a written relation for this example. |
 | M1-11 | [Borrowed patterns](borrowed-pattern-spelling.md). Chapter 31 uses an explicit star where the place rules omit it. | Retained ordinary place syntax and P0206 for dereferencing a scalar. Tried the four examples without stars in scratch files. Only the guard passed in that probe. | **Open decision.** Settle the spelling independently of slice and ownership support. |
 | M1-12 | [Source prelude](pow2-source-prelude.md). Proof examples use unqualified pow2, absent from the fixed source prelude. | Left the prelude and target discovery unchanged. Explicit targets and imports in scratch copies passed 28 positives and located all 18 negatives in the expected file. | **Open decision.** Choose imports or a prelude entry and align package roots separately. |
+| M1-13 | The new empty boolean case fixture expected a missing-arm error, but moved a Copy operand. | 2d745022 copies the boolean. The original target rule stays `core.check.case`. The generated example previously stopped at `core.check.move`. | Verify the Lean executable and both exports. |
+| M1-14 | The [use keyword package](../litmus-packages/rust-spellings/use-keyword.accept.json) expects acceptance, but adding two calls to one requires an overflow proof. | 4b662f6a checks P0312 at the addition. It gives one a result guarantee in a scratch package and requires the import to work. | Reconcile with the other arithmetic examples without making function bodies transparent. |
+| M1-15 | A mixed model capture fixture stopped after a frontend error, masking two flow errors. | 8fc9d3ba separates P0220 from the P0310 and P0303 flow checks. bd6b9519 tests malformed Nat arguments at their P0201 diagnostic and expects one owner mismatch instead of two. | Verify the split cases and code locations under CI. |
+| M1-16 | A C struct was marked internal during direct Core erasure without a publication map. | a02e953a preserves the checked C layout even without an exported spelling. | Verify all three representation policies for Wire. |
+| M1-17 | Comparing the captured model of a reference to a reference against a number failed based on which side was written first. | 6d5ecdde projects an explicit capture of a runtime struct or enum to its declared model before establishing the other operand's expected type. | Verify the nested reference and unrelated-loan controls. |
 
 ## Loop exits
 
@@ -103,3 +108,18 @@ M1-01 follows the recommendation to require consumption or transfer.
 The new check targets the existing linear permission rule for both
 runtime and erased exits. The earlier 75 passing tests predate the std
 change. Verification of this change is pending.
+
+### 2026-12-15, PR #242, empty match
+
+M1-13 corrects an example introduced in this PR. The earlier JSON round
+trip agreed with the checker's actual rejection but did not compare the
+reason to the fixture author's intended rule. Run the Lean executable
+alongside the Rust comparison.
+
+### 2026-12-15, PR #242, workspace run
+
+At 02c8ca05 the new Alive tests passed. The old compound case hit a
+passing-mode error in a caller before checking the return. bd6b9519
+retired it after separating coverage for shared inputs, moves, promised
+outputs, pinned loans and unused ownership. The current changes still
+need a clean run.
