@@ -144,7 +144,7 @@ impl Body<'_> {
             return unsupported(col.pat.node, "a record without a snapshot");
         };
         let mut bindings = vec![];
-        let mut siblings = vec![];
+        let mut siblings = self.tys.field_terms(col.pat.node, col.ty)?;
         for (f, ty) in declared {
             let Some((_, pat)) = fields.iter().find(|(g, _)| g == &f) else {
                 return unsupported(col.pat.node, "omitting a field of a permission record");

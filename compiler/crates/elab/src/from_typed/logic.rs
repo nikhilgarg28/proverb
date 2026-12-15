@@ -1649,31 +1649,38 @@ impl Types<'_> {
         }
     }
 
+    // Fields are checked in the scope of their enclosing declaration.
+    // Dictionary selection and associated type substitution must agree.
+    fn scope_params(&self) -> &[t::TyParam] {
+        match &self.d.kind {
+            t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => &f.type_params,
+            t::DeclKind::Impl(i) => &i.type_params,
+            t::DeclKind::Struct(s) => &s.type_params,
+            t::DeclKind::Enum(e) => &e.type_params,
+            _ => &[],
+        }
+    }
+
     /// The type parameters in scope, each with a bound's trait and the
     /// models of that bound's arguments; in a trait's declaration, `Self`
     /// with the trait.
     fn scope_bounds(&self, node: t::NodeId) -> R<Vec<(String, String, Vec<c::TmTree>)>> {
-        let params: &[t::TyParam] = match &self.d.kind {
-            t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => &f.type_params,
-            t::DeclKind::Impl(i) => &i.type_params,
-            t::DeclKind::Trait(tr) => {
-                let args = tr
-                    .type_params
-                    .iter()
-                    .map(|q| c::TmTree::Var {
-                        x: self.model_var(&q.name),
-                    })
-                    .collect();
-                return Ok(vec![(
-                    "Self".to_string(),
-                    self.d.path_of(self.d.path).to_string(),
-                    args,
-                )]);
-            }
-            _ => &[],
-        };
+        if let t::DeclKind::Trait(tr) = &self.d.kind {
+            let args = tr
+                .type_params
+                .iter()
+                .map(|q| c::TmTree::Var {
+                    x: self.model_var(&q.name),
+                })
+                .collect();
+            return Ok(vec![(
+                "Self".to_string(),
+                self.d.path_of(self.d.path).to_string(),
+                args,
+            )]);
+        }
         let mut out = vec![];
-        for q in params {
+        for q in self.scope_params() {
             for b in &q.bounds {
                 let tr = self.d.path_of(b.r#trait);
                 if tr == super::MODEL {
@@ -1865,12 +1872,8 @@ impl Types<'_> {
     /// bound `a: tr<.., N = U>` in scope fixes it (`core.ty.assoc`), else
     /// the variable Core gives the bound `a: tr` for it.
     fn assoc_term(&self, node: t::NodeId, a: &str, tr: &str, n: &str) -> R<c::TmTree> {
-        let params: &[t::TyParam] = match &self.d.kind {
-            t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => &f.type_params,
-            t::DeclKind::Impl(i) => &i.type_params,
-            _ => &[],
-        };
-        let fixed = params
+        let fixed = self
+            .scope_params()
             .iter()
             .filter(|q| q.name == a)
             .flat_map(|q| &q.bounds)
@@ -2525,7 +2528,9 @@ impl Types<'_> {
             t::Ty::Param(a) if self.direct_bound(node, carrier, charter)? => Ok(c::TmTree::Var {
                 x: k::dict_name(a, "Charter"),
             }),
-            t::Ty::Param(_) => unsupported(node, "a deed whose charter is not a type parameter"),
+            t::Ty::Param(_) => {
+                unsupported(node, "a deed whose type parameter lacks a Charter bound")
+            }
             // a known carrier: its implementation's witness
             _ => {
                 let at = self.image(node, carrier)?;
@@ -2535,6 +2540,49 @@ impl Types<'_> {
                 }
             }
         }
+    }
+
+    /// Type substitution alone cannot instantiate the terms in a logical
+    /// field. Supply its model variables and dictionaries alongside the
+    /// field's earlier siblings, in one simultaneous substitution.
+    pub(super) fn field_terms(&self, node: t::NodeId, ty: t::TyId) -> R<Vec<(String, c::TmTree)>> {
+        let t::Ty::Adt { path, args, .. } = self.d.ty(ty) else {
+            return unsupported(node, "a permission record without a declared type");
+        };
+        if args.is_empty() {
+            return Ok(vec![]);
+        }
+        let name = self.path(*path);
+        let Some(record) = self.env.adts.0.iter().find(|d| d.name == name) else {
+            return unsupported(node, "a permission record without a declaration");
+        };
+        let mut terms = vec![];
+        for (q, &arg) in record.type_params.iter().zip(args) {
+            let model = self.image(node, arg)?;
+            terms.push((k::model_name(&q.name), model.clone()));
+            for bound in &q.bounds {
+                let tr = &bound.r#trait;
+                let witness = match self.d.ty(arg) {
+                    t::Ty::Param(a) => c::TmTree::Var {
+                        x: k::dict_name(a, tr),
+                    },
+                    _ => {
+                        let path = self
+                            .env
+                            .bound
+                            .iter()
+                            .find(|(_, core)| *core == tr)
+                            .map_or(tr.as_str(), |(path, _)| path.as_str());
+                        let Some(w) = self.witness_at(path, &model) else {
+                            continue;
+                        };
+                        w
+                    }
+                };
+                terms.push((k::dict_name(&q.name, tr), witness));
+            }
+        }
+        Ok(terms)
     }
 
     /// The witness of the implementation of the trait at `tr` whose
@@ -5711,7 +5759,10 @@ impl super::Env {
         let mut owners = vec![];
         let mut omitted = vec![];
         for &d in aggregates {
-            let tys = Types::new(self, d);
+            let tys = Types {
+                model_binders: true,
+                ..Types::new(self, d)
+            };
             let Some(ctors) = tys.model_ctors() else {
                 continue;
             };

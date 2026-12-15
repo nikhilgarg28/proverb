@@ -1451,7 +1451,10 @@ fn elaborate_with_reads(
     reads: Option<&live::Reads>,
     prepared: Option<Bindings>,
 ) -> R<Elaborated> {
-    let tys = Types { env, d, reads };
+    let tys = Types {
+        reads,
+        ..Types::new(env, d)
+    };
     let name = d.path_of(d.path).to_string();
     let wheres = match &d.kind {
         t::DeclKind::Fn(f) => &f.wheres,
@@ -3116,6 +3119,9 @@ impl Element {
 
 #[derive(Clone, Copy)]
 struct Types<'a> {
+    // The inductive model binds each parameter's model directly.
+    // Runtime field declarations also bind a distinct snapshot type.
+    model_binders: bool,
     env: &'a Env,
     d: &'a t::TypedDecl,
     reads: Option<&'a live::Reads>,
@@ -3124,6 +3130,7 @@ struct Types<'a> {
 impl<'a> Types<'a> {
     fn new(env: &'a Env, d: &'a t::TypedDecl) -> Self {
         Self {
+            model_binders: false,
             env,
             d,
             reads: None,
@@ -3270,7 +3277,8 @@ impl Types<'_> {
                 };
                 f.type_params.iter().skip(own).any(|q| q.name == a)
             }
-            t::DeclKind::Struct(_) | t::DeclKind::Enum(_) => true,
+            t::DeclKind::Struct(s) => s.logical || self.model_binders,
+            t::DeclKind::Enum(e) => e.logical || self.model_binders,
             // a permission step is a logic fn: its type parameters are
             // logical types (`logic.fn.kinds`)
             t::DeclKind::Fn(f) if f.attrs.erased => f

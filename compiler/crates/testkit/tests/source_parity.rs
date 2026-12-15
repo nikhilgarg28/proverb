@@ -1131,7 +1131,7 @@ fn an_owned_permission_result_moves_the_named_token() {
     }
 }
 
-fn expect_mixed_result_error(source: &str, code: &str) {
+fn expect_source_error(source: &str, code: &str) {
     let report = litmus::report(source);
     let error = report
         .all()
@@ -1146,8 +1146,8 @@ fn a_returned_proof_depends_on_the_actual_data() {
     if let Some(error) = litmus::report(source).all().next() {
         panic!("{}", error.rendered);
     }
-    expect_mixed_result_error(&source.replace("(42, prove!", "(41, prove!"), "P0312");
-    expect_mixed_result_error(&source.replace("use_it(answer,", "use_it(41,"), "P0200");
+    expect_source_error(&source.replace("(42, prove!", "(41, prove!"), "P0312");
+    expect_source_error(&source.replace("use_it(answer,", "use_it(41,"), "P0200");
 }
 
 #[test]
@@ -1161,7 +1161,7 @@ fn a_tuple_annotation_cannot_replace_the_returned_proposition() {
     if let Some(error) = litmus::report(&annotated).all().next() {
         panic!("{}", error.rendered);
     }
-    expect_mixed_result_error(
+    expect_source_error(
         &annotated.replace("@(0 === 0), u32", "@(0 === 1), u32"),
         "P0200",
     );
@@ -1192,6 +1192,73 @@ fn a_returned_deed_retains_its_asset_and_moves_once() {
             "observe<place>(carried); let again = observe<place>(carried);",
         ),
     ] {
-        expect_mixed_result_error(&bad, "P0224");
+        expect_source_error(&bad, "P0224");
+    }
+}
+
+#[test]
+fn deed_fields_use_the_enclosing_records_charter_bound() {
+    let (_, _, _, source) = include_str!("parity/inputs.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
+        .find(|(key, ..)| key == "cff0bebefb777738499b")
+        .unwrap();
+    let (decl, _) = source.split_once("fn make_wrapped").unwrap();
+    // A field's formal parameter is independent of the parameter of
+    // the function opening the record. Also open a concrete instance.
+    let (_, record) = decl.split_once("struct Wrapped").unwrap();
+    let renamed = source.replacen(
+        record,
+        &record
+            .replace("<R:", "<T:")
+            .replace("<R>", "<T>")
+            .replace("R::", "T::"),
+        1,
+    );
+    let (_, rest) = source.split_once("fn unpack").unwrap();
+    let (unpack, _) = rest.split_once("fn main").unwrap();
+    let specialized = unpack
+        .replace("<R: ?Discard + Charter>", "_piece")
+        .replace("<R>", "<Piece>")
+        .replace("R::", "Piece::");
+    let concrete = source
+        .replace("fn main", &format!("fn unpack{specialized}fn main"))
+        .replace("unpack<Piece>(wrapped)", "unpack_piece(wrapped)");
+    assert!(renamed.contains("struct Wrapped<T:"));
+    assert!(concrete.contains("unpack_piece(wrapped)"));
+    for good in [decl, &renamed, &concrete] {
+        if let Some(error) = litmus::report(good).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
+    expect_source_error(
+        &source.replace(
+            "let wrapped = Wrapped { asset, owned, value };",
+            "let (other, extra) = Deed<R>::create(R::empty(), R::valid_empty());
+         let wrapped = Wrapped { asset: other, owned, value };",
+        ),
+        "P0312",
+    );
+    for (bad, code) in [
+        (
+            decl.replace(
+                "struct Wrapped<R: ?Discard + Charter>",
+                "struct Wrapped<R: ?Discard>",
+            ),
+            "P0203",
+        ),
+        (
+            decl.replace("asset: Asset<R>,", "asset: Asset<R>, other: Asset<Piece>,")
+                .replace("Deed<R>(asset,", "Deed<R>(other,"),
+            "P0200",
+        ),
+    ] {
+        assert_ne!(bad, decl);
+        let report = litmus::report(&bad);
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted {bad}"));
+        assert_eq!(error.code, code, "{}", error.rendered);
     }
 }
