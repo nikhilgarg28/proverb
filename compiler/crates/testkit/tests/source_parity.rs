@@ -2171,3 +2171,51 @@ fn compound_loop_conditions_migrate_to_written_exits() {
     assert_ne!(stronger, migrated[0]);
     expect_source_error(&stronger, "P0312");
 }
+
+/// A write through an enum payload lent out by `match &mut p` leaves `p`
+/// with that payload replaced: `final!(p)` is a case on `p` whose arm for
+/// the variant rebuilds it from the payload's final value, and the other
+/// arms rebuild theirs unchanged (M1-202).
+#[test]
+fn a_lent_payload_states_the_final_enum() {
+    let decl = "enum Slot<T: ?Discard> { Full(T), Empty }\n";
+    let accessor = |gives: &str| {
+        format!(
+            "{decl}fn payload<T: ?Discard>(p: &mut Slot<T>) -> (out: &mut T)\n\
+             needs(@(match p {{ Slot::Full(_) => true, Slot::Empty => false }}))\n\
+             gives({gives}) {{\n\
+             match &mut p {{ Slot::Full(v) => v, Slot::Empty => unreachable(_) }} }}"
+        )
+    };
+    for gives in [
+        "@(final!(p) === Slot<T>::Full(final!(out)))",
+        "@(p === Slot<T>::Full(out)), @(final!(p) === Slot<T>::Full(final!(out)))",
+    ] {
+        let source = accessor(gives);
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}\n{}", error.rendered);
+        }
+    }
+    for gives in [
+        "@(final!(p) === Slot<T>::Empty)",
+        "@(final!(p) === Slot<T>::Full(out))",
+    ] {
+        let source = accessor(gives);
+        let report = litmus::report(&source);
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted {source}"));
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
+    }
+    // the written value, through an assignment and then the lent payload
+    let source = format!(
+        "{decl}fn put<T>(p: &mut Slot<T>, next: T) -> (out: &mut T)\n\
+         gives(@(out === next), @(final!(p) === Slot<T>::Full(final!(out)))) {{\n\
+         p = Slot::Full(next);\n\
+         match &mut p {{ Slot::Full(v) => v, Slot::Empty => unreachable(_) }} }}"
+    );
+    if let Some(error) = litmus::report(&source).all().next() {
+        panic!("{source}\n{}", error.rendered);
+    }
+}

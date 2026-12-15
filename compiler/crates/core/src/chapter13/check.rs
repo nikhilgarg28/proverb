@@ -1018,7 +1018,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             None => v,
             Some((j, rest)) => {
                 let u = self.step_ty(ty, j);
-                let part = self.k.part_written(self.st, t, j);
+                let part = self.k.part_written(self.st, ty, t, j);
                 let inner = self.with_path(&u, &part, rest, v);
                 self.k.with_part(self.st, ty, t, j, inner)
             }

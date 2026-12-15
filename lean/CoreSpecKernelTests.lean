@@ -21,6 +21,26 @@ private def bitsOK (a b : Ty) : Bool :=
 #guard !bitsOK (.float 16) (.int 16 false false)
 #guard !bitsOK (.float 32) (.float 32)
 
+-- A write through a payload (`core.check.call.part`): a case on the value
+-- whose arm for the variant written rebuilds it from the written payload,
+-- every other arm rebuilding its variant unchanged; a field of a value
+-- with that field replaced is the new value.
+private def payloadShape : Shape :=
+  let u32s := Shape.scalar (intTy 32 false)
+  .enum "Slot" (.ofList [("Empty", .record "Slot::Empty" (.ofList [])),
+    ("Full", .record "Slot::Full" (.ofList [("0", u32s)]))])
+
+#guard withPayload payloadShape (.var "p") "Full" (fun x => .setField x "0" (.var "n")) ==
+  .cases payloadShape (.var "p") (.shapeTy payloadShape) (.ofList
+    [.variant payloadShape "Empty" (.ofList []),
+     .lam (.shapeTy (.scalar (intTy 32 false))) (.variant payloadShape "Full" (.ofList [.var "n"]))])
+#guard withPayload payloadShape (.var "p") "Empty" id ==
+  .cases payloadShape (.var "p") (.shapeTy payloadShape) (.ofList
+    [.variant payloadShape "Empty" (.ofList []),
+     .lam (.shapeTy (.scalar (intTy 32 false))) (.variant payloadShape "Full" (.ofList [.bound 0]))])
+#guard partOf (.setField (.var "r") "0" (.var "n")) (.field "0") == .var "n"
+#guard partOf (.setField (.var "r") "1" (.var "n")) (.field "0") == .field (.var "r") "0"
+
 -- Only a length bound by this signature defers automatic root selection.
 -- An unbound name must still reach layout validation.
 private def lengthSig : FnSig KTm KTy :=

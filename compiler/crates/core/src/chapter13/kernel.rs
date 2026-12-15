@@ -3430,6 +3430,14 @@ impl<'p> Kernel<'p> {
                         None => mk::unrepresented(st, &format!("no field {f}")),
                     };
                 }
+                // a field of a value with a field replaced
+                if let View::SetField { t: u, f: g, v } = view {
+                    return if st.name(g) == f.as_str() {
+                        v
+                    } else {
+                        self.part(st, &u, j)
+                    };
+                }
                 mk::field(st, *t, f)
             }
             RProj::Elem(_) | RProj::Range(..) => {
@@ -3493,18 +3501,40 @@ impl<'p> Kernel<'p> {
     }
 
     /// The term a write through the part of `t`, of type `ty`, at `j`
-    /// replaces: the field itself, or at an element the bound variable of
-    /// the function [`Kernel::with_part`] applies to it.
-    pub fn part_written(&self, st: &mut Store, t: &Tm, j: &RProj) -> Tm {
+    /// replaces: the field itself, at an element the bound variable of the
+    /// function [`Kernel::with_part`] applies to it, and at a payload the
+    /// payload record of the variables its case arm binds.
+    pub fn part_written(&self, st: &mut Store, ty: &Ty, t: &Tm, j: &RProj) -> Tm {
         match j {
             RProj::Elem(_) => mk::bound(st, 0),
+            RProj::Payload(v) => match self.payload_shape(st, ty, v) {
+                Some((_, ps)) => {
+                    let n = record_fields(st, ps).len();
+                    let ys = arm_binders(st, n);
+                    mk::record(st, ps, &ys)
+                }
+                None => mk::unrepresented(st, "a payload of a value that is not an enum"),
+            },
             _ => self.part(st, t, j),
         }
     }
 
+    /// The snapshot shape of `ty`, an enum, with the record shape of the
+    /// payload of its variant `v`.
+    fn payload_shape(&self, st: &mut Store, ty: &Ty, v: &str) -> Option<(Shape, Shape)> {
+        let s = self.shape_of_ty(st, ty)?;
+        let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
+            return None;
+        };
+        let ps = *lookup(&mk::parts_named(st, variants), v)?;
+        Some((s, ps))
+    }
+
     /// `t`, of type `ty`, with its part at `j` replaced by `inner`, a term
     /// of [`Kernel::part_written`]: at a field `t{f := inner}`, at an
-    /// element the list with that element `x` replaced by `inner` at `x`
+    /// element the list with that element `x` replaced by `inner` at `x`,
+    /// and at a payload a case on `t` whose arm for that variant rebuilds it
+    /// from `inner` and whose other arms rebuild theirs unchanged
     /// (`Logic.withPart`).
     pub fn with_part(&self, st: &mut Store, ty: &Ty, t: &Tm, j: &RProj, inner: Tm) -> Tm {
         match j {
@@ -3524,7 +3554,36 @@ impl<'p> Kernel<'p> {
                     mk::unrepresented(st, "an element of a value that is not an array or a slice")
                 }
             },
-            _ => mk::unrepresented(st, "a range or a variant with a part replaced"),
+            RProj::Payload(v) => {
+                let Some((s, _)) = self.payload_shape(st, ty, v) else {
+                    return mk::unrepresented(st, "a payload of a value that is not an enum");
+                };
+                let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
+                    unreachable!("payload_shape gives an enum");
+                };
+                let mut arms = vec![];
+                for (w, ps) in mk::parts_named(st, variants) {
+                    let fs = record_fields(st, ps);
+                    let ys = arm_binders(st, fs.len());
+                    let mut body = if &w == v {
+                        let parts: Vec<Tm> = fs
+                            .iter()
+                            .map(|(f, _)| self.part(st, &inner, &RProj::Field(f.clone())))
+                            .collect();
+                        mk::variant(st, s, &w, &parts)
+                    } else {
+                        mk::variant(st, s, &w, &ys)
+                    };
+                    for (_, u) in fs.iter().rev() {
+                        let domain = mk::shape_ty(st, *u);
+                        body = mk::lam(st, domain, body);
+                    }
+                    arms.push(body);
+                }
+                let r = mk::shape_ty(st, s);
+                mk::cases(st, s, *t, r, &arms)
+            }
+            _ => mk::unrepresented(st, "a range with a part replaced"),
         }
     }
 
@@ -4374,6 +4433,11 @@ impl Lo<'_> {
             }
             View::SetField { t, .. } => self.shape_of(bound, t),
             View::Record { s, .. } | View::Variant { s, .. } => Ok((s, 0)),
+            // a case into a snapshot type, as a payload write states it
+            View::Cases { r, .. } => match self.st.tm_view(r) {
+                View::ShapeTy { s } => Ok((s, 0)),
+                _ => Err("the type of this term is not a struct's snapshot type".into()),
+            },
             _ => Err("the type of this term is not a struct's snapshot type".into()),
         }
     }
@@ -5030,5 +5094,19 @@ fn held_entry(t: Ty, n: &mut NeedsParam) -> Option<Ty> {
             Some(t)
         }
         (t, _) => Some(t),
+    }
+}
+
+/// The variables a case arm binds over a payload of `n` components, the
+/// first outermost.
+fn arm_binders(st: &mut Store, n: usize) -> Vec<Tm> {
+    (0..n).map(|i| mk::bound(st, (n - 1 - i) as u32)).collect()
+}
+
+/// The fields of a record shape; none for any other shape.
+fn record_fields(st: &Store, s: Shape) -> Vec<(String, Shape)> {
+    match st.shape_view(s) {
+        ShapeView::Record { fields, .. } => mk::parts_named(st, fields),
+        _ => vec![],
     }
 }
