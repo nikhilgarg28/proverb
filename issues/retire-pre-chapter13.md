@@ -1093,3 +1093,27 @@ After the explicit symmetry migration all ten driver runtime tests passed,
 including the 93-program matrix. Clippy passed for types, elab, erase,
 testkit and driver. The CI instruction gate passed on 9c41a577f. The new
 commits require their own Lean and instruction checks.
+
+### 2026-12-15, PR #242, indexed permission contracts
+
+M1-87 through M1-92 cover written contract indices, call substitution,
+mutability, scope and inference from written deeds. The old exporter
+could silently accept a different asset or stake. Fixing substitution
+then exposed two more incorrect acceptances, an exclusive loan from an
+immutable owner and an implicit return from a block that had already
+ended. All three have direct rejection tests with positive controls.
+
+The 1,459-input comparison now has 244 of 426 primary tests passing all
+positive variants unchanged, up from 235. Logical tests account for all
+nine gains (162/277). Generic execution remains 3/55, generics 0/1,
+charter 2/13 and litmus 77/80. Of 616 positive sources, 362 pass and 254
+remain. The additional executable still passes separately. No new
+negative differences were recorded. No replacement source counts here.
+
+All 17 restored sources exited 42 on C and Cranelift in dev and release.
+The driver suite exercises 15. The other two, 55695b and b3fc26, declare
+erased helpers but run a constant main. Their execution was checked
+separately. Source checking exercises those helpers. All four driver
+acceptance tests, twelve runtime tests and 32 source comparisons passed.
+The CI model and instruction gates passed on baea2b77f. The new commits
+still need their own checks. Keep legacy retirement open.
