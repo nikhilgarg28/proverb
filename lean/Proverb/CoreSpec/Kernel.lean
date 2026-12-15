@@ -1083,6 +1083,8 @@ structure TraitDecl where
   indices : List (String × KTy) := []
   /-- Its associated types (`core.ty.assoc`). -/
   assocs : List String := []
+  /-- Associated types explicitly declared `?Discard` (`gen.assoc.discard`). -/
+  maybeLinearAssocs : List String := []
   /-- `trait I: I' + ..`: its supertraits, which every implementer also
   implements and every bound `a: I` brings (`core.check.trait`). -/
   supers : List Bound := []
@@ -2427,6 +2429,9 @@ def isDiscardF (P : Program) : Nat → Ty → Bool
   | 0, _ => false
   | n + 1, t =>
     match normTy P t with
+    | .assoc I N _ _ =>
+      (P.traits.find? (·.name == I)).any fun tr =>
+        tr.assocs.contains N && !tr.maybeLinearAssocs.contains N
     | .tuple ts => ts.all (isDiscardF P n)
     | .array e _ => isDiscardF P n e
     | .any bs _ body => isDiscardF (P.inAny bs) n body
@@ -2942,6 +2947,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
   -- A default body is a function over `Self: I` and the trait's
   -- parameters, then the member's own, with the member's signature.
   for t in P.traits do
+    unless t.maybeLinearAssocs.all (t.assocs.contains ·) do
+      throw (err "core.check.trait" s!"unknown associated type marked ?Discard in {t.name}")
     for (m, f) in t.defaults do
       (do
         let some msig := t.members.lookup m
@@ -3000,8 +3007,10 @@ def Program.implsOk (P : Program) : Chk Unit := do
       if i.args.length != t.params.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
       for N in t.assocs do
-        if (i.assocTys.lookup N).isNone then
-          throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
+        let some value := i.assocTys.lookup N
+          | throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
+        unless t.maybeLinearAssocs.contains N || isDiscardF { P with scope := i.typeParams } 64 value do
+          throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires Discard")
       -- The witness has the trait's interface type at the implementation's
       -- receiver, arguments and associated types, under its parameters.
       let A := t.dictTy (modelImage P i.ty) (i.args.map (modelImage P))

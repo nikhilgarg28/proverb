@@ -201,6 +201,17 @@ instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
 deriving instance ToJson, FromJson for KTy, OwnModel, StructDecl, TraitDecl, Impl, PermRecord, StaticDecl
 
+instance (priority := high) : ToJson TraitDecl where
+  toJson t := match instToJsonTraitDecl.toJson t with
+    | .obj kvs => .obj (if t.maybeLinearAssocs.isEmpty then kvs.erase "maybeLinearAssocs" else kvs)
+    | j => j
+
+instance (priority := high) : FromJson TraitDecl where
+  fromJson? j := match j with
+    | .obj kvs => instFromJsonTraitDecl.fromJson?
+        (.obj (if kvs.contains "maybeLinearAssocs" then kvs else kvs.insert "maybeLinearAssocs" (.arr #[])))
+    | _ => instFromJsonTraitDecl.fromJson? j
+
 instance (priority := high) : ToJson StructDecl where
   toJson s := match instToJsonStructDecl.toJson s with
     | .obj kvs => .obj (if s.cAbi then kvs else kvs.erase "cAbi")

@@ -1781,6 +1781,12 @@ fn elaborate_with_reads(
                     })
                     .collect::<R<_>>()?,
                 assocs: iface.map_or_else(|| tr.assocs.clone(), |i| i.assocs.clone()),
+                maybe_linear_assocs: tr
+                    .assoc_decls
+                    .iter()
+                    .filter(|a| a.maybe_linear)
+                    .map(|a| a.name.clone())
+                    .collect(),
                 members: vec![],
                 defaults: vec![],
             };
@@ -6269,7 +6275,9 @@ impl<'a> Body<'a> {
             });
         }
         match ty {
-            c::Ty::Param { .. } => self.drop_call(p, ty),
+            // The checker validates Discard on the projection under
+            // the current bounds. The backend drops the selected type.
+            c::Ty::Param { .. } | c::Ty::Assoc { .. } => self.drop_call(p, ty),
             c::Ty::Tuple { .. } => {
                 self.push(Frame::Unpack { p: p.clone() });
                 self.drop_open(p, ty, &Opened::new())

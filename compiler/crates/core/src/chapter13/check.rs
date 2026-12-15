@@ -4563,6 +4563,12 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
     // A default body is a function over `Self: I` and the trait's
     // parameters, then the member's own, with the member's signature.
     for t in p.traits.iter().skip(base.map_or(0, |b| b.traits.len())) {
+        need!(
+            t.maybe_linear_assocs.iter().all(|n| t.assocs.contains(n)),
+            Rule::CheckTrait,
+            "unknown associated type marked ?Discard in {}",
+            t.name
+        );
         for (m, f) in &t.defaults {
             (|st: &mut Store| -> Chk<()> {
                 let Some(msig) = lookup(&t.members, m.as_str()) else {
@@ -4720,19 +4726,24 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 i.r#trait
             )
         }
+        let under = k.scoped(i.type_params.clone());
         for n in &t.assocs {
-            if lookup(&i.assoc_tys, n.as_str()).is_none() {
+            let Some(value) = lookup(&i.assoc_tys, n.as_str()) else {
                 fail!(
                     Rule::CheckTrait,
                     "the implementation of {} gives no type {n}",
                     i.r#trait
                 )
-            }
+            };
+            need!(
+                t.maybe_linear_assocs.contains(n) || under.discard(st, 64, value),
+                Rule::CheckTrait,
+                "the associated type {}::{n} requires Discard", i.r#trait
+            );
         }
         // The witness has the trait's interface type at the implementation's
         // receiver, arguments and associated types, under its parameters.
         {
-            let under = k.scoped(i.type_params.clone());
             let assocs = t
                 .assocs
                 .iter()
