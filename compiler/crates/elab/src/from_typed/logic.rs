@@ -5341,6 +5341,24 @@ impl Types<'_> {
     ) -> R<c::TmTree> {
         use t::LogicOp as O;
         let node = e.node;
+        // Proofs inhabit a proposition (Sort 0). Retain that proposition
+        // as the domain of Eq so Core checks both operands against it.
+        // In particular, two proofs need not prove the same proposition.
+        if matches!(op, O::Eq | O::StrictEq | O::Ne | O::StrictNe)
+            && let [left, right] = args
+            && matches!(self.d.ty(left.ty), t::Ty::Proof(_))
+            && matches!(self.d.ty(right.ty), t::Ty::Proof(_))
+        {
+            let a = self.term(left, s)?;
+            let prop = self.proof_type(left, &a, s)?;
+            let b = self.term(right, s)?;
+            let eq = t_::apps(t_::c("Eq", &[0]), [prop, a, b]);
+            return Ok(if matches!(op, O::Ne | O::StrictNe) {
+                t_::not_prop(eq)
+            } else {
+                eq
+            });
+        }
         let sorts = args
             .iter()
             .map(|a| self.model_sort(a.node, a.ty))
