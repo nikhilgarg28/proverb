@@ -94,6 +94,17 @@ def dirs (f : SFile) : List String :=
 /-- The name of the file. -/
 def base (f : SFile) : String := (f.path.splitOn "/").getLast!
 
+/-- The item a declaration's `#[attr(Lang { item: ".." })]` names. -/
+def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
+  for a in f.nodes n do
+    if f.kind a != "Attr" then continue
+    let t := String.ofList ((f.text a).toList.filter (fun c => !c.isWhitespace))
+    let pre := "#[attr(Lang{item:\""
+    let post := "\"})]"
+    if t.startsWith pre && t.endsWith post then
+      return some ((t.drop pre.length).dropEnd post.length).toString
+  return none
+
 end SFile
 
 /-- The byte offsets at which lines start. -/
