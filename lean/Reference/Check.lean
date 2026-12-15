@@ -226,31 +226,11 @@ def implAssociatedValue (w : World) (i : TraitInstance) (member : String) : Opti
   let v ← (f.nodes m).find? fun c => isType (f.kind c)
   return readTy w {file := i.file, generics := i.generics, selfTy := some i.application.receiver} v
 
-/-- What a `Model` implementation is written for, as far as it decides
-whether a type keeps its structural model. -/
-def modelHead : Ty → Option String
-  | .adt k _ => some ("adt " ++ k)
-  | .int n => some ("int " ++ n)
-  | .char => some "char"
-  | .bool => some "bool"
-  | .nat => some "nat"
-  | .logicInt => some "logicInt"
-  | .prop => some "prop"
-  | _ => none
-
 /-- The member `name` of `Model`, the trait every type meets
 (`types.logical.model`): `T::model(s)` reads `T`'s model. -/
 def modelTraitMember (w : World) (name : String) : Option Nat := do
   let key ← w.lang.get? "model"
   ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == name)
-
-/-- Whether some implementation of `Model` is written for the type's head:
-its structural model then does not apply (`types.logical.model.replace`). -/
-def replacedModel (w : World) (t : Ty) : Bool :=
-  match w.lang.get? "model", modelHead t with
-  | some model, some mine => w.instances.any fun i =>
-      i.application.key == model && modelHead i.application.receiver == some mine
-  | _, _ => false
 
 mutual
 /-- Each projection in a type whose implementation is a single
@@ -4672,8 +4652,10 @@ tables as the checks at implementation headers. The enclosing trait can
 also supply the relation directly through a declared prerequisite. -/
 def relationEvidence (w : World) (tb : Founded.Tables) (caller callee : FnSig)
     (actual : Array Ty) : B (Option Bool) := do
-  let some relation := w.lang.get? "logic.partial_equiv" | return none
-  if callee.traitOwner != some relation || callee.generics.size != 1 ||
+  let some relation := callee.traitOwner | return none
+  let runtime := w.lang.get? "cmp.partial_eq" == some relation
+  if !runtime && w.lang.get? "logic.partial_equiv" != some relation then return none
+  if callee.generics.size != 1 ||
       callee.generics[0]!.copyClass || !callee.equalities.isEmpty ||
       (w.files[callee.file]!.src.child callee.node "WhereClause").isSome then return none
   let #[goal] := callee.bounds | return none
@@ -4683,6 +4665,9 @@ def relationEvidence (w : World) (tb : Founded.Tables) (caller callee : FnSig)
   match receiver with
   | .unknown | .error | .var _ => return none
   | _ => pure ()
+  -- The explicit trait call in a derived method and a written equality
+  -- use the same receiver evidence, including implementation prerequisites.
+  if runtime then return some (← hasEq receiver)
   let goal := {goal with receiver}
   let assumed := Founded.assume w tb caller (← bounds).toList #[]
   if Founded.holds w tb caller assumed goal 257 then return some true
@@ -5189,7 +5174,13 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
     let f := w.files[i.file]!.src
     let gs := i.generics
     let head := i.application.receiver :: i.application.arguments.toList
-    if head.any namesAssociated then
+    -- A structural comparison is implemented on the nominal model.
+    -- The carrier and every trait argument still have to be projection-free.
+    let relation := ["logic.partial_equiv", "logic.equiv"].any fun key =>
+      w.lang.get? key == some i.application.key
+    let receiver := i.application.receiver
+    let carrier := if relation then (structuralSource w receiver).getD receiver else receiver
+    if namesAssociated carrier || i.application.arguments.any namesAssociated then
       out := out.push (i.file, "P0236", i.node); continue
     let headParams := params gs head
     for b in tb.bounds[ix]! do
