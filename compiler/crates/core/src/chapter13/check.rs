@@ -4617,6 +4617,20 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
     }
     for t in &p.traits {
         (|st: &mut Store| -> Chk<()> {
+            for (n, b) in &t.assoc_bounds {
+                need!(
+                    t.assocs.contains(n)
+                        && p.traits.iter().any(|j| {
+                            j.name == b.r#trait
+                                && j.params.len() == b.args.len()
+                                && j.indices.len() == b.indices.len()
+                        }),
+                    Rule::CheckTrait,
+                    "invalid bound {} on {}::{n}",
+                    b.r#trait,
+                    t.name
+                );
+            }
             for s in &t.supers {
                 if !p.traits.iter().any(|u| u.name == s.r#trait) {
                     fail!(
@@ -4740,6 +4754,11 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 Rule::CheckTrait,
                 "the associated type {}::{n} requires Discard", i.r#trait
             );
+            for b in under.impls().assoc_requirements(st, t, n, &i.ty, &i.args, &i.trait_indices) {
+                let actual = under.norm_ty(st, value);
+                need!(under.meets(st, &actual, &b), Rule::CheckTrait,
+                    "the associated type {}::{n} requires {}", i.r#trait, b.r#trait);
+            }
         }
         // The witness has the trait's interface type at the implementation's
         // receiver, arguments and associated types, under its parameters.

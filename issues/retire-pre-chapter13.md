@@ -1237,3 +1237,18 @@ to `need(&value)` still fails in Core. A reduced example with
 The trait bound currently stops at typed output. Keep the original in
 the gap set until the bound can be checked at both ends. The other open
 Abort migration remains 2d04a2. No change to either denominator.
+
+### 2026-12-15, PR #242, associated type bounds
+
+The 939578 migration returns 42 on C and Cranelift in both profiles.
+The comparison removes only the explicit Abort import and entry grant
+before checking it against the frozen program. Seven of eight Abort
+migrations have positive controls. The remaining case, 2d04a2, passes
+a named logical function as an argument.
+
+M1-108 handles ordinary bounds projected from a type parameter with a
+non-indexed trait. The existing specialization decision handles a call
+that needs a table for a composite argument. This check does not construct
+new logical dictionaries or provide general indexed projection evidence.
+M1-109 records the separate treatment of structural permission evidence.
+The standard library and the negative source tests exercise that boundary.

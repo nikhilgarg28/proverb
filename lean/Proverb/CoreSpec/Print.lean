@@ -406,8 +406,10 @@ def traitDecl (t : Kernel.TraitDecl) : String :=
   "trait " ++ t.name ++ generics t.params []
     ++ (if t.supers.isEmpty then "" else ": " ++ " + ".intercalate (t.supers.map bound)) ++ " {\n"
     ++ indent 1 ++ "interface := " ++ term t.interface ++ ";\n"
-    ++ String.join (t.assocs.map fun n => indent 1 ++ "type " ++ n ++
-      (if t.maybeLinearAssocs.contains n then ": ?Discard" else "") ++ ";\n")
+    ++ String.join (t.assocs.map fun n =>
+      let bs := (if t.maybeLinearAssocs.contains n then ["?Discard"] else []) ++
+        (t.assocBounds.filterMap fun (m, b) => if m == n then some (bound b) else none)
+      indent 1 ++ "type " ++ n ++ (if bs.isEmpty then "" else ": " ++ " + ".intercalate bs) ++ ";\n")
     ++ String.join (t.members.map fun (m, s) =>
       String.join (((signature "fn" m s ++ ";").splitOn "\n").map fun l => indent 1 ++ l ++ "\n"))
     ++ String.join (t.defaults.map fun (m, f) => indent 1 ++ "default " ++ m ++ " = " ++ f ++ ";\n")

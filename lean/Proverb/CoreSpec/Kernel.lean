@@ -1085,6 +1085,8 @@ structure TraitDecl where
   assocs : List String := []
   /-- Associated types explicitly declared `?Discard` (`gen.assoc.discard`). -/
   maybeLinearAssocs : List String := []
+  /-- Bounds on the associated value, in the trait's type scope. -/
+  assocBounds : List (String × Bound) := []
   /-- `trait I: I' + ..`: its supertraits, which every implementer also
   implements and every bound `a: I` brings (`core.check.trait`). -/
   supers : List Bound := []
@@ -1318,6 +1320,15 @@ def implIndices (i : Impl) (ts : List Ty) (idx : Option (List KTm)) :
     pure σ
 
 mutual
+/-- Instantiate an associated type's declared bounds at a particular receiver. -/
+partial def assocRequirements (P : Program) (t : TraitDecl) (N : String) (recv : Ty)
+    (args : List Ty) (idx : List KTm) : List Bound :=
+  let ι := (t.indices.map (·.1)).zip idx
+  t.assocBounds.filterMap fun (name, b) =>
+    if name != N then none else
+      let b := b.subst (("Self", recv) :: t.params.zip args)
+      some { b with args := b.args.map (normTy P), indices := b.indices.map (KTm.subst ι) }
+
 /-- `T` implements `I<args..; idx..>` (`core.check.trait`): a type parameter
 by a declared bound or one it brings, at the same indices, any other type by
 an implementation whose head matches and whose bounds and index constraints
@@ -1330,6 +1341,12 @@ partial def implementsTy (P : Program) (T : Ty) (I : String) (args : List Ty := 
   | .param a => P.scope.any fun q => q.name == a && q.bounds.any fun b =>
       (P.closureAt T b).any fun c => c.trait == I && c.args == args &&
         idx.all (c.indices == ·)
+  | .assoc J N ((.param a) :: js) [] =>
+    let recv : Ty := .param a
+    (P.traits.find? (·.name == J)).any fun t =>
+      t.indices.isEmpty && t.params.length == js.length && implementsTy P recv J js (some []) &&
+        (assocRequirements P t N recv js []).any fun b =>
+          (P.closureAt T b).any fun c => c.trait == I && c.args == args && idx.all (c.indices == ·)
   | _ => P.impls.any fun i => i.trait == I && (implMatch P i (T :: args) idx).isSome
 
 /-- The types an implementation's parameters take for the receiver and
@@ -2970,6 +2987,10 @@ def Program.implsOk (P : Program) : Chk Unit := do
         : Chk Unit).mapError (·.orDecl f)
   for t in P.traits do
     (do
+      for (N, b) in t.assocBounds do
+        unless t.assocs.contains N && P.traits.any (fun j =>
+            j.name == b.trait && j.params.length == b.args.length && j.indices.length == b.indices.length) do
+          throw (err "core.check.trait" s!"invalid bound {b.trait} on {t.name}::{N}")
       for S in t.supers do
         unless P.traits.any (·.name == S.trait) do
           throw (err "core.check.trait" s!"no trait {S.trait}, a supertrait of {t.name}")
@@ -3011,6 +3032,10 @@ def Program.implsOk (P : Program) : Chk Unit := do
           | throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
         unless t.maybeLinearAssocs.contains N || isDiscardF { P with scope := i.typeParams } 64 value do
           throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires Discard")
+        let under := { P with scope := i.typeParams }
+        for b in assocRequirements under t N i.ty i.args i.traitIndices do
+          unless meets under (normTy under value) b do
+            throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires {b.trait}")
       -- The witness has the trait's interface type at the implementation's
       -- receiver, arguments and associated types, under its parameters.
       let A := t.dictTy (modelImage P i.ty) (i.args.map (modelImage P))

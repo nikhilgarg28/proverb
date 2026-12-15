@@ -1451,3 +1451,43 @@ fn associated_values_can_only_be_abandoned_with_discard() {
         panic!("{}", error.rendered);
     }
 }
+
+#[test]
+fn projected_arguments_require_the_declared_bound_at_its_arguments() {
+    let source = r#"
+trait Read<A> { fn read(&self) -> u32; }
+trait Factory<A> { type Out: Read<A>; fn make() -> Self::Out; }
+fn need<T: Read<u32>>(value: &T) -> u32 { value.read() }
+fn use_out<F: Factory<u32>>() -> u32 { let value = F::make(); need(&value) }
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    for invalid in [
+        source.replace("Factory<u32>", "Factory<bool>"),
+        source.replace("type Out: Read<A>", "type Out"),
+        format!(
+            "{source}impl Factory<u32> for () {{ type Out = bool; fn make() -> bool {{ true }} }}"
+        ),
+    ] {
+        expect_source_error(&invalid, "P0225");
+    }
+}
+
+#[test]
+fn structural_permission_bounds_require_the_language_item() {
+    let source = r#"
+use std::perm::{Abort, Fungible};
+trait Provider { type Token: ?Discard + Fungible; }
+impl Provider for bool { type Token = Abort; }
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    expect_source_error(&source.replace("= Abort;", "= u32;"), "P0225");
+    let unrelated = source.replace(
+        "use std::perm::{Abort, Fungible};",
+        "use std::perm::Abort; trait Fungible {}",
+    );
+    expect_source_error(&unrelated, "P0225");
+}
