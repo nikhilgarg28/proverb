@@ -458,6 +458,16 @@ impl<'a> Emit<'a> {
                     },
                 });
             }
+            K::PathExpr
+                if self.body.calls.contains_key(&n.index())
+                    && self
+                        .body
+                        .exprs
+                        .get(&n.index())
+                        .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Arrow(..))) =>
+            {
+                t::ExprKind::FnItem(self.any_callee(n)?.1)
+            }
             K::PathExpr => match self.prop_lit(n) {
                 Some(e) => return Ok(e),
                 None => return self.read(n),

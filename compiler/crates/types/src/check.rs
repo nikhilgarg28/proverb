@@ -5129,8 +5129,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.expect(n, t, Some(e));
                 t
             }
-            K::PathExpr if self.names_function_pointer(n, exp) => {
-                self.function_pointer(n, exp.expect("expected"))
+            K::PathExpr
+                if let Some(exp) = exp
+                    && matches!(
+                        self.kind(self.shallow(exp.ty)),
+                        Kind::FnPtr(..) | Kind::Arrow(..)
+                    )
+                    && let Some(last) = last_segment(n)
+                    && let Some(Def::Item(id)) = self.cx.reader.def(self.file, last.index())
+                    && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id) =>
+            {
+                match self.kind(self.shallow(exp.ty)) {
+                    Kind::Arrow(..) => self.logical_function_item(n, exp, fid),
+                    _ => self.function_pointer(n, exp, fid),
+                }
             }
             K::Lit => {
                 let t = self.lit(n);
@@ -11123,36 +11135,58 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.mk(Kind::Array(elem, Some(elems.len() as u64)))
     }
 
-    /// Whether `n` names a function where a function pointer is expected
-    /// (`fn.pointer.from`).
-    fn names_function_pointer(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> bool {
-        let Some(exp) = exp else {
-            return false;
+    /// A logical arrow carries ordinary arguments, with no implicit
+    /// proof obligations or permission steps. Instantiate the item at the
+    /// expected arrow and retain the same bound evidence as a direct call.
+    fn logical_function_item(&mut self, n: Node<'r>, exp: &Exp<'r>, fid: FnId) -> Ty {
+        let f = &self.cx.sigs.fns[fid.0 as usize];
+        let decl = self.cx.reader.node(f.file, f.node);
+        let reason = if !f.logic || f.permission_step {
+            Some("is not a pure logic function")
+        } else if decl.child(K::Needs).is_some() || decl.child(K::Gives).is_some() {
+            Some("has a contract that the logical function type cannot express")
+        } else if f.owner.is_some() || f.trait_owner.is_some() {
+            Some("is a member requiring a receiver or trait selection")
+        } else if f.generics.iter().any(|g| g.kind != GenericKind::Type) {
+            Some("has a logical or constant parameter that must be supplied")
+        } else if f.params.is_empty()
+            || f.params.iter().any(|p| p.mode != Mode::Val)
+            || f.ret_mode != Mode::Val
+        {
+            Some("does not have a nonempty list of value arguments and a value result")
+        } else if self.f.file == f.file && self.f.node == f.node {
+            Some("is being defined here and must be called directly to check termination")
+        } else {
+            None
         };
-        let t = self.shallow(exp.ty);
-        if !matches!(self.kind(t), Kind::FnPtr(..)) {
-            return false;
+        if let Some(reason) = reason {
+            let d = Diagnostic::new(
+                codes::MISMATCH,
+                format!("`{}` {reason}", f.name),
+                n.span(),
+                "a logical function value is required here",
+            );
+            let d = self.point(d, f.file, f.name_span, "declared here".to_string());
+            self.report(d);
+            return self.error_ty();
         }
-        let Some(last) = last_segment(n) else {
-            return false;
-        };
-        matches!(
-            self.cx.reader.def(self.file, last.index()),
-            Some(Def::Item(id)) if self.cx.sigs.fn_of_item.contains_key(&id)
-        )
+        let targs = self.generic_arguments(n, f, crate::items::last_args(n));
+        let mut ty = self.tys.subst(f.ret, &targs);
+        for p in f.params.iter().rev() {
+            let param = self.tys.subst(p.ty, &targs);
+            ty = self.mk(Kind::Arrow(param, ty));
+        }
+        self.expect(n, ty, Some(exp));
+        self.calls.push((n.index(), fid, targs));
+        ty
     }
 
     /// The name of a function where a function pointer is expected: its
     /// address, at the type its signature gives (`fn.pointer.from`,
     /// `fn.pointer.extern`, `trust.abi.pointer`).
-    fn function_pointer(&mut self, n: Node<'r>, exp: &Exp<'r>) -> Ty {
+    fn function_pointer(&mut self, n: Node<'r>, exp: &Exp<'r>, fid: FnId) -> Ty {
         let last = last_segment(n).expect("a named function");
-        let Some(Def::Item(id)) = self.cx.reader.def(self.file, last.index()) else {
-            return self.unknown();
-        };
-        let sigs = self.cx.sigs;
-        let fid = sigs.fn_of_item[&id];
-        let f = &sigs.fns[fid.0 as usize];
+        let f = &self.cx.sigs.fns[fid.0 as usize];
         let Kind::FnPtr(_, _, ext) = self.kind(self.shallow(exp.ty)) else {
             return self.unknown();
         };

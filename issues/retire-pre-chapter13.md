@@ -1252,3 +1252,16 @@ that needs a table for a composite argument. This check does not construct
 new logical dictionaries or provide general indexed projection evidence.
 M1-109 records the separate treatment of structural permission evidence.
 The standard library and the negative source tests exercise that boundary.
+
+### 2026-12-15, PR #242, all eight explicit Abort migrations
+
+The last case, 2d04a2, now executes its two separate files in one
+package. Only the client imports Abort and names it on main. The driver
+compares both files with the original before execution. This program
+needed two independent fixes, M1-110 and M1-111. It returns 42 under C
+and Cranelift in development and release.
+
+All eight missing-grant cases have positive controls. They stay in the
+source migration category. Carrying a result contract across the last
+binding does not implement arbitrary conditional value synthesis for
+intermediate assignments under `elab.join.value`.
