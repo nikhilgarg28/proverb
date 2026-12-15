@@ -739,13 +739,17 @@ def genericArguments (n : Nat) (s : FnSig) (written : Option Nat) : B (Array Ty)
 /-- Explicit arguments on a function/method name bind that declaration's own
 parameters. Enclosing implementation parameters still come from its receiver.
 The CST attaches these arguments directly to the final path segment. -/
-def callTypes (n : Nat) (s : FnSig) : B (Array Ty) := do
-  let f ← file
-  let written := if f.kind n == "MethodCall" then f.child n "GenericArgs"
-    else ((f.nodes n)[0]?.bind fun callee =>
+def writtenCallArgs (f : SFile) (n : Nat) : Option Nat :=
+  if f.kind n == "MethodCall" then f.child n "GenericArgs"
+  else ((f.nodes n)[0]?.bind fun callee =>
       if f.kind callee == "QualifiedExpr" then f.child callee "GenericArgs"
       else (segments f callee).2)
-  genericArguments n s written
+
+def callTypes (n : Nat) (s : FnSig) : B (Array Ty) := do
+  genericArguments n s (writtenCallArgs (← file) n)
+
+def checkBuiltinArgs (n : Nat) : B Unit := do
+  if let some written := writtenCallArgs (← file) n then report "P0201" written
 
 /-- The tokens of an operator between the parts of an expression. -/
 def operator (f : SFile) (n : Nat) : String := Id.run do
@@ -3452,12 +3456,14 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       if toks.size == 2 then
         if f.text last == "from" then
           if let .builtin "prim" "char" := ← nameOf toks[0]! then
+            checkBuiltinArgs n
             args n #[(.val, .int "u32")]
             expect n .char exp
             return .char
         if f.text last == "from_bits" then
           if let .builtin "prim" name := ← nameOf toks[0]! then
             if name == "f32" || name == "f64" then
+              checkBuiltinArgs n
               let r := Ty.float (if name == "f32" then 32 else 64)
               args n #[(.val, .int (if name == "f32" then "u32" else "u64"))]
               expect n r exp
@@ -3720,11 +3726,13 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     | .array .. | .slice _ | .str => true
     | _ => false
   if hasLength && name == "len" && ((f.child n "Args").map (fun a => (f.nodes a).isEmpty)).getD false then
+    checkBuiltinArgs n
     let result := Ty.int "usize"
     expect n result exp
     return result
   if name == "to_bits" then
     if let .float w := ← shallow rt then
+      checkBuiltinArgs n
       args n #[]
       let r := Ty.int (if w == 32 then "u32" else "u64")
       expect n r exp

@@ -2998,10 +2998,9 @@ impl<'a> Emit<'a> {
             },
             // a call of a logic function in run-time code, a lemma's
             // included, is logical code: its value is a term or a proof
-            K::CallExpr | K::MethodCall
-                if self.body.conversion_operands.contains_key(&n.index()) =>
+            K::CallExpr | K::MethodCall if matches!(self.body.builtins.get(&n.index()), Some((op, _)) if *op != crate::BuiltinOp::Length) =>
             {
-                let operand = self.node(self.body.conversion_operands[&n.index()]);
+                let operand = self.node(self.body.builtins[&n.index()].1);
                 t::ExprKind::Cast {
                     value: Box::new(self.value(operand)?),
                     proof: None,
@@ -4693,15 +4692,11 @@ impl<'a> Emit<'a> {
         })
     }
 
-    /// `v.len()` on a built-in array, slice or `str`, which the type
-    /// checker types with no call: its receiver, if `n` is one.
     pub(super) fn builtin_len(&self, n: Node<'a>) -> Option<Node<'a>> {
-        if n.kind() != K::MethodCall || self.body.calls.contains_key(&n.index()) {
+        let &(crate::BuiltinOp::Length, receiver) = self.body.builtins.get(&n.index())? else {
             return None;
-        }
-        crate::check::builtin_len(n, self.text, |recv| {
-            Some(self.view.kind(*self.body.exprs.get(&recv.index())?))
-        })
+        };
+        Some(self.node(receiver))
     }
 
     fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {

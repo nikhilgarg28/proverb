@@ -74,6 +74,13 @@ def sourceFile (items : List Tree) : TFile := Id.run do
     else if name == "Nat" then names := names.insert n (.builtin "logical" name)
     else if let some key := declarations[name]? then names := names.insert n (.item key)
     else if let some binding := bindings[name]? then names := names.insert n (.loc binding "binding")
+  -- The resolver leaves a primitive's associated function for type-directed lookup.
+  for n in [:f.elems.size] do
+    if f.kind n != "PathExpr" then continue
+    let (path, _) := segments f n
+    if path.size == 2 then
+      if let some (.builtin "prim" _) := names[path[0]!]?
+        then names := names.insert path[1]! .member
   return { pkg := "app", path := "main.prvb", standard := false, src := f, names }
 
 def check (label : String) (items : List Tree) (expected : List String)
@@ -185,6 +192,18 @@ def checkDeclaredEvidence : IO Unit := do
 
 def run : IO Unit := do
   checkDeclaredEvidence
+  let supplied := node "GenericArgs" [ty "bool"]
+  for (op, recv, result) in [("len", tok "Str" "\"abc\"", "usize"),
+      ("to_bits", tok "Float" "1.0f32", "u32")] do
+    checkExpr op result (node "MethodCall" [node "Lit" [recv], tok "Ident" op,
+      supplied, node "Args" []]) ["P0201"]
+  for (base, op) in [("char", "from"), ("f32", "from_bits")] do
+    let callee := node "PathExpr" [node "PathSeg" [tok "Ident" base],
+      node "PathSeg" [tok "Ident" op, supplied]]
+    checkExpr op base (node "CallExpr" [callee, node "Args" [lit "42u32"]]) ["P0201"]
+    let onBase := node "PathExpr" [node "PathSeg" [tok "Ident" base, supplied],
+      node "PathSeg" [tok "Ident" op]]
+    checkExpr base base (node "CallExpr" [onBase, node "Args" [lit "42u32"]]) ["P0201"]
   for (op, kind) in [("<", "Lt"), (">", "Gt")] do
     for (count, errors) in [("2", []), ("2u8", []), ("2usize", []), ("2u64", []), ("2i32", ["P0200"])] do
       let shift := node "BinExpr" [lit "1i8", tok kind op, tok kind op, lit count]
