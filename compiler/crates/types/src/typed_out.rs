@@ -3554,12 +3554,23 @@ impl<'a> Emit<'a> {
             ForBody::Built(_) => vec![],
         };
         let pat = self.pattern(pat_node)?;
+        // the variant of std's `Option` that holds a value
+        let Some(some) = self
+            .resolved
+            .world
+            .lang_item("option")
+            .and_then(|id| self.sigs.adts.get(&id))
+            .and_then(|o| o.variants.iter().find(|v| v.payload.len() == 1))
+            .map(|v| v.name.clone())
+        else {
+            return unsupported(n, "a `for` loop without the standard `Option`");
+        };
         let step = t::Link::Let {
             pat: t::Pat {
                 node: t::NodeId(pat_node.index()),
                 ty: item_ty,
                 kind: t::PatKind::Variant {
-                    variant: "Some".into(),
+                    variant: some,
                     fields: vec![pat],
                 },
             },
@@ -5585,22 +5596,12 @@ pub fn emit_adt(
 /// Whether a declaration implements `Drop`.
 /// The `drop` method of a type's `Drop` implementation.
 fn drop_method(sigs: &Sigs, item: ItemId) -> Option<FnId> {
-    sigs.impls_of
-        .get(&item)
-        .into_iter()
-        .flatten()
-        .map(|i| &sigs.impls[i.0 as usize])
-        .filter(|imp| matches!(&imp.interface, Some((_, n)) if n == "Drop"))
-        .flat_map(|imp| imp.methods.iter().copied())
-        .find(|id| sigs.fns[id.0 as usize].name == "drop")
+    // `drop` is the trait's one member
+    sigs.drop_impl(item)?.methods.first().copied()
 }
 
 fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
-    sigs.impls_of
-        .get(&item)
-        .into_iter()
-        .flatten()
-        .any(|i| matches!(&sigs.impls[i.0 as usize].interface, Some((_, n)) if n == "Drop"))
+    sigs.drop_impl(item).is_some()
 }
 
 pub type Export = (u32, Result<t::TypedDecl, Unsupported>);

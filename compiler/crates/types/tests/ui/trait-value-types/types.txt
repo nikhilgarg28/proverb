@@ -422,34 +422,34 @@ std/ops/range.prvb:
   467:12 h: @(..)
   468:17 i: isize
 std/option/option.prvb:
-  12:21 self: Option<T>, held by `&`
-  12:31 r: bool
-  16:21 self: Option<T>, held by `&`
-  16:31 r: bool
-  21:19 self: Option<T>
-  21:29 x: T
-  25:27 x: T
-  29:17 self: Option<T>, held by `&`
-  29:27 r: T
-  33:28 x: T, held by `&`
-  38:20 a: <Option<T> as Model>::M
-  38:29 b: <Option<T> as Model>::M
-  41:18 x: <T as Model>::M
-  41:54 y: <T as Model>::M
-  47:12 self: Option<T>, held by `&`
-  47:18 other: Option<T>, held by `&`
-  47:36 r: bool
-  52:18 a: T, held by `&`
-  52:59 b: T, held by `&`
-  63:21 self: Option<T>, held by `&`
-  63:27 other: Option<T>, held by `&`
-  67:18 a: T, held by `&`
-  67:77 b: T, held by `&`
-  73:13 self: Option<T>, held by `&`
-  73:19 other: Option<T>, held by `&`
-  73:37 r: Ordering
-  78:18 a: T, held by `&`
-  78:71 b: T, held by `&`
+  13:21 self: Option<T>, held by `&`
+  13:31 r: bool
+  17:21 self: Option<T>, held by `&`
+  17:31 r: bool
+  22:19 self: Option<T>
+  22:29 x: T
+  26:27 x: T
+  30:17 self: Option<T>, held by `&`
+  30:27 r: T
+  34:28 x: T, held by `&`
+  39:20 a: <Option<T> as Model>::M
+  39:29 b: <Option<T> as Model>::M
+  42:18 x: <T as Model>::M
+  42:54 y: <T as Model>::M
+  48:12 self: Option<T>, held by `&`
+  48:18 other: Option<T>, held by `&`
+  48:36 r: bool
+  53:18 a: T, held by `&`
+  53:59 b: T, held by `&`
+  64:21 self: Option<T>, held by `&`
+  64:27 other: Option<T>, held by `&`
+  68:18 a: T, held by `&`
+  68:77 b: T, held by `&`
+  74:13 self: Option<T>, held by `&`
+  74:19 other: Option<T>, held by `&`
+  74:37 r: Ordering
+  79:18 a: T, held by `&`
+  79:71 b: T, held by `&`
 std/perm/perm.prvb:
   12:19 a: (), held by `&`
   12:29 b: (), held by `&`

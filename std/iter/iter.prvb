@@ -27,6 +27,7 @@ pub trait Iterator {
         gives(@(Self::step(self, item, final!(self))));
 }
 
+#[attr(Lang { item: "consume" })]
 pub trait Consume {
     type IntoIter: Iterator;
     fn into_iter(self) -> Self::IntoIter;
