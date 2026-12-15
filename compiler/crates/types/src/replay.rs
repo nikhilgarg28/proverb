@@ -688,9 +688,8 @@ pub(crate) fn lists_at(content: Revision) -> Revision {
 /// these revisions.
 pub(crate) fn entry_at(content: Revision, dependencies: Revision) -> Revision {
     let mut hash = Hasher::new();
-    // Both signature and body records changed: inherited generic arity
-    // and the visibility edges for signature openings.
-    hash.update(b"typed entry v2");
+    // Cached bodies retain the selected primitive operation and operand.
+    hash.update(b"typed entry v3");
     hash.update(&content);
     hash.update(&dependencies);
     finish(hash)
@@ -774,7 +773,7 @@ struct CheckedBody {
     calls: Vec<EncodedCall>,
     implementations: Vec<crate::ImplId>,
     call_input_indices: Vec<(u32, Vec<usize>)>,
-    conversion_operands: Vec<(u32, u32)>,
+    builtins: Vec<(u32, (crate::BuiltinOp, u32))>,
     lends: Vec<(u32, u32, Mode)>,
     props: Vec<u32>,
     to_nat: Vec<u32>,
@@ -921,9 +920,9 @@ pub(crate) fn encode_body(
         .into_iter()
         .map(|(&index, inputs)| Some((node(index)?, inputs.clone())))
         .collect::<Option<_>>()?;
-    let conversion_operands = sorted(&body.conversion_operands)
+    let builtins = sorted(&body.builtins)
         .into_iter()
-        .map(|(&call, &arg)| Some((node(call)?, node(arg)?)))
+        .map(|(&call, &(op, arg))| Some((node(call)?, (op, node(arg)?))))
         .collect::<Option<_>>()?;
     let lends = sorted(&body.lends)
         .into_iter()
@@ -1011,7 +1010,7 @@ pub(crate) fn encode_body(
         calls,
         implementations,
         call_input_indices,
-        conversion_operands,
+        builtins,
         lends,
         props,
         to_nat,
@@ -1046,7 +1045,7 @@ pub(crate) fn decode_body(
         locals,
         calls,
         call_input_indices,
-        conversion_operands,
+        builtins,
         lends,
         props,
         to_nat,
@@ -1173,9 +1172,9 @@ pub(crate) fn decode_body(
         .into_iter()
         .map(|(index, inputs)| Some((node(index)?, inputs)))
         .collect::<Option<_>>()?;
-    let conversion_operands = conversion_operands
+    let builtins = builtins
         .into_iter()
-        .map(|(call, arg)| Some((node(call)?, node(arg)?)))
+        .map(|(call, (op, arg))| Some((node(call)?, (op, node(arg)?))))
         .collect::<Option<_>>()?;
     let lends = lends
         .into_iter()
@@ -1205,7 +1204,7 @@ pub(crate) fn decode_body(
         calls,
         implementations,
         call_input_indices,
-        conversion_operands,
+        builtins,
         lends,
         props,
         to_nat,

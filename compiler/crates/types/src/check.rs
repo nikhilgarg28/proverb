@@ -10,7 +10,6 @@ use crate::codes;
 use crate::exposure::Use;
 
 mod by;
-pub(crate) use by::builtin_len;
 pub(crate) mod chain;
 mod patterns;
 mod type_applications;
@@ -303,6 +302,16 @@ pub struct FnResult {
     pub(crate) exposure: Vec<Use>,
 }
 
+/// Primitive operations written as calls. Resolution is complete here:
+/// later stages need neither the method spelling nor another lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum BuiltinOp {
+    Length,
+    CharFrom,
+    FloatFromBits,
+    FloatToBits,
+}
+
 /// The types found in one body, for the stages after this one: of each
 /// expression, by its node in the file's tree, and of each local, by the
 /// token that declares it. A type made for the body alone is in `local`.
@@ -319,8 +328,8 @@ pub struct Body {
     pub implementations: Vec<ImplId>,
     /// Opaque argument positions fixed before unifying the call's result.
     pub call_input_indices: FastMap<u32, Vec<usize>>,
-    /// Built-in conversions, indexed by call with their single operand.
-    pub conversion_operands: FastMap<u32, u32>,
+    /// Primitive operation and operand node, indexed by call.
+    pub builtins: FastMap<u32, (BuiltinOp, u32)>,
     pub lends: FastMap<u32, Lending>,
     /// The expressions of logical code whose `bool` value stands where a
     /// proposition is expected, and is the proposition `b === true`
@@ -572,7 +581,7 @@ struct Fcx<'c, 'r> {
     return_tails: Vec<u32>,
     call_input_indices: FastMap<u32, Vec<usize>>,
     call_output_names: FastMap<u32, Vec<(usize, u32)>>,
-    conversion_operands: FastMap<u32, u32>,
+    builtins: FastMap<u32, (BuiltinOp, u32)>,
     lends: FastMap<u32, Lending>,
     /// where a `bool` stands for a proposition
     props: Vec<u32>,
@@ -858,7 +867,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return_tails: Vec::new(),
             call_input_indices: FastMap::default(),
             call_output_names: FastMap::default(),
-            conversion_operands: FastMap::default(),
+            builtins: FastMap::default(),
             lends: FastMap::default(),
             props: Vec::new(),
             to_nat: Vec::new(),
@@ -3736,7 +3745,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 calls,
                 implementations,
                 call_input_indices: self.call_input_indices,
-                conversion_operands: self.conversion_operands,
+                builtins: self.builtins,
                 lends: self.lends,
                 props: {
                     let mut props = self.props;
@@ -6412,6 +6421,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
         n.child(K::Args).map(exprs).unwrap_or_default()
     }
 
+    fn builtin_call(&mut self, call: Node<'r>, operand: Node<'r>, op: BuiltinOp) {
+        // Neither a primitive type nor its built-in operations are generic.
+        // Inspect only the callee path. A method receiver can itself be a
+        // generic expression, e.g. values<T>().len().
+        let written = if call.kind() == K::MethodCall {
+            written_call_args(call)
+        } else {
+            first_expr(call).and_then(|path| {
+                path.children()
+                    .filter(|s| s.kind() == K::PathSeg)
+                    .find_map(|s| s.child(K::GenericArgs))
+            })
+        };
+        if let Some(written) = written {
+            self.report(Diagnostic::new(
+                codes::WRONG_COUNT,
+                "this operation takes no generic arguments",
+                written.span(),
+                "remove these generic arguments",
+            ));
+        }
+        self.builtins.insert(call.index(), (op, operand.index()));
+    }
+
     fn call(&mut self, n: Node<'r>) -> Ty {
         let expected = self.model_expected.take();
         let any_expected = self.any_expected.take();
@@ -6640,7 +6673,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     let u32_ty = self.mk(Kind::Int(IntTy::U32));
                     self.payload_args(n, &args, &[u32_ty], "`char::from`", None);
                     if let [arg] = args.as_slice() {
-                        self.conversion_operands.insert(n.index(), arg.index());
+                        self.builtin_call(n, *arg, BuiltinOp::CharFrom);
                     }
                     return self.mk(Kind::Char);
                 }
@@ -6656,7 +6689,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     let bits_ty = self.mk(Kind::Int(int));
                     self.payload_args(n, &args, &[bits_ty], "`from_bits`", None);
                     if let [arg] = args.as_slice() {
-                        self.conversion_operands.insert(n.index(), arg.index());
+                        self.builtin_call(n, *arg, BuiltinOp::FloatFromBits);
                     }
                     return self.mk(Kind::Float(width));
                 }
@@ -8265,10 +8298,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let name = name_tok.text(self.text).to_string();
         match self.kind(rty) {
             Kind::Array(..) | Kind::Slice(_) | Kind::Str if name == "len" && args.is_empty() => {
+                self.builtin_call(n, recv, BuiltinOp::Length);
                 self.mk(Kind::Int(IntTy::Usize))
             }
             Kind::Float(w) if name == "to_bits" => {
-                self.conversion_operands.insert(n.index(), recv.index());
+                self.builtin_call(n, recv, BuiltinOp::FloatToBits);
                 self.payload_args(n, &args, &[], "`to_bits`", None);
                 self.mk(Kind::Int(if w == 32 { IntTy::U32 } else { IntTy::U64 }))
             }
