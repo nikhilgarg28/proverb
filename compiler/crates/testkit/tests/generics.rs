@@ -522,6 +522,13 @@ fn steps_and_runtime_calls_transfer_named_and_unnamed_permissions() {
         .replace("let _ # returned = relay<k>() # (own);", "relay<k>();")
         .replace("observe_mut<k>() # (&mut returned);", "observe_mut<k>();");
     accepted(&unnamed);
+    let shared = source.replace(
+        "fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: Alive(k))",
+        "fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: &Alive(k))",
+    );
+    let report = proverb_testkit::litmus::report(&shared);
+    assert!(report.all().any(|d| d.code == "P0224"));
+
     let stale = source.replace("&mut returned", "&mut own");
     let report = proverb_testkit::litmus::report(&stale);
     assert!(report.all().any(|d| d.code == "P0224"));
@@ -643,4 +650,16 @@ fn a_model_capture_requires_a_place_before_elaboration() {
     assert_eq!(error.code, "P0220", "{}", error.rendered);
     assert_eq!(error.line, Some(1));
     assert!(error.message.contains("place"));
+}
+
+#[test]
+fn logical_indices_on_explicit_type_arguments_are_not_dropped() {
+    let report = proverb_testkit::litmus::report(
+        "logic fn identity<A: Logical + Copy>(value: A) -> A { value }\nlogic fn bad(n: Nat) -> Nat { identity<Nat(0)>(n) }",
+    );
+    assert_eq!(report.front_end.len(), 1);
+    let error = &report.front_end[0];
+    assert_eq!(error.code, "P0201", "{}", error.rendered);
+    assert_eq!(error.line, Some(2));
+    assert!(error.message.contains("does not take arguments"));
 }

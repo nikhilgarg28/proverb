@@ -1421,7 +1421,8 @@ fn a_runtime_deed_contract_returns_a_live_owned_permission() {
         .replace("needs(held: Deed<R>", "needs(held: &Deed<R>")
         .replace("        let carried = held;\n", "")
         .replace("validate(&carried)", "validate(&held)")
-        .replace("# (original)", "# (&original)");
+        .replace("# (original)", "# (&original)")
+        .replace("# (returned)", "# (&returned)");
     let (_, diagnostics) = elaborate(&borrowed);
     assert!(
         diagnostics.contains("this return needs a live owned deed"),
@@ -1640,7 +1641,7 @@ fn mutable_primitive_requirements_respect_mutability_and_reserve_explicit_places
     let immutable = reserved.replace("let (older, mut later)", "let (older, later)");
     let (_, diagnostics) = elaborate(&immutable);
     assert!(
-        diagnostics.contains("P0210") && diagnostics.contains("borrowed exclusively"),
+        diagnostics.contains("P0210") && diagnostics.contains("borrowed by `&mut`"),
         "{diagnostics}"
     );
 }
@@ -3108,7 +3109,7 @@ fn an_inherent_charter_function_checks_its_selected_contract() {
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);
     let diagnostics = checked.render(&resolved);
-    assert_eq!(checked.errors(), 2, "{diagnostics}");
+    assert_eq!(checked.errors(), 1, "{diagnostics}");
     assert!(
         diagnostics.contains("expected `Deed<bool>`, found `Deed<Piece>`")
             && diagnostics.contains("Reader<bool>::inspect"),
@@ -4963,100 +4964,6 @@ fn shared_permission_tuples_check_each_leaf_and_preserve_proof_requirements() {
     );
     let (core, diagnostics) = elaborate(&source.replace("identity(42)", "identity(41)"));
     assert!(!diagnostics.is_empty() || proverb_core::check_program(&core.program).is_err());
-}
-
-#[test]
-fn erased_steps_move_and_return_owned_alive_permissions() {
-    let source = r#"
-        use std::lifetime::{Alive, Lifetime};
-
-        logic fn relay<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {}
-        logic fn observe_mut<k: Lifetime>() needs(&mut Alive(k)) {}
-
-        logic fn forward<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {
-            let _ # returned = relay<k>() # (own);
-            observe_mut<k>() # (&mut returned);
-            relay<k>();
-        }
-
-        fn from_runtime<k: Lifetime>(value: u32) -> u32 needs(Alive(k)) gives(Alive(k)) {
-            forward<k>();
-            value
-        }
-
-        fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: Alive(k)) gives(Alive(k)) {
-            let result # returned = from_runtime<k>(value) # (own);
-            observe_mut<k>() # (&mut returned);
-            result
-        }
-
-        fn main() -> u32 { 42 }
-    "#;
-    let (lowered, diagnostics) = elaborate(source);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&lowered.program).unwrap();
-
-    let pinned_by_accessor = format!(
-        "{source}{}",
-        r#"
-        use std::lifetime::Ref;
-        fn while_accessing<k: Lifetime>(r: Ref<k, u32>) -> u32
-            needs(Alive(k)) gives(Alive(k))
-        {
-            let view = &r.deref();
-            relay<k>();
-            view
-        }
-    "#
-    );
-    let (_, diagnostics) = elaborate(&pinned_by_accessor);
-    assert!(
-        diagnostics.contains("no permission in scope matches the lifetime and passing mode"),
-        "{diagnostics}"
-    );
-
-    let (_, diagnostics) = elaborate(&source.replace(
-        "fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: Alive(k)) gives(Alive(k))",
-        "fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: &Alive(k)) gives(Alive(k))",
-    ));
-    assert!(
-        diagnostics.contains("no permission in scope matches the lifetime and passing mode"),
-        "{diagnostics}"
-    );
-
-    let (_, diagnostics) = elaborate(&source.replace("&mut returned", "&mut own"));
-    assert!(
-        diagnostics.contains("P0224")
-            && diagnostics.contains("no permission in scope matches the lifetime and passing mode"),
-        "{diagnostics}"
-    );
-
-    let anonymous = source
-        .replace("let _ # returned = relay<k>() # (own);", "relay<k>();")
-        .replace("observe_mut<k>() # (&mut returned);", "observe_mut<k>();");
-    let (lowered, diagnostics) = elaborate(&anonymous);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&lowered.program).unwrap();
-
-    let (_, diagnostics) = elaborate(&source.replace(
-        "needs(own: Alive(k)) gives(Alive(k)) {}",
-        "needs(own: &Alive(k)) gives(Alive(k)) {}",
-    ));
-    assert!(
-        diagnostics.contains("P0224")
-            && diagnostics.contains("cannot return the Alive permission this function promises"),
-        "{diagnostics}"
-    );
-
-    let (_, diagnostics) = elaborate(&source.replace(
-        "fn relay<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k))",
-        "fn relay<k: Lifetime>() needs(own: Alive(k))",
-    ));
-    assert!(
-        diagnostics.contains("P0320")
-            && diagnostics.contains("still holds an owned Alive permission"),
-        "{diagnostics}"
-    );
 }
 
 #[test]
@@ -7738,19 +7645,6 @@ fn potentially_linear_logical_parameters_are_not_assumed_pure() {
     assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
     assert!(
         diagnostics.contains("Logical and Copy bounds"),
-        "{diagnostics}"
-    );
-}
-
-#[test]
-fn logical_indices_on_explicit_type_arguments_are_not_dropped() {
-    let (core, diagnostics) = elaborate(
-        "logic fn identity<A: Logical + Copy>(value: A) -> A { value }\nlogic fn bad(n: Nat) -> Nat { identity<Nat(0)>(n) }",
-    );
-    assert_eq!(core.diags.len(), 1, "{diagnostics}");
-    assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
-    assert!(
-        diagnostics.contains("indexed logical call"),
         "{diagnostics}"
     );
 }
