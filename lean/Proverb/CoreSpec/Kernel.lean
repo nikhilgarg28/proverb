@@ -1940,6 +1940,8 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
     pure s
   | .setField t _ _ => shapeOf L bound t
   | .record s _ | .variant s _ _ => pure s
+  -- a case into a snapshot type, as a payload write states it
+  | .cases _ _ (.shapeTy s) _ => pure s
   | _ => throw "the type of this term is not a struct's snapshot type"
 
 /-- The index of the variable among the binders: the names of `L` outermost
@@ -2191,6 +2193,8 @@ def partOf : KTm → RProj KTm → KTm
     match (fs.toList.zip vs.toList).find? (·.1.1 == f) with
     | some e => e.2
     | none => .unrepresented s!"no field {f}"
+  -- a field of a value with a field replaced
+  | .setField t g v, .field f => if g == f then v else partOf t (.field f)
   | t, .field f => .field t f
   | _, .elem _ | _, .range _ _ => .unrepresented "an element of a sequence, read by elem"
   | .variant (.enum _ variants) v ys, .payload w =>
@@ -2199,6 +2203,29 @@ def partOf : KTm → RProj KTm → KTm
     | none => .unrepresented "the payload of a variant"
   | _, .payload _ => .unrepresented "the payload of a value whose variant no case has bound"
   | _, .any => .unrepresented "the payload of a trait value"
+
+/-- `t`, a value of the enum shape `s`, with the payload of its variant
+`v` replaced by `g` of it: a case on `t` whose arm for `v` rebuilds `v`
+from the components of `g` of the payload its binders make, and whose
+other arms rebuild their variant unchanged, as `List.modify` replaces an
+element in its list (`core.check.call.part`). -/
+def withPayload (s : Shape) (t : KTm) (v : String) (g : KTm → KTm) : KTm :=
+  match s with
+  | .enum _ variants =>
+    let arm := fun (w : String) (ps : Shape) =>
+      let fs := match ps with
+        | .record _ fs => fs.toList
+        | _ => []
+      let n := fs.length
+      let ys := (List.range n).map fun i => KTm.bound (n - 1 - i)
+      let body :=
+        if w == v then
+          let x := g (.record ps (.ofList ys))
+          KTm.variant s w (.ofList (fs.map fun f => partOf x (.field f.1)))
+        else .variant s w (.ofList ys)
+      fs.foldr (fun f b => .lam (.shapeTy f.2) b) body
+    .cases s t (.shapeTy s) (.ofList (variants.toList.map fun e => arm e.1 e.2))
+  | _ => .unrepresented "a payload of a value that is not an enum"
 
 /-- `usize`'s largest value. -/
 def Program.usizeMax (P : Program) : Nat := 2 ^ P.usize - 1
@@ -2264,7 +2291,12 @@ def logic (P : Program) : Logic KTm KTy where
         seqMk E R (apps (c "List.modify") [E, l, i, f])
           (apps (c "List.modify_keeps") [E, L, l, i, f, seqProof E R t])
       | none => .unrepresented "an element of a value that is not an array or a slice"
-    | _, _, _, _ => .unrepresented "a range or a variant with a part replaced"
+    -- a payload: a case on the value (`withPayload`)
+    | T, t, .payload v, g =>
+      match shapeOfTy P fuel T with
+      | some s@(.enum _ _) => withPayload s t v g
+      | _ => .unrepresented "a payload of a value that is not an enum"
+    | _, _, _, _ => .unrepresented "a range with a part replaced"
   len
     | T@(.slice _), t | T@(.str), t =>
       match seqParts P T with

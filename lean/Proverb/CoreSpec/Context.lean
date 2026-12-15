@@ -273,7 +273,9 @@ structure Logic (Tm LT : Type) where
   part : Tm → RProj Tm → Tm
   /-- A value of the type given with the part at one step of a path, `x`,
   replaced by `f x`: `t{f := f t.f}` at a field, the list with its element
-  at `i` so replaced at an element (`core.check.call.part`). -/
+  at `i` so replaced at an element, and at a payload a case on `t` whose arm
+  for that variant rebuilds it from `f` of its payload and whose other arms
+  rebuild their variant unchanged (`core.check.call.part`). -/
   withPart : CTy Tm LT → Tm → RProj Tm → (Tm → Tm) → Tm
   /-- `len(&p)` of a slice of content `t`: its length, a `usize`
   (`core.check.len`). -/

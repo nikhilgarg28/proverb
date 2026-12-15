@@ -1265,6 +1265,21 @@ fn case_values(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<Equation> {
         let Some(("Eq", _, args)) = spine(&eq) else {
             continue;
         };
+        // `V(xs) = V(ys)`: each written component of the case's binders
+        // `ys` is the other side's
+        if let [
+            _,
+            x @ c::TmTree::Variant { .. },
+            y @ c::TmTree::Variant { .. },
+        ] = args.as_slice()
+        {
+            for e in payload_equations(x, y, &c::TmTree::Var { x: h.clone() }) {
+                if !occurs(&e.call, &e.to) && !out.iter().any(|o| o.call == e.call) {
+                    out.push(e);
+                }
+            }
+            continue;
+        }
         let [ty, x @ c::TmTree::Var { .. }, v @ c::TmTree::Variant { .. }] = args.as_slice() else {
             continue;
         };
@@ -1276,6 +1291,82 @@ fn case_values(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<Equation> {
             to: (*v).clone(),
             ty: (*ty).clone(),
             h: c::TmTree::Var { x: h.clone() },
+        });
+    }
+    out
+}
+
+/// From `h : V(xs) = V(ys)`, written variants of one enum, the equation
+/// `y = x` for each component `y` of `ys` that is a variable and differs
+/// from its `x`: `Eq.rec` along `h` of `Eq.refl x`, at the motive that
+/// states, of a value of variant `V`, that its component is `x`.
+fn payload_equations(x: &c::TmTree, y: &c::TmTree, h: &c::TmTree) -> Vec<Equation> {
+    let (
+        c::TmTree::Variant {
+            s: s @ c::ShapeTree::Enum { variants, .. },
+            v,
+            values: xs,
+        },
+        c::TmTree::Variant {
+            v: w, values: ys, ..
+        },
+    ) = (x, y)
+    else {
+        return vec![];
+    };
+    let Some((_, payload)) = variants.iter().find(|(u, _)| u == v) else {
+        return vec![];
+    };
+    let c::ShapeTree::Record { fields, .. } = payload else {
+        return vec![];
+    };
+    if v != w || fields.len() != xs.len() || xs.len() != ys.len() {
+        return vec![];
+    }
+    let snap = c::TmTree::ShapeTy { s: s.clone() };
+    let n = xs.len() as u32;
+    let mut out = vec![];
+    for (i, ((xi, yi), (_, f))) in xs.iter().zip(ys).zip(fields).enumerate() {
+        if xi == yi || !matches!(yi, c::TmTree::Var { .. }) || has_loose(xi) {
+            continue;
+        }
+        let u = c::TmTree::ShapeTy { s: f.clone() };
+        let arms = variants
+            .iter()
+            .map(|(w, payload)| {
+                let fs = match payload {
+                    c::ShapeTree::Record { fields, .. } => fields.as_slice(),
+                    _ => &[],
+                };
+                let body = if w == v {
+                    c::tree::eq(
+                        u.clone(),
+                        c::TmTree::Bound {
+                            i: n - 1 - i as u32,
+                        },
+                        xi.clone(),
+                    )
+                } else {
+                    konst("True")
+                };
+                fs.iter().rev().fold(body, |body, (_, g)| {
+                    c::tree::lam(c::TmTree::ShapeTy { s: g.clone() }, body)
+                })
+            })
+            .collect();
+        // under the motive's two binders, the value is bound 1
+        let motive = c::TmTree::Cases {
+            s: s.clone(),
+            t: Box::new(c::TmTree::Bound { i: 1 }),
+            r: Box::new(c::TmTree::Sort { u: 0 }),
+            arms,
+        };
+        let refl = apps(c::tree::c("Eq.refl", &[1]), [u.clone(), xi.clone()]);
+        out.push(Equation {
+            call: yi.clone(),
+            to: xi.clone(),
+            ty: u,
+            h: forward(&snap, x, y, h, motive, refl),
         });
     }
     out

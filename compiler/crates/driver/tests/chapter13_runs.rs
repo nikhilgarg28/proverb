@@ -178,6 +178,36 @@ fn mutable_final_spelling_migrations() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// More archived programs in the superseded spelling `final(x)`, each a
+/// write through an enum payload lent out by a `&mut` match, which states
+/// `final!(p)` as a case on `p` (M1-202). Only `final(` is replaced, as for
+/// M1-21; the originals stay in the frozen denominator.
+#[test]
+fn payload_final_spelling_migrations() {
+    let scratch = &Workspace::new().0;
+    let mut count = 0;
+    let mut failures = Vec::new();
+    for line in include_str!("../../testkit/tests/parity/inputs.jsonl").lines() {
+        let (id, stage, _, source) =
+            serde_json::from_str::<(String, String, String, String)>(line).unwrap();
+        let name = match id.as_str() {
+            "011a8eec926d4df6637e" => "accessor-yield-fact",
+            "53714a597f02c5f9f36e" => "payload-binding-edit",
+            "9d7f346f8c8939934610" => "inserted-before-yield",
+            "afaf01cde26cf13f0ad2" => "retain-or-insert",
+            "ff32200f7db8b32b83d5" => "replace-linear-ticket",
+            _ => continue,
+        };
+        assert_eq!(stage, "ok");
+        let current = source.replace("final(", "final!(");
+        assert_ne!(source, current);
+        failures.extend(run_source(name, &current, 42, scratch));
+        count += 1;
+    }
+    assert_eq!(count, 5);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
 /// Frozen generic execution inputs recovered on Chapter 13, unchanged.
 /// Their original tests expected 42 on every backend and profile.
 #[test]
@@ -191,6 +221,7 @@ fn recovered_generic_execution_inputs_return_42() {
         "81bd57340c67d48caebf", // a failed guard keeps outer writes
         "bface17c567001d97e1a", // a winning arm mutates the payload its guard read
         "d624dd9d2c72ddd75ba0", // a generic guarded match runs only its own guard
+        "364c72d82a506f3f254d", // a Copy enum matched by value is copied, M1-202
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
