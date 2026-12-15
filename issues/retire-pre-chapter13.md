@@ -883,3 +883,13 @@ input domain before computing and report failure by a reserved result.
 The same 31 configurations passed local `run.py --validate-only`, including
 24 new boundary checks and all timed checksums. All 12 Python tests
 passed. No compiler rules, timed inputs or expected results changed.
+
+### 2026-12-15, PR #242, name suggestions
+
+M1-59 reduced resolution on the mixed package from 471,837,674 to
+435,619,364 instructions (7.68%) with the same 2,820 diagnostics.
+A trial restricting the dynamic programming table to the edit band
+took 459,233,328 instructions. Kept only the simpler missing-character
+filter. All 15 resolver tests passed. The preceding
+[CI comparison on 63b1cd30d](https://github.com/nikhilgarg28/proverb/actions/runs/49478751480)
+reported +10.32% package and +33.70% types. Remeasure both on CI.

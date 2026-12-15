@@ -484,3 +484,24 @@ fn comparison_derives_do_not_depend_on_file_order() {
     };
     assert_eq!(collect(false), collect(true));
 }
+
+#[test]
+fn spelling_suggestions_count_characters_on_both_sides() {
+    for (candidate, written, suggest) in [
+        ("cat", "cats", false),
+        ("cât", "câts", false),
+        ("câts", "cât", false),
+        ("câts", "câst", true),
+        ("cats", "ctas", true),
+    ] {
+        let source = format!("fn f({candidate}: u32) -> u32 {{ {written} }}");
+        let resolved = resolve(PackageSource::from_example(&source));
+        let rendered = resolved.render();
+        assert_eq!(resolved.errors(), 1, "{rendered}");
+        assert_eq!(
+            rendered.contains(&format!("a name in scope is `{candidate}`")),
+            suggest,
+            "{rendered}"
+        );
+    }
+}
