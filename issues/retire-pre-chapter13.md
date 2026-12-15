@@ -1139,3 +1139,25 @@ four driver acceptance tests, twelve runtime tests, 34 source comparisons,
 14 type decisions and seven typed export tests passed. The three restored
 runnable inputs (8d6aca, dd4c2f, e5a029) each returned 42 on C and
 Cranelift in dev and release. Clippy and the PR scope check passed.
+
+### 2026-12-15, PR #242, owned indexed permission returns
+
+M1-95 through M1-97 cover single owned permission returns and checks on
+written result bindings. A function returning one such value has unit
+runtime result and one explicit output after its declared gives slots.
+The source return expression determines the exact token. Core checks
+its transfer. No new Core rules or trust roots were added. Mixed tuples
+and arbitrary computed permission expressions remain separate gaps.
+
+The 1,459-input replay agrees with the recorded differences. The two
+newly accepted sources 2f3a5f and ba6ef2 raise logical tests to 167/277
+and total owners to 250/426. There are 369/616 unchanged positives,
+247 remaining gaps and 1/1 additional executable. The original Alive
+fixtures have no observable transfer in main. A separate source test
+returns a deed after changing a caller's u32 from 7 to 42. All four
+backend and profile combinations return 42.
+
+The 3b773b773 instruction and correctness jobs passed. Each subsequent
+revision needs its own CI. The local suite covers four driver acceptance
+tests, 13 runtime tests, 36 source tests, 14 type decisions and seven
+typed export tests.
