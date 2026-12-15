@@ -23,6 +23,7 @@ impl<k: Lifetime, T: ?Discard> Model for Ref<k, T> {
 pub struct RefMut<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
 
 // A sealed view of the exclusive Deed stake for this lifetime.
+#[derive(!Discard)]
 pub perm Alive(k: Lifetime);
 
 trusted "Read copies the referent while its lifetime is alive"
