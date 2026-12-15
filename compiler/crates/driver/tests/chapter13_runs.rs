@@ -178,6 +178,28 @@ fn mutable_final_spelling_migrations() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// Frozen generic execution inputs recovered on Chapter 13, unchanged.
+/// Their original tests expected 42 on every backend and profile.
+#[test]
+fn recovered_generic_execution_inputs_return_42() {
+    let recovered = [
+        "00cfc3beedaa1c20e34e", // known variant refutes the other arm, M1-200
+        "14e61e8f1afc67230824", // likewise, through a returned value
+    ];
+    let scratch = &Workspace::new().0;
+    let mut failures = Vec::new();
+    for line in include_str!("../../testkit/tests/parity/inputs.jsonl").lines() {
+        let (id, stage, _, source) =
+            serde_json::from_str::<(String, String, String, String)>(line).unwrap();
+        if !recovered.contains(&id.as_str()) {
+            continue;
+        }
+        assert_eq!(stage, "ok");
+        failures.extend(run_source(&id, &source, 42, scratch));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
 #[test]
 fn failed_guards_preserve_the_linear_enum_and_outer_effects() {
     let scratch = &Workspace::new().0;
