@@ -821,13 +821,14 @@ fn reflexivity(
     let [ty, x, _] = args.as_slice() else {
         return None;
     };
-    if levels != [1] {
-        return None;
-    }
-    let refl = prop(st, &c::tree::eq((*ty).clone(), (*x).clone(), (*x).clone()));
+    let eq = apps(
+        c::tree::c("Eq", levels),
+        [(*ty).clone(), (*x).clone(), (*x).clone()],
+    );
+    let refl = prop(st, &eq);
     let a = prop(st, goal);
     k.conv(st, l, &a, &refl)
-        .then(|| apps(c::tree::c("Eq.refl", &[1]), [(*ty).clone(), (*x).clone()]))
+        .then(|| apps(c::tree::c("Eq.refl", levels), [(*ty).clone(), (*x).clone()]))
 }
 
 /// The equation of an opening, `f(xs) = unfold!(f(xs))` for a fn with a
