@@ -168,11 +168,10 @@ fn final_of_a_mutable_accessor_result_is_known_at_release() {
     }
 }
 
-/// M1-24. Both programs were rejected before logic.unfold.open. The
-/// explicit openings allow conversion, even when ordinary rewrites alone
-/// would visit the calls in the wrong order.
+/// M1-24. An equation alone cannot transport a proof, and a rewrite
+/// already visited is not reapplied to a later rewrite's result.
 #[test]
-fn conversion_requires_the_written_applications() {
+fn an_opening_does_not_install_a_rewrite() {
     let inputs = include_str!("parity/inputs.jsonl")
         .lines()
         .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap());
@@ -198,12 +197,24 @@ fn conversion_requires_the_written_applications() {
             _ => continue,
         };
         assert_eq!(stage, "elab");
-        if let Some(error) = litmus::report(&source).all().next() {
+        let explicit = if id.starts_with("7f242") {
+            source.replace("; _", "; rewrite relation(n) => (n === n) using h; _")
+        } else {
+            let first = changes[0].0;
+            let second = changes[1].0;
+            source.replace(&format!("{first}{second}"), &format!("{second}{first}"))
+        };
+        assert_ne!(source, explicit);
+        if let Some(error) = litmus::report(&explicit).all().next() {
             panic!("{id}: {}", error.rendered);
         }
-        for (original, replacement) in changes {
-            let changed = source.replace(original, replacement);
-            assert_ne!(source, changed);
+        for changed in std::iter::once(source.clone()).chain(changes.into_iter().map(
+            |(original, replacement)| {
+                let changed = source.replace(original, replacement);
+                assert_ne!(source, changed);
+                changed
+            },
+        )) {
             let report = litmus::report(&changed);
             let errors: Vec<_> = report.all().collect();
             assert_eq!(errors.len(), 1, "{changed}");

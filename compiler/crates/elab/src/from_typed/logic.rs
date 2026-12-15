@@ -4802,6 +4802,10 @@ impl Types<'_> {
         {
             return unsupported(from.node, "a rewrite of a proposition along `<==>`");
         }
+        // An opening in a rewrite justifies this step. The continuation
+        // sees the rewritten goal and facts in source order, without
+        // another use of that opening (logic.rewrite.compare).
+        let outer = s.openings.len();
         let ty = self.logical_type(from.node, from.ty)?;
         let t = self.term(from, s)?;
         let u = self.term(to, s)?;
@@ -4809,6 +4813,7 @@ impl Types<'_> {
             Some(p) => self.term(p, s)?,
             None => self.hole(from.node, t_::eq(ty.clone(), t.clone(), u.clone()), "", s)?,
         };
+        s.openings.truncate(outer);
         // the two sides the same where the rewrite stands (a variable the
         // arm of a `match` has made its constructor): nothing to move
         if t == u {
