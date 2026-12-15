@@ -162,6 +162,10 @@ pub struct Env {
     /// snapshot as an indexed place.
     #[serde(default)]
     pub list_get: Option<String>,
+    /// The permission class with structural evidence for roots, proofs,
+    /// deeds and tuples (`perm.fungible.builtin`).
+    #[serde(default)]
+    pub fungible: Option<String>,
     /// Supertraits without arguments bring their own where-bound witnesses.
     #[serde(default)]
     pub simple_supers: LayeredMap<String, Vec<String>>,
@@ -532,6 +536,7 @@ impl Env {
             unreachable_fns: LayeredSet::new(),
             pow_fn: None,
             list_get: None,
+            fungible: None,
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
             bound: LayeredMap::new(),
@@ -657,6 +662,9 @@ impl Env {
                     env.perms.insert(path.to_string());
                 }
                 t::DeclKind::Trait(tr) => {
+                    if d.lang.as_deref() == Some("fungible") {
+                        env.fungible = Some(path.to_string());
+                    }
                     traits.push((d, tr));
                     env.trait_assocs.insert(path.to_string(), tr.assocs.clone());
                 }
@@ -1763,7 +1771,21 @@ fn elaborate_with_reads(
                 None => trivial_interface(1 + tr.type_params.len() + tr.assocs.len()),
             };
             let interface = c::tree::id(st, &interface);
+            let mut assoc_bounds = Vec::new();
+            for a in &tr.assoc_decls {
+                for b in &a.bounds {
+                    // The type solver checks structural permission evidence.
+                    // There is no implementation dictionary to require or
+                    // introduce in Core for such an obligation.
+                    if tys.path(b.r#trait) != MODEL
+                        && env.fungible.as_deref() != Some(d.path_of(b.r#trait))
+                    {
+                        assoc_bounds.push((a.name.clone(), tys.bound(st, d.node, b)?));
+                    }
+                }
+            }
             let trait_decl = c::TraitDecl {
+                assoc_bounds,
                 supers,
                 name: bound.clone().unwrap_or(name),
                 interface,

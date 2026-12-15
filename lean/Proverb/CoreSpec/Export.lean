@@ -203,12 +203,16 @@ deriving instance ToJson, FromJson for KTy, OwnModel, StructDecl, TraitDecl, Imp
 
 instance (priority := high) : ToJson TraitDecl where
   toJson t := match instToJsonTraitDecl.toJson t with
-    | .obj kvs => .obj (if t.maybeLinearAssocs.isEmpty then kvs.erase "maybeLinearAssocs" else kvs)
+    | .obj kvs =>
+      let kvs := if t.maybeLinearAssocs.isEmpty then kvs.erase "maybeLinearAssocs" else kvs
+      .obj (if t.assocBounds.isEmpty then kvs.erase "assocBounds" else kvs)
     | j => j
 
 instance (priority := high) : FromJson TraitDecl where
   fromJson? j := match j with
-    | .obj kvs => instFromJsonTraitDecl.fromJson?
+    | .obj kvs =>
+      let kvs := if kvs.contains "assocBounds" then kvs else kvs.insert "assocBounds" (.arr #[])
+      instFromJsonTraitDecl.fromJson?
         (.obj (if kvs.contains "maybeLinearAssocs" then kvs else kvs.insert "maybeLinearAssocs" (.arr #[])))
     | _ => instFromJsonTraitDecl.fromJson? j
 

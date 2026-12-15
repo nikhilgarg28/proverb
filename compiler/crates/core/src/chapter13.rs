@@ -1244,6 +1244,9 @@ pub struct TraitDecl {
     /// Associated types explicitly declared `?Discard` (`gen.assoc.discard`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub maybe_linear_assocs: Vec<String>,
+    /// Bounds required of an associated type, over Self and the trait parameters.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub assoc_bounds: Vec<(String, Bound)>,
     /// `trait I: I' + ..`: its supertraits, which every implementer also
     /// implements and every bound `a: I` brings (`core.check.trait`).
     #[serde(default)]

@@ -419,6 +419,10 @@ fn generic_assertions_require_an_explicit_abort_grant() {
             include_str!("migrations/self-member.prvb"),
         ),
         (
+            "9395785dac07998f25d1",
+            include_str!("migrations/normalized-bounds.prvb"),
+        ),
+        (
             "d19e482ac8f8a418319e",
             include_str!("migrations/abstract-model.prvb"),
         ),

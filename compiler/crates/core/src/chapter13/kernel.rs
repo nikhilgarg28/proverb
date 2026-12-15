@@ -1480,6 +1480,34 @@ impl<'p> Impls<'p, '_> {
                             })
                         })
                 }),
+                Ty::Assoc {
+                    r#trait,
+                    name,
+                    args: ts,
+                    indices,
+                } if indices.is_empty() && matches!(ts.first(), Some(Ty::Param { .. })) => {
+                    let recv = &ts[0];
+                    let js = &ts[1..];
+                    self.program
+                        .traits
+                        .iter()
+                        .find(|tr| tr.name == *r#trait)
+                        .is_some_and(|tr| {
+                            tr.indices.is_empty()
+                                && tr.params.len() == js.len()
+                                && self.implements_at(st, recv, r#trait, js, Some(&[]))
+                                && self
+                                    .assoc_requirements(st, tr, name, recv, js, &[])
+                                    .iter()
+                                    .any(|b| {
+                                        self.closure_at(st, t, b).iter().any(|c| {
+                                            c.r#trait == i
+                                                && c.args == args
+                                                && idx.is_none_or(|idx| c.indices == idx)
+                                        })
+                                    })
+                        })
+                }
                 _ => {
                     let ts: Vec<Ty> = std::iter::once(t.clone())
                         .chain(args.iter().cloned())
@@ -1545,6 +1573,37 @@ impl<'p> Impls<'p, '_> {
             seen.push(c);
         }
         seen
+    }
+
+    /// Instantiate the declared requirements at the same receiver at a
+    /// projection and at an implementation (`Kernel.assocRequirements`).
+    pub(super) fn assoc_requirements(
+        &self,
+        st: &mut Store,
+        tr: &super::TraitDecl,
+        name: &str,
+        recv: &Ty,
+        args: &[Ty],
+        indices: &[Tm],
+    ) -> Vec<Bound> {
+        if tr.assoc_bounds.is_empty() {
+            return vec![];
+        }
+        let mut sigma = vec![("Self".to_string(), recv.clone())];
+        sigma.extend(tr.params.iter().cloned().zip(args.iter().cloned()));
+        let iota = index_names(&tr.indices, indices);
+        tr.assoc_bounds
+            .iter()
+            .filter(|(n, _)| n == name)
+            .map(|(_, b)| {
+                let mut b = b.subst(&sigma);
+                for a in &mut b.args {
+                    *a = self.norm_ty(st, a);
+                }
+                b.indices = b.indices.iter().map(|x| x.subst(st, &iota)).collect();
+                b
+            })
+            .collect()
     }
 
     /// [`Impls::closure_at`] by types alone, for erasure: indices are
