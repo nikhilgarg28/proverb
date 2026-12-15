@@ -225,6 +225,7 @@ fn recovered_generic_execution_inputs_return_42() {
         "2ebb3829f6d9f874e116", // an accessor call does not hold a copied index, M1-601
         "61ac92ccb1378a8e4bfe", // a trait law called through a bound, M1-603
         "99cff356d57b716dca24", // likewise, its fact meets a call's requirement
+        "6cb6cc1215386998dfcf", // an impl method renames its own type parameter, M1-604
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
