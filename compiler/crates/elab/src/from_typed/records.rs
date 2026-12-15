@@ -12,6 +12,92 @@ impl Types<'_> {
     }
 }
 
+impl Types<'_> {
+    /// A record holding permissions (`perm R { .. }`).
+    pub(super) fn is_record(&self, ty: t::TyId) -> bool {
+        matches!(self.d.ty(ty), t::Ty::Adt { path, .. }
+            if self.env.structs.get(self.d.path_of(*path)).is_some_and(|s| s.permissions))
+    }
+
+    /// A record declared `!Discard`: taken apart only by consuming it.
+    pub(super) fn linear_record(&self, ty: t::TyId) -> bool {
+        matches!(self.d.ty(ty), t::Ty::Adt { path, .. } if {
+            let path = self.d.path_of(*path);
+            self.env.adts.0.iter().any(|d| d.name == path && d.linear)
+        })
+    }
+
+    /// A linear value a step would leave behind (`values.linear`).
+    pub(super) fn unconsumed_linear(&self, node: t::NodeId) -> Unsupported {
+        Unsupported {
+            node,
+            construct: "an unconsumed linear value".into(),
+            diagnostic: Some(SourceError {
+                file: self.d.file,
+                code: crate::codes::UNCONSUMED_LINEAR.0,
+                message: SourceMessage::Plain("a linear value would be discarded here"),
+                help: "Move the value into a consuming call or explicitly take it apart before leaving this scope.".into(),
+            }),
+            internal: false,
+            file: None,
+        }
+    }
+
+    /// The fields of the permission record type `ty` as a signature's
+    /// entries, flattened (`x.f` each, in declaration order): each
+    /// field's type at the record's type arguments' models, its indices,
+    /// and its earlier siblings `x.g`. None for any other type. A record
+    /// with a run-time field has no flattened form.
+    pub(super) fn record_fields(
+        &self,
+        st: &mut Store,
+        node: t::NodeId,
+        ty: t::TyId,
+        x: &str,
+        s: &mut logic::Scope,
+    ) -> R<Option<Vec<(String, c::LogicalTy)>>> {
+        let t::Ty::Adt {
+            path,
+            args,
+            indices,
+        } = self.d.ty(ty)
+        else {
+            return Ok(None);
+        };
+        let path = self.d.path_of(*path);
+        if !self.env.structs.get(path).is_some_and(|s| s.permissions) {
+            return Ok(None);
+        }
+        let Some(decl) = self.env.adts.0.iter().find(|d| d.name == path) else {
+            return unsupported(node, "a permission record without a declaration");
+        };
+        let mut sigma = vec![];
+        for (q, &a) in decl.type_params.iter().zip(args) {
+            sigma.push((q.name.clone(), self.ty(st, node, a)?));
+        }
+        let mut at = vec![];
+        for (i, &term) in decl.indices.iter().zip(indices) {
+            let t = self.term(self.d.term(term), s)?;
+            at.push((i.clone(), c::tree::id(st, &t)));
+        }
+        let mut siblings = self.field_terms(node, ty)?;
+        let mut out = vec![];
+        for (f, u) in &decl.fields {
+            let c::Ty::Logical { ty } = u.subst(st, &sigma, &at) else {
+                return unsupported(
+                    node,
+                    "a record with a run-time field in a logical signature",
+                );
+            };
+            let ty = steps::subst_logical(st, &ty, &siblings);
+            let name = format!("{x}.{f}");
+            siblings.push((f.clone(), c::TmTree::Var { x: name.clone() }));
+            out.push((name, ty));
+        }
+        Ok(Some(out))
+    }
+}
+
 impl Body<'_> {
     pub(super) fn holds_permissions(&self, ty: t::TyId) -> bool {
         let t::Ty::Adt { path, .. } = self.tys.d.ty(ty) else {
@@ -173,6 +259,115 @@ impl Body<'_> {
         Ok(())
     }
 
+    /// The record `e` moves, taken apart into its fields: its logical
+    /// fields read before it is opened, its permissions taken.
+    pub(super) fn unpack_record(&mut self, e: &t::Expr) -> R<Vec<(String, steps::Field)>> {
+        let node = e.node;
+        let Some(local) = steps::read_local(e) else {
+            return unsupported(node, "a permission record other than a local");
+        };
+        let x = self.local(local);
+        // a local's own type: a step may have given it indices its
+        // binding does not write
+        let ty = match self.owned.get(&x) {
+            Some(ty) => ty.clone(),
+            None => self.ty(e)?,
+        };
+        // moved whole first, so Core checks it is still there to move
+        let src = c::Place::Loc { x };
+        self.moved(node, &src)?;
+        let tmp = self.temp(ty.clone());
+        let p = c::Place::Loc { x: tmp };
+        self.write_at(
+            node,
+            p.clone(),
+            c::RVal::Use {
+                o: c::Operand::Move { p: src },
+            },
+        );
+        let Some(snapshot) = self.place_snapshot(&p) else {
+            return unsupported(node, "a record without a snapshot");
+        };
+        let declared = self.fields_of(&ty)?;
+        let mut siblings = self.tys.field_terms(node, e.ty)?;
+        let mut out = vec![];
+        let mut perms = vec![];
+        for (f, ty) in declared {
+            let c::Ty::Logical { ty } = ty else {
+                return unsupported(
+                    node,
+                    "a record with a run-time field in a logical signature",
+                );
+            };
+            let ty = steps::subst_logical(self.st, &ty, &siblings);
+            if matches!(ty, c::LogicalTy::Perm { .. } | c::LogicalTy::Root { .. }) {
+                perms.push((out.len(), f.clone(), ty));
+                out.push((f, steps::Field::Term(c::TmTree::Sort { u: 0 })));
+                continue;
+            }
+            let field = c::TmTree::Field {
+                t: Box::new(snapshot.clone()),
+                f: f.clone(),
+            };
+            let x = self.fresh(&f);
+            let value = self.id(&field);
+            self.push(Frame::LetE {
+                x: x.clone(),
+                ty,
+                value,
+            });
+            let var = c::TmTree::Var { x };
+            siblings.push((f.clone(), var.clone()));
+            out.push((f, steps::Field::Term(var)));
+        }
+        self.open_value(node, p.clone(), e.ty)?;
+        for (i, f, ty) in perms {
+            let src = c::Place::Field {
+                p: Box::new(p.clone()),
+                f: f.clone(),
+            };
+            self.moved(node, &src)?;
+            let k = self.fresh(&f);
+            self.push(Frame::Take {
+                p: src,
+                k: k.clone(),
+            });
+            out[i].1 = steps::Field::Perm { k, ty };
+        }
+        Ok(out)
+    }
+
+    /// The record a step gave, flattened, built into its binding.
+    pub(super) fn pack_record(&mut self, node: t::NodeId, bundle: steps::Bundle) -> R<()> {
+        let x = self.local(bundle.local);
+        // the type a step gave it, where its binding writes no indices
+        let written = self.locals[bundle.local.0 as usize].ty;
+        let ty = match (&bundle.ty, self.tys.d.ty(written)) {
+            (Some(ty), t::Ty::Adt { indices, .. }) if indices.is_empty() => ty.clone(),
+            _ => self.tys.ty(self.st, node, written)?,
+        };
+        self.declare(x.clone(), ty);
+        let p = c::Place::Loc { x };
+        self.push(Frame::Unpack { p: p.clone() });
+        let mut terms = vec![];
+        for (f, field) in bundle.fields {
+            let target = c::Place::Field {
+                p: Box::new(p.clone()),
+                f,
+            };
+            match field {
+                steps::Field::Perm { k, .. } => self.push(Frame::Put { p: target, k }),
+                steps::Field::Term(t) => terms.push((target, t)),
+            }
+        }
+        for (target, t) in terms {
+            let value = self.id(&t);
+            self.write_at(node, target, c::RVal::Term { value });
+        }
+        self.push(Frame::Pack { p });
+        Ok(())
+    }
+
     pub(super) fn construct_record(
         &mut self,
         e: &t::Expr,
@@ -223,7 +418,12 @@ impl Body<'_> {
     }
 
     pub(super) fn destruct_record(&mut self, col: Col<'_>, fields: &[(String, t::Pat)]) -> R<()> {
-        let ty = self.tys.ty(self.st, col.pat.node, col.ty)?;
+        // a local's own type: a step may have given it indices its
+        // binding does not write
+        let ty = match &col.place {
+            c::Place::Loc { x } if let Some(ty) = self.owned.get(x) => ty.clone(),
+            _ => self.tys.ty(self.st, col.pat.node, col.ty)?,
+        };
         let declared = self.fields_of(&ty)?;
         let Some(snapshot) = self.place_snapshot(&col.place) else {
             return unsupported(col.pat.node, "a record without a snapshot");

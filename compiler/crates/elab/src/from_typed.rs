@@ -858,20 +858,6 @@ impl Env {
             }
         };
         collect_witnesses(&mut env);
-        // What a call of each permission step passes.
-        for (d, f) in steps {
-            let path = d.path_of(d.path).to_string();
-            let callee = f
-                .attrs
-                .lang
-                .as_deref()
-                .and_then(bound_name)
-                .unwrap_or_else(|| path.clone());
-            let names = signature_names(f);
-            if let Ok(step) = (Types::new(&env, d)).step(st, f, &names, callee) {
-                env.steps.insert(path, step);
-            }
-        }
         for (&path, &(d, f)) in &inputs.contracts {
             if let Ok(Some(contract)) = contracts::Contract::collect(&env, d, f) {
                 env.indexed_contracts.insert(path.to_string(), contract);
@@ -984,6 +970,21 @@ impl Env {
         // Only unresolved witnesses can depend on the receiver's field
         // shapes. Retry them with the newly available aggregate layouts.
         collect_witnesses(&mut env);
+        // What a call of each permission step passes, a record it takes
+        // or gives flattened along its fields' declared layout.
+        for (d, f) in steps {
+            let path = d.path_of(d.path).to_string();
+            let callee = f
+                .attrs
+                .lang
+                .as_deref()
+                .and_then(bound_name)
+                .unwrap_or_else(|| path.clone());
+            let names = signature_names(f);
+            if let Ok(step) = (Types::new(&env, d)).step(st, f, &names, callee) {
+                env.steps.insert(path, step);
+            }
+        }
         // A logic fn that does not lower keeps none, and its own
         // elaboration reports why. A logic fn is lowered after the logic
         // fns its declaration names, so a call meets the callee's
@@ -3835,8 +3836,39 @@ impl Types<'_> {
         }
         let mut needs: Vec<Need> = vec![];
         let mut slots: BTreeMap<t::LocalId, steps::Slot> = BTreeMap::new();
+        // generics a record's fields bring: kept though nothing names them
+        let mut fields_kept: Vec<String> = vec![];
         for p in &values {
             let mut s = logic::Scope::new(&logical, &modeled, names);
+            let x = names[p.local.0 as usize].clone();
+            if let Some(fields) = self.record_fields(st, node, p.ty, &x, &mut s)? {
+                if p.mode != t::Mode::Val {
+                    return unsupported(node, "a permission step borrowing a record");
+                }
+                let mut slot = vec![];
+                for (name, ty) in fields {
+                    let field = name[x.len() + 1..].to_string();
+                    let Some(entry) = logic::Entry::of(st, &ty) else {
+                        return unsupported(node, "a record field of this type in a signature");
+                    };
+                    if matches!(ty, c::LogicalTy::Perm { .. } | c::LogicalTy::Root { .. }) {
+                        slot.push((field, steps::Slot::Need(needs.len())));
+                        needs.push(Need {
+                            name,
+                            mode: c::Mode::Val,
+                            ty: entry,
+                            perm: true,
+                        });
+                    } else {
+                        slot.push((field, steps::Slot::Generic(Some(name.clone()))));
+                        fields_kept.push(name.clone());
+                        generic.push((name, entry));
+                        from.push(Gen::Param);
+                    }
+                }
+                slots.insert(p.local, steps::Slot::Record(slot));
+                continue;
+            }
             // a step's value over a type parameter is a logical value at
             // its model, as any other value of the step is
             let (ty, perm) = match self.entry_type(node, p.ty, &mut s)? {
@@ -3895,17 +3927,51 @@ impl Types<'_> {
             None => f.result_parts.clone(),
         };
         let mut gives = vec![];
+        let mut part_fields = vec![];
         let mut in_scope = logical.clone();
+        let mut give = |this: &Self,
+                        st: &mut Store,
+                        gives: &mut Vec<(String, logic::Entry)>,
+                        x: String,
+                        ty: t::TyId,
+                        s: &mut logic::Scope|
+         -> R<()> {
+            if let Some(fields) = this.record_fields(st, node, ty, &x, s)? {
+                let mut named = vec![];
+                for (name, ty) in fields {
+                    let Some(entry) = logic::Entry::of(st, &ty) else {
+                        return unsupported(node, "a record field of this type in a signature");
+                    };
+                    named.push(name[x.len() + 1..].to_string());
+                    gives.push((name, entry));
+                }
+                part_fields.push(Some(steps::RecordPart {
+                    fields: named,
+                    ty: this.ty(st, node, ty)?,
+                    type_params: f.type_params.iter().map(|q| q.name.clone()).collect(),
+                }));
+                return Ok(());
+            }
+            gives.push((x, this.entry_type(node, ty, s)?.0));
+            part_fields.push(None);
+            Ok(())
+        };
         for l in &parts {
             let mut s = logic::Scope::new(&in_scope, &modeled, names);
-            let ty = self.entry_type(node, f.locals[l.0 as usize].ty, &mut s)?.0;
-            gives.push((names[l.0 as usize].clone(), ty));
+            let ty = f.locals[l.0 as usize].ty;
+            give(
+                self,
+                st,
+                &mut gives,
+                names[l.0 as usize].clone(),
+                ty,
+                &mut s,
+            )?;
             in_scope.push(*l);
         }
         if parts.is_empty() && !matches!(self.d.ty(f.ret), t::Ty::Tuple(ts) if ts.is_empty()) {
             let mut s = logic::Scope::new(&logical, &modeled, names);
-            let ty = self.entry_type(node, f.ret, &mut s)?.0;
-            gives.push(("result".into(), ty));
+            give(self, st, &mut gives, "result".into(), f.ret, &mut s)?;
         }
         for g in &f.gives {
             let mut s = logic::Scope::new(&in_scope, &modeled, names);
@@ -3929,7 +3995,10 @@ impl Types<'_> {
                 || needs.iter().any(|n| lt(&n.ty))
                 || gives.iter().any(|(_, t)| lt(t))
         };
-        let keep: Vec<bool> = generic.iter().map(|(x, _)| named(x)).collect();
+        let keep: Vec<bool> = generic
+            .iter()
+            .map(|(x, _)| fields_kept.contains(x) || named(x))
+            .collect();
         let kept: Vec<(String, c::LogicalTy)> = generic
             .iter()
             .zip(&keep)
@@ -3961,6 +4030,7 @@ impl Types<'_> {
                     steps::Slot::Generic(Some(x.clone()))
                 }
                 Some(steps::Slot::Need(i)) => steps::Slot::Need(*i),
+                Some(steps::Slot::Record(fields)) => steps::Slot::Record(fields.clone()),
                 _ => steps::Slot::Generic(None),
             })
             .collect();
@@ -3970,6 +4040,7 @@ impl Types<'_> {
             type_slots,
             from,
             params,
+            parts: part_fields,
             sig: c::FnSig {
                 type_params,
                 generic: kept,
@@ -12042,13 +12113,17 @@ impl<'a> Body<'a> {
     /// struct is destructed, which consumes it (`core.check.destruct`);
     /// any other is opened.
     fn open_product(&mut self, col: &Col) -> R<()> {
-        let at = mem::replace(&mut self.at, col.pat.node);
-        let p = col.place.clone();
-        if self.linear_struct(&col.ty) {
+        self.open_value(col.pat.node, col.place.clone(), col.ty)
+    }
+
+    /// Open the product value at `p`, of type `ty`, to take it apart.
+    fn open_value(&mut self, node: t::NodeId, p: c::Place, ty: t::TyId) -> R<()> {
+        let at = mem::replace(&mut self.at, node);
+        if self.linear_struct(&ty) {
             let c::Place::Loc { x } = &p else {
                 self.at = at;
                 return unsupported(
-                    col.pat.node,
+                    node,
                     "taking apart a `!Discard` struct inside another value",
                 );
             };
