@@ -52,7 +52,66 @@ impl Body<'_> {
         ));
     }
 
+    /// Resolve a borrowed permission in place. Core checks the field
+    /// against its actual siblings and retains ownership in the record.
+    pub(super) fn permission_place(&mut self, e: &t::Expr) -> R<Option<(c::Place, c::LogicalTy)>> {
+        use t::ExprKind as K;
+        match &e.kind {
+            K::Use { place, .. } | K::Borrow { place, .. } => self.permission_place(place),
+            K::Local(l) => Ok(self
+                .aliases
+                .get(l)
+                .cloned()
+                .zip(self.permission_aliases.get(l).cloned())),
+            K::Field { base, field } if self.tys.is_permission(e.ty) => {
+                if !matches!(base.kind, K::Local(_)) {
+                    return unsupported(base.node, "a borrowed permission in a computed record");
+                }
+                let p = self.place(base)?;
+                let Some(snapshot) = self.place_snapshot(&p) else {
+                    return unsupported(e.node, "a borrowed record without a snapshot");
+                };
+                let ty = self.ty(base)?;
+                let mut terms = self.tys.field_terms(e.node, base.ty)?;
+                for (f, ty) in self.fields_of(&ty)? {
+                    if f == *field {
+                        let c::Ty::Logical { ty } = ty else {
+                            return unsupported(e.node, "a non-logical permission field");
+                        };
+                        let ty = steps::subst_logical(self.st, &ty, &terms);
+                        return Ok(Some((c::Place::Field { p: Box::new(p), f }, ty)));
+                    }
+                    let value = c::TmTree::Field {
+                        t: Box::new(snapshot.clone()),
+                        f: f.clone(),
+                    };
+                    terms.push((f, value));
+                }
+                unsupported(e.node, "an undeclared permission field")
+            }
+            _ => Ok(None),
+        }
+    }
+
     pub(super) fn bind_permission(&mut self, pat: &t::Pat, e: &t::Expr) -> R<()> {
+        if let t::PatKind::Bind {
+            local,
+            mode: t::BindMode::ByRef,
+            sub: None,
+        } = pat.kind
+            && let Some((p, ty)) = self.permission_place(e)?
+        {
+            self.tys.check_permission_binding(
+                self.st,
+                &self.locals[local.0 as usize],
+                &ty,
+                &mut logic::Scope::new(&self.contract, &[], &self.names),
+            )?;
+            let x = self.hold_path(local, p, false);
+            self.holds.push(x);
+            self.permission_aliases.insert(local, ty);
+            return Ok(());
+        }
         let t::PatKind::Bind {
             local,
             mode: t::BindMode::ByValue,

@@ -52,8 +52,8 @@ impl Types<'_> {
                     diagnostic: Some(SourceError {
                         file: self.d.file,
                         code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                        message: SourceMessage::Plain("the returned permission does not match its binding"),
-                        help: "Check the permission type and its indices against the value returned by the call.".into(),
+                        message: SourceMessage::Plain("the permission does not match its binding"),
+                        help: "Check the permission type and its indices against the value being bound.".into(),
                     }),
                 });
             }
