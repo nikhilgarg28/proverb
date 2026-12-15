@@ -1624,3 +1624,92 @@ fn associated_permission_bounds_follow_a_renamed_fungible_trait() {
         assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
     }
 }
+
+#[test]
+fn primitive_operations_reject_generic_arguments() {
+    for (args, expected) in [("", 0), ("<bool>", 6)] {
+        let source = format!(
+            "
+            fn size(xs: &[u32]) -> usize {{ xs.len{args}() }}
+            fn bits(x: f32) -> u32 {{ x.to_bits{args}() }}
+            fn float(x: u32) -> f32 {{ f32::from_bits{args}(x) }}
+            fn float_base(x: u32) -> f32 {{ f32{args}::from_bits(x) }}
+            fn letter_base(x: u32) -> char {{ char{args}::from(x) }}
+            fn letter(x: u32) -> char {{ char::from{args}(x) }}"
+        );
+        let resolved = resolve(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        for checked in [check(&resolved, 1), check_with_locals(&resolved, 4)] {
+            let rendered = checked.render(&resolved);
+            assert_eq!(checked.errors(), expected, "{rendered}");
+            let wrong = checked
+                .files
+                .iter()
+                .flat_map(|file| &file.diags)
+                .filter(|d| d.code == codes::WRONG_COUNT)
+                .count();
+            assert_eq!(wrong, expected, "{rendered}");
+        }
+    }
+}
+
+#[test]
+fn replay_relocates_primitive_calls_and_their_operands() {
+    use proverb_types::BuiltinOp;
+    let (std, types) = prefix();
+    let cache = Memory::default();
+    let mut previous = None;
+    for (workers, extra) in [(1, ""), (4, "fn extra() {}")] {
+        let source = format!(
+            "{extra}
+            fn count(xs: &[u32]) -> usize {{ xs.len() }}
+            fn roundtrip(x: u32) -> u32 {{ f32::from_bits(x).to_bits() }}
+            fn letter(code: u32) -> char {{ char::from(code) }}"
+        );
+        let sources = PackageSource::from_example(&source);
+        let parsed = parse_all(&sources, workers);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, workers);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let (checked, reuse) = proverb_types::check_with_cache(
+            &resolved,
+            workers,
+            proverb_target::Target::host(),
+            &cache,
+            true,
+            Some(types),
+        );
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
+        let file = resolved.world.files.last().unwrap();
+        let mut found = Vec::new();
+        for body in checked.bodies.iter().flatten() {
+            for (&call, &(op, operand)) in &body.builtins {
+                let text = |index| file.parsed.tree.node(index).text(&file.text);
+                found.push((call, op, text(call), text(operand)));
+            }
+        }
+        found.sort_by_key(|entry| entry.0);
+        let calls: Vec<_> = found
+            .iter()
+            .map(|&(_, op, call, operand)| (op, call, operand))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                (BuiltinOp::Length, "xs.len()", "xs"),
+                (
+                    BuiltinOp::FloatToBits,
+                    "f32::from_bits(x).to_bits()",
+                    "f32::from_bits(x)"
+                ),
+                (BuiltinOp::FloatFromBits, "f32::from_bits(x)", "x"),
+                (BuiltinOp::CharFrom, "char::from(code)", "code"),
+            ]
+        );
+        if let Some(old) = previous {
+            assert!(reuse.bodies.reused >= 3);
+            assert_ne!(old, found[0].0);
+        }
+        previous = Some(found[0].0);
+    }
+}
