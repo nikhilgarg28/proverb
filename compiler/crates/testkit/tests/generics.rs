@@ -615,3 +615,20 @@ fn permission_cycles_through_a_trait_member_report_the_source_helper() {
     assert!(error.message.contains("cycle"), "{}", error.rendered);
     assert!(error.line.is_some(), "{}", error.rendered);
 }
+
+#[test]
+fn owned_alive_must_be_consumed_or_returned_but_a_loan_can_end() {
+    for kind in ["fn", "logic fn"] {
+        let source = format!(
+            "use std::lifetime::{{Alive, Lifetime}};\n\
+             {kind} relay<k: Lifetime>() needs(owned: Alive(k)) {{}}"
+        );
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.core.expect("an owned Alive left at return");
+        assert_eq!(error.code, "P0311", "{}", error.rendered);
+        assert_eq!(error.line, Some(2), "{}", error.rendered);
+
+        accepted(&source.replace("owned: Alive", "owned: &Alive"));
+        accepted(&source.replace(" {}", " gives(Alive(k)) {}"));
+    }
+}

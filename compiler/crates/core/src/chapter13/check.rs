@@ -2137,6 +2137,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         need!(
             self.no_linear(&s2),
             Rule::CheckReturn,
+            Cause::NoDrop,
             "a linear permission is left in L at a jump"
         );
         let d = Self::differing(&sig.listed, s, &sig.base)?;
@@ -3125,6 +3126,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         need!(
             self.no_linear(&s2),
             Rule::CheckReturn,
+            Cause::NoDrop,
             "a linear permission is left in L"
         );
         Ok(())
