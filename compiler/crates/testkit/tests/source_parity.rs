@@ -1491,3 +1491,53 @@ impl Provider for bool { type Token = Abort; }
     );
     expect_source_error(&unrelated, "P0225");
 }
+
+#[test]
+fn named_logical_functions_must_match_the_arrow_without_hidden_obligations() {
+    let program = |item: &str| {
+        format!(
+            r#"
+logic fn apply(f: Nat -> Nat, n: Nat) -> Nat {{ f(n) }}
+{item}
+logic fn invoke(n: Nat) -> Nat {{ apply(ident, n) }}
+"#
+        )
+    };
+    for item in [
+        "logic fn ident(n: Nat) -> Nat { n }",
+        "logic fn ident<A: Logical + Copy>(n: A) -> A { n }",
+    ] {
+        if let Some(error) = litmus::report(&program(item)).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
+    for item in [
+        "fn ident(n: u32) -> u32 { n }",
+        "logic fn ident(n: Nat) -> bool { true }",
+        "logic fn ident(n: Nat) -> Nat needs(h: @(n === n)) { n }",
+    ] {
+        expect_source_error(&program(item), "P0200");
+    }
+    expect_source_error(
+        &program("").replace("apply(ident,", "apply(invoke,"),
+        "P0200",
+    );
+}
+
+#[test]
+fn an_immediately_returned_branch_result_checks_every_edge() {
+    let source = r#"
+fn identity(n: u32, c: bool) -> (r: u32) gives(@(r === n)) {
+    let answer = if c { n } else { n };
+    answer
+}
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    expect_source_error(&source.replace("else { n }", "else { 7 }"), "P0312");
+    let changed = source
+        .replace("let answer", "let mut answer")
+        .replace(";\n    answer", ";\n    answer = 7; answer");
+    expect_source_error(&changed, "P0312");
+}

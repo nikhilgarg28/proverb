@@ -329,7 +329,7 @@ fn match_under(
 }
 
 /// The local an expression names, read in place or moved out.
-fn named_local(a: &t::Expr) -> Option<t::LocalId> {
+pub(super) fn named_local(a: &t::Expr) -> Option<t::LocalId> {
     match &a.kind {
         t::ExprKind::Local(x) => Some(*x),
         t::ExprKind::Use { place, .. } => match &place.kind {
@@ -2656,6 +2656,11 @@ impl Types<'_> {
                 body,
             } => self.forall(binders, body, s),
             K::Quant { .. } => unsupported(e.node, "an existential proposition"),
+            K::FnItem(callee) if matches!(self.d.ty(e.ty), t::Ty::Arrow { .. }) => {
+                let path = self.d.path_of(callee.item);
+                let args = self.generic_args(e.node, path, callee, s.interface.as_deref())?;
+                Ok(t_::apps(self.logical_constant(path), args))
+            }
             K::Call {
                 callee,
                 args,
@@ -4054,6 +4059,20 @@ impl Types<'_> {
         witness.specialize(path, generic.iter()).map(Some)
     }
 
+    fn logical_constant(&self, path: &str) -> c::TmTree {
+        // A language item std declares without a body is the prelude
+        // definition it names (`logic_lang_item`): its calls name that
+        // definition, so the search meets one constant for it.
+        match self.env.logic_fns.get(path) {
+            Some(super::LogicDef {
+                value,
+                elided: true,
+                ..
+            }) => value.clone(),
+            _ => t_::c(path, &[]),
+        }
+    }
+
     /// A call of a logic fn: the application of its definition, named by
     /// its path (`logic.fn`).
     fn logic_call(
@@ -4174,17 +4193,7 @@ impl Types<'_> {
             return self.recursive_call(e, args, needs, s);
         }
         let generic = self.generic_args(e.node, path, callee, s.interface.as_deref())?;
-        // A language item std declares without a body is the prelude
-        // definition it names (`logic_lang_item`): its calls name that
-        // definition, so the search meets one constant for it.
-        let f = match self.env.logic_fns.get(path) {
-            Some(super::LogicDef {
-                value,
-                elided: true,
-                ..
-            }) => value.clone(),
-            _ => t_::c(path, &[]),
-        };
+        let f = self.logical_constant(path);
         let ty = self
             .env
             .logic_types
