@@ -979,3 +979,22 @@ still match eager selection. Missing bindings are not counted as native
 coverage. Relative to 67a54618d, 20 new accepted programs include three
 new calls to the unbound helper in Unicode round trips. The other 55 missing pairs are from the earlier corpus. Its
 count limit alone cannot establish their historical identities.
+
+### 2026-12-15, PR #242, computation and proof blocks
+
+26c0d202 restores two unchanged tests from the preserve list. The
+computation fixture 1dee80 returns 42 on C and Cranelift in dev and
+release. The test also requires P0312 after removing the rewrite,
+making both alternatives false, asking computation to use a local proof,
+or changing the arithmetic answer. In c4f140 the proof can leave a block
+but the equation used to produce it cannot. An additional wrong
+acceptance outside the frozen set discarded a supplied proof whenever a
+rewrite had identical endpoints. M1-74 through M1-76 record the controls.
+
+The tally is 233 of 426 primary tests and 343 of 616 positive sources.
+273 positive gaps remain, including 50 with migration decisions and 223
+with behavior to preserve. No frozen program changed. All four source
+suites, eight runtime tests and 47 source elaborator tests passed.
+All 22 parity checks passed, including the 1,459-input comparison with
+only those two IDs removed from the disagreement list. The 14 type
+decision tests, seven typed export tests and 43 type tests also passed.
