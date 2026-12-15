@@ -339,6 +339,7 @@ fn runtime_deeds_survive_calls_and_control_flow() {
         "8d6aca9fed13e40f6f7a",
         "dd4c2f1117d952dae040",
         "e5a029e7df72e0a38eb1",
+        "cff0bebefb777738499b",
     ] {
         let failures = run_source(id, &frozen_source(id), 42, &scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
