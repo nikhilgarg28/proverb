@@ -457,8 +457,8 @@ older compiler. Keep the old rejection pending resolution.
   after updating only the built-in spelling. This leaves 261 to reconcile.
   The 267 raw differences include those six. Keep both counts visible.
 - eef1874d and 56e09ccf restored eleven of the 35 lost rejections. The
-  24 remaining differences include two reviewed acceptances under
-  M1-24, leaving 22 unresolved. Shared rejection alone does not establish
+  next review reopened the two apparent conversions in M1-24 and
+  restored the original rejections. Shared rejection alone does not establish
   agreement on the cause. Runtime fixtures, diagnostic marks, direct Core
   checks and removal of legacy consumers remain independent gates.
 - [Runtime benchmark validation](https://github.com/nikhilgarg28/proverb/actions/runs/49454750003)
@@ -466,3 +466,48 @@ older compiler. Keep the old rejection pending resolution.
   function cannot require that permission. A scratch probe replacing the
   assertion with a range guard revealed unproved arithmetic in all six
   kernels. Preserve the input domains and checked arithmetic when migrating.
+
+
+### 2026-12-15, PR #242, order of work after the parity review
+
+1. Resolve the original 35 extra acceptances by cause. The old checker
+   sometimes reported unsupported syntax, so compare reasons as well as
+   verdicts. Keep positive and negative controls for each decision.
+2. Classify every positive gap against current rules before expanding
+   coverage. Keep original inputs and decisions available for review.
+   dca86add restores the explicit loop contract rule. Ten cases in four
+   primary tests depend on the retired rule. The arithmetic programs in
+   M1-05 remain gaps and receive no additional facts in the harness.
+3. Report unchanged positives by primary test. With 426 such origins, the
+   pre-reversal baseline is 233 passing and 193 affected. Include a
+   separate executable comparison and diagnostic marks. A rejected
+   program must fail where the intended rule applies.
+4. Replace resolver-generated comparison source with macro expansion.
+   Use resolved language items and solver evidence for standard types
+   and methods. Keep the library's checked source templates separate
+   from compiler derive expansion.
+5. Profile the mixed package before pursuing the 5% instruction gate.
+   Keep incremental work and Jitter paused until the correctness and
+   performance gates are met. Remove the old compiler only after its
+   consumers have migrated.
+
+### 2026-12-15, PR #242, mixed package profile
+
+Measured locally after the loop, linear enum, signature and unfolding
+changes with a release xtask and Valgrind 3.24.0 on the same 20 copies
+of 498 litmus files used by the gate. Run Callgrind on
+`xtask bench-one <package> <resolve|types> 1 once` with
+`--toggle-collect=*bench*measured*`. Use
+`callgrind_annotate --inclusive=yes` for the following breakdown.
+Inclusive costs overlap.
+
+- Resolution took 471,586,399 instructions. Comparison derive expansion
+  accounted for 33,285,295 (7.06%). Edit distance for name suggestions
+  accounted for 49,242,560 (10.44%).
+- Types took 5,156,124,851 instructions. Building the solver environment
+  in `Builder::finish` accounted for 55.35%, including 46.60% in
+  `Builder::declaration`. Normalization accounted for 21.12%. Trace
+  repeated declarations for the same application and eliminate
+  unnecessary construction before tuning the solver itself.
+- These are current costs. Isolating a regression needs the corresponding
+  baseline. CI remains the authority for the 5% limit.
