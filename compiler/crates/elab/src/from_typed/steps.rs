@@ -187,7 +187,12 @@ impl StepBody<'_, '_> {
     }
 
     fn term(&self, e: &t::Expr) -> R<c::TmTree> {
-        logical_term(self.tys, &self.logical, &self.names, &self.lets, e)
+        logical_term(
+            self.tys,
+            &mut logic::Scope::new(&self.logical, &[], &self.names),
+            &self.lets,
+            e,
+        )
     }
 
     /// The statements so far around `last`.
@@ -360,7 +365,13 @@ impl StepBody<'_, '_> {
                             mode: c::Mode::Val,
                         },
                         None => {
-                            let t = self.term(p)?;
+                            // Each return slot is checked against its declared
+                            // type with previous outputs substituted. Allocate
+                            // holes from the same supply as proof lets.
+                            let mut scope =
+                                logic::Scope::in_body(&self.logical, &self.names, self.next_id);
+                            let t = logical_term(self.tys, &mut scope, &self.lets, p)?;
+                            self.next_id = scope.next_id.unwrap_or(self.next_id);
                             c::LArg::Term {
                                 t: c::tree::id(self.st, &t),
                             }
@@ -412,7 +423,12 @@ struct Call<'t, 'a> {
 
 impl Call<'_, '_> {
     fn term(&self, e: &t::Expr) -> R<c::TmTree> {
-        logical_term(self.tys, self.logical, self.names, self.lets, e)
+        logical_term(
+            self.tys,
+            &mut logic::Scope::new(self.logical, &[], self.names),
+            self.lets,
+            e,
+        )
     }
 
     fn lower(&mut self, e: &t::Expr, binds: Vec<Option<t::LocalId>>) -> R<(c::RVal, Vec<c::LArg>)> {
@@ -636,13 +652,11 @@ impl super::Body<'_> {
 
 fn logical_term(
     tys: &Types<'_>,
-    logical: &[t::LocalId],
-    names: &[String],
+    scope: &mut logic::Scope,
     lets: &[(String, c::TmTree)],
     e: &t::Expr,
 ) -> R<c::TmTree> {
-    let mut s = logic::Scope::new(logical, &[], names);
-    let t = tys.term(e, &mut s)?;
+    let t = tys.term(e, scope)?;
     Ok(match lets.is_empty() {
         true => t,
         false => holes::subst_under(&t, lets),

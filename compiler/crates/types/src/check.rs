@@ -5082,13 +5082,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::RefExpr if result && self.f.ret_mode != Mode::Val => {
                 self.returned_borrow(n, exp, self.f.ret_mode)
             }
-            // an accessor's result that is a tuple of places: each component
-            // is a place yielded in its own mode (`fn.accessor.one`)
-            K::TupleExpr
-                if result
-                    && !self.f.ret_places.is_empty()
-                    && exprs(n).len() == self.f.ret_places.len() =>
-            {
+            // Pass a product expectation down before checking its parts.
+            // A proof hole has no type without its own component's type.
+            // Only an accessor result yields places (fn.accessor.one).
+            K::TupleExpr => {
                 let parts = exprs(n);
                 let expected: Vec<Option<Exp<'r>>> = match exp
                     .map(|e| (self.kind(self.shallow(e.ty)), e.why.clone()))
@@ -5106,10 +5103,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .collect(),
                     _ => parts.iter().map(|_| None).collect(),
                 };
-                let modes = self.f.ret_places.clone();
-                let mut tys = Vec::new();
-                for ((part, e), mode) in parts.into_iter().zip(&expected).zip(modes) {
-                    tys.push(self.yielded_component(part, e.as_ref(), mode));
+                let places = result
+                    && !self.f.ret_places.is_empty()
+                    && self.f.ret_places.len() == parts.len();
+                let mut tys = Vec::with_capacity(parts.len());
+                for (i, (part, e)) in parts.into_iter().zip(&expected).enumerate() {
+                    tys.push(if places {
+                        self.yielded_component(part, e.as_ref(), self.f.ret_places[i])
+                    } else {
+                        self.check(part, e.as_ref())
+                    });
                 }
                 let l = self.tys.mk_list(&tys);
                 let t = self.mk(Kind::Tuple(l));
