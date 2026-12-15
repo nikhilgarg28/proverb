@@ -317,3 +317,23 @@ fn explicit_mutable_deed_reserves_the_correct_input() {
     let failures = run_source("explicit-mutable", &source, 42, &scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+#[test]
+fn runtime_deeds_survive_calls_and_control_flow() {
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-deed-returns");
+    for id in [
+        "026ddb5b5d1612f85e5d",
+        "1f6d2846c3d147461526",
+        "5176631f04efb37c4bc8",
+        "f434292d299fb7c4300d",
+        "f88623db13ad6f449237",
+        "7865d04f4af8af5e4ea5",
+        "87da51788bd988973f5e",
+        "a0546f25c1a94231ee2e",
+        "baf26df80916594e4be6",
+        "f6b20a49ca4b4355e2a1",
+    ] {
+        let failures = run_source(id, &frozen_source(id), 42, &scratch);
+        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+}
