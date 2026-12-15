@@ -8389,7 +8389,7 @@ fn a_qualified_logical_call_does_not_drop_trait_indices() {
     let source = LOGICAL_TRAIT.replace("check<S>(n)", "<S as Truth(7)>::law(n)");
     let (_, diagnostics) = elaborate(&source);
     assert!(
-        diagnostics.contains("arguments on this logical member"),
+        diagnostics.contains("P0201") && diagnostics.contains("a trait qualifier"),
         "{diagnostics}"
     );
 }
