@@ -893,3 +893,22 @@ took 459,233,328 instructions. Kept only the simpler missing-character
 filter. All 15 resolver tests passed. The preceding
 [CI comparison on 63b1cd30d](https://github.com/nikhilgarg28/proverb/actions/runs/49478751480)
 reported +10.32% package and +33.70% types. Remeasure both on CI.
+
+### 2026-12-15, PR #242, declaration and operation identity
+
+M1-60 and M1-61 passed the 141 elaboration unit tests, four driver
+suites and seven runtime tests. The legacy logical suite passed 445 of
+446 on the first run. Its comparison package and the conditional
+comparison package now mark the language item in their miniature std
+libraries. The failing contract test and both corresponding execution
+tests passed on rerun. The frozen replay remained 231 of 426, with all
+22 parity tests passing. The renamed reference test exercises the legacy
+Core consumer. Do not count it as new Chapter 13 execution coverage.
+
+M1-62 keeps spelling recognition of four primitive operations in method
+and path resolution. Proof-slot checks, typed export and the remaining
+legacy consumer use the recorded decision. The compiler and reference
+tests cover six rejected spellings. The existing source judgments on
+both pointer widths after M1-61 still compare 49,138 types with nine
+disagreements. The [runtime correctness job on a474b81d](https://github.com/nikhilgarg28/proverb/actions/runs/49481379177)
+passed. Source agreement and the instruction gate remain open.
