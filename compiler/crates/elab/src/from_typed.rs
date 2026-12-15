@@ -8681,7 +8681,7 @@ impl<'a> Body<'a> {
     }
 
     fn operands(&mut self, es: &[t::Expr]) -> R<Vec<c::Operand>> {
-        let last = es.iter().rposition(may_emit).unwrap_or(0);
+        let last = es.iter().rposition(t::Expr::may_emit).unwrap_or(0);
         es.iter()
             .enumerate()
             .map(|(i, e)| self.operand_before(e, i < last))
@@ -9440,7 +9440,7 @@ impl<'a> Body<'a> {
     }
 
     fn args<E: std::borrow::Borrow<t::Expr>>(&mut self, es: &[E]) -> R<Vec<c::Arg>> {
-        let last = es.iter().rposition(|e| may_emit(e.borrow())).unwrap_or(0);
+        let last = es.iter().rposition(|e| e.borrow().may_emit()).unwrap_or(0);
         let mut args = vec![];
         for (i, e) in es.iter().enumerate() {
             let e = e.borrow();
@@ -9523,7 +9523,7 @@ impl<'a> Body<'a> {
                 };
                 // Evaluate in source order. Core takes the resulting
                 // operands in declaration order (core.syntax.rvalues).
-                let last = fields.iter().rposition(|(_, e)| may_emit(e)).unwrap_or(0);
+                let last = fields.iter().rposition(|(_, e)| e.may_emit()).unwrap_or(0);
                 let mut runtime = vec![];
                 let mut logical = vec![];
                 if fields.len() != decl.fields.len() {
@@ -9648,7 +9648,7 @@ impl<'a> Body<'a> {
                 self.prim_call(prim, std::slice::from_ref(&**value), proof.as_ref())?
             }
             K::CallPtr { f, args } => c::RVal::CallPtr {
-                o: self.operand_before(f, args.iter().any(may_emit))?,
+                o: self.operand_before(f, args.iter().any(t::Expr::may_emit))?,
                 args: self.args(args)?,
             },
             K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
@@ -12021,17 +12021,6 @@ fn short_circuit<'e>(
         return Some((first, then.clone(), Some(nested(inner_els))));
     }
     None
-}
-
-/// Only skip a capture if the suffix consists of immediate operands.
-/// In particular, an index expression or an accessor may call a function.
-fn may_emit(e: &t::Expr) -> bool {
-    use t::ExprKind as K;
-    match &e.kind {
-        K::Lit(_) | K::FnItem(_) => false,
-        K::Use { place, .. } | K::Borrow { place, .. } => !matches!(place.kind, K::Local(_)),
-        _ => true,
-    }
 }
 
 fn plain_block(b: &t::Block) -> bool {

@@ -276,7 +276,13 @@ fn lifetime_capabilities_follow_the_marked_declarations() {
     let DeclKind::Fn(f) = &d.kind else {
         unreachable!()
     };
-    for ty in [f.params[0].ty, f.ret] {
+    assert!(f.params.is_empty());
+    let [input] = f.needs.as_slice() else {
+        panic!("expected one erased permission input")
+    };
+    assert_eq!(input.mode, proverb_typed::Mode::Val);
+    assert_eq!(f.locals[input.local.0 as usize].name, "own");
+    for ty in [input.ty, f.ret] {
         let Ty::Adt { path, indices, .. } = d.ty(ty) else {
             panic!("missing capability")
         };

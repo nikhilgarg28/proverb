@@ -964,3 +964,75 @@ fn written_deeds_determine_the_same_asset_across_slots() {
         .expect("inferred two distinct assets as one");
     assert_eq!(error.code, "P0224", "{}", error.rendered);
 }
+
+#[test]
+fn ordinary_permission_arguments_respect_order_indices_and_ownership() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        fn inspect<k: Lifetime>(permission: &Alive(k)) -> u32 { 42 }
+        fn carry<k: Lifetime>(data: u32, permission: Alive(k)) -> u32 gives(Alive(k)) { data }
+        fn relay<k: Lifetime>() -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+            carry(inspect(&own), own)
+        }
+    "#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let call = "carry(inspect(&own), own)";
+    let wrong_key = source
+        .replace("relay<k: Lifetime>", "relay<k: Lifetime, other: Lifetime>")
+        .replace("inspect(&own)", "inspect<other>(&own)");
+    let duplicate = source
+        .replace(
+            "data: u32, permission:",
+            "data: u32, second: Alive(k), permission:",
+        )
+        .replace(call, "carry(42, own, own)");
+    let after_move = source.replace(call, "let out = carry(42, own); inspect(&own)");
+    let reversed = source
+        .replace(
+            "data: u32, permission: Alive(k)",
+            "permission: Alive(k), data: u32",
+        )
+        .replace(call, "carry(own, inspect(&own))");
+    for (bad, code) in [
+        (wrong_key, "P0200"),
+        (duplicate, "P0224"),
+        (after_move, "P0224"),
+        (reversed, "P0900"),
+    ] {
+        let report = litmus::report(&bad);
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted {bad}"));
+        assert_eq!(error.code, code, "{}", error.rendered);
+    }
+}
+
+#[test]
+fn ordinary_alive_inputs_are_linear_and_cannot_be_duplicated_by_packing() {
+    let header = r#"
+        use std::lifetime::{Lifetime, Alive};
+        struct Holder<k: Lifetime> { alive: Alive(k) }
+    "#;
+    for (body, code) in [
+        ("fn lose<k: Lifetime>(own: Alive(k)) -> u32 { 42 }", "P0311"),
+        (
+            "fn leak<k: Lifetime>(own: &Alive(k)) -> u32 gives(Alive(k)) { 42 }",
+            "P0224",
+        ),
+        (
+            "fn pack<k: Lifetime>(alive: Alive(k)) -> Holder<k> gives(Alive(k)) { Holder { alive } }",
+            "P0224",
+        ),
+    ] {
+        let source = format!("{header}{body}");
+        let report = litmus::report(&source);
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted {source}"));
+        assert_eq!(error.code, code, "{}", error.rendered);
+    }
+}
