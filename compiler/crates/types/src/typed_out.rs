@@ -2300,13 +2300,30 @@ impl<'a> Emit<'a> {
                         .child(K::Ident)
                         .ok_or_else(|| Unsupported::new(f.index(), "a field with no name"))?;
                     let sub = match f.children().find(|c| is_pattern(c.kind())) {
+                        // The declared field supplies the proposition after
+                        // substitution of the actual sibling values, just as
+                        // a call supplies its instantiated result proposition.
+                        Some(sub)
+                            if self
+                                .body
+                                .pats
+                                .get(&sub.index())
+                                .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof) =>
+                        {
+                            let ty = self.proof_from_callee(sub);
+                            self.proof_pattern(sub, ty)?
+                        }
                         Some(sub) => self.pattern(sub)?,
                         None => {
                             // `name` alone binds the field to `name`
                             let Some(local) = self.body.locals.get(&name.index()).copied() else {
                                 return unsupported(f, "a binding this stage did not type");
                             };
-                            let ty = self.ty(f, local.ty)?;
+                            let ty = if self.view.kind(local.ty) == Kind::Proof {
+                                self.proof_from_callee(f)
+                            } else {
+                                self.ty(f, local.ty)?
+                            };
                             t::Pat {
                                 node: t::NodeId(f.index()),
                                 ty,
@@ -5385,7 +5402,10 @@ pub fn emit_adt(
                 fields,
                 tuple: adt.tuple,
                 locals,
-                logical: adt.logical,
+                // A record holding a deed needs a place for ownership and
+                // borrowing even though all its fields erase. A logical
+                // inductive would allow unrestricted projection and copying.
+                logical: adt.logical && !sigs.erased_permission_record(resolved, item),
                 copy: adt.copy,
                 linear: adt.not_discard,
                 drops: implements_drop(sigs, adt.item),

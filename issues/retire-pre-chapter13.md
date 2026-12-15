@@ -1308,3 +1308,23 @@ tests and 387/616 sources. The 229 positive gaps comprise 179 cases to
 preserve and 50 with migrations or source decisions. No negative
 verdict changed. M1-116 records the independent runtime suite collision
 and the concurrent rerun after isolating the fixture directories.
+
+### 2026-12-15, PR #242, logical records with owned fields
+
+M1-117 through M1-119 recover a4bb3f, 0a03c6, f0524f and 57052d.
+The driver checked the original bytes and exit 42 in all four runtime
+configurations. This closes three primary tests. The generic execution
+owner of 0a03c6 has other variants still open. Totals are 260/426
+primary tests and 391/616 unchanged sources. Of the 225 positive gaps,
+175 retain behavior to implement and 50 have source decisions. The
+seven reviewed acceptances are unchanged.
+
+The Lean relation and executable checker now instantiate a logical
+field's type during initialization. Its saved type must agree again
+at pack. All 838 prior exports are byte-identical. Four new fixtures
+bring the corpus to 842. Rust checks the same cases sequentially and
+in parallel. The printer and serialization checks agree as well.
+
+The record classification uses the existing erased permission record
+query. It does not establish support for indexed permission records,
+record arguments to erased helpers, or whole records in contracts.
