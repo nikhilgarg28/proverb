@@ -804,7 +804,7 @@ impl<'a> Emit<'a> {
                     let key = self.view.list(l)[0];
                     let index = self.index_arg(at, key)?;
                     t::Ty::Adt {
-                        path: self.path("std::lifetime::Alive".to_string()),
+                        path: self.lang_path("alive"),
                         args: Vec::new(),
                         indices: vec![index],
                     }
@@ -2692,7 +2692,7 @@ impl<'a> Emit<'a> {
         };
         self.local_index.insert(scope, key);
         let idx = self.index_arg(n, index)?;
-        let path = self.path("std::lifetime::Alive".to_string());
+        let path = self.lang_path("alive");
         let pin_ty = self.intern(t::Ty::Adt {
             path,
             args: vec![],

@@ -6,6 +6,7 @@ use std::mem::Ptr;
 use std::perm::{Asset, Charter, Deed};
 
 // The key's representation is private. Freshness belongs to the rule New.
+#[attr(Lang { item: "lifetime" })]
 #[derive(Logical, Copy)]
 pub struct Lifetime { asset: Asset<State> }
 
@@ -23,6 +24,7 @@ impl<k: Lifetime, T: ?Discard> Model for Ref<k, T> {
 pub struct RefMut<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
 
 // A sealed view of the exclusive Deed stake for this lifetime.
+#[attr(Lang { item: "alive" })]
 #[derive(!Discard)]
 pub perm Alive(k: Lifetime);
 
