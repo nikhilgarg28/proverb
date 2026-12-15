@@ -3679,7 +3679,7 @@ impl Types<'_> {
         goal: c::TmTree,
         s: &mut Scope,
     ) -> R<c::TmTree> {
-        let Some(((x, _), rest)) = params.split_first() else {
+        let Some(((x, ty), rest)) = params.split_first() else {
             s.goal = Some(goal);
             return self.term(body, s);
         };
@@ -3689,6 +3689,45 @@ impl Types<'_> {
                 "a closure with more parameters than its proposition binds",
             );
         };
+        // A proof hypothesis gets its proposition from the implication.
+        // A quantified value already has a checked carrier, even when
+        // the body ignores it. Never replace that type with the goal's.
+        if !matches!(self.d.ty(*ty), t::Ty::Proof(_)) {
+            let at = self.d_fn_local(node, *x)?.node;
+            let actual = self.logical_type(at, *ty)?;
+            if actual != *domain {
+                let help = match (&*domain, &actual) {
+                    (
+                        c::TmTree::Const { name: expected, .. },
+                        c::TmTree::Const { name: found, .. },
+                    ) if expected != found => {
+                        let spelling = |name: &str| match name {
+                            "Bool" => "bool".to_string(),
+                            other => other.to_string(),
+                        };
+                        format!(
+                            "The proposition binds a value of type `{}`, but this parameter has type `{}`. Use the type in the proposition.",
+                            spelling(expected),
+                            spelling(found)
+                        )
+                    }
+                    _ => "Use the same parameter type as in the proposition being proved.".into(),
+                };
+                return Err(super::Unsupported {
+                    node: at,
+                    construct: "a mismatched proof parameter",
+                    diagnostic: Some(super::SourceError {
+                        file: self.d.file,
+                        code: proverb_types::codes::MISMATCH.0,
+                        message: super::SourceMessage::Plain(
+                            "this parameter's type does not match the proposition",
+                        ),
+                        help,
+                    }),
+                    internal: false,
+                });
+            }
+        }
         let inner = s.under(Some(*x), |s| self.proof_lambda(node, rest, body, *cod, s))?;
         Ok(c::TmTree::Lam {
             domain,
