@@ -3811,8 +3811,8 @@ impl Types<'_> {
         for q in &f.needs {
             let mut s = logic::Scope::new(&logical, &modeled, names);
             let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
-            if !perm {
-                return unsupported(node, "a proof requirement on a permission step");
+            if !perm && !matches!(self.d.ty(q.ty), t::Ty::Proof(_)) {
+                return unsupported(node, "a non-proof logical requirement on a permission step");
             }
             needs.push(Need {
                 name: names[q.local.0 as usize].clone(),
@@ -3842,8 +3842,8 @@ impl Types<'_> {
         for g in &f.gives {
             let mut s = logic::Scope::new(&in_scope, &modeled, names);
             let (ty, perm) = self.entry_type(node, g.ty, &mut s)?;
-            if !perm {
-                return unsupported(node, "a proof output on a permission step");
+            if !perm && !matches!(self.d.ty(g.ty), t::Ty::Proof(_)) {
+                return unsupported(node, "a non-proof logical output on a permission step");
             }
             gives.push((names[g.local.0 as usize].clone(), ty));
             in_scope.push(g.local);
@@ -3897,6 +3897,7 @@ impl Types<'_> {
             })
             .collect();
         Ok(steps::PermStep {
+            contract_outputs: f.gives.len(),
             callee,
             type_slots,
             from,
@@ -9744,7 +9745,7 @@ impl<'a> Body<'a> {
                 largs.extend(self.entries(e.node, needs, &contract.needs)?);
                 let gives = self.tys.gives_count(&target).immediate;
                 let mut binds: Vec<_> = (0..gives).map(|_| self.fresh("given")).collect();
-                for (slot, g) in &callee.permissions {
+                for (slot, g) in &callee.outputs {
                     let Some(name) = binds.get_mut(*slot) else {
                         return unsupported(e.node, "a permission outside the callee's outputs");
                     };

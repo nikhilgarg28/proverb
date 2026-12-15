@@ -51,6 +51,8 @@ pub struct PermStep {
     /// Positions of Core type arguments in the typed source call.
     pub type_slots: Vec<usize>,
     pub sig: c::FnSig,
+    /// The suffix of `sig.gives` contributed by the written contract.
+    pub contract_outputs: usize,
     /// For each of `sig.generic`, where a call finds it.
     pub from: Vec<Gen>,
     /// For each parameter, in order.
@@ -244,6 +246,10 @@ impl StepBody<'_, '_> {
 
     fn ret(&mut self, mut gives: Vec<c::LArg>) -> R<c::Stmt> {
         for output in self.outputs {
+            if matches!(self.tys.d.ty(output.ty), t::Ty::Proof(_)) {
+                gives.push(proof_hole(self.st, &mut self.next_id));
+                continue;
+            }
             let k = self.tys.permission_input(
                 self.locals,
                 &mut self.perms,
@@ -401,6 +407,7 @@ impl StepBody<'_, '_> {
             perms: &mut self.perms,
             locals: self.locals,
             lets: &self.lets,
+            next_id: &mut self.next_id,
             fresh: &mut self.fresh,
         }
         .lower(e, binds)?;
@@ -422,7 +429,16 @@ struct Call<'t, 'a> {
     perms: &'t mut Vec<PermissionInput>,
     locals: &'t [t::LocalDecl],
     lets: &'t [(String, c::TmTree)],
+    next_id: &'t mut u32,
     fresh: &'t mut u32,
+}
+
+/// Leave an obligation at the call or return. Only Core knows the
+/// proposition after substituting the preceding arguments at that edge.
+fn proof_hole(st: &mut Store, next_id: &mut u32) -> c::LArg {
+    let t = c::terms::mk::hole(st, *next_id);
+    *next_id += 1;
+    c::LArg::Term { t }
 }
 
 impl Call<'_, '_> {
@@ -498,9 +514,19 @@ impl Call<'_, '_> {
         };
         let ordinary = binds.len();
         let mut binds = binds;
-        binds.extend(callee.permissions.iter().map(|(_, g)| Some(g.local)));
-        if args.len() != step.params.len() || binds.len() != step.sig.gives.len() {
+        if args.len() != step.params.len()
+            || ordinary + step.contract_outputs != step.sig.gives.len()
+        {
             return unsupported(node, "a step call of another arity");
+        }
+        // A proof with no binding still gets a fresh name in Core. Keep
+        // later permissions in their declared positions even across gaps.
+        binds.resize(step.sig.gives.len(), None);
+        for (slot, output) in &callee.outputs {
+            let Some(binding) = binds[ordinary..].get_mut(*slot) else {
+                return unsupported(node, "a binding outside the step's outputs");
+            };
+            *binding = Some(output.local);
         }
         // the generic arguments the call states
         let types = self.tys.generic_args(node, path, callee, None)?;
@@ -569,26 +595,36 @@ impl Call<'_, '_> {
             return unsupported(node, "a step call with too many contract entries");
         };
         for (i, entry) in super::ordered_entries(needs) {
-            let t::Entry::Perm { ty, mode, explicit } = entry else {
-                return unsupported(node, "a proof requirement at a step call");
-            };
-            let exact = subst_logical(self.st, &step.sig.needs[first + i].ty, &subst);
-            let k = self.tys.permission_input(
-                self.locals,
-                self.perms,
-                node,
-                super::PermissionRequest {
-                    erased: true,
-                    ty: *ty,
-                    requested: *mode,
-                    exact: Some(&exact),
-                    explicit: *explicit,
-                },
-                largs.iter().flatten(),
-            )?;
-            largs[first + i] = Some(c::LArg::Perm {
-                k,
-                mode: super::mode(*mode),
+            largs[first + i] = Some(match entry {
+                t::Entry::Hole => proof_hole(self.st, self.next_id),
+                t::Entry::Given(p) => {
+                    let mut scope = logic::Scope::in_body(self.logical, self.names, *self.next_id);
+                    let term = logical_term(self.tys, &mut scope, self.lets, p)?;
+                    *self.next_id = scope.next_id.unwrap_or(*self.next_id);
+                    c::LArg::Term {
+                        t: c::tree::id(self.st, &term),
+                    }
+                }
+                t::Entry::Perm { ty, mode, explicit } => {
+                    let exact = subst_logical(self.st, &step.sig.needs[first + i].ty, &subst);
+                    let k = self.tys.permission_input(
+                        self.locals,
+                        self.perms,
+                        node,
+                        super::PermissionRequest {
+                            erased: true,
+                            ty: *ty,
+                            requested: *mode,
+                            exact: Some(&exact),
+                            explicit: *explicit,
+                        },
+                        largs.iter().flatten(),
+                    )?;
+                    c::LArg::Perm {
+                        k,
+                        mode: super::mode(*mode),
+                    }
+                }
             });
         }
         let Some(largs) = largs.into_iter().collect::<Option<Vec<_>>>() else {
@@ -713,6 +749,7 @@ impl super::Body<'_> {
             perms: &mut self.seg.flow.perms,
             locals: self.locals,
             lets: &[],
+            next_id: &mut self.next_id,
             fresh: &mut self.fresh,
         }
         .lower(e, binds)

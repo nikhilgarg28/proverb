@@ -499,3 +499,20 @@ fn named_logical_functions_erase_across_files() {
     let failures = run_files(id, &files, 42, &scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+#[test]
+fn erased_step_proofs_preserve_permissions_and_runtime_results() {
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-step-proofs");
+    for id in [
+        "685d1d3f1097871e4a49",
+        "afd8a6a0018e6e731811",
+        "6f914a0a597b233f8196",
+        "ac011ade0b87ca7d2912",
+        "9879e9c709e4a0625266",
+        "ad01358b197693196665",
+        "da23a25a24c4de5a1837",
+    ] {
+        let failures = run_source(id, &frozen_source(id), 42, &scratch);
+        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+}

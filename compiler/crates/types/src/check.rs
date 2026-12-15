@@ -4643,7 +4643,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else if let Some(list) = s.child(K::PermBinds)
             && let Some(init) = init
         {
-            self.bind_given_permissions(list, init);
+            self.bind_given_outputs(list, init);
         }
         // `h: let p = e else { .. };` (`ops.match.named.let`)
         if let Some(h) = s.child(K::Ident) {
@@ -4656,7 +4656,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if diverges { self.never() } else { self.unit() }
     }
 
-    fn bind_given_permissions(&mut self, list: Node<'r>, init: Node<'r>) {
+    fn bind_given_outputs(&mut self, list: Node<'r>, init: Node<'r>) {
         let call = if init.kind() == K::WithPerms {
             first_expr(init).unwrap_or(init)
         } else {
@@ -4671,7 +4671,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         };
         let function = &self.cx.sigs.fns[target.0 as usize];
-        if function.permission_outputs().next().is_none() {
+        if !function.permission_step && function.permission_outputs().next().is_none() {
             return;
         }
         let declaration = self.cx.reader.node(function.file, function.node);
@@ -4698,21 +4698,39 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map(|node| (node.kind() == K::Ident).then_some(node))
                 .collect()
         };
-        let locals = function
+        let mut locals = function
             .permission_outputs()
             .filter_map(|(_, entry)| {
                 Some((
                     entry.position,
                     bindings.get(entry.position).copied().flatten()?,
-                    self.tys.subst(entry.ty, types),
+                    Some(self.tys.subst(entry.ty, types)),
                 ))
             })
             .collect::<Vec<_>>();
+        // A step can return proof and permission entries interleaved.
+        // Proofs have no runtime type to instantiate.
+        if function.permission_step {
+            for (position, entry) in
+                crate::items::contract_entries(declaration, K::Gives).enumerate()
+            {
+                if entry.child(K::ProofType).is_some()
+                    && let Some(Some(name)) = bindings.get(position)
+                {
+                    locals.push((position, *name, None));
+                }
+            }
+        }
         for (position, name, ty) in locals {
             self.call_output_names
                 .entry(call.index())
                 .or_default()
                 .push((position, name.index()));
+            let Some(ty) = ty else {
+                let proof = self.mk(Kind::Proof);
+                self.bind(name, proof, false, Mode::Val);
+                continue;
+            };
             self.bind(name, ty, false, Mode::Val);
             if let Some(local) = self.locals.get_mut(&name.index()) {
                 local.origin = Origin::ContractPermission;

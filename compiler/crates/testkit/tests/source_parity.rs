@@ -1605,3 +1605,73 @@ fn result_joins_transport_only_the_written_postcondition() {
         }
     }
 }
+
+#[test]
+fn erased_steps_require_evidence_at_each_call_and_return() {
+    for (id, before, after, code) in [
+        (
+            "afd8a6a0018e6e731811",
+            "confirm<key, 42>()",
+            "confirm<key, 41>()",
+            "P0200",
+        ),
+        (
+            "afd8a6a0018e6e731811",
+            "confirm<key, 42>() # {held: &deed, evidence: answer()}",
+            "confirm<key, 41>() # {held: &deed}",
+            "P0312",
+        ),
+        (
+            "ad01358b197693196665",
+            "gives(valid: @(Piece::valid(Piece::empty()))",
+            "gives(valid: @(0 === 1)",
+            "P0312",
+        ),
+        (
+            "da23a25a24c4de5a1837",
+            "inspect<key>(&deed);",
+            "{ inspect<key>(&deed); }",
+            "P0312",
+        ),
+    ] {
+        let (_, _, _, source) = include_str!("parity/inputs.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
+            .find(|(key, ..)| key == id)
+            .unwrap();
+        assert_eq!(source.matches(before).count(), 1);
+        expect_source_error(&source.replace(before, after), code);
+    }
+}
+
+#[test]
+fn step_proof_bindings_follow_the_written_contract() {
+    let (_, _, _, source) = include_str!("parity/inputs.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
+        .find(|(key, ..)| key == "6f914a0a597b233f8196")
+        .unwrap();
+    for variant in [
+        source.replace("{valid: certified, returned: owned}", "(certified, owned)"),
+        source.replace(
+            "valid: @(Piece::valid(Piece::empty())), returned: Deed<Piece>(k, Piece::empty())",
+            "returned: Deed<Piece>(k, Piece::empty()), valid: @(Piece::valid(Piece::empty()))",
+        ),
+    ] {
+        assert_ne!(variant, source);
+        if let Some(error) = litmus::report(&variant).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
+    // The correct proof is available. Search must not replace a written argument.
+    let wrong = source
+        .replace(
+            "logic fn carry",
+            "logic fn wrong() -> @(42 === 42) { _ }\nlogic fn carry",
+        )
+        .replace(
+            "held: &owned, valid: certified",
+            "held: &owned, valid: wrong()",
+        );
+    expect_source_error(&wrong, "P0200");
+}
