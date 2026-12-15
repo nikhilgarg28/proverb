@@ -935,3 +935,26 @@ passed. Source agreement and the instruction gate remain open.
   two missing P0206 diagnostics in the propositions fixture and the
   resulting drop from nine to eight disagreements per width. Name
   resolution still disagrees on four generated comparisons.
+
+### 2026-12-15, PR #242, shared expansion inputs and comparison coverage
+
+- M1-65 through M1-71 record the signature, receiver, macro and reference
+  decisions. Both stages compare the expanded tree. The reference receives
+  binding answers only for the type comparison. The expansion itself is
+  tested separately. This does not implement a general shape language.
+- The 889 resolution cases agree on 43,459 names and 288 errors. At both
+  pointer widths the 889 type cases agree on 49,215 types, including 777
+  errors at 32 bits and 776 at 64 bits. Relative to 1851b088 this adds 77
+  compared types per width. The generic query omission count remains 151
+  and the implementation head omissions fell from 46 to 35. Counts are
+  from the token macro run before the final spelling storage optimization.
+  Zero disagreements applies only to the compared observations.
+- The renamed language item test checks the actual expanded method and
+  bound nodes. It also tests a comment before a default type argument.
+  Checking and running a written equality implementation is distinct from
+  validating the law evidence consumed by the derived implementation.
+- The [1851b088 workflow](https://github.com/nikhilgarg28/proverb/actions/runs/49488216674)
+  passed the 5% instruction gate. Its model job failed on the frontend
+  comparison. Recheck both jobs on the updated branch. The legacy
+  elaborator still has nine standard item lookups by spelling. Reassess
+  their consumers as part of retirement.
