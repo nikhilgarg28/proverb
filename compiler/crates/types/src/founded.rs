@@ -194,60 +194,59 @@ fn params(store: &impl Store, generics: &[Generic], ts: &[Ty]) -> Vec<usize> {
     (0..m.occurs.len()).filter(|&i| m.occurs(i) > 0).collect()
 }
 
-/// A conservative proof by construction for handwritten relations.
-/// Equality pulled back along the same projection on each operand is
-/// reflexive. Intersections preserve both symmetry and transitivity.
+/// A conservative proof by construction for a relation's laws, the same
+/// for a written relation and a derived one. Equality pulled back along
+/// the same projection on each operand is reflexive. Intersections
+/// preserve symmetry, transitivity and reflexivity. A component compared
+/// with its own `==` keeps symmetry and transitivity, and is reflexive
+/// when the component's relation is an equivalence.
 #[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq)]
 enum Law {
     Partial,
     Reflexive,
 }
 
-fn written_law(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig) -> Option<Law> {
-    use proverb_syntax::Node;
-    fn classify(expr: Node<'_>, text: &str, a: &str, b: &str) -> Option<Law> {
-        if expr.kind() == K::Lit {
-            return match expr.text(text) {
-                "true" => Some(Law::Reflexive),
-                "false" => Some(Law::Partial),
-                _ => None,
-            };
+/// A component an atom compares with its own `==`.
+#[derive(Clone, PartialEq, Eq)]
+enum Part {
+    Field(String),
+    /// the variant, by name, and the payload position
+    Payload(String, usize),
+}
+
+/// The laws a relation's body establishes by its form, and the
+/// components whose `==` must be reflexive for the reflexive law.
+struct Shape {
+    law: Law,
+    parts: Vec<Part>,
+}
+
+impl Shape {
+    fn and(mut self, other: Shape) -> Shape {
+        self.law = self.law.min(other.law);
+        for p in other.parts {
+            if !self.parts.contains(&p) {
+                self.parts.push(p);
+            }
         }
-        if expr.kind() != K::BinExpr {
-            return None;
-        }
-        let mut terms = expr.children().filter(|n| !n.is_token());
-        let (l, r) = (terms.next()?, terms.next()?);
-        if expr.children().filter(|c| c.kind() == K::Amp).count() == 2 {
-            return Some(classify(l, text, a, b)?.min(classify(r, text, a, b)?));
-        }
-        let same = expr.child(K::EqEqEq).is_some();
-        if l.kind() == K::Lit && r.kind() == K::Lit {
-            return if same && l.text(text) == r.text(text) {
-                Some(Law::Reflexive)
-            } else {
-                Some(Law::Partial)
-            };
-        }
-        if !same && expr.child(K::EqEq).is_none() {
-            return None;
-        }
-        let pair = |x: Node<'_>, y: Node<'_>| {
-            let (x, y) = (x.text(text), y.text(text));
-            (x == a && y == b) || (x == b && y == a)
-        };
-        if same && pair(l, r) {
-            return Some(Law::Reflexive);
-        }
-        if l.kind() == K::FieldExpr
-            && r.kind() == K::FieldExpr
-            && pair(l.child(K::PathExpr)?, r.child(K::PathExpr)?)
-            && l.child(K::Ident)?.text(text) == r.child(K::Ident)?.text(text)
-        {
-            return Some(if same { Law::Reflexive } else { Law::Partial });
-        }
-        None
+        self
     }
+
+    fn just(law: Law) -> Shape {
+        Shape { law, parts: vec![] }
+    }
+}
+
+/// The operands of the relation, and inside a match on both, the payloads
+/// of the variant the arm is for.
+struct Sides<'s> {
+    text: &'s str,
+    a: &'s str,
+    b: &'s str,
+    payload: Option<(&'s str, Vec<&'s str>, Vec<&'s str>)>,
+}
+
+fn relation_shape(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig) -> Option<Shape> {
     let f = &sigs.fns[imp.methods.first()?.0 as usize];
     let [a, b] = f.params.as_slice() else {
         return None;
@@ -259,12 +258,175 @@ fn written_law(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig) -> Option<Law> {
     if stmts.next().is_some() || stmt.kind() != K::ExprStmt {
         return None;
     }
-    classify(
-        stmt.children().find(|n| !n.is_token())?,
-        &file.text,
-        &a.name,
-        &b.name,
-    )
+    let sides = Sides {
+        text: &file.text,
+        a: &a.name,
+        b: &b.name,
+        payload: None,
+    };
+    classify(stmt.children().find(|n| !n.is_token())?, &sides)
+}
+
+fn operands(expr: proverb_syntax::Node<'_>) -> Vec<proverb_syntax::Node<'_>> {
+    expr.children().filter(|n| !n.is_token()).collect()
+}
+
+fn classify<'t>(expr: proverb_syntax::Node<'t>, sides: &Sides<'t>) -> Option<Shape> {
+    let text = sides.text;
+    match expr.kind() {
+        K::Lit => {
+            return match expr.text(text) {
+                "true" => Some(Shape::just(Law::Reflexive)),
+                "false" => Some(Shape::just(Law::Partial)),
+                _ => None,
+            };
+        }
+        K::MatchExpr => return classify_match(expr, sides),
+        K::BinExpr => {}
+        _ => return None,
+    }
+    let [l, r] = operands(expr)[..] else {
+        return None;
+    };
+    if expr.children().filter(|c| c.kind() == K::Amp).count() == 2 {
+        return Some(classify(l, sides)?.and(classify(r, sides)?));
+    }
+    let same = expr.child(K::EqEqEq).is_some();
+    if !same && expr.child(K::EqEq).is_none() {
+        return None;
+    }
+    if l.kind() == K::Lit && r.kind() == K::Lit {
+        return Some(Shape::just(if same && l.text(text) == r.text(text) {
+            Law::Reflexive
+        } else {
+            Law::Partial
+        }));
+    }
+    let pair = |x: &str, y: &str, a: &str, b: &str| (x == a && y == b) || (x == b && y == a);
+    let compared = |part: Part| Shape {
+        law: Law::Reflexive,
+        parts: if same { vec![] } else { vec![part] },
+    };
+    if same && pair(l.text(text), r.text(text), sides.a, sides.b) {
+        return Some(Shape::just(Law::Reflexive));
+    }
+    if l.kind() == K::FieldExpr && r.kind() == K::FieldExpr {
+        fn key<'t>(n: proverb_syntax::Node<'t>, text: &'t str) -> Option<&'t str> {
+            n.children()
+                .filter(|c| matches!(c.kind(), K::Ident | K::Int))
+                .last()
+                .map(|c| c.text(text))
+        }
+        let (lb, rb) = (l.child(K::PathExpr)?, r.child(K::PathExpr)?);
+        let field = key(l, text)?;
+        if pair(lb.text(text), rb.text(text), sides.a, sides.b) && Some(field) == key(r, text) {
+            return Some(compared(Part::Field(field.to_owned())));
+        }
+        return None;
+    }
+    if let Some((variant, xs, ys)) = &sides.payload
+        && l.kind() == K::PathExpr
+        && r.kind() == K::PathExpr
+    {
+        let (x, y) = (l.text(text), r.text(text));
+        let i = xs.iter().position(|n| *n == x || *n == y)?;
+        if pair(x, y, xs[i], ys.get(i)?) {
+            return Some(compared(Part::Payload((*variant).to_owned(), i)));
+        }
+    }
+    None
+}
+
+/// A variant pattern whose payloads are all bound by distinct plain names:
+/// its path as written, its variant's name, and the names.
+fn variant_pattern<'t>(
+    pat: proverb_syntax::Node<'t>,
+    text: &'t str,
+) -> Option<(&'t str, &'t str, Vec<&'t str>)> {
+    if !matches!(pat.kind(), K::TupleStructPat | K::PathPat) {
+        return None;
+    }
+    let path: Vec<_> = pat
+        .children()
+        .take_while(|c| c.kind() != K::LParen)
+        .collect();
+    let (first, last) = (path.first()?, path.last()?);
+    if last.kind() != K::Ident {
+        return None;
+    }
+    let mut names = Vec::new();
+    for c in pat.children().skip(path.len()) {
+        match c.kind() {
+            K::IdentPat
+                if c.children().filter(|n| !n.is_token()).count() == 0
+                    && c.children().count() == 1 =>
+            {
+                let name = c.text(text);
+                if names.contains(&name) {
+                    return None;
+                }
+                names.push(name);
+            }
+            K::LParen | K::RParen | K::Comma => {}
+            _ => return None,
+        }
+    }
+    let written = &text[first.span().start as usize..last.span().end as usize];
+    Some((written, last.text(text), names))
+}
+
+/// `match a { V(x..) => match b { V(y..) => body, _ => false }, .. }`:
+/// both operands in the same variant compare their payloads in `body`,
+/// different variants are unrelated.
+fn classify_match<'t>(expr: proverb_syntax::Node<'t>, sides: &Sides<'t>) -> Option<Shape> {
+    let text = sides.text;
+    type Arm<'t> = (proverb_syntax::Node<'t>, proverb_syntax::Node<'t>);
+    fn scrutinee(m: proverb_syntax::Node<'_>) -> Option<proverb_syntax::Node<'_>> {
+        m.children()
+            .find(|n| !n.is_token() && n.kind() != K::MatchArm)
+    }
+    fn arms(m: proverb_syntax::Node<'_>) -> Option<Vec<Arm<'_>>> {
+        m.children()
+            .filter(|n| n.kind() == K::MatchArm)
+            .map(|arm| match operands(arm)[..] {
+                [pat, body] => Some((pat, body)),
+                _ => None,
+            })
+            .collect()
+    }
+    if sides.payload.is_some() || scrutinee(expr)?.text(text) != sides.a {
+        return None;
+    }
+    let mut shape = Shape::just(Law::Reflexive);
+    for (pat, body) in arms(expr)? {
+        let (path, variant, xs) = variant_pattern(pat, text)?;
+        if body.kind() != K::MatchExpr || scrutinee(body)?.text(text) != sides.b {
+            return None;
+        }
+        let inner = arms(body)?;
+        let (same, rest) = inner.split_first()?;
+        let (inner_path, _, ys) = variant_pattern(same.0, text)?;
+        if inner_path != path
+            || ys.len() != xs.len()
+            || xs.iter().chain(&ys).any(|n| *n == sides.a || *n == sides.b)
+            || ys.iter().any(|y| xs.contains(y))
+        {
+            return None;
+        }
+        match rest {
+            [] => {}
+            [(wild, other)] if wild.kind() == K::WildPat && other.text(text) == "false" => {}
+            _ => return None,
+        }
+        let inside = Sides {
+            text,
+            a: sides.a,
+            b: sides.b,
+            payload: Some((variant, xs, ys)),
+        };
+        shape = shape.and(classify(same.1, &inside)?);
+    }
+    Some(shape)
 }
 
 /// What the form checks of RFC 0044 found, once per package.
@@ -731,9 +893,8 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
         let file = world.file(imp.file);
         if world.is_lang(app.interface, "logic.partial_equiv")
             && !world.in_std(file.module)
-            && file.comparison_start.is_none_or(|start| imp.node < start)
             && !imp.methods.is_empty()
-            && written_law(reader, sigs, imp).is_none()
+            && relation_shape(reader, sigs, imp).is_none()
         {
             out.push((imp.file,Diagnostic::new(codes::GENERIC_REQUIREMENT,
                 "cannot establish symmetry and transitivity for this `PartialEquiv` implementation",
@@ -900,17 +1061,14 @@ impl Solver<'_> {
             return failure();
         };
         let relation = &self.sigs.impls[id.0 as usize];
-        let file = w.file(relation.file);
-        if !file
-            .comparison_start
-            .is_some_and(|start| relation.node >= start)
-        {
-            let required = Law::Reflexive;
-            return if written_law(reader, self.sigs, relation).is_some_and(|law| law >= required) {
-                None
-            } else {
-                failure()
-            };
+        let Some(shape) = relation_shape(reader, self.sigs, relation) else {
+            return failure();
+        };
+        if shape.law < Law::Reflexive {
+            return failure();
+        }
+        if shape.parts.is_empty() {
+            return None;
         }
         let (carrier, projection) = match store.kind(goal.receiver) {
             Kind::Associated(owner, member, args) if Some(owner) == self.sigs.model_trait => {
@@ -923,13 +1081,22 @@ impl Solver<'_> {
         };
         let adt = self.sigs.adts.get(&item)?;
         let args = store.list(args).to_vec();
-        for field in adt
-            .fields
-            .iter()
-            .filter(|f| !f.proof)
-            .map(|f| f.ty)
-            .chain(adt.variants.iter().flat_map(|v| v.payload.iter().copied()))
-        {
+        for part in &shape.parts {
+            let field = match part {
+                Part::Field(name) => adt
+                    .fields
+                    .iter()
+                    .find(|f| !f.proof && f.name == *name)
+                    .map(|f| f.ty),
+                Part::Payload(variant, i) => adt
+                    .variants
+                    .iter()
+                    .find(|v| v.name == *variant)
+                    .and_then(|v| v.payload.get(*i).copied()),
+            };
+            let Some(field) = field else {
+                return failure();
+            };
             let mut receiver = store.subst(field, &args);
             if let Some((owner, member)) = projection {
                 let params = store.mk_list(&[receiver]);

@@ -1244,8 +1244,9 @@ impl<'a> Emit<'a> {
                         .resolved
                         .world
                         .file(self.file)
-                        .comparison_start
-                        .is_some_and(|start| decl.index() >= start),
+                        .expansion
+                        .as_ref()
+                        .is_some_and(|e| decl.span().start >= e.written),
                 lang: self.lang_item(decl),
                 trusted: decl.child(K::TrustedNote).is_some(),
                 // a logic fn with a permission in its signature is an

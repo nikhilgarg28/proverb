@@ -26,7 +26,7 @@ pub use package::{
 };
 pub use resolve::{Def, Local, LocalKind, Use, to_come};
 
-use proverb_syntax::{Diagnostic, Parsed, Source, Span};
+use proverb_syntax::{Diagnostic, Parsed, Span};
 use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -571,7 +571,7 @@ impl Resolved {
     pub fn render(&self) -> String {
         let mut out = String::new();
         for (names, file) in self.files.iter().zip(&self.world.files) {
-            let source = Source::new(&file.path, &file.text);
+            let source = file.source();
             for d in &names.diags {
                 out.push_str(&proverb_syntax::render_text(&source, d));
                 out.push('\n');
@@ -606,7 +606,7 @@ impl Resolved {
             if self.world.beside_std(FileId(i as u32)) {
                 continue;
             }
-            let source = Source::new(&file.path, &file.text);
+            let source = file.source();
             out.push_str(&format!("{}:\n", file.path));
             for u in &names.uses {
                 let tok = file.parsed.tree.node(u.at);
@@ -643,7 +643,7 @@ impl Resolved {
             }
             Def::Module(m) => format!("module {}", self.world.module(m).shown()),
             Def::Local(l) => {
-                let source = Source::new(&file.path, &file.text);
+                let source = file.source();
                 let (line, col) = source.line_col(file.parsed.tree.node(l.decl).span().start);
                 format!("{} at {line}:{col}", l.kind.noun())
             }

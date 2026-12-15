@@ -41,7 +41,7 @@ pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std,
 use crate::ty::FastMap;
 use items::Reader;
 use proverb_resolve::{FileId, ItemId, Resolved};
-use proverb_syntax::{Diagnostic, Source, Span};
+use proverb_syntax::{Diagnostic, Span};
 
 /// What type checking found in one file.
 #[derive(Default)]
@@ -992,7 +992,7 @@ impl Checked {
     pub fn render(&self, resolved: &Resolved) -> String {
         let mut out = String::new();
         for (types, file) in self.files.iter().zip(&resolved.world.files) {
-            let source = Source::new(&file.path, &file.text);
+            let source = file.source();
             for d in &types.diags {
                 out.push_str(&proverb_syntax::render_text(&source, d));
                 out.push('\n');
@@ -1027,10 +1027,10 @@ impl Checked {
             if types.locals.is_empty() {
                 continue;
             }
-            let source = Source::new(&file.path, &file.text);
+            let source = file.source();
             out.push_str(&format!("{}:\n", file.path));
             for (span, name, ty) in &types.locals {
-                let (line, col) = source.line_col(span.start);
+                let (line, col) = source.line_col(source.shown(*span).start);
                 out.push_str(&format!("  {line}:{col} {name}: {ty}\n"));
             }
         }
@@ -1531,11 +1531,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                     d.also(at, "and `Drop` is implemented here")
                 } else {
                     let f = reader.resolved().world.file(imp.file);
-                    d.related(
-                        &Source::new(&f.path, &f.text),
-                        at,
-                        "and `Drop` is implemented here",
-                    )
+                    d.related(&f.source(), at, "and `Drop` is implemented here")
                 };
                 out.push((adt.file, d));
             }
@@ -1611,7 +1607,7 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
                 d.also(at, "declared here")
             } else {
                 let f = reader.resolved().world.file(tr.file);
-                d.related(&Source::new(&f.path, &f.text), at, "declared here")
+                d.related(&f.source(), at, "declared here")
             };
             out.push((imp.file, d));
         }
@@ -1685,11 +1681,7 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                             d.also(first.name_span, "the first")
                         } else {
                             let other = world.file(first.file);
-                            d.related(
-                                &Source::new(&other.path, &other.text),
-                                first.name_span,
-                                "the first",
-                            )
+                            d.related(&other.source(), first.name_span, "the first")
                         };
                         d = d
                             .note("ordinary methods in the type's own module must have distinct names; trait members retain their trait application identity")
