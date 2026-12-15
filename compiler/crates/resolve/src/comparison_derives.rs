@@ -23,10 +23,30 @@ pub(super) fn expand(world: &mut World, done: usize) {
             continue;
         }
         let text = &file.text;
+        let root = file.parsed.tree.root();
+        let paths: Vec<_> = root
+            .children()
+            .filter(|n| matches!(n.kind(), K::StructItem | K::EnumItem))
+            .filter_map(|decl| decl.child(K::Bounds))
+            .flat_map(|bounds| bounds.children().filter(|n| n.kind() == K::Bound))
+            .filter_map(|b| b.child(K::PathType))
+            .collect();
+        let defs: std::collections::HashMap<_, Def> = if paths.is_empty() {
+            Default::default()
+        } else {
+            paths
+                .iter()
+                .map(|p| p.index())
+                .zip(crate::resolve::derive_paths(
+                    world,
+                    FileId(i as u32),
+                    &paths,
+                ))
+                .collect()
+        };
         let mut suffix = Tokens::default();
         let mut expanded = vec![];
         let mut output = Tokens::default();
-        let mut names = None;
         // (generated range in `output` or `suffix`, request, what)
         let mut imported: Vec<(u32, u32, Span, String)> = vec![];
         let mut generated: Vec<(u32, u32, Span, String)> = vec![];
@@ -72,18 +92,8 @@ pub(super) fn expand(world: &mut World, done: usize) {
                     let Some(path) = b.child(K::PathType) else {
                         continue;
                     };
-                    if matches!(path.text(text), "Copy" | "Logical" | "Discard") {
-                        continue;
-                    }
-                    let names =
-                        names.get_or_insert_with(|| crate::resolve::file(world, FileId(i as u32)));
-                    let Some(Def::Item(id)) = names
-                        .uses
-                        .iter()
-                        .rev()
-                        .find(|u| (path.index()..path.end_index()).contains(&u.at))
-                        .map(|u| u.def)
-                    else {
+                    // a built-in class, such as `Copy`, derives nothing here
+                    let Some(&Def::Item(id)) = defs.get(&path.index()) else {
                         continue;
                     };
                     if world.is_lang(id, "model")
