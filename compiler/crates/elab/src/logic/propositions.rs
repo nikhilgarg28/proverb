@@ -155,9 +155,10 @@ pub(super) fn declaration(
         let [key] = parameters.as_slice() else {
             return Err(unsupported(decl, "a lifetime proposition without one key"));
         };
-        let admitted = cx.names.logical_types.iter().any(|(&item, name)| {
-            cx.resolved.world.is_std_item(item, "lifetime", "Lifetime") && *key == c(name)
-        });
+        let admitted =
+            cx.names.logical_types.iter().any(|(&item, name)| {
+                cx.resolved.world.is_lang(item, "lifetime") && *key == c(name)
+            });
         if !admitted {
             return Err(unsupported(
                 decl,

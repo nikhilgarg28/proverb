@@ -2175,7 +2175,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .and_then(|token| self.cx.reader.def(self.file, token.index()))
                     .is_some_and(|def| {
                         matches!(def, Def::Item(id)
-                        if self.cx.reader.is_std_item(id, "lifetime", "Alive")
+                        if self.cx.reader.std().is_lang(id, "alive")
                             || self.cx.reader.std().is_lang(id, "deed"))
                     });
                 if !represented_permission {

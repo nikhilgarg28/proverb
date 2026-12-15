@@ -228,3 +228,64 @@ fn permission_indices_precede_fields_and_follow_their_use_site() {
         checked.render(&resolved)
     );
 }
+
+#[test]
+fn lifetime_capabilities_follow_the_marked_declarations() {
+    use proverb_typed::{DeclKind, Ty};
+    let library = PackageSource {
+        name: "std".into(),
+        standard: true,
+        shown_under: String::new(),
+        files: vec![
+            ("marker/mod.prvb".into(), String::new()),
+            ("logical/mod.prvb".into(), String::new()),
+            (
+                "leases/mod.prvb".into(),
+                r#"
+            use std::marker::{Logical, Copy, Discard};
+            use std::logical::Nat;
+            #[attr(Lang { item: "lifetime" })]
+            #[derive(Logical, Copy)]
+            pub struct Key { hidden: Nat }
+            #[attr(Lang { item: "alive" })]
+            #[derive(!Discard)]
+            pub perm Lease(k: Key);
+        "#
+                .into(),
+            ),
+        ],
+    };
+    let mut sources = vec![library];
+    sources.extend(PackageSource::from_example(
+        "use std::leases::{Key, Lease};
+         fn relay<k: Key>(own: Lease(k)) -> Lease(k) { own }",
+    ));
+    let resolved = resolve(sources);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let trees = typed_out::emit_all(&resolved, &checked);
+    let d = trees
+        .iter()
+        .find_map(|(_, tree)| {
+            tree.as_ref()
+                .ok()
+                .filter(|d| matches!(d.kind, DeclKind::Fn(_)))
+        })
+        .expect("missing relay");
+    let DeclKind::Fn(f) = &d.kind else {
+        unreachable!()
+    };
+    for ty in [f.params[0].ty, f.ret] {
+        let Ty::Adt { path, indices, .. } = d.ty(ty) else {
+            panic!("missing capability")
+        };
+        assert_eq!(d.path_of(*path), "std::leases::Lease");
+        assert!(
+            d.langs
+                .iter()
+                .any(|(id, lang)| id == path && lang == "alive")
+        );
+        assert_eq!(indices.len(), 1);
+    }
+}

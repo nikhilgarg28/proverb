@@ -349,6 +349,7 @@ structure Adt where
   file : Nat
   node : Nat
   generics : Array Generic
+  indices : Array (Nat × Ty) := #[]
   fields : Array Field
   variants : Array (String × List Ty)
   copy : Bool
@@ -867,7 +868,7 @@ private def aliveTy (w : World) (sc : TyScope) (path args : Nat) : Option Ty := 
   let f := tf.src
   let name ← (segments f path).1.back?
   let declaration ← tf.names[name]?
-  if !standardItem w declaration "lifetime" "PermItem" "Alive" then none else do
+  if !isLang w declaration "alive" then none else do
     let [arg] := (f.nodes args).toList | some .unknown
     let found := do
       let token ← (segments f arg).1.back?
@@ -875,7 +876,7 @@ private def aliveTy (w : World) (sc : TyScope) (path args : Nat) : Option Ty := 
       sc.generics.findIdx? fun generic => generic.decl == binder && generic.kind == .logical &&
         generic.boundNodes.any (fun bound => ((f.child bound "PathType").bind fun ty =>
           (segments f ty).1.back?).any fun name =>
-            standardItem w (tf.names[name]?.getD .unresolved) "lifetime" "StructItem" "Lifetime")
+            isLang w (tf.names[name]?.getD .unresolved) "lifetime")
     return match found with
       | some binder => .adt "Alive" [.param binder]
       | none => .unknown
@@ -1400,6 +1401,14 @@ def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
   let gens := genericsOf w fi n
   let selfTy := Ty.adt (keyOf tf n) ((List.range gens.size).map Ty.param)
   let sc : TyScope := { file := fi, generics := gens, selfTy := some selfTy }
+  let mut indices := #[]
+  if f.isPermRecord n then
+    if let some ps := f.child n "Params" then
+      for p in f.nodes ps do
+        if f.kind p != "Param" then continue
+        let some token := f.child p "Ident" | continue
+        let some t := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
+        indices := indices.push (token, readTy w sc t)
   let mut fields := #[]
   if let some l := f.child n "FieldList" then
     for fl in f.nodes l do
@@ -1422,7 +1431,7 @@ def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
       variants := variants.push (f.text tok, payload)
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { key := keyOf tf n, name, kind := f.kind n, file := fi, node := n, generics := gens,
-           fields, variants, copy := declaresCopy w fi n,
+           indices, fields, variants, copy := declaresCopy w fi n,
            tuple := (f.child n "TupleFieldList").isSome }
 
 /-- Resolve ordinary trait requirements in the declaration's own scope.

@@ -2005,12 +2005,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let Some(Def::Item(lifetime)) = self.reader.def(declaration.file, parameter.index()) else {
             return self.unknown();
         };
-        if !self
-            .reader
-            .resolved
-            .world
-            .is_std_item(lifetime, "lifetime", "Lifetime")
-        {
+        if !self.reader.std().is_lang(lifetime, "lifetime") {
             return self.unknown();
         }
         let args: Vec<_> = use_site
@@ -2062,11 +2057,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
         if let Some(Def::Item(id)) = def
             && self.reader.item(id).kind == ItemKind::Perm
-            && self
-                .reader
-                .resolved
-                .world
-                .is_std_item(id, "lifetime", "Alive")
+            && self.reader.std().is_lang(id, "alive")
         {
             return self.alive_type(id, n);
         }
