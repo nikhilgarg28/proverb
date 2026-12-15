@@ -440,13 +440,21 @@ mod tests {
             let own = own_trees(&resolved, &checked).expect(&text);
             let st = &mut c::new_store();
             let env = Env::empty(64).source(&own).with(st, &own);
-            let (p, origins) = elaborate_program_with_origins(st, &env, &own).expect(&text);
-            let mut program = p.after(c::prelude());
-            let error = crate::from_typed::fill_holes(st, &mut program).unwrap_err();
-            assert_eq!(error.rule, c::error::Rule::SyntaxDecls);
-            let origin = origins.iter().find(|f| f.name == error.decl).unwrap();
-            assert_eq!(origin.failed_computation().is_some(), blame);
-            let (diagnostic, _) = origin.rejected_proof().expect("a rejected proof result");
+            let result = elaborate_program_with_origins(st, &env, &own);
+            let diagnostic = if blame {
+                result
+                    .err()
+                    .expect("false computation")
+                    .diagnostic
+                    .expect("source diagnostic")
+            } else {
+                let (p, origins) = result.expect(&text);
+                let mut program = p.after(c::prelude());
+                let error = crate::from_typed::fill_holes(st, &mut program).unwrap_err();
+                assert_eq!(error.rule, c::error::Rule::SyntaxDecls);
+                let origin = origins.iter().find(|f| f.name == error.decl).unwrap();
+                origin.rejected_proof().expect("a rejected proof result").0
+            };
             assert_eq!(diagnostic.code, 312);
             assert_eq!(
                 diagnostic.message.render("goal").contains("by compute"),
@@ -532,6 +540,52 @@ mod tests {
             (
                 "fn pair(x: u32) { prove!(x == x && 2 < 3) by compute; }",
                 true,
+            ),
+            ("fn left() { prove!(1 === 1 || 2 === 3) by compute; }", true),
+            ("fn right() { prove!(1 === 2 || 2 <= 3) by compute; }", true),
+            (
+                "fn neither() { prove!(1 === 2 || 3 < 2) by compute; }",
+                false,
+            ),
+            (
+                "logic fn choose(n: Nat) -> @((n === n && 1 === 2) || 2 <= 3) { prove!((n === n && 1 === 2) || 2 <= 3) by compute }",
+                true,
+            ),
+            (
+                "logic fn no_fact(p: Prop, h: @p) -> @(p || 1 === 2) { prove!(p || 1 === 2) by compute }",
+                false,
+            ),
+            (
+                "logic fn cast(a: Nat, b: Nat, h: @(a === b)) -> @(a === b) { rewrite a => b using h; prove!(a === b) by compute }",
+                true,
+            ),
+            (
+                "logic fn cast(a: Nat, b: Nat, h: @(a === b)) -> @(a === b) { rewrite a => b using h; prove!(1 === 2) by compute }",
+                false,
+            ),
+            (
+                "logic fn cast(a: Nat, b: Nat, c: Nat, h: @(a === b), k: @(b === c)) -> @(a === c) { rewrite a => b using h; rewrite b => c using k; prove!(a === c) by compute }",
+                true,
+            ),
+            (
+                "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let unrelated: @(n === n) = { rewrite identity(n) => (n) using prove!(identity(n) === unfold!(identity(n))); _ }; _ }",
+                false,
+            ),
+            (
+                "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let h: @(identity(n) === n) = { rewrite identity(n) => (n) using prove!(identity(n) === unfold!(identity(n))); _ }; h }",
+                true,
+            ),
+            (
+                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n using prove!(n === n) by compute; prove!(n === n) by compute }",
+                true,
+            ),
+            (
+                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n using prove!(1 === 2) by compute; prove!(n === n) by compute }",
+                false,
+            ),
+            (
+                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n using prove!(1 === 1) by compute; prove!(n === n) by compute }",
+                false,
             ),
             ("fn sum() { prove!(1 + 2 === 3) by compute; }", true),
             ("fn wrong() { prove!(1 + 2 === 4) by compute; }", false),

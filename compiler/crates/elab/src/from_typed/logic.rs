@@ -72,8 +72,6 @@ pub(super) struct Scope<'s> {
     /// In a logic fn's body, the holes its calls leave to the search
     /// (`elab.hole`); elsewhere `None`, and a call must be given its proof.
     pub holes: Option<Vec<super::holes::Hole>>,
-    /// Proof sites of a logical definition, for errors during admission.
-    computations: Vec<(t::NodeId, c::TmTree)>,
     /// In a trait's logical member's signature, the trait: a call of one
     /// of its members at `Self` is that member's field of the interface
     /// (`core.check.trait`), named by [`field_var`].
@@ -91,6 +89,9 @@ pub(super) struct Scope<'s> {
     /// proposition over the binders before it; the newest of a local is
     /// its proposition, not the one it was declared with.
     rewritten: Vec<(t::LocalId, usize, c::TmTree)>,
+    /// Oriented equalities active in the continuation, with their binder
+    /// depth. The enclosing Eq.rec supplies the proof of each step.
+    rewrites: Vec<(usize, c::TmTree, c::TmTree)>,
 }
 
 /// The short name of the logic fn being defined, for a hole's message.
@@ -215,12 +216,12 @@ impl<'s> Scope<'s> {
             ih: vec![],
             next_id: None,
             holes: None,
-            computations: vec![],
             interface: None,
             goal: None,
             openings: vec![],
             prerequisites: None,
             rewritten: vec![],
+            rewrites: vec![],
         }
     }
 
@@ -2750,7 +2751,7 @@ impl Types<'_> {
                 let t::Ty::Proof(p) = self.d.ty(e.ty) else {
                     return unsupported(e.node, "an explicit proof without its proposition");
                 };
-                let expected = self.term(self.d.term(*p), s)?;
+                let expected = self.written_goal(self.d.term(*p), s)?;
                 s.goal = Some(expected.clone());
                 let value = self.term(proof, s)?;
                 Ok(c::TmTree::LetE {
@@ -2760,11 +2761,11 @@ impl Types<'_> {
                 })
             }
             K::ByProcedure(t::Procedure::Linear, p) => {
-                let goal = self.term(p, s)?;
+                let goal = self.written_goal(p, s)?;
                 self.proof_request(e.node, goal, "", Some(t::Procedure::Linear), s)
             }
             K::ByProcedure(t::Procedure::Compute, p) => {
-                let goal = self.term(p, s)?;
+                let goal = self.written_goal(p, s)?;
                 let Some(proof) = super::search::by_compute(&goal) else {
                     return Err(super::Unsupported {
                         node: p.node,
@@ -2773,15 +2774,12 @@ impl Types<'_> {
                         internal: false,
                     });
                 };
-                if s.this.is_some() && super::search::closed_computation(&goal) {
-                    s.computations.push((p.node, goal));
-                }
                 Ok(proof)
             }
             // A proof left to the search: `prove!(p)`, or `_` where a proof
             // of the expression's proposition is due (`elab.hole`).
             K::Prove(p) => {
-                let goal = self.term(p, s)?;
+                let goal = self.written_goal(p, s)?;
                 self.hole(e.node, goal, "", s)
             }
             // A match refines its expected proposition at the chosen
@@ -2950,6 +2948,33 @@ impl Types<'_> {
             ty = super::holes::instantiate(&body, a);
         }
         Some(ty)
+    }
+
+    /// Apply the same scoped substitutions to a written proposition that
+    /// the continuation receives for its expected goal. Keep the written
+    /// proposition independent: a different claim must still fail.
+    fn written_goal(&self, p: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
+        let goal = self.term(p, s)?;
+        if s.rewrites.is_empty() {
+            return Ok(goal);
+        }
+        let n = s.binders.len() as u32;
+        let mut closed = close_binders(&goal, n);
+        for (depth, from, to) in &s.rewrites {
+            let at_use = |t| close_binders(&super::holes::shift(t, n - *depth as u32), n);
+            let from = at_use(from);
+            if !super::search::occurs(&from, &closed) {
+                continue;
+            }
+            let Some(open) = super::search::abstract_term(&closed, &from, 0) else {
+                return unsupported(p.node, "a rewrite in a written proof of this form");
+            };
+            closed = super::holes::instantiate(&open, &at_use(to));
+        }
+        match open_binders(&closed, n, 0) {
+            Some(goal) => Ok(goal),
+            None => unsupported(p.node, "a rewrite in a written proof under these binders"),
+        }
     }
 
     /// A proof of `goal` for the search to find where it stands, in a
@@ -4707,21 +4732,25 @@ impl Types<'_> {
         else {
             return unsupported(tail.node, "this statement in logic");
         };
-        let mut value = self.term(e, s)?;
-        let ty = match self.d.ty(e.ty) {
-            // `let h: @P = e`: the proposition written
-            t::Ty::Proof(_)
-                if matches!(self.d.ty(*written), t::Ty::Proof(p)
-                    if !matches!(self.d.term(*p).kind, t::ExprKind::Hole)) =>
+        // A proof annotation supplies the initializer's goal before
+        // elaboration. An inner block needs it to transport the result
+        // of a rewrite back across the block boundary.
+        let annotation = match (self.d.ty(e.ty), self.d.ty(*written)) {
+            (t::Ty::Proof(_), t::Ty::Proof(p))
+                if !matches!(self.d.term(*p).kind, t::ExprKind::Hole) =>
             {
-                let t::Ty::Proof(p) = self.d.ty(*written) else {
-                    unreachable!("matched above")
-                };
-                let goal = self.term(self.d.term(*p), s)?;
+                Some(self.written_goal(self.d.term(*p), s)?)
+            }
+            _ => None,
+        };
+        s.goal = annotation.clone();
+        let mut value = self.term(e, s)?;
+        let ty = match (annotation, self.d.ty(e.ty)) {
+            (Some(goal), _) => {
                 value = self.transport(e, value, &goal, s);
                 goal
             }
-            t::Ty::Proof(_) => self.proof_type(e, &value, s)?,
+            (None, t::Ty::Proof(_)) => self.proof_type(e, &value, s)?,
             _ => match self.entry_type(e.node, e.ty, s)? {
                 (Entry::Ty(r#type), false) => r#type,
                 _ => return unsupported(e.node, "a permission in logic"),
@@ -4817,7 +4846,14 @@ impl Types<'_> {
         // the two sides the same where the rewrite stands (a variable the
         // arm of a `match` has made its constructor): nothing to move
         if t == u {
-            return self.logic_stmts(rest, tail, Some(goal), s);
+            // Even when substitution is a no-op, Core must still check
+            // the supplied proof against this particular equation.
+            let body = self.logic_stmts(rest, tail, Some(goal), s)?;
+            return Ok(c::TmTree::LetE {
+                ty: Box::new(t_::eq(ty, t, u)),
+                value: Box::new(h),
+                body: Box::new(super::holes::shift(&body, 1)),
+            });
         }
         let n = s.binders.len() as u32;
         let [goal_c, t_c, u_c, ty_c, h_c] = [goal, &t, &u, &ty, &h].map(|x| close_binders(x, n));
@@ -4874,7 +4910,10 @@ impl Types<'_> {
         let Some(at_u) = replaced(&goal_c).and_then(|g| open_binders(&g, n, 0)) else {
             return unsupported_form();
         };
-        let p = self.rebound(&lets, 0, &at_u, rest, tail, s)?;
+        s.rewrites.push((s.binders.len(), t, u));
+        let result = self.rebound(&lets, 0, &at_u, rest, tail, s);
+        s.rewrites.pop();
+        let p = result?;
         let Some(body) = super::search::abstract_term(&goal_c, &t_c, 1) else {
             return unsupported_form();
         };
@@ -5092,7 +5131,6 @@ impl Types<'_> {
             .rev()
             .fold(ret.clone(), |r, d| pi(d.clone(), r));
         let mut holes = vec![];
-        let mut computations = vec![];
         let mut fuel = None;
         let mut recursive = false;
         let value = match (&f.body, &f.attrs.lang) {
@@ -5152,7 +5190,6 @@ impl Types<'_> {
                 }
                 recursive = scope.recursive;
                 holes = scope.holes.take().unwrap_or_default();
-                computations = scope.computations;
                 if let Some(measure) = measure {
                     let shape = super::fuel::Fuel {
                         domains: domains.clone(),
@@ -5231,7 +5268,6 @@ impl Types<'_> {
             ty,
             value,
             holes,
-            computations: (!computations.is_empty()).then(|| computations.into()),
             fuel,
             elided: with_body && f.body.is_none(),
             opaque: !own
