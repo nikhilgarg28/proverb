@@ -2878,8 +2878,8 @@ partial def implements (key : String) (actual : Ty) (names : List String) : B Bo
 partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   match ← shallow t with
   | .int _ | .bool | .char | .ptr _ => return true
-  | .float _ => return names.contains "PartialEq" || names.contains "PartialOrd"
-  | .str => return names.contains "PartialEq" || names.contains "Eq"
+  | .float _ => return names.contains "cmp.partial_eq" || names.contains "cmp.partial_ord"
+  | .str => return names.contains "cmp.partial_eq" || names.contains "cmp.eq"
   | t@(.param _) | t@(.assoc ..) => abstractComparison t names
   | .unknown | .error | .var _ | .never => return true
   -- logical values are compared in the logic, not at run time
@@ -2891,13 +2891,11 @@ partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   -- std ships tuple comparisons for `()` and 1 to 12 components only (gen.std.tuple-impl).
   | .tuple ts => if ts.length > 12 then return false else ts.allM (hasComparison · names)
   | .array elem _ | .slice elem => hasComparison elem names
-  | .adt k args =>
-    if standardComparisonAggregate (← read).w k then args.allM (hasComparison · names)
-    else implements k (.adt k args) names
+  | .adt k args => implements k (.adt k args) names
 
-partial def hasEq (t : Ty) : B Bool := hasComparison t ["PartialEq","Eq"]
+partial def hasEq (t : Ty) : B Bool := hasComparison t ["cmp.partial_eq","cmp.eq"]
 
-partial def hasOrd (t : Ty) : B Bool := hasComparison t ["PartialOrd","Ord"]
+partial def hasOrd (t : Ty) : B Bool := hasComparison t ["cmp.partial_ord","cmp.ord"]
 
 partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file

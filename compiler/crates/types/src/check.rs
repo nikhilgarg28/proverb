@@ -412,16 +412,21 @@ impl CallImpl {
     }
 }
 
+const CMP_PARTIAL_EQ: &str = "cmp.partial_eq";
+const CMP_EQ: &str = "cmp.eq";
+const CMP_PARTIAL_ORD: &str = "cmp.partial_ord";
+const CMP_ORD: &str = "cmp.ord";
+
 /// The trait and member an operator calls on a type that compares through
 /// its own implementation (`ops.trait.compare`): `==` and `!=` call `eq`
 /// (`!=` negating it), `<`, `<=`, `>`, `>=` call `lt`, `le`, `gt`, `ge`.
 fn comparison_member(op: &str) -> (&'static str, &'static str) {
     match op {
-        "<" => ("PartialOrd", "lt"),
-        "<=" => ("PartialOrd", "le"),
-        ">" => ("PartialOrd", "gt"),
-        ">=" => ("PartialOrd", "ge"),
-        _ => ("PartialEq", "eq"),
+        "<" => (CMP_PARTIAL_ORD, "lt"),
+        "<=" => (CMP_PARTIAL_ORD, "le"),
+        ">" => (CMP_PARTIAL_ORD, "gt"),
+        ">=" => (CMP_PARTIAL_ORD, "ge"),
+        _ => (CMP_PARTIAL_EQ, "eq"),
     }
 }
 
@@ -2175,8 +2180,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .and_then(|token| self.cx.reader.def(self.file, token.index()))
                     .is_some_and(|def| {
                         matches!(def, Def::Item(id)
-                        if self.cx.reader.std().is_lang(id, "alive")
-                            || self.cx.reader.std().is_lang(id, "deed"))
+                        if self.cx.reader.is_lang(id, "alive")
+                            || self.cx.reader.is_lang(id, "deed"))
                     });
                 if !represented_permission {
                     continue;
@@ -8141,7 +8146,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Kind::Adt(id, l) = self.tys.kind(t) else {
             return None;
         };
-        if !self.cx.reader.std().is_lang(id, "range") {
+        if !self.cx.reader.is_lang(id, "range") {
             return None;
         }
         let [end] = self.tys.list(l) else {
@@ -8636,12 +8641,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.logic && idx.kind() != K::RangeExpr {
             let elem = match self.kind(bty) {
                 Kind::Array(e, _) | Kind::Slice(e) => Some(e),
-                Kind::Adt(id, l) if self.cx.reader.std().is_lang(id, "list") => {
-                    match self.tys.list(l) {
-                        [e] => Some(*e),
-                        _ => None,
-                    }
-                }
+                Kind::Adt(id, l) if self.cx.reader.is_lang(id, "list") => match self.tys.list(l) {
+                    [e] => Some(*e),
+                    _ => None,
+                },
                 _ => None,
             };
             if let Some(e) = elem
@@ -8743,7 +8746,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         adt: ItemId,
         actual: Ty,
         interface: &str,
-        component_rule: bool,
         selected: &mut Vec<ImplId>,
     ) -> Option<ImplId> {
         let actual = self.zonk(actual);
@@ -8759,21 +8761,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some((Def::Item(tr), _)) = &implementation.interface else {
                     return false;
                 };
-                if !reader.is_std_item(*tr, "cmp", interface) {
+                if !reader.is_lang(*tr, interface) {
                     return false;
-                }
-                // T1/T2 specify component-wise availability for the two std enums.
-                if component_rule {
-                    let matches = crate::coherence::receiver_may_match(
-                        sigs,
-                        &self.tys,
-                        implementation.self_ty,
-                        actual,
-                    );
-                    if matches && self.cx.locals {
-                        selected.push(*id);
-                    }
-                    return matches;
                 }
                 let Ok(Some(arguments)) = crate::queries::comparison_arguments(
                     &self.cx.reader,
@@ -8802,9 +8791,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     // Inline bounds apply to an ordinary parameter matched inside
                     // the nominal receiver. Recursing on it inspects a proper subterm.
-                    if let Some(name) = ["Eq", "PartialEq", "Ord", "PartialOrd"]
+                    if let Some(name) = [CMP_EQ, CMP_PARTIAL_EQ, CMP_ORD, CMP_PARTIAL_ORD]
                         .into_iter()
-                        .find(|name| reader.is_std_item(goal.interface, "cmp", name))
+                        .find(|name| reader.is_lang(goal.interface, name))
                     {
                         if !goal.arguments.is_empty()
                             || !self.comparable_as(goal.receiver, &[name], &mut prerequisites)
@@ -8838,29 +8827,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
     }
 
-    fn standard_comparison_enum(&self, id: ItemId) -> bool {
-        self.cx.reader.is_std_item(id, "option", "Option")
-            || self.cx.reader.is_std_item(id, "result", "Result")
-    }
-
     fn nominal_comparison(
         &mut self,
         id: ItemId,
-        args: List,
         actual: Ty,
         interfaces: &[&str],
         selected: &mut Vec<ImplId>,
     ) -> Option<ImplId> {
-        let standard_aggregate = self.standard_comparison_enum(id);
-        if standard_aggregate
-            && !(0..self.tys.list(args).len())
-                .all(|i| self.comparable_as(self.tys.at(args, i), interfaces, selected))
-        {
-            return None;
-        }
-        interfaces.iter().find_map(|interface| {
-            self.comparison_impl(id, actual, interface, standard_aggregate, selected)
-        })
+        interfaces
+            .iter()
+            .find_map(|interface| self.comparison_impl(id, actual, interface, selected))
     }
 
     fn comparable(
@@ -8870,13 +8846,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         selected: &mut Vec<ImplId>,
     ) -> (bool, Option<ImplId>) {
         let interfaces = if ordered {
-            ["PartialOrd", "Ord"]
+            [CMP_PARTIAL_ORD, CMP_ORD]
         } else {
-            ["PartialEq", "Eq"]
+            [CMP_PARTIAL_EQ, CMP_EQ]
         };
         match self.kind(t) {
-            Kind::Adt(id, args) => {
-                let implementation = self.nominal_comparison(id, args, t, &interfaces, selected);
+            Kind::Adt(id, _) => {
+                let implementation = self.nominal_comparison(id, t, &interfaces, selected);
                 (implementation.is_some(), implementation)
             }
             // a tuple compares through std's implementation for its arity
@@ -8905,7 +8881,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let world = self.cx.reader.std();
         for interface in interfaces {
             let Some(candidates) = world
-                .std_item("cmp", interface)
+                .lang_item(interface)
                 .and_then(|tr| sigs.impls_of_trait.get(&tr))
             else {
                 continue;
@@ -8937,19 +8913,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Int(_) | Kind::Char | Kind::Bool => true,
             Kind::Float(_) => interfaces
                 .iter()
-                .any(|n| matches!(*n, "PartialEq" | "PartialOrd")),
-            Kind::Str => interfaces.iter().any(|n| matches!(*n, "PartialEq" | "Eq")),
+                .any(|n| matches!(*n, CMP_PARTIAL_EQ | CMP_PARTIAL_ORD)),
+            Kind::Str => interfaces
+                .iter()
+                .any(|n| matches!(*n, CMP_PARTIAL_EQ | CMP_EQ)),
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) => true,
             Kind::Std(Std::Ptr, _) => true,
             Kind::Std(_, _) => false,
             Kind::Param(_) | Kind::Associated(..) => {
                 let bounds = self.available_method_bounds(t);
                 let reader = self.cx.reader;
-                bounds.iter().any(|b| {
-                    interfaces
-                        .iter()
-                        .any(|n| reader.is_std_item(b.interface, "cmp", n))
-                })
+                bounds
+                    .iter()
+                    .any(|b| interfaces.iter().any(|n| reader.is_lang(b.interface, n)))
             }
             // logical values are compared in the logic, not at run time
             Kind::ScopedIndex(..) | Kind::LocalIndex(..) => false,
@@ -8970,8 +8946,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 len <= MAX_COMPARABLE_TUPLE
                     && (0..len).all(|i| self.comparable_as(self.tys.at(l, i), interfaces, selected))
             }
-            Kind::Adt(id, args) => self
-                .nominal_comparison(id, args, t, interfaces, selected)
+            Kind::Adt(id, _) => self
+                .nominal_comparison(id, t, interfaces, selected)
                 .is_some(),
             Kind::Array(t, _) | Kind::Slice(t) => self.comparable_as(t, interfaces, selected),
         }
@@ -9017,7 +8993,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some((Def::Item(trait_id), _)) = header.interface else {
             return None;
         };
-        if !self.cx.reader.is_std_item(trait_id, "cmp", interface)
+        if !self.cx.reader.is_lang(trait_id, interface)
             || !header.interface_args.as_ref().is_some_and(Vec::is_empty)
         {
             return None;
@@ -9042,7 +9018,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .into_iter()
             .find(|(id, bound)| {
                 bound.arguments.is_empty()
-                    && reader.is_std_item(bound.interface, "cmp", interface)
+                    && reader.is_lang(bound.interface, interface)
                     && self.cx.sigs.fns[id.0 as usize].generics.len() == 1
             })
             .map(|(id, _)| id)
@@ -9060,18 +9036,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Kind::Adt(id, _) = self.kind(t)
             && matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=")
         {
-            let iface = if self.logic && matches!(op, "==" | "!=") {
-                "PartialEquiv"
+            let (relation, fallback) = if self.logic && matches!(op, "==" | "!=") {
+                ("logic.partial_equiv", "PartialEquiv")
             } else if matches!(op, "==" | "!=") {
-                "PartialEq"
+                (CMP_PARTIAL_EQ, "PartialEq")
             } else {
-                "PartialOrd"
+                (CMP_PARTIAL_ORD, "PartialOrd")
             };
-            let name = &self.cx.sigs.adts[&id].name;
-            if self.standard_comparison_enum(id) {
-                d = d.help(format!(
-                    "each component type of `{shown}` must support `{iface}`"
-                ));
+            let reader = self.cx.reader;
+            let sigs = self.cx.sigs;
+            let name = &sigs.adts[&id].name;
+            let trait_id = reader.std().lang_item(relation);
+            let iface = trait_id.map_or(fallback, |tr| reader.item(tr).name.as_str());
+            if sigs.impls_of.get(&id).into_iter().flatten().any(|i| {
+                matches!(sigs.impls[i.0 as usize].interface, Some((Def::Item(tr), _)) if Some(tr) == trait_id)
+            }) {
+                d = d.help(format!("check the bounds on the `{iface}` implementation for `{name}`"));
             } else {
                 d = d.help(format!("implement `{iface}` for `{name}`"));
             }

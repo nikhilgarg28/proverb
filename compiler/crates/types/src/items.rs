@@ -689,9 +689,9 @@ impl<'r> Reader<'r> {
 
     /// Both the identity being tested (possibly a user declaration)
     /// and the standard library determine this answer.
-    pub fn is_std_item(&self, id: ItemId, module: &str, name: &str) -> bool {
+    pub fn is_lang(&self, id: ItemId, name: &str) -> bool {
         crate::record::record(crate::record::Dep::Item(id));
-        self.std().is_std_item(id, module, name)
+        self.std().is_lang(id, name)
     }
 
     /// A structural model or a derive fully represented by generated
@@ -2689,7 +2689,7 @@ fn derive_list_arguments(
         let name = last.text(text);
         let generates = matches!(
             reader.def(file, last.index()),
-            Some(Def::Item(id)) if reader.resolved().world.is_std_item(id, "logical", "Model")
+            Some(Def::Item(id)) if reader.is_lang(id, "model")
         );
         if !generates {
             diags.push((
