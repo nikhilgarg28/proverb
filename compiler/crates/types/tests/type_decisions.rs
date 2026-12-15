@@ -113,7 +113,7 @@ fn operators_retain_only_their_selected_dictionaries() {
         assert!(
             method
                 .trait_owner
-                .is_some_and(|id| resolved.world.is_std_item(id, "cmp", "PartialEq"))
+                .is_some_and(|id| resolved.world.is_lang(id, "cmp.partial_eq"))
         );
     }
     assert!(checked_body("unavailable").calls.is_empty());
@@ -341,5 +341,61 @@ fn const_lengths_retain_their_own_parameter() {
         assert!(
             matches!(tree.ty(p.ty),proverb_typed::Ty::Array{len:proverb_typed::LenKey::Param(x),..} if x == name)
         );
+    }
+}
+
+#[test]
+fn comparison_uses_the_actual_library_impl_bounds() {
+    use proverb_types::check_with_locals;
+    let library = PackageSource {
+        name: "std".into(),
+        standard: true,
+        shown_under: String::new(),
+        files: vec![
+            ("marker/mod.prvb".into(), String::new()),
+            (
+                "cmp/cmp.prvb".into(),
+                r#"
+                #[attr(Lang { item: "cmp.partial_eq" })]
+                pub trait Same { fn eq(&self, other: &Self) -> bool; }
+                pub trait Allowed {}
+            "#
+                .into(),
+            ),
+            (
+                "option/option.prvb".into(),
+                "
+                use std::cmp::{Same, Allowed};
+                pub enum Option<T> { Some(T), None }
+                impl<T: Allowed> Same for Option<T> {
+                    fn eq(&self, other: &Self) -> bool { true }
+                }
+            "
+                .into(),
+            ),
+        ],
+    };
+    for (payload, allowed) in [("Token", true), ("bool", false)] {
+        let mut sources = vec![library.clone()];
+        sources.extend(PackageSource::from_example(&format!(
+            "use std::cmp::Allowed;
+             use std::option::Option;
+             struct Token {{}}
+             impl Allowed for Token {{}}
+             fn same(a: &Option<{payload}>, b: &Option<{payload}>) -> bool {{ a == b }}"
+        )));
+        let r = resolve(sources);
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        for checked in [check(&r, 1), check_with_locals(&r, 1)] {
+            let diagnostics = checked.render(&r);
+            assert_eq!(checked.errors(), usize::from(!allowed), "{diagnostics}");
+            if !allowed {
+                assert!(diagnostics.contains("P0206"), "{diagnostics}");
+                assert!(
+                    diagnostics.contains("`Same` implementation"),
+                    "{diagnostics}"
+                );
+            }
+        }
     }
 }
