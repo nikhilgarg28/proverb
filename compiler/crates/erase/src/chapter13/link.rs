@@ -560,7 +560,13 @@ impl<'a, 'p> Types<'a, 'p> {
                     let id = self.reserve(t, Type::Struct(s));
                     self.program.structs.push(Struct {
                         name: t.to_string(),
-                        linkage: crate::Linkage::Internal,
+                        // A checked C layout survives direct Core erasure.
+                        // Publication may additionally give it an export name.
+                        linkage: if decl.c_abi {
+                            crate::Linkage::C
+                        } else {
+                            crate::Linkage::Internal
+                        },
                         copy: decl.copy,
                         discard: decl.plain,
                         has_erased_fields: false,
