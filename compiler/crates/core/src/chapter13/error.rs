@@ -245,6 +245,7 @@ pub enum Cause {
     LogicalBinding(usize),
     JoinProof,
     PermissionType,
+    RecordIndices,
     /// An erased function that can reach a cycle, possibly indirectly.
     ErasedCycle(String),
     FieldIndex(Box<FieldIndex>),

@@ -3121,7 +3121,7 @@ impl Types<'_> {
         self.lit_at(e.node, e.ty, l)
     }
 
-    fn lit_at(&self, node: t::NodeId, ty: t::TyId, l: &t::Lit) -> R<c::TmTree> {
+    pub(super) fn lit_at(&self, node: t::NodeId, ty: t::TyId, l: &t::Lit) -> R<c::TmTree> {
         // a numeral of a bounded integer type: the value with the proof
         // that it is in range, by evaluating the numeral comparison
         // (`types.logical.snapshot.int`); the type checker checked the range

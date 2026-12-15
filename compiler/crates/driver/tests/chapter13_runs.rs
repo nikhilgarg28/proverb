@@ -538,3 +538,16 @@ fn logical_deed_wrappers_transfer_their_ownership_before_erasure() {
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     }
 }
+
+#[test]
+fn indexed_deed_records_erase_after_checked_moves_and_borrows() {
+    let scratch = &Workspace::new().0;
+    for id in [
+        "1c3e414121d7b1d41178",
+        "658c009df9826864ab95",
+        "ec876f072b76b17504f4",
+    ] {
+        let failures = run_source(id, &frozen_source(id), 42, scratch);
+        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+}

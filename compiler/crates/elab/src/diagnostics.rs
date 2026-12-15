@@ -242,6 +242,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "this helper can reach a cycle of permission calls",
             "Break the cycle. For a trait call, check both the default body and its overrides.",
         ),
+        Some(Cause::RecordIndices) => Failure::new(
+            200,
+            "the logical indices of this record do not match the required type",
+            "Check the index arguments on the record, the binding and the function signature.",
+        ),
         Some(Cause::PermissionType) => Failure::new(
             200,
             "the permission does not have the required type",
