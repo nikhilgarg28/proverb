@@ -101,8 +101,9 @@ def named (f : TFile) (name : String) (d : RDef) : TFile := Id.run do
     if f.src.kind n == "Ident" && f.src.text n == name then names := names.insert n d
   return { f with names }
 
-def comparisonWorld (actual written : String) (standard : Bool := true) : World × String := Id.run do
-  let raw := sourceFile [node "TraitItem" [tok "Trait" "trait", tok "Ident" actual]]
+def comparisonWorld (item actual written : String) (standard : Bool := true) : World × String := Id.run do
+  let marker := node "Attr" [tok "Text" ("#[attr(Lang { item: \"" ++ item ++ "\" })]")]
+  let raw := sourceFile [node "TraitItem" [marker, tok "Trait" "trait", tok "Ident" actual]]
   let iface : TFile := { raw with pkg := if standard then "std" else "counterfeit", path := "cmp/cmp.prvb", standard }
   let ifaceKey := keyOf iface (iface.src.nodes 0)[0]!
   let app := sourceFile [node "StructItem" [tok "Ident" "Sample"],
@@ -216,7 +217,7 @@ def run : IO Unit := do
   checkExpr "cast-directed wide target literal" "usize" (castTo (lit "4294967296") "usize") [] 64
   assertThat "source identities remain nominal" (!(evalBody (unify (.int "usize") (.int "u64"))))
   for standard in [true, false] do
-    let (w, _) := comparisonWorld "PartialEq" "Same" standard
+    let (w, _) := comparisonWorld "cmp.partial_eq" "Equal" "Same" standard
     let traitFile := w.files[0]!
     let key := keyOf traitFile (traitFile.src.nodes 0)[0]!
     let requirement : TraitApplication := {key, receiver := .param 0}
@@ -241,11 +242,11 @@ def run : IO Unit := do
   let wide := Ty.tuple (List.replicate 13 .bool)
   assertThat "no equality past 12 tuple components" (!(evalBody (hasEq wide)))
   assertThat "no ordering past 12 tuple components" (!(evalBody (hasOrd wide)))
-  for (actual, checkComparison) in [("Eq", hasEq), ("PartialEq", hasEq),
-      ("Ord", hasOrd), ("PartialOrd", hasOrd)] do
-    let (aliased, key) := comparisonWorld actual "Alias"
+  for (item, actual, checkComparison) in [("cmp.eq", "Eq", hasEq), ("cmp.partial_eq", "PartialEq", hasEq),
+      ("cmp.ord", "Ord", hasOrd), ("cmp.partial_ord", "PartialOrd", hasOrd)] do
+    let (aliased, key) := comparisonWorld item actual "Alias"
     assertThat s!"canonical aliased {actual}" (evalWorld aliased (checkComparison (.adt key [])))
-    let (counterfeit, key) := comparisonWorld actual actual false
+    let (counterfeit, key) := comparisonWorld item actual actual false
     assertThat s!"counterfeit {actual}" (!(evalWorld counterfeit (checkComparison (.adt key []))))
   for (name, modulePath, components) in [("Option", "option/option.prvb", [Ty.bool]),
       ("Result", "result/result.prvb", [Ty.bool, .int "i8"])] do
@@ -253,10 +254,8 @@ def run : IO Unit := do
     let sf : TFile := { raw with pkg := "std", path := modulePath, standard := true }
     let key := keyOf sf (sf.src.nodes 0)[0]!
     let w := build #[sf]
-    assertThat s!"standard {name} equality" (evalWorld w (hasEq (.adt key components)))
-    assertThat s!"standard {name} ordering" (evalWorld w (hasOrd (.adt key components)))
-    assertThat s!"standard {name} missing component bound"
-      (!(evalWorld w (hasOrd (.adt key (.adt "NoEq" [] :: components)))))
+    assertThat s!"standard {name} without an equality impl" (!(evalWorld w (hasEq (.adt key components))))
+    assertThat s!"standard {name} without an ordering impl" (!(evalWorld w (hasOrd (.adt key components))))
     let localFile := { sf with standard := false }
     assertThat s!"user {name} receives no privilege"
       (!(evalWorld (build #[localFile]) (hasEq (.adt key components))))
