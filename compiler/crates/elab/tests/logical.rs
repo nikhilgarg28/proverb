@@ -7912,7 +7912,7 @@ fn logical_equivalence_is_not_unconditionally_sameness() {
 #[test]
 fn logical_requirements_are_never_dropped() {
     let (core, diagnostics) = elaborate("trait Need {} logic fn f() -> Nat where bool: Need { 1 }");
-    assert!(!core.diags.is_empty(), "{diagnostics}");
+    assert!(diagnostics.contains("P0225"), "{diagnostics}");
     assert!(core.program.logical_definitions.is_empty());
 }
 
