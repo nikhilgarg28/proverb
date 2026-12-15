@@ -3368,6 +3368,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     comparison_calls.push((node, member, vec![receiver]));
                 }
             } else {
+                // A failed inference (e.g. conflicting defaults) already has a
+                // diagnostic. No impl search can establish a bound on its error type.
+                let receiver = self.zonk(ty);
+                if self.contains_ty(receiver, self.common.error) {
+                    continue;
+                }
                 let what = if matches!(self.kind(self.shallow(ty)), Kind::FnPtr(..)) {
                     "function pointers are not compared"
                 } else if ordered {
