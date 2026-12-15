@@ -260,11 +260,28 @@ pub fn std_library(
     let pointer_width = checked.sigs.target.pointer_width.bits();
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
     let env = Env::of(st, pointer_width, &std);
-    let (program, _) = elaborate_program_with_origins(st, &env, &std)
-        .map_err(|e| format!("the standard library does not elaborate: {e}"))?;
+    let render = |(file, diagnostic): (u32, proverb_syntax::Diagnostic)| {
+        let f = &resolved.world.files[file as usize];
+        let source = proverb_syntax::Source::new(&f.path, &f.text);
+        proverb_syntax::render_text(&source, &diagnostic)
+    };
+    let (program, origins) = elaborate_program_with_origins(st, &env, &std).map_err(|e| {
+        let stop = elaboration_stop(e);
+        let detail = crate::diagnostics::elaboration(&stop, resolved)
+            .map(render)
+            .unwrap_or(stop.why);
+        format!("the standard library does not elaborate: {detail}")
+    })?;
     let mut program = program.after(c::prelude());
-    crate::from_typed::fill_holes(st, &mut program)
-        .map_err(|e| format!("the standard library does not check: {e}"))?;
+    crate::from_typed::fill_holes(st, &mut program).map_err(|e| {
+        let detail = crate::diagnostics::rejection(&e, &origins, |file| {
+            let f = resolved.world.files.get(file as usize)?;
+            Some((&f.parsed.tree, &f.text))
+        })
+        .map(render)
+        .unwrap_or_else(|_| e.to_string());
+        format!("the standard library does not check: {detail}")
+    })?;
     Ok((program, env))
 }
 
