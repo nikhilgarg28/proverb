@@ -1,7 +1,6 @@
 //! Frozen legacy outcomes survive removal of the old compiler. Compare by
 //! input identity so a new failure cannot cancel out a recovered program.
-use proverb_target::Target;
-use proverb_testkit::checked;
+use proverb_testkit::litmus;
 
 #[test]
 fn source_parity() {
@@ -15,10 +14,11 @@ fn source_parity() {
     let expected = include_str!("parity/differences.txt");
     let results = proverb_resolve::in_parallel(inputs.len(), 4, |i| {
         let (id, stage, cases, source) = &inputs[i];
-        let result = checked::with_program(source, Target::host(), |_, _| ());
+        let report = litmus::report(source);
+        let result = report.all().next().map(|error| error.rendered.as_str());
         let difference = match (stage == "ok", &result) {
-            (true, Err(_)) => Some(format!("{id} legacy_only")),
-            (false, Ok(())) => Some(format!("{id} chapter13_only")),
+            (true, Some(_)) => Some(format!("{id} legacy_only")),
+            (false, None) => Some(format!("{id} chapter13_only")),
             _ => None,
         };
         if let Some(line) = &difference
@@ -40,4 +40,48 @@ fn source_parity() {
         !changed && observed.join("\n") == expected.trim_end(),
         "review source parity differences"
     );
+}
+
+#[test]
+fn proof_statements_require_a_reachable_context() {
+    let mut count = 0;
+    for line in include_str!("parity/inputs.jsonl").lines() {
+        let (_, _, case, source) =
+            serde_json::from_str::<(String, String, String, String)>(line).unwrap();
+        let dead = match case.as_str() {
+            "logical::proofs_after_zero_code_declarations_and_returns_are_not_omitted" => {
+                source.contains("return x;")
+            }
+            "logical::unreachable_logical_member_calls_are_never_silently_erased" => true,
+            "logical::conditional_proof_values_check_every_arm_and_export_only_the_result" => {
+                source.contains("return n; prove(false)")
+            }
+            _ => false,
+        };
+        if !dead {
+            continue;
+        }
+        let report = litmus::report(&source);
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted {source}"));
+        assert!(
+            error
+                .message
+                .contains("a proof statement in unreachable source"),
+            "{}",
+            error.rendered
+        );
+        count += 1;
+    }
+    assert_eq!(count, 10);
+    for source in [
+        "fn f(x: u32) -> u32 { return x; let y = x; }",
+        "fn f(x: u32) -> u32 { if x == 0 { return x; } prove(x === x); x }",
+    ] {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
 }

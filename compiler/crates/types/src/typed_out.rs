@@ -1749,6 +1749,22 @@ impl<'a> Emit<'a> {
 
     // ---- statements and blocks ---------------------------------------
 
+    /// After a diverging statement Core has no continuation in which to
+    /// check evidence. Keep checking ordinary dead code, but never silently
+    /// omit a proof. Nested declarations have their own bodies.
+    fn unreachable_proof(&self, n: Node<'a>) -> Option<Node<'a>> {
+        match n.kind() {
+            k if proverb_syntax::identity::is_declaration(k) => return None,
+            K::ProveExpr | K::UnfoldExpr | K::RewriteStmt | K::SnapExpr => return Some(n),
+            K::LetStmt if n.child(K::ProofType).is_some() => return Some(n),
+            K::CallExpr | K::MethodCall if self.calls_logic_fn(n) => return Some(n),
+            _ => {}
+        }
+        n.children()
+            .filter(|child| !child.is_token())
+            .find_map(|child| self.unreachable_proof(child))
+    }
+
     fn block(&mut self, n: Node<'a>) -> R<t::Block> {
         // a block that gives a proof has the type of its tail, which names
         // the proposition
@@ -1761,7 +1777,11 @@ impl<'a> Emit<'a> {
         let mut stmts = Vec::new();
         let mut tail = None;
         let parts: Vec<Node<'a>> = n.children().filter(|c| !c.is_token()).collect();
+        let mut diverged = false;
         for (i, s) in parts.iter().enumerate() {
+            if diverged && let Some(proof) = self.unreachable_proof(*s) {
+                return unsupported(proof, "a proof statement in unreachable source");
+            }
             let last = i + 1 == parts.len();
             match s.kind() {
                 K::LetStmt => stmts.push(self.let_stmt(*s)?),
@@ -1794,6 +1814,13 @@ impl<'a> Emit<'a> {
                 | K::PermItem
                 | K::UseItem => {}
                 _ => return unsupported(*s, "this statement"),
+            }
+            if !self.logic && !diverged && !last {
+                let value = match stmts.last() {
+                    Some(t::Stmt::Expr(e) | t::Stmt::Let { init: Some(e), .. }) => Some(e),
+                    _ => None,
+                };
+                diverged = value.is_some_and(|e| self.tys[e.ty.0 as usize] == t::Ty::Never);
             }
         }
         let ty = match (ty, &tail) {
