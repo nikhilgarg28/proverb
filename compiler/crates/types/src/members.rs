@@ -1,13 +1,13 @@
 //! An implementation's members against their trait's declarations
 //! (`gen.trait.contract`): each has the signature its trait declares, with
 //! `Self` and the trait's parameters in place and its own parameters
-//! renamed in order. Propositions are compared by the core.
+//! renamed in order. Core checks conversion after the source structure check.
 
 use crate::codes;
 use crate::items::{FnSig, GenericKind, ImplId, ImplSig, Reader, Sigs, TraitSig};
 use crate::ty::{Kind, Store, Ty, Types};
 use proverb_resolve::{Def, FileId};
-use proverb_syntax::{Diagnostic, Kind as K, Source, Span};
+use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
 
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
@@ -306,6 +306,115 @@ impl Member<'_, '_> {
             );
             self.report(codes::MISMATCH, message, at, "declared here");
         }
+        if self.found.is_none()
+            && let Some((span, what)) = self.contract_difference()
+        {
+            self.report(
+                codes::MISMATCH,
+                format!("{what} does not match the trait declaration"),
+                span,
+                "declared here",
+            );
+        }
+    }
+
+    /// Conversion can compute arithmetic. Reject disagreements in the
+    /// fixed structure of a proposition before that information is lost.
+    /// Calls, projections and openings still need the instantiated witness
+    /// (gen.trait.contract.restate). A deferred subtree does not excuse a
+    /// difference in a sibling.
+    fn proposition_difference(&self, a: Node<'_>, b: Node<'_>) -> bool {
+        fn inner(mut n: Node<'_>) -> Node<'_> {
+            while matches!(n.kind(), K::ProofType | K::ParenExpr)
+                && let Some(e) = n.children().find(|c| !c.is_token())
+            {
+                n = e;
+            }
+            n
+        }
+        let (a, b) = (inner(a), inner(b));
+        let param = |f: &FnSig, n: Node<'_>| {
+            let id = crate::items::last_segment(n)?;
+            let Def::Local(l) = self.reader.def(f.file, id.index())? else {
+                return None;
+            };
+            f.params.iter().position(|p| p.decl == l.decl)
+        };
+        let fixed = |f: &FnSig, n: Node<'_>| match n.kind() {
+            K::PathExpr => param(f, n).is_some(),
+            K::BinExpr | K::PrefixExpr | K::ChainExpr | K::Lit => true,
+            _ => false,
+        };
+        if a.kind() != b.kind() {
+            return fixed(self.own, a) && fixed(self.declared, b);
+        }
+        match a.kind() {
+            K::PathExpr => matches!((param(self.own, a), param(self.declared, b)),
+                (Some(i), Some(j)) if i != j),
+            K::Lit => {
+                let value = |f: &FnSig, n: Node<'_>| {
+                    let tok = n.children().next()?;
+                    match tok.kind() {
+                        K::Int => Some((
+                            K::Int,
+                            crate::check::int_value(tok.text(self.reader.text(f.file)))?.0,
+                        )),
+                        K::True | K::False => Some((tok.kind(), 0)),
+                        _ => None,
+                    }
+                };
+                matches!((value(self.own, a), value(self.declared, b)),
+                    (Some(x), Some(y)) if x != y)
+            }
+            K::BinExpr | K::PrefixExpr | K::ChainExpr => {
+                a.children().count() != b.children().count()
+                    || a.children().zip(b.children()).any(|(x, y)| {
+                        if x.is_token() || y.is_token() {
+                            x.kind() != y.kind()
+                        } else {
+                            self.proposition_difference(x, y)
+                        }
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    fn contract_difference(&self) -> Option<(Span, &'static str)> {
+        let (a, b) = (self.own, self.declared);
+        let (x, y) = (
+            self.reader.node(a.file, a.node),
+            self.reader.node(b.file, b.node),
+        );
+        for (p, q) in a.params.iter().zip(&b.params) {
+            if let (Some(i), Some(j)) = (p.proof_type, q.proof_type)
+                && self.proposition_difference(
+                    self.reader.node(a.file, i),
+                    self.reader.node(b.file, j),
+                )
+            {
+                return Some((p.span, "the proof parameter"));
+            }
+        }
+        if let (Some(p), Some(q)) = (
+            x.child(K::Ret).and_then(|r| r.child(K::ProofType)),
+            y.child(K::Ret).and_then(|r| r.child(K::ProofType)),
+        ) && self.proposition_difference(p, q)
+        {
+            return Some((p.span(), "the logical method's signature"));
+        }
+        for (k, what) in [(K::Needs, "the requirement"), (K::Gives, "the guarantee")] {
+            for (p, q) in
+                crate::items::contract_entries(x, k).zip(crate::items::contract_entries(y, k))
+            {
+                if let (Some(m), Some(n)) = (p.child(K::ProofType), q.child(K::ProofType))
+                    && self.proposition_difference(m, n)
+                {
+                    return Some((m.span(), what));
+                }
+            }
+        }
+        None
     }
 
     /// The declared type with the implementation's in place, and both with
