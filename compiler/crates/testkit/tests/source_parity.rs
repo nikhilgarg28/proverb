@@ -28,6 +28,33 @@ fn source_parity() {
         }
         difference
     });
+    // One source may appear in several old tests. Assign it to its
+    // first recorded origin so shared fixtures and generated variants
+    // cannot inflate the number of passing tests.
+    let mut by_test = std::collections::BTreeMap::new();
+    for ((_, stage, origins, _), difference) in inputs.iter().zip(&results) {
+        if stage == "ok" {
+            let primary = origins.split(" | ").next().unwrap();
+            *by_test.entry(primary).or_insert(true) &= difference.is_none();
+        }
+    }
+    assert_eq!(by_test.len(), 426);
+    for suite in [
+        "logical",
+        "generic_execution",
+        "generics",
+        "charter",
+        "litmus",
+    ] {
+        let tests = by_test
+            .iter()
+            .filter(|(name, _)| name.split([':', '/']).next() == Some(suite));
+        let total = tests.clone().count();
+        let passed = tests.filter(|(_, ok)| **ok).count();
+        eprintln!("{suite} — {passed}/{total} primary tests accepted unchanged");
+    }
+    let passed = by_test.values().filter(|ok| **ok).count();
+    eprintln!("{passed}/426 primary tests accepted unchanged");
     let observed = results.into_iter().flatten().collect::<Vec<_>>();
     let mut changed = false;
     for line in expected.lines() {
