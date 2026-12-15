@@ -3559,14 +3559,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     terms: values.clone(),
                     params: vec![],
                 };
-                // The field order was checked above. Compare the same
-                // normal forms as conv_ty, retaining the failed index for
-                // source diagnostics without changing the portable verdict.
+                // A field put saves the permission's actual type. At pack,
+                // compare it at the final sibling values with the same
+                // logical conversion as a put into a permission local.
                 for ((field, actual, _), (_, declared)) in cs.iter().zip(&fs) {
                     let expected = k.subst_ty(self.st, &inst, declared);
                     let actual = k.norm_ty(self.st, actual);
                     let expected = k.norm_ty(self.st, &expected);
                     if actual == expected {
+                        continue;
+                    }
+                    if let (Ty::Logical { ty: a }, Ty::Logical { ty: b }) = (&actual, &expected)
+                        && k.is_perm(a)
+                        && k.is_perm(b)
+                        && k.conv(self.st, &s.logic, a, b)
+                    {
                         continue;
                     }
                     let mut error = CoreError::new(
