@@ -43,7 +43,6 @@ type-numeric/lexicographic.accept.prvb P0312
 type-numeric/logical-division.accept.prvb P0312
 type-numeric/logical-result.accept.prvb P0900
 type-numeric/native-byte-roundtrip.accept.prvb P0312
-type-numeric/permission-field.accept.prvb P0900
 type-numeric/pointer-identity.accept.prvb P0900
 type-numeric/pointer-order.accept.prvb P0900
 type-numeric/rotate.accept.prvb P0312
