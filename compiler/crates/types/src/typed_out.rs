@@ -1682,7 +1682,7 @@ impl<'a> Emit<'a> {
             .iter()
             .map(|c| self.impl_ref(n, c))
             .collect::<R<Vec<_>>>()?;
-        let mut permissions = Vec::new();
+        let mut outputs = Vec::new();
         for (slot, g) in sig.permission_outputs() {
             let ty = match call.contract.get(slot) {
                 Some(&ty) => self.ty(n, ty)?,
@@ -1696,7 +1696,7 @@ impl<'a> Emit<'a> {
             } else {
                 self.declare(n, "_", ty, false)
             };
-            permissions.push((
+            outputs.push((
                 g.position,
                 t::Give {
                     local,
@@ -1705,11 +1705,29 @@ impl<'a> Emit<'a> {
                 },
             ));
         }
+        if sig.permission_step {
+            for &(position, token) in &call.output_names {
+                if outputs.iter().any(|(slot, _)| *slot == position) {
+                    continue;
+                }
+                let name = self.node(token);
+                let ty = self.proof_from_callee(name);
+                let local = self.declare(name, name.text(self.text), ty, false);
+                outputs.push((
+                    position,
+                    t::Give {
+                        local,
+                        ty,
+                        at_release: false,
+                    },
+                ));
+            }
+        }
         Ok((
             sig,
             t::Callee {
                 item,
-                permissions,
+                outputs,
                 types,
                 logical,
                 impls,
