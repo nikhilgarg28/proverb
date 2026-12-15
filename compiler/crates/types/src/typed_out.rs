@@ -42,6 +42,7 @@ pub struct Unsupported {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceProblem {
     PermissionStepAsTerm,
+    UnrestrictedLogicalCarrier,
     UndeterminedLifetime,
 }
 
@@ -1047,6 +1048,34 @@ impl<'a> Emit<'a> {
         let gives = self.gives(decl, f)?;
         // `#[decreases(e)]`: the measure, logical code over the parameters
         // (`logic.fn.total`)
+        // A pure term can be copied or forgotten. A bare logical type
+        // parameter can also denote a permission. Until the call can be
+        // classified parametrically, require Copy or a stake witness
+        // before export. Check the contract first so a permission
+        // step used as a term is diagnosed at the offending expression.
+        if f.logic && !f.permission_step {
+            let inputs = f
+                .params
+                .iter()
+                .filter(|p| p.mode == Mode::Val)
+                .map(|p| p.ty);
+            for ty in inputs.chain([f.ret]) {
+                if let Kind::Param(i) = self.view.kind(ty)
+                    && let Some(g) = f.generics.get(i as usize)
+                    && g.decl != u32::MAX // implicit Self is supplied by the witness
+                    && g.kind == GenericKind::Type
+                    && g.logical
+                    && !self.is_copy(ty)
+                    && !f.bounds.iter().any(|b| b.receiver == ty && b.is_charter(self.resolved))
+                {
+                    return Err(Unsupported {
+                        node: g.decl,
+                        what: "an unrestricted logical type parameter".into(),
+                        problem: Some(SourceProblem::UnrestrictedLogicalCarrier),
+                    });
+                }
+            }
+        }
         let decreases = match decl.children().find_map(proverb_syntax::decreases_measure) {
             Some(m) => {
                 let was = std::mem::replace(&mut self.logic, true);

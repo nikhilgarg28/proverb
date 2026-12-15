@@ -151,6 +151,15 @@ pub struct TraitApplication {
     pub receiver: Ty,
     pub arguments: Vec<Ty>,
 }
+
+impl TraitApplication {
+    /// A charter witness supplies the pure stake type for its receiver.
+    /// The permission is the deed carrying that stake (perm.deed).
+    pub(crate) fn is_charter(&self, resolved: &Resolved) -> bool {
+        self.arguments.is_empty() && resolved.world.is_lang(self.interface, "charter")
+    }
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AssociatedSig {
     pub name: String,
@@ -573,12 +582,7 @@ impl Sigs {
             let Kind::Param(parameter) = self.interner.global_kind(bound.receiver) else {
                 return false;
             };
-            if !bound.arguments.is_empty()
-                || !resolved
-                    .world
-                    .is_std_item(bound.interface, "perm", "Charter")
-                || parameter as usize >= adt.generics.len()
-            {
+            if !bound.is_charter(resolved) || parameter as usize >= adt.generics.len() {
                 return false;
             }
             parameters.insert(parameter);
