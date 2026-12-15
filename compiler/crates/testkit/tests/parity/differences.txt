@@ -267,7 +267,6 @@ f6b20a49ca4b4355e2a1 legacy_only
 f6e4737d72a6e627f21d legacy_only
 f701586e486766512fe3 legacy_only
 f88623db13ad6f449237 legacy_only
-f9834fdf1d24c7b50d8a additional_positive_gap
 f9a1bf19a9f05129f6de legacy_only
 fbb21b75ce932cddd59d legacy_only
 fc096122af66f8a59359 legacy_only

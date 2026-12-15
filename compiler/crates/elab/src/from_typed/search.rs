@@ -1226,7 +1226,7 @@ pub(super) fn solve(
         .or_else(|| equality_step(k, st, l, goal.as_ref()?))
 }
 
-/// Compose two equality facts when a model projection and the
+/// Compose two arithmetic equality facts when a model projection and the
 /// instantiated model function are convertible but spelled differently.
 /// Syntactic rewriting alone cannot see that occurrence. Look up the
 /// second fact directly, without recursively invoking proof search.
@@ -1242,6 +1242,11 @@ fn equality_step(
     let &[ty, left, right] = args.as_slice() else {
         return None;
     };
+    // Only linear arithmetic may identify equal atoms (logic.eq.use).
+    // An abstract carrier requires an explicit proof of transitivity.
+    if !same(k, st, l, ty, &konst("Nat")) && !same(k, st, l, ty, &konst("Int")) {
+        return None;
+    }
     for (h, equation) in facts(st, l) {
         let Some(("Eq", [1], args)) = spine(&equation) else {
             continue;
@@ -1255,6 +1260,12 @@ fn equality_step(
         let eq = |t| c::tree::eq(ty.clone(), t, right.clone());
         if let Some(p) = fact_t(k, st, l, &eq(y.clone())) {
             return Some(transport(ty, x, y, &h, eq(c::TmTree::Bound { i: 1 }), p));
+        }
+        // Both observations can name the same model: x = y, right = y.
+        // Transport x = y back along the second observation.
+        if let Some(p) = fact_t(k, st, l, &c::tree::eq(ty.clone(), right.clone(), y.clone())) {
+            let body = c::tree::eq(ty.clone(), x.clone(), c::TmTree::Bound { i: 1 });
+            return Some(transport(ty, right, y, &p, body, h));
         }
     }
     None
@@ -2592,6 +2603,13 @@ fn rewrite_within(
         {
             continue;
         }
+        // Case analysis can expose a constructor. An equation between
+        // arbitrary variables does not give a case to analyze.
+        // Bool atoms admit exhaustive case analysis, including a
+        // comparison's result (logic.hole.fact).
+        if **ty != c::tree::bool_ty() && !case_pattern(k, v) && !only_projected(k, t, goal) {
+            continue;
+        }
         let Some(body) = abstract_term(goal, t, 1) else {
             continue;
         };
@@ -2792,7 +2810,7 @@ fn refine(
         let [ty, c::TmTree::Var { x }, v] = args.as_slice() else {
             continue;
         };
-        if levels != [1] || v.any_var(&|y| y == x) || !constructor_headed(v) {
+        if levels != [1] || v.any_var(&|y| y == x) || !case_pattern(k, v) {
             continue;
         }
         for (g, f) in props.iter().rev() {
@@ -2896,6 +2914,63 @@ fn model_of_var(t: &c::TmTree, x: &str) -> bool {
             values.iter().any(|v| model_of_var(v, x))
         }
         _ => false,
+    }
+}
+
+/// An equality between records entails the equality of corresponding
+/// fields (logic.hole.fact). Restrict substitution to those projections.
+/// In particular a second, bare occurrence must not travel with a field.
+fn only_projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree, goal: &c::TmTree) -> bool {
+    use c::TmTree as T;
+    match goal {
+        T::Field { t: base, .. } if **base == *t => true,
+        T::App { f, a } if goal != t => {
+            if **a == *t {
+                // Logical records project with a one-constructor recursor.
+                // The arm must simply select a field, not compute a result.
+                let Some((rec, [1], args)) = spine(f) else {
+                    return false;
+                };
+                let Some(name) = rec.strip_suffix(".rec") else {
+                    return false;
+                };
+                let Some(ind) = k.inductives().find(|ind| ind.name == name) else {
+                    return false;
+                };
+                if ind.ctors.len() != 1 || args.len() != ind.params as usize + 2 || occurs(t, f) {
+                    return false;
+                }
+                let mut arm = args[ind.params as usize + 1];
+                let mut fields = 0;
+                while let T::Lam { body, .. } = arm {
+                    fields += 1;
+                    arm = body;
+                }
+                matches!(arm, T::Bound { i } if *i < fields)
+            } else {
+                only_projected(k, t, f) && only_projected(k, t, a)
+            }
+        }
+        _ => !occurs(t, goal),
+    }
+}
+
+/// Distinguish a pattern from an arbitrary constant application. In
+/// particular, knowing x = f(y) never opens f or installs a rewrite.
+fn case_pattern(k: &c::kernel::Kernel<'_>, v: &c::TmTree) -> bool {
+    use c::TmTree as T;
+    if matches!(v, T::Record { .. } | T::Variant { .. } | T::Nat { .. }) {
+        return true;
+    }
+    let Some((name, _, args)) = spine(v) else {
+        return false;
+    };
+    match name {
+        "Bool.true" | "Bool.false" | "Nat.zero" => args.is_empty(),
+        "Nat.succ" | "Int.ofNat" | "Int.negSucc" => args.len() == 1,
+        _ => k
+            .inductives()
+            .any(|ind| ind.ctors.iter().any(|ctor| ctor.name == name)),
     }
 }
 
