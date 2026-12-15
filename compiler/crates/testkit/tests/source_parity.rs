@@ -1928,17 +1928,17 @@ fn independent_record_indices_survive_moves_and_borrows() {
         .replace("-> Right(k)", "-> Right(j)")
         .replace("forward<7>", "forward<7, 7>");
     expect_source_error(&wrong_return, "P0200");
-    for (written, changed) in [
-        (
-            "let right = forward<7>(right)",
-            "let right: Right(8) = right",
-        ),
-        ("let right = forward<7>", "let right: Right(8) = forward<7>"),
-    ] {
-        let bad = source.replace(written, changed);
-        assert_ne!(source, bad);
-        expect_source_error(&bad, "P0200");
-    }
+    // A typed `let` moves a record only to indices proved equal to its
+    // own (`perm.index-eq`), and `7 === 8` has no proof.
+    let bad = source.replace(
+        "let right = forward<7>(right)",
+        "let right: Right(8) = right",
+    );
+    assert_ne!(source, bad);
+    expect_source_error(&bad, "P0312");
+    let bad = source.replace("let right = forward<7>", "let right: Right(8) = forward<7>");
+    assert_ne!(source, bad);
+    expect_source_error(&bad, "P0200");
     for member in ["forward", "observe", "check_borrow"] {
         let bad = source.replace(&format!("{member}<7>"), &format!("{member}<8>"));
         assert_ne!(source, bad);

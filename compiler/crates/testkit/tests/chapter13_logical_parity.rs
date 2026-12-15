@@ -150,3 +150,81 @@ fn logical_parameters_of_runtime_functions_take_terms() {
         "P0312",
     );
 }
+
+/// `perm.index-eq`: a permission, or a record holding one, moves to
+/// indices proved equal to its own, by the library's `Deed::cast`; with no
+/// proof it does not move, even where no field mentions the index.
+#[test]
+fn permissions_move_to_indices_proved_equal() {
+    let records = "#[derive(!Discard)]
+        perm Right(k: Asset<Piece>) {
+            owned: Deed<Piece>(k, Piece::empty()),
+        }
+        #[derive(!Discard)]
+        perm Tag(n: Nat) {
+            asset: Asset<Piece>,
+            owned: Deed<Piece>(asset, Piece::empty()),
+        }";
+    accepts(&format!(
+        "{PIECE}fn re<x: Asset<Piece>, a: Piece, b: Piece>(d: Deed<Piece>(x, a), same: @(a === b))
+            -> Deed<Piece>(x, b) {{
+            let moved: Deed<Piece>(x, b) = d;
+            moved
+        }}
+        fn main() -> u32 {{ 1 }}"
+    ));
+    accepts(&format!(
+        "{PIECE}{records}
+        fn reindex<k: Asset<Piece>, j: Asset<Piece>>(right: Right(k), same: @(k === j)) -> Right(j) {{
+            let moved: Right(j) = right;
+            moved
+        }}
+        fn retag<n: Nat, m: Nat>(t: Tag(n), same: @(n === m)) -> Tag(m) {{
+            let moved: Tag(m) = t;
+            moved
+        }}
+        fn main() -> u32 {{ 1 }}"
+    ));
+    rejects(
+        &format!(
+            "{PIECE}fn re<x: Asset<Piece>, a: Piece, b: Piece>(d: Deed<Piece>(x, a)) -> Deed<Piece>(x, b) {{
+                let moved: Deed<Piece>(x, b) = d;
+                moved
+            }}
+            fn main() -> u32 {{ 1 }}"
+        ),
+        "P0312",
+    );
+    rejects(
+        &format!(
+            "{PIECE}fn re<x: Asset<Piece>, y: Asset<Piece>, a: Piece>(d: Deed<Piece>(x, a)) -> Deed<Piece>(y, a) {{
+                let moved: Deed<Piece>(y, a) = d;
+                moved
+            }}
+            fn main() -> u32 {{ 1 }}"
+        ),
+        "P0312",
+    );
+    rejects(
+        &format!(
+            "{PIECE}{records}
+            fn reindex<k: Asset<Piece>, j: Asset<Piece>>(right: Right(k)) -> Right(j) {{
+                let moved: Right(j) = right;
+                moved
+            }}
+            fn main() -> u32 {{ 1 }}"
+        ),
+        "P0312",
+    );
+    rejects(
+        &format!(
+            "{PIECE}{records}
+            fn retag<n: Nat, m: Nat>(t: Tag(n)) -> Tag(m) {{
+                let moved: Tag(m) = t;
+                moved
+            }}
+            fn main() -> u32 {{ 1 }}"
+        ),
+        "P0312",
+    );
+}
