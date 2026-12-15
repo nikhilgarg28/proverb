@@ -185,6 +185,10 @@ pub struct Need {
 /// permission), which may mention the parameters, `result` and `final x`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Give {
+    /// Accessor evidence mentioning a final place is bound when the
+    /// caller releases the result, not when the accessor yields it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub at_release: bool,
     pub local: LocalId,
     pub ty: TyId,
 }

@@ -3596,11 +3596,23 @@ impl Types<'_> {
     }
 
     fn final_snapshot(&self, e: &t::Expr, x: t::LocalId, s: &Scope) -> R<(t::TyId, c::TmTree)> {
-        let param = match &self.d.kind {
-            t::DeclKind::Fn(f) => f.params.iter().find(|p| p.local == x),
+        // A named exclusive result is also a place whose final value
+        // the caller supplies at release (fn.accessor.final). Its binder
+        // denotes the whole result only for a single-place accessor.
+        let borrowed = match &self.d.kind {
+            t::DeclKind::Fn(f)
+                if f.result == Some(x) && f.ret_mode == t::Mode::Mut && f.ret_places.is_empty() =>
+            {
+                Some(f.ret)
+            }
+            t::DeclKind::Fn(f) => f
+                .params
+                .iter()
+                .find(|p| p.local == x && p.mode == t::Mode::Mut)
+                .map(|p| p.ty),
             _ => None,
         };
-        let Some(param) = param.filter(|p| p.mode == t::Mode::Mut && s.modeled.contains(&x)) else {
+        let Some(ty) = borrowed.filter(|_| s.modeled.contains(&x)) else {
             return unsupported(
                 e.node,
                 "`final!` outside the signature that borrows the place",
@@ -3609,7 +3621,7 @@ impl Types<'_> {
         let at = c::TmTree::Var {
             x: k::final_name(&s.names[x.0 as usize]),
         };
-        Ok((param.ty, at))
+        Ok((ty, at))
     }
 
     /// The snapshot of a run-time place a signature names.

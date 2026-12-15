@@ -6984,3 +6984,51 @@ fn partial_move_diagnostics_identify_the_failed_obligation() {
         }
     }
 }
+
+#[test]
+fn accessor_fact_timing_is_a_caller_dependency() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    let mut command = w.command(&[
+        "test",
+        "--session",
+        "--release",
+        "--timings",
+        "--verify-incremental",
+    ]);
+    command.env_remove("PROVERB_KV_DIR");
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for fact in ["out === p", "final!(out) === final!(p)", "out === p"] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                r#"
+            fn view(p: &mut u32) -> (out: &mut u32) gives(@({fact})) {{ p }}
+            fn caller() -> u32 {{
+                let mut n = 7u32;
+                {{ let value = &mut view(&mut n); value = 42u32; }}
+                n
+            }}
+            #[test] fn report() -> Result<(), u32> {{
+                if caller() == 42u32 {{ Ok(()) }} else {{ Err(0u32) }}
+            }}
+        "#
+            ),
+        );
+        let (events, done) = request();
+        assert_eq!(done["success"], true, "{events:?}");
+        let stages = done["stages"].as_array().unwrap();
+        assert!(
+            stages.iter().any(|s| s["stage"] == "verify-elaboration"),
+            "{stages:?}"
+        );
+        assert_eq!(
+            revision_counts(stages, "elaborated-decl")[0],
+            (0, 2),
+            "{fact}"
+        );
+    }
+    drop(request);
+    assert!(child.wait().unwrap().success());
+}

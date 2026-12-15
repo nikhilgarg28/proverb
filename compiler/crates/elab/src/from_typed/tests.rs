@@ -2623,7 +2623,11 @@ fn a_gives_proof_at_return_is_found_in_scope() {
         ty: h_ty,
         after: None,
     }];
-    f.gives = vec![t::Give { local: r, ty: r_ty }];
+    f.gives = vec![t::Give {
+        local: r,
+        ty: r_ty,
+        at_release: false,
+    }];
     let p = checks(&[d]);
     let c::Stmt::Ret { gives, .. } = body_of(&p, "app::keep") else {
         panic!("a return")
@@ -2673,7 +2677,11 @@ fn a_named_part_of_the_result_is_its_component() {
         ty: h_ty,
         after: None,
     }];
-    f.gives = vec![t::Give { local: r, ty: r_ty }];
+    f.gives = vec![t::Give {
+        local: r,
+        ty: r_ty,
+        at_release: false,
+    }];
     let p = checks(&[d]);
     let sig = &p.fns.iter().find(|f| f.0 == "app::split").unwrap().1;
     let gives: Vec<_> = sig
