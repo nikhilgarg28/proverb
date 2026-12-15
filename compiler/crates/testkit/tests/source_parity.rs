@@ -1130,3 +1130,68 @@ fn an_owned_permission_result_moves_the_named_token() {
         assert_eq!(error.code, code, "{}", error.rendered);
     }
 }
+
+fn expect_mixed_result_error(source: &str, code: &str) {
+    let report = litmus::report(source);
+    let error = report
+        .all()
+        .next()
+        .unwrap_or_else(|| panic!("accepted {source}"));
+    assert_eq!(error.code, code, "{}", error.rendered);
+}
+
+#[test]
+fn a_returned_proof_depends_on_the_actual_data() {
+    let source = include_str!("../../elab/tests/dependent-result.prvb");
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    expect_mixed_result_error(&source.replace("(42, prove!", "(41, prove!"), "P0312");
+    expect_mixed_result_error(&source.replace("use_it(answer,", "use_it(41,"), "P0200");
+}
+
+#[test]
+fn a_tuple_annotation_cannot_replace_the_returned_proposition() {
+    let source = include_str!("../../elab/tests/proof-first-result.prvb");
+    let annotated = source.replace(
+        "let (proof, answer) =",
+        "let (proof, answer): (@(0 === 0), u32) =",
+    );
+    assert_ne!(source, annotated);
+    if let Some(error) = litmus::report(&annotated).all().next() {
+        panic!("{}", error.rendered);
+    }
+    expect_mixed_result_error(
+        &annotated.replace("@(0 === 0), u32", "@(0 === 1), u32"),
+        "P0200",
+    );
+}
+
+#[test]
+fn a_returned_deed_retains_its_asset_and_moves_once() {
+    let (_, _, _, source) = include_str!("parity/inputs.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
+        .find(|(key, ..)| key == "456a10720f7dcc0f5c5d")
+        .unwrap();
+    let annotated = source.replace(
+        "let (answer, carried) =",
+        "let (other, extra) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+         let (answer, carried): (u32, Deed<Piece>(place, Piece::empty())) =",
+    );
+    assert_ne!(source, annotated);
+    if let Some(error) = litmus::report(&annotated).all().next() {
+        panic!("{}", error.rendered);
+    }
+    for bad in [
+        annotated.replace("Deed<Piece>(place,", "Deed<Piece>(other,"),
+        annotated.replace("observe<place>(carried)", "observe<other>(carried)"),
+        source.replace("observe<place>(carried)", "observe<place>(original)"),
+        source.replace(
+            "observe<place>(carried);",
+            "observe<place>(carried); let again = observe<place>(carried);",
+        ),
+    ] {
+        expect_mixed_result_error(&bad, "P0224");
+    }
+}

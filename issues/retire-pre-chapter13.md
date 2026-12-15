@@ -1161,3 +1161,19 @@ The 3b773b773 instruction and correctness jobs passed. Each subsequent
 revision needs its own CI. The local suite covers four driver acceptance
 tests, 13 runtime tests, 36 source tests, 14 type decisions and seven
 typed export tests.
+
+### 2026-12-15, PR #242, data paired with checked results
+
+M1-98 and M1-99 keep the checked output in Core, after the written
+contract. Only the data crosses the runtime ABI. The output can depend
+on the data, and a caller cannot change the proposition or the asset
+by annotating a destructuring let. The original inputs gained nine
+unchanged acceptances across three primary tests. This moves logical
+to 170/277, total owners to 253/426 and unchanged sources to 378/616.
+The remaining 238 include 50 source decisions and 188 behaviors to
+preserve. The separate additional executable remains 1/1.
+
+All nine and three extra controls returned 42 on both backends in both
+profiles. The controls cover reversed component order and dependent
+proofs. This does not implement arbitrary checked tuples, forwarding
+without destructuring or reordering the evaluation of effectful data.

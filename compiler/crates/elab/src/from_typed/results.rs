@@ -1,0 +1,192 @@
+//! The source result has one checked output, on its own or paired with
+//! one runtime value. Core returns the runtime component directly and
+//! binds the checked output after the written gives. Keep source positions
+//! until both the expression and the receiving pattern have been read.
+
+use super::*;
+
+#[derive(Clone, Copy)]
+pub(super) struct Split {
+    pub output: t::TyId,
+    pub data: Option<(usize, t::TyId)>,
+}
+
+impl Split {
+    pub(super) fn runtime_type(
+        &self,
+        tys: &Types<'_>,
+        st: &mut Store,
+        node: t::NodeId,
+    ) -> R<c::Ty> {
+        match self.data {
+            Some((_, ty)) => tys.ty(st, node, ty),
+            None => Ok(c::Ty::Tuple { elems: vec![] }),
+        }
+    }
+
+    fn parts<'a, T>(&self, node: t::NodeId, parts: &'a [T]) -> R<(&'a T, &'a T)> {
+        match (parts, self.data) {
+            ([runtime, output], Some((0, _))) | ([output, runtime], Some((1, _))) => {
+                Ok((runtime, output))
+            }
+            _ => unsupported(node, "a checked result with a different shape"),
+        }
+    }
+}
+
+impl Types<'_> {
+    pub(super) fn split_result(&self, f: &t::FnDecl) -> Option<Split> {
+        if f.attrs.erased || f.ret_mode != t::Mode::Val {
+            return None;
+        }
+        if contracts::indexed(self.env, self.d, f.ret) {
+            return Some(Split {
+                output: f.ret,
+                data: None,
+            });
+        }
+        self.split_pair(f.ret)
+    }
+
+    pub(super) fn split_pair(&self, ty: t::TyId) -> Option<Split> {
+        let t::Ty::Tuple(parts) = self.d.ty(ty) else {
+            return None;
+        };
+        let &[a, b] = parts.as_slice() else {
+            return None;
+        };
+        let erased = |ty| t::is_evidence(&self.d.tys, ty) || self.is_permission(ty);
+        match (erased(a), erased(b)) {
+            (true, false) => Some(Split {
+                output: a,
+                data: Some((1, b)),
+            }),
+            (false, true) => Some(Split {
+                output: b,
+                data: Some((0, a)),
+            }),
+            _ => None,
+        }
+    }
+}
+
+impl Body<'_> {
+    pub(super) fn return_split(&mut self, layout: Split, e: &t::Expr) -> R<()> {
+        let (runtime, checked) = match &e.kind {
+            t::ExprKind::Tuple(parts) => {
+                let (data, checked) = layout.parts(e.node, parts)?;
+                if matches!(layout.data, Some((1, _))) && data.may_emit() {
+                    return unsupported(data.node, "an effectful value following a checked result");
+                }
+                (Some(data), checked)
+            }
+            _ if layout.data.is_none() => (None, e),
+            _ => return unsupported(e.node, "a checked result returned without destructuring"),
+        };
+        let operand = match runtime {
+            Some(data) => self.operand(data)?,
+            None => c::Operand::Const { c: c::Const::Unit },
+        };
+        if self.ended() {
+            return Ok(());
+        }
+        let entry = if t::is_evidence(&self.tys.d.tys, layout.output) {
+            t::Entry::Given(Box::new(checked.clone()))
+        } else {
+            // Never replace a moved token with a different live one.
+            let Some(local) = steps::read_local(checked) else {
+                return unsupported(checked.node, "a computed permission result");
+            };
+            t::Entry::Perm {
+                ty: layout.output,
+                explicit: Some(local),
+                mode: t::Mode::Val,
+            }
+        };
+        let entries = self.giving.get_or_insert_with(Vec::new);
+        entries.resize_with(self.gives.len(), || t::Entry::Hole);
+        entries.push(entry);
+        let ty = layout.runtime_type(&self.tys, self.st, e.node)?;
+        self.ret(operand, Some(ty))
+    }
+
+    pub(super) fn bind_split(&mut self, layout: Split, pat: &t::Pat, e: &t::Expr) -> R<()> {
+        let t::PatKind::Tuple(parts) = &pat.kind else {
+            return unsupported(pat.node, "a checked pair bound as one value");
+        };
+        let (data, checked) = layout.parts(pat.node, parts)?;
+        let binding = |p: &t::Pat| match p.kind {
+            t::PatKind::Bind {
+                local,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            } => Ok(local),
+            _ => unsupported(p.node, "a checked pair without two bindings"),
+        };
+        let x = self.local(binding(data)?);
+        let ty = layout.runtime_type(&self.tys, self.st, pat.node)?;
+        let output = binding(checked)?;
+        let r = self.rval_with_result(e, Some(output))?;
+        if !self.ended() {
+            self.declare(x.clone(), ty);
+            self.write_at(e.node, c::Place::Loc { x }, r);
+            self.check_proof_binding(output)?;
+        }
+        Ok(())
+    }
+
+    // A call binds the proof at its instantiated type. A written
+    // proposition is a further obligation, never an assumption.
+    pub(super) fn check_proof_binding(&mut self, local: t::LocalId) -> R<()> {
+        if let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(local))
+            && !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
+        {
+            let prop = self.declared_prop(local)?;
+            let proof = c::TmTree::Var {
+                x: self.local(local),
+            };
+            let x = self.fresh("annotation");
+            self.let_fact(x, &prop, &proof);
+        }
+        Ok(())
+    }
+
+    pub(super) fn bind_checked_output(
+        &mut self,
+        node: t::NodeId,
+        result: Option<t::LocalId>,
+        entry: Option<c::LogicalTy>,
+        binds: &mut Vec<String>,
+    ) -> R<()> {
+        let Some(local) = result else {
+            if entry.is_some() {
+                return unsupported(node, "an unbound permission result");
+            }
+            return Ok(());
+        };
+        let name = self.local(local);
+        let binding = &self.locals[local.0 as usize];
+        if t::is_evidence(&self.tys.d.tys, binding.ty) && entry.is_none() {
+            self.contract.push(local);
+        } else {
+            let Some(entry) = entry else {
+                return unsupported(node, "a call with no known permission result");
+            };
+            self.tys.check_permission_binding(
+                self.st,
+                binding,
+                &entry,
+                &mut logic::Scope::new(&self.contract, &[], &self.names),
+            )?;
+            self.seg.flow.perms.push(PermissionInput::owned(
+                local,
+                name.clone(),
+                binding.ty,
+                entry,
+                self.level,
+            ));
+        }
+        binds.push(name);
+        Ok(())
+    }
+}

@@ -2115,6 +2115,35 @@ impl<'a> Emit<'a> {
             pat.ty = self.written_ty(w, raw)?;
             self.locals[local.0 as usize].ty = pat.ty;
         }
+        // The compact tuple type omits proof propositions and deed
+        // indices. Preserve each written constraint on its own binding,
+        // leaving the initializer's inferred types untouched.
+        if let Some(w) = written.filter(|w| w.kind() == K::TupleType)
+            && let Some(value) = &init
+            && matches!(value.kind, t::ExprKind::Call { .. })
+            && let t::PatKind::Tuple(parts) = &mut pat.kind
+            && let Some(&raw) = self.body.exprs.get(&value.node.0)
+            && let Kind::Tuple(items) = self.view.kind(raw)
+            && self
+                .view
+                .list(items)
+                .iter()
+                .any(|&ty| matches!(self.view.kind(ty), Kind::Proof | Kind::Std(Std::Deed, _)))
+        {
+            pat.ty = self.written_ty(w, raw)?;
+            let t::Ty::Tuple(types) = &self.tys[pat.ty.0 as usize] else {
+                return unsupported(w, "a non-tuple annotation on a tuple result");
+            };
+            if types.len() != parts.len() {
+                return unsupported(w, "an incomplete tuple annotation");
+            }
+            for (part, &ty) in parts.iter_mut().zip(types) {
+                if let t::PatKind::Bind { local, .. } = part.kind {
+                    part.ty = ty;
+                    self.locals[local.0 as usize].ty = ty;
+                }
+            }
+        }
         self.moves = outer;
         Ok((pat, init))
     }
