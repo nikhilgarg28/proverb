@@ -4575,7 +4575,7 @@ def anyWitnesses (w : World) : B Unit := do
     match Queries.checkRequirements w (← scope) (← bounds) classes required with
     | .ok (some _) => report "P0225" n; continue
     | .ok none => pure ()
-    | .error _ => unsupported "generic call requirements use unrepresented metadata"; continue
+    | .error reason => unsupported s!"generic call requirements use unrepresented metadata ({reason})"; continue
     for (p, v) in fixed do
       if !(← unify (← resolvedType p) v) then report "P0225" n
 
@@ -4663,7 +4663,7 @@ def finishChecks (w : World) (s : FnSig) (sc : TyScope) : B Unit := do
       if w.implEqualities then
         for b in required do
           if !(← implEqualitiesHold b 16) then report "P0225" n
-    | .error _ => unsupported "generic call requirements use unrepresented metadata"
+    | .error reason => unsupported s!"generic call requirements use unrepresented metadata ({reason})"
     -- what the callee's bounds fix, `T: Tr<N = U>`, holds here
     for e in callee.equalities do
       let p ← resolvedType (e.projection.subst actual)
@@ -4717,23 +4717,6 @@ def unusedLocals : B Unit := do
       | _ => linearTy t
     if maybeLinear || implicitTy w t then continue
     modify fun st => { st with warnings := st.warnings.push (code, f.line d) }
-
-/-- What a trait requires of `Self`: its parameters' bounds, its `where`
-clause and its supertraits, in the scope of `Self` then its parameters. -/
-def traitRequirements (w : World) (key : String) : Array TraitApplication := Id.run do
-  let some (fi, decl) := w.locate key | return #[]
-  let gs := genericsOf w fi decl
-  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type}
-  let selfApp : TraitApplication :=
-    {key, receiver := .param 0, arguments := (Array.range gs.size).map (fun i => .param (i+1))}
-  let sc : TyScope := {file := fi, generics := #[selfParam] ++ gs, selfTy := some (.param 0),
-                       traitContext := some selfApp}
-  let f := w.files[fi]!.src
-  let mut out := declarationBounds w sc decl
-  for b in ((f.child decl "Bounds").map f.nodes).getD #[] do
-    if f.kind b != "Bound" then continue
-    if let some a := boundApplication w sc (.param 0) b then out := out.push a
-  return out
 
 /-- The `where` bounds the signature's bounds imply, through their traits
 and supertraits (`core.check.trait.acyclic`), whose receiver is not the bound's own receiver

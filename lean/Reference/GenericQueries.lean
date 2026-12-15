@@ -443,8 +443,8 @@ def protocolMember (w : World) (scope : TyScope) (bounds : Array TraitApplicatio
 
 /-- For short method lookup, compare all ancestor applications in the validated
 trait graph. Keep the type arguments that distinguish two instances. -/
-private partial def methodHeaders (w : World) (pending seen : List String) : Build Unit := do
-  let key :: rest := pending | return
+private partial def methodHeaders (w : World) (pending seen : List String) : Build Bool := do
+  let key :: rest := pending | return true
   if seen.contains key then return ← methodHeaders w rest seen
   let some (fi,n) := w.locate key | throw "trait declaration unavailable"
   let f := w.files[fi]!.src
@@ -458,7 +458,7 @@ private partial def methodHeaders (w : World) (pending seen : List String) : Bui
   let sc : TyScope := {
     file := fi, generics := #[selfParam] ++ gs
     selfTy := some (.param 0), traitContext := some selfApp}
-  if (f.child n "WhereClause").isSome then throw "unrepresented trait prerequisites"
+  if (f.child n "WhereClause").isSome then return false
   for g in sc.generics do
     for b in g.boundNodes do
       let some path := f.child b "PathType" | continue
@@ -491,6 +491,26 @@ private partial def closeBounds (p : Proverb.Program) :
             (d.indices.zip b.indices))
       closeBounds p (rest ++ more) (b :: seen)
 
+/-- A where clause can put a bound on a different receiver. Instantiate
+each prerequisite in the scope of its own trait, preserving those receivers
+and the order of the original bounds. -/
+private def closeSourceBounds (w : World) (roots : Array TraitApplication) :
+    Except String (Array TraitApplication) := do
+  let mut out := roots
+  for i in [:256] do
+    if h : i < out.size then
+      if out.size > 256 then throw "requirements without end"
+      let b := out[i]
+      let args := #[b.receiver] ++ b.arguments
+      for parent in traitRequirements w b.key do
+        let app := {parent with
+          receiver := parent.receiver.subst args
+          arguments := parent.arguments.map (·.subst args)}
+        if !out.contains app then out := out.push app
+    else return out
+  if out.size > 256 then throw "requirements without end"
+  return out
+
 def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) :
     Except String (Array TraitApplication) := do
   let hasParents := roots.any fun root => (w.locate root.key).any fun (fi,n) =>
@@ -498,7 +518,7 @@ def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) 
     let f := tf.src
     let nodes := ((f.child n "Bounds").map f.nodes).getD #[] ++
       (genericsOf w fi n).flatMap (·.boundNodes)
-    nodes.any fun b =>
+    (f.child n "WhereClause").isSome || nodes.any fun b =>
       let name := ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
       match name with
       | some (.item k) => w.kinds[k]? == some "TraitItem"
@@ -506,10 +526,9 @@ def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) 
   if !hasParents then return roots
   let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
     scope.generics[0]?.any (·.name == "Self"))
-  let run : Build (List Proverb.TraitApplication) := do
-    methodHeaders w (roots.toList.map (·.key)) []
-    roots.toList.mapM (application traitScope)
-  let (applications,state) ← run.run {}
+  let (simple,state) ← (methodHeaders w (roots.toList.map (·.key)) []).run {}
+  unless simple do return ← closeSourceBounds w roots
+  let (applications,state) ← (roots.toList.mapM (application traitScope)).run state
   let mut out := #[]
   for bound in ← closeBounds state.program applications [] do
     let some key := bound.name.dropPrefix? "source trait " | throw "unknown source trait"

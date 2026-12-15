@@ -1459,6 +1459,24 @@ def declarationBounds (w : World) (sc : TyScope) (decl : Nat) : Array TraitAppli
       if let some a := boundApplication w sc receiver b then out := out.push a
   return out
 
+/-- What a trait requires of `Self`: its parameters' bounds, its `where`
+clause and its supertraits, in the scope of `Self` then its parameters. -/
+def traitRequirements (w : World) (key : String) : Array TraitApplication := Id.run do
+  let some (fi, decl) := w.locate key | return #[]
+  let gs := genericsOf w fi decl
+  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type}
+  let selfApp : TraitApplication :=
+    {key, receiver := .param 0, arguments := (Array.range gs.size).map (fun i => .param (i+1))}
+  let sc : TyScope := {file := fi, generics := #[selfParam] ++ gs, selfTy := some (.param 0),
+                       traitContext := some selfApp}
+  let f := w.files[fi]!.src
+  let mut out := declarationBounds w sc decl
+  for b in ((f.child decl "Bounds").map f.nodes).getD #[] do
+    if f.kind b != "Bound" then continue
+    if let some a := boundApplication w sc (.param 0) b then out := out.push a
+  return out
+
+
 /-- What a written bound's bindings `Tr<N = U>` fix: the projection of each
 associated type of the trait they name, at `receiver` and the bound's
 arguments, the first binding of each name. -/
