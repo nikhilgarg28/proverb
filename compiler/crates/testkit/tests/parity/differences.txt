@@ -13,7 +13,6 @@
 0b9ecb73244f1619b116 legacy_only
 0c7c549fbb122e305a06 legacy_only
 0fd211c6065a7cb39987 legacy_only
-12775edf6917601c1550 chapter13_only
 12fc928651d9a498739d legacy_only
 12fed942305187ad27f1 legacy_only
 1476524f4ba64c61c79a legacy_only

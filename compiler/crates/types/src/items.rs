@@ -1271,29 +1271,31 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     fn args(&mut self, path: Node<'r>) -> Vec<Ty> {
-        self.generic_arguments(last_args(path))
+        self.generic_arguments(last_args(path), &[])
     }
 
-    fn generic_arguments(&mut self, written: Option<Node<'r>>) -> Vec<Ty> {
+    fn generic_arguments(&mut self, written: Option<Node<'r>>, parameters: &[Generic]) -> Vec<Ty> {
         match written {
             Some(args) => args
                 .children()
                 // a binding `N = U` is not an argument
                 .filter(|c| !c.is_token() && c.kind() != K::TypeBinding)
-                .map(|c| match c.kind() {
-                    K::PathType
-                    | K::NeverType
-                    | K::TupleType
-                    | K::ArrayType
-                    | K::SliceType
-                    | K::RefType
-                    | K::ProofType
-                    | K::FnType
-                    | K::ClosureType
-                    | K::ArrowType
-                    | K::QualifiedType => self.ty(c),
-                    // a literal or an expression: a const or logical argument
-                    _ => self.unknown(),
+                .enumerate()
+                .map(|(i, arg)| {
+                    if let Some(p) = parameters.get(i) {
+                        if let Some(expected) = p.opaque_index {
+                            return self.index_argument(arg, expected);
+                        }
+                        if let Some(error) = p.logical_argument_error(self.reader, self.file, arg) {
+                            return self.error(error);
+                        }
+                    }
+                    if is_type_node(arg.kind()) {
+                        self.ty(arg)
+                    } else {
+                        // A literal or an expression is a const or logical argument.
+                        self.unknown()
+                    }
                 })
                 .collect(),
             None => Vec::new(),
@@ -1409,23 +1411,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
         let item = self.reader.item(id);
         let parameters = generics_of(self.reader, id);
-        let args = if parameters.iter().any(|p| p.opaque_index.is_some()) {
-            written
-                .into_iter()
-                .flat_map(|l| l.children())
-                .filter(|c| !c.is_token())
-                .enumerate()
-                .map(|(i, arg)| {
-                    if let Some(expected) = parameters.get(i).and_then(|p| p.opaque_index) {
-                        self.index_argument(arg, expected)
-                    } else {
-                        self.ty(arg)
-                    }
-                })
-                .collect()
-        } else {
-            self.generic_arguments(written)
-        };
+        let args = self.generic_arguments(written, &parameters);
         let wanted = parameters.len();
         let mut args = args;
         let given = args.len();
@@ -1523,18 +1509,13 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 continue;
             }
             let parameters = generics_of(self.reader, interface);
-            let mut arguments = if let Some(written) = last_args(path)
-                && self.generics.iter().any(|p| p.kind == GenericKind::Logical)
-            {
-                written
-                    .children()
-                    .filter(|argument| !argument.is_token() && argument.kind() != K::TypeBinding)
-                    .enumerate()
-                    .map(|(i, argument)| self.trait_argument(argument, parameters.get(i)))
-                    .collect()
-            } else {
-                self.args(path)
-            };
+            let mut arguments = last_args(path)
+                .into_iter()
+                .flat_map(|written| written.children())
+                .filter(|argument| !argument.is_token() && argument.kind() != K::TypeBinding)
+                .enumerate()
+                .map(|(i, argument)| self.trait_argument(argument, parameters.get(i)))
+                .collect::<Vec<_>>();
             self.trait_defaults(interface, &parameters, &mut arguments, receiver);
             if let Some(written) = last_args(path) {
                 self.bindings(interface, receiver, &arguments, written);
@@ -1636,6 +1617,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     pub(crate) fn trait_argument(&mut self, node: Node<'r>, parameter: Option<&Generic>) -> Ty {
+        if let Some(error) =
+            parameter.and_then(|p| p.logical_argument_error(self.reader, self.file, node))
+        {
+            return self.error(error);
+        }
         if parameter.is_some_and(|p| p.kind == GenericKind::Logical) {
             if matches!(node.kind(), K::PathType | K::PathExpr)
                 && node.children().filter(|n| n.kind() == K::PathSeg).count() == 1
@@ -2777,6 +2763,54 @@ pub(crate) fn mode_of(n: Node<'_>) -> (Mode, Option<Node<'_>>) {
 
 pub(crate) fn is_type_node(k: K) -> bool {
     k.is_type_node()
+}
+
+impl Generic {
+    pub(crate) fn logical_argument_error(
+        &self,
+        reader: &Reader<'_>,
+        file: FileId,
+        node: Node<'_>,
+    ) -> Option<Diagnostic> {
+        if self.kind != GenericKind::Type
+            || !self.logical
+            || !written_runtime_type(reader, file, node)
+        {
+            return None;
+        }
+        Some(
+            Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("`{}` requires a logical type", self.name),
+                node.span(),
+                "this is a runtime type argument",
+            )
+            .help("use a logical type, such as the model of the runtime type"),
+        )
+    }
+}
+
+/// Recognize a runtime type in an explicit argument before lowering
+/// erases the distinction between a scalar and its logical image. A
+/// projection or alias with no known class is left to type checking.
+fn written_runtime_type(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
+    match n.kind() {
+        K::TupleType => n.children().any(|c| written_runtime_type(reader, file, c)),
+        K::ArrayType | K::SliceType | K::RefType | K::FnType | K::ClosureType => true,
+        K::PathType => match last_segment(n).and_then(|tok| reader.def(file, tok.index())) {
+            Some(d @ Def::Builtin(i)) => {
+                BUILTIN[i as usize].2 == Standing::Type && !logical_std(Some(d))
+            }
+            Some(Def::Item(id)) => {
+                matches!(
+                    reader.item(id).kind,
+                    ItemKind::Struct | ItemKind::Enum | ItemKind::Union
+                ) && !logical_type_node(reader, file, n)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// Whether a type node is logical: a proof, or a name of a logical type.
@@ -4035,8 +4069,8 @@ fn implementation(
                     .map(|p| p.kind)
                     .collect()
             });
-            let mut args = lower.args(path);
             let declared = generics_of(reader, *id);
+            let mut args = lower.generic_arguments(last_args(path), &declared);
             if let Some(written) = last_args(path) {
                 let written = written
                     .children()
