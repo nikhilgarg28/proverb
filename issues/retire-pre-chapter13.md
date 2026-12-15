@@ -912,3 +912,26 @@ tests cover six rejected spellings. The existing source judgments on
 both pointer widths after M1-61 still compare 49,138 types with nine
 disagreements. The [runtime correctness job on a474b81d](https://github.com/nikhilgarg28/proverb/actions/runs/49481379177)
 passed. Source agreement and the instruction gate remain open.
+
+### 2026-12-15, PR #242, solver names and logical evidence
+
+- The 97 checks at c0670a26 passed locally across the driver, runtime,
+  source replay, type decision, typed output and type suites. Runtime
+  correctness and Linux C reproducibility passed in CI. This does not
+  establish runtime parity for the 426 original tests.
+- [CI at a474b81d](https://github.com/nikhilgarg28/proverb/actions/runs/49481379193)
+  measured +7.04% types and +10.16% package relative to main. That run
+  predates both the suggestion filter and the name formatting change.
+  M1-63 reduced types from 4,152,680,512 to 4,000,250,099 instructions
+  on the local mixed package, with 1,620 errors in each run. Resolution
+  used 435,680,573 instructions with 2,820 errors. Await the branch gate.
+- For M1-64 compare both widths, including all omitted query counts.
+  Naively asking the generic solver about every logical relation left
+  47,485 comparisons. Recovering only declared evidence still omitted
+  12 types in the exact fixture under review. Reusing the same Lean
+  tables as the implementation header checks restores all 49,138
+  comparisons and leaves 151 generic omissions at each width.
+  The only differences from the earlier report are the removal of the
+  two missing P0206 diagnostics in the propositions fixture and the
+  resulting drop from nine to eight disagreements per width. Name
+  resolution still disagrees on four generated comparisons.
