@@ -50,11 +50,11 @@ pub(crate) fn opaque_type(
         return None;
     };
     let field_type = field.ty;
-    let asset_family = resolved.world.is_std_item(adt.item, "perm", "Asset")
+    let asset_family = resolved.world.is_lang(adt.item, "asset")
         && adt.generics.len() == 1
         && adt.generics[0].kind == proverb_types::GenericKind::Type
         && matches!(adt.bounds.as_slice(), [bound]
-            if resolved.world.is_std_item(bound.interface, "perm", "Charter")
+            if resolved.world.is_lang(bound.interface, "charter")
                 && sigs.interner.global_kind(bound.receiver) == proverb_types::Kind::Param(0)
                 && bound.arguments.is_empty());
     if !adt.logical
@@ -124,7 +124,7 @@ pub(crate) fn opaque_type(
             else {
                 return None;
             };
-            if !resolved.world.is_std_item(asset, "perm", "Asset") {
+            if !resolved.world.is_lang(asset, "asset") {
                 return None;
             }
             let [carrier] = sigs.interner.global_list(arguments) else {
@@ -724,7 +724,7 @@ impl<'a> Context<'a> {
         tr: proverb_resolve::ItemId,
         at: Node<'_>,
     ) -> Result<()> {
-        if self.resolved.world.is_std_item(tr, "perm", "Fungible")
+        if self.resolved.world.is_lang(tr, "fungible")
             && !matches!(receiver, Receiver::Local(decl) if self.scope().is_some_and(|scope| {
                 scope.generics.iter().any(|p| p.decl == decl && p.copy
                     && logical_carrier(self.resolved, scope.file, p))
@@ -1176,7 +1176,7 @@ impl<'a> Context<'a> {
                 if let Some(Def::Item(id)) = definition
                     && let Some(name) = self.names.logical_types.get(&id)
                 {
-                    if self.resolved.world.is_std_item(id, "perm", "Asset") {
+                    if self.resolved.world.is_lang(id, "asset") {
                         if n.child(K::ValueArgs).is_some() {
                             return Err(unsupported(n, "value arguments to a resource location"));
                         }
@@ -1193,11 +1193,10 @@ impl<'a> Context<'a> {
                         let charter = *charter;
                         let receiver = self.traits.receiver(self, charter)?;
                         let charter_trait = self
-                            .traits
-                            .interfaces
-                            .keys()
-                            .copied()
-                            .find(|id| self.resolved.world.is_std_item(*id, "perm", "Charter"))
+                            .resolved
+                            .world
+                            .lang_item("charter")
+                            .filter(|id| self.traits.interfaces.contains_key(id))
                             .ok_or_else(|| {
                                 unsupported(charter, "an asset with no checked Charter bound")
                             })?;
@@ -2073,7 +2072,7 @@ pub(crate) fn typed_postcondition(
     let model_leaf = |mut ty| {
         let mut shared = false;
         while let proverb_types::Kind::Adt(item, args) = kind(ty)
-            && resolved.world.is_std_item(item, "lifetime", "Ref")
+            && resolved.world.is_lang(item, "ref")
             && let [_, referent] = view.as_ref().map_or_else(
                 || checked.sigs.interner.global_list(args),
                 |view| view.list(args),
@@ -2964,7 +2963,7 @@ fn signature<'s>(
             continue;
         }
         if trait_bounds.iter().any(|tr| {
-            !cx.resolved.world.is_std_item(*tr, "perm", "Fungible")
+            !cx.resolved.world.is_lang(*tr, "fungible")
                 && Some(*tr) != cx.resolved.world.lang_item("logic.partial_equiv")
         }) {
             return Err(unsupported(

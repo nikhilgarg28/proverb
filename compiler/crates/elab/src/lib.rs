@@ -267,7 +267,7 @@ pub(crate) fn pending_bounds(
                 let represented = traits
                     && matches!(def, Some(Def::Item(id)) if
                         resolved.world.item(id).kind == proverb_resolve::ItemKind::Interface
-                        && !resolved.world.is_std_item(id, "perm", "Fungible"));
+                        && !resolved.world.is_lang(id, "fungible"));
                 if !matches!(named, Some("Copy" | "Discard")) && !represented {
                     return Some(b.span());
                 }
@@ -504,10 +504,8 @@ fn run(
         let f = &sigs.fns[id as usize];
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         logic::charter::has_index_requirement(resolved, f, decl)
-    }) && let Some(&charter) = sigs
-        .traits
-        .keys()
-        .find(|&&id| resolved.world.is_std_item(id, "perm", "Charter"))
+    }) && let Some(charter) = resolved.world.lang_item("charter")
+        && sigs.traits.contains_key(&charter)
     {
         // These signatures use the checked logical telescope even when no
         // source operation needs a Charter implementation.
@@ -589,13 +587,13 @@ fn run(
                     return None;
                 }
                 match f.name.as_str() {
-                    "deref" if resolved.world.is_std_item(reference, "lifetime", "Ref") => {
+                    "deref" if resolved.world.is_lang(reference, "ref") => {
                         Some(Intrinsic::BorrowSharedRef)
                     }
-                    "deref_mut" if resolved.world.is_std_item(reference, "lifetime", "RefMut") => {
+                    "deref_mut" if resolved.world.is_lang(reference, "ref_mut") => {
                         Some(Intrinsic::BorrowMutableRef)
                     }
-                    "freeze" if resolved.world.is_std_item(reference, "lifetime", "RefMut") => {
+                    "freeze" if resolved.world.is_lang(reference, "ref_mut") => {
                         Some(Intrinsic::FreezeMutableRef)
                     }
                     _ => None,
@@ -843,9 +841,7 @@ fn run(
             && adt.bounds.iter().all(|bound| {
                 bound.arguments.is_empty()
                     && matches!(sigs.interner.global_kind(bound.receiver), Kind::Param(_))
-                    && resolved
-                        .world
-                        .is_std_item(bound.interface, "perm", "Charter")
+                    && resolved.world.is_lang(bound.interface, "charter")
             });
         if let Some(span) = pending_bounds(
             resolved,
@@ -890,9 +886,9 @@ fn run(
         match adt.kind {
             AdtKind::Struct => {
                 use proverb_core::syntax::StructRepresentation;
-                let representation = if resolved.world.is_std_item(*id, "lifetime", "Ref") {
+                let representation = if resolved.world.is_lang(*id, "ref") {
                     StructRepresentation::SharedReference
-                } else if resolved.world.is_std_item(*id, "lifetime", "RefMut") {
+                } else if resolved.world.is_lang(*id, "ref_mut") {
                     StructRepresentation::MutableReference
                 } else {
                     StructRepresentation::Ordinary
@@ -1641,14 +1637,12 @@ fn run(
                 bounds,
             });
         }
-        let charter = resolved.world.is_std_item(id, "perm", "Charter");
+        let charter = resolved.world.is_lang(id, "charter");
         let charter_asset = if charter {
-            names.logical_types.iter().find_map(|(id, name)| {
-                resolved
-                    .world
-                    .is_std_item(*id, "perm", "Asset")
-                    .then(|| name.clone())
-            })
+            resolved
+                .world
+                .lang_item("asset")
+                .and_then(|id| names.logical_types.get(&id).cloned())
         } else {
             None
         };

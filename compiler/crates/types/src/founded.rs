@@ -998,10 +998,7 @@ impl Solver<'_> {
         }
         // Compiler-provided permissions have no source impl to select.
         if !goal.arguments.is_empty()
-            || !reader
-                .resolved()
-                .world
-                .is_std_item(goal.interface, "perm", "Fungible")
+            || !reader.resolved().world.is_lang(goal.interface, "fungible")
         {
             return false;
         }

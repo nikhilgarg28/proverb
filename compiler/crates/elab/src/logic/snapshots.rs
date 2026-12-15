@@ -176,7 +176,7 @@ impl Context<'_> {
                         _ => None,
                     }
                 });
-                owner.is_some_and(|id| self.resolved.world.is_std_item(id, "perm", "Fungible"))
+                owner.is_some_and(|id| self.resolved.world.is_lang(id, "fungible"))
             }),
             Some(Def::Builtin(i)) => matches!(
                 proverb_resolve::names::BUILTIN[i as usize].0,

@@ -486,12 +486,7 @@ fn schema(cx: &mut Context<'_>, at: Node<'_>, item: ItemId) -> Result<Schema> {
                 "a charter bound on a composite record type parameter",
             ));
         };
-        if !bound.arguments.is_empty()
-            || !cx
-                .resolved
-                .world
-                .is_std_item(bound.interface, "perm", "Charter")
-        {
+        if !bound.arguments.is_empty() || !cx.resolved.world.is_lang(bound.interface, "charter") {
             return Err(unsupported(at, "this deed record bound"));
         }
         let bound = (index as usize, bound.interface);

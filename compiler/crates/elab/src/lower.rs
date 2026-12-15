@@ -5667,7 +5667,7 @@ impl<'a> Lw<'a> {
 
     fn reference_model(&self, mut ty: Ty, mut term: Term) -> Term {
         while let Kind::Adt(item, arguments) = self.tys.kind(ty)
-            && self.resolved.world.is_std_item(item, "lifetime", "Ref")
+            && self.resolved.world.is_lang(item, "ref")
             && let [_, referent] = self.tys.list(arguments).as_slice()
         {
             term = proverb_core::intrinsics::shared_referent(term);

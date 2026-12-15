@@ -3,6 +3,7 @@
 use std::marker::{Copy, Logical};
 use std::logical::Nat;
 
+#[attr(Lang { item: "fungible" })]
 pub trait Fungible: Logical {
     logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }

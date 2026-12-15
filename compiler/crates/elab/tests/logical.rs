@@ -11752,3 +11752,34 @@ fn logical_equivalence_follows_partial_eq_on_the_model() {
     let (_, diagnostics) = elaborate(&source.replace("T: PartialEq", "T"));
     assert!(diagnostics.contains("PartialEquiv"), "{diagnostics}");
 }
+
+#[test]
+fn lending_follows_renamed_reference_types_through_core() {
+    let source = r#"
+        fn main() -> u32 {
+            let mut x = 5u32;
+            {
+                using x.lend_mut() as mut r {
+                    let view = &mut r.deref_mut();
+                    view = 42u32;
+                }
+            }
+            using x.lend() as shared { shared.get() }
+        }
+    "#;
+    let mut packages = proverb_resolve::with_std(PackageSource::from_example(source));
+    let std = packages.iter_mut().find(|p| p.standard).unwrap();
+    for (_, text) in &mut std.files {
+        *text = text
+            .replace("RefMut", "ExclusiveView")
+            .replace("Ref<", "SharedView<");
+    }
+    let resolved = resolve(packages);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let compiled = proverb_elab::elaborate(&resolved, &checked, 1);
+    let diagnostics = compiled.render(&resolved);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&compiled.program).unwrap();
+}

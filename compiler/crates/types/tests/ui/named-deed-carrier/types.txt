@@ -27,96 +27,96 @@ std/cmp/cmp.prvb:
   101:19 other: char, held by `&`
   101:37 r: Ordering
 std/lifetime/lifetime.prvb:
-  21:20 s: Snap<Ref<k, T>>
-  37:16 self: Ref<k, T>
-  37:26 value: T
-  94:20 a: State
-  94:30 predicate: State -> Prop
-  95:9 empty: @(..)
-  95:44 live: @(..)
-  96:9 ended: @(..)
-  96:44 conflict: @(..)
-  99:13 arm: @(..)
-  103:13 arm: @(..)
-  107:13 arm: @(..)
-  111:13 arm: @(..)
-  119:25 b: State
-  122:26 a: State
-  123:26 candidate: State
-  130:28 b: State
-  133:29 a: State
-  134:26 candidate: State
-  155:24 b: State
-  156:26 candidate: State
-  181:25 b: State
-  182:26 candidate: State
-  209:28 a: State
-  209:38 b: State
-  209:48 c: State
-  209:58 ab: State
-  209:69 bc: State
-  209:80 result: State
-  210:9 left_inner: @(..)
-  210:50 right_inner: @(..)
-  211:9 left: @(..)
-  211:49 right: @(..)
-  219:30 c: State
-  221:26 candidate: State
-  254:31 c: State
-  256:26 candidate: State
-  289:25 b: State
-  289:35 c: State
-  291:26 candidate: State
-  314:31 c: State
-  316:26 candidate: State
-  349:32 c: State
-  351:26 candidate: State
-  384:26 b: State
-  384:36 c: State
-  386:26 candidate: State
-  411:29 f: State
-  411:39 live: @(..)
-  414:13 arm: @(..)
-  422:13 arm: @(..)
-  428:21 impossible: @(..)
-  431:13 arm: @(..)
-  437:21 impossible: @(..)
-  440:13 arm: @(..)
-  446:21 impossible: @(..)
-  451:39 f: State
-  453:10 f: State
-  453:13 live: @(..)
-  463:19 a: State
-  463:28 b: State
-  475:20 a: State
-  481:19 a: State
-  481:28 b: State
-  482:26 candidate: State
-  501:20 a: State
-  501:29 b: State
-  501:38 c: State
-  503:26 candidate: State
-  524:19 a: State
-  529:25 a: State
-  529:34 b: State
-  529:43 v: @(..)
-  531:13 arm: @(..)
-  537:13 arm: @(..)
-  543:13 arm: @(..)
-  549:13 arm: @(..)
-  555:21 impossible: @(..)
-  570:25 key: Lifetime
-  570:40 live: Deed<State>
-  571:10 asset: Asset<State>
-  571:17 deed: Deed<State>
-  572:9 key: Lifetime
-  574:9 projection: @(..)
-  575:9 live: Deed<State>
-  579:19 key: Lifetime
-  579:34 live: Deed<State>
-  589:25 key: Lifetime
-  589:40 live: Deed<State>
-  592:9 ended: Deed<State>
+  22:20 s: Snap<Ref<k, T>>
+  39:16 self: Ref<k, T>
+  39:26 value: T
+  96:20 a: State
+  96:30 predicate: State -> Prop
+  97:9 empty: @(..)
+  97:44 live: @(..)
+  98:9 ended: @(..)
+  98:44 conflict: @(..)
+  101:13 arm: @(..)
+  105:13 arm: @(..)
+  109:13 arm: @(..)
+  113:13 arm: @(..)
+  121:25 b: State
+  124:26 a: State
+  125:26 candidate: State
+  132:28 b: State
+  135:29 a: State
+  136:26 candidate: State
+  157:24 b: State
+  158:26 candidate: State
+  183:25 b: State
+  184:26 candidate: State
+  211:28 a: State
+  211:38 b: State
+  211:48 c: State
+  211:58 ab: State
+  211:69 bc: State
+  211:80 result: State
+  212:9 left_inner: @(..)
+  212:50 right_inner: @(..)
+  213:9 left: @(..)
+  213:49 right: @(..)
+  221:30 c: State
+  223:26 candidate: State
+  256:31 c: State
+  258:26 candidate: State
+  291:25 b: State
+  291:35 c: State
+  293:26 candidate: State
+  316:31 c: State
+  318:26 candidate: State
+  351:32 c: State
+  353:26 candidate: State
+  386:26 b: State
+  386:36 c: State
+  388:26 candidate: State
+  413:29 f: State
+  413:39 live: @(..)
+  416:13 arm: @(..)
+  424:13 arm: @(..)
+  430:21 impossible: @(..)
+  433:13 arm: @(..)
+  439:21 impossible: @(..)
+  442:13 arm: @(..)
+  448:21 impossible: @(..)
+  453:39 f: State
+  455:10 f: State
+  455:13 live: @(..)
+  465:19 a: State
+  465:28 b: State
+  477:20 a: State
+  483:19 a: State
+  483:28 b: State
+  484:26 candidate: State
+  503:20 a: State
+  503:29 b: State
+  503:38 c: State
+  505:26 candidate: State
+  526:19 a: State
+  531:25 a: State
+  531:34 b: State
+  531:43 v: @(..)
+  533:13 arm: @(..)
+  539:13 arm: @(..)
+  545:13 arm: @(..)
+  551:13 arm: @(..)
+  557:21 impossible: @(..)
+  572:25 key: Lifetime
+  572:40 live: Deed<State>
+  573:10 asset: Asset<State>
+  573:17 deed: Deed<State>
+  574:9 key: Lifetime
+  576:9 projection: @(..)
+  577:9 live: Deed<State>
+  581:19 key: Lifetime
+  581:34 live: Deed<State>
+  591:25 key: Lifetime
+  591:40 live: Deed<State>
+  594:9 ended: Deed<State>
 std/logical/mod.prvb:
   21:44 a: Nat
   21:52 b: Nat
@@ -451,8 +451,8 @@ std/option/option.prvb:
   78:18 a: T, held by `&`
   78:71 b: T, held by `&`
 std/perm/perm.prvb:
-  11:19 a: (), held by `&`
-  11:29 b: (), held by `&`
+  12:19 a: (), held by `&`
+  12:29 b: (), held by `&`
 std/prim/i128.prvb:
   130:24 self: i128
   130:30 n: u32
