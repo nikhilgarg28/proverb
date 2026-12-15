@@ -511,3 +511,68 @@ Inclusive costs overlap.
   unnecessary construction before tuning the solver itself.
 - These are current costs. Isolating a regression needs the corresponding
   baseline. CI remains the authority for the 5% limit.
+
+### 2026-12-15, PR #242, frozen sources after restoring explicit proof rules
+
+The full replay after M1-34 agreed on rejection for 24 of the original
+35 disputed inputs. That includes one moved-parent
+diagnostic still reported by Core and an unsupported receiver. The status
+of a rejection and the quality of its explanation are separate gates.
+
+| Primary origin | All positive variants accepted | Affected |
+| --- | ---: | ---: |
+| logical | 148 / 277 | 129 |
+| generic_execution | 3 / 55 | 52 |
+| generics | 0 / 1 | 1 |
+| charter | 2 / 13 | 11 |
+| litmus | 77 / 80 | 3 |
+| Total | 230 / 426 | 196 |
+
+340 of 616 unique positive sources pass unedited. The four driver source
+suites and five execution tests passed at this checkpoint, including 93
+programs with four runtime configurations each. These are different
+corpora. No runtime conclusion follows from the acceptance table.
+
+#### Positive migration inventory
+
+IDs below are unique prefixes in the frozen inputs. Keep all 276 raw
+disagreements visible, including migrations. A retired construct can hide
+a second, current defect. Recheck the rest of each input after migration.
+
+- Explicit exit contracts (M1-25). The ten archived positives from the
+  initial loop review were 1b2587, 237003, 2bd296, 2e8341, 4a9887,
+  624ec2, b79ebd, b7b754, e2b262 and f70158. Six more sources rely on
+  the same retired inference for compound conditions. These are 2beed3,
+  530d40, 8d3fcf, 8e7c21, c73214 and f07260. For example, 530d40
+  asserts a disjunction after a loop guarded by a conjunction. Require
+  an explicit guarantee. The other four inputs containing while
+  (026ddb, 8ad4bc, e8d9f5, edc853) do not make that inference.
+- Final values (M1-21). All sixteen below use the old call spelling in
+  contracts. Use the final! form. Six have dedicated execution checks in
+  mutable_final_spelling_migrations. The other ten still need independent
+  coverage of their mutable-place, accessor, guard or loop behavior.
+  The full set is 011a8e, 258ea2, 2e18da, 4ce7c8, 52df3f, 53714a,
+  6f91dd, 6fe75e, 7b217d, 9706a2, 9d7f34, afaf01, b5c3f0, e501ea,
+  ef3cde and ff3220.
+- Arithmetic contracts (M1-05). Keep both multi-file originals. The
+  missing range evidence needs a source decision.
+
+This identifies 32 inputs with retired constructs and two arithmetic
+cases. Continue reviewing the remaining 242 before opening coverage work.
+
+#### Remaining extra acceptances
+
+The manifest now has eleven. Keep the following reviews independent.
+
+- 6e25f and ffd4d concern structural contract comparison. Permit the
+  specified one-layer member restatement without general arithmetic
+  conversion. Check both logical and runtime signatures.
+- 12775, 5ec2a, 88b3f and a5ae3 concern the distinction between runtime
+  types, their models, opaque logical values and Copy evidence.
+- 67b34 and af1ae concern a class supertrait and a generic default.
+  Establish whether callers and implementations enforce them.
+- 02692 and 471c4 were unsupported by the old elaborator. Verify that a
+  conditional on a proposition and the constructed receiver follow the
+  current rules before treating the acceptances as intentional.
+- ded4b needs an executable binding check. Distinguish acceptance of a
+  declaration from availability at build time.
