@@ -463,3 +463,32 @@ fn logical_requirements_apply_to_defaults_and_nominal_arguments() {
         }
     }
 }
+
+/// The frozen conditional 026921 was unsupported in the old compiler.
+/// Make the branches observably distinct, then try both wrong results.
+#[test]
+fn a_decidable_natural_equality_selects_only_its_own_branch() {
+    let source = r#"
+logic fn choose(n: Nat) -> Nat { if n === 0 { 42 } else { n } }
+logic fn zero() -> @(choose(0) === 42) {
+    rewrite choose(0) => (if 0 === 0 { 42 } else { 0 }) using prove!(choose(0) === unfold!(choose(0)));
+    _
+}
+logic fn nonzero() -> @(choose(3) === 3) {
+    rewrite choose(3) => (if 3 === 0 { 42 } else { 3 }) using prove!(choose(3) === unfold!(choose(3)));
+    _
+}
+"#;
+    if let Some(e) = litmus::report(source).all().next() {
+        panic!("{}", e.rendered);
+    }
+    for wrong in [
+        source.replace("choose(0) === 42", "choose(0) === 0"),
+        source.replace("choose(3) === 3", "choose(3) === 42"),
+    ] {
+        let report = litmus::report(&wrong);
+        let errors: Vec<_> = report.all().collect();
+        assert_eq!(errors.len(), 1, "{wrong}");
+        assert_eq!(errors[0].code, "P0312", "{}", errors[0].rendered);
+    }
+}
