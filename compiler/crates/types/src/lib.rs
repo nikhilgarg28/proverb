@@ -401,24 +401,16 @@ fn body_context<'r>(
 ) -> check::Cx<'r> {
     let resolved = reader.resolved();
     let reference = |name| {
-        sigs.adts.iter().find_map(|(&id, declaration)| {
-            if resolved.world.is_std_item(id, "lifetime", name) {
-                declaration
-                    .generics
-                    .first()?
-                    .opaque_index
-                    .map(|key| (id, key))
-            } else {
-                None
-            }
-        })
+        let id = resolved.world.lang_item(name)?;
+        let key = sigs.adts.get(&id)?.generics.first()?.opaque_index?;
+        Some((id, key))
     };
     check::Cx {
         foreign,
         reader,
         sigs,
-        shared_reference: reference("Ref"),
-        mutable_reference: reference("RefMut"),
+        shared_reference: reference("ref"),
+        mutable_reference: reference("ref_mut"),
         locals,
         impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     }

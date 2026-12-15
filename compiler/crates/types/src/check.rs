@@ -6995,7 +6995,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .reader
             .resolved()
             .world
-            .is_std_item(trait_id, "perm", "Fungible")
+            .is_lang(trait_id, "fungible")
         {
             return None;
         }

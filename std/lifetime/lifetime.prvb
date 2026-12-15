@@ -12,6 +12,7 @@ pub struct Lifetime { asset: Asset<State> }
 
 // A shared reference: its address, and the referent's model when it was
 // made (`life.shared-model`), a logical field that holds nothing.
+#[attr(Lang { item: "ref" })]
 #[derive(Copy)]
 pub struct Ref<k: Lifetime, T: ?Discard> { pointer: Ptr<T>, captured: ModelOf<T> }
 
@@ -21,6 +22,7 @@ impl<k: Lifetime, T: ?Discard> Model for Ref<k, T> {
     logic fn model(s: Snap<Self>) -> ModelOf<T> { s.captured }
 }
 
+#[attr(Lang { item: "ref_mut" })]
 pub struct RefMut<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
 
 // A sealed view of the exclusive Deed stake for this lifetime.
