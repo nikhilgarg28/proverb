@@ -640,30 +640,31 @@ def fresh (S : State Tm LT) : M Tm LT String := do
 
 /-- `ArgsOk`. -/
 def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm LT) → Inst Tm LT →
-    M Tm LT (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (RPlace Tm × Mode))
-  | [], [], σ => pure (S, σ, [], [])
+    M Tm LT (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (RPlace Tm × Mode) ×
+      List (RPlace Tm × Mode))
+  | [], [], σ => pure (S, σ, [], [], [])
   | .val o :: as, (x, .val, P) :: ps, σ => do
     let u ← operandUses K D O S o
     let (T, t, S1) ← operand K D O S o
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
-    let (S2, σ2, ws, used) ← args S1 as ps (σ.bind x t)
-    pure (S2, σ2, ws, u ++ used)
+    let (S2, σ2, ws, used, held) ← args S1 as ps (σ.bind x t)
+    pure (S2, σ2, ws, u ++ used, held)
   | .shr p :: as, (x, .shr, P) :: ps, σ => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.call" s!"the place passed for {x} is not whole")
     need (canRead K S rp) (err "core.check.hold" s!"the place passed for {x} is held by &mut")
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
-    let (S2, σ2, ws, used) ← args S as ps (σ.bind x t)
-    pure (S2, σ2, ws, (rp, .shr) :: used)
+    let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x t)
+    pure (S2, σ2, ws, (rp, .shr) :: used, (rp, .shr) :: held)
   | .mut p :: as, (x, .mut, P) :: ps, σ => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.call" s!"the place passed for {x} is not whole")
     need (canWrite K S rp) (err "core.check.hold" s!"the place passed for {x} is held, or is not exclusive")
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
     let v ← fresh S
-    let (S2, σ2, ws, used) ←
+    let (S2, σ2, ws, used, held) ←
       args (S.addLogic [(v, K.snap T)]) as ps ((σ.bind x t).bind (finalName x) (K.var v))
-    pure (S2, σ2, (rp, K.var v) :: ws, (rp, .mut) :: used)
+    pure (S2, σ2, (rp, K.var v) :: ws, (rp, .mut) :: used, (rp, .mut) :: held)
   | .shrs qs :: as, (x, .shr, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
       let (rp, T, c) ← place K D O S q
@@ -672,8 +673,9 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
       pure (rp, T, t)
     let T := CTy.tuple (parts.map (·.2.1))
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
-    let (S2, σ2, ws, used) ← args S as ps (σ.bind x (K.tuple T (parts.map (·.2.2))))
-    pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used)
+    let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x (K.tuple T (parts.map (·.2.2))))
+    pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used,
+      parts.map (fun e => (e.1, Mode.shr)) ++ held)
   | .muts qs :: as, (x, .mut, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
       let (rp, T, c) ← place K D O S q
@@ -683,11 +685,11 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let T := CTy.tuple (parts.map (·.2.1))
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
     let v ← fresh S
-    let (S2, σ2, ws, used) ←
+    let (S2, σ2, ws, used, held) ←
       args (S.addLogic [(v, K.snap T)]) as ps
         ((σ.bind x (K.tuple T (parts.map (·.2.2)))).bind (finalName x) (K.var v))
     pure (S2, σ2, parts.mapIdx (fun i e => (e.1, K.part (K.var v) (.field (toString i)))) ++ ws,
-      parts.map (fun e => (e.1, Mode.mut)) ++ used)
+      parts.map (fun e => (e.1, Mode.mut)) ++ used, parts.map (fun e => (e.1, Mode.mut)) ++ held)
   | _, _, _ => throw (err "core.check.call" "the arguments do not match the parameters")
 
 def pinned (S : State Tm LT) (k : String) : Bool := S.holds.any fun h => h.pinned == some k
@@ -808,11 +810,11 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
     (err "core.any.witness" "the term for a Closed parameter is not closed")
   need (fs.intrinsic != some .drop || f.types.all O.droppable)
     (err "core.ctx.drop" "no drop exists for the type")
-  let (S1, σ1, ws, used) ← args K D O S as fs.params σ0
+  let (S1, σ1, ws, used, held) ← args K D O S as fs.params σ0
   let (S2, σ2, lws, lused, pu) ← largs K D O fs.erased S1 ls fs.needs σ1
   apartAll K O S (used ++ lused) us
   need (permsApart pu) (err "core.check.call" "one permission is passed twice and not both by &")
-  pure (fs, σ2, S2, ws ++ lws, used ++ lused, pu)
+  pure (fs, σ2, S2, ws ++ lws, held ++ lused, pu)
 
 /-- `JumpArgsOk`. -/
 def jumpArgs (S : State Tm LT) : Inst Tm LT → List (LArg Tm LT) → List (String × LT) →
@@ -1022,7 +1024,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let (T, _, S1) ← operand K D O S o
     let .fnPtr ms Ts R := T | throw (err "core.check.call-pointer" "the operand is not a function pointer")
     need (ms.length == Ts.length) (err "core.check.call-pointer" "malformed function pointer type")
-    let (S2, _, ws, used) ← args K D O S1 as (pointerParams ms Ts) {}
+    let (S2, _, ws, used, _) ← args K D O S1 as (pointerParams ms Ts) {}
     apartAll K O S1 used []
     let S3 ← writesAll K D O S2 ws
     let r ← fresh S3
