@@ -249,3 +249,36 @@ fn a_linear_enum_needs_a_consuming_use_even_with_plain_payloads() {
         }
     }
 }
+
+#[test]
+fn nominal_requirements_survive_logical_annotations() {
+    let header = "use std::logical::ModelOf;
+        #[derive(Copy)] enum Maybe<T: Copy> { Nothing, Value(T) }
+        struct R { n: u32 }";
+    for wrapper in ["Maybe<A>", "ModelOf<Maybe<A>>", "Snap<Maybe<A>>"] {
+        for (binder, argument, accepted) in [
+            ("", "R", false),
+            ("<T: ?Discard>", "T", false),
+            ("<T: Copy>", "T", true),
+            ("", "u32", true),
+        ] {
+            let ty = wrapper.replace('A', argument);
+            let source = format!("{header}\nlogic fn f{binder}(x: {ty}) -> {ty} {{ x }}");
+            let report = litmus::report(&source);
+            let errors: Vec<_> = report.all().collect();
+            if accepted {
+                if let Some(error) = errors.first() {
+                    panic!("{source}\n{}", error.rendered);
+                }
+            } else {
+                assert_eq!(errors.len(), 1, "{source}");
+                assert_eq!(errors[0].code, "P0225", "{}", errors[0].rendered);
+                assert!(
+                    errors[0].message.contains("does not satisfy `Copy`"),
+                    "{}",
+                    errors[0].rendered
+                );
+            }
+        }
+    }
+}
