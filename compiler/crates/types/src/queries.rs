@@ -507,14 +507,24 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .collect()
     }
     fn written_bound(&self, file: FileId, node: u32) -> Result<()> {
+        self.written_bound_at(file, node, None)
+    }
+
+    fn written_bound_at(&self, file: FileId, node: u32, actual: Option<Ty>) -> Result<()> {
         let bound = self.reader.node(file, node);
         let path = bound
             .child(K::PathType)
             .ok_or("unrepresented source bound")?;
         let last = last_segment(path).ok_or("unnamed source bound")?;
         let def = self.reader.def(file, last.index());
-        let class = matches!(std_name(def), Some(("Copy" | "Discard", _, _)));
-        if class {
+        // Only discharge Logical for an actual type whose structure proves it.
+        // Otherwise the query cannot represent the class. In particular a
+        // trait next to Logical must still be solved in the caller's scope.
+        let logical = matches!(std_name(def), Some(("Logical", _, true)))
+            && bound.child(K::Question).is_none()
+            && bound.child(K::Bang).is_none()
+            && actual.is_some_and(|ty| structurally_logical(self.store, ty));
+        if logical || matches!(std_name(def), Some(("Copy" | "Discard", _, _))) {
             if path
                 .children()
                 .filter(|n| n.kind() == K::PathSeg)
@@ -539,12 +549,16 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(())
     }
     fn generic_bounds(&self, file: FileId, ps: &[Generic]) -> Result<()> {
-        for p in ps {
+        self.generic_bounds_at(file, ps, &[])
+    }
+
+    fn generic_bounds_at(&self, file: FileId, ps: &[Generic], actual: &[Ty]) -> Result<()> {
+        for (i, p) in ps.iter().enumerate() {
             if p.opaque_index.is_some() {
                 continue;
             }
             for &n in &p.bound_nodes {
-                self.written_bound(file, n)?;
+                self.written_bound_at(file, n, actual.get(i).copied())?;
             }
         }
         Ok(())
@@ -1589,7 +1603,7 @@ pub(crate) fn parameter_requirements(
         });
     let check = |bounds: &[TraitApplication]| -> Result<CallEvidence> {
         let mut b = Builder::new(reader, sigs, store);
-        b.generic_bounds(file, generics)?;
+        b.generic_bounds_at(file, generics, actual)?;
         let trait_scope = scope.trait_owner.is_some();
         let context = if direct {
             b.parameter_scope(scope)?

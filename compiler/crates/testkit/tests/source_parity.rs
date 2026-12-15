@@ -1541,3 +1541,39 @@ fn identity(n: u32, c: bool) -> (r: u32) gives(@(r === n)) {
         .replace(";\n    answer", ";\n    answer = 7; answer");
     expect_source_error(&changed, "P0312");
 }
+
+#[test]
+fn logical_arguments_still_require_their_other_bounds() {
+    let definitions = r#"
+trait Need {}
+logic fn apply(f: Nat -> Nat, n: Nat) -> Nat { f(n) }
+logic fn ident<A: Logical + Copy + Need>(n: A) -> A { n }
+"#;
+    for value in ["apply(ident, n)", "ident(n)"] {
+        let source = format!("{definitions}logic fn invoke(n: Nat) -> Nat {{ {value} }}");
+        expect_source_error(&source, "P0225");
+        let valid = format!("{source} impl Need for Nat {{}}");
+        if let Some(error) = litmus::report(&valid).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
+}
+
+#[test]
+fn named_logical_functions_preserve_argument_order_through_a_local() {
+    let source = r#"
+logic fn apply(f: Nat -> bool -> Nat, n: Nat) -> Nat { f(n, true) }
+logic fn first(n: Nat, flag: bool) -> Nat { n }
+logic fn invoke(n: Nat) -> Nat {
+    let f: Nat -> bool -> Nat = first;
+    apply(f, n)
+}
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    expect_source_error(
+        &source.replace("first(n: Nat, flag: bool)", "first(flag: bool, n: Nat)"),
+        "P0200",
+    );
+}
