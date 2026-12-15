@@ -42,7 +42,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 fn drop<T>(x: T) -> (result: val ());
 
 fn main(o: bool) -> (result: val bool) {
-    case move o as h of {
+    case copy o as h of {
     }
 }
 

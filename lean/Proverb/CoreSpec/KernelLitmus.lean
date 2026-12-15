@@ -1827,7 +1827,7 @@ def consumeCases : List TraitCase :=
     case_ "empty case borrows never" { params := [("o", .shr, .never)], ret := .owned .bool }
       (.casePlace false (loc "o") "h" []) "ok" [],
     case_ "empty case cannot eliminate bool" (sinkSig .bool)
-      (.case (.move (loc "o")) "h" []) "core.check.case" [],
+      (.case (.copy (loc "o")) "h" []) "core.check.case" [],
     case_ "empty case cannot borrow an inhabited enum" genericSig
       (.casePlace false (loc "o") "h" []) "core.check.case" [goptDecl],
     case_ "a generic enum dropped by consuming arms" genericSig (dropO (some []) (some ["x"])) "ok" [goptDecl],
