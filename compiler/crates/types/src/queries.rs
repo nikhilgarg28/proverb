@@ -42,11 +42,21 @@ impl ReadTypes for crate::ty::View<'_> {
         self.list(l)[i]
     }
 }
+// Solver symbols are short, repeated and always owned. Reserve space
+// for the decimal suffix once instead of estimating formatted capacity.
+fn numbered(prefix: &str, index: u32) -> String {
+    use std::fmt::Write;
+    let mut name = String::with_capacity(prefix.len() + 10);
+    name.push_str(prefix);
+    write!(name, "{index}").expect("writing to a string");
+    name
+}
+
 fn trait_name(id: ItemId) -> String {
-    format!("source trait {}", id.0)
+    numbered("source trait ", id.0)
 }
 fn data_name(id: ItemId) -> String {
-    format!("source data {}", id.0)
+    numbered("source data ", id.0)
 }
 /// The trait solver's name for the logical arrow `A -> B`.
 const ARROW: &str = "source arrow";
@@ -69,16 +79,16 @@ fn logical_atom(kind: Kind) -> &'static str {
 }
 
 fn atom_name(name: &str) -> String {
-    format!("source primitive {name}")
+    ["source primitive ", name].concat()
 }
 fn root_name(name: &str) -> String {
-    format!("source root {name}")
+    ["source root ", name].concat()
 }
 fn parameter(trait_scope: bool, n: u32) -> String {
     if trait_scope && n == 0 {
         "Self".into()
     } else {
-        format!("p{}", if trait_scope { n - 1 } else { n })
+        numbered("p", if trait_scope { n - 1 } else { n })
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -735,7 +745,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             }
             self.impl_sources.push(*selected);
             self.program.impls.push(model::ImplDecl {
-                name: format!("source implementation {i}"),
+                name: numbered("source implementation ", selected.0),
                 parameters: ps,
                 indices,
                 application: app,
