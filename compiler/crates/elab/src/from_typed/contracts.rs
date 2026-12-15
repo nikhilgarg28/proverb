@@ -60,11 +60,6 @@ impl Types<'_> {
         }
         Ok(())
     }
-
-    pub(super) fn permission_result(&self, f: &t::FnDecl) -> Option<t::TyId> {
-        (!f.attrs.erased && f.ret_mode == t::Mode::Val && indexed(self.env, self.d, f.ret))
-            .then_some(f.ret)
-    }
 }
 
 impl Contract {
@@ -113,7 +108,10 @@ impl Contract {
 
     pub(super) fn collect(env: &Env, d: &t::TypedDecl, f: &t::FnDecl) -> R<Option<Self>> {
         let tys = Types::new(env, d);
-        let result = tys.permission_result(f);
+        let result = tys
+            .split_result(f)
+            .map(|r| r.output)
+            .filter(|ty| indexed(env, d, *ty));
         if f.attrs.erased
             || result.is_none()
                 && !f

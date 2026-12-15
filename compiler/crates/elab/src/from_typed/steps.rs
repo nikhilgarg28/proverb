@@ -660,6 +660,13 @@ impl super::Body<'_> {
         .lower(e, binds)?;
         let x = self.temp(c::Ty::Tuple { elems: vec![] });
         self.write_at(e.node, c::Place::Loc { x }, r);
+        if let Some(p) = pat
+            && matches!(p.kind, t::PatKind::Tuple(_))
+        {
+            for local in StepBody::bindings(p)? {
+                self.check_proof_binding(local)?;
+            }
+        }
         Ok(())
     }
 }
