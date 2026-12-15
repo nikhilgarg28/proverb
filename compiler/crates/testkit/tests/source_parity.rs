@@ -2170,6 +2170,8 @@ fn compound_loop_conditions_migrate_to_written_exits() {
     );
     assert_ne!(stronger, migrated[0]);
     expect_source_error(&stronger, "P0312");
+}
+
 /// A trait's proof member called through a generic bound states its
 /// declared law at the bound's witness; the law is checked, not assumed
 /// (M1-603).
