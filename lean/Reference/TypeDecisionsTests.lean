@@ -190,8 +190,24 @@ def checkDeclaredEvidence : IO Unit := do
   assertThat "a trait bound does not waive Copy"
     ((query copying (.param 0)).toOption == some (some (.copy 0)))
 
+  let w := {w with lang := w.lang.insert "logic.partial_equiv" key}
+  let test := fun (sig : FnSig) (arg : Ty) =>
+    let caller := {callee with traitContext := some bound}
+    evalWorld w (relationEvidence w (Founded.tables w) caller {sig with traitOwner := some key} #[arg])
+  assertThat "an exact relation dictionary suffices" (test callee (.param 0) == some true)
+  assertThat "a relation belongs to its receiver" (test callee (.param 1) == some false)
+  assertThat "a relation does not waive a second bound"
+    (test {callee with bounds := #[bound, bound]} (.param 0) == none)
+  assertThat "a relation does not waive Copy" (test copying (.param 0) == none)
+
 def run : IO Unit := do
   checkDeclaredEvidence
+  for (op, errors) in [("==", ["P0206"]), ("!=", ["P0206"]), ("===", []), ("!==", [])] do
+    let pair := node "TupleExpr" [lit "1u32", lit "2u32"]
+    let cmp := node "BinExpr" [pair, tok "Eq" op, pair]
+    let test := node "FnItem" [tok "Logic" "logic", tok "Ident" "test", node "Params" [],
+      block [stmt cmp true]]
+    check s!"tuple without a relation {op}" [test] errors
   let supplied := node "GenericArgs" [ty "bool"]
   for (op, recv, result) in [("len", tok "Str" "\"abc\"", "usize"),
       ("to_bits", tok "Float" "1.0f32", "u32")] do

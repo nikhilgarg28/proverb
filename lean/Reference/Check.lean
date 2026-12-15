@@ -2688,13 +2688,32 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
 /-- The right operand of a comparison in logical code, against the left
 one's type: numbers meet at `Nat` or `Int`, anything else compares with its
 own type. The right operand's type. -/
-partial def logicCompare (lt : Ty) (r : Nat) : B Ty := do
+partial def logicCompare (site : Nat) (op : String) (lt : Ty) (r : Nat) : B Ty := do
   if (← number lt).isSome then
     let rt ← expr r none
     if (← numbers lt rt).isNone then expect r rt (some lt)
     return rt
-  else
-    expr r (some lt)
+  let before := (← get).errors.size
+  let rt ← expr r (some lt)
+  -- Exact equality is intrinsic. Logical equivalence needs the selected
+  -- relation, even if another trait in scope has the same spelling.
+  if (op != "==" && op != "!=") || (← get).errors.size != before then return rt
+  let left ← shallow lt
+  match left, ← shallow rt with
+  | .bool, _ | .ptr _, _ | .unknown, _ | .error, _ | _, .unknown | _, .error => return rt
+  | _, _ => pure ()
+  let cx ← read
+  let project : Bool := match left with
+    | .adt k _ => (cx.w.adts[k]?).any fun a => !hasClass cx.w a.file a.node "Logical"
+    | .array .. | .slice _ | .tuple _ => !cx.sig.logic
+    | _ => false
+  let mut carrier := left
+  if project then
+    if let some model := cx.w.lang.get? "model" then
+      carrier ← resolvedType (.assoc model "M" [left])
+  if (← logicMember site "logic.partial_equiv" [carrier, carrier]).isNone then
+    report "P0206" site
+  return rt
 
 /-- A chain: each operand checked once, each link compared as it would be
 alone; a `bool` in runtime code, a proposition in logical code. -/
@@ -2713,7 +2732,7 @@ partial def chain (n : Nat) (exp : Option Ty) : B Ty := do
     if wrong then
       lt ← expr r none
     else if (← get).logic then
-      lt ← logicCompare lt r
+      lt ← logicCompare key op lt r
     else if op == "===" || op == "!==" then
       report "P0213" key
       lt ← expr r none
@@ -2783,7 +2802,7 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
       return t
     if ["==", "!=", "<", "<=", ">", ">=", "===", "!=="].contains op then
       let lt ← expr l none
-      let _ ← logicCompare lt r
+      let _ ← logicCompare n op lt r
       expect n .prop exp
       return .prop
   if ["===", "!==", "==>", "<==>"].contains op then
@@ -4593,9 +4612,84 @@ def closedArguments (n : Nat) (callee : FnSig) (arguments : Array Ty) : B Unit :
   for (g, a) in callee.generics.zip arguments do
     if g.closed && !(← openNames a).isEmpty then report "P0225" n
 
+namespace Founded
+
+/-- What the checks below read many times, read once: each trait's
+requirements, each implementation's bounds, and the implementations of
+each trait. -/
+structure Tables where
+  traits : Std.HashMap String (Array TraitApplication)
+  bounds : Array (Array TraitApplication)
+  byTrait : Std.HashMap String (Array Nat)
+
+def substApp (args : Array Ty) (a : TraitApplication) : TraitApplication :=
+  {a with receiver := a.receiver.subst args, arguments := a.arguments.map (·.subst args)}
+
+def normalApp (w : World) (s : FnSig) (a : TraitApplication) : TraitApplication :=
+  {a with receiver := directProjection w s 65 a.receiver,
+          arguments := a.arguments.map (directProjection w s 65)}
+
+/-- Assume each bound and what its trait requires, in turn, normalized. -/
+partial def assume (w : World) (tb : Tables) (s : FnSig) :
+    List TraitApplication → Array TraitApplication → Array TraitApplication
+  | [], out => out
+  | b :: rest, out =>
+    if out.contains b || out.size > 256 then assume w tb s rest out
+    else
+      let args := #[b.receiver] ++ b.arguments
+      let more := (tb.traits.getD b.key #[]).toList.map (substApp args)
+      assume w tb s (more.reverse ++ rest) (out.push (normalApp w s b))
+
+/-- Whether a requirement holds by single lookups: an assumed bound, or the
+implementation whose head matches with its own bounds holding in turn. -/
+partial def holds (w : World) (tb : Tables) (s : FnSig) (assumed : Array TraitApplication)
+    (goal : TraitApplication) : Nat → Bool
+  | 0 => false
+  | fuel+1 =>
+    if w.lang.get? "model" == some goal.key then true else
+    let goal := normalApp w s goal
+    if assumed.contains goal then true else
+    let actual := goal.receiver :: goal.arguments.toList
+    (tb.byTrait.getD goal.key #[]).any fun jx =>
+      let j := w.instances[jx]!
+      j.application.arguments.size == goal.arguments.size &&
+      let pattern := j.application.receiver :: j.application.arguments.toList
+      match (pattern.zip actual).foldlM (fun sub (p, a) => matchTy p a sub)
+          (Array.replicate j.generics.size none) with
+      | none => false
+      | some sub =>
+        match (sub.zip j.generics).mapM (fun (t, g) => t.orElse fun _ => if g.kind != .type then some .unknown else none) with
+        | none => false
+        | some args => tb.bounds[jx]!.all fun b => holds w tb s assumed (substApp args b) fuel
+
+end Founded
+
+/-- Logical equivalence uses the same implementation and prerequisite
+tables as the checks at implementation headers. The enclosing trait can
+also supply the relation directly through a declared prerequisite. -/
+def relationEvidence (w : World) (tb : Founded.Tables) (caller callee : FnSig)
+    (actual : Array Ty) : B (Option Bool) := do
+  let some relation := w.lang.get? "logic.partial_equiv" | return none
+  if callee.traitOwner != some relation || callee.generics.size != 1 ||
+      callee.generics[0]!.copyClass || !callee.equalities.isEmpty ||
+      (w.files[callee.file]!.src.child callee.node "WhereClause").isSome then return none
+  let #[goal] := callee.bounds | return none
+  if goal.key != relation || goal.receiver != .param 0 || !goal.arguments.isEmpty then return none
+  let #[receiver] := actual | return none
+  let receiver ← resolvedType receiver
+  match receiver with
+  | .unknown | .error | .var _ => return none
+  | _ => pure ()
+  let goal := {goal with receiver}
+  let assumed := Founded.assume w tb caller (← bounds).toList #[]
+  if Founded.holds w tb caller assumed goal 257 then return some true
+  let some owner := caller.traitContext | return some false
+  let inherited := Founded.assume w tb caller [owner] assumed
+  return some (inherited.contains (Founded.normalApp w caller goal))
+
 /-- What checking a body does once the body is walked: defaults, numbers
 nothing fixed, comparisons, literals and call requirements. -/
-def finishChecks (w : World) (s : FnSig) (sc : TyScope) : B Unit := do
+def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : B Unit := do
   let f := w.files[s.file]!.src
   -- explicit parameters the body left unfixed take their defaults
   -- (`gen.param.default.call`)
@@ -4662,6 +4756,10 @@ def finishChecks (w : World) (s : FnSig) (sc : TyScope) : B Unit := do
     if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
     let actual ← arguments.mapM zonk
     closedArguments n callee actual
+    if let some hasEvidence ← relationEvidence w tb s callee actual then
+      unless hasEvidence do
+        report (if f.isToken n || f.kind n == "BinExpr" then "P0206" else "P0225") n
+      continue
     match Queries.callRequirements w (← scope) (← bounds) callee actual with
     | .ok (some _) => report "P0225" n
     | .ok none =>
@@ -4762,7 +4860,7 @@ partial def impliedWhereBounds : B Unit := do
   modify fun st => { st with implied }
 
 /-- The types found in one function's body, or why it was not checked. -/
-def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
+def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except String BSt) := do
   let f := w.files[s.file]!.src
   let block := f.child s.node "Block"
   if let some pos := externFunctionError w s then
@@ -4831,7 +4929,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
         if let some t := exitTail f b then
           modify fun st => { st with returnTails := [t] }
         let _ ← exprR b (some s.ret) true
-    finishChecks w s sc
+    finishChecks w tb s sc
     if runtime.isSome then unusedLocals
   let ((), st) := (run { w, fi := s.file, sig := s, sc }).run {}
   match st.unsupported with
@@ -4847,7 +4945,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
 with indices, `type Bound<p: Prop> = @(p && q);`: checked in the
 implementation's scope, each index a value of the type it is declared with
 (`gen.assoc`). -/
-def checkAssociated (w : World) (i : TraitInstance) (m : Nat) : Option (Except String BSt) := do
+def checkAssociated (w : World) (tb : Founded.Tables) (i : TraitInstance) (m : Nat) : Option (Except String BSt) := do
   let f := w.files[i.file]!.src
   let some g := f.child m "Generics" | none
   let some v := (f.nodes m).find? (fun c => isType (f.kind c)) | none
@@ -4869,7 +4967,7 @@ def checkAssociated (w : World) (i : TraitInstance) (m : Nat) : Option (Except S
         | none => .unknown
       modify fun st => { st with locals := st.locals.insert name { ty, mode := .val, mutable := false } }
     for p in props do proposition p
-    finishChecks w s sc
+    finishChecks w tb s sc
   let ((), st) := (run { w, fi := i.file, sig := s, sc }).run {}
   match st.unsupported with
   | some why => some (.error why)
@@ -4887,7 +4985,7 @@ def namedFields (f : SFile) (decl : Nat) : Array (Nat × Nat) :=
 /-- The logical code of a struct's field types, `small: @(n < 100)`:
 checked in the struct's scope, each field a value of its type
 (`types.struct.fields`). -/
-def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
+def checkStruct (w : World) (tb : Founded.Tables) (a : Adt) : Option (Except String BSt) := do
   if a.kind != "StructItem" then none
   let f := w.files[a.file]!.src
   let names := w.files[a.file]!.names
@@ -4909,7 +5007,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
     for ((name, _), fl) in fields.zip a.fields do
       modify fun st => { st with locals := st.locals.insert name { ty := fl.ty, mode := .val, mutable := false } }
     for p in props do proposition p
-    finishChecks w s sc
+    finishChecks w tb s sc
   let ((), st) := (run { w, fi := a.file, sig := s, sc }).run {}
   match st.unsupported with
   | some why => some (.error why)
@@ -5058,9 +5156,6 @@ def traitBounds (w : World) (key : String) : Array TraitApplication :=
 def instanceScope (i : TraitInstance) : TyScope :=
   {file := i.file, generics := i.generics, selfTy := some i.application.receiver, traitContext := some i.application}
 
-def substApp (args : Array Ty) (a : TraitApplication) : TraitApplication :=
-  {a with receiver := a.receiver.subst args, arguments := a.arguments.map (·.subst args)}
-
 /-- Whether an associated type definition names only projections below
 the head (`core.check.impl.founded.assoc`). -/
 partial def definitionOk (gs : Array Generic) (head : List Ty) : Ty → Bool
@@ -5069,14 +5164,6 @@ partial def definitionOk (gs : Array Generic) (head : List Ty) : Ty → Bool
   | .array e _ | .slice e | .ptr e | .snap e => definitionOk gs head e
   | .arrow a b => definitionOk gs head a && definitionOk gs head b
   | _ => true
-
-/-- What the checks below read many times, read once: each trait's
-requirements, each implementation's bounds, and the implementations of
-each trait. -/
-structure Tables where
-  traits : Std.HashMap String (Array TraitApplication)
-  bounds : Array (Array TraitApplication)
-  byTrait : Std.HashMap String (Array Nat)
 
 def tables (w : World) : Tables := Id.run do
   let mut traits : Std.HashMap String (Array TraitApplication) := {}
@@ -5155,43 +5242,6 @@ def acyclic (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.run d
     let some (fi, decl) := w.locate k | continue
     out := out.push (fi, "P0247", (w.files[fi]!.src.child decl "Ident").getD decl)
   return out
-
-def normalApp (w : World) (s : FnSig) (a : TraitApplication) : TraitApplication :=
-  {a with receiver := directProjection w s 65 a.receiver,
-          arguments := a.arguments.map (directProjection w s 65)}
-
-/-- Assume each bound and what its trait requires, in turn, normalized. -/
-partial def assume (w : World) (tb : Tables) (s : FnSig) :
-    List TraitApplication → Array TraitApplication → Array TraitApplication
-  | [], out => out
-  | b :: rest, out =>
-    if out.contains b || out.size > 256 then assume w tb s rest out
-    else
-      let args := #[b.receiver] ++ b.arguments
-      let more := (tb.traits.getD b.key #[]).toList.map (substApp args)
-      assume w tb s (more.reverse ++ rest) (out.push (normalApp w s b))
-
-/-- Whether a requirement holds by single lookups: an assumed bound, or the
-implementation whose head matches with its own bounds holding in turn. -/
-partial def holds (w : World) (tb : Tables) (s : FnSig) (assumed : Array TraitApplication)
-    (goal : TraitApplication) : Nat → Bool
-  | 0 => false
-  | fuel+1 =>
-    if w.lang.get? "model" == some goal.key then true else
-    let goal := normalApp w s goal
-    if assumed.contains goal then true else
-    let actual := goal.receiver :: goal.arguments.toList
-    (tb.byTrait.getD goal.key #[]).any fun jx =>
-      let j := w.instances[jx]!
-      j.application.arguments.size == goal.arguments.size &&
-      let pattern := j.application.receiver :: j.application.arguments.toList
-      match (pattern.zip actual).foldlM (fun sub (p, a) => matchTy p a sub)
-          (Array.replicate j.generics.size none) with
-      | none => false
-      | some sub =>
-        match (sub.zip j.generics).mapM (fun (t, g) => t.orElse fun _ => if g.kind != .type then some .unknown else none) with
-        | none => false
-        | some args => tb.bounds[jx]!.all fun b => holds w tb s assumed (substApp args b) fuel
 
 /-- Each requirement of an implementation's trait met where the
 implementation is declared, by its own bounds or by implementations
@@ -5720,7 +5770,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       if isType (f.kind t) then
         let errs := (typeErrors w s.file t (some {file := s.file,generics := s.generics,selfTy := s.owner,traitContext := s.traitContext})).map fun (c, tok) => (c, f.line tok)
         out := out.modify s.file fun r => { r with errors := r.errors ++ errs }
-    match checkFn w s with
+    match checkFn w tb s with
     | none => pure ()
     | some (.error why) =>
       let stop := f.elems[s.node]!.next
@@ -5735,7 +5785,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   for (_, a) in w.adts.toList do
     if skipped a.file then continue
     let f := w.files[a.file]!.src
-    match checkStruct w a with
+    match checkStruct w tb a with
     | none => pure ()
     | some (.error why) =>
       let stop := f.elems[a.node]!.next
@@ -5751,7 +5801,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let some items := f.child i.node "ItemList" | continue
     for m in f.nodes items do
       if f.kind m != "TypeItem" then continue
-      match checkAssociated w i m with
+      match checkAssociated w tb i m with
       | none => pure ()
       | some (.error why) =>
         let stop := f.elems[m]!.next
