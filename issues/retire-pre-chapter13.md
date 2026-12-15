@@ -1302,3 +1302,9 @@ Reversing the declaration order and explicitly binding a proof by
 position are extra controls. Neither increases the parity count.
 Step postconditions use the existing Core obligations. No change to
 the Core language, Lean model or erasure rules was needed.
+
+The full replay now accepts all unchanged variants of 257/426 primary
+tests and 387/616 sources. The 229 positive gaps comprise 179 cases to
+preserve and 50 with migrations or source decisions. No negative
+verdict changed. M1-116 records the independent runtime suite collision
+and the concurrent rerun after isolating the fixture directories.

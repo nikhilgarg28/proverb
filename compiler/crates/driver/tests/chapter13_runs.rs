@@ -5,6 +5,25 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "common/workspace.rs"]
+mod workspace;
+use workspace::Workspace;
+
+#[test]
+fn runtime_workspaces_do_not_share_sources_or_cleanup() {
+    let first = Workspace::new();
+    first.write("main.prvb", "first");
+    {
+        let second = Workspace::new();
+        second.write("main.prvb", "second");
+        assert_ne!(first.0, second.0);
+    }
+    assert_eq!(
+        std::fs::read_to_string(first.0.join("main.prvb")).unwrap(),
+        "first"
+    );
+}
+
 fn proverb(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_proverb"))
         .current_dir(dir)
@@ -16,8 +35,7 @@ fn proverb(dir: &Path, args: &[&str]) -> Output {
 #[test]
 fn source_programs_meet_their_runtime_expectations() {
     let sources = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../testkit/tests/source-runs");
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-runs");
-    let _ = std::fs::remove_dir_all(&scratch);
+    let scratch = &Workspace::new().0;
     let mut paths: Vec<PathBuf> = std::fs::read_dir(&sources)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -26,7 +44,7 @@ fn source_programs_meet_their_runtime_expectations() {
     paths.sort();
     // The programs are independent: several at a time, each with its own
     // directory. Every disagreement is collected, so one run reports all.
-    let outcomes = proverb_resolve::in_parallel(paths.len(), 0, |i| run_one(&paths[i], &scratch));
+    let outcomes = proverb_resolve::in_parallel(paths.len(), 0, |i| run_one(&paths[i], scratch));
     let ran = outcomes.iter().filter(|o| o.is_some()).count();
     let failures: Vec<String> = outcomes.into_iter().flatten().flatten().collect();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
@@ -51,9 +69,9 @@ fn run_one(path: &Path, scratch: &Path) -> Option<Vec<String>> {
 
 #[test]
 fn diverging_initializers_preserve_the_runtime_returns() {
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-migration");
+    let scratch = &Workspace::new().0;
     let source = include_str!("../../elab/tests/generic-diverging-initializers.prvb");
-    let failures = run_source("generic-diverging-initializers", source, 42, &scratch);
+    let failures = run_source("generic-diverging-initializers", source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
@@ -108,28 +126,19 @@ fn run_files(name: &str, files: &[(&str, &str)], expected: u8, scratch: &Path) -
 /// file runs.
 #[test]
 fn a_single_file_runs_a_range_loop() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-single-file");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("count.prvb"),
+    let workspace = Workspace::new();
+    workspace.write("count.prvb",
         "fn main() -> u32 {\n    let mut last: u32 = 0u32;\n    for i in 0u32..8u32 {\n        last = i;\n    }\n    last\n}\n",
-    )
-    .unwrap();
+    );
     for (backend, profile) in [("c", "dev"), ("cranelift", "release")] {
-        let out = Command::new(env!("CARGO_BIN_EXE_proverb"))
-            .current_dir(&dir)
-            .env("PROVERB_CACHE_DIR", dir.join("cache"))
-            .args([
-                "run",
-                "--profile",
-                profile,
-                "--backend",
-                backend,
-                "count.prvb",
-            ])
-            .output()
-            .unwrap();
+        let out = workspace.run(&[
+            "run",
+            "--profile",
+            profile,
+            "--backend",
+            backend,
+            "count.prvb",
+        ]);
         assert_eq!(
             out.status.code(),
             Some(7),
@@ -144,7 +153,7 @@ fn a_single_file_runs_a_range_loop() {
 /// reviewed substitutions here. In particular, preserve every contract.
 #[test]
 fn mutable_final_spelling_migrations() {
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-migration");
+    let scratch = &Workspace::new().0;
     let mut count = 0;
     let mut failures = Vec::new();
     for line in include_str!("../../testkit/tests/parity/inputs.jsonl").lines() {
@@ -162,7 +171,7 @@ fn mutable_final_spelling_migrations() {
         assert_eq!(stage, "ok");
         let current = source.replace("final(", "final!(");
         assert_ne!(source, current);
-        failures.extend(run_source(name, &current, 42, &scratch));
+        failures.extend(run_source(name, &current, 42, scratch));
         count += 1;
     }
     assert_eq!(count, 6);
@@ -171,9 +180,9 @@ fn mutable_final_spelling_migrations() {
 
 #[test]
 fn failed_guards_preserve_the_linear_enum_and_outer_effects() {
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-migration");
+    let scratch = &Workspace::new().0;
     let source = include_str!("../../elab/tests/guarded-place-transfer.prvb");
-    let failures = run_source("guarded-place-transfer", source, 42, &scratch);
+    let failures = run_source("guarded-place-transfer", source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
@@ -181,8 +190,7 @@ fn failed_guards_preserve_the_linear_enum_and_outer_effects() {
 /// code. Preserve the original source and test at the binding boundary.
 #[test]
 fn a_header_contract_still_needs_an_executable_binding() {
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("missing-header-binding");
-    std::fs::create_dir_all(&scratch).unwrap();
+    let scratch = &Workspace::new().0;
     let (_, stage, _, text) = include_str!("../../testkit/tests/parity/inputs.jsonl")
         .lines()
         .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
@@ -190,7 +198,7 @@ fn a_header_contract_still_needs_an_executable_binding() {
         .unwrap();
     assert_eq!(stage, "elab");
     std::fs::write(scratch.join("main.prvb"), text).unwrap();
-    let output = proverb(&scratch, &["check", "--loose", "main.prvb"]);
+    let output = proverb(scratch, &["check", "--loose", "main.prvb"]);
     assert!(
         output.status.success(),
         "{}",
@@ -198,7 +206,7 @@ fn a_header_contract_still_needs_an_executable_binding() {
     );
     for backend in ["c", "cranelift"] {
         let output = proverb(
-            &scratch,
+            scratch,
             &["build", "--loose", "--backend", backend, "main.prvb"],
         );
         let error = String::from_utf8_lossy(&output.stderr);
@@ -214,14 +222,14 @@ fn a_header_contract_still_needs_an_executable_binding() {
 
 #[test]
 fn a_returned_deed_needs_evidence_for_its_updated_stake() {
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-migration");
+    let scratch = &Workspace::new().0;
     let (_, stage, _, source) = include_str!("../../testkit/tests/parity/inputs.jsonl")
         .lines()
         .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
         .find(|(id, ..)| id == "ac78a35ce8db834639b8")
         .unwrap();
     assert_eq!(stage, "ok");
-    let failures = run_source("updated-stake", &source, 42, &scratch);
+    let failures = run_source("updated-stake", &source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 
     // The runtime entry is unchanged. The unused generic helper must still
@@ -243,8 +251,8 @@ fn a_returned_deed_needs_evidence_for_its_updated_stake() {
 #[test]
 fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
     let source = include_str!("../../resolve/tests/ui/proof-procedure/app/main.prvb");
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-computation");
-    let failures = run_source("proof-procedure", source, 42, &scratch);
+    let scratch = &Workspace::new().0;
+    let failures = run_source("proof-procedure", source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 
     // Keep the executable and its result identical for the first three.
@@ -277,8 +285,8 @@ fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
 #[test]
 fn dependent_permission_results_erase_after_checking() {
     let source = include_str!("../../elab/tests/deed-call-tuples.prvb");
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-deed-tuple");
-    let failures = run_source("deed-call-tuples", source, 42, &scratch);
+    let scratch = &Workspace::new().0;
+    let failures = run_source("deed-call-tuples", source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
@@ -296,8 +304,8 @@ fn frozen_source(id: &str) -> String {
 #[test]
 fn nested_shared_reads_preserve_their_capture() {
     let source = frozen_source("f9834fdf1d24c7b50d8a");
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-nested-reads");
-    let failures = run_source("captured", &source, 42, &scratch);
+    let scratch = &Workspace::new().0;
+    let failures = run_source("captured", &source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 
     for (name, before, after) in [
@@ -319,14 +327,14 @@ fn nested_shared_reads_preserve_their_capture() {
 #[test]
 fn explicit_mutable_deed_reserves_the_correct_input() {
     let source = frozen_source("b35db691c8067b502096");
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-deed-inputs");
-    let failures = run_source("explicit-mutable", &source, 42, &scratch);
+    let scratch = &Workspace::new().0;
+    let failures = run_source("explicit-mutable", &source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
 #[test]
 fn runtime_deeds_survive_calls_and_control_flow() {
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-deed-returns");
+    let scratch = &Workspace::new().0;
     for id in [
         "026ddb5b5d1612f85e5d",
         "1f6d2846c3d147461526",
@@ -347,7 +355,7 @@ fn runtime_deeds_survive_calls_and_control_flow() {
         "e5a029e7df72e0a38eb1",
         "cff0bebefb777738499b",
     ] {
-        let failures = run_source(id, &frozen_source(id), 42, &scratch);
+        let failures = run_source(id, &frozen_source(id), 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     }
 }
@@ -358,14 +366,14 @@ fn an_erased_deed_result_preserves_the_callers_mutation() {
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/deed-runtime-return.prvb"),
     );
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-deed-effect");
-    let failures = run_source("deed-result", &source, 42, &scratch);
+    let scratch = &Workspace::new().0;
+    let failures = run_source("deed-result", &source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
 #[test]
 fn mixed_results_return_only_the_data_at_runtime() {
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-mixed-results");
+    let scratch = &Workspace::new().0;
     let reversed = frozen_source("456a10720f7dcc0f5c5d")
         .replace(
             "(answer: u32, back: Deed<R>(k, R::empty()))",
@@ -385,7 +393,7 @@ fn mixed_results_return_only_the_data_at_runtime() {
             include_str!("../../elab/tests/dependent-result.prvb"),
         ),
     ] {
-        let failures = run_source(name, source, 42, &scratch);
+        let failures = run_source(name, source, 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     }
     for id in [
@@ -399,7 +407,7 @@ fn mixed_results_return_only_the_data_at_runtime() {
         "dbdbce78d39c776317c7",
         "eb62031dd8dc04e4fa15",
     ] {
-        let failures = run_source(id, &frozen_source(id), 42, &scratch);
+        let failures = run_source(id, &frozen_source(id), 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     }
 }
@@ -411,14 +419,14 @@ fn shared_deed_fields_leave_the_record_owned() {
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/borrowed-deed-field.prvb"),
     );
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-borrowed-deed");
-    let failures = run_source("borrowed-deed", &source, 42, &scratch);
+    let scratch = &Workspace::new().0;
+    let failures = run_source("borrowed-deed", &source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
 #[test]
 fn generic_assertions_require_an_explicit_abort_grant() {
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-abort-grants");
+    let scratch = &Workspace::new().0;
     for (id, source) in [
         (
             "33a9395f0cb26e5f774a",
@@ -446,14 +454,14 @@ fn generic_assertions_require_an_explicit_abort_grant() {
                 .eq(original.split_whitespace()),
             "{id}"
         );
-        let failures = run_source(id, source, 42, &scratch);
+        let failures = run_source(id, source, 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     }
 }
 
 #[test]
 fn generic_associated_results_use_the_selected_drop() {
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-associated-drop");
+    let scratch = &Workspace::new().0;
     let source = concat!(
         include_str!("../../../../litmus/values-drop/drop-wraps-linear.accept.prvb"),
         r#"
@@ -470,7 +478,7 @@ fn consume<T: Family>() -> u32 { let _unused = T::make(); 42 }
 fn main() -> u32 { let _ = consume<bool>(); consume<()>() }
 "#,
     );
-    let failures = run_source("associated-drop", source, 42, &scratch);
+    let failures = run_source("associated-drop", source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
@@ -495,14 +503,14 @@ fn named_logical_functions_erase_across_files() {
         .replacen("fn main() -> u32 needs(Abort)", "fn main() -> u32", 1);
     assert_eq!(without_grant, after);
     let files = [("definitions.prvb", defs), ("client.prvb", client)];
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-logical-files");
-    let failures = run_files(id, &files, 42, &scratch);
+    let scratch = &Workspace::new().0;
+    let failures = run_files(id, &files, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
 #[test]
 fn erased_step_proofs_preserve_permissions_and_runtime_results() {
-    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-step-proofs");
+    let scratch = &Workspace::new().0;
     for id in [
         "685d1d3f1097871e4a49",
         "afd8a6a0018e6e731811",
@@ -512,7 +520,7 @@ fn erased_step_proofs_preserve_permissions_and_runtime_results() {
         "ad01358b197693196665",
         "da23a25a24c4de5a1837",
     ] {
-        let failures = run_source(id, &frozen_source(id), 42, &scratch);
+        let failures = run_source(id, &frozen_source(id), 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     }
 }
