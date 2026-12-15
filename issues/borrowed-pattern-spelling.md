@@ -1,7 +1,8 @@
 # How does a borrowed pattern binding name its place?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** owner decision 9 on 2026-12-15 for PR #242
 - **Blocks:** source parity for borrowed patterns and borrowed guards
 - **Rules:** `ops.pat.modes`, `values.match.modes`, `values.alias.meaning`, `ops.deref`
 
@@ -30,3 +31,9 @@ without the stars, the guard passes, the two slice cases reach unsupported
 slice matching and the linear struct reaches an ownership error. The
 spelling decision alone cannot resolve those lowering failures. No decided
 input changed.
+
+### 2026-12-15, PR #242, owner review of the migration
+
+Use ordinary place syntax. Reserve the star for actual dereference.
+Slice lowering and ownership remain separate implementation work.
+See [decision 9](m1-owner-decisions.md).

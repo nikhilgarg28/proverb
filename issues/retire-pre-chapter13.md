@@ -14,6 +14,11 @@ policies, storage engines and scheduling experiments are out of scope.
 
 ## Required behavior
 
+- [ ] Apply the [twelve owner decisions](m1-owner-decisions.md) and test
+  both sides of each changed boundary. Record any use of the loop fallback.
+- [ ] Require C header validation during source checking, independently
+  of resolving runtime bindings at build time.
+
 - [x] Give the runtime suite independent expected exits. Keep separate
   coverage for programs outside the executable entry ABI.
 - [x] Run production and test declarations through Chapter 13 before
@@ -1348,3 +1353,9 @@ Direct result indices use the logical binder's identity from the
 callee declaration. Computed indices (031fac) and transporting an
 index along a proof (e5091d) remain open. The generic charter variants
 00c632 and 387c5d reach pack and fail the stake comparison.
+
+### 2026-12-15, PR #242, owner review of the migration
+
+The [owner decisions](m1-owner-decisions.md) supersede earlier judgments
+about intended acceptances. Retain all seven original review examples,
+including negative controls and separately counted migrations.

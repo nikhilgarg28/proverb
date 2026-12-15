@@ -1,7 +1,8 @@
 # Is pow2 in the source prelude?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** owner decision 10 on 2026-12-15 for PR #242
 - **Blocks:** checking the proof-slot examples as written
 - **Rules:** `mod.prelude`, `ops.by.prop`, `logic.hole.linear.facts`
 
@@ -55,3 +56,8 @@ expected text occurred in the first diagnostic's message for 13 and in
 its help for the other five. This experiment changes neither the default
 target rules nor the decided fixtures. Whichever prelude the owner
 chooses, the fixtures also need explicit targets or standard root paths.
+
+### 2026-12-15, PR #242, owner review of the migration
+
+Keep the prelude fixed and import pow2 explicitly in the examples.
+See [decision 10](m1-owner-decisions.md).
