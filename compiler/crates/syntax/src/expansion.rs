@@ -3,19 +3,31 @@
 //! pass through the lexer. The parser consumes the resulting tokens directly.
 use crate::{Kind, Node, Tree, lex, parser::P};
 
-#[derive(Clone)]
-struct Token {
-    kind: Kind,
-    spelling: String,
-    joint: bool,
+/// A stream owns one slab of token spellings. Offsets refer to that slab,
+/// just like the lexer's tokens. Splicing copies ranges, never individual
+/// heap-allocated names, and cannot change token kinds or fuse neighbours.
+#[derive(Default)]
+pub struct Tokens {
+    spellings: String,
+    tokens: Vec<lex::Tok>,
 }
-
-#[derive(Clone, Default)]
-pub struct Tokens(Vec<Token>);
 
 impl Tokens {
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.tokens.is_empty()
+    }
+
+    fn push(&mut self, kind: Kind, spelling: &str, joint: bool) {
+        if !joint {
+            self.spellings.push(' ');
+        }
+        let start = self.spellings.len() as u32;
+        self.spellings.push_str(spelling);
+        self.tokens.push(lex::Tok {
+            kind,
+            start,
+            end: self.spellings.len() as u32,
+        });
     }
 
     /// Fixed syntax in a macro definition, never an interpolated program.
@@ -28,41 +40,43 @@ impl Tokens {
             if t.kind == Kind::Eof {
                 break;
             }
-            result.0.push(Token {
-                kind: t.kind,
-                spelling: fragment[t.start as usize..t.end as usize].into(),
-                joint: last == Some(t.start),
-            });
+            result.push(
+                t.kind,
+                &fragment[t.start as usize..t.end as usize],
+                last == Some(t.start),
+            );
             last = Some(t.end);
         }
         result
     }
 
-    pub fn splice(&mut self, tokens: &Self) {
-        self.0.extend_from_slice(&tokens.0);
+    pub fn splice(&mut self, other: &Self) {
+        let base = self.spellings.len() as u32;
+        self.spellings.push_str(&other.spellings);
+        self.tokens.extend(other.tokens.iter().map(|t| lex::Tok {
+            kind: t.kind,
+            start: t.start + base,
+            end: t.end + base,
+        }));
     }
 
-    pub fn ident(name: impl Into<String>) -> Self {
-        let spelling = name.into();
+    pub fn ident(name: impl AsRef<str>) -> Self {
+        let name = name.as_ref();
         assert!(
-            spelling.chars().next().is_some_and(lex::is_ident_start)
-                && spelling.chars().all(lex::is_ident_part)
-                && spelling != "_"
-                && Kind::keyword(&spelling).is_none()
+            name.chars().next().is_some_and(lex::is_ident_start)
+                && name.chars().all(lex::is_ident_part)
+                && name != "_"
+                && Kind::keyword(name).is_none()
         );
-        Self(vec![Token {
-            kind: Kind::Ident,
-            spelling,
-            joint: false,
-        }])
+        let mut result = Self::default();
+        result.push(Kind::Ident, name, false);
+        result
     }
 
     pub fn index(index: usize) -> Self {
-        Self(vec![Token {
-            kind: Kind::Int,
-            spelling: index.to_string(),
-            joint: false,
-        }])
+        let mut result = Self::default();
+        result.push(Kind::Int, &index.to_string(), false);
+        result
     }
 
     /// Copy tokens, preserving adjacency within the subtree. Trivia, such
@@ -70,11 +84,11 @@ impl Tokens {
     pub fn capture(node: Node<'_>, text: &str) -> Self {
         fn visit(stream: &mut Tokens, node: Node<'_>, text: &str, end: &mut Option<u32>) {
             if node.is_token() {
-                stream.0.push(Token {
-                    kind: node.kind(),
-                    spelling: node.text(text).into(),
-                    joint: *end == Some(node.span().start),
-                });
+                stream.push(
+                    node.kind(),
+                    node.text(text),
+                    *end == Some(node.span().start),
+                );
                 *end = Some(node.span().end);
             } else {
                 for child in node.children() {
@@ -87,27 +101,22 @@ impl Tokens {
         result
     }
 
-    /// Allocate the same byte-addressed spelling storage used by Node::text.
     /// On failure neither the original tree nor its storage is modified.
     pub fn append_items(
         self,
         tree: &mut Tree,
         storage: &mut String,
     ) -> Result<(), Vec<crate::Diagnostic>> {
-        let mut backing = String::new();
-        let mut tokens = Vec::with_capacity(self.0.len() + 1);
-        for t in self.0 {
-            if !t.joint {
-                backing.push(if backing.is_empty() { '\n' } else { ' ' });
-            }
-            let start = backing.len() as u32;
-            backing.push_str(&t.spelling);
-            tokens.push(lex::Tok {
-                kind: t.kind,
-                start,
-                end: backing.len() as u32,
-            });
+        if self.is_empty() {
+            return Ok(());
         }
+        let Self {
+            spellings: mut backing,
+            mut tokens,
+        } = self;
+        // Each splice begins with one separator. Start the expansion on
+        // a fresh line without shifting any of the recorded token spans.
+        backing.replace_range(..1, "\n");
         let end = backing.len() as u32;
         tokens.push(lex::Tok {
             kind: Kind::Eof,
