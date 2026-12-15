@@ -58,9 +58,15 @@ fn diverging_initializers_preserve_the_runtime_returns() {
 }
 
 fn run_source(name: &str, text: &str, expected: u8, scratch: &Path) -> Vec<String> {
+    run_files(name, &[("main.prvb", text)], expected, scratch)
+}
+
+fn run_files(name: &str, files: &[(&str, &str)], expected: u8, scratch: &Path) -> Vec<String> {
     let dir = scratch.join(name);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("main.prvb"), text).unwrap();
+    for (file, text) in files {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
     let mut failures = Vec::new();
     // Dev builds go through shared bodies, release builds specialize.
     for (backend, profile) in [
@@ -465,5 +471,31 @@ fn main() -> u32 { let _ = consume<bool>(); consume<()>() }
 "#,
     );
     let failures = run_source("associated-drop", source, 42, &scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn named_logical_functions_erase_across_files() {
+    let id = "2d04a222d09d634aacf3";
+    let defs = include_str!("migrations/logic/definitions.prvb");
+    let client = include_str!("migrations/logic/client.prvb");
+    let original = frozen_source(id);
+    let (before, after) = original
+        .split_once("\n// file: logic/client.prvb\n")
+        .unwrap();
+    assert_eq!(
+        defs,
+        before
+            .strip_prefix("// file: logic/definitions.prvb\n")
+            .unwrap()
+    );
+    let without_grant = client
+        .strip_prefix("use std::perm::Abort;\n")
+        .unwrap()
+        .replacen("fn main() -> u32 needs(Abort)", "fn main() -> u32", 1);
+    assert_eq!(without_grant, after);
+    let files = [("definitions.prvb", defs), ("client.prvb", client)];
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-logical-files");
+    let failures = run_files(id, &files, 42, &scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }

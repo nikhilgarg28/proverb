@@ -5631,7 +5631,11 @@ impl<'a> Body<'a> {
     /// the scrutinee's variant fact throughout the remaining statements.
     /// A join cannot carry that fact. Keep the continuation inside the
     /// successful arm of the equivalent match (ops.match.let-else).
-    fn statements<'b>(&mut self, b: &'b t::Block) -> R<Option<std::borrow::Cow<'b, t::Expr>>> {
+    fn statements<'b>(
+        &mut self,
+        b: &'b t::Block,
+        result: bool,
+    ) -> R<Option<std::borrow::Cow<'b, t::Expr>>> {
         for (i, stmt) in b.stmts.iter().enumerate() {
             if let t::Stmt::Let {
                 pat,
@@ -5678,13 +5682,38 @@ impl<'a> Body<'a> {
                     },
                 })));
             }
-            self.stmt(stmt)?;
+            // In a result block ending in `let x = e; x`, x itself is
+            // the result place for e's joins. Keep the declaration, moves
+            // and cleanup. Each edge still owes the entire postcondition.
+            if result
+                && self.result_gives.is_some()
+                && i + 1 == b.stmts.len()
+                && let t::Stmt::Let {
+                    pat,
+                    init: Some(init),
+                    els: None,
+                    ..
+                } = stmt
+                && arms(init)
+                && let t::PatKind::Bind {
+                    local,
+                    mode: t::BindMode::ByValue,
+                    sub: None,
+                } = pat.kind
+                && b.tail.as_deref().and_then(logic::named_local) == Some(local)
+            {
+                let previous = self.result_temp.replace(self.local(local));
+                self.stmt(stmt)?;
+                self.result_temp = previous;
+            } else {
+                self.stmt(stmt)?;
+            }
         }
         Ok(b.tail.as_deref().map(std::borrow::Cow::Borrowed))
     }
 
     fn run(&mut self, b: &t::Block) -> R<Closed> {
-        let tail = self.statements(b)?;
+        let tail = self.statements(b, true)?;
         if self.split_result.is_some() && !self.ended() {
             if let Some(e) = &tail {
                 self.expr_into(e, Dest::SplitReturn)?;
@@ -7326,7 +7355,7 @@ impl<'a> Body<'a> {
         self.level += 1;
         let level = self.level;
         let r = (|| {
-            let tail = self.statements(b)?;
+            let tail = self.statements(b, result)?;
             let held = self.holds.len();
             finish(self, tail.as_deref())?;
             self.released(held)
@@ -7879,7 +7908,7 @@ impl<'a> Body<'a> {
         // are made where they can name the block's proofs
         if let Some(b) = els {
             let dest = self.loops[i].dest.clone();
-            let tail = self.statements(b)?;
+            let tail = self.statements(b, false)?;
             match &tail {
                 Some(e) => self.expr_into(e, dest)?,
                 None => self.unit_into(dest),
