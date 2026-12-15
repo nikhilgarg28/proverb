@@ -160,7 +160,31 @@ def deriveBounds (name : String) : Tree := node "Bounds"
   [tok "Hash" "#", tok "LBracket" "[", tok "Ident" "derive", tok "LParen" "(",
    node "Bound" [ty name], tok "RParen" ")", tok "RBracket" "]"]
 
+/-- An unrelated implementation with a where clause is outside this
+query's encoding. It must not hide a call justified by an exact bound. -/
+def checkDeclaredEvidence : IO Unit := do
+  let file := sourceFile [
+    node "TraitItem" [tok "Trait" "trait", tok "Ident" "Same"],
+    node "ImplItem" [ty "Same", tok "For" "for", ty "Sample",
+      node "WhereClause" [], node "ItemList" []],
+    node "FnItem" [tok "Ident" "useBound"]]
+  let key := keyOf file (file.src.nodes 0)[0]!
+  let w := {build #[named file "Same" (.item key)] with invalidAssociated := some []}
+  let t : Generic := {decl := 0, name := "T", kind := .type}
+  let sc : TyScope := {file := 0, generics := #[t, {t with name := "U"}], selfTy := none}
+  let bound : TraitApplication := {key, receiver := .param 0}
+  let callee := { (default : FnSig) with
+    file := 0, node := (file.src.nodes 0)[2]!, generics := #[t], bounds := #[bound] }
+  let query := fun (sig : FnSig) (arg : Ty) =>
+    Queries.callRequirements w sc #[bound] sig #[arg]
+  assertThat "the declared bound establishes this call" ((query callee (.param 0)).toOption == some none)
+  assertThat "the bound on T cannot establish a call on U" ((query callee (.param 1)).toOption != some none)
+  let copying := {callee with generics := #[{t with copyClass := true}]}
+  assertThat "a trait bound does not waive Copy"
+    ((query copying (.param 0)).toOption == some (some (.copy 0)))
+
 def run : IO Unit := do
+  checkDeclaredEvidence
   for (op, kind) in [("<", "Lt"), (">", "Gt")] do
     for (count, errors) in [("2", []), ("2u8", []), ("2usize", []), ("2u64", []), ("2i32", ["P0200"])] do
       let shift := node "BinExpr" [lit "1i8", tok kind op, tok kind op, lit count]
