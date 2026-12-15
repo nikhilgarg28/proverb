@@ -1426,3 +1426,28 @@ fn unit_permission_steps_work_as_statements_and_tail_expressions() {
         panic!("{}", error.rendered);
     }
 }
+
+#[test]
+fn associated_values_can_only_be_abandoned_with_discard() {
+    let linear = include_str!("../../../../litmus/gen-assoc/linear-item-declared.accept.prvb");
+    let (decl, _) = linear.split_once("impl Mint").unwrap();
+    let decl = format!("{decl}struct Wrap<T: ?Discard> {{ x: T }}\n");
+    let default = decl.replace("type Out: ?Discard", "type Out");
+    assert_ne!(decl, default);
+    for (result, body) in [
+        ("", "let x = b.make();"),
+        ("", "let pair = (b.make(), false);"),
+        ("", "let wrapped = Wrap { x: b.make() };"),
+        ("-> B::Out", "let mut x = b.make(); x = b.make(); return x;"),
+    ] {
+        let check = format!("fn check<B: Mint>(b: &B) {result} {{ {body} }}");
+        if let Some(error) = litmus::report(&format!("{default}{check}")).all().next() {
+            panic!("{}", error.rendered);
+        }
+        expect_source_error(&format!("{decl}{check}"), "P0311");
+    }
+    let transfer = "fn transfer<B: Mint>(b: &B) -> B::Out { let x = b.make(); return x; }";
+    if let Some(error) = litmus::report(&format!("{linear}{transfer}")).all().next() {
+        panic!("{}", error.rendered);
+    }
+}

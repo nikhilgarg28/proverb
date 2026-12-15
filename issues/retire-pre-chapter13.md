@@ -1221,3 +1221,19 @@ The old program remains in the comparison. Six of eight Abort migrations
 now have positive coverage. The two remaining programs need a logical
 function value and a drop for an associated type respectively. See
 M1-105 and M1-106 for the two errors that the source change exposed.
+
+### 2026-12-15, PR #242, associated type ownership
+
+M1-107 implements the Discard distinction in `gen.assoc.discard`. The
+four new Core fixtures come from Lean. The source checks require P0311
+on an illegal implicit drop, so the former unsupported response would
+also fail the test. The concrete runs exercise both a trivial result
+and one with a destructor. Their exit status alone cannot establish how
+often the destructor ran.
+
+This removes one obstruction in 939578. With the Abort grant, the call
+to `need(&value)` still fails in Core. A reduced example with
+`type Out: Read<u32>` fails identically even without the nested projection.
+The trait bound currently stops at typed output. Keep the original in
+the gap set until the bound can be checked at both ends. The other open
+Abort migration remains 2d04a2. No change to either denominator.

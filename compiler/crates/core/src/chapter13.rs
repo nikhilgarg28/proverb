@@ -1241,6 +1241,9 @@ pub struct TraitDecl {
     /// Its associated types (`core.ty.assoc`).
     #[serde(default)]
     pub assocs: Vec<String>,
+    /// Associated types explicitly declared `?Discard` (`gen.assoc.discard`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub maybe_linear_assocs: Vec<String>,
     /// `trait I: I' + ..`: its supertraits, which every implementer also
     /// implements and every bound `a: I` brings (`core.check.trait`).
     #[serde(default)]

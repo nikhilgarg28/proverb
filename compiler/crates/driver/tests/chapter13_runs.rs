@@ -440,3 +440,26 @@ fn generic_assertions_require_an_explicit_abort_grant() {
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     }
 }
+
+#[test]
+fn generic_associated_results_use_the_selected_drop() {
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-associated-drop");
+    let source = concat!(
+        include_str!("../../../../litmus/values-drop/drop-wraps-linear.accept.prvb"),
+        r#"
+trait Family { type Out; fn make() -> Self::Out; }
+impl Family for () {
+    type Out = AutoTicket;
+    fn make() -> AutoTicket { AutoTicket { t: Ticket { id: 7 } } }
+}
+impl Family for bool {
+    type Out = u32;
+    fn make() -> u32 { 7 }
+}
+fn consume<T: Family>() -> u32 { let _unused = T::make(); 42 }
+fn main() -> u32 { let _ = consume<bool>(); consume<()>() }
+"#,
+    );
+    let failures = run_source("associated-drop", source, 42, &scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
