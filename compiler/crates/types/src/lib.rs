@@ -15,6 +15,7 @@ mod exposure;
 mod finite;
 mod foreign;
 mod founded;
+mod recursive;
 pub use founded::has_model_relation;
 pub mod identity;
 pub mod items;
@@ -1067,6 +1068,7 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     finite.retain(|(file, _)| !sigs.done(*file));
     sigs.diags.extend(finite);
     sigs.held_inline = inline;
+    sigs.diags.extend(recursive::check(sigs));
     implied_equalities(sigs);
     defaults::lower(reader, sigs);
     specs::check(reader, sigs);

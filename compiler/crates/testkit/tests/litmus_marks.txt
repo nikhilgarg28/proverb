@@ -202,12 +202,12 @@ types-finite/direct.reject.prvb:5 P0248: reported
 types-finite/through-argument.reject.prvb:7 P0248: reported
 types-finite/through-associated.reject.prvb:7 P0248: reported
 types-float/float-arithmetic-fact.reject.prvb:6 P0312: not yet: this operator on these operands
-types-logical/nested-through-negative.reject.prvb:9 P0239: core rejects
+types-logical/nested-through-negative.reject.prvb:9 P0239: reported
 types-logical/nested-without-measure.reject.prvb:14 P0312: not yet: a nested pattern in a proof by `match`
-types-logical/recursive-mutual.reject.prvb:6 P0239: core rejects
-types-logical/recursive-mutual.reject.prvb:9 P0239: core rejects
-types-logical/recursive-negative.reject.prvb:6 P0239: core rejects
-types-logical/recursive-non-uniform.reject.prvb:6 P0239: core rejects
+types-logical/recursive-mutual.reject.prvb:6 P0239: reported
+types-logical/recursive-mutual.reject.prvb:9 P0239: reported
+types-logical/recursive-negative.reject.prvb:6 P0239: reported
+types-logical/recursive-non-uniform.reject.prvb:6 P0239: reported
 types-logical/recursive-proof-about-self.reject.prvb:9 P0239: not yet: a logical value of this type
 types-logical/recursive-through-logic-fn.reject.prvb:9 P0239: stopped: P0111 on line 11
 types-logical/size-declared-by-source.reject.prvb:9 P0219: reported

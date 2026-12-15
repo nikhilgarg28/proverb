@@ -69,6 +69,10 @@ types-class/structural-written-eq.accept.prvb: P0206
 types-finite/direct.reject.prvb: P0248
 types-finite/through-argument.reject.prvb: P0248
 types-finite/through-associated.reject.prvb: P0248
+types-logical/nested-through-negative.reject.prvb: P0239
+types-logical/recursive-mutual.reject.prvb: P0239 P0239
+types-logical/recursive-negative.reject.prvb: P0239
+types-logical/recursive-non-uniform.reject.prvb: P0239
 types-logical/size-declared-by-source.reject.prvb: P0219
 types-logical/snapshot-numeral-generic.reject.prvb: P0200
 types-logical/snapshot-numeral-inferred.accept.prvb: P0225
