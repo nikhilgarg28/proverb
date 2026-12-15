@@ -275,3 +275,37 @@ fn dependent_permission_results_erase_after_checking() {
     let failures = run_source("deed-call-tuples", source, 42, &scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+/// Run exactly the bytes measured by source_parity, including inputs
+/// later confirmed executable despite their frozen rejection stage.
+fn frozen_source(id: &str) -> String {
+    include_str!("../../testkit/tests/parity/inputs.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<[String; 4]>(line).unwrap())
+        .find(|input| input[0] == id)
+        .unwrap_or_else(|| panic!("missing parity source {id}"))[3]
+        .clone()
+}
+
+#[test]
+fn nested_shared_reads_preserve_their_capture() {
+    let source = frozen_source("f9834fdf1d24c7b50d8a");
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-nested-reads");
+    let failures = run_source("captured", &source, 42, &scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+
+    for (name, before, after) in [
+        ("view", "&r.deref()", "&unrelated.deref()"),
+        ("wrapped", "model!(n)", "model!(unrelated)"),
+    ] {
+        let wrong = source.replace(before, after);
+        assert_ne!(wrong, source);
+        let dir = scratch.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.prvb"), wrong).unwrap();
+        let output = proverb(&dir, &["check", "--loose", "main.prvb"]);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{name}: {error}");
+        assert!(error.contains("P0312"), "{name}: {error}");
+    }
+}
