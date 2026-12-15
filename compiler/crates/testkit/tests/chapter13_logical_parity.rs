@@ -228,3 +228,86 @@ fn permissions_move_to_indices_proved_equal() {
         "P0312",
     );
 }
+
+/// A logic fn takes and gives a permission record whole, flattened along
+/// its fields (owner decision 2026-12-15): the record moves as its
+/// permission would, and its `!Discard` survives the flattening.
+#[test]
+fn logic_fns_take_and_give_whole_permission_records() {
+    let right = "#[derive(!Discard)]
+        perm Right(k: Asset<Piece>) {
+            owned: Deed<Piece>(k, Piece::empty()),
+        }
+        logic fn forward<k: Asset<Piece>>(right: Right(k)) -> (out: Right(k)) { right }
+        fn observe<k: Asset<Piece>>(right: Right(k)) -> u32 {
+            let Right { owned } = right;
+            let validity = Deed<Piece>::validate(&owned);
+            42
+        }";
+    accepts(&format!(
+        "{PIECE}{right}
+        fn main() -> u32 {{
+            let (k, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+            let right: Right(k) = Right {{ owned }};
+            let right = forward<k>(right);
+            observe<k>(right)
+        }}"
+    ));
+    // the record a logic fn gives has the indices it gives, unwritten
+    accepts(&format!(
+        "{PIECE}{right}
+        logic fn make() -> (key: Asset<Piece>, right: Right(key)) {{
+            let (key, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+            let right: Right(key) = Right {{ owned }};
+            (key, right)
+        }}
+        logic fn swap<k: Asset<Piece>, j: Asset<Piece>>(x: Right(k), y: Right(j))
+            -> (a: Right(j), b: Right(k)) {{ (y, x) }}
+        fn main() -> u32 {{
+            let (k, x) = make();
+            let (j, y) = make();
+            let (a, b) = swap<k, j>(x, y);
+            let first = observe<j>(a);
+            observe<k>(b)
+        }}"
+    ));
+    rejects(
+        &format!(
+            "{PIECE}{right}
+            logic fn bad<k: Asset<Piece>, j: Asset<Piece>>(right: Right(k)) -> (out: Right(j)) {{ right }}
+            fn main() -> u32 {{ 1 }}"
+        ),
+        "P0200",
+    );
+    rejects(
+        &format!(
+            "{PIECE}{right}
+            logic fn lose<k: Asset<Piece>>(right: Right(k)) -> @(0 === 0) {{ _ }}
+            fn main() -> u32 {{ 1 }}"
+        ),
+        "P0311",
+    );
+    rejects(
+        &format!(
+            "{PIECE}{right}
+            logic fn twice<k: Asset<Piece>>(right: Right(k)) -> (a: Right(k), b: Right(k)) {{
+                (right, right)
+            }}
+            fn main() -> u32 {{ 1 }}"
+        ),
+        "P0224",
+    );
+    rejects(
+        &format!(
+            "{PIECE}{right}
+            fn main() -> u32 {{
+                let (k, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+                let right: Right(k) = Right {{ owned }};
+                let a = forward<k>(right);
+                let b = forward<k>(right);
+                observe<k>(a)
+            }}"
+        ),
+        "P0310",
+    );
+}

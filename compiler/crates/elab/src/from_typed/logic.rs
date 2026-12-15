@@ -170,6 +170,21 @@ pub(super) enum Entry {
 }
 
 impl Entry {
+    /// The entry of the Core type `ty`, read from the store `st`; none for
+    /// a type no signature entry has.
+    pub(super) fn of(st: &proverb_store::terms::Store, ty: &c::LogicalTy) -> Option<Entry> {
+        Some(match ty {
+            c::LogicalTy::Ty { r#type } => Entry::Ty(c::tree::tree(st, *r#type)),
+            c::LogicalTy::Perm { name, indices } => Entry::Perm {
+                name: name.clone(),
+                indices: indices.iter().map(|i| c::tree::tree(st, *i)).collect(),
+            },
+            c::LogicalTy::Root { r } => Entry::Root(*r),
+            c::LogicalTy::Held { model } => Entry::Held(c::tree::tree(st, *model)),
+            _ => return None,
+        })
+    }
+
     /// The entry's type in the store `st`.
     pub(super) fn core(&self, st: &mut proverb_store::terms::Store) -> c::LogicalTy {
         match self {
