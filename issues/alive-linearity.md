@@ -1,7 +1,8 @@
 # Must an owned Alive be consumed or transferred?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** owner approval in PR #242, 2026-12-15
 - **Blocks:** retirement of the owned Alive exit test
 - **Rules:** `perm.linear`, `life.types`, `life.rules`
 
@@ -15,8 +16,8 @@ fn lose<k: Lifetime>() needs(owned: Alive(k)) {}
 logic fn lose_step<k: Lifetime>() needs(owned: Alive(k)) {}
 ```
 
-The [declaration](../std/lifetime/lifetime.prvb) and [chapter 10](../spec/10-lifetimes.md)
-omit `#[derive(!Discard)]` on `Alive`. [Chapter 8](../spec/08-permissions.md)
+Before 2dcacfd2 the [declaration](../std/lifetime/lifetime.prvb) and [chapter 10](../spec/10-lifetimes.md)
+omitted `#[derive(!Discard)]` on `Alive`. [Chapter 8](../spec/08-permissions.md)
 allows a move-only permission to be discarded by default. But
 [P0311](../diagnostics/P0311.md), [RFC 0052](../design/rfcs/0052-static-data.md)
 and the older test `erased_steps_move_and_return_owned_alive_permissions`
@@ -57,3 +58,13 @@ override exists. Three compiler tests for argument reservation and
 control flow used empty functions that swallowed owned Alive inputs.
 Replace those functions with required trait methods. The caller must
 transfer the permission without assuming how an implementation ends it.
+
+### 2026-12-15, PR #242, decision
+
+Proceed with option 1. Commit 2dcacfd2 declares Alive linear. The existing
+Core checks at jumps and returns now attach the same diagnostic cause as
+other illegal discards. The portable check and error detail are unchanged.
+The source test covers runtime and erased functions, with a borrowed input
+and a returned permission as controls. Running the test and checking
+existing consumers remain migration tasks. Align the chapter 10 listing
+in a separate design change.
