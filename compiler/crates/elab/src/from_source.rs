@@ -183,6 +183,11 @@ fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::Typ
                     SourceMessage::Plain("a permission step cannot be used as a logical term"),
                     "Call the permission step as an action outside this proposition.",
                 ),
+                Some(SourceProblem::UnrestrictedLogicalCarrier) => (
+                    crate::codes::NOT_YET.0,
+                    SourceMessage::Plain("a pure logic function needs Copy evidence for this logical type parameter"),
+                    "This type could be a permission. Add a Copy bound if only copyable values are needed.",
+                ),
                 Some(SourceProblem::UndeterminedLifetime) => (
                     crate::codes::UNDETERMINED_NEED.0,
                     SourceMessage::Plain("the call does not determine which lifetime to borrow"),

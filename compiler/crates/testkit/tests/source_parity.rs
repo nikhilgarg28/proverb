@@ -623,3 +623,52 @@ fn a_constructed_receiver_can_break_default_dispatch_recursion() {
             .any(|e| e.message.contains("recursive") || e.message.contains("cycle"))
     );
 }
+
+#[test]
+fn a_bare_logical_carrier_cannot_be_assumed_copyable() {
+    for body in ["A { x }", "(A, A) { (x, x) }", "Nat { 0 }"] {
+        let source = format!("logic fn use_value<A: Logical>(x: A) -> {body}");
+        let report = litmus::report(&source);
+        assert_eq!(report.elaboration.len(), 1, "{source}");
+        let error = &report.elaboration[0];
+        assert_eq!(error.code, "P0300", "{}", error.rendered);
+        assert!(error.message.contains("Copy evidence"));
+        let valid = source.replace("A: Logical", "A: Logical + Copy");
+        if let Some(error) = litmus::report(&valid).all().next() {
+            panic!("{valid}: {}", error.rendered);
+        }
+    }
+}
+
+#[test]
+fn charter_evidence_belongs_to_the_stake_parameter() {
+    let valid = "use std::perm::Charter as Stake;
+        logic fn unit<R: ?Discard + Stake>() -> R { R::empty() }";
+    if let Some(error) = litmus::report(valid).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let bad = "use std::perm::Charter as Stake;
+        logic fn dup<R: Stake, A: Logical>(a: A) -> (A, A) { (a, a) }";
+    let report = litmus::report(bad);
+    let first = report.all().next().expect("missing carrier diagnostic");
+    assert_eq!(first.code, "P0300", "{}", first.rendered);
+    assert!(first.message.contains("Copy evidence"));
+}
+
+#[test]
+fn runtime_results_cannot_silently_use_a_logical_slot() {
+    for source in [
+        "fn bad(k: Lifetime) -> Lifetime { k }",
+        "fn relay(k: Lifetime) -> Lifetime { k }
+         fn through(k: Lifetime) -> Lifetime { relay(k) }",
+    ] {
+        let report = litmus::report(source);
+        let first = report.all().next().expect("missing signature diagnostic");
+        assert_eq!(first.code, "P0300", "{}", first.rendered);
+        assert!(first.message.contains("standalone logical value"));
+    }
+    let valid = "logic fn relay(k: Lifetime) -> Lifetime { k }";
+    if let Some(error) = litmus::report(valid).all().next() {
+        panic!("{}", error.rendered);
+    }
+}
