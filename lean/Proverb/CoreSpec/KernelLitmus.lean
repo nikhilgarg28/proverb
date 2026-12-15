@@ -1946,6 +1946,23 @@ def logicalInit (name : String) (T : Ty) (t : KTm) (expect : String) : TraitCase
     sig := { ret := .owned .bool },
     body := .var "h" holder (.unpack p (.assign (.field p "x") (.term t) finish)), expect }
 
+/-- The proof is checked at initialization and again at pack. The ambient
+parameter has the sibling's spelling, but cannot supply a missing field. -/
+def dependentInit (name : String) (first correct change : Bool) (expect : String) : TraitCase :=
+  let p := loc "h"
+  let x := Place.field p "x"
+  let finish : S := .pack p [] (.ret (.const (.bool true)) [])
+  let finish := if change then
+    .clear x (.assign x (.use (.const (.bool false))) finish) else finish
+  let proof := if first then refl boolTy (c (if correct then "Bool.true" else "Bool.false"))
+               else refl boolTy (v "x")
+  let init : S := .assign (.field p "check") (.term proof) finish
+  let body := if first then .assign x (.use (.const (.bool true))) init else init
+  { name, structs := [{name := "Holder", fields := [("x", .bool),
+      ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true}],
+    sig := { params := [("x", .val, .bool)], ret := .owned .bool },
+    body := .var "h" (.named "Holder" [] []) (.unpack p body), expect }
+
 /-- `clear p` (RFC 0032, `core.check.clear`): `fn main(..) -> bool`. -/
 def clearCases : List TraitCase :=
   let case_ (name : String) (sig : Sig) (body : S) (expect : String) (statics : List StaticDecl := []) :
@@ -1956,7 +1973,11 @@ def clearCases : List TraitCase :=
   let overwrite (p : Place KTm KTy) (rest : S) : S :=
     .clear p (.assign p (.use (.const (.bool true))) rest)
   let back (x : String) : S := .ret (.copy (loc x)) []
-  [ logicalInit "construct a logical field" (.logical (.ty boolTy)) (c "Bool.true") "ok",
+  [ dependentInit "proof of the initialized sibling" true true false "ok",
+    dependentInit "proof of another sibling value" true false false "core.check.construct",
+    dependentInit "proof before its sibling is initialized" false true false "core.check.construct",
+    dependentInit "sibling changed after its proof" true true true "core.check.pack",
+    logicalInit "construct a logical field" (.logical (.ty boolTy)) (c "Bool.true") "ok",
     logicalInit "construct a logical field with the wrong type" (.logical (.ty boolTy)) (.nat 3) "core.check.construct",
     logicalInit "a term cannot grant a permission field" (.logical (.root .abort)) (c "Bool.true") "core.check.put",
     logicalInit "construct a runtime field with a term" .bool (c "Bool.true") "core.check.assign",
