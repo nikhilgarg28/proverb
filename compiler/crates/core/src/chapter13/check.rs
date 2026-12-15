@@ -1576,15 +1576,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         args: &[Arg],
         params: &[(String, (Mode, Ty))],
         mut inst: Inst,
-    ) -> Chk<(State, Inst, Writes, Uses)> {
+    ) -> Chk<(State, Inst, Writes, Uses, Uses)> {
         let k = self.k;
         let mut ws = vec![];
         let mut used = vec![];
+        // the places passed by `&` or `&mut`, which an accessor call
+        // keeps held; an operand passed by value is not (`core.check.accessor`)
+        let mut held = vec![];
         let mut args = args.iter();
         let mut params = params.iter();
         loop {
             match (args.next(), params.next()) {
-                (None, None) => return Ok((s, inst, ws, used)),
+                (None, None) => return Ok((s, inst, ws, used, held)),
                 (Some(Arg::Val { o }), Some((x, (Mode::Val, p)))) => {
                     let u = self.operand_uses(&s, o)?;
                     let (t, v, s1) = self.operand(&s, o)?;
@@ -1611,7 +1614,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         format!("the argument for {x} has another type")
                     })?;
                     inst = inst.bind(x, v);
-                    used.push((rp, Mode::Shr));
+                    used.push((rp.clone(), Mode::Shr));
+                    held.push((rp, Mode::Shr));
                 }
                 (Some(Arg::Mut { p: place }), Some((x, (Mode::Mut, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
@@ -1631,7 +1635,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     s = s.add_logic([(fv.clone(), k.snap(self.st, &t))]);
                     inst = inst.bind(x, v).bind(&final_name(x), var(self.st, &fv));
                     ws.push((rp.clone(), var(self.st, &fv)));
-                    used.push((rp, Mode::Mut));
+                    used.push((rp.clone(), Mode::Mut));
+                    held.push((rp, Mode::Mut));
                 }
                 (Some(Arg::Shrs { ps: places }), Some((x, (Mode::Shr, p)))) => {
                     let parts = self.parts(&s, x, places, false)?;
@@ -1644,7 +1649,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     })?;
                     let v = k.tuple(self.st, &t, parts.iter().map(|e| e.2).collect());
                     inst = inst.bind(x, v);
-                    used.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
+                    used.extend(parts.iter().map(|e| (e.0.clone(), Mode::Shr)));
+                    held.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
                 }
                 (Some(Arg::Muts { ps: places }), Some((x, (Mode::Mut, p)))) => {
                     let parts = self.parts(&s, x, places, true)?;
@@ -1665,7 +1671,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             rp.clone(),
                             k.part(self.st, &v, &RProj::Field(i.to_string())),
                         ));
-                        used.push((rp, Mode::Mut));
+                        used.push((rp.clone(), Mode::Mut));
+                        held.push((rp, Mode::Mut));
                     }
                 }
                 _ => fail!(Rule::CheckCall, "the arguments do not match the parameters"),
@@ -2018,9 +2025,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Cause::NoDrop,
             "no drop exists for the type"
         );
-        let (s1, inst1, mut ws, mut used) = self.args(s.clone(), args, &fs.params, inst0)?;
+        let (s1, inst1, mut ws, mut used, mut held) =
+            self.args(s.clone(), args, &fs.params, inst0)?;
         let (s2, inst2, lws, lused, pu) = self.largs(&fs, s1, largs, inst1)?;
-        used.extend(lused);
+        used.extend(lused.iter().cloned());
         self.apart_all(s, &used, us)?;
         need!(
             perms_apart(&pu),
@@ -2028,7 +2036,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             "one permission is passed twice and not both by &"
         );
         ws.extend(lws);
-        Ok((fs, inst2, s2, ws, used, pu))
+        held.extend(lused);
+        Ok((fs, inst2, s2, ws, held, pu))
     }
 
     /// `JumpArgsOk`.
@@ -2748,7 +2757,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckCallPointer,
                     "malformed function pointer type"
                 );
-                let (s2, _, ws, used) = self.args(
+                let (s2, _, ws, used, _) = self.args(
                     s1.clone(),
                     args,
                     &pointer_params(&modes, &params),
