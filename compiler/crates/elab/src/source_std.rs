@@ -269,7 +269,7 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                         .insert(logical_bound(resolved, checked, id));
                     continue;
                 }
-                if w.is_std_item(id, "perm", "Fungible") && selected.logical_traits.insert(id) {
+                if w.is_lang(id, "fungible") && selected.logical_traits.insert(id) {
                     // Unit is a built-in instance, including in pure logical
                     // bodies that have no ordinary method call metadata.
                     pending.extend(sigs.impls.iter().enumerate().filter_map(|(index, implementation)| {
@@ -283,7 +283,7 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                             .then_some(Dependency::Implementation(ImplId(index as u32)))
                     }));
                 }
-                if w.is_std_item(id, "perm", "Charter") {
+                if w.is_lang(id, "charter") {
                     if !selected.logical_traits.insert(id) {
                         continue;
                     }
@@ -321,8 +321,8 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 for &implementation in implementations {
                     if matches!(sigs.impls[implementation.0 as usize].interface,
                         Some((Def::Item(interface), _))
-                            if w.is_std_item(interface, "perm", "Charter")
-                                || w.is_std_item(interface, "perm", "Fungible")
+                            if w.is_lang(interface, "charter")
+                                || w.is_lang(interface, "fungible")
                                     && sigs.erased_permission_record(resolved, id))
                     {
                         pending.push(Dependency::Implementation(implementation));

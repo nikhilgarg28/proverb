@@ -1015,7 +1015,7 @@ impl Traits {
             let Some((Def::Item(tr), _)) = &imp.interface else {
                 continue;
             };
-            let fungible = resolved.world.is_std_item(*tr, "perm", "Fungible");
+            let fungible = resolved.world.is_lang(*tr, "fungible");
             for declared in &checked.sigs.traits[tr].methods {
                 let declaration = &checked.sigs.fns[declared.0 as usize];
                 let Some(provided) = imp

@@ -1463,11 +1463,7 @@ pub(crate) fn fungible_projection(
     bounds.extend_from_slice(&tr.bounds);
     close_bounds(sigs, &mut store, &mut bounds, CLOSURE_LIMIT).is_ok()
         && bounds.iter().any(|b| {
-            b.receiver == projection
-                && reader
-                    .resolved()
-                    .world
-                    .is_std_item(b.interface, "perm", "Fungible")
+            b.receiver == projection && reader.resolved().world.is_lang(b.interface, "fungible")
         })
 }
 

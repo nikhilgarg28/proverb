@@ -1606,3 +1606,21 @@ fn forwarding_a_dictionary_preserves_receiver_and_class_requirements() {
         }
     }
 }
+
+#[test]
+fn associated_permission_bounds_follow_a_renamed_fungible_trait() {
+    let source = r#"
+        use std::perm::Shareable;
+        trait Pred { type Needs: Shareable; fn test(&self) -> bool needs(&Needs); }
+    "#;
+    let mut packages = proverb_resolve::with_std(PackageSource::from_example(source));
+    let std = packages.iter_mut().find(|p| p.standard).unwrap();
+    for (_, text) in &mut std.files {
+        *text = text.replace("Fungible", "Shareable");
+    }
+    let resolved = resolve(packages);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    for checked in [check(&resolved, 1), check_with_locals(&resolved, 4)] {
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    }
+}
