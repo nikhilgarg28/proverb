@@ -789,3 +789,20 @@ fn module_specs_and_implementations_are_items() {
         Some(Kind::ImplModItem)
     );
 }
+
+#[test]
+fn negative_classes_are_not_bounds() {
+    for text in [
+        "logic fn identity<A: Logical + !Copy>(value: A) -> A { value }",
+        "logic fn identity<A: Logical + Copy + !Discard>(value: A) -> A { value }",
+        "fn f<T>() where T: !Copy {}",
+        "trait Bad: !Discard {}",
+    ] {
+        let parsed = parse(text);
+        check(text, &parsed);
+        assert_eq!(parsed.diags.len(), 1, "{text}");
+        assert_eq!(parsed.diags[0].code, codes::EXPECTED);
+    }
+    let valid = "#[derive(!Discard)] struct Ticket {} fn take<T: ?Discard>(x: T) -> T { x }";
+    assert!(parse(valid).diags.is_empty());
+}

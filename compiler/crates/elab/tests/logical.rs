@@ -7795,18 +7795,11 @@ fn a_runtime_type_does_not_satisfy_a_logical_type_parameter() {
 }
 
 #[test]
-fn logical_generic_modifiers_and_defaults_are_not_dropped() {
-    for parameter in [
-        "A: Logical + !Copy",
-        "A: Logical + Copy + !Discard",
-        "A: Logical + Copy = Nat",
-    ] {
-        let (core, diagnostics) = elaborate(&format!(
-            "logic fn identity<{parameter}>(value: A) -> A {{ value }}"
-        ));
-        assert_eq!(core.diags.len(), 1, "{diagnostics}");
-        assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
-    }
+fn logical_generic_defaults_are_not_dropped() {
+    let (core, diagnostics) =
+        elaborate("logic fn identity<A: Logical + Copy = Nat>(value: A) -> A { value }");
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
 }
 
 #[test]
