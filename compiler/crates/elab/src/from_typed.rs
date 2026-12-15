@@ -4528,6 +4528,17 @@ enum Frame {
         h: String,
         binds: Vec<String>,
     },
+    /// Move an owned enum whose variant a guarded arm tested (`Case` by
+    /// value): the rest of the block is the tested variant's arm, which
+    /// binds its payload; every other arm is already closed (an `absurd`).
+    Commit {
+        o: c::Operand,
+        h: String,
+        v: String,
+        /// Each variant in declaration order, with its binders and, for
+        /// every variant but `v`, its closed arm.
+        arms: Vec<(String, Vec<String>, Option<Closed>)>,
+    },
     /// A fact: `let x: @P := t`.
     LetE {
         x: String,
@@ -4673,6 +4684,101 @@ fn bool_case(o: c::Operand, h: String, yes: Closed, no: Closed) -> (c::Stmt, Vec
     )
 }
 
+/// Whether one arm binds a part by value, or leaves it in place with `_`,
+/// where another arm tests a variant at or inside it (`Item(Ready(t))`
+/// and `Item(rest)`, `V(t)` and `_`), as paths of components.
+fn binds_above_a_test(arms: &[t::Arm]) -> bool {
+    fn walk(
+        p: &t::Pat,
+        at: &mut Vec<usize>,
+        tests: &mut Vec<Vec<usize>>,
+        binds: &mut Vec<Vec<usize>>,
+    ) {
+        let parts: &[t::Pat] = match &p.kind {
+            t::PatKind::Bind { mode, sub, .. } => {
+                if *mode == t::BindMode::ByValue && !at.is_empty() {
+                    binds.push(at.clone());
+                }
+                if let Some(sub) = sub {
+                    walk(sub, at, tests, binds);
+                }
+                return;
+            }
+            t::PatKind::Or(alts) => {
+                for a in alts {
+                    walk(a, at, tests, binds);
+                }
+                return;
+            }
+            t::PatKind::Deref(inner) => return walk(inner, at, tests, binds),
+            // a wildcard leaves its part in place, which the arm's code
+            // may still use whole
+            t::PatKind::Wild => {
+                binds.push(at.clone());
+                return;
+            }
+            t::PatKind::Variant { fields, .. } => {
+                tests.push(at.clone());
+                fields
+            }
+            t::PatKind::Tuple(fields) => fields,
+            t::PatKind::Struct { fields, .. } => {
+                for (i, (_, f)) in fields.iter().enumerate() {
+                    at.push(i);
+                    walk(f, at, tests, binds);
+                    at.pop();
+                }
+                return;
+            }
+            _ => return,
+        };
+        for (i, f) in parts.iter().enumerate() {
+            at.push(i);
+            walk(f, at, tests, binds);
+            at.pop();
+        }
+    }
+    let (mut tests, mut binds) = (vec![], vec![]);
+    for a in arms {
+        walk(&a.pat, &mut vec![], &mut tests, &mut binds);
+    }
+    binds.iter().any(|b| tests.iter().any(|t| t.starts_with(b)))
+}
+
+/// The variant of `p` whose payload `q` is a part of.
+fn tested_variant(q: &c::Place, p: &c::Place) -> Option<String> {
+    match q {
+        c::Place::Payload { p: inner, variant } if **inner == *p => Some(variant.clone()),
+        c::Place::Field { p: inner, .. } | c::Place::Payload { p: inner, .. } => {
+            tested_variant(inner, p)
+        }
+        _ => None,
+    }
+}
+
+/// `q`, a part of the payload of variant `v` of `p`, as the same part of
+/// the payload moved into `xs`: its component `i` is the local `xs[i]`.
+fn rebased(q: &c::Place, p: &c::Place, v: &str, xs: &[(String, c::Ty)]) -> Option<c::Place> {
+    match q {
+        c::Place::Field { p: inner, f } if matches!(&**inner, c::Place::Payload { p: whole, variant } if **whole == *p && variant == v) =>
+        {
+            let i: usize = f.parse().ok()?;
+            Some(c::Place::Loc {
+                x: xs.get(i)?.0.clone(),
+            })
+        }
+        c::Place::Field { p: inner, f } => Some(c::Place::Field {
+            p: Box::new(rebased(inner, p, v, xs)?),
+            f: f.clone(),
+        }),
+        c::Place::Payload { p: inner, variant } => Some(c::Place::Payload {
+            p: Box::new(rebased(inner, p, v, xs)?),
+            variant: variant.clone(),
+        }),
+        _ => None,
+    }
+}
+
 fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
     frames
         .into_iter()
@@ -4771,6 +4877,23 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::Release { x, binds } => (c::Stmt::Release { x, binds, rest }, vec![], chain),
                 Frame::LetE { x, ty, value } => {
                     (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
+                }
+                Frame::Commit { o, h, v, arms } => {
+                    let mut live = Some((*rest, chain));
+                    let mut stmts = vec![];
+                    let mut children = vec![];
+                    for (w, binds, closed) in arms {
+                        let (stmt, origin) = match closed {
+                            Some(closed) => closed,
+                            None => {
+                                debug_assert_eq!(w, v);
+                                live.take().expect("one arm continues")
+                            }
+                        };
+                        stmts.push((w, (Some(binds), stmt)));
+                        children.push(origin);
+                    }
+                    (c::Stmt::Case { o, h, arms: stmts }, children, vec![])
                 }
                 Frame::Guard {
                     o,
@@ -5701,6 +5824,14 @@ impl<'a> Body<'a> {
     fn linear_struct(&self, ty: &t::TyId) -> bool {
         matches!(self.tys.d.ty(*ty), t::Ty::Adt {path, ..}
             if self.linear_struct_named(self.tys.d.path_of(*path)))
+    }
+
+    /// An explicitly `!Discard` struct or enum.
+    fn linear_adt(&self, ty: &t::TyId) -> bool {
+        matches!(self.tys.d.ty(*ty), t::Ty::Adt {path, ..}
+            if { let name = self.tys.d.path_of(*path);
+                 self.linear_struct_named(name)
+                     || self.tys.env.adts.1.iter().any(|e| e.linear && e.name == name) })
     }
 
     fn linear_struct_named(&self, name: &str) -> bool {
@@ -6779,6 +6910,151 @@ impl<'a> Body<'a> {
             .zip(args.iter().cloned())
             .collect();
         self.consume_variants(p, &e, &sigma)
+    }
+
+    /// A guarded arm on an owned linear enum wins (`values.match.move`):
+    /// its guard read the payload in place, and failing would have left
+    /// the value whole for the next arm. Now the value moves: a `case` by
+    /// value at the variant the tree tested, every other variant refuted
+    /// by that test, and the arm's names bound by value from the tested
+    /// variant's payload. A Copy name was already copied out, but still
+    /// moves the value, as it does in a match without a guard; the rest
+    /// of the payload drops when the arm ends.
+    fn commit_arm(
+        &mut self,
+        node: t::NodeId,
+        p: c::Place,
+        name: &str,
+        args: &[c::Ty],
+        binds: &[(t::LocalId, c::Place, Binding)],
+        declare: bool,
+    ) -> R<()> {
+        let mut read = vec![];
+        for (x, q, how) in binds {
+            if *how == Binding::Read {
+                let provisional = self.aliases.remove(x).is_some();
+                read.push((*x, q.clone(), provisional));
+            }
+        }
+        if read.is_empty() {
+            // the arm binds nothing: the value it tested is taken apart
+            // and dropped
+            self.moved(node, &p)?;
+            return self.consume_enum(p, name, args);
+        }
+        self.commit_at(node, p, name, args, read, declare)
+    }
+
+    /// [`Self::commit_arm`] at the owned enum `p`: the variant the names'
+    /// places pass through is moved out, and a name inside an enum in that
+    /// payload commits that enum in turn. A provisional name is bound from
+    /// the payload; the others were copied already.
+    fn commit_at(
+        &mut self,
+        node: t::NodeId,
+        p: c::Place,
+        name: &str,
+        args: &[c::Ty],
+        binds: Vec<CommitBind>,
+        declare: bool,
+    ) -> R<()> {
+        let tested = binds.iter().find_map(|(_, q, _)| tested_variant(q, &p));
+        let Some(v) = tested else {
+            return unsupported(node, "a guarded arm that binds the whole value");
+        };
+        let e = self.tys.env.adts.1.iter().find(|e| e.name == name).cloned();
+        let e = e.expect("the enum is declared");
+        let sigma: Vec<(String, c::Ty)> = e
+            .type_params
+            .iter()
+            .map(|q| q.name.clone())
+            .zip(args.iter().cloned())
+            .collect();
+        let h = self.fresh("h");
+        let mut arms = vec![];
+        let mut payload = vec![];
+        for (w, tys) in &e.variants {
+            let xs: Vec<(String, c::Ty)> = tys
+                .iter()
+                .map(|t| (self.fresh("x"), t.subst_types(&sigma)))
+                .collect();
+            let names = xs.iter().map(|(x, _)| x.clone()).collect();
+            if *w == v {
+                payload = xs;
+                arms.push((w.clone(), names, None));
+                continue;
+            }
+            let id = self.next_id;
+            self.next_id += 1;
+            let t = self.id(&c::TmTree::Hole { id });
+            let closed = (
+                c::Stmt::Absurd { t },
+                vec![Origin {
+                    node,
+                    children: vec![],
+                }],
+            );
+            arms.push((w.clone(), names, Some(closed)));
+        }
+        self.moved(node, &p)?;
+        self.push(Frame::Commit {
+            o: c::Operand::Move { p: p.clone() },
+            h,
+            v: v.clone(),
+            arms,
+        });
+        for (x, t) in &payload {
+            self.owned.insert(x.clone(), t.clone());
+            self.seg.flow.scope.push(x.clone());
+            self.seg.flow.whole.insert(x.clone());
+        }
+        // names inside an enum component of the payload commit it next
+        let mut nested: Vec<(usize, Vec<CommitBind>)> = vec![];
+        for (x, q, provisional) in binds {
+            let Some(from) = rebased(&q, &p, &v, &payload) else {
+                return unsupported(node, "a guarded binding outside the tested payload");
+            };
+            if let Some(i) = payload
+                .iter()
+                .position(|(y, _)| tested_variant(&from, &c::Place::Loc { x: y.clone() }).is_some())
+            {
+                match nested.iter_mut().find(|(j, _)| *j == i) {
+                    Some((_, group)) => group.push((x, from, provisional)),
+                    None => nested.push((i, vec![(x, from, provisional)])),
+                }
+                continue;
+            }
+            if !provisional {
+                continue;
+            }
+            let local = self.local(x);
+            let ty = self.tys.ty(self.st, node, self.f_local_ty(x))?;
+            self.moved(node, &from)?;
+            if declare {
+                self.declare(local.clone(), ty);
+            }
+            self.write(
+                c::Place::Loc { x: local },
+                c::RVal::Use {
+                    o: c::Operand::Move { p: from },
+                },
+            );
+        }
+        for (i, group) in nested {
+            let (y, ty) = payload[i].clone();
+            // a Copy enum's names were all copied; it is not moved
+            if self.copy(&ty) {
+                continue;
+            }
+            let c::Ty::Named { name, args, .. } = ty else {
+                return unsupported(
+                    node,
+                    "a guarded binding inside a payload that is not an enum",
+                );
+            };
+            self.commit_at(node, c::Place::Loc { x: y }, &name, &args, group, declare)?;
+        }
+        Ok(())
     }
 
     /// The consumption of an enum value in `p` (`elab.table`, RFC 0034): a `case`
@@ -9979,9 +10255,10 @@ struct Row<'e> {
 /// An arm of a decision tree: the pattern it was written with, its guard,
 /// and what it runs once it matches.
 struct ArmRef<'e> {
-    /// An owned linear enum whose Copy bindings were provisional until
-    /// this arm won. A failed guard still has the original place.
-    commit: Option<&'e t::Expr>,
+    /// An owned enum matched by value, with its name and type arguments,
+    /// whose bindings were provisional until this guarded match's arm won.
+    /// A failed guard still has the original place.
+    commit: Option<(c::Place, String, Vec<c::Ty>)>,
     node: t::NodeId,
     pat: Option<&'e t::Pat>,
     guard: Option<&'e t::Expr>,
@@ -10089,21 +10366,38 @@ impl<'a> Body<'a> {
             self.end_with(stmt, vec![]);
             return Ok(());
         }
-        // A payload can be Copy even when its parent is linear. Only
-        // a by-value source match may consume that parent. For guarded
-        // patterns, test the borrowed place and commit at the winning
-        // leaf so failure can still pass the parent to a fallback arm.
-        let linear = matches!(scrutinee.kind, t::ExprKind::Local(_))
+        // A guarded match by value moves nothing until an arm wins
+        // (`values.match.move`): the tree tests the owned place, each
+        // guard reads its bindings in place, and the winning leaf commits,
+        // so a failed guard still passes the whole value on. So does a
+        // match where one arm binds a part another arm tests inside, whose
+        // test must not move that part. A Copy value is simply copied at
+        // each binding.
+        let mut commit = None;
+        if by_value
+            && (arms.iter().any(|a| a.guard.is_some()) || binds_above_a_test(arms))
             && matches!(&place, c::Place::Loc { x } if self.owned.contains_key(x))
-            && matches!(self.tys.d.ty(scrutinee.ty), t::Ty::Adt { path, .. }
-                if self.tys.env.adts.1.iter().any(|e| e.linear && e.name == self.tys.d.path_of(*path)));
-        let guarded = linear && arms.iter().any(|a| a.guard.is_some());
-        let by_value = by_value || (linear && !guarded);
+            && let ty @ c::Ty::Named { .. } = self.ty(scrutinee)?
+            && !self.copy(&ty)
+            && let c::Ty::Named { name, args, .. } = ty
+            && self.tys.env.adts.1.iter().any(|e| e.name == name)
+        {
+            commit = Some((place.clone(), name, args));
+        }
+        let by_value = by_value && commit.is_none();
+        // Where some arm moves the value, an arm that tests inside it
+        // moves it too, binding names or not; an arm that is only `_` or
+        // a name leaves it whole (`values.match.move`).
+        let moves = arms.iter().any(|a| !pat_locals(&a.pat).is_empty());
         let refs: Vec<ArmRef> = arms
             .iter()
             .zip(names)
             .map(|(a, name)| ArmRef {
-                commit: (guarded && !pat_locals(&a.pat).is_empty()).then_some(scrutinee),
+                commit: commit.clone().filter(|_| {
+                    !pat_locals(&a.pat).is_empty()
+                        || moves
+                            && !matches!(a.pat.kind, t::PatKind::Wild | t::PatKind::Bind { .. })
+                }),
                 node: a.pat.node,
                 pat: Some(&a.pat),
                 guard: a.guard.as_ref(),
@@ -10239,10 +10533,11 @@ impl<'a> Body<'a> {
                 self.release_hold(x);
                 (p, false)
             }
-            // An owned `!Discard` struct taken apart by a pattern is taken
-            // apart by value, which consumes it (`values.open.owned`).
+            // An owned `!Discard` struct or enum taken apart by a pattern
+            // is taken apart by value, which consumes it, even where its
+            // parts are Copy (`values.open.owned`, `values.match.move`).
             K::Local(x)
-                if self.linear_struct(&scrutinee.ty)
+                if self.linear_adt(&scrutinee.ty)
                     && self.owned.contains_key(&self.names[x.0 as usize]) =>
             {
                 (self.place(scrutinee)?, true)
@@ -10902,7 +11197,7 @@ impl<'a> Body<'a> {
             && name.is_none()
         {
             let at = mem::replace(&mut self.at, pat.node);
-            self.bind_row(row, pat.node, false, false)?;
+            self.bind_row(row, pat.node, false, false, false)?;
             self.at = at;
             self.end_to(depth)?;
             return self.hold_bindings(pat);
@@ -11233,10 +11528,17 @@ impl<'a> Body<'a> {
                                 x: binds[i].clone(),
                             })
                             .is_ok_and(|sub| {
+                                // a row reads the payload where it binds a
+                                // part of it now, or a pattern still to be
+                                // tested inside it binds by value
                                 sub.iter().any(|r| {
                                     r.binds
                                         .iter()
                                         .any(|c| binds.iter().any(|b| mentions(&c.1, b)))
+                                        || r.cols.iter().any(|c| {
+                                            binds.iter().any(|b| mentions(&c.place, b))
+                                                && !pat_locals(c.pat).is_empty()
+                                        })
                                 })
                             });
                     plans.push((v, *n, binds, read));
@@ -11431,7 +11733,16 @@ impl<'a> Body<'a> {
         Ok(us)
     }
 
-    fn bind_row(&mut self, row: &Row<'_>, node: t::NodeId, scoped: bool, declare: bool) -> R<()> {
+    /// `provisional`: the arm commits after its guard, so a name bound by
+    /// value to a part that is not Copy stands for that part until then.
+    fn bind_row(
+        &mut self,
+        row: &Row<'_>,
+        node: t::NodeId,
+        scoped: bool,
+        declare: bool,
+        provisional: bool,
+    ) -> R<()> {
         for (x, place, how) in &row.binds {
             if let Binding::Alias(exclusive) = how {
                 if scoped {
@@ -11459,6 +11770,10 @@ impl<'a> Body<'a> {
             } else if *how == Binding::Value {
                 self.moved(node, place)?;
                 c::Operand::Move { p: place.clone() }
+            } else if provisional {
+                // read in place until the arm commits ([`Self::commit_arm`])
+                self.aliases.insert(*x, place.clone());
+                continue;
             } else {
                 return unsupported(node, "moving a value out of a matched place");
             };
@@ -11501,6 +11816,7 @@ impl<'a> Body<'a> {
             arm.node,
             arm_scope || chain_scope,
             matches!(exits[row.arm], ArmExit::Inline),
+            arm.commit.is_some(),
         )?;
         // Establish the named proposition on each successful path,
         // after the guard when there is one. A shared arm receives
@@ -11512,13 +11828,9 @@ impl<'a> Body<'a> {
         }
         self.at = at;
         let go = |fx: &mut Self, arrivals: &mut Vec<(String, Flow)>| -> R<()> {
-            if let Some(subject) = arm.commit {
-                let p = fx.place(subject)?;
-                let c::Ty::Named { name, args, .. } = fx.ty(subject)? else {
-                    return unsupported(subject.node, "a guard on a non-enum subject");
-                };
-                fx.moved(subject.node, &p)?;
-                fx.consume_enum(p, &name, &args)?;
+            if let Some((p, name, args)) = &arm.commit {
+                let declare = matches!(exits[row.arm], ArmExit::Inline);
+                fx.commit_arm(arm.node, p.clone(), name, args, &row.binds, declare)?;
             }
             match &exits[row.arm] {
                 ArmExit::Inline => {
@@ -12205,6 +12517,10 @@ fn binds_alias(p: &t::Pat) -> bool {
         .iter()
         .any(|(_, mode)| *mode != t::BindMode::ByValue)
 }
+
+/// A name a winning arm binds, the place it is bound from, and whether
+/// it is still provisional (an alias of the place, not yet a copy).
+type CommitBind = (t::LocalId, c::Place, bool);
 
 fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
     pat_bindings(p)

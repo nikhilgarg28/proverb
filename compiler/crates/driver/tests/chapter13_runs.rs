@@ -185,6 +185,12 @@ fn recovered_generic_execution_inputs_return_42() {
     let recovered = [
         "00cfc3beedaa1c20e34e", // known variant refutes the other arm, M1-200
         "14e61e8f1afc67230824", // likewise, through a returned value
+        "0fd211c6065a7cb39987", // a nested linear match moves each level, M1-201
+        "5cb87258da71c38596fd", // a nested linear match keeps the whole value for its fallback
+        "5db4d12deae5aa3bb0c9", // a guarded linear match moves only at the winning arm
+        "81bd57340c67d48caebf", // a failed guard keeps outer writes
+        "bface17c567001d97e1a", // a winning arm mutates the payload its guard read
+        "d624dd9d2c72ddd75ba0", // a generic guarded match runs only its own guard
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
@@ -197,6 +203,23 @@ fn recovered_generic_execution_inputs_return_42() {
         assert_eq!(stage, "ok");
         failures.extend(run_source(&id, &source, 42, scratch));
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// The legacy path could not pass a nested linear payload on across a
+/// failed guard, so this variant of its test was a rejection there.
+/// Chapter 13 tests the value in place and moves it only when an arm wins
+/// (M1-201), so the failed guard leaves `Ready(t)` for `finish(rest)`.
+#[test]
+fn a_failed_guard_passes_a_nested_linear_payload_on() {
+    let scratch = &Workspace::new().0;
+    let (id, stage, _, source) = include_str!("../../testkit/tests/parity/inputs.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
+        .find(|(id, ..)| id == "c8811d249eb2f6e26112")
+        .unwrap();
+    assert_eq!(stage, "elab");
+    let failures = run_source(&id, &source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
