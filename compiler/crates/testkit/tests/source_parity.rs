@@ -354,3 +354,62 @@ fn ground_requirements_cannot_be_their_own_evidence() {
     let generic = "trait Need {} fn f<T>(x: T) -> T where T: Need { x }";
     assert!(litmus::report(generic).front_end.is_empty());
 }
+
+#[test]
+fn member_contracts_preserve_structure_before_conversion() {
+    for (id, before, after) in [
+        ("ffd4dc93d361a6bc5052", "n === n + 0", "n === (n)"),
+        ("6e25f0340d700dc1b0e4", "2+1 === 3", "1+2 === 3"),
+    ] {
+        let (_, _, _, source) = include_str!("parity/inputs.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
+            .find(|(key, ..)| key == id)
+            .unwrap();
+        let report = litmus::report(&source);
+        assert_eq!(report.front_end.len(), 1, "{source}");
+        assert_eq!(report.front_end[0].code, "P0200");
+        assert!(
+            report.front_end[0]
+                .message
+                .contains("does not match the trait declaration")
+        );
+        let valid = source.replace(before, after);
+        if let Some(error) = litmus::report(&valid).all().next() {
+            panic!("{}", error.rendered);
+        }
+    }
+    for (signature, valid, invalid) in [
+        (
+            "fn f(a: u32) needs(@(a === a))",
+            "fn f(b: u32) needs(@(b === b)) {}",
+            "fn f(b: u32) needs(@(b === b + 0)) {}",
+        ),
+        (
+            "logic fn f(a: Nat, h: @(a === a)) -> Nat",
+            "logic fn f(b: Nat, h: @(b === b)) -> Nat { b }",
+            "logic fn f(b: Nat, h: @(b + 0 === b)) -> Nat { b }",
+        ),
+        (
+            "fn f(a: u32) gives(@(a + 1 === a + 1))",
+            "fn f(b: u32) gives(@(b + 1 === b + 1)) {}",
+            "fn f(b: u32) gives(@(b * 1 === b + 1)) {}",
+        ),
+    ] {
+        let source = |method: &str| {
+            format!("trait T {{ {signature}; }} struct S {{}} impl T for S {{ {method} }}")
+        };
+        let report = litmus::report(&source(invalid));
+        assert!(
+            report
+                .front_end
+                .iter()
+                .any(|d| d.code == "P0200" && d.message.contains("does not match")),
+            "{invalid}"
+        );
+        assert!(
+            litmus::report(&source(valid)).front_end.is_empty(),
+            "{valid}"
+        );
+    }
+}
