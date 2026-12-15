@@ -2102,7 +2102,14 @@ def freshTagBody (idx : KTm) : S :=
 
 def freshMainSig : Sig := { params := [], ret := .owned .bool }
 
+def openTag (indices : List KTm) : S :=
+  .var "tag" (.named "Tag" [] indices)
+    (.unpack (loc "tag") (.ret (.const (.bool true)) []))
+
 def logicalResultCases : List Case := [
+  ⟨"open a record with its declared index", freshMainSig, openTag [.nat 7], "ok"⟩,
+  ⟨"open a record missing its index", freshMainSig, openTag [], "core.check.unpack"⟩,
+  ⟨"open a record with an extra index", freshMainSig, openTag [.nat 7, .nat 8], "core.check.unpack"⟩,
   ⟨"a call binds a logical result the result's type names", freshMainSig, freshTagBody (v "k"), "ok"⟩,
   ⟨"the result's type at another index than the logical result", freshMainSig, freshTagBody (.nat 0),
     "core.check.assign"⟩]

@@ -1493,10 +1493,10 @@ def Shape.asType : Option Shape → KTm
   | none => .unrepresented "the snapshot type of this type"
 
 /-- The fields of a struct at type arguments and indices; none where the
-number of type arguments differs or one does not meet its bounds. -/
+number of indices or type arguments differs, or a bound is unmet. -/
 def StructDecl.fieldsAt (P : Program) (image model : Ty → KTm) (d : StructDecl)
     (types : List Ty) (indices : List KTm) : Option (List (String × Ty)) :=
-  if types.length == d.typeParams.length &&
+  if indices.length == d.indices.length && types.length == d.typeParams.length &&
       (d.typeParams.zip types).all (fun e => e.1.bounds.all fun b =>
         meets P e.2 (b.subst ((d.typeParams.map TyParam.name).zip types))) then
     let types := (d.typeParams.map TyParam.name).zip types

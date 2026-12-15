@@ -2429,7 +2429,8 @@ impl<'p> Kernel<'p> {
             .map(|q| q.name.clone())
             .zip(types.iter().cloned())
             .collect();
-        let fits = types.len() == d.type_params.len()
+        let fits = indices.len() == d.indices.len()
+            && types.len() == d.type_params.len()
             && d.type_params.iter().zip(types).all(|(q, t)| {
                 q.bounds.iter().all(|b| {
                     let b = b.subst(&sigma);
