@@ -826,3 +826,34 @@ generic query reports increased from 239 to 272 and the number of types
 compared fell from 47,487 to 45,840. The report now includes the specific
 unsupported reason. Investigate these omissions before claiming parity.
 The comparison used the Rust comparison changes before c34b6342.
+
+### 2026-12-15, PR #242, evidence in tuple results
+
+The first proof-type error on each of 30 inputs at c34b6342 occurred
+in a block returning several results (14), an explicit returned tuple
+(six), a record pattern (eight), a record initializer (one) or a
+higher-order proof argument (one). The location is where export stopped.
+In particular, a body and its caller can both need the same fix.
+
+eee610ea retains the propositions of tuple components. The full replay
+against the previous inventory reported exactly one changed outcome.
+ac78a35ce8db834639b8, the sole positive variant of
+logical::source_deed_primitives_track_the_selected_stake, now checks
+unchanged. Its main returns 42 on C and Cranelift, dev and release.
+The deed operations are in generic helpers and erase. The negative
+control replaces the returned proof of the revised stake with that of
+the original left stake, leaving main alone. It fails with P0312 at
+through_operations. The fixture and other expectations are unchanged.
+See M1-54 and M1-55.
+
+The current tally is 231 of 426 primary tests and 341 of 616 positive
+sources. The 275 remaining gaps include 50 migration decisions and 225
+behaviors to preserve. A runtime tuple with proofs still stops in
+elaboration on either proof order. The new typed test checks that
+export preserves the actual order and makes no claim about Core
+acceptance of that runtime form.
+
+The Lean build-time tests and all 41 model executables passed locally
+in batches of at most four linked executables to limit disk usage.
+This covers the lookup and comparison work. It does not establish
+agreement of the source references or close the generic omissions.
