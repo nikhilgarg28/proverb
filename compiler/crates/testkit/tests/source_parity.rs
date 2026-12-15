@@ -102,6 +102,37 @@ fn source_parity() {
 }
 
 #[test]
+fn proof_search_cannot_supply_a_data_argument() {
+    for result in ["False", "(1 === 2)"] {
+        let source = format!(
+            "use std::logical::False; logic fn no_witness(n: Nat, h: Nat -> @{result}, p: Prop) -> @p {{ _ }}"
+        );
+        let report = litmus::report(&source);
+        let error = report.all().next().expect("instantiated a data argument");
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
+    }
+    for (args, body, valid) in [
+        ("n: Nat, h: Nat -> @p", "h(n)", true),
+        ("n: Nat, h: Nat -> @p", "_", false),
+        ("q: Prop, h: Prop -> @p", "_", false),
+        ("q: Prop, a: @q, h: @(q ==> p)", "_", true),
+    ] {
+        let source = format!("logic fn law(p: Prop, {args}) -> @p {{ {body} }}");
+        let report = litmus::report(&source);
+        let first = report.all().next();
+        assert_eq!(
+            first.is_none(),
+            valid,
+            "{source}: {:?}",
+            first.map(|e| &e.rendered)
+        );
+        if let Some(error) = first {
+            assert_eq!(error.code, "P0312", "{}", error.rendered);
+        }
+    }
+}
+
+#[test]
 fn proof_statements_require_a_reachable_context() {
     let mut count = 0;
     for line in include_str!("parity/inputs.jsonl").lines() {
