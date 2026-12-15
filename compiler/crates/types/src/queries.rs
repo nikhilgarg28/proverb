@@ -1528,6 +1528,25 @@ pub(crate) fn call_requirements(
     )
 }
 
+/// A ground predicate cannot depend on a caller's choice of arguments.
+/// In particular, using function_scope here would let it prove itself.
+pub(crate) fn ground_requirement(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    bound: &TraitApplication,
+) -> Result<bool> {
+    if Some(bound.interface) == sigs.model_trait {
+        return Ok(true);
+    }
+    let mut b = Builder::new(reader, sigs, store);
+    let goal = b.application(bound, false)?;
+    b.finish()?;
+    Ok(Environment::new(&b.program)
+        .evidence(&Scope::default(), &goal)
+        .is_ok())
+}
+
 /// Applies to both a selected function and a selected operator implementation.
 pub(crate) fn parameter_requirements(
     reader: &Reader<'_>,
