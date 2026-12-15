@@ -4988,6 +4988,23 @@ impl Types<'_> {
         Err(self.missing_permission(node))
     }
 
+    /// A permission moved into a binding written at another type it cannot
+    /// be moved to (`perm.index-eq`).
+    fn mismatched_permission(&self, node: t::NodeId) -> Unsupported {
+        Unsupported {
+            node,
+            construct: "a permission at another type",
+            internal: false,
+            diagnostic: Some(SourceError {
+                file: self.d.file,
+                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                message: SourceMessage::Plain("the permission does not match its binding"),
+                help: "Check the permission type and its indices against the value being bound."
+                    .into(),
+            }),
+        }
+    }
+
     fn missing_permission(&self, node: t::NodeId) -> Unsupported {
         Unsupported {
             node,
@@ -7384,8 +7401,16 @@ impl<'a> Body<'a> {
                 };
                 let x = self.local(*local);
                 let ty = self.tys.ty(self.st, pat.node, pat.ty)?;
-                self.declare(x.clone(), ty);
-                if let Some(e) = init {
+                self.declare(x.clone(), ty.clone());
+                if let Some(e) = init
+                    && self.holds_permissions(pat.ty)
+                    && steps::read_local(e).is_some()
+                    && self.ty(e)? != ty
+                {
+                    let have = self.ty(e)?;
+                    let r = self.reindex_record(pat, e, &have, &ty)?;
+                    self.write_at(pat.node, c::Place::Loc { x }, r);
+                } else if let Some(e) = init {
                     self.expr_into(e, Dest::Place(c::Place::Loc { x }, pat.node))?;
                 } else if !self.locals[local.0 as usize].mutable {
                     self.seg.flow.once.insert(x, false);

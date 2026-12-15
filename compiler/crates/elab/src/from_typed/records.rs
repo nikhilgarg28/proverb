@@ -148,6 +148,23 @@ impl Body<'_> {
             return unsupported(pat.node, "a permission with a non-permission annotation");
         };
         let ty = entry.core(self.st);
+        // A deed at other indices than written moves along them by `cast`
+        // (`perm.index-eq`).
+        if let Some(from) = steps::read_local(e)
+            && let Some(held) = self.seg.flow.perms.iter().find(|p| p.local == from)
+            && let Some(have) = held.core.clone()
+            && have != ty
+        {
+            let Some(held) = PermissionInput::take(&mut self.seg.flow.perms, from) else {
+                return Err(self.tys.missing_permission(e.node));
+            };
+            let k = self.cast_deed(pat.node, held.name.clone(), &have, &ty)?;
+            self.seg.flow.perms.push(PermissionInput {
+                name: k,
+                core: Some(ty.clone()),
+                ..held
+            });
+        }
         // Put checks the written indices against the actual permission.
         let x = self.temp(c::Ty::Logical { ty: ty.clone() });
         let p = c::Place::Loc { x };
@@ -276,5 +293,235 @@ impl Body<'_> {
             }
         }
         Ok(())
+    }
+
+    /// `let x: R(j..) = y` for a record `y: R(i..)` at other indices
+    /// (`perm.index-eq`): each differing index proved equal, by a hole for
+    /// the search, and the record rebuilt at the written indices, a deed
+    /// field whose type moves along them by `cast`. A record whose fields
+    /// do not mention an index is still only retyped when it is proved.
+    pub(super) fn reindex_record(
+        &mut self,
+        pat: &t::Pat,
+        e: &t::Expr,
+        have: &c::Ty,
+        want: &c::Ty,
+    ) -> R<c::RVal> {
+        let node = pat.node;
+        let (
+            c::Ty::Named {
+                name: a,
+                args: ha,
+                indices: hi,
+            },
+            c::Ty::Named {
+                name: b,
+                args: wa,
+                indices: wi,
+            },
+        ) = (have, want)
+        else {
+            return Err(self.tys.mismatched_permission(node));
+        };
+        if a != b || ha != wa || hi.len() != wi.len() {
+            return Err(self.tys.mismatched_permission(node));
+        }
+        if steps::read_local(e).is_none() {
+            return unsupported(e.node, "re-indexing a record other than a local");
+        }
+        let t::Ty::Adt {
+            indices: written, ..
+        } = self.tys.d.ty(pat.ty)
+        else {
+            return unsupported(node, "a permission record without a declared type");
+        };
+        let written = written.clone();
+        for ((&h, &w), &term) in hi.iter().zip(wi).zip(&written) {
+            if h == w {
+                continue;
+            }
+            let ty = self.tys.logical_type(node, self.tys.d.term(term).ty)?;
+            let prop = c::tree::eq(ty, c::tree::tree(self.st, h), c::tree::tree(self.st, w));
+            let id = self.next_id;
+            self.next_id += 1;
+            let x = self.fresh("index");
+            self.let_fact(x.clone(), &prop, &c::TmTree::Hole { id });
+            self.scoped_facts.push(x);
+        }
+        let p = self.place(e)?;
+        let Some(snapshot) = self.place_snapshot(&p) else {
+            return unsupported(node, "a record without a snapshot");
+        };
+        let from = self.fields_of(have)?;
+        let to = self.fields_of(want)?;
+        // The logical fields are read before the record is opened, as
+        // `destruct_record` reads them.
+        let mut siblings = self.tys.field_terms(node, e.ty)?;
+        let mut values = vec![];
+        for (f, ty) in &from {
+            let field = c::TmTree::Field {
+                t: Box::new(snapshot.clone()),
+                f: f.clone(),
+            };
+            let value = match ty {
+                c::Ty::Logical {
+                    ty: c::LogicalTy::Perm { .. } | c::LogicalTy::Root { .. },
+                } => None,
+                c::Ty::Logical { ty } => {
+                    let ty = steps::subst_logical(self.st, ty, &siblings);
+                    let x = self.fresh(f);
+                    let value = self.id(&field);
+                    self.push(Frame::LetE {
+                        x: x.clone(),
+                        ty,
+                        value,
+                    });
+                    let var = c::TmTree::Var { x };
+                    siblings.push((f.clone(), var.clone()));
+                    Some(var)
+                }
+                _ => {
+                    siblings.push((f.clone(), field));
+                    None
+                }
+            };
+            values.push(value);
+        }
+        self.open_product(&Col {
+            place: p.clone(),
+            by_value: true,
+            ty: e.ty,
+            pat,
+            known: None,
+            copied: false,
+        })?;
+        let x = self.temp(want.clone());
+        let out = c::Place::Loc { x };
+        self.push(Frame::Unpack { p: out.clone() });
+        for (((f, h), (_, w)), value) in from.into_iter().zip(to).zip(values) {
+            let src = c::Place::Field {
+                p: Box::new(p.clone()),
+                f: f.clone(),
+            };
+            let dst = c::Place::Field {
+                p: Box::new(out.clone()),
+                f: f.clone(),
+            };
+            match (h, w) {
+                (
+                    c::Ty::Logical {
+                        ty: h @ (c::LogicalTy::Perm { .. } | c::LogicalTy::Root { .. }),
+                    },
+                    c::Ty::Logical { ty: w },
+                ) => {
+                    let h = steps::subst_logical(self.st, &h, &siblings);
+                    let w = steps::subst_logical(self.st, &w, &siblings);
+                    self.moved(node, &src)?;
+                    let mut k = self.fresh(&f);
+                    self.push(Frame::Take {
+                        p: src,
+                        k: k.clone(),
+                    });
+                    if h != w {
+                        k = self.cast_deed(node, k, &h, &w)?;
+                    }
+                    self.push(Frame::Put { p: dst, k });
+                }
+                (c::Ty::Logical { .. }, _) => {
+                    let Some(value) = value else {
+                        return unsupported(node, "a logical field without a value");
+                    };
+                    let value = self.id(&value);
+                    self.write_at(node, dst, c::RVal::Term { value });
+                }
+                (ty, _) => {
+                    let o = if self.copy(&ty) {
+                        c::Operand::Copy { p: src }
+                    } else {
+                        self.moved(node, &src)?;
+                        c::Operand::Move { p: src }
+                    };
+                    self.write_at(node, dst, c::RVal::Use { o });
+                }
+            }
+        }
+        self.push(Frame::Pack { p: out.clone() });
+        Ok(c::RVal::Use {
+            o: c::Operand::Move { p: out },
+        })
+    }
+
+    /// `Deed::cast` of the deed `k` from `have` to `want`, which differ
+    /// only in asset and stake, its two equalities left to the search
+    /// (`perm.index-eq`, `elab.index-eq`): the name of the deed it gives.
+    /// Permissions of other types at other indices do not match.
+    pub(super) fn cast_deed(
+        &mut self,
+        node: t::NodeId,
+        k: String,
+        have: &c::LogicalTy,
+        want: &c::LogicalTy,
+    ) -> R<String> {
+        let (
+            c::LogicalTy::Perm {
+                name: a,
+                indices: hi,
+            },
+            c::LogicalTy::Perm {
+                name: b,
+                indices: wi,
+            },
+        ) = (have, want)
+        else {
+            return Err(self.tys.mismatched_permission(node));
+        };
+        if a != "Deed" || b != "Deed" || hi.len() != 4 || wi.len() != 4 || hi[..2] != wi[..2] {
+            return Err(self.tys.mismatched_permission(node));
+        }
+        if !self
+            .tys
+            .env
+            .steps
+            .values()
+            .any(|s| s.callee == "Deed::cast")
+        {
+            return unsupported(
+                node,
+                "a deed at other indices without the library's `Deed::cast`",
+            );
+        }
+        let mut largs = vec![c::LArg::Perm {
+            k,
+            mode: c::Mode::Val,
+        }];
+        for _ in 0..2 {
+            let id = self.next_id;
+            self.next_id += 1;
+            largs.push(c::LArg::Term {
+                t: self.id(&c::TmTree::Hole { id }),
+            });
+        }
+        let out = self.fresh("cast");
+        let f = c::Target {
+            callee: c::Callee::Fn {
+                g: "Deed::cast".into(),
+            },
+            // the charter's model and witness, then from and to
+            types: vec![],
+            indices: vec![hi[0], hi[1], hi[2], hi[3], wi[2], wi[3]],
+        };
+        let x = self.temp(c::Ty::Tuple { elems: vec![] });
+        self.write_at(
+            node,
+            c::Place::Loc { x },
+            c::RVal::Call {
+                f,
+                args: vec![],
+                largs,
+                binds: vec![out.clone()],
+                apart: vec![],
+            },
+        );
+        Ok(out)
     }
 }
