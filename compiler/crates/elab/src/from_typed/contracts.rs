@@ -7,7 +7,6 @@ use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Pattern {
-    slot: usize,
     name: String,
     indices: Vec<c::TmTree>,
 }
@@ -15,20 +14,57 @@ struct Pattern {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Contract {
     binders: Vec<String>,
-    needs: Vec<Pattern>,
-    gives: Vec<Pattern>,
+    needs: Vec<(usize, Pattern)>,
+    gives: Vec<(usize, Pattern)>,
+    result: Option<Pattern>,
 }
 
 #[derive(Default)]
 pub(super) struct Applied {
     pub needs: Vec<(usize, c::LogicalTy)>,
     pub gives: Vec<(usize, c::LogicalTy)>,
+    pub result: Option<c::LogicalTy>,
 }
 
 pub(super) fn indexed(env: &Env, d: &t::TypedDecl, ty: t::TyId) -> bool {
     matches!(d.ty(ty), t::Ty::Adt { path, indices, .. }
         if env.bound.get(d.path_of(*path)).is_some_and(|name| name == "Deed")
         || (env.perms.contains(d.path_of(*path)) && !indices.is_empty()))
+}
+
+impl Types<'_> {
+    /// A returned permission has indices determined by the callee. A
+    /// written binding constrains that result and cannot rename its asset.
+    pub(super) fn check_permission_binding(
+        &self,
+        st: &mut Store,
+        local: &t::LocalDecl,
+        actual: &c::LogicalTy,
+        scope: &mut logic::Scope<'_>,
+    ) -> R<()> {
+        if matches!(self.d.ty(local.ty), t::Ty::Adt { indices, .. } if !indices.is_empty()) {
+            let (written, perm) = self.entry_type(local.node, local.ty, scope)?;
+            if !perm || &written.core(st) != actual {
+                return Err(Unsupported {
+                    node: local.node,
+                    construct: "a permission binding with different indices",
+                    internal: false,
+                    diagnostic: Some(SourceError {
+                        file: self.d.file,
+                        code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                        message: SourceMessage::Plain("the returned permission does not match its binding"),
+                        help: "Check the permission type and its indices against the value returned by the call.".into(),
+                    }),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn permission_result(&self, f: &t::FnDecl) -> Option<t::TyId> {
+        (!f.attrs.erased && f.ret_mode == t::Mode::Val && indexed(self.env, self.d, f.ret))
+            .then_some(f.ret)
+    }
 }
 
 impl Contract {
@@ -39,7 +75,7 @@ impl Contract {
     pub(super) fn required_index(&self, name: &str) -> bool {
         self.needs
             .iter()
-            .any(|p| p.indices.iter().any(|i| i.any_var(&|x| x == name)))
+            .any(|(_, p)| p.indices.iter().any(|i| i.any_var(&|x| x == name)))
     }
 
     /// Only written arguments determine omitted logical parameters. Matching
@@ -52,11 +88,11 @@ impl Contract {
         held: &[PermissionInput],
         solved: &mut Vec<(String, Option<c::TmTree>)>,
     ) {
-        for p in &self.needs {
+        for (slot, p) in &self.needs {
             let Some(t::Entry::Perm {
                 explicit: Some(local),
                 ..
-            }) = needs.get(p.slot)
+            }) = needs.get(*slot)
             else {
                 continue;
             };
@@ -76,39 +112,31 @@ impl Contract {
     }
 
     pub(super) fn collect(env: &Env, d: &t::TypedDecl, f: &t::FnDecl) -> R<Option<Self>> {
+        let tys = Types::new(env, d);
+        let result = tys.permission_result(f);
         if f.attrs.erased
-            || !f
-                .needs
-                .iter()
-                .map(|n| n.ty)
-                .chain(f.gives.iter().map(|g| g.ty))
-                .any(|ty| indexed(env, d, ty))
+            || result.is_none()
+                && !f
+                    .needs
+                    .iter()
+                    .map(|n| n.ty)
+                    .chain(f.gives.iter().map(|g| g.ty))
+                    .any(|ty| indexed(env, d, ty))
         {
             return Ok(None);
         }
-        let tys = Types::new(env, d);
         let names = signature_names(f);
         let logical = contract_locals(d, f);
-        let patterns = |entries: Vec<t::TyId>| -> R<Vec<Pattern>> {
-            let mut result = vec![];
-            for (slot, ty) in entries.into_iter().enumerate() {
-                if !indexed(env, d, ty) {
-                    continue;
-                }
-                let mut scope = logic::Scope::new(&logical, &[], &names);
-                let (logic::Entry::Perm { name, indices }, true) =
-                    tys.entry_type(d.node, ty, &mut scope)?
-                else {
-                    return unsupported(d.node, "an indexed permission contract");
-                };
-                result.push(Pattern {
-                    slot,
-                    name,
-                    indices,
-                });
-            }
-            Ok(result)
+        let pattern = |ty| {
+            let mut scope = logic::Scope::new(&logical, &[], &names);
+            let (logic::Entry::Perm { name, indices }, true) =
+                tys.entry_type(d.node, ty, &mut scope)?
+            else {
+                return unsupported(d.node, "an indexed permission contract");
+            };
+            Ok(Pattern { name, indices })
         };
+        let slot = |(i, ty)| indexed(env, d, ty).then(|| pattern(ty).map(|p| (i, p)));
         let mut binders: Vec<_> = tys
             .generic_binders(d.node, &f.type_params)?
             .into_iter()
@@ -120,8 +148,21 @@ impl Contract {
         binders.extend(f.generic.iter().map(|(id, _)| names[id.0 as usize].clone()));
         Ok(Some(Self {
             binders,
-            needs: patterns(f.needs.iter().map(|n| n.ty).collect())?,
-            gives: patterns(f.gives.iter().map(|g| g.ty).collect())?,
+            needs: f
+                .needs
+                .iter()
+                .map(|n| n.ty)
+                .enumerate()
+                .filter_map(slot)
+                .collect::<R<_>>()?,
+            gives: f
+                .gives
+                .iter()
+                .map(|g| g.ty)
+                .enumerate()
+                .filter_map(slot)
+                .collect::<R<_>>()?,
+            result: result.map(pattern).transpose()?,
         }))
     }
 }
@@ -143,28 +184,20 @@ impl Body<'_> {
             return unsupported(node, "an incomplete permission substitution");
         }
         let subst: Vec<_> = contract.binders.iter().cloned().zip(args).collect();
-        let mut apply = |patterns: &[Pattern]| {
-            patterns
+        let mut apply = |p: &Pattern| c::LogicalTy::Perm {
+            name: p.name.clone(),
+            indices: p
+                .indices
                 .iter()
-                .map(|p| {
-                    let indices = p
-                        .indices
-                        .iter()
-                        .map(|i| instantiate_index(self.st, i, &subst))
-                        .collect();
-                    (
-                        p.slot,
-                        c::LogicalTy::Perm {
-                            name: p.name.clone(),
-                            indices,
-                        },
-                    )
-                })
-                .collect()
+                .map(|i| instantiate_index(self.st, i, &subst))
+                .collect(),
         };
+        let mut slots =
+            |patterns: &[(usize, Pattern)]| patterns.iter().map(|(i, p)| (*i, apply(p))).collect();
         Ok(Applied {
-            needs: apply(&contract.needs),
-            gives: apply(&contract.gives),
+            needs: slots(&contract.needs),
+            gives: slots(&contract.gives),
+            result: contract.result.as_ref().map(apply),
         })
     }
 }

@@ -34,7 +34,7 @@ impl Body<'_> {
             ..
         }) = PermissionInput::take(&mut self.seg.flow.perms, local)
         else {
-            return unsupported(e.node, "a permission not held at this point");
+            return Err(self.tys.missing_permission(e.node));
         };
         self.push(Frame::Put { p, k });
         Ok(ty)
@@ -61,12 +61,20 @@ impl Body<'_> {
         else {
             return unsupported(pat.node, "this permission binding");
         };
+        if matches!(e.kind, t::ExprKind::Call { .. }) {
+            let r = self.rval_with_result(e, Some(local))?;
+            if !self.ended() {
+                let x = self.temp(c::Ty::Tuple { elems: vec![] });
+                self.write_at(e.node, c::Place::Loc { x }, r);
+            }
+            return Ok(());
+        }
         if matches!(self.tys.d.ty(pat.ty), t::Ty::Adt { indices, .. } if indices.is_empty()) {
             // A move with no annotation is just a change of source name.
             let Some(held) = steps::read_local(e)
                 .and_then(|l| PermissionInput::take(&mut self.seg.flow.perms, l))
             else {
-                return unsupported(e.node, "a permission not held at this point");
+                return Err(self.tys.missing_permission(e.node));
             };
             self.seg.flow.perms.push(PermissionInput {
                 local,

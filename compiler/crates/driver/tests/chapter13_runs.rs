@@ -344,3 +344,14 @@ fn runtime_deeds_survive_calls_and_control_flow() {
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     }
 }
+
+#[test]
+fn an_erased_deed_result_preserves_the_callers_mutation() {
+    let source = include_str!("../../elab/tests/charter-laws.prvb").replace(
+        "fn main() -> u32 { 42 }",
+        include_str!("../../elab/tests/deed-runtime-return.prvb"),
+    );
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-deed-effect");
+    let failures = run_source("deed-result", &source, 42, &scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
