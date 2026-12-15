@@ -2043,7 +2043,6 @@ pub(super) fn derive(
         .or_else(|| bool_branch(k, st, l, goal))
         .or_else(|| double_negation(k, st, l, goal))
         .or_else(|| not_both(k, st, l, goal))
-        .or_else(|| unfolded(k, st, l, goal))
         .or_else(|| modus_ponens(k, st, l, goal))
         .or_else(|| rewrite(k, st, l, goal))
         .or_else(|| nat_difference(k, st, l, goal))
@@ -2556,7 +2555,14 @@ fn rewrite_within(
         let [ty, t, v] = args.as_slice() else {
             continue;
         };
-        if levels != [1] || occurs(t, v) || !occurs(t, goal) || closed(t) {
+        // A proof of P === Q is an ordinary proof value. Only a
+        // written rewrite may transport a proof along it (logic.eq.use).
+        if levels != [1]
+            || matches!(ty, c::TmTree::Sort { u: 0 })
+            || occurs(t, v)
+            || !occurs(t, goal)
+            || closed(t)
+        {
             continue;
         }
         let Some(body) = abstract_term(goal, t, 1) else {
@@ -2589,41 +2595,6 @@ fn rewrite_within(
             continue;
         };
         return Some(transport(ty, t, v, h, body, p));
-    }
-    None
-}
-
-/// The goal from an equation of propositions in scope, `h : P = Q` with
-/// `P` the goal up to conversion, and a derivation of `Q`: what `unfold!`
-/// of a call of a logic fn to `Prop` states (`logic.unfold`).
-fn unfolded(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    goal: &c::TmTree,
-) -> Option<c::TmTree> {
-    for (h, b) in facts(st, l) {
-        let Some(("Eq", levels, args)) = spine(&b) else {
-            continue;
-        };
-        let [ty, p, q] = args.as_slice() else {
-            continue;
-        };
-        if levels != [1] || !matches!(ty, c::TmTree::Sort { u: 0 }) || !same(k, st, l, p, goal) {
-            continue;
-        }
-        let q = beta_head((*q).clone());
-        // The equation is used once: its right side is derived without it.
-        let c::TmTree::Var { x } = &h else {
-            continue;
-        };
-        let rest: Vec<_> = l.iter().filter(|(y, _)| y != x).cloned().collect();
-        let Some(proof) = derive_t(k, st, &rest, &q.clone()) else {
-            continue;
-        };
-        // The motive's body is the proposition itself.
-        let body = c::TmTree::Bound { i: 1 };
-        return Some(transport(ty, p, &q, &h, body, proof));
     }
     None
 }
