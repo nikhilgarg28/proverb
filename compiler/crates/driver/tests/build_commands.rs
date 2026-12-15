@@ -6819,19 +6819,32 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
         w.run(&["check", "--loose", "--json", "example.prvb"])
     };
     let opt = include_str!("../../../../litmus/logic-hole/constructor-facts.accept.prvb");
-    let missing = check(opt);
-    assert_eq!(missing.status.code(), Some(1));
-    let diagnostic: Value = serde_json::from_slice(&missing.stdout).unwrap();
-    assert_eq!(diagnostic["code"], "P0225");
-    assert!(
-        diagnostic["message"]
-            .as_str()
-            .unwrap()
-            .contains("PartialEquiv")
-    );
-    success(check(
-        &opt.replace("enum Opt", "#[model(derive(PartialEquiv))] enum Opt"),
-    ));
+    // The written implementation has two independent obligations. Exercise
+    // each alone as well as together, without editing the decided source.
+    let check_requirements = |src: &str, expected: &[&str]| {
+        let out = check(src);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        let diagnostics = serde_json::Deserializer::from_slice(&out.stdout)
+            .into_iter::<Value>()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(diagnostics.len(), expected.len(), "{diagnostics:?}");
+        for requirement in expected {
+            assert!(
+                diagnostics.iter().any(|d| d["code"] == "P0225"
+                    && d["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains(requirement))),
+                "missing {requirement} in {diagnostics:?}"
+            );
+        }
+    };
+    let derive = |src: &str| src.replace("enum Opt", "#[model(derive(PartialEquiv))] enum Opt");
+    let bounded = opt.replace("?Discard + PartialEq", "PartialEq");
+    check_requirements(opt, &["PartialEquiv", "Discard"]);
+    check_requirements(&bounded, &["PartialEquiv"]);
+    check_requirements(&derive(opt), &["Discard"]);
+    success(check(&derive(&bounded)));
 
     let matched =
         include_str!("../../../../litmus/core-case-consume/generic-enum-matched.reject.prvb");
