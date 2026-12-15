@@ -3091,8 +3091,12 @@ def Program.implsOk (P : Program) : Chk Unit := do
                               generic := fs.generic.drop i.indices.length }
           -- Substitution selects conditional witnesses under the implementation's bounds.
           let Pi := { P with scope := i.typeParams ++ fs.typeParams }
-          let exp := substSig Pi (("Self", i.ty) :: t.params.zip i.args) t.lead msig
-            ((t.indices.map (·.1)).zip i.traitIndices)
+          -- The member's own type parameters are compared by position: the
+          -- function may name them differently.
+          let own : List (String × Ty) :=
+            (msig.typeParams.zip fs.typeParams).map fun e => (e.1.name, .param e.2.name)
+          let exp := substSig Pi ((("Self", i.ty) :: t.params.zip i.args) ++ own)
+            (t.lead ++ msig.typeParams) msig ((t.indices.map (·.1)).zip i.traitIndices)
           let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy Pi q.2.2)
           let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
             | .owned T => [(false, normTy Pi T)]

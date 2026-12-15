@@ -5159,7 +5159,13 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
             fs.generic.drain(..i.indices.len());
             let mut types = vec![("Self".to_string(), i.ty.clone())];
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
-            let lead = super::kernel::lead(st, t);
+            // The member's own type parameters are compared by position:
+            // the function may name them differently.
+            types.extend(msig.type_params.iter().zip(&fs.type_params).map(|(u, v)| {
+                (u.name.clone(), Ty::Param { name: v.name.clone() })
+            }));
+            let mut lead = super::kernel::lead(st, t);
+            lead.extend(msig.type_params.iter().cloned());
             // Substitution also selects conditional witnesses, so the
             // implementation's bounds must already be in scope here.
             let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
