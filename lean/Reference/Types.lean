@@ -471,27 +471,19 @@ def visibleFrom (w : World) (vis declFile useFile : Nat) : Bool :=
   vis == 3 || declFile == useFile ||
     (source.pkg == here.pkg && (vis == 2 || (vis == 1 && source.src.dirs == here.src.dirs)))
 
-/-- Comparison traits are the declarations of std::cmp, not any trait
-whose local spelling happens to be Eq or PartialOrd. Resolution preserves
-that identity through a `use` alias. -/
+/-- Compare resolved identities, including imports under an alias. -/
 def comparisonTraitName (w : World) (d : RDef) : Option String := do
   let .item key := d | none
   let (fi, n) ← w.locate key
-  let tf := w.files[fi]!
-  if !tf.standard || tf.path != "cmp/cmp.prvb" || tf.src.kind n != "TraitItem" then none else do
-    let token ← tf.src.child n "Ident"
-    let name := tf.src.text token
-    if ["PartialEq", "Eq", "PartialOrd", "Ord"].contains name then some name else none
+  if w.files[fi]!.src.kind n != "TraitItem" then none else
+    ["cmp.partial_eq", "cmp.eq", "cmp.partial_ord", "cmp.ord"].find?
+      (fun item => w.lang.get? item == some key)
 
 /-- Whether a name is the library's `Model`, the derive that generates a
 type (`gen.derive.args`). -/
 def isModelTrait (w : World) (d : RDef) : Bool := Id.run do
   let .item key := d | return false
-  let some (fi, n) := w.locate key | return false
-  let tf := w.files[fi]!
-  if !tf.standard || tf.path != "logical/mod.prvb" || tf.src.kind n != "TraitItem" then return false
-  let some token := tf.src.child n "Ident" | return false
-  return tf.src.text token == "Model"
+  return w.lang.get? "model" == some key
 
 /-- Logical value indices are not runtime type parameters. The reference's
 current `Ty` representation cannot compare their identities. -/
@@ -510,17 +502,6 @@ partial def hasLogicalIndices (w : World) : Ty → Bool
   | .equal a b => hasLogicalIndices w a || hasLogicalIndices w b
   | .fnPtr ps r _ => ps.any (hasLogicalIndices w) || hasLogicalIndices w r
   | _ => false
-
-/-- Only the declarations in the standard option/result modules receive
-the specified aggregate implementations. Aliases already resolve to their
-declaration keys; a user's same-spelled type receives no special behavior. -/
-def standardComparisonAggregate (w : World) (key : String) : Bool :=
-  match w.adts[key]? with
-  | none => false
-  | some a =>
-    let f := w.files[a.file]!
-    f.standard && ((f.path == "option/option.prvb" && a.name == "Option") ||
-      (f.path == "result/result.prvb" && a.name == "Result"))
 
 def keyOf (f : TFile) (node : Nat) : String := s!"{f.pkg}/{f.path}#{node}"
 

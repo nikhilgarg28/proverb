@@ -88,8 +88,8 @@ pub(super) fn expand(world: &mut World, done: usize) {
                         }
                     }
                     if world.is_model_relation(id)
-                        || world.is_std_item(id, "cmp", "PartialEq")
-                        || world.is_std_item(id, "cmp", "Eq")
+                        || world.is_lang(id, "cmp.partial_eq")
+                        || world.is_lang(id, "cmp.eq")
                     {
                         direct.push((world.item(id).name.as_str(), path.text(text)));
                         if b.child(K::DeriveArgs).is_none() {
