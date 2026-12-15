@@ -23,8 +23,8 @@ use proverb_store::terms::Store;
 type TT = super::TmTree;
 use super::kernel::{Inst, Kernel, final_name, lookup};
 use super::{
-    Arg, Const, FnResult, FnSig, LArg, LogicalTy, Mode, NeedsParam, Operand, Place, Program, RVal,
-    Stmt, Target, Tm, Ty, TyParam,
+    Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, NeedsParam, Operand, Place,
+    Program, RVal, Stmt, Target, Tm, Ty, TyParam,
 };
 
 use super::error::Cause;
@@ -262,7 +262,7 @@ fn arm_facts(
 
 /// The parameters that must be whole at a return, each with the name of its
 /// final content.
-fn mut_params(sig: &FnSig) -> Vec<(String, String)> {
+fn mut_params(sig: &FnSig) -> Vec<Listed> {
     let params = if sig.drop_def {
         sig.params.get(1..).unwrap_or(&[])
     } else {
@@ -271,7 +271,7 @@ fn mut_params(sig: &FnSig) -> Vec<(String, String)> {
     params
         .iter()
         .filter(|q| q.1.0 == Mode::Mut)
-        .map(|q| (q.0.clone(), final_name(&q.0)))
+        .map(|q| Listed::from((q.0.clone(), final_name(&q.0))))
         .collect()
 }
 
@@ -307,6 +307,9 @@ pub struct Checker<'k, 'p, 'x> {
     /// The common facts found for each join point that leaves them to
     /// elaboration, and their proofs at each jump (`elab.join.common`).
     splices: Vec<(u32, Vec<Tm>)>,
+    /// The values found for the listed variables of each such join point,
+    /// by the hole of its placeholder.
+    defines: Vec<(u32, Vec<(String, Tm)>)>,
     reads: BodyReads,
 }
 
@@ -356,18 +359,20 @@ struct BodyResult {
 }
 
 /// What filling found in one body (`elab.hole`): a term for each hole and
-/// current value, and the terms spliced where a join point leaves its
-/// common facts (`elab.join.common`): the facts for the parameter's hole,
-/// and at each jump's hole their proofs there.
+/// current value, and what is written where a join point leaves what its
+/// arrivals share (`elab.join.common`): the facts for the parameter's hole,
+/// at each jump's hole their proofs there, and by the parameter's hole the
+/// values that define listed variables.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BodyFills {
     pub terms: Vec<(u32, Tm)>,
     pub splices: Vec<(u32, Vec<Tm>)>,
+    pub defines: Vec<(u32, Vec<(String, Tm)>)>,
 }
 
 impl BodyFills {
     fn is_empty(&self) -> bool {
-        self.terms.is_empty() && self.splices.is_empty()
+        self.terms.is_empty() && self.splices.is_empty() && self.defines.is_empty()
     }
 
     fn terms_mut(&mut self) -> impl Iterator<Item = &mut Tm> {
@@ -375,6 +380,11 @@ impl BodyFills {
             .iter_mut()
             .map(|e| &mut e.1)
             .chain(self.splices.iter_mut().flat_map(|e| e.1.iter_mut()))
+            .chain(
+                self.defines
+                    .iter_mut()
+                    .flat_map(|e| e.1.iter_mut().map(|d| &mut d.1)),
+            )
     }
 }
 
@@ -423,18 +433,27 @@ pub trait Search: Sync {
         None
     }
 
-    /// The propositions every arrival at a join point knows, each with its
-    /// proof at each arrival, in the order of `join.edges`
-    /// (`elab.join.common`). The checker checks each proof at its jump and
-    /// that each proposition names only what is in scope after the join.
+    /// What every arrival at a join point knows (`elab.join.common`).
     fn common(
         &self,
         _context: SearchContext<'_, '_>,
         _st: &mut Store,
         _join: &CommonJoin<'_>,
-    ) -> Vec<(Tm, Vec<Tm>)> {
-        vec![]
+    ) -> Common {
+        Common::default()
     }
+}
+
+/// What every arrival at a join point knows (`elab.join.common`): the
+/// propositions, each with its proof at each arrival in the order of the
+/// join's edges, and the listed variables every arrival leaves one value,
+/// each with that value. The checker checks each proof at its jump, that
+/// each proposition and value names only what is in scope at the join, and
+/// that each arrival's content converts to the value.
+#[derive(Debug, Clone, Default)]
+pub struct Common {
+    pub facts: Vec<(Tm, Vec<Tm>)>,
+    pub defined: Vec<(String, Tm)>,
 }
 
 impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
@@ -447,6 +466,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             search: None,
             fills: vec![],
             splices: vec![],
+            defines: vec![],
             reads: BodyReads::default(),
         }
     }
@@ -509,7 +529,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     fn params_here(
         &mut self,
         s: &State,
-        listed: &[(String, String)],
+        listed: &[Listed],
         ps: &[(String, LogicalTy)],
     ) -> Chk<Vec<(String, LogicalTy)>> {
         let mut out = vec![];
@@ -517,14 +537,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             let (mine, rest): (Vec<_>, Vec<_>) =
                 a.holes(self.st).into_iter().partition(|(_, y)| {
                     y.as_ref()
-                        .is_some_and(|y| listed.iter().any(|(p, _)| p == y))
+                        .is_some_and(|y| listed.iter().any(|l| l.place == *y))
                 });
             let mut vs: Vec<(u32, Tm)> = mine
                 .into_iter()
                 .filter_map(|(i, y)| {
                     let y = y?;
-                    let (_, v) = listed.iter().find(|(p, _)| *p == y)?;
-                    Some((i, mk::var(self.st, v)))
+                    let l = listed.iter().find(|l| l.place == y)?;
+                    Some((i, mk::var(self.st, &l.var)))
                 })
                 .collect();
             self.fills.extend(vs.iter().cloned());
@@ -2126,13 +2146,22 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     /// `ListedWhole`.
-    fn listed_whole(s: &State, listed: &[(String, String)], mut inst: Inst) -> Chk<Inst> {
-        for (x, v) in listed {
+    fn listed_whole(&mut self, s: &State, listed: &[Listed], mut inst: Inst) -> Chk<Inst> {
+        for Listed { place: x, var: v, value } in listed {
             match s.lookup(x) {
                 Some(Local {
                     content: Content::Whole(t),
                     ..
-                }) => inst = inst.bind(v, *t),
+                }) => {
+                    if let Some(u) = value {
+                        need!(
+                            self.k.same(self.st, &s.logic, t, u),
+                            Rule::CheckJoin,
+                            "the content of {x} is not the value its variable is defined as"
+                        );
+                    }
+                    inst = inst.bind(v, *t)
+                }
                 _ => fail!(Rule::CheckJoin, "the place {x} is not whole"),
             }
         }
@@ -2161,11 +2190,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// The unlisted locals of two states that differ, when the two have the
     /// same unlisted locals in the same order with the same types and
     /// accesses.
-    fn differing(listed: &[(String, String)], s: &State, base: &State) -> Chk<Vec<String>> {
+    fn differing(listed: &[Listed], s: &State, base: &State) -> Chk<Vec<String>> {
         let unlisted = |st: &State| -> Vec<(String, Local)> {
             st.locals
                 .iter()
-                .filter(|e| !listed.iter().any(|l| l.0 == e.0))
+                .filter(|e| !listed.iter().any(|l| l.place == e.0))
                 .cloned()
                 .collect()
         };
@@ -2252,7 +2281,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// `Arrives`, with the unavailable locals computed.
     fn arrives(&mut self, s: &State, j: &str, sig: &JoinSig, args: &[LArg]) -> Chk<()> {
-        let inst = Self::listed_whole(s, &sig.listed, Inst::default())?;
+        let inst = self.listed_whole(s, &sig.listed, Inst::default())?;
         let (s2, edge) = match self.placeholder(&sig.params) {
             None => (self.jump_args(s.clone(), inst, args, &sig.params)?, None),
             Some((i, _)) => {
@@ -2269,13 +2298,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let (args, params) = (without(args, i), without(&sig.params, i));
                 let s2 = self.jump_args(s.clone(), inst, &args, &params)?;
                 let mut contents = vec![];
-                for (x, v) in &sig.listed {
+                for l in &sig.listed {
                     if let Some(Local {
                         content: Content::Whole(t),
                         ..
-                    }) = s.lookup(x)
+                    }) = s.lookup(&l.place)
                     {
-                        contents.push((*t, v.clone()));
+                        contents.push((*t, l.var.clone()));
                     }
                 }
                 let edge = Edge {
@@ -2348,23 +2377,27 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         })
     }
 
-    /// The join point's parameters, with the common facts of its arrivals
-    /// `jumps` written for its placeholder (`elab.join.common`): elaboration
-    /// finds them, each is checked to name only what is in scope after the
-    /// join and its proof at each jump against the facts there, and the
-    /// facts and proofs are recorded for the placeholder's holes.
+    /// The join point's listed places and parameters, with what its
+    /// arrivals `jumps` share written for its placeholder
+    /// (`elab.join.common`): elaboration finds the common facts and the
+    /// listed variables every arrival leaves one value. Each fact is checked
+    /// to name only what is in scope after the join and its proof at each
+    /// jump against the facts there; each value to name only what is in
+    /// scope at the join statement and to be what each jump's content
+    /// converts to. What is found is recorded for the placeholder's holes.
     fn common_params(
         &mut self,
         base: &State,
-        listed: &[(String, String)],
+        listed: &[Listed],
         params: &[(String, LogicalTy)],
         jumps: &[Jump],
-    ) -> Chk<Vec<(String, LogicalTy)>> {
+    ) -> Chk<(Vec<Listed>, Vec<(String, LogicalTy)>)> {
+        let unchanged = || Ok((listed.to_vec(), params.to_vec()));
         let Some((i, hole)) = self.placeholder(params) else {
-            return Ok(params.to_vec());
+            return unchanged();
         };
         let Some(search) = self.search else {
-            return Ok(params.to_vec());
+            return unchanged();
         };
         let name = &params[i].0;
         let mut edges = vec![];
@@ -2381,7 +2414,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let scope: crate::intern::FxSet<&str> = before
             .iter()
             .copied()
-            .chain(listed.iter().map(|e| e.1.as_str()))
+            .chain(listed.iter().map(|e| e.var.as_str()))
             .chain(
                 params
                     .iter()
@@ -2392,7 +2425,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             .collect();
         let visible = |x: &str| scope.contains(x);
         let found = if edges.is_empty() {
-            vec![]
+            Common::default()
         } else {
             let join = CommonJoin {
                 visible: &visible,
@@ -2419,9 +2452,34 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             search.common(context, self.st, &join)
         };
         let k = self.k;
+        let mut listed = listed.to_vec();
+        let mut defined = vec![];
+        for (v, t) in found.defined {
+            let Some(l) = listed.iter_mut().find(|l| l.var == v && l.value.is_none()) else {
+                fail!(Rule::ElabHole, "a value is found for {v}, which is not listed")
+            };
+            need!(
+                !t.any_var(self.st, &|x| !before.contains(x)),
+                Rule::ElabHole,
+                "the value found for {v} names what is not in scope at the join"
+            );
+            for edge in &edges {
+                let Some((u, _)) = edge.contents.iter().find(|e| e.1 == v) else {
+                    fail!(Rule::ElabHole, "an arrival leaves {v} no content")
+                };
+                need!(
+                    k.same(self.st, &edge.logic, u, &t),
+                    Rule::ElabHole,
+                    "the value found for {v} is not its content at every arrival"
+                );
+            }
+            l.value = Some(t);
+            defined.push((v, t));
+        }
+        self.define(hole, defined);
         let mut facts = vec![];
         let mut proofs: Vec<Vec<Tm>> = vec![vec![]; edges.len()];
-        for (p, ps) in found {
+        for (p, ps) in found.facts {
             need!(
                 ps.len() == edges.len() && !p.any_var(self.st, &|x| !visible(x)),
                 Rule::ElabHole,
@@ -2455,7 +2513,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .map(|(n, p)| (format!("{name}.{n}"), LogicalTy::Ty { r#type: *p })),
         );
         self.splice(hole, facts);
-        Ok(out)
+        Ok((listed, out))
     }
 
     /// Record what a hole is spliced with; a later finding for the same
@@ -2465,11 +2523,20 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         self.splices.push((hole, ts));
     }
 
+    /// Record the values found for a join point's listed variables, by its
+    /// placeholder's hole; a later finding replaces it, as for `splice`.
+    fn define(&mut self, hole: u32, vs: Vec<(String, Tm)>) {
+        self.defines.retain(|e| e.0 != hole);
+        if !vs.is_empty() {
+            self.defines.push((hole, vs));
+        }
+    }
+
     /// `Enters`.
     fn enters(
         &mut self,
         base: &State,
-        listed: &[(String, String)],
+        listed: &[Listed],
         params: &[(String, LogicalTy)],
         unavailable: &[String],
         moved: &[String],
@@ -2496,7 +2563,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
         need!(
             shaped.iter().all(|e| e.1.partly_moved()
-                && !listed.iter().any(|l| l.0 == e.0)
+                && !listed.iter().any(|l| l.place == e.0)
                 && !unavailable.contains(&e.0)
                 && base.lookup(&e.0).is_some()),
             Rule::CheckJoin,
@@ -2504,7 +2571,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         );
         let names: Vec<&String> = listed
             .iter()
-            .map(|e| &e.1)
+            .map(|e| &e.var)
             .chain(shape_vars.iter().map(|e| &e.0))
             .chain(params.iter().map(|e| &e.0))
             .collect();
@@ -2522,13 +2589,35 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             "a variable of the join point is not fresh"
         );
         let mut typed = vec![];
-        for (x, v) in listed {
-            match base.lookup(x) {
-                Some(l) => typed.push((v.clone(), k.snap(self.st, &l.ty))),
-                None => fail!(Rule::CheckJoin, "no local {x}"),
+        for Listed {
+            place: x,
+            var: v,
+            value,
+        } in listed
+        {
+            let Some(l) = base.lookup(x) else {
+                fail!(Rule::CheckJoin, "no local {x}")
+            };
+            let a = k.snap(self.st, &l.ty);
+            match value {
+                None => typed.push((v.clone(), a)),
+                Some(t) => {
+                    need!(
+                        k.has_type(self.st, &base.logic, t, &a),
+                        Rule::CheckJoin,
+                        "the value defining {v} is not of the type of {x} at the join point"
+                    );
+                    typed.push((
+                        v.clone(),
+                        LogicalTy::Defined {
+                            r#type: std::sync::Arc::new(a),
+                            value: *t,
+                        },
+                    ))
+                }
             }
         }
-        let is_listed = |x: &str| listed.iter().any(|e| e.0 == x);
+        let is_listed = |x: &str| listed.iter().any(|e| e.place == x);
         let is_reset = |x: &str| is_listed(x) || shaped.iter().any(|e| e.0 == x);
         need!(
             unavailable
@@ -2566,11 +2655,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             locals: base
                 .locals
                 .iter()
-                .map(|e| match lookup(listed, e.0.as_str()) {
-                    Some(v) => (
+                .map(|e| match listed.iter().find(|l| l.place == e.0) {
+                    Some(l) => (
                         e.0.clone(),
                         Local {
-                            content: Content::Whole(var(self.st, v)),
+                            content: Content::Whole(var(self.st, &l.var)),
                             ..e.1.clone()
                         },
                     ),
@@ -3385,7 +3474,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// The end of a function: what `return` and `return places` share.
     fn leaves(&mut self, sig: &FnSig, s: &State, inst0: Inst, gs: &[LArg]) -> Chk<()> {
-        let inst = Self::listed_whole(
+        let inst = self.listed_whole(
             s,
             &mut_params(sig),
             Inst {
@@ -4247,7 +4336,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let jumps = self.take_jumps(name);
                 let (u, moved, shaped) = Self::diffs_of(&jumps);
                 self.put_jumps(name, outer);
-                let params = &self.common_params(&s, listed, params, &jumps)?;
+                let (listed, params) = &self.common_params(&s, listed, params, &jumps)?;
                 let sb = self.enters(&s, listed, params, &u, &moved, &shaped)?;
                 self.check_stmt(sig, j, sb, body)
                     .map_err(|e| e.here().child(0))
@@ -4323,7 +4412,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 ue.extend(shaped_e.into_iter().map(|e| e.0));
                 self.put_jumps(l, outer_head);
                 self.put_jumps(&exit_name, outer_exit);
-                let exit_params = &self.common_params(&s, exit_listed, exit_params, &exits)?;
+                let (exit_listed, exit_params) =
+                    &self.common_params(&s, exit_listed, exit_params, &exits)?;
                 let sa = self.enters(&s, exit_listed, exit_params, &ue, &moved_e, &[])?;
                 self.check_stmt(sig, j, sa, rest)
                     .map_err(|e| e.here().child(1))
@@ -4811,6 +4901,7 @@ fn check_recorded<'k>(
         fills: BodyFills {
             terms: c.fills,
             splices: c.splices,
+            defines: c.defines,
         },
         reads: c.reads,
     })
@@ -6886,7 +6977,7 @@ fn named(p: &Program, fills: Answers) -> super::Fills {
         .map(|(slot, fills)| {
             // Only elaboration's programs leave common facts to find, and
             // they are filled in place (`check_and_fill`).
-            debug_assert!(fills.splices.is_empty());
+            debug_assert!(fills.splices.is_empty() && fills.defines.is_empty());
             (slot.name(p).to_owned(), fills.terms)
         })
         .collect()
@@ -6917,7 +7008,7 @@ fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers) {
             }
         };
         body.fill(st, &terms.terms);
-        body.splice(st, &terms.splices);
+        body.splice(st, &terms.splices, &terms.defines);
     }
 }
 

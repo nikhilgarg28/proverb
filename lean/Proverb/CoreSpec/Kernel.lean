@@ -2139,6 +2139,14 @@ def sameTerm (P : Program) (types : List Entry) (a b : KTerm) : Except String Un
       term := closeLam types (kapps (kc "Eq.refl" [u]) [A, a])
       type := closePi types (kapps (kc "Eq" [u]) [A, a, b]) }
 
+/-- Two logical terms the kernel converts to each other, given `L`
+(`core.check.join`). -/
+def sameIn (P : Program) (L : List (String × KTy)) (a b : KTm) : Except String Unit := do
+  if a == b then return
+  let L := scopeContext P ++ L
+  let (names, types) := telescope P.inductives L
+  sameTerm P types (← lower P.inductives L names [] a) (← lower P.inductives L names [] b)
+
 /-- Two logical types are equal (`core.check.call`, `core.check.step`):
 permission types of one name whose indices the kernel converts pairwise,
 and other types where the kernel converts one to the other. An equality
@@ -2267,6 +2275,7 @@ def logic (P : Program) : Logic KTm KTy where
   occursTm x t := t.anyVar (· == x)
   typeVarContext v bounds := scopeContext { P with scope := [{ name := v, bounds }] }
   conv L _ A B := accepted (convertible P L A B) = true
+  same L a b := accepted (sameIn P L a b) = true
   convTy _ _ T U := normTy P T == normTy P U
   const
     | .int v w s _ => intConst v w s
@@ -2729,6 +2738,7 @@ def decls (P : Program) : Decls KTm KTy where
 def oracle (P : Program) : Oracle KTm KTy where
   hasType L t A := accepted (check P L t A)
   conv L _ A B := accepted (convertible P L A B)
+  same L a b := accepted (sameIn P L a b)
   convTy _ _ T U := normTy P T == normTy P U
   implements T b := meets P T b
   copy := isCopy P

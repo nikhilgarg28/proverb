@@ -243,10 +243,12 @@ def rval : RVal KTm KTy → String
   | .replace p o => "replace(&mut " ++ place p ++ ", " ++ operand o ++ ")"
   | .anyMk t Cs ts o => ty t ++ "[" ++ commas (Cs.map ty) ++ "; " ++ commas (ts.map term) ++ "](" ++ operand o ++ ")"
 
-/-- `[x -> v, ..]`, nothing when nothing is listed. -/
-def listed : List (String × String) → String
+/-- `[x -> v, ..]`, with `x -> v := t` for a defined variable, nothing
+when nothing is listed. -/
+def listed : List (Listed KTm) → String
   | [] => ""
-  | xs => "[" ++ commas (xs.map fun (x, v) => x ++ " -> " ++ v) ++ "]"
+  | xs => "[" ++ commas (xs.map fun xv =>
+      xv.place ++ " -> " ++ xv.var ++ (match xv.value with | none => "" | some t => " := " ++ term t)) ++ "]"
 
 def params (ps : List (String × KTy)) : String :=
   "(" ++ commas (ps.map fun (y, A) => y ++ ": " ++ kty A) ++ ")"

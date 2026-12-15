@@ -323,6 +323,9 @@ structure Logic (Tm LT : Type) where
   primValue : Intrinsic → List (String × CTy Tm LT) → CTy Tm LT → List String → Option Tm
   /-- `A := t`: the type of a variable defined as `t` (`core.ctx`). -/
   defined : LT → Tm → LT
+  /-- Two terms the kernel converts to each other, given `L`
+  (`core.check.join`). -/
+  same : List (String × LT) → Tm → Tm → Prop := fun _ t u => t = u
   /-- `@(i < len)` (`core.check.element`). -/
   inBounds : Tm → Tm → LT
   /-- `@(lo <= hi && hi <= len)` -/
@@ -647,7 +650,7 @@ structure State (Tm LT : Type) where
 the plain locals that merge as unavailable (`core.check.join`,
 `core.check.loop`). -/
 structure JoinSig (Tm LT : Type) where
-  listed : List (String × String)
+  listed : List (Listed Tm)
   params : List (String × LT)
   base : State Tm LT
   unavailable : List String := []

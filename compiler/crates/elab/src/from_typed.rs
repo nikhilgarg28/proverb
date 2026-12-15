@@ -30,6 +30,12 @@ use proverb_typed as t;
 
 mod arrays;
 mod common;
+
+/// The places a join point lists, as the core writes them: none of their
+/// variables defined, which filling may do (`elab.join.common`).
+fn listed_core(ls: Vec<(String, String)>) -> Vec<c::Listed> {
+    ls.into_iter().map(c::Listed::from).collect()
+}
 mod contracts;
 mod fuel;
 mod holes;
@@ -4989,7 +4995,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 } => (
                     c::Stmt::Join {
                         j,
-                        listed,
+                        listed: listed_core(listed),
                         params,
                         body: rest,
                         rest: Box::new(r),
@@ -5008,10 +5014,10 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 } => (
                     c::Stmt::Loop {
                         l,
-                        listed,
+                        listed: listed_core(listed),
                         params,
                         inits,
-                        exit_listed,
+                        exit_listed: listed_core(exit_listed),
                         exit_params,
                         body: Box::new(b),
                         rest,
@@ -10821,7 +10827,7 @@ impl<'a> Body<'a> {
                 rest = (
                     c::Stmt::Join {
                         j: j.clone(),
-                        listed,
+                        listed: listed_core(listed),
                         params,
                         body: Box::new(body.0),
                         rest: Box::new(rest.0),
@@ -10959,7 +10965,7 @@ impl<'a> Body<'a> {
                 (
                     c::Stmt::Join {
                         j: je.clone(),
-                        listed,
+                        listed: listed_core(listed),
                         params,
                         body: Box::new(body.0),
                         rest: Box::new(chain.0),

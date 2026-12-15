@@ -7,7 +7,7 @@
 //! pass resolves later needs no change.
 
 use super::terms::{Terms, View};
-use super::{Arg, Callee, LArg, LogicalTy, Operand, Place, RVal, Stmt, Target, Tm, Ty};
+use super::{Arg, Callee, LArg, Listed, LogicalTy, Operand, Place, RVal, Stmt, Target, Tm, Ty};
 use proverb_store::terms::Store;
 
 /// What [`Stmt::map`] does to each term and to each parameter's logical
@@ -259,20 +259,29 @@ impl Stmt {
                     body
                 }
                 Stmt::Join {
-                    params, body, rest, ..
+                    listed,
+                    params,
+                    body,
+                    rest,
+                    ..
                 } => {
+                    listed_map(listed, m);
                     params_map(params, m);
                     body.map(m);
                     rest
                 }
                 Stmt::Loop {
+                    listed,
                     params,
+                    exit_listed,
                     exit_params,
                     inits,
                     body,
                     rest,
                     ..
                 } => {
+                    listed_map(listed, m);
+                    listed_map(exit_listed, m);
                     params_map(params, m);
                     params_map(exit_params, m);
                     largs(inits, m);
@@ -330,6 +339,12 @@ fn params_map(ps: &mut [(String, LogicalTy)], m: &mut dyn Map) {
     }
 }
 
+fn listed_map(ls: &mut [Listed], m: &mut dyn Map) {
+    for t in ls.iter_mut().filter_map(|l| l.value.as_mut()) {
+        *t = m.tm(*t);
+    }
+}
+
 impl Stmt {
     /// The statements written directly in this one: its continuation, a
     /// join point's or loop's body, and the arms of a `case`.
@@ -378,12 +393,14 @@ impl Stmt {
         }
     }
 
-    /// The common facts filling found written in (`elab.join.common`): a
-    /// join point's or loop exit's parameter whose type is a spliced hole
-    /// becomes one parameter for each fact, `x.n`, and a jump's argument
-    /// that is one becomes the proofs.
-    pub fn splice(&mut self, st: &Store, sp: &[(u32, Vec<Tm>)]) {
-        if sp.is_empty() {
+    /// What filling found that arrivals share, written in
+    /// (`elab.join.common`): a join point's or loop exit's parameter whose
+    /// type is a spliced hole becomes one parameter for each fact, `x.n`,
+    /// a jump's argument that is one becomes the proofs, and the join
+    /// point's listed variables are defined as the values found for it,
+    /// by the parameter's hole.
+    pub fn splice(&mut self, st: &Store, sp: &[(u32, Vec<Tm>)], defs: &[(u32, Vec<(String, Tm)>)]) {
+        if sp.is_empty() && defs.is_empty() {
             return;
         }
         let spliced = |t: Tm| match st.tm_view(t) {
@@ -414,9 +431,35 @@ impl Stmt {
                 })
                 .collect();
         };
+        let define = |ls: &mut Vec<Listed>, ps: &[(String, LogicalTy)]| {
+            let found = ps.iter().find_map(|(_, a)| match a {
+                LogicalTy::Ty { r#type } => match st.tm_view(*r#type) {
+                    View::Hole { id } => defs.iter().find(|e| e.0 == id),
+                    _ => None,
+                },
+                _ => None,
+            });
+            for (v, t) in found.map(|e| &e.1[..]).unwrap_or(&[]) {
+                if let Some(l) = ls.iter_mut().find(|l| l.var == *v) {
+                    l.value = Some(*t);
+                }
+            }
+        };
         self.each_mut(&mut |s| match s {
-            Stmt::Join { params: ps, .. } => params(ps),
-            Stmt::Loop { exit_params, .. } => params(exit_params),
+            Stmt::Join {
+                listed, params: ps, ..
+            } => {
+                define(listed, ps);
+                params(ps)
+            }
+            Stmt::Loop {
+                exit_listed,
+                exit_params,
+                ..
+            } => {
+                define(exit_listed, exit_params);
+                params(exit_params)
+            }
             Stmt::Jump { args: a, .. } | Stmt::Break { args: a, .. } => args(a),
             _ => {}
         });

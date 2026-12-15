@@ -16,6 +16,12 @@
 //! what is not in scope after the join (a branch's own locals, the guard
 //! of a `case`, a loop's own names) are not kept, nor is a fact whose
 //! source block ended on that path; permissions are not facts.
+//!
+//! A listed place that every arrival leaves the same value, written in
+//! terms in scope at the join statement (a primitive result named on one
+//! path read as its definition), keeps it: the join's variable for the
+//! place is defined as that value (`x -> v := t`), so what is known of
+//! the value before the join holds of the place after it.
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk};
@@ -86,6 +92,72 @@ pub(super) fn mark(st: &mut Store, body: &mut c::Stmt, next_id: &mut u32) {
 /// definition names earlier results, each at most this deep.
 const DEFINITION_DEPTH: usize = 8;
 
+/// The primitive results named on the path of arrival `e` only, each with
+/// its definition, but for those in `skip`.
+fn definitions(e: &c::check::CommonEdge<'_>, skip: &[(String, c::Tm)]) -> Vec<(String, c::Tm)> {
+    e.fresh
+        .iter()
+        .filter_map(|&i| match &e.logic[i] {
+            (x, c::LogicalTy::Defined { value, .. }) if !skip.iter().any(|r| r.0 == *x) => {
+                Some((x.clone(), *value))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// `t` with each of the results `defined` read as its definition.
+fn read_through(st: &mut Store, mut t: c::Tm, defined: &[(String, c::Tm)]) -> c::Tm {
+    for _ in 0..DEFINITION_DEPTH {
+        if !t.any_var(st, &|y| defined.iter().any(|d| d.0 == y)) {
+            break;
+        }
+        t = t.subst(st, defined);
+    }
+    t
+}
+
+/// The value arrival `e` leaves each listed place, by the variable naming
+/// it at the join, written in terms in scope at the join statement: `None`
+/// where it cannot be.
+fn edge_values(st: &mut Store, e: &c::check::CommonEdge<'_>) -> Vec<(String, Option<c::Tm>)> {
+    let defined = definitions(e, &[]);
+    let fresh: BTreeSet<&str> = e.fresh.iter().map(|&i| e.logic[i].0.as_str()).collect();
+    let before: BTreeSet<&str> = e
+        .logic
+        .iter()
+        .map(|x| x.0.as_str())
+        .filter(|x| !fresh.contains(x))
+        .collect();
+    e.contents
+        .iter()
+        .map(|(t, v)| {
+            let t = read_through(st, *t, &defined);
+            let ok = !t.any_var(st, &|y| !before.contains(y));
+            (v.clone(), ok.then_some(t))
+        })
+        .collect()
+}
+
+/// The listed variables every arrival leaves one value, each with it.
+fn common_values(st: &mut Store, join: &c::check::CommonJoin<'_>) -> Vec<(String, c::Tm)> {
+    let Some((first, others)) = join.edges.split_first() else {
+        return vec![];
+    };
+    let mut shared: Vec<(String, c::Tm)> = edge_values(st, first)
+        .into_iter()
+        .filter_map(|(v, t)| Some((v, t?)))
+        .collect();
+    for e in others {
+        if shared.is_empty() {
+            break;
+        }
+        let here = edge_values(st, e);
+        shared.retain(|(v, t)| here.iter().any(|(w, u)| w == v && *u == Some(*t)));
+    }
+    shared
+}
+
 /// The facts of one arrival, in the join's terms, each with its proof (the
 /// fact's own name there).
 /// Each also with its proposition as the arrival states it.
@@ -107,17 +179,7 @@ fn edge_facts(
             }
         }
     }
-    // a primitive result named on this path only, read as its definition
-    let defined: Vec<(String, c::Tm)> = e
-        .fresh
-        .iter()
-        .filter_map(|&i| match &e.logic[i] {
-            (x, c::LogicalTy::Defined { value, .. }) if !renamed.iter().any(|r| r.0 == *x) => {
-                Some((x.clone(), *value))
-            }
-            _ => None,
-        })
-        .collect();
+    let defined = definitions(e, &renamed);
     // a fact whose source block has ended on this path is not known there
     //, and an end marker is no fact
     let ended: BTreeSet<&str> = e
@@ -136,13 +198,7 @@ fn edge_facts(
         {
             continue;
         }
-        let mut p = *r#type;
-        for _ in 0..DEFINITION_DEPTH {
-            if !p.any_var(st, &|y| defined.iter().any(|d| d.0 == y)) {
-                break;
-            }
-            p = p.subst(st, &defined);
-        }
+        let p = read_through(st, *r#type, &defined);
         let p = p.subst(st, &renamed);
         if p.any_var(st, &|y| !visible(y)) {
             continue;
@@ -152,11 +208,25 @@ fn edge_facts(
     out
 }
 
-/// The facts every arrival knows, in the first arrival's order, each with
-/// its proof at each arrival (`elab.join.common`). A fact is kept only if
-/// it is a proposition: a logical variable of some type is not a fact. The
-/// first arrival's are checked to be: the rest must be the same term.
+/// What every arrival knows (`elab.join.common`): the listed variables
+/// every arrival leaves one value, and the facts, in the first arrival's
+/// order, each with its proof at each arrival.
 pub(super) fn common(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    join: &c::check::CommonJoin<'_>,
+) -> c::check::Common {
+    c::check::Common {
+        defined: common_values(st, join),
+        facts: common_facts(k, st, join),
+    }
+}
+
+/// The facts every arrival knows, in the first arrival's order, each with
+/// its proof at each arrival. A fact is kept only if it is a proposition:
+/// a logical variable of some type is not a fact. The first arrival's are
+/// checked to be: the rest must be the same term.
+fn common_facts(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     join: &c::check::CommonJoin<'_>,
