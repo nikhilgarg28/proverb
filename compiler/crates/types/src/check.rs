@@ -5343,7 +5343,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         "this expression is not a place",
                     ));
                 }
-                ty
+                // A declared model may change the carrier, as with
+                // Ref<k, Ref<j, u32>>. Resolve it before this operand
+                // sets the expected type of the other side of `===`.
+                if matches!(self.kind(ty), Kind::Adt(..)) && self.model_pending(ty) {
+                    self.model_projection(ty).unwrap_or(ty)
+                } else {
+                    ty
+                }
             }
             // `snap!(x)`: the snapshot of the place's value, a `Snap<T>`
             // (`logic.capture`)
