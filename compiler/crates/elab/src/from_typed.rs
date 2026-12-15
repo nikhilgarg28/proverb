@@ -584,7 +584,10 @@ impl Env {
             }
             match &d.kind {
                 t::DeclKind::Fn(f) => {
-                    if !f.needs.is_empty() || !f.gives.is_empty() {
+                    if !f.needs.is_empty()
+                        || !f.gives.is_empty()
+                        || matches!(d.ty(f.ret), t::Ty::Adt { indices, .. } if !indices.is_empty())
+                    {
                         inputs.contracts.insert(path, (d, f));
                     }
                     if f.attrs.lang.as_deref() == Some(ABORT) {
@@ -4055,6 +4058,16 @@ impl Types<'_> {
             sig_holes = s.holes.take().unwrap_or_default();
             gives.push((names[g.local.0 as usize].clone(), ty));
         }
+        // An owned permission result is an explicit final output, distinct
+        // from the written gives. Its runtime value is unit.
+        let permission_result = self.permission_result(f);
+        if let Some(ty) = permission_result {
+            let mut scope = logic::Scope::new(logical, params_only, names);
+            let (entry, true) = self.entry_type(node, ty, &mut scope)? else {
+                return unsupported(node, "a non-permission result in a permission slot");
+            };
+            gives.push(("$returned".into(), entry.core(st)));
+        }
         let sig = c::FnSig {
             type_params: self.ty_params(st, node, &f.type_params)?,
             generic,
@@ -4064,7 +4077,11 @@ impl Types<'_> {
             // (`core.check.accessor-def`)
             ret: match f.ret_mode {
                 t::Mode::Val => c::FnResult::Owned {
-                    ty: self.ty(st, node, f.ret)?,
+                    ty: if permission_result.is_some() {
+                        c::Ty::Tuple { elems: vec![] }
+                    } else {
+                        self.ty(st, node, f.ret)?
+                    },
                 },
                 _ if !f.ret_places.is_empty() => {
                     let t::Ty::Tuple(parts) = self.d.ty(f.ret).clone() else {
@@ -4857,7 +4874,11 @@ impl Types<'_> {
         if let Some(root) = self.root_of(ty) {
             return Err(self.missing_root(node, root, requested));
         }
-        Err(Unsupported {
+        Err(self.missing_permission(node))
+    }
+
+    fn missing_permission(&self, node: t::NodeId) -> Unsupported {
+        Unsupported {
             node,
             construct: "a missing permission",
             internal: false,
@@ -4867,7 +4888,7 @@ impl Types<'_> {
                 message: SourceMessage::Plain("no available permission matches the required type and passing mode"),
                 help: "Check the permission's indices and borrowing mode, or add the required permission to `needs`.".into(),
             }),
-        })
+        }
     }
 }
 
@@ -4958,6 +4979,7 @@ impl Arm {
 /// Where a value goes.
 #[derive(Clone)]
 enum Dest {
+    PermissionReturn,
     Discard,
     /// A proof produced by an expression with runtime control flow.
     Proof(t::LocalId),
@@ -5179,6 +5201,7 @@ struct Body<'a> {
     /// and its frozen index: what logic reads the alias as.
     elements: Vec<(c::Place, c::Operand, Element)>,
     /// Contract outputs in declaration order, including owned permissions.
+    permission_result: Option<t::TyId>,
     gives: &'a [t::Give],
     /// The entries written for the function's `gives` at the return being
     /// elaborated, `v # (p)` (`fn.contract.return`): each written proof
@@ -5493,6 +5516,7 @@ impl<'a> Body<'a> {
             open: BTreeMap::new(),
         };
         Ok(Body {
+            permission_result: tys.permission_result(f),
             st,
             tys,
             at,
@@ -5616,6 +5640,14 @@ impl<'a> Body<'a> {
 
     fn run(&mut self, b: &t::Block) -> R<Closed> {
         let tail = self.statements(b)?;
+        if self.permission_result.is_some() && !self.ended() {
+            if let Some(e) = &tail {
+                self.expr_into(e, Dest::PermissionReturn)?;
+            }
+            if !self.ended() {
+                return unsupported(b.node, "a missing permission return");
+            }
+        }
         if self.accessor && self.seg.tail.is_none() {
             match &tail {
                 Some(e) => self.expr_into(e, Dest::Yield)?,
@@ -7356,6 +7388,21 @@ impl<'a> Body<'a> {
             self.giving = Some(entries.clone());
             return self.expr_into(value, dest);
         }
+        if matches!(dest, Dest::PermissionReturn)
+            && let Some(local) = steps::read_local(e)
+            && let Some(ty) = self.permission_result
+        {
+            // Do not let implicit lookup substitute a different live token
+            // when the expression names a moved or borrowed permission.
+            let entries = self.giving.get_or_insert_with(Vec::new);
+            entries.resize_with(self.gives.len(), || t::Entry::Hole);
+            entries.push(t::Entry::Perm {
+                ty,
+                explicit: Some(local),
+                mode: t::Mode::Val,
+            });
+            return self.ret(c::Operand::Const { c: c::Const::Unit }, None);
+        }
         // the place an accessor yields, where it is not chosen by a branch
         if matches!(dest, Dest::Yield)
             && !matches!(
@@ -7528,6 +7575,9 @@ impl<'a> Body<'a> {
                 let i = self.loop_of(e.node, label)?;
                 self.continue_(i)?;
                 Ok(())
+            }
+            K::Return(Some(v)) if self.permission_result.is_some() => {
+                self.expr_into(v, Dest::PermissionReturn)
             }
             K::Return(Some(v)) if self.accessor => self.expr_into(v, Dest::Yield),
             K::Return(v) => {
@@ -7718,6 +7768,9 @@ impl<'a> Body<'a> {
                     return Ok(());
                 }
                 match dest {
+                    Dest::PermissionReturn => {
+                        return unsupported(e.node, "a computed permission return");
+                    }
                     Dest::Proof(_) => return unsupported(e.node, "a runtime value as evidence"),
                     Dest::Yield => return unsupported(e.node, "a value where a place is yielded"),
                     Dest::Place(p, at) => self.write_at(at, p, r),
@@ -9362,7 +9415,13 @@ impl<'a> Body<'a> {
     /// Only propositions may be left to proof search. A permission in
     /// `gives` consumes an owned binding even when the return omits `#`.
     fn return_entries(&mut self, mut entries: Vec<t::Entry>) -> R<Vec<c::LArg>> {
-        entries.resize_with(self.gives.len(), || t::Entry::Hole);
+        if self.permission_result.is_some() {
+            if entries.len() != self.gives.len() + 1 {
+                return unsupported(self.at, "a missing returned permission");
+            }
+        } else {
+            entries.resize_with(self.gives.len(), || t::Entry::Hole);
+        }
         for (entry, give) in entries.iter_mut().zip(self.gives) {
             if matches!(entry, t::Entry::Hole) && !matches!(self.tys.d.ty(give.ty), t::Ty::Proof(_))
             {
@@ -9486,6 +9545,10 @@ impl<'a> Body<'a> {
 
     /// The right-hand side that computes `e`.
     fn rval(&mut self, e: &t::Expr) -> R<c::RVal> {
+        self.rval_with_result(e, None)
+    }
+
+    fn rval_with_result(&mut self, e: &t::Expr, result: Option<t::LocalId>) -> R<c::RVal> {
         use t::ExprKind as K;
         Ok(match &e.kind {
             K::Lit(_) | K::Use { .. } | K::FnItem(_) => c::RVal::Use {
@@ -9616,6 +9679,29 @@ impl<'a> Body<'a> {
                         held.unnamed = self.locals[g.local.0 as usize].name == "_";
                         self.seg.flow.perms.push(held);
                     }
+                }
+                if let Some(local) = result {
+                    let Some(entry) = contract.result else {
+                        return unsupported(e.node, "a call with no known permission result");
+                    };
+                    let name = self.local(local);
+                    let binding = &self.locals[local.0 as usize];
+                    self.tys.check_permission_binding(
+                        self.st,
+                        binding,
+                        &entry,
+                        &mut logic::Scope::new(&self.contract, &[], &self.names),
+                    )?;
+                    self.seg.flow.perms.push(PermissionInput::owned(
+                        local,
+                        name.clone(),
+                        binding.ty,
+                        entry,
+                        self.level,
+                    ));
+                    binds.push(name);
+                } else if contract.result.is_some() {
+                    return unsupported(e.node, "an unbound permission result");
                 }
                 let apart = (0..apart_pairs(&args, &largs))
                     .map(|_| {

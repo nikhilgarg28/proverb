@@ -513,7 +513,7 @@ impl Call<'_, '_> {
                             ..
                         }) = held
                         else {
-                            return unsupported(a.node, "a deed the step does not hold");
+                            return Err(self.tys.missing_permission(a.node));
                         };
                         if let (
                             c::LogicalTy::Perm { indices: want, .. },
@@ -591,6 +591,12 @@ impl Call<'_, '_> {
             match (b, perm) {
                 (Some(l), true) => {
                     let local = &self.locals[l.0 as usize];
+                    self.tys.check_permission_binding(
+                        self.st,
+                        local,
+                        &ty,
+                        &mut logic::Scope::new(self.logical, &[], self.names),
+                    )?;
                     let mut held =
                         PermissionInput::owned(*l, name.clone(), local.ty, ty, self.level);
                     held.unnamed = local.name == "_";
