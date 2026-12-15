@@ -7,9 +7,12 @@
 
 ## Goal
 
-Reconcile two decided examples with the later owner decisions in a
-design PR. Keep the build gate explicit about the discrepancy until the
-owner authorizes the fixture changes.
+Use the [twelve owner decisions](m1-owner-decisions.md) to reconcile
+the fixtures and implementation. Earlier ledger rows describe the verdicts
+at each checkpoint. In particular, decisions 1, 4 and 5 supersede the
+provisional acceptances in M1-38 through M1-40. Decisions 6 and 7 expand
+the scope of M1-113 and M1-18. Keep migration counts separate from
+unchanged acceptances.
 
 ## Owner review ledger
 
@@ -22,7 +25,7 @@ separately. Add new rows here and append dated changes to the log.
 | ID | Review item | What PR #242 does | Remaining review |
 |---|---|---|---|
 | M1-01 | [Owned Alive](alive-linearity.md). The old std declaration permitted discard despite P0311 and the legacy rejection. | 2dcacfd2 declares Alive linear and uses the general P0311 diagnostic. Three tests transfer through required trait methods. | **Decided.** New exit regressions passed in CI at 02c8ca05. Audit remaining consumers and align the chapter 10 listing separately. |
-| M1-02 | [Loop exits](#loop-exits). Chapter 5 and the later owner decision differ. | Reversed 5fb511b0. Only written loop contracts export facts. The original breakless example is a recorded P0312 gap. An explicit-contract variant exercises seven conditions. | **Open alignment.** Check the package rejection and reconcile the rule and both examples. |
+| M1-02 | [Loop exits](#loop-exits). Chapter 5 and the later owner decision differ. | Reversed 5fb511b0. Only written loop contracts export facts. The original breakless example is a recorded P0312 gap. An explicit-contract variant exercises seven conditions. | [Decision 11](m1-owner-decisions.md) governs both examples. |
 | M1-03 | [Generic enum match](#matching-a-generic-enum). A decided rejection predates the move decision. | dcd36a2d consumes all arms. The driver explicitly expects acceptance and tests P0310 on subsequent use. | Align the example in design. Check exact payload drop counts. |
 | M1-04 | [Permission selection](../design/rfcs/0003-fungible-contracts.md). Chapter 4 still requires uniqueness. | 5a1b894e follows chapter 18. Resolve the lifetime first, then prefer the newest available unnamed match before named matches. The old ambiguity example omits an index and still fails. | Align chapter 4 and the example's stated reason. |
 | M1-05 | [Arithmetic guarantees](assurance-arithmetic.md). Two legacy positives depend on missing overflow evidence. | The driver previously added a guarantee in memory for a second check. Removed that substitution. Require exactly the two named gaps on untouched inputs, with P0312, line and width. | Review both contracts before changing decided inputs. |
@@ -30,9 +33,9 @@ separately. Add new rows here and append dated changes to the log.
 | M1-07 | A branch moves a value on one path. An older test expected rejection at the join. | 476bbbba follows RFC 0074, drops only the retained value and rejects a subsequent use. | Check the drop and use controls when retiring old tests. |
 | M1-08 | Wrong proposition versus missing proof. | The nested proof regression expects P0200 for supplied evidence of a different proposition. Missing evidence remains P0312. | Diagnostic distinction only. |
 | M1-09 | Written logical arguments were treated as inference holes. The old default-member fixture also kept the override. | Preserve the explicit index and reject a deed for another asset. Exercise an actual empty implementation as well as an override. | Verified in 36c06f3d. Both implementations erase and return 42 across all three backends. |
-| M1-10 | [Constructor facts](partial-equiv-constructor-facts.md). The example supplies runtime equality without model equivalence. | 9be68ff3 adapts PartialEquiv from #254 without ExactEquiv. The driver checks P0225 on the original and accepts a temporary copy with a model derive. | **Open decision.** Require a derive or a written relation for this example. |
-| M1-11 | [Borrowed patterns](borrowed-pattern-spelling.md). Chapter 31 uses an explicit star where the place rules omit it. | Retained ordinary place syntax and P0206 for dereferencing a scalar. Tried the four examples without stars in scratch files. Only the guard passed in that probe. | **Open decision.** Settle the spelling independently of slice and ownership support. |
-| M1-12 | [Source prelude](pow2-source-prelude.md). Proof examples use unqualified pow2, absent from the fixed source prelude. | Left the prelude and target discovery unchanged. Explicit targets and imports in scratch copies passed 28 positives and located all 18 negatives in the expected file. | **Open decision.** Choose imports or a prelude entry and align package roots separately. |
+| M1-10 | [Constructor facts](partial-equiv-constructor-facts.md). The example supplies runtime equality without model equivalence. | 9be68ff3 adapts PartialEquiv from #254 without ExactEquiv. The driver checks P0225 on the original and accepts a temporary copy with a model derive. | [Decision 8](m1-owner-decisions.md) settled. Fixture migration pending. |
+| M1-11 | [Borrowed patterns](borrowed-pattern-spelling.md). Chapter 31 uses an explicit star where the place rules omit it. | Retained ordinary place syntax and P0206 for dereferencing a scalar. Tried the four examples without stars in scratch files. Only the guard passed in that probe. | [Decision 9](m1-owner-decisions.md) settled. Fixture migration pending. |
+| M1-12 | [Source prelude](pow2-source-prelude.md). Proof examples use unqualified pow2, absent from the fixed source prelude. | Left the prelude and target discovery unchanged. Explicit targets and imports in scratch copies passed 28 positives and located all 18 negatives in the expected file. | [Decision 10](m1-owner-decisions.md) settled. Fixture migration pending. |
 | M1-13 | The new empty boolean case fixture expected a missing-arm error, but moved a Copy operand. | 2d745022 copies the boolean. The original target rule stays `core.check.case`. The generated example previously stopped at `core.check.move`. | Verify the Lean executable and both exports. |
 | M1-14 | The [use keyword package](../litmus-packages/rust-spellings/use-keyword.accept.json) expects acceptance, but adding two calls to one requires an overflow proof. | 4b662f6a checks P0312 at the addition. It gives one a result guarantee in a scratch package and requires the import to work. | Reconcile with the other arithmetic examples without making function bodies transparent. |
 | M1-15 | A mixed model capture fixture stopped after a frontend error, masking two flow errors. | 8fc9d3ba separates P0220 from the P0310 and P0303 flow checks. bd6b9519 tests malformed Nat arguments at their P0201 diagnostic and expects one owner mismatch instead of two. | Verify the split cases and code locations under CI. |
@@ -154,9 +157,11 @@ checks that boundary. [Chapter 5](../spec/05-logic.md) and
 [the single-file acceptance](../litmus/logic-facts/negated-condition-no-break.accept.prvb)
 still allow the negated condition to escape implicitly.
 
-Update chapter 5 and make the positive example export the exit fact.
-Retain a rejection at the use of the missing fact. Check the reason and
-location so an earlier failure cannot satisfy the rejection.
+First evaluate sharing ordinary join transport under decision 11. If it
+is practical, retain the breakless acceptance and make the negative case
+include a break without the shared fact. Otherwise use the explicit-contract
+positive and retain the original negative. In either case check the reason
+and location and retain the original bytes in the frozen corpus.
 
 ## Matching a generic enum
 
@@ -228,3 +233,8 @@ passing-mode error in a caller before checking the return. bd6b9519
 retired it after separating coverage for shared inputs, moves, promised
 outputs, pinned loans and unused ownership. The current changes still
 need a clean run.
+
+### 2026-12-15, PR #242, owner review of the migration
+
+The [owner review](m1-owner-decisions.md) settles the twelve decisions.
+The remaining work is implementation, diagnostics and regression coverage.
