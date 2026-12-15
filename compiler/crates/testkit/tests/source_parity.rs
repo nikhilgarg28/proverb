@@ -512,3 +512,82 @@ fn an_unsupported_supertrait_cannot_be_dropped() {
         panic!("{}", error.rendered);
     }
 }
+
+/// The old elaborator refused a runtime type in a logical signature
+/// (5ec2aa). Its model is available, subject to the original Copy bound.
+#[test]
+fn model_parameters_check_copy_and_preserve_the_value() {
+    let source = r#"
+logic fn f<T: Copy>(x: T) -> T { x }
+logic fn g(x: u32) -> @(f<u32>(x) === x) {
+    rewrite f<u32>(x) => x using prove!(f<u32>(x) === unfold!(f<u32>(x)));
+    _
+}
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    for (wrong, code) in [
+        (
+            source.replace("f<u32>(x) === x", "f<u32>(x) === 0"),
+            "P0312",
+        ),
+        (
+            "logic fn f<T:Copy>(x:T)->T { x }
+          struct R { x: u32 }
+          logic fn bad(x:R) -> R { f<R>(x) }"
+                .to_string(),
+            "P0225",
+        ),
+    ] {
+        let report = litmus::report(&wrong);
+        assert!(report.all().any(|e| e.code == code), "{wrong}");
+    }
+}
+
+/// af1aec used a logical default. A partial explicit argument list must
+/// use the default and the declaration must check its class.
+#[test]
+fn a_logical_default_is_checked_and_can_be_selected() {
+    let source = r#"
+logic fn keep<A: Logical + Copy, B: Logical + Copy = Nat>(value: B) -> B { value }
+logic fn chosen(x: Nat) -> Nat { keep<Nat>(x) }
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    for (replacement, code) in [("", "P0201"), (" = bool", "P0225")] {
+        let wrong = source.replace(" = Nat", replacement);
+        let report = litmus::report(&wrong);
+        assert!(report.front_end.iter().any(|e| e.code == code), "{wrong}");
+    }
+}
+
+/// In 471c47 the default calls through a wrapper that overrides the
+/// method. Re-entering the same wrapper with no base case is different.
+#[test]
+fn a_constructed_receiver_can_break_default_dispatch_recursion() {
+    let source = r#"
+        struct Wrap<T: ?Discard> { value: T }
+        trait Good {
+            logic fn law(n: Nat) -> @(n === n) { helper<Wrap<Self>>(n) }
+        }
+        impl<T: ?Discard> Good for Wrap<T> {
+            logic fn law(n: Nat) -> @(n === n) { _ }
+        }
+        logic fn helper<T: ?Discard + Good>(n: Nat) -> @(n === n) { T::law(n) }
+        struct B {}
+        impl Good for B {}
+        logic fn call(n: Nat) -> @(n === n) { <B as Good>::law(n) }
+    "#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let cycle = source.replace("{ _ }", "{ helper<Wrap<T>>(n) }");
+    let report = litmus::report(&cycle);
+    assert!(
+        report
+            .all()
+            .any(|e| e.message.contains("recursive") || e.message.contains("cycle"))
+    );
+}
