@@ -31,6 +31,49 @@ pub(super) fn indexed(env: &Env, d: &t::TypedDecl, ty: t::TyId) -> bool {
 }
 
 impl Contract {
+    pub(super) fn logical_names(&self, count: usize) -> Option<&[String]> {
+        Some(&self.binders[self.binders.len().checked_sub(count)?..])
+    }
+
+    pub(super) fn required_index(&self, name: &str) -> bool {
+        self.needs
+            .iter()
+            .any(|p| p.indices.iter().any(|i| i.any_var(&|x| x == name)))
+    }
+
+    /// Only written arguments determine omitted logical parameters. Matching
+    /// fills holes once. The regular argument pass then checks every slot
+    /// against the resulting substitution, including repeated indices.
+    pub(super) fn infer_written(
+        &self,
+        st: &Store,
+        needs: &[t::Entry],
+        held: &[PermissionInput],
+        solved: &mut Vec<(String, Option<c::TmTree>)>,
+    ) {
+        for p in &self.needs {
+            let Some(t::Entry::Perm {
+                explicit: Some(local),
+                ..
+            }) = needs.get(p.slot)
+            else {
+                continue;
+            };
+            let Some(c::LogicalTy::Perm { name, indices }) = held
+                .iter()
+                .find(|h| h.local == *local)
+                .and_then(|h| h.core.as_ref())
+            else {
+                continue;
+            };
+            if name == &p.name && indices.len() == p.indices.len() {
+                for (pattern, given) in p.indices.iter().zip(indices) {
+                    logic::first_order_match(pattern, &c::tree::tree(st, *given), solved);
+                }
+            }
+        }
+    }
+
     pub(super) fn collect(env: &Env, d: &t::TypedDecl, f: &t::FnDecl) -> R<Option<Self>> {
         if f.attrs.erased
             || !f

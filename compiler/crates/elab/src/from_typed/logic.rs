@@ -3435,6 +3435,13 @@ impl Types<'_> {
                 let (width, signed) = self.int(*i);
                 t_::int_model_of(width, signed, at)
             }
+            // A declared logical data type already denotes its model.
+            // This includes a concrete charter in an erased signature.
+            t::Ty::Adt { path, .. }
+                if self.env.logical_adts.contains_key(self.d.path_of(*path)) =>
+            {
+                at
+            }
             t::Ty::Bool => at,
             t::Ty::Char => t_::char_model(at),
             // a logic fn's own type parameter is a logical type, its own

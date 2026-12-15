@@ -5733,7 +5733,7 @@ impl<'a> Body<'a> {
         if self.tys.d.ty(e.ty) == &t::Ty::Never {
             return unsupported(e.node, "an accessor that does not return");
         }
-        let indices = self.call_indices(e.node, callee, args)?;
+        let indices = self.call_indices(e.node, callee, args, needs)?;
         let contract = self.applied_contract(e.node, callee, &indices)?;
         let f = self.target_at(e.node, callee, indices)?;
         let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
@@ -8867,6 +8867,7 @@ impl<'a> Body<'a> {
         node: t::NodeId,
         callee: &t::Callee,
         args: &[t::Expr],
+        needs: &[t::Entry],
     ) -> R<Vec<c::TmTree>> {
         if !callee
             .logical
@@ -8876,8 +8877,17 @@ impl<'a> Body<'a> {
             return self.indices(callee);
         }
         let path = self.tys.path(callee.item);
-        let Some((generics, props)) = self.tys.proof_patterns(&path) else {
-            return unsupported(node, "a generic logical argument left to infer");
+        let contract = self
+            .tys
+            .env
+            .indexed_contracts
+            .get(self.tys.d.path_of(callee.item));
+        let (generics, props): (&[String], &[c::TmTree]) = match self.tys.proof_patterns(&path) {
+            Some((names, props)) => (names, props),
+            None => match contract.and_then(|c| c.logical_names(callee.logical.len())) {
+                Some(names) => (names, &[]),
+                None => return unsupported(node, "a generic logical argument left to infer"),
+            },
         };
         let mut solved: Vec<(String, Option<c::TmTree>)> = vec![];
         for (g, a) in generics.iter().zip(&callee.logical) {
@@ -8900,10 +8910,24 @@ impl<'a> Body<'a> {
                 logic::first_order_match(pattern, &r#type, &mut solved);
             }
         }
+        if let Some(contract) = contract {
+            contract.infer_written(self.st, needs, &self.seg.flow.perms, &mut solved);
+        }
         solved
             .into_iter()
-            .map(|(_, t)| match t {
+            .map(|(name, t)| match t {
                 Some(t) => Ok(t),
+                None if contract.is_some_and(|c| c.required_index(&name)) => Err(Unsupported {
+                    node,
+                    construct: "an undetermined permission index",
+                    internal: false,
+                    diagnostic: Some(SourceError {
+                        file: self.tys.d.file,
+                        code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                        message: SourceMessage::Plain("the call does not determine the required permission's logical index"),
+                        help: "Write the logical argument explicitly or pass a deed that determines it.".into(),
+                    }),
+                }),
                 None => unsupported(
                     node,
                     "a generic logical argument this call does not determine",
@@ -9544,7 +9568,7 @@ impl<'a> Body<'a> {
                 args,
                 needs,
             } => {
-                let indices = self.call_indices(e.node, callee, args)?;
+                let indices = self.call_indices(e.node, callee, args, needs)?;
                 let contract = self.applied_contract(e.node, callee, &indices)?;
                 let f = self.target_at(e.node, callee, indices)?;
                 // proof arguments first, as the callee's `needs` entries
