@@ -205,3 +205,31 @@ fn a_header_contract_still_needs_an_executable_binding() {
         );
     }
 }
+
+#[test]
+fn a_returned_deed_needs_evidence_for_its_updated_stake() {
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-migration");
+    let (_, stage, _, source) = include_str!("../../testkit/tests/parity/inputs.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
+        .find(|(id, ..)| id == "ac78a35ce8db834639b8")
+        .unwrap();
+    assert_eq!(stage, "ok");
+    let failures = run_source("updated-stake", &source, 42, &scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+
+    // The runtime entry is unchanged. The unused generic helper must still
+    // justify the returned stake, even though its proof will erase.
+    let wrong = source.replace("(revised, proof)", "(revised, left_valid)");
+    assert_ne!(wrong, source);
+    let dir = scratch.join("stale-stake");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.prvb"), wrong).unwrap();
+    let output = proverb(&dir, &["check", "--loose", "."]);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{error}");
+    assert!(
+        error.contains("P0312") && error.contains("through_operations"),
+        "{error}"
+    );
+}

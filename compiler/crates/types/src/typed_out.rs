@@ -1814,14 +1814,27 @@ impl<'a> Emit<'a> {
             .find_map(|child| self.unreachable_proof(child))
     }
 
+    /// Proof propositions live on expressions, not in the checker's bare
+    /// Proof kind. This applies recursively to products containing proofs.
+    fn needs_proposition(&self, ty: Ty) -> bool {
+        match self.view.kind(ty) {
+            Kind::Proof => true,
+            Kind::Tuple(parts) => self
+                .view
+                .list(parts)
+                .iter()
+                .any(|&part| self.needs_proposition(part)),
+            _ => false,
+        }
+    }
+
     fn block(&mut self, n: Node<'a>) -> R<t::Block> {
-        // a block that gives a proof has the type of its tail, which names
-        // the proposition
+        // The tail carries the propositions of any proof components.
         let proof = self
             .body
             .exprs
             .get(&n.index())
-            .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof);
+            .is_some_and(|&ty| self.needs_proposition(ty));
         let ty = if proof { None } else { Some(self.expr_ty(n)?) };
         let mut stmts = Vec::new();
         let mut tail = None;
@@ -3037,7 +3050,19 @@ impl<'a> Emit<'a> {
             }
             _ => return unsupported(n, format!("this expression ({:?})", n.kind())),
         };
-        let ty = self.expr_ty(n)?;
+        let ty = match &kind {
+            t::ExprKind::Tuple(parts)
+                if self
+                    .body
+                    .exprs
+                    .get(&n.index())
+                    .is_some_and(|&ty| self.needs_proposition(ty)) =>
+            {
+                self.intern(t::Ty::Tuple(parts.iter().map(|p| p.ty).collect()))
+            }
+            t::ExprKind::Block(b) => b.ty,
+            _ => self.expr_ty(n)?,
+        };
         let ty = self.coerced_whole(ty, &kind);
         Ok(self.node_expr(n, ty, kind))
     }
