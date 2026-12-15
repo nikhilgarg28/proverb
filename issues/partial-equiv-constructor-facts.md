@@ -1,7 +1,8 @@
 # Model equivalence in the constructor facts example
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** owner decision 8 on 2026-12-15 for PR #242
 - **Blocks:** acceptance of `litmus/logic-hole/constructor-facts.accept.prvb`
 - **Rules:** `gen.std`, `gen.std.logical`, `logic.eq.equiv`, `logic.hole.fact`
 
@@ -47,3 +48,9 @@ Discard and the implementation admits `T: ?Discard`. Even the argument
 `other: &Self` therefore names a type that need not be well formed.
 Align these bounds as part of any authorized fixture migration. Supplying
 model equivalence alone cannot make this signature valid.
+
+### 2026-12-15, PR #242, owner review of the migration
+
+Require explicit model equivalence. Add the model derive to the example
+and align the implementation bound with the declaration.
+See [decision 8](m1-owner-decisions.md).
