@@ -463,7 +463,22 @@ def binderCases : List TraitCase :=
       fns := [("pick", signature "b" "a" r selected)]
       bodies := [("pick", .ret (.copy (loc selected)) [.term (refl boolTy (v selected))])]
       sig := { ret := .owned .bool }, body := retBool true, expect }
-  [example_ "value" "b" "ok", example_ "result" "a" "core.check.trait"]
+  [example_ "value" "b" "ok", example_ "result" "a" "core.check.trait"] ++
+  -- A member's own type parameters are matched by position, not by name:
+  -- `fn keep<U, W>(x: U, y: &W) -> U` is met by `fn<V, X>(x: V, y: &X) -> V`
+  -- and not by `fn<V, X>(x: X, y: &V) -> X`, which names the same ones.
+  let generic (a b : String) (order : List String := [a, b]) : Sig :=
+    { typeParams := order.map fun n => { name := n }
+      params := [("x", .val, .param a), ("y", .shr, .param b)], ret := .owned (.param a) }
+  let keep : TraitDecl :=
+    { name := "Keep", interface := .lam (.sort 1) boolTy, members := [("keep", generic "U" "W")] }
+  let renamed (name : String) (sig : Sig) (expect : String) : TraitCase :=
+    { name, traits := [keep]
+      impls := [{ ty := pair, trait := "Keep", witness := star, members := [("keep", "pair_keep")] }]
+      fns := [("pair_keep", sig)], bodies := [("pair_keep", .ret (.move (loc "x")) [])]
+      sig := { ret := .owned .bool }, body := retBool true, expect }
+  [renamed "a member whose own type parameters are renamed" (generic "V" "X") "ok",
+    renamed "a member whose own type parameters are swapped" (generic "X" "V" ["V", "X"]) "core.check.trait"]
 
 /-- Generic implementations (`core.syntax.decls`, `core.check.trait`): an
 implementation's parameters are matched against the receiver, its bounds
