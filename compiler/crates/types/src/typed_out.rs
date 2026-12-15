@@ -1323,23 +1323,16 @@ impl<'a> Emit<'a> {
     }
 
     /// Lower the definition's written indices once in their own scope.
-    fn permission_ty(&mut self, at: Node<'_>, f: &FnSig, entry: Node<'a>) -> R<(t::Mode, t::TyId)> {
+    fn permission_ty(&mut self, at: Node<'a>, f: &FnSig, entry: Node<'a>) -> R<(t::Mode, t::TyId)> {
         let Some(e) = f.contract_tys.iter().find(|e| e.node == entry.index()) else {
             return unsupported(at, "a permission this stage did not type");
         };
         if matches!(self.view.kind(e.ty), Kind::Unknown | Kind::Error) {
             return unsupported(at, "a permission this stage did not type");
         }
-        let ty = self.ty(at, e.ty)?;
-        let written = entry
-            .child(K::RefType)
-            .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())))
-            .or_else(|| entry.child(K::PathType));
-        let ty = match written {
-            Some(w) => self.with_indices(w, ty)?,
-            None => ty,
-        };
-        Ok((mode(e.mode), ty))
+        // Use the same path as parameters. A compact permission type
+        // contains its carrier but omits the asset and stake terms.
+        Ok((mode(e.mode), self.written_ty(at, e.ty)?))
     }
 
     /// The opaque logical parameters (`k: Lifetime`) among `generics`, each
