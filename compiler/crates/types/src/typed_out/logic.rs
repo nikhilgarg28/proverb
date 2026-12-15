@@ -155,6 +155,18 @@ impl<'a> Emit<'a> {
             let elem = self.written_ty(written, elem)?;
             return Ok(self.intern(t::Ty::Array { elem, len }));
         }
+        // A proof in an arrow can mention an enclosing parameter. Its
+        // compact type has forgotten which one, just as for a tuple.
+        if syntax.kind() == K::ArrowType
+            && let Kind::Arrow(param, ret) = self.view.kind(ty)
+        {
+            let mut parts = syntax.children().filter(|c| c.kind().is_type_node());
+            if let (Some(a), Some(b)) = (parts.next(), parts.next()) {
+                let param = self.written_ty(a, param)?;
+                let ret = self.written_ty(b, ret)?;
+                return Ok(self.intern(t::Ty::Arrow { param, ret }));
+            }
+        }
         // a tuple's parts, each as written
         if syntax.kind() == K::TupleType
             && let Kind::Tuple(l) = self.view.kind(ty)
@@ -1026,13 +1038,14 @@ impl<'a> Emit<'a> {
             let Some(&id) = self.local_index.get(&l.decl) else {
                 return unsupported(n, "a name bound outside this declaration");
             };
-            // a proof local: its type, with its proposition, is declared
-            if self.view.kind(checked) == Kind::Proof {
+            // The declaration retains propositions erased from the
+            // compact type, including either side of a logical arrow.
+            if matches!(self.view.kind(checked), Kind::Proof | Kind::Arrow(..)) {
                 let ty = self.locals[id.0 as usize].ty;
                 return Ok(t::Expr {
                     node: t::NodeId(n.index()),
                     ty,
-                    role: t::Role::Proof,
+                    role: self.role(ty),
                     kind: t::ExprKind::Local(id),
                 });
             }

@@ -623,10 +623,7 @@ impl Types<'_> {
                 })
             }
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
-            t::Ty::Arrow { param, ret } => Ok(pi(
-                self.logical_type(node, *param)?,
-                super::holes::shift(&self.logical_type(node, *ret)?, 1),
-            )),
+            t::Ty::Arrow { .. } => self.arrow_component(node, ty, None),
             // `<a as I<..>>::N`: the variable Core gives the bound `a: I`
             // for it (`core.ty.assoc`).
             t::Ty::Assoc {
@@ -2401,6 +2398,28 @@ impl Types<'_> {
             .collect()
     }
 
+    /// Both sides of a source arrow refer to the surrounding scope.
+    /// The anonymous argument appears only in Core, so shift the range
+    /// once, after translating any propositions in that outer scope.
+    fn arrow_component(
+        &self,
+        node: t::NodeId,
+        ty: t::TyId,
+        mut scope: Option<&mut Scope>,
+    ) -> R<c::TmTree> {
+        match self.d.ty(ty) {
+            t::Ty::Arrow { param, ret } => Ok(pi(
+                self.arrow_component(node, *param, scope.as_deref_mut())?,
+                super::holes::shift(&self.arrow_component(node, *ret, scope)?, 1),
+            )),
+            t::Ty::Proof(p) => match scope {
+                Some(s) => self.term(self.d.term(*p), s),
+                None => unsupported(node, "a proof outside its declaration scope"),
+            },
+            _ => self.logical_type(node, ty),
+        }
+    }
+
     pub(super) fn entry_type(
         &self,
         node: t::NodeId,
@@ -2408,7 +2427,9 @@ impl Types<'_> {
         s: &mut Scope,
     ) -> R<(Entry, bool)> {
         match self.d.ty(ty) {
-            t::Ty::Proof(p) => Ok((Entry::Ty(self.term(self.d.term(*p), s)?), false)),
+            t::Ty::Proof(_) | t::Ty::Arrow { .. } => {
+                Ok((Entry::Ty(self.arrow_component(node, ty, Some(s))?), false))
+            }
             t::Ty::Tuple(parts) if t::is_evidence(&self.d.tys, ty) => {
                 let props = self.evidence_parts(node, parts, s)?;
                 Ok((Entry::Ty(conjunction(&props)), false))
@@ -5053,10 +5074,12 @@ impl Types<'_> {
             // a proof parameter's type is its proposition
             let d = self.under_all(&locals, &mut scope, |s| {
                 let result = match self.d.ty(l.ty) {
-                    t::Ty::Proof(_) => match self.entry_type(node, l.ty, s)? {
-                        (Entry::Ty(r#type), false) => Ok(r#type),
-                        _ => unsupported(node, "a logic fn taking a permission"),
-                    },
+                    t::Ty::Proof(_) | t::Ty::Arrow { .. } => {
+                        match self.entry_type(node, l.ty, s)? {
+                            (Entry::Ty(r#type), false) => Ok(r#type),
+                            _ => unsupported(node, "a logic fn taking a permission"),
+                        }
+                    }
                     // a run-time type's binder holds its model (`logic.capture`)
                     _ => self.model_type(node, l.ty),
                 };
@@ -5088,7 +5111,7 @@ impl Types<'_> {
         // proposition (a lemma), or a logical type.
         let mut return_openings = vec![];
         let ret = match self.d.ty(f.ret) {
-            t::Ty::Proof(_) => {
+            t::Ty::Proof(_) | t::Ty::Arrow { .. } => {
                 let mut scope = new_scope();
                 if !with_body && member.is_none() {
                     scope.width_predecessor = Some(t_::var(super::PRED));
