@@ -534,10 +534,10 @@ pub enum ImplRef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Callee {
     pub item: PathId,
-    /// Permission outputs by position in `gives`, at the types inferred
-    /// for this call. Even an unnamed output introduces a new local.
+    /// Permissions and explicitly bound step proofs by position in `gives`.
+    /// Even an unnamed permission output introduces a new local.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub permissions: Vec<(usize, Give)>,
+    pub outputs: Vec<(usize, Give)>,
     pub types: Vec<TyId>,
     pub logical: Vec<Expr>,
     /// One per bound of the callee and of its trait, in declaration order.

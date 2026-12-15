@@ -1288,3 +1288,17 @@ a direct return. A separate statement after the branches cannot use
 their anonymous guarantees. See M1-113 and the paired controls in
 `result_joins_transport_only_the_written_postcondition`. The manifest
 therefore records seven reviewed acceptances and 236 positive gaps.
+
+### 2026-12-15, PR #242, proof entries on erased permission steps
+
+M1-114 and M1-115 recover both original tests for proof requirements
+and proof outputs on erased steps. The five sources stopped at the
+signature and the two named variants stopped earlier in typed export.
+All seven are in the frozen corpus. The driver runs each unchanged.
+The source suite also checks the reason for rejecting invalid evidence,
+a false postcondition and a proof used outside its block.
+
+Reversing the declaration order and explicitly binding a proof by
+position are extra controls. Neither increases the parity count.
+Step postconditions use the existing Core obligations. No change to
+the Core language, Lean model or erasure rules was needed.

@@ -373,7 +373,7 @@ impl<'a> Emit<'a> {
             role: t::Role::Term,
             kind: t::ExprKind::Call {
                 callee: t::Callee {
-                    permissions: vec![],
+                    outputs: vec![],
                     item,
                     types: Vec::new(),
                     logical: Vec::new(),
@@ -417,7 +417,7 @@ impl<'a> Emit<'a> {
             role: self.role(elem),
             kind: t::ExprKind::Call {
                 callee: t::Callee {
-                    permissions: vec![],
+                    outputs: vec![],
                     item,
                     types: vec![elem],
                     logical: Vec::new(),
