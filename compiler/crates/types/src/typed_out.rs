@@ -44,6 +44,7 @@ pub enum SourceProblem {
     PermissionStepAsTerm,
     UnrestrictedLogicalCarrier,
     UndeterminedLifetime,
+    MissingRecordIndices,
 }
 
 impl Unsupported {
@@ -913,10 +914,78 @@ impl<'a> Emit<'a> {
                 _ => {}
             }
         }
+        if let t::ExprKind::Local(l) = kind {
+            let ty = self.locals[l.0 as usize].ty;
+            if matches!(&self.tys[ty.0 as usize], t::Ty::Adt { indices, .. } if !indices.is_empty())
+            {
+                return Ok(ty);
+            }
+        }
+        if let t::ExprKind::Call { callee, .. } = kind
+            && let Some(&ty) = self.body.exprs.get(&n.index())
+            && let Kind::Adt(item, _) = self.view.kind(ty)
+            && self
+                .sigs
+                .adts
+                .get(&item)
+                .is_some_and(|a| !a.indices.is_empty())
+        {
+            return self.indexed_result(n, ty, callee);
+        }
         match kind {
             t::ExprKind::Block(b) => Ok(b.ty),
             _ => self.expr_ty(n),
         }
+    }
+
+    /// The compact result omits value indices. Instantiate the declared
+    /// result at the call's logical arguments, by binder identity. Neither
+    /// the receiving binding nor the order of the input records determines
+    /// the result indices.
+    fn indexed_result(&mut self, n: Node<'a>, ty: Ty, callee: &t::Callee) -> R<t::TyId> {
+        let Some(call) = self.body.calls.get(&n.index()) else {
+            return unsupported(n, "an unresolved indexed result");
+        };
+        let sig = &self.sigs.fns[call.function.0 as usize];
+        let reader = crate::items::Reader::new(self.resolved);
+        let decl = reader.node(sig.file, sig.node);
+        let result = decl.child(K::Ret).and_then(|ret| {
+            let part = match ret.child(K::NamedRet) {
+                Some(named) => named.child(K::Param)?,
+                None => ret,
+            };
+            part.child(K::PathType)?.child(K::ValueArgs)
+        });
+        let Some(result) = result else {
+            return unsupported(n, "an indexed result without its declared arguments");
+        };
+        let id = self.ty(n, ty)?;
+        let t::Ty::Adt {
+            path,
+            args,
+            mut indices,
+        } = self.tys[id.0 as usize].clone()
+        else {
+            return unsupported(n, "an indexed result without its record type");
+        };
+        for arg in result.children().filter(|c| !c.is_token()) {
+            let slot = crate::items::index_binding(&reader, sig.file, arg).and_then(|binding| {
+                sig.generics
+                    .iter()
+                    .filter(|g| g.kind == GenericKind::Logical)
+                    .position(|g| g.decl == binding)
+            });
+            let Some(term) = slot.and_then(|i| callee.logical.get(i)) else {
+                return unsupported(n, "a computed record result index");
+            };
+            indices.push(t::TermId(self.terms.len() as u32));
+            self.terms.push(term.clone());
+        }
+        Ok(self.intern(t::Ty::Adt {
+            path,
+            args,
+            indices,
+        }))
     }
 
     /// The type checking found for an expression.
@@ -2125,13 +2194,31 @@ impl<'a> Emit<'a> {
         };
         // A written permission retains its indices. A binding without an
         // annotation gets them from the checked source of the permission.
-        if let Some(w) = written
-            && let Some(&raw) = self.body.pats.get(&pattern.index())
-            && matches!(self.view.kind(raw), Kind::Std(Std::Deed, _))
+        if let Some(&raw) = self.body.pats.get(&pattern.index())
             && let t::PatKind::Bind { local, .. } = pat.kind
         {
-            pat.ty = self.written_ty(w, raw)?;
-            self.locals[local.0 as usize].ty = pat.ty;
+            let indexed_record = matches!(self.view.kind(raw), Kind::Adt(item, _)
+                if self.sigs.adts.get(&item).is_some_and(|a| !a.indices.is_empty()));
+            if let Some(w) = written
+                && (indexed_record || matches!(self.view.kind(raw), Kind::Std(Std::Deed, _)))
+            {
+                pat.ty = self.written_ty(w, raw)?;
+                self.locals[local.0 as usize].ty = pat.ty;
+                // A literal is constructed at its expected type. A move
+                // or a call retains its own type for the equality check.
+                if indexed_record
+                    && let Some(value) = &mut init
+                    && matches!(value.kind, t::ExprKind::Struct { .. })
+                {
+                    value.ty = pat.ty;
+                }
+            } else if indexed_record
+                && let Some(value) = &init
+                && matches!(&self.tys[value.ty.0 as usize], t::Ty::Adt { indices, .. } if !indices.is_empty())
+            {
+                pat.ty = value.ty;
+                self.locals[local.0 as usize].ty = value.ty;
+            }
         }
         // The compact tuple type omits proof propositions and deed
         // indices. Preserve each written constraint on its own binding,

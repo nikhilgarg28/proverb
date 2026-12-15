@@ -188,6 +188,11 @@ fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::Typ
                     SourceMessage::Plain("a pure logic function needs Copy evidence for this logical type parameter"),
                     "This type could be a permission. Add a Copy bound if only copyable values are needed.",
                 ),
+                Some(SourceProblem::MissingRecordIndices) => (
+                    proverb_types::codes::WRONG_COUNT.0,
+                    SourceMessage::Plain("this record type requires logical indices"),
+                    "Write the index arguments in parentheses after the record type.",
+                ),
                 Some(SourceProblem::UndeterminedLifetime) => (
                     crate::codes::UNDETERMINED_NEED.0,
                     SourceMessage::Plain("the call does not determine which lifetime to borrow"),

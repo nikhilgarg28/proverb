@@ -191,8 +191,7 @@ impl<'a> Emit<'a> {
             return self.indexed_ty(syntax, path, vec![charter], vec![]);
         }
         let id = self.ty(syntax, ty)?;
-        if syntax.child(K::ValueArgs).is_some()
-            && let Kind::Adt(item, _) = self.view.kind(ty)
+        if let Kind::Adt(item, _) = self.view.kind(ty)
             && self
                 .sigs
                 .adts
@@ -204,6 +203,16 @@ impl<'a> Emit<'a> {
                 indices,
             } = self.tys[id.0 as usize].clone()
         {
+            if syntax.child(K::ValueArgs).is_none() {
+                if !matches!(self.def_of_path(syntax), Some(Def::Item(id)) if id == item) {
+                    return unsupported(syntax, "an indexed record behind an indirect type");
+                }
+                return Err(super::Unsupported {
+                    node: syntax.index(),
+                    what: "missing record indices".into(),
+                    problem: Some(super::SourceProblem::MissingRecordIndices),
+                });
+            }
             return self.indexed_ty(syntax, path, args, indices);
         }
         self.with_indices(syntax, id)
