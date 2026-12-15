@@ -37,9 +37,9 @@ fn programs() -> impl ExactSizeIterator<Item = (Store, String, Program)> {
     })
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Default)]
 struct Coverage {
-    unbound: usize,
+    missing: Vec<String>,
     eligible: usize,
     units: usize,
 }
@@ -93,7 +93,6 @@ fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<Sel
     let input = match Prepared::for_roots(interface, &options, &[main]) {
         Ok(input) => input,
         Err(PreparationError::MissingBinding(name)) => {
-            totals.unbound += 1;
             return Ok(Selection::Missing(name));
         }
         Err(e) => return Err(e.to_string()),
@@ -156,7 +155,7 @@ fn every_accepted_program_erases_to_verified_ir() {
     let count = cases.len();
     assert!(count >= 50, "only {count} programs");
     let mut failures = vec![];
-    let mut coverage = [Coverage::default(); 3];
+    let mut coverage: [Coverage; 3] = std::array::from_fn(|_| Coverage::default());
     use proverb_erase::chapter13::{Erasure, Specialization};
     for (mut st, name, program) in cases {
         let checked = Checked13::new(&mut st, &program).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -169,6 +168,9 @@ fn every_accepted_program_erases_to_verified_ir() {
                 let plan = Erasure::new(&checked, proverb_target::Target::LITTLE_64, policy)
                     .map_err(|e| e.to_string())?;
                 let eager = verify_units(plan.collect(1).map_err(|e| e.to_string())?, totals)?;
+                if let Selection::Missing(binding) = &eager {
+                    totals.missing.push(format!("{binding}\t{name}"));
+                }
                 if let Some(root) = plan.root("main") {
                     let projected = root.collect(2).map_err(|e| e.to_string())?;
                     let demand = verify_units(projected, &mut Coverage::default())?;
@@ -195,7 +197,7 @@ fn every_accepted_program_erases_to_verified_ir() {
             }
         }
     }
-    eprintln!("eligible programs and packed units by policy: {coverage:?}");
+
     assert!(
         failures.is_empty(),
         "{} failures across {} programs:\n{}",
@@ -205,12 +207,19 @@ fn every_accepted_program_erases_to_verified_ir() {
     );
     // Lower bounds keep a narrower eligibility check from silently
     // passing by qualifying fewer closures. New cases may add coverage.
-    for (totals, (closures, units)) in coverage.iter().zip([(302, 443), (302, 545), (302, 489)]) {
+    // A change from one missing host binding to another, or a new
+    // omission offset by a recovery, must be reviewed in every policy.
+    let expected: Vec<_> = include_str!("missing-bindings.tsv").lines().collect();
+    for (totals, (closures, units)) in coverage
+        .iter_mut()
+        .zip([(313, 454), (313, 556), (313, 500)])
+    {
+        totals.missing.sort();
+        assert_eq!(totals.missing, expected);
         assert!(
             totals.eligible >= closures && totals.units >= units && totals.units >= totals.eligible,
             "{totals:?}"
         );
-        assert!(totals.unbound <= 55, "{totals:?}");
     }
 }
 
