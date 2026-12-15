@@ -26,13 +26,42 @@ fn source_parity() {
         {
             eprintln!("{line} {cases} {result:?}");
         }
-        difference
+        let blocker = (stage == "ok")
+            .then(|| {
+                report
+                    .all()
+                    .next()
+                    .map(|e| (e.code.clone(), e.message.clone()))
+            })
+            .flatten();
+        (difference, blocker)
     });
+    // Each variant contributes only its first diagnostic. A primary
+    // test can have several blockers. The groups are for investigation,
+    // never grounds for changing a recorded outcome.
+    let mut groups = std::collections::BTreeMap::new();
+    for ((id, _, origins, _), (_, blocker)) in inputs.iter().zip(&results) {
+        if let Some(key) = blocker {
+            let (owners, ids) = groups
+                .entry(key)
+                .or_insert_with(|| (std::collections::BTreeSet::new(), Vec::new()));
+            owners.insert(origins.split(" | ").next().unwrap());
+            ids.push(id.as_str());
+        }
+    }
+    for ((code, message), (owners, ids)) in groups {
+        eprintln!(
+            "first diagnostic {code} {message:?} ({} tests, {} inputs) {}",
+            owners.len(),
+            ids.len(),
+            ids.join(" ")
+        );
+    }
     // One source may appear in several old tests. Assign it to its
     // first recorded origin so shared fixtures and generated variants
     // cannot inflate the number of passing tests.
     let mut by_test = std::collections::BTreeMap::new();
-    for ((_, stage, origins, _), difference) in inputs.iter().zip(&results) {
+    for ((_, stage, origins, _), (difference, _)) in inputs.iter().zip(&results) {
         if stage == "ok" {
             let primary = origins.split(" | ").next().unwrap();
             *by_test.entry(primary).or_insert(true) &= difference.is_none();
@@ -55,7 +84,10 @@ fn source_parity() {
     }
     let passed = by_test.values().filter(|ok| **ok).count();
     eprintln!("{passed}/426 primary tests accepted unchanged");
-    let observed = results.into_iter().flatten().collect::<Vec<_>>();
+    let observed = results
+        .into_iter()
+        .filter_map(|(difference, _)| difference)
+        .collect::<Vec<_>>();
     let mut changed = false;
     for line in expected.lines() {
         if !observed.iter().any(|entry| entry == line) {
