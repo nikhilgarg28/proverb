@@ -1610,17 +1610,6 @@ partial def nestedFunctions (f : SFile) (n : Nat) (inside : Bool := false) : Arr
     out := out ++ nestedFunctions f child (inside || f.kind child == "Block")
   return out
 
-/-- The item a declaration's `#[attr(Lang { item: ".." })]` names. -/
-def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
-  for a in f.nodes n do
-    if f.kind a != "Attr" then continue
-    let t := String.ofList ((f.text a).toList.filter (fun c => !c.isWhitespace))
-    let pre := "#[attr(Lang{item:\""
-    let post := "\"})]"
-    if t.startsWith pre && t.endsWith post then
-      return some ((t.drop pre.length).dropEnd post.length).toString
-  return none
-
 def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   let mut w : World := { files, pointerBits, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, localFns := {}, fnOf := {},
                          ifaces := {}, values := {}, kinds := {} }
@@ -1630,7 +1619,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   for tf in files do
     if !tf.standard then continue
     for n in tf.src.nodes 0 do
-      if let some item := langAttr tf.src n then
+      if let some item := tf.src.langAttr n then
         w := { w with lang := w.lang.insert item (keyOf tf n) }
   -- the kinds of declarations first, for reading types
   for fi in [0:files.size] do
