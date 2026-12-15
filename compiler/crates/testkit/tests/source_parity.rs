@@ -1858,3 +1858,38 @@ fn generic_record_packing_checks_both_deed_indices() {
         );
     }
 }
+
+/// A case arm's fact about the matched value (`core.check.case`) meets the
+/// source's facts, which observe its model: a known variant refutes every
+/// other arm, whether the variant was required, assigned or written out.
+/// An arm the facts do not refute still needs its proof (M1-200).
+#[test]
+fn a_known_variant_refutes_the_other_arms() {
+    let decl = "enum Slot<T> { Empty, Full(T) }\n";
+    let refuted = [
+        "fn f(p: Slot<u32>) -> u32 needs(@(p === Slot::Full(3))) { match p { Slot::Full(v) => v, Slot::Empty => unreachable(_) } }",
+        "fn f(p: Slot<u32>) -> u32 needs(@(match p { Slot::Full(_) => true, Slot::Empty => false })) { match p { Slot::Full(v) => v, Slot::Empty => unreachable(_) } }",
+        "fn f(n: u32) -> u32 { let p = Slot::Full(n); match p { Slot::Full(v) => v, Slot::Empty => unreachable(_) } }",
+        "fn f<T>(p: &mut Slot<T>, n: T) { p = Slot::Full(n); match &mut p { Slot::Full(_) => {}, Slot::Empty => unreachable(_) } }",
+    ];
+    for body in refuted {
+        let source = format!("{decl}{body}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}\n{}", error.rendered);
+        }
+    }
+    let open = [
+        "fn f(p: Slot<u32>) -> u32 { match p { Slot::Full(v) => v, Slot::Empty => unreachable(_) } }",
+        "fn f(p: Slot<u32>) -> u32 needs(@(p === Slot::Empty)) { match p { Slot::Full(v) => v, Slot::Empty => unreachable(_) } }",
+        "fn f(p: Slot<u32>) -> u32 needs(@(match p { Slot::Full(_) => false, Slot::Empty => true })) { match p { Slot::Full(v) => v, Slot::Empty => unreachable(_) } }",
+    ];
+    for body in open {
+        let source = format!("{decl}{body}");
+        let report = litmus::report(&source);
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted {source}"));
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
+    }
+}
