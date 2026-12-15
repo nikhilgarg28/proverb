@@ -4118,6 +4118,31 @@ impl Types<'_> {
             closed: vec![],
             held,
         };
+        // A runtime call assigns its owned slot to a place. Logical
+        // results must instead be bound by the call (core.syntax.functions).
+        // Catch an unsplit signature here, even when it has no callers.
+        if matches!(
+            &sig.ret,
+            c::FnResult::Owned {
+                ty: c::Ty::Logical {
+                    ty: c::LogicalTy::Ty { .. }
+                }
+            }
+        ) {
+            return Err(Unsupported {
+                node,
+                construct: "a logical value in the runtime result slot",
+                internal: false,
+                diagnostic: Some(SourceError {
+                    file: self.d.file,
+                    code: crate::codes::NOT_YET.0,
+                    message: SourceMessage::Plain(
+                        "returning a standalone logical value from a runtime function is not supported yet",
+                    ),
+                    help: "Use a logic function if the computation is entirely logical.".into(),
+                }),
+            });
+        }
         Ok((sig, sig_holes))
     }
 }
