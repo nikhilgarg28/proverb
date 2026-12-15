@@ -214,7 +214,7 @@ fn trait_contracts_are_checked_even_for_unused_implementations() {
         impl Value for Number { fn get(&self) -> (r: u32) gives(@(r === 43)) { 43 } }
         fn main() { }
     "#,
-        "does not have the signature of",
+        "the guarantee does not match the trait declaration",
     );
     accepted(
         r#"
