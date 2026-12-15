@@ -1338,9 +1338,22 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     -- Only checked pure terms can initialize logical fields. A permission
     -- still has to move from the permission context through put.
     need (!T.isLogical || ((p, r) matches (.field .., .term _))) (err "core.check.put" "a place of permission type is not assigned")
-    let (T', t, S1) ← rval K D O S T r
-    need (O.convTy S1.logic [] T' T) (err "core.check.assign" "the value has another type")
-    let S2 ← writes K D O S1 rp (.whole t)
+    let S2 ← match p, r, T with
+      | .field q f, .term _, .logical _ => do
+        let (rq, record, cq) ← place K D O S q
+        let .opened fs ob := cq | throw (err "core.check.construct" "the struct is not open")
+        need (canWrite K S rq) (err "core.check.hold" "the struct is held, or is not exclusive")
+        let some U := (D.fieldsOf record).bind (·.lookup f)
+          | throw (err "core.check.construct" "the struct has no such field")
+        let some expected := initFieldType K fs U
+          | throw (err "core.check.construct" "a field needed by the logical initializer is not whole")
+        let (actual, t, S1) ← rval K D O S expected r
+        writes K D O S1 rq
+          (.opened (fs.map fun e => if e.1 = f then (f, actual, .whole t) else e) ob)
+      | _, _, _ => do
+        let (T', t, S1) ← rval K D O S T r
+        need (O.convTy S1.logic [] T' T) (err "core.check.assign" "the value has another type")
+        writes K D O S1 rp (.whole t)
     inRest <| checkStmt sig J S2 s
   | .letE x A t s => do
     need (decide (x ∉ S.names)) (err "core.syntax.statements" s!"the name {x} is not fresh")
