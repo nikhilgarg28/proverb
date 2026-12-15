@@ -3910,6 +3910,7 @@ impl Types<'_> {
             // `abort` is Core's statement, not a primitive operation
             None => None,
             Some(item) if item == ABORT || item == UNREACHABLE => None,
+            Some(item) if item == "ref.deref" && f.attrs.trusted && f.body.is_none() => None,
             Some(item) => match intrinsic_of_lang_item(item) {
                 Some((i, ty))
                     if f.body.is_none()

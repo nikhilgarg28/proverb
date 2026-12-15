@@ -43,6 +43,7 @@ impl<k: Lifetime, T: Copy> Ref<k, T> {
 }
 
 impl<k: Lifetime, T: ?Discard> Ref<k, T> {
+    #[attr(Lang { item: "ref.deref" })]
     pub trusted "Read gives a shared place while the lifetime is alive"
     fn deref(self) -> (place: &T)
         needs(&Alive(k))
