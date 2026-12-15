@@ -658,13 +658,18 @@ fn a_constructed_receiver_can_break_default_dispatch_recursion() {
     if let Some(error) = litmus::report(source).all().next() {
         panic!("{}", error.rendered);
     }
-    let cycle = source.replace("{ _ }", "{ helper<Wrap<T>>(n) }");
-    let report = litmus::report(&cycle);
-    assert!(
-        report
-            .all()
-            .any(|e| e.message.contains("recursive") || e.message.contains("cycle"))
-    );
+    // A growing receiver never repeats a concrete instance, but the
+    // selected witness still depends on its own generic definition.
+    for receiver in ["Wrap<T>", "Wrap<Wrap<T>>"] {
+        let cycle = source.replace("{ _ }", &format!("{{ helper<{receiver}>(n) }}"));
+        let report = litmus::report(&cycle);
+        assert!(
+            report
+                .all()
+                .any(|e| e.message.contains("recursive") || e.message.contains("cycle")),
+            "{receiver}"
+        );
+    }
 }
 
 #[test]
@@ -1762,5 +1767,41 @@ fn independent_record_indices_survive_moves_and_borrows() {
         let bad = source.replace(&format!("{member}<7>"), &format!("{member}<8>"));
         assert_ne!(source, bad);
         expect_source_error(&bad, "P0200");
+    }
+}
+
+#[test]
+fn generic_record_packing_checks_both_deed_indices() {
+    let source = frozen_source("00c632e62fd81aadd095");
+    // The concrete empty stake and the generic dictionary projection
+    // agree. The opaque join has no such definitional equality.
+    if let Some(error) = litmus::report(&source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    for (index, bad) in [
+        (
+            "stake",
+            source.replace(
+                "Deed<R>(k, R::empty())",
+                "Deed<R>(k, R::join(R::empty(), R::empty()))",
+            ),
+        ),
+        (
+            "asset",
+            source.replace(
+                "let right: Right<Piece>(k)",
+                "let (j, other) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+             let right: Right<Piece>(j)",
+            ),
+        ),
+    ] {
+        let report = litmus::report(&bad);
+        let error = report.all().next().expect("accepted the wrong deed");
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
+        assert!(
+            error.rendered.contains(&format!("the {index} of `owned`")),
+            "{}",
+            error.rendered
+        );
     }
 }

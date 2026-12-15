@@ -1359,3 +1359,14 @@ index along a proof (e5091d) remain open. The generic charter variants
 The [owner decisions](m1-owner-decisions.md) supersede earlier judgments
 about intended acceptances. Retain all seven original review examples,
 including negative controls and separately counted migrations.
+
+### 2026-12-15, PR #242, handoff
+
+M1-123 and M1-124 add two shared pack cases (847 total), tests for
+different assets and stakes, two more original runtime inputs and a
+growing receiver. The two generic source probes now pass. 387c5d closes
+the last positive in its owner. The owner of 00c632 still has e5091d
+(proof transport). Check the full replay for additional differences.
+Keep the [owner decisions](m1-owner-decisions.md) distinct from completed
+implementation work. The seven historical Chapter 13 acceptances still
+include cases awaiting source migrations.
