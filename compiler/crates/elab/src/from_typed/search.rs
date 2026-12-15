@@ -1934,6 +1934,30 @@ fn fresh(l: &[(String, c::LogicalTy)], stems: &[&str]) -> usize {
     (l.len()..).find(|n| !taken(*n)).unwrap_or(l.len())
 }
 
+/// Core uses Pi both for implications and for quantified data. Even
+/// when the result ignores the binder, only a proof can be supplied by
+/// modus ponens (logic.hole.narrow). Check this in the original context.
+fn proof_domain(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    domain: &c::TmTree,
+) -> bool {
+    let sort = prop(st, &c::TmTree::Sort { u: 0 });
+    has_type(k, st, l, domain, &sort)
+}
+
+/// Contradiction rules can use a known premise, never a data witness.
+fn premise_fact(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    domain: &c::TmTree,
+) -> Option<c::TmTree> {
+    let proof = fact_t(k, st, l, domain)?;
+    proof_domain(k, st, l, domain).then_some(proof)
+}
+
 /// The name of a fact [`forward_step`] adds.
 const FORWARD: &str = "$forward";
 
@@ -1981,7 +2005,9 @@ fn forward_step(
         let Some(p) = premise else {
             continue;
         };
-        added.push((apps(h.clone(), [p]), q));
+        if proof_domain(k, st, l, domain) {
+            added.push((apps(h.clone(), [p]), q));
+        }
     }
     if added.is_empty() {
         return None;
@@ -2136,7 +2162,7 @@ fn modus_ponens(
             return None;
         };
         let q = super::holes::unshift(&body, 1)?;
-        if !same(k, st, l, &q, goal) {
+        if !same(k, st, l, &q, goal) || !proof_domain(k, st, l, &domain) {
             return None;
         }
         let mut root = &h;
@@ -4406,7 +4432,7 @@ fn refuted(
                 if !closed(&q) || decider(&q).is_none() {
                     continue;
                 }
-                let Some(a) = fact_t(k, st, l, domain) else {
+                let Some(a) = premise_fact(k, st, l, domain) else {
                     continue;
                 };
                 (apps(h, [a]), q)
@@ -4458,7 +4484,7 @@ fn absurd(
         let Some(p) = negation(&b) else {
             continue;
         };
-        let Some(proof) = fact_t(k, st, l, &p.clone()) else {
+        let Some(proof) = premise_fact(k, st, l, p) else {
             continue;
         };
         let falsity = c::tree::app(n, proof);
