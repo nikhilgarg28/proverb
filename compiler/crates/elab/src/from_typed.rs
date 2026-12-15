@@ -11556,7 +11556,13 @@ impl<'a> Body<'a> {
                 let is_bool = ty == c::Ty::Bool;
                 let mut outs = vec![];
                 let mut origins = vec![];
-                let operand = if col.by_value && !is_bool {
+                // a Copy value matched by value is copied, not moved
+                let copied = !is_bool && self.copy(&ty);
+                let operand = if col.by_value && copied {
+                    Some(c::Operand::Copy {
+                        p: col.place.clone(),
+                    })
+                } else if col.by_value && !is_bool {
                     Some(c::Operand::Move {
                         p: col.place.clone(),
                     })
@@ -11622,7 +11628,9 @@ impl<'a> Body<'a> {
                     };
                     let mut flow = self.seg.flow.clone();
                     if moving {
-                        if let c::Place::Loc { x } = &col.place {
+                        if let c::Place::Loc { x } = &col.place
+                            && !copied
+                        {
                             flow.whole.remove(x);
                         }
                         // What the arm leaves of the payload is dropped as it
