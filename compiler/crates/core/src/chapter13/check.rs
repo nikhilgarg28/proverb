@@ -3159,6 +3159,52 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
+    /// Initialize a pure logical field at its declared type, instantiated
+    /// with the current contents of its siblings. Keep that type with the
+    /// value so that pack can detect later changes to those siblings.
+    fn init_term(&mut self, s: State, parent: &Place, field: &str, r: &RVal) -> Chk<State> {
+        let (rp, record, content) = self.place(&s, parent)?;
+        let Content::Opened(mut fields, obligation) = content else {
+            fail!(Rule::CheckConstruct, "the struct is not open")
+        };
+        need!(
+            self.can_write(&s, &rp),
+            Rule::CheckHold,
+            "the struct is held, or is not exclusive"
+        );
+        let Some((_, declared)) = self
+            .k
+            .fields_of(self.st, &record)
+            .and_then(|fs| fs.into_iter().find(|(f, _)| f == field))
+        else {
+            fail!(Rule::CheckConstruct, "the struct has no such field")
+        };
+        let mut inst = Inst {
+            types: vec![],
+            terms: vec![],
+            params: vec![],
+        };
+        for (name, _, c) in &fields {
+            if let Content::Whole(t) = c {
+                inst.terms.push((name.clone(), *t));
+            } else {
+                need!(
+                    !declared.mentions(self.st, name),
+                    Rule::CheckConstruct,
+                    "a field needed by the logical initializer is not whole"
+                );
+            }
+        }
+        let expected = self.k.subst_ty(self.st, &inst, &declared);
+        let (actual, value, s) = self.rval(&s, &expected, r)?;
+        let Some(slot) = fields.iter_mut().find(|e| e.0 == field) else {
+            fail!(Rule::CheckConstruct, "the open struct has no such field")
+        };
+        slot.1 = actual;
+        slot.2 = Content::Whole(value);
+        self.writes(s, &rp, Content::Opened(fields, obligation))
+    }
+
     /// One statement of `Checks`: `None` when the statement ends its chain,
     /// otherwise the state its rest is checked in, and the rest.
     fn step<'s>(
@@ -3206,6 +3252,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckPut,
                     "a place of permission type is not assigned"
                 );
+                if let (Place::Field { p: q, f }, RVal::Term { .. }) = (p, r)
+                    && t.is_logical()
+                {
+                    return Ok(Some((self.init_term(s, q, f, r)?, rest)));
+                }
                 let (t2, v, s1) = self.rval(&s, &t, r)?;
                 need!(
                     k.conv_ty(self.st, &t2, &t),

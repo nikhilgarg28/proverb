@@ -768,6 +768,17 @@ def armState (S S1 : State Tm LT) (T : CTy Tm LT) (t : Tm) (h v : String)
       logic := S1.logic ++ armFacts K T t h v Us
       perms := S1.perms ++ armPerms K h Us }
 
+/-- The declared field type at the values currently in the open record.
+An absent sibling must never resolve to an unrelated ambient variable. -/
+def initFieldType (fs : List (String × CTy Tm LT × Content Tm LT)) (U : CTy Tm LT) :
+    Option (CTy Tm LT) := do
+  let mut terms := []
+  for (x, _, c) in fs do
+    match c with
+    | .whole t => terms := (x, t) :: terms
+    | _ => if U.mentions x (K.occursTm x) (K.occurs x) then return ← none
+  return K.substTy {terms := terms.reverse} U
+
 /-- The judgement `D; J; G; L |- s : R` (chapter 13, "Checking
 statements"); `R` is the current function's signature. -/
 inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
@@ -786,10 +797,15 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J S (.assign p r s)
   /-- `core.check.construct`: only a pure term of the field's type can
   initialize a logical field without transferring a permission. -/
-  | assignTerm {J S S1 p f rp A t s} :
-      PlaceOk K D S (.field p f) rp (.logical A) .moved → S.canWrite K rp →
+  | assignTerm {J S S1 p f rp T fs ob V decls U A t s} :
+      PlaceOk K D S p rp T (.opened fs ob) → fs.lookup f = some (V, .moved) →
+      V.isLogical = true → S.canWrite K rp →
+      D.fieldsOf T = some decls → decls.lookup f = some U →
+      initFieldType K fs U = some (.logical A) →
       K.isPerm A = false → K.hasType S.logic t A →
-      Writes K D S rp (.whole t) S1 → Checks J S1 s →
+      Writes K D S rp
+        (.opened (fs.map fun e => if e.1 = f then (f, .logical A, .whole t) else e) ob) S1 →
+      Checks J S1 s →
       Checks J S (.assign (.field p f) (.term t) s)
   /-- `let x := t`: a pure term, checked by the kernel; never a permission
   (`core.syntax.terms`). -/
