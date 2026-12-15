@@ -680,6 +680,16 @@ pub(crate) fn is_pattern(k: K) -> bool {
     )
 }
 
+/// Whether a block statement is code that runs: an expression with
+/// something in it, a `let` or a `rewrite`, never a declaration.
+fn runs(s: Node<'_>) -> bool {
+    match s.kind() {
+        K::ExprStmt => s.children().any(|c| is_expr(c.kind())),
+        K::LetStmt | K::RewriteStmt => true,
+        _ => false,
+    }
+}
+
 fn block_like(k: K) -> bool {
     matches!(
         k,
@@ -4217,14 +4227,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .copied()
             .filter(|s| s.kind() == K::ExprStmt && s.child(K::Semi).is_none());
         let mut diverges = false;
+        // the first statement that cannot finish, and whether a
+        // statement after it was reported (`ops.reachable`)
+        let mut terminator: Option<Span> = None;
+        let mut reported = false;
         let last_index = stmts.len().saturating_sub(1);
         for (i, s) in stmts.iter().enumerate() {
+            if let Some(end) = terminator
+                && !reported
+                && runs(*s)
+            {
+                reported = true;
+                self.unreachable_statement(*s, end);
+            }
             if tail.is_some_and(|t| t.index() == s.index()) {
                 break;
             }
             let t = self.statement(*s, i == last_index);
             if matches!(self.kind(t), Kind::Never) {
                 diverges = true;
+                terminator.get_or_insert(s.span());
             }
         }
         match tail.and_then(|s| s.children().find(|c| is_expr(c.kind()))) {
@@ -4274,6 +4296,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 unit
             }
         }
+    }
+
+    /// `ops.reachable`: a statement after one that cannot finish.
+    fn unreachable_statement(&mut self, s: Node<'r>, end: Span) {
+        let d = Diagnostic::new(
+            codes::UNREACHABLE_STATEMENT,
+            "this statement is never reached",
+            s.span(),
+            "control never gets here",
+        )
+        .also(end, "this never finishes")
+        .help("remove the statements after it");
+        self.report(d);
     }
 
     /// A statement's normal completion type, or `!` if evaluation cannot finish.
@@ -5510,6 +5545,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             n.span(),
                             "not inside `loop`, `while` or `for`",
                         ));
+                        // an error, so the code after it is not also
+                        // reported unreachable
+                        return self.error_ty();
                     }
                     Some(_) => {
                         let prev = self.loops.last().and_then(|l| l.value.clone());
@@ -5541,6 +5579,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         n.span(),
                         "not inside `loop`, `while` or `for`",
                     ));
+                    return self.error_ty();
                 }
                 self.never()
             }

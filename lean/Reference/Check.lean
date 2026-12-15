@@ -1851,6 +1851,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     | [] =>
       report "P0212" n
       if let some p := value then let _ ← expr p none
+      -- an error, so the code after it is not also unreachable
+      return .error
     | some v :: _ =>
       modify fun s => { s with broke := true :: s.broke.tail }
       match value with
@@ -1860,7 +1862,9 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       if let some p := value then let _ ← expr p none
     return .never
   | "ContinueExpr" =>
-    if (← get).loops.isEmpty then report "P0212" n
+    if (← get).loops.isEmpty then
+      report "P0212" n
+      return .error
     return .never
   | "ReturnExpr" =>
     let ret := (← read).sig.ret
@@ -2324,9 +2328,17 @@ partial def blockInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   let stmts := (f.nodes n).filter (fun c => !itemKinds.contains (f.kind c))
   let mut value : Ty := unit
   let mut diverges := false
+  let mut unreached := false
   for i in [0:stmts.size] do
     let s := stmts[i]!
     let last := i + 1 == stmts.size
+    -- `ops.reachable`: the first statement after one that cannot finish
+    let runs := match f.kind s with
+      | "ExprStmt" => (f.nodes s).size > 0
+      | _ => true
+    if diverges && runs && !unreached then
+      unreached := true
+      report "P0255" s
     match f.kind s with
     | "LetStmt" =>
       if ← letStmt s then diverges := true
@@ -5003,7 +5015,7 @@ def checkStruct (w : World) (tb : Founded.Tables) (a : Adt) : Option (Except Str
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
