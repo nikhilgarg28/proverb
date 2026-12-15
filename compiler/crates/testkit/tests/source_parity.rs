@@ -2016,3 +2016,58 @@ fn a_known_variant_refutes_the_other_arms() {
         assert_eq!(error.code, "P0312", "{}", error.rendered);
     }
 }
+
+/// A match by value on a linear enum moves nothing until an arm wins: a
+/// failed guard, or an arm that binds a part another arm tests inside,
+/// leaves the value whole for the next arm, and the winning arm moves
+/// the tested payload. A guarded arm that leaves its binding unconsumed
+/// still discards a linear value (M1-201).
+#[test]
+fn a_linear_match_moves_only_at_the_winning_arm() {
+    let decl = "#[derive(!Discard)]\nstruct Ticket { seat: u32 }\n\
+        #[derive(!Discard)]\nenum D { Mail(Ticket), Desk(Ticket) }\n\
+        enum Delivery<T: ?Discard> { Mail(T), Desk(T) }\n\
+        enum Envelope<T: ?Discard> { Item(Delivery<T>) }\n\
+        fn eat(t: Ticket) -> u32 { let Ticket { seat } = t; seat }\n\
+        fn unpack<T: ?Discard>(d: Delivery<T>) -> T { match d { Delivery::Mail(t) => t, Delivery::Desk(t) => t } }\n\
+        fn inspect<T: ?Discard>(t: &T, take: bool) -> bool { take }\n";
+    let accepted = [
+        // a guard that fails passes the whole value to the next arm
+        "fn f(d: D, take: bool) -> u32 { match d { D::Mail(t) if take => eat(t), D::Mail(t) => eat(t), D::Desk(t) => eat(t) } }",
+        "fn f(d: D, take: bool) -> u32 { match d { D::Desk(t) => eat(t), D::Mail(t) if take => eat(t), D::Mail(t) => eat(t) } }",
+        // ... including to a wildcard arm that takes it whole
+        "fn f<T: ?Discard>(d: Delivery<T>, take: bool) -> T { match d { Delivery::Mail(t) if inspect(&t, take) => t, _ => unpack(d) } }",
+        // an arm binds a part that another arm tests inside
+        "fn f<T: ?Discard>(e: Envelope<T>) -> T { match e { Envelope::Item(Delivery::Mail(t)) => t, Envelope::Item(rest) => unpack(rest) } }",
+        // nested patterns that bind only at the leaves move each level
+        "fn f(e: Envelope<Ticket>) -> u32 { match { e } { Envelope::Item(Delivery::Mail(t)) => eat(t), Envelope::Item(Delivery::Desk(t)) => eat(t) } }",
+    ];
+    for body in accepted {
+        let source = format!("{decl}{body}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}\n{}", error.rendered);
+        }
+    }
+    let discarded = [
+        "fn f(d: D, take: bool) -> u32 { match d { D::Mail(t) if take => 1, D::Mail(t) => eat(t), D::Desk(t) => eat(t) } }",
+        "fn f(d: D, take: bool) -> u32 { match d { D::Mail(t) if take => eat(t), _ => 0 } }",
+    ];
+    for body in discarded {
+        let source = format!("{decl}{body}");
+        let report = litmus::report(&source);
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted {source}"));
+        assert_eq!(error.code, "P0311", "{}", error.rendered);
+    }
+    // a guard that consumes its binding would leave nothing for the next arm
+    let source = format!(
+        "{decl}fn yes(t: Ticket) -> bool {{ let Ticket {{ seat }} = t; true }}\n\
+         fn f(d: D) -> u32 {{ match d {{ D::Mail(t) if yes(t) => 1, D::Mail(t) => eat(t), D::Desk(t) => eat(t) }} }}"
+    );
+    assert!(
+        litmus::report(&source).all().next().is_some(),
+        "accepted {source}"
+    );
+}
