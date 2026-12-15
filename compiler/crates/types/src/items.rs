@@ -3578,18 +3578,36 @@ fn collect_file(
                 .equalities
                 .extend(equalities.iter().copied());
         }
-        sigs.traits.insert(
-            id,
-            TraitSig {
-                file: item.file,
-                node: item.node,
-                generics,
-                bounds,
-                equalities,
-                methods,
-                associated,
-            },
-        );
+        let declaration = TraitSig {
+            file: item.file,
+            node: item.node,
+            generics,
+            bounds,
+            equalities,
+            methods,
+            associated,
+        };
+        // Reject an unrepresented prerequisite even on an unused trait.
+        // Otherwise a class such as Copy disappears from the interface
+        // and an implementation never has to supply that evidence.
+        if !inherited.is_empty()
+            && let Some(span) = crate::queries::unsupported_supertrait(
+                reader.unrecorded(),
+                &declaration,
+                outer[0].logical,
+            )
+        {
+            sigs.diags.push((
+                item.file,
+                Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    "this supertrait prerequisite is not supported",
+                    span,
+                    "this requirement cannot be checked on implementations",
+                ),
+            ));
+        }
+        sigs.traits.insert(id, declaration);
     }
 
     // constants and statics
