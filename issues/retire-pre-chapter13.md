@@ -1265,3 +1265,11 @@ All eight missing-grant cases have positive controls. They stay in the
 source migration category. Carrying a result contract across the last
 binding does not implement arbitrary conditional value synthesis for
 intermediate assignments under `elab.join.value`.
+
+M1-111 also restores the unchanged 24323c program. It has no entry
+point. Its generic counterpart in 2d04a2 exercises both branches with
+runtime assertions. The separate 6a1c9e program needs evidence at an
+intermediate join and remains open. The replay now has 172/277 logical
+tests, 255/426 primary owners and 380/616 unchanged sources. Of the 236
+remaining gaps, 50 need source decisions or migrations and 186 require
+existing behavior. The additional executable remains 1/1.
