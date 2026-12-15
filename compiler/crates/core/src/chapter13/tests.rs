@@ -797,3 +797,31 @@ fn moving_a_signature_preserves_associated_bindings_and_held_subjects() {
     sig.ids(&mut Moved::new(&from, &mut into));
     assert_eq!(to_json(&mut into, &sig), expected);
 }
+
+/// The Lean byte round trips now copy the intermediate byte array. Keep
+/// the former move programs as independent negative controls.
+#[test]
+fn moving_a_copy_byte_array_is_still_rejected() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/byte-moves");
+    let mut count = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if !is_fixture(&path) {
+            continue;
+        }
+        let mut st = super::new_store();
+        let fixture: Fixture = from_json(&mut st, read(&path));
+        assert!(!fixture.accept);
+        let printed = super::print::program(&st, &fixture.program);
+        assert_eq!(
+            printed,
+            std::fs::read_to_string(path.with_extension("core")).unwrap()
+        );
+        let whole = fixture.program.after(super::prelude());
+        let error = super::check::check_program(&mut st, &whole).unwrap_err();
+        assert_eq!(error.rule, super::error::Rule::CheckMove);
+        assert_eq!(Some(error), fixture.error);
+        count += 1;
+    }
+    assert_eq!(count, 5);
+}
