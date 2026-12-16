@@ -737,6 +737,10 @@ impl P<'_> {
                     return;
                 }
                 let m = p.open();
+                // `mut own: Alive(k)`: an entry its body may lend by `&mut`
+                if p.at(Mut) && p.nth(1) == Ident && p.nth(2) == Colon {
+                    p.bump();
+                }
                 if p.at(Ident) && p.nth(1) == Colon {
                     p.bump();
                     p.bump();
@@ -752,7 +756,7 @@ impl P<'_> {
     }
 
     fn at_contract_item(&self) -> bool {
-        self.at(DotDot) || self.at_type_start()
+        self.at(DotDot) || self.at_type_start() || (self.at(Mut) && self.nth(1) == Ident)
     }
 
     /// `(` parameters `)`, or between bars for a closure's type.

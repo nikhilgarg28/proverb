@@ -726,13 +726,16 @@ partial def contract : P Unit := do
   let m ← openN
   let kind := if ← atWord 0 "needs" then "Needs" else "Gives"
   bump
-  listHere "RParen" (return (← at_ "DotDot") || (← atTypeStart)) do
+  listHere "RParen" (return (← at_ "DotDot") || (← atTypeStart)
+      || ((← at_ "Mut") && (← nth 1) == "Ident")) do
     if ← at_ "DotDot" then
       let m ← openN
       bump
       discard <| close m "Elided"
       return
     let m ← openN
+    -- `mut own: Alive(k)`: an entry its body may lend by `&mut`
+    if (← at_ "Mut") && (← nth 1) == "Ident" && (← nth 2) == "Colon" then bump
     if (← at_ "Ident") && (← nth 1) == "Colon" then bumpN 2
     ty
     if ← eat "If" then expr
@@ -1833,7 +1836,14 @@ each step of one gives (`fn.contract.explicit`). -/
 partial def entryNames : P Unit := do
   let b ← openN
   if ← at_ "LBrace" then namedPermissions true
-  else if ← at_ "LParen" then listHere "RParen" (atAny ["Ident", "Underscore"]) bump
+  else if ← at_ "LParen" then
+    listHere "RParen"
+      (return (← atAny ["Ident", "Underscore"]) || ((← at_ "Mut") && (← nth 1) == "Ident"))
+      (do
+        -- `mut r`: a name its scope may lend by `&mut`
+        if ← at_ "Mut" then bump
+        bump)
+  else if (← at_ "Mut") && (← nth 1) == "Ident" then bumpN 2
   else if !(← eat "Ident") then
     if !(← eat "Underscore") then expected
   discard <| close b "PermBinds"
