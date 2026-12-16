@@ -293,7 +293,9 @@ r[logic.rewrite.compare]
 A rewrite changes no fact. It changes how two propositions, or two types,
 are compared while it is active: each side is evaluated, then every
 occurrence of `t` is replaced by `u` for each active rewrite in the order
-written, then the result is evaluated again. This applies to the types of
+written, then the result is evaluated again. `t` and `u` are evaluated the
+same way first, so `rewrite f(0 + 1) => ..` and a rewrite naming a logical
+`let` match the evaluated sides. This applies to the types of
 facts in scope and of facts that arrive later, to what is to be proved,
 and to the indices of permission types.
 

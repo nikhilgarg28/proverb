@@ -75,6 +75,12 @@ Core records which associated types a trait declares Copy, so a projection
 of one is Copy in Core as `gen.assoc.copy` already says at the surface, and
 an implementation's type for it must be Copy (`core.check.trait`).
 
+A rewrite's two terms are evaluated the same way as the propositions it
+compares, before `t` is looked for in them (`logic.rewrite.compare`).
+Otherwise a rewrite whose `t` is not already evaluated, such as
+`identity(0 + 1)` or a `let`-bound name, would silently never match
+(owner decision, 12-16).
+
 ## Interactions
 
 - `logic.match.refine` is unchanged: a `match` on a logical value still
@@ -103,6 +109,10 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
 
 ## Known gaps
 
+- PR #242 does not yet evaluate a rewrite's terms before matching;
+  `litmus/logic-rewrite/evaluated-source.accept.prvb` is recorded as a
+  Chapter 13 gap there until that build lands.
+
 - `litmus/gen-assoc/copy-projection-used-twice.accept.prvb` stops at a
   compiler bug in PR #242 (a Copy projection is moved); it is being fixed.
 - `T: Logical` passed by value in a pure logic fn still needs `Copy`
@@ -120,6 +130,7 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
 | Rule | Examples |
 |---|---|
 | `logic.if` | `litmus/logic-decide/proposition-condition.reject.prvb`, `litmus/logic-decide/decided-condition.accept.prvb` |
+| `logic.rewrite.compare` | `litmus/logic-rewrite/evaluated-source.accept.prvb`, `litmus/logic-rewrite/different-value.reject.prvb` |
 | `core.check.trait` | `litmus/gen-assoc/copy-projection-used-twice.accept.prvb`, `litmus/gen-assoc/copy-item-not-copy.reject.prvb` |
 | `logic.decide` | `litmus/logic-decide/decided-condition.accept.prvb` |
 | `logic.fn.model` | `litmus/logic-fn-model/bare-runtime-parameter.reject.prvb`, `litmus/logic-fn-model/model-of-parameter.accept.prvb` |
