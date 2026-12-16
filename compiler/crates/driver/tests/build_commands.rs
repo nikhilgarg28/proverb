@@ -6831,8 +6831,9 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
         w.run(&["check", "--loose", "--json", "example.prvb"])
     };
     let opt = include_str!("../../../../litmus/logic-hole/constructor-facts.accept.prvb");
-    // The written implementation has two independent obligations. Exercise
-    // each alone as well as together, without editing the decided source.
+    // Owner decision 8 (M1-134): the example states its model relation and
+    // its implementation admits only what the declaration does. Undoing
+    // either migration brings back its obligation, reported alone.
     let check_requirements = |src: &str, expected: &[&str]| {
         let out = check(src);
         assert_eq!(out.status.code(), Some(1), "{}", text(&out));
@@ -6851,12 +6852,17 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
             );
         }
     };
-    let derive = |src: &str| src.replace("enum Opt", "#[model(derive(PartialEquiv))] enum Opt");
-    let bounded = opt.replace("?Discard + PartialEq", "PartialEq");
-    check_requirements(opt, &["PartialEquiv", "Discard"]);
-    check_requirements(&bounded, &["PartialEquiv"]);
-    check_requirements(&derive(opt), &["Discard"]);
-    success(check(&derive(&bounded)));
+    let underived = opt.replace("#[model(derive(PartialEquiv))]\n", "");
+    let unbounded = opt.replace("impl<T: PartialEq>", "impl<T: ?Discard + PartialEq>");
+    assert_ne!(underived, opt);
+    assert_ne!(unbounded, opt);
+    success(check(opt));
+    check_requirements(&underived, &["PartialEquiv"]);
+    check_requirements(&unbounded, &["Discard"]);
+    check_requirements(
+        &underived.replace("impl<T: PartialEq>", "impl<T: ?Discard + PartialEq>"),
+        &["PartialEquiv", "Discard"],
+    );
 
     let matched =
         include_str!("../../../../litmus/core-case-consume/generic-enum-matched.reject.prvb");
