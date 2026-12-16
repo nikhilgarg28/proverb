@@ -1,0 +1,80 @@
+# Moving to a layered compiler: the cheapest path
+
+Goal: three layers, each depending only on the one below it.
+
+| Layer | Knows | Does not know |
+|---|---|---|
+| 0. Core (compiler) | values, locals and statics (the stack), places and borrows of places, calls, linear logical values, the logic kernel, `Ptr` as an opaque word, a closed list of intrinsics | heap memory, Charters, Corps, Shares, lifetimes |
+| 1. Machine layer | the machine model (bytes, blocks, tags), memory intrinsics and their lowering, the environment's effect vocabulary, layout (`size`/`align`/`encode`/`decode`), `trait Corp`, `Share`, the Exchange and Triple rules | Heap, Box, Vec, references, locks |
+| 2. std | Heap, Box, Vec, Partial/Slot, `Ref`/`RefMut` and lifetimes, locks, Arc, OS bindings | the compiler's internals |
+
+## Where we are (main, 9c9c8af)
+
+The new pipeline's Core (`core/src/chapter13`, `lean/Proverb/CoreSpec`) is
+already close to layer 0:
+
+- It has no form that reads or writes through a `Ptr` (`Pointers.lean`
+  says so). Its intrinsics are arithmetic, comparisons, bits, integer
+  bytes and `Drop` (`chapter13.rs` `enum Intrinsic`).
+- It has no mention of deeds or lifetimes (`grep` finds none in
+  `core/src/chapter13`). Deeds are six trusted erased fns in
+  `std/perm/perm.prvb` (`Deeds.lean` gives their signatures).
+- Memory permissions were never built. `std/mem/mem.prvb` holds only
+  `replace`/`swap`, and RFC 0061 (memory deeds) is still a draft.
+
+The memory and lifetime knowledge that does exist is in three places:
+
+1. The old path (`elab/src/lower.rs`, `core/src/deed_steps*`,
+   `elab/src/logic/charter*`, `lifetime_bindings` in `elab/src/lib.rs`).
+   M1 deletes it.
+2. The `Deed`/`Charter` vocabulary in std and in Lean. RFC 0080 (accepted)
+   turns it into sealed std structs.
+3. Nine trusted fns in `std/lifetime/lifetime.prvb` (`read`,
+   `begin_shared`, `end_shared`, `lend`, `freeze`, ...) that no backend
+   can run yet: the open runtime gap from the Scope/using build.
+
+So there's very little to migrate. Layer 1 is mostly new code, and the
+cheapest plan builds it directly rather than first building RFC 0061 and
+then replacing it.
+
+## Steps
+
+Each step lands green and leaves the tree consistent. The sizes are rough.
+
+| # | Step | Throws away | Size |
+|---|---|---|---|
+| 0 | Finish M1 and delete the old path, as planned. This removes item 1 above. | nothing new | (in flight) |
+| 1 | Build RFC 0080 (perms as structs) with the new names: `Deed<C>` becomes `Share<C, x>`, `Charter` stays, and an asset holder becomes `trait Corp`. Its six trusted rules are already the Exchange rule. | nothing (renaming once, not twice) | M |
+| 2 | **Machine RFC** (new number). It supersedes RFC 0061 and the Slot-storage trusted fns from the Partial design (`Slot`/`Partial` keep their shape). It covers the machine model, intrinsics, environment effects, the one Triple rule and the layer boundary. The Lean spike's `Machine`/`Corp`/`Layout` move into `lean/Proverb/Machine/`, and `CoreSpec/Exec` gets a byte memory for the new intrinsics, so the oracle runs them. This step also adds the theorem linking Triples to weak-memory Stake flows. | RFC 0061 draft (never built) | M |
+| 3 | **Layer 1 package** `machine`: logic types (`Mem`, `Block`, `AByte`, `Op`, `Step`, `Faults`), a sealed `Scalar` trait, the intrinsics `load`/`store`/`copy`/`fill`/`forget` plus the strict-provenance pointer ops, `trait Corp`, `Share`, and `triple` as the seventh trusted rule beside the six Exchange rules. Core gains only new `Intrinsic` variants and signature checks (`intrinsic_ok`). Erasure is unchanged, because Shares are Phantom. Each backend (C, Cranelift, LLVM) lowers about ten intrinsics. | nothing | M |
+| 4 | **Stack Corp and `addr_of`**: one Core form takes a place's address, and a pinned local's block gets a Share. `Ref`/`RefMut` then become checked std code over `load`/`copy`, and the nine trusted lifetime fns go away, which also closes the runtime gap. | 9 trusted fns | M |
+| 5 | **Environment and Heap**: extern decls with effect contracts (birth/retire/writes-data), std `Heap` over `malloc`/`free`, then `Box` and `Vec`. | nothing (not built yet) | M |
+| 6 | **Layout and transmute**: compiler-generated `size`/`align`/`offset`/`encode`/`decode` (repr(C) exact, default layout opaque), the marker traits `FromBytes`/`IntoBytes`, and checked `transmute`. | nothing | L |
+| 7 | **Threads and atomics**: stage 1 is SC and stage 2 is the weak-memory proofs already in the spike. | nothing | L |
+
+Steps 3 to 5 deliver the whole goal: Core knows no memory, and Heap and
+lifetimes are ordinary library code with one trusted layer under them.
+Step 6 is the most new compiler work, because it generates logic per type.
+It can follow once std has Box and Vec.
+
+## How the boundary is enforced
+
+- **Package graph.** `machine` depends on nothing but Core, and std
+  depends on `machine`. Core names `machine`'s items only through lang
+  items (RFC 0018), for example the allocator hook.
+- **Trust.** `trusted` is allowed only in `machine` and in the
+  environment bindings (`std::sys`). Anywhere else it's a compile error,
+  so std's trusted count drops to its OS bindings. The rule is one check
+  in resolve.
+- **Sealing.** `Share`'s fields are private to `machine` (RFC 0080 D4),
+  so only `machine`'s seven rules can create or reshape one.
+
+## Decisions for Nikhil
+
+- **L1. Where does layer 1 live?** As a separate package `machine` (like
+  Rust's `core` under `std`) or as a privileged std module. Rec: a
+  separate package, because then the package graph enforces the boundary.
+- **L2. Rename during RFC 0080's build?** Rec yes (`Deed` to `Share`,
+  holders to `Corp`), so nothing is renamed twice.
+- **L3. Supersede RFC 0061** (memory deeds) with the machine RFC? Rec yes.
+- **L4. Put the Triple-to-graph link theorem in step 2's Lean work?** Rec yes.
