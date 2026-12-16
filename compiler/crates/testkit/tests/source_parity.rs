@@ -2773,6 +2773,11 @@ fn migrated_phase_c_inputs_follow_current_rules() {
             include_str!("parity/migrated/ef3cde39fb41a72eafdc.prvb"),
             "P0300",
         ),
+        (
+            "a123ebf148e8d2671a69",
+            include_str!("parity/migrated/a123ebf148e8d2671a69.prvb"),
+            "P0300",
+        ),
     ];
     for (id, migrated, frozen) in cases {
         expect_source_error(&frozen_source(id), frozen);
@@ -2895,4 +2900,82 @@ fn written_proofs_are_compared_along_rewrites() {
         "logic fn id(n: Nat) -> Nat { n } logic fn refl(n: Nat) -> @(n === n) { _ } \
          logic fn law(n: Nat) -> @(n === n) { rewrite id(n) => (n) using prove!(id(n) === unfold!(id(n))); refl(id(n)) }",
     );
+}
+
+/// A conjunction is compared along the rewrites in force part by part
+/// when rewriting the whole would leave a part ill-typed (an equation of
+/// proofs whose proposition the rewrite names); a false part still fails.
+#[test]
+fn conjunctions_are_compared_along_rewrites_part_by_part() {
+    let identity = |second: &str| {
+        format!(
+            "use std::logical::ModelOf; \
+             trait Identity {{ logic fn keep(a: ModelOf<Self>, h: @(Self::same(a, a))) -> @(Self::same(a, a)); \
+             logic fn refl(a: ModelOf<Self>) -> @(Self::same(a, a)); \
+             logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop; \
+             fn identity(x: Self) -> (r: Self) gives(@(Self::same(x, r) && {second})); }} \
+             impl Identity for u32 {{ \
+             logic fn refl(a: ModelOf<Self>) -> @(Self::same(a, a)) {{ rewrite Self::same(a, a) => (a === a) using prove!(Self::same(a, a) === unfold!(Self::same(a, a))); _ }} \
+             logic fn keep(a: ModelOf<Self>, h: @(Self::same(a, a))) -> @(Self::same(a, a)) {{ h }} \
+             logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop {{ a === b }} \
+             fn identity(x: u32) -> (r: u32) gives(@(Self::same(x, r) && {second})) {{ \
+             rewrite Self::same(x, x) => (x === x) using prove!(Self::same(x, x) === unfold!(Self::same(x, x))); x }} }}"
+        )
+    };
+    expect_accepted(&identity(
+        "(Self::keep(x, Self::refl(x)) === Self::refl(x))",
+    ));
+    expect_source_error(&identity("!Self::same(x, r)"), "P0312");
+}
+
+/// `unfold!` of a logic fn returning a proof whose body leaves proofs for
+/// the search: any two proofs of one proposition are the same, so the call
+/// stands for its body; a fn returning a value still needs its body.
+#[test]
+fn unfolding_a_proof_whose_body_has_found_proofs() {
+    expect_accepted(
+        "logic fn opened(n: Nat) -> @(n === n) { _ } \
+         logic fn uses(n: Nat) -> @(n === n) { let e = prove!(opened(n) === unfold!(opened(n))); opened(n) }",
+    );
+    expect_accepted(
+        "struct State {} trait Claims { logic fn member(n: Nat) -> @(n === n); } \
+         impl Claims for State { logic fn member(n: Nat) -> @(n === n) { _ } } \
+         impl State { logic fn member_proof(n: Nat) -> @(n === n) { \
+         let e = prove!(<State as Claims>::member(n) === unfold!(<State as Claims>::member(n))); \
+         <State as Claims>::member(n) } }",
+    );
+}
+
+/// A rewrite's sides are evaluated as the compared propositions are before
+/// they are matched (`logic.rewrite.compare`): a `let`'s variable is its
+/// value and numeral arithmetic is its numeral. A different value is not
+/// matched.
+#[test]
+fn rewrite_sides_are_evaluated_before_matching() {
+    let alias = |value: &str| {
+        format!(
+            "logic fn identity(n: Nat) -> Nat {{ n }} logic fn law(n: Nat) -> @(identity(n) === n) {{ \
+             let alias = {value}; rewrite identity(alias) => (alias) using prove!(identity(alias) === unfold!(identity(alias))); _ }}"
+        )
+    };
+    expect_accepted(&alias("n"));
+    expect_source_error(&alias("n + 1"), "P0312");
+    expect_accepted(
+        "logic fn identity(n: Nat) -> Nat { n } logic fn law() -> @(identity(1) === 1) { \
+         rewrite identity(0 + 1) => 1 using prove!(identity(0 + 1) === unfold!(identity(0 + 1))); _ }",
+    );
+}
+
+/// `prove(P);` as a statement adds the fact `P`, which a later rewrite
+/// moves as it moves a named proof (`logic.rewrite.compare`).
+#[test]
+fn an_unnamed_proved_fact_is_moved_along_a_rewrite() {
+    let law = |fact: &str| {
+        format!(
+            "logic fn t(a: Nat, b: Nat, p: Prop, h: @(a < b), e: @((a <= b) === p)) -> @p {{ \
+             prove({fact}); rewrite (a <= b) => p using e; _ }}"
+        )
+    };
+    expect_accepted(&law("a <= b"));
+    expect_source_error(&law("a < b"), "P0312");
 }
