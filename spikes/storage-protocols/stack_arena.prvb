@@ -1,48 +1,85 @@
 // An allocator Corp over a stack buffer, tied to a lifetime, passed to
-// children. (Nikhil's question, 2026-12-16 16:37Z.)
+// children. (Nikhil's questions, 2026-12-16 16:37Z and 16:39Z: can `using`
+// and some std work turn stack data into lifetime-tagged storage?)
 //
 // Spike file, not compiled (see machine.prvb's header).
 //
-// Needs one primitive: a scoped hand-over of a frame block to a Corp
-// (open question C1.2). The model: Effect::Retag{frame block -> C} at
-// entry and Retag{C -> frame} at exit. The closure must give back a Share
-// covering the whole buffer, so nothing issued can outlive the scope.
+// Yes. `using` already has exactly the shape needed (spec ch6,
+// `ops.using.*`): `enter` gives a fresh logical key, a value bound to it and
+// a permission held while inside; `exit` consumes the permission; and no
+// value whose type mentions the key can leave the block (`ops.using.key`).
+// So the scoped block hand-over (open question C1.2) is a Scope impl in
+// std, and needs no new primitive beyond the Retag effect.
 
+use std::ops::Scope;
 use std::corp::{Corp, Share};
-use std::lifetime::{Lifetime, Alive};
+use std::lifetime::Lifetime;
 use std::machine::Ptr;
 
-// Core.
-#[attr(Lang { item: "corp.with_block" })]
-pub trusted "Retags the local's block to C for the call, and back after; the closure returns the whole Share"
-fn with_block<C: Corp, const N: usize, R>(
-    buf: &mut [u8; N],
-    f: |k: Lifetime, p: Ptr<u8>, s: Share<C>, a: Alive<k>| -> (R, Share<C>, Alive<k>),
-) -> R
-    // the Share handed in covers the N bytes (holding the buffer's current
-    // bytes); the one handed back must cover exactly those N bytes again.
-    ;
+// A stack buffer of N bytes. Uninitialised, so creating it costs nothing.
+// Its block is a Frame block (Core-owned) until a `using` lends it out.
+pub struct StackBuf<const N: usize> { bytes: [Slot<u8>; N] }
 
-// The Corp: arena.prvb's policy, keyed by a lifetime instead of a fresh key.
-pub struct StackArena<k: Lifetime> { base: Ptr<u8>, cap: usize, next: usize, books: Share<StackArena<k>> }
-impl<k: Lifetime> Corp for StackArena<k> { /* as Arena<k> */ .. }
-
-fn work() -> u32 {
-    let mut buf = [0u8; 65536];
-    with_block::<StackArena<_>, 65536, u32>(&mut buf, |k, p, s, a| {
-        let mut arena = StackArena::<k>::new(p, 65536, s);
-        let x = child(&mut arena, &a);
-        let y = child(&mut arena, &a);
-        (x + y, arena.into_share(by _), a)
-    })
+impl<const N: usize> StackBuf<N> {
+    pub fn new() -> StackBuf<N> { StackBuf { bytes: Slot::uninit_array() } }
 }
 
-fn child<k: Lifetime>(arena: &mut StackArena<k>, a: &Alive<k>) -> u32 {
+// The Corp. `k` is the `using` key, so each block is a distinct Corp.
+pub struct StackArena<k: Lifetime> { base: Ptr<u8>, cap: usize, next: usize }
+impl<k: Lifetime> Corp for StackArena<k> { /* as Arena<k> in arena.prvb */ .. }
+
+// The arena's authority: the Share for everything not yet handed out.
+// Fungible: two cannot exist at once (their join is Clash), so "any two
+// that coexist agree" holds, and contracts can find it by type.
+#[derive(Phantom, !Discard)]
+pub struct Books<k: Lifetime> { share: Share<StackArena<k>> }
+impl<k: Lifetime> Fungible for Books<k> { .. }
+
+impl<const N: usize> Scope for StackBuf<N> {
+    type Key = Lifetime;
+    type Inside<k: Lifetime> = StackArena<k>;
+    type Deed<k: Lifetime> = Books<k>;
+
+    // Retag the buffer's Frame block to StackArena<k>, issue the Books.
+    trusted "Enter retags the buffer's block to a fresh StackArena<k> and issues its books"
+    fn enter(&self) -> (k: Lifetime, x: StackArena<k>) gives(Books<k>);
+
+    // Retag it back to the frame. Sound because of `ops.using.key`: at the
+    // block's end no value whose type mentions k is alive, so every Cell
+    // has been given back into the Books, and the Books are the whole issue.
+    trusted "Exit: nothing typed with k survives the block, so the books are whole; retag back to the frame"
+    fn exit<k: Lifetime>(&self) needs(Books<k>);
+}
+
+impl<k: Lifetime> StackArena<k> {
+    pub fn put<T: Scalar>(&mut self, v: T) -> Option<(p: Ptr<T>, c: Cell<k, T, p>)>
+        needs(&mut Books<k>);                                // found by type
+    pub fn get<T: Scalar, p: Ptr<T>>(&self, c: &Cell<k, T, p>) -> T;
+    pub fn give_back<T, p: Ptr<T>>(&mut self, c: Cell<k, T, p>) needs(&mut Books<k>);
+}
+
+// Using it.
+fn work() -> u32 {
+    let buf = StackBuf::<65536>::new();          // 64 KiB on the stack, not initialised
+    using arena = buf {                          // enter: retag, Books<k> now in context
+        let x = child(&mut arena);
+        let y = child(&mut arena);
+        x + y
+    }                                            // exit: Books<k> consumed, block back to the frame
+}
+
+// Children take the arena by &mut; its Books follow by contract lookup.
+fn child<k: Lifetime>(arena: &mut StackArena<k>) -> u32 needs(&mut Books<k>) {
     let (p, c) = arena.put::<u32>(7).unwrap();
     let v = arena.get(&c);
-    arena.give_back(c);                       // linear: must return or the arena must reset
-    v
+    arena.give_back(c);                          // forgetting this is a compile error:
+    v                                            // Cell<k, ..> is !Discard and cannot leave the block
 }
 
-// After erasure: a 64 KiB stack array, the closure call (inlined), bump
-// arithmetic, stores and loads. No allocator call at all.
+// What std needs: StackBuf, StackArena (the arena policy), Books, and the
+// two trusted Scope functions. What Core needs: only the Retag effect in
+// the machine model, used by those two functions. No `with_block`
+// primitive, no new syntax.
+//
+// After erasure: a 64 KiB stack array, bump arithmetic, stores and loads.
+// enter/exit compile to nothing.

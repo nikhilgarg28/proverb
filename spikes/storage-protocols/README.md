@@ -66,9 +66,10 @@ Read in that order. `corp.prvb` is the heart of it.
   (I/O buffers into arenas).
 - **Q2. Handing a block to another Corp (C1.2).** Needed for stack
   allocators ([stack_arena.prvb](stack_arena.prvb)) and for a Heap built on
-  Pages. Proposal: only a scoped hand-over (`with_block`: retag at entry,
-  retag back at exit, the whole Share returned), not a free-standing
-  `Retag`. A free-standing one needs the giver to prove nobody else holds
+  Pages. Proposal: only a scoped hand-over, written as a std `Scope` impl
+  so `using` does it (enter retags, exit retags back; `ops.using.key`
+  guarantees every Share tagged with the key has come home). Not a
+  free-standing `Retag`. A free-standing one needs the giver to prove nobody else holds
   Shares in the block and the receiver to accept a balance change it did
   not prove, which is harder to state.
 
