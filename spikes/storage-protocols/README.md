@@ -8,9 +8,8 @@ but proved safe, and with no runtime cost beyond what the program asks for?
 **Answer so far (Part 1, design test).** Yes on paper. The design holds
 together with a small trusted surface. Writing it out found 12 gaps,
 listed below. Most are language features the build would need anyway, and
-two are real design questions. Part 2 (Lean proofs of the adequacy theorem,
-the no-forging facts and representative Heap/Arena triples) waits for
-review of this part.
+two are real design questions. Part 2, the Lean proofs, is in
+[lean/](lean/README.md).
 
 These are spike files. They are written in the notation RFC 0080
 (permissions as structs) will make real, and they do not compile on main.
@@ -135,15 +134,11 @@ Read in that order. `corp.prvb` is the heart of it.
 function ↔ data pointers, integer → pointer without a Share, weak-memory
 orders (stage 2, per Codex's IMM spikes), `fork`, and partial `munmap`.
 
-## Part 2 (Lean), once this shape is approved
+## Part 2 (Lean)
 
-1. The processor-only byte machine and block tags, reusing Codex's
-   `Triple`/`Checks` from `spikes/corp`.
-2. Adequacy with several Corps: no faults, each Corp stays balanced, and a
-   step by C touches only C's blocks.
-3. No forging: `decode` never yields a pointer from Data bytes, and never
-   yields a Phantom value.
-4. Heap's `read_ok`, `write_ok`, `alloc_ok`, `free_ok`, and Arena's `carve`,
-   as representative Corp proofs.
-5. Stage-1 threads: SC interleaving with two-step non-atomic accesses,
-   the no-race theorem from `separate`, and the spin lock and Arc Triples.
+Done in [lean/](lean/README.md), with no `sorry`: a byte machine with
+physical addresses and ABA, adequacy for any number of Corps, Heap's four
+ops, a lock whose vault holds Heap Stakes (no step-indexing needed), race
+freedom under weak memory with no thin-air axiom, mixed-size atomics and
+mode switches, message passing, and transmute with no forging. That README
+maps each question raised here to its theorem and lists what is still open.
