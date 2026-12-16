@@ -42,10 +42,10 @@ Proposed:
 
 ```
 #[derive(Phantom, !Discard)]
-pub trusted "minted only by New and the lending scopes" struct Alive<k: Lifetime>;   // D19: no constructor anywhere
+pub struct Alive<k: Lifetime> { _seal: () }     // private field: only std::lifetime builds one
 
 #[derive(Phantom)]
-pub trusted "minted only by the deed rules" struct Deed<C: Charter, asset: Asset<C>, stake: C>;
+pub struct Deed<C: Charter, asset: Asset<C>, stake: C> { _seal: () }
 
 #[derive(Phantom, !Discard)]
 pub struct PointsTo<T, p: Ptr<T>, frac: Frac> {   // fields private
@@ -54,7 +54,7 @@ pub struct PointsTo<T, p: Ptr<T>, frac: Frac> {   // fields private
 }
 
 #[derive(Phantom)]
-pub trusted "granted once, at entry" struct Abort;   // a root
+pub struct Abort { _seal: () }                   // a root: std builds it once, at entry
 
 fn get(self) -> (x: T) needs(&Alive<k>) gives(@(x === self))   // unchanged
 ```
@@ -335,7 +335,7 @@ are the load-bearing ones; the rest follow from them.
 | D16 | Memory permissions' hidden cell identity | (a) index by the logical pointer, `PointsTo<T, p, frac>`; (b) keep `(addr, frac)` with the identity inferred | **(a).** Nothing hidden, nothing inferred, and the address is `p.addr` where needed. |
 | D17 | Spelling of the erased mark | (a) keep the attribute `#[attr(Erase)]`; (b) a qualifier `erased fn` | **Decided (Nikhil, 2026-12-16): (a).** A marked function compiles only if it is verified to have no run-time effect, so erasing it changes nothing a caller can observe. The mark must still appear in module specs (RFC 0051), because an erased body may call only erased or trusted functions. |
 | D18 | A checked marker for "has no runtime representation" | (a) a marker trait in `std::marker`, opt-in by derive, checked structurally (every field logical or itself marked), with `Fungible` as a subtrait; logical types and proofs have it without a derive; (b) a compiler-computed property with no name | **Decided (Nikhil, 2026-12-16): (a), named `Phantom`.** `#[derive(Phantom)]`, `trait Fungible: Phantom`, `S: Phantom` in generic code. Opt-in makes the guarantee part of the type's contract, so adding a runtime field later is a compile error. A `Phantom` type may still implement `Drop` with side effects, so an erased function may not drop a value whose type implements `Drop`. Names considered: `Erased`, `Ghost` (both overclaim, given `Drop`), `ZeroSized` (clunky), `Zero` (clashes with numeric `Zero`), `Dataless`, `Zst`. |
-| D19 | Who may make a `Deed` (or `Alive`, or a root)? Private fields stop clients, but any checked function in `std::perm` could still write `Deed { _seal: () }`, so the trusted base would be the whole module (Codex's review) | (a) *trusted types*: `pub trusted "reason" struct Deed<..>;`, declared without fields, has no constructor or destructor anywhere, and its values come only from trusted declarations, listed in TRUST.md as trusted functions are; (b) treat each defining module as trusted and document it | **(a).** It mirrors a bodyless `trusted fn`, keeps the trusted base exactly the listed declarations, and gives roots their provenance (only the entry grant makes one, and no trusted declaration gives one it was not given). Types with fields (`PointsTo`, `Budget`) stay ordinary sealed structs, since they cannot be built without a `Deed`. |
+| D19 | Who may make a `Deed` (or `Alive`, or a root)? Private fields stop clients, but any checked function in `std::perm` could still write `Deed { _seal: () }` (Codex's review) | (a) trusted types with no constructor; (b) treat each defining module as trusted and document it | **Decided (Nikhil, 2026-12-16): (b) for now.** The defining modules (`std::perm`, `std::lifetime`, `std::mem`, the roots' module) are part of the trusted base, recorded in TRUST.md. A real fix is filed as [deed-forging-in-defining-module](deed-forging-in-defining-module.md). |
 
 ## Costs and risks
 
@@ -376,3 +376,5 @@ D3 is kept as decided: RFC 0003 (accepted) already makes a stateful
 permission such as `Budget` an ordinary parameter (its revision of
 `perm.state.choose`), so requiring `Fungible` for entries loses nothing
 that rule had not already moved.
+
+Nikhil kept D3 (2026-12-16) and chose D19 (b), with the forging gap filed as its own issue.
