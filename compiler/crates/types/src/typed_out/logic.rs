@@ -534,7 +534,15 @@ impl<'a> Emit<'a> {
                     .map(|c| self.term(c))
                     .collect::<R<Vec<_>>>()?,
             ),
-            K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
+            // a form whose value is a proof, as the block after `by`, is
+            // that proof: a term of logical code
+            K::MatchExpr | K::IfExpr | K::Block => {
+                let mut e = self.expr_inner(n)?;
+                if matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_)) {
+                    e.role = t::Role::Proof;
+                }
+                return Ok(e);
+            }
             K::MatchesExpr => self.matches_form(n)?,
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
             K::DecideExpr => match n.children().find(|c| !c.is_token()) {

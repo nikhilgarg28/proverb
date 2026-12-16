@@ -2509,7 +2509,9 @@ impl Types<'_> {
     /// permission type or any other (`core.entry.held`).
     pub(super) fn held_ty(&self, ty: t::TyId) -> bool {
         match self.d.ty(ty) {
-            t::Ty::Param(_) => true,
+            // a logic fn's own type parameter stands for its model, a
+            // logical value (`logic.fn`)
+            t::Ty::Param(a) => !self.logic_generic(a),
             t::Ty::Assoc { r#trait, .. } => {
                 self.d.path_of(*r#trait) != super::MODEL && self.concrete_model(ty).is_none()
             }
@@ -2811,7 +2813,7 @@ impl Types<'_> {
                 then,
                 els,
                 name: None,
-            } => self.logic_if(e, cond, then, els.as_deref(), s),
+            } => self.logic_if(e, cond, then, els.as_deref(), goal, s),
             K::If { .. } => unsupported(e.node, "a named `if` in logical code"),
             K::Block(b) => match &b.tail {
                 Some(tail) => self.logic_stmts(&b.stmts, tail, goal.as_ref(), s),
@@ -3118,6 +3120,11 @@ impl Types<'_> {
                     Ok,
                 ),
             t::ExprKind::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.1),
+            t::ExprKind::If {
+                then,
+                els: Some(els),
+                ..
+            } => self.if_proposition(e, then, els, s),
             _ => match self.entry_type(e.node, e.ty, s)? {
                 (Entry::Ty(r#type), false) => Ok(r#type),
                 _ => unsupported(e.node, "a permission in logic"),
@@ -4826,6 +4833,7 @@ impl Types<'_> {
         cond: &t::Expr,
         then: &t::Block,
         els: Option<&t::Expr>,
+        goal: Option<c::TmTree>,
         s: &mut Scope,
     ) -> R<c::TmTree> {
         let Some(els) = els else {
@@ -4833,9 +4841,23 @@ impl Types<'_> {
         };
         // Each branch is under the fact of what the condition's decider
         // returned (`logic.if`): `Bool.rec` into `c = b -> T` at `c`, then
-        // `Eq.refl c`. The branches are values of a type, never proofs, so
-        // the motive is into `Type` (`Prop` itself is a type in `Sort 1`).
-        let ty = self.logical_type(e.node, e.ty)?;
+        // `Eq.refl c`. Branches that are values have a type, and the
+        // motive is into `Type` (`Prop` itself is a type in `Sort 1`);
+        // branches that are proofs prove the proposition due here, each
+        // with its branch's fact, and the motive is into `Prop`.
+        let proves = matches!(self.d.ty(e.ty), t::Ty::Proof(_));
+        let ty = match (goal, self.d.ty(e.ty)) {
+            (Some(g), _) if proves => g,
+            (None, t::Ty::Proof(p)) if matches!(self.d.term(*p).kind, t::ExprKind::Hole) => {
+                self.if_proposition(e, then, els, s)?
+            }
+            _ if proves => match self.entry_type(e.node, e.ty, s)? {
+                (Entry::Ty(p), false) => p,
+                _ => return unsupported(e.node, "a permission in logic"),
+            },
+            _ => self.logical_type(e.node, e.ty)?,
+        };
+        let level = u32::from(!proves);
         // the condition is a `bool`; a proposition is decided where it is
         // written, with `decide!` (`logic.decide`)
         let decided = |s: &mut Scope| self.term(cond, s);
@@ -4852,17 +4874,52 @@ impl Types<'_> {
             t: Box::new(c.clone()),
             value,
         };
-        let a = s.under(None, |s| self.logic_block(then, s))?;
-        let b = s.under(None, |s| self.term(els, s))?;
+        let due = proves.then(|| super::holes::shift(&ty, 1));
+        let a = s.under(None, |s| match (&then.tail, &due) {
+            (Some(tail), Some(g)) => self.logic_stmts(&then.stmts, tail, Some(g), s),
+            _ => self.logic_block(then, s),
+        })?;
+        let b = s.under(None, |s| {
+            s.goal = due.clone();
+            self.term(els, s)
+        })?;
         let arm = |fact: c::TmTree, body: c::TmTree| c::TmTree::Lam {
             domain: Box::new(fact),
             body: Box::new(body),
         };
         let refl = t_::apps(t_::c("Eq.refl", &[1]), [t_::c("Bool", &[]), c.clone()]);
         Ok(t_::apps(
-            t_::c("Bool.rec", &[1]),
+            t_::c("Bool.rec", &[level]),
             [motive, arm(fact(false), b), arm(fact(true), a), c, refl],
         ))
+    }
+
+    /// The proposition of a proof by `if` that the typer left open
+    /// (`let h = if b { prove(p) } else { prove(p) };`): the one a branch
+    /// states.
+    fn if_proposition(
+        &self,
+        e: &t::Expr,
+        then: &t::Block,
+        els: &t::Expr,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let stated = |x: &t::Expr| match self.d.ty(x.ty) {
+            t::Ty::Proof(p) if !matches!(self.d.term(*p).kind, t::ExprKind::Hole) => Some(*p),
+            _ => None,
+        };
+        let Some(p) = then
+            .tail
+            .as_deref()
+            .and_then(stated)
+            .or_else(|| stated(els))
+        else {
+            return unsupported(
+                e.node,
+                "a proof by `if` whose proposition is not known here",
+            );
+        };
+        self.term(self.d.term(p), s)
     }
 
     /// `decide!(p)` (`logic.decide`): the decider of `p`; a proposition
