@@ -124,7 +124,7 @@ def lockMsg (_loc v : Nat) (d : Cnt 1) : Prop := if v = 0 then d.n = 1 else d.n 
 theorem lock_ok : lockProg.ok (cntPerm 1) lockInv lockMsg (fun _ _ _ => True) where
   start t := by
     simp only [lockProg]; split <;> simp [lockInv]
-  step s v x i _ hinv _ hm he := by
+  step s v x i _ hinv _ _ hm he := by
     refine ⟨?_, ?_, ?_⟩
     · match s, hinv with
       | 0, hinv =>
@@ -167,8 +167,8 @@ theorem lock_ok : lockProg.ok (cntPerm 1) lockInv lockMsg (fun _ _ _ => True) wh
         simp only [lockProg, lockOp] at hw
         split at hw <;> simp_all [idle, relStore, lockProg, lockOp, lockMsg, lockInv]
   copy_step _ _ _ _ h := by simp [lockProg] at h
-  rec_step _ _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
-  rec_copy _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
+  rec_step _ _ _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
+  rec_copy _ _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
   copy_op _ _ h := by simp [lockProg] at h
   copy_rel _ _ h := by simp [lockProg] at h
   pers_idem _ := Charter.unit _
@@ -266,7 +266,7 @@ def arcMsg (N : Nat) (_loc v : Nat) (d : Cnt N) : Prop :=
 theorem arc_ok (N : Nat) : (arcProg N).ok (cntPerm N) (arcInv N) (arcMsg N) (fun _ _ _ => True) where
   start t := by
     simp only [arcProg]; split <;> simp [arcInv]
-  step s v x i _ hinv _ hm he := by
+  step s v x i _ hinv _ _ hm he := by
     have hm1 : s = 1 → arcMsg N 1 v i := fun h => by
       subst h; have := hm (by simp [arcProg]); simpa [arcProg, arcOp] using this
     have i0 : s ≠ 1 → i = empty := fun h => he (by simp [arcProg, h])
@@ -321,8 +321,8 @@ theorem arc_ok (N : Nat) : (arcProg N).ok (cntPerm N) (arcInv N) (arcMsg N) (fun
         simp only [arcProg, arcOp] at hw
         split at hw <;> simp_all [idle, relStore, plain, arcProg, arcOp, arcMsg, arcInv]
   copy_step _ _ _ _ h := by simp [arcProg] at h
-  rec_step _ _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
-  rec_copy _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
+  rec_step _ _ _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
+  rec_copy _ _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
   copy_op _ _ h := by simp [arcProg] at h
   copy_rel _ _ h := by simp [arcProg] at h
   pers_idem _ := Charter.unit _

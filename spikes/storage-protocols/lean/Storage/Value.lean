@@ -213,5 +213,65 @@ theorem value_read (hX : X.ok) (hW : Φ.wf X)
       rcases ((cin w hwc.1).mp hwc).2 with h | h <;> exact h
     exact absurd ⟨h, hwe⟩ (s_coh w hpw)
 
+/-- What an event consumes (its holding, the messages it withdraws, the
+    persistent parts it copies) is valid, once everything that happens
+    before it is justified. -/
+theorem inS_valid (hX : X.ok) (hW : Φ.wf X) {e : Nat} (he : e < X.N)
+    (hgood : ∀ x, x < X.N → X.hb x e → Φ.exchAt X x) : valid (Φ.inS X e) := by
+  obtain ⟨c, hc, cin, fr, _⟩ := below_cut X hX e e he he
+  have fe := fr (hb_irrefl hX e)
+  have hte := hX.th_lt e he
+  have hie := hX.ix_lt e he
+  -- the cut below `e`, plus `e`
+  let c2 : Nat → Nat := fun t => if t = X.th e then X.ix e + 1 else c t
+  have in2 : ∀ x, inCut X c2 x ↔ inCut X c x ∨ x = e := by
+    intro x
+    constructor
+    · rintro ⟨hx, hix⟩
+      by_cases ht : X.th x = X.th e
+      · simp only [c2, ht, ite_true] at hix
+        by_cases hi : X.ix x = X.ix e
+        · right; rw [← hX.id_th x hx, ← hX.id_th e he, ht, hi]
+        · left; exact ⟨hx, by rw [ht, fe]; omega⟩
+      · simp only [c2, ht, ite_false] at hix
+        exact Or.inl ⟨hx, hix⟩
+    · rintro (⟨hx, hix⟩ | rfl)
+      · refine ⟨hx, ?_⟩
+        by_cases ht : X.th x = X.th e
+        · simp only [c2, ht, ite_true]; rw [ht, fe] at hix; omega
+        · simp only [c2, ht, ite_false]; exact hix
+      · exact ⟨he, by simp [c2]⟩
+  have hc2 : Closed X c2 := by
+    refine ⟨fun t => ?_, fun t ht => ?_, fun x x' hs hx => ?_⟩
+    · simp only [c2]; split
+      · rename_i h; subst h; omega
+      · exact hc.le t
+    · have : t ≠ X.th e := by omega
+      simp only [c2, this, ite_false]; exact hc.out t ht
+    · rcases (in2 x).mp hx with h | h
+      · exact (in2 x').mpr (Or.inl (hc.down x x' hs h))
+      · subst h
+        exact (in2 x').mpr (Or.inl ((cin x' hs.1).mpr ⟨hs.1, Or.inl (Relation.TransGen.single hs)⟩))
+  have hz : csize X c2 ≠ 0 := by
+    intro h0
+    have := sum_zero h0 (X.th e) (List.mem_range.mpr hte)
+    simp [c2] at this
+  obtain ⟨e', c', G, eIn', inC', hc', _, noAfter, h', _⟩ := cut_step hX hW c2 hc2 hz
+  -- the frontier event of greatest rank is `e`
+  have ee : e' = e := by
+    apply Classical.byContradiction; intro hne
+    have hx : inCut X c e' := ((in2 e').mp eIn').resolve_right hne
+    have hb : X.hb e' e := by
+      rcases ((cin e' hx.1).mp hx).2 with h | h <;> exact h
+    exact noAfter e ((in2 e).mpr (Or.inr rfl)) hb
+  have V := cut_valid hX hW _ c' rfl hc' (fun x hx => by
+    have h1 := (inC' x).mp hx
+    have hxc : inCut X c x := ((in2 x).mp h1.1).resolve_right (by rw [← ee]; exact h1.2)
+    have hb : X.hb x e := by
+      rcases ((cin x hxc.1).mp hxc).2 with h | h <;> exact h
+    exact hgood x hxc.1 hb)
+  rw [h', ee] at V
+  exact valid_part _ _ V
+
 end Rec
 end Storage.Graph

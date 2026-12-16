@@ -24,11 +24,13 @@ any number of Corps at once, and weak memory with no "no thin air" axiom.
 | `Corp.lean` | A Corp = a Charter family + its own interpretation `bal` of its own blocks. One global rule (`GStep`), `adequacy` (any run, any number of Corps: never faults, every Corp's books stay balanced), modular `Triple` (one Corp's proof gives the global rule), `VTriple` (a step may move Stakes of OTHER Corps into or out of a vault). |
 | `Heap.lean`, `HeapOps.lean` | std's Heap as an ordinary Corp: fractional `Init` cells and allocation tokens; `malloc`, `free`, `load`, `store` proved as Triples, with malloc's failure case. |
 | `Lock.lean` | A spin lock as a Corp whose vault holds Heap Stakes: CAS acquire takes the guard and the vault's contents, release deposits them back. |
-| `Graph.lean` | Weak memory: `drf`, race freedom from Stakes over any execution graph whose happens-before is acyclic. |
+| `Graph.lean` | Weak memory: `drf`, race freedom from Stakes over any execution graph whose happens-before is acyclic. `drf_on` needs only the part of the graph before the racing pair to be justified, which lets later proofs use race freedom inside an induction. |
 | `GraphUse.lean` | `reads_latest`; per-byte Stakes (plain/atomic/mixed size) and `mode_switch`; message passing; RMW once-only withdrawal. |
-| `Protocol.lean` | The link: per-thread proofs that hold for every value a read may return give a Stake flow for every execution graph (`protocol_ok`), so the program is race-free (`protocol_drf`). |
+| `Value.lean` | Values under weak memory: Stakes may record what a cell holds; a plain read whose Stake records `u` returns `u` (`value_read`). What an event consumes is valid (`inS_valid`). |
+| `Protocol.lean` | The link: per-thread proofs give a Stake flow for every execution graph (`protocol_ok`), so the program is race-free (`protocol_drf`). A step may assume what it holds plus what it receives is valid, and (`vread`) that a plain read returns the recorded value; `vread_ok` discharges that for every graph. |
 | `Protocols.lean` | A spin lock and Arc proved this way, plus a concrete lock execution showing the graph assumptions can be met. |
 | `Publish.lean` | Persistent (duplicable) Stakes: a writer publishes versions of a node; any number of readers copy "node frozen" from the message they read and read that node. |
+| `Treiber.lean` | A Treiber stack: any number of threads, any mix of pushes and pops, push retries that rewrite `next`, pop's CAS using the value of a plain read. Plus a concrete two-thread execution meeting every assumption. |
 | `Layout.lean` | Transmute: `encode`/`decode` for scalars and `repr(C)` structs; no pointer or provenance forging. |
 
 ## The questions raised, and where each is answered
@@ -49,36 +51,37 @@ any number of Corps at once, and weak memory with no "no thin air" axiom.
 | Do a Corp's per-step proofs carry over to weak memory? | Yes, for Corps whose proofs hold for every value an atomic read may return and whose Stakes move along release/acquire edges. A thread is a state machine; its proof is thread-local; the only shared fact is a message invariant (what a write of value `v` deposits). From that and RC11's standard facts (reads see their source's value, release→acquire synchronizes, RMW atomicity) a Stake flow exists for EVERY execution graph. | `protocol_ok`, `protocol_drf` |
 | Do real protocols fit that shape? | A spin lock (any number of threads and critical sections) and Arc (N shares; each fetch_sub passes the accumulated shares on, so a write of `v` carries `N - v`; the thread that reads 1 holds all N and frees) are proved race-free in every graph. Odd values are covered too: a CAS that reads 7 or a fetch_sub that reads 0 gets nothing it can use. | `lock_drf`, `arc_drf` |
 | Can many readers take something from ONE message (OnceCell, RCU-style publication, message passing through plain acquire loads)? | Yes: a Stake may have a persistent part (Iris's "core": duplicable, `pers a ⋅ a = a`). Any number of acquire loads copy it; once sent it stays in the books, whoever withdraws the rest. The race-freedom proof carries this for every graph. Readers that see an old version read the old node, which stays frozen. | `drf` (generalized), `pub_drf` |
-| Are the graph assumptions satisfiable, or vacuous? | Satisfiable: a concrete two-thread lock execution meets them. | `lockX_graph` |
+| Can a proof use the value a PLAIN read returns (a Treiber pop reads `h.next`, then CASes the head to it)? | Yes. A charter may record what a cell holds; records must agree when combined. Each step obeys two record laws, checked per step: a plain write of a cell leaves no other value recorded for it, and nothing else creates a record. Then in every justified prefix a recorded value is the value of the prefix's last write to the cell, and a plain read returns what its Stake records. Race freedom and these value facts are proved together, by induction along a rank order, so race freedom of the earlier part is available when a later read is justified. | `rec_cut`, `value_read`, `vread_ok` |
+| Does it work for a real lock-free structure? | A Treiber stack with no reclamation: any number of threads each run any sequence of pushes and pops; a push may fail its CAS and rewrite `next` many times before publishing; a pop acquire-loads the head, reads `next` with a plain load and CASes the head to the value read. Proved race-free in every graph, every plain read returns the `next` frozen into the node when it was pushed, and every head write publishes a closed, read-only list. | `treiber_drf`, `treiber_reads`, `treiber_head` |
+| What does the plain-read value proof assume about the hardware? | RC11's facts about plain reads, for programs that access each cell at one size and one mode: a plain read returns the value of a plain write to its cell; that write comes earlier in a rank order that also extends happens-before (no load buffering for plain reads); no write to the cell happens between them (coherence). C++ requires more: a non-atomic read returns a *visible* side effect, which happens before it. Here happens-before is derived from race freedom instead of assumed. | `PlainGraph`, `value_read` |
+| Does a thread's Stake plus what it receives stay valid? | Yes, once everything before it is justified, so per-thread proofs may assume it (a pop that copies a frozen list never meets a conflicting record). | `inS_valid` |
+| Are the graph assumptions satisfiable, or vacuous? | Satisfiable: a concrete two-thread lock execution meets them, and so does a two-thread Treiber execution in which the pop reads the pusher's plain write. | `lockX_graph`, `tX_graph`, `tX_plain` |
 | Transmute: can bytes forge a pointer, or a pointer's bytes launder into an int? | No: a pointer decodes only from its own eight fragments in order; pointer fragments never decode as an integer; uninit never decodes; `bool` only from 0/1; integers decode from any data bytes (`FromBytes`); a padded struct isn't `IntoBytes`. Shares can't be forged since `Value` has no Share. | `decode_encode`, `decode_ptr`, `no_ptr_from_data`, `no_int_from_ptr`, `no_decode_uninit`, `int_from_bytes`, `S_not_into_bytes` |
 
 ## What is still open
 
 These are honest limits of this spike, not assumptions in the theorems above.
 
-1. **Weak memory, functional side.** `drf` and `reads_latest` cover plain
-   memory. For atomics, a Corp still reasons about which value an atomic
-   read returns. The examples here (lock, message passing) work. A general
-   method for lock-free structures needs per-thread views of the kind
-   iRC11 and Cosmo use. That's a proof-technique question: the Corp
-   interface and the machine model don't change.
-2. **Proofs that use a plain read's value.** Obligations hold for every
-   value an atomic read returns, and publication shows proofs can depend on
-   that value (which node to read). A Treiber stack's `pop` goes one step
-   further: it uses the value of a PLAIN read (`h.next`) in its CAS, so its
-   proof needs "a plain read of a frozen location returns the frozen
-   value". That follows from `reads_latest` once the prefix is race-free,
-   which means proving race freedom and value facts together by induction
-   along happens-before. Not written yet.
-3. **Logically atomic specs and prophecy.** Needed to state what an
+1. **Weak memory, functional side.** Proofs here learn what an atomic read
+   returns through message invariants (what a write of `v` deposits) and
+   what a plain read returns through records. That covers the lock, Arc,
+   publication and Treiber. Algorithms that depend on how different threads
+   see the order of atomic writes (beyond release/acquire) need per-thread
+   views of the kind iRC11 and Cosmo use. That's a proof-technique question:
+   the Corp interface and the machine model don't change.
+2. **Logically atomic specs and prophecy.** Needed to state what an
    `AtomicUsize::fetch_add` does for a caller, and for helping algorithms.
    Expressible as Corps. Not written.
-4. **Safe memory reclamation** (hazard pointers, epochs). Needs a fact the
-   graph assumptions leave out: the order seq_cst fences impose (RC11's
-   `psc`), because a hazard pointer's "announce, fence, re-check" relies on
-   it. Not written.
-5. **Fences** are modeled only through `sw` edges. A fence-based
+3. **Safe memory reclamation** (hazard pointers, epochs). The Treiber stack
+   here never frees a popped node. Freeing one needs a fact the graph
+   assumptions leave out: the order seq_cst fences impose (RC11's `psc`),
+   because a hazard pointer's "announce, fence, re-check" relies on it. Not
+   written.
+4. **Fences** are modeled only through `sw` edges. A fence-based
    message-passing example would only change which `sw` edges the memory
    model supplies, but it isn't written.
-6. **Layout** covers scalars and `repr(C)` structs. Enums (tag + payload)
+5. **Layout** covers scalars and `repr(C)` structs. Enums (tag + payload)
    and unions follow the same pattern and aren't written.
+6. **Values of mixed-size plain reads.** `value_read` covers cells accessed
+   at one size and one mode. A plain read that spans bytes from several
+   writes is race-checked (`bytes_separate`) but its value isn't tracked.

@@ -74,6 +74,13 @@ theorem Prog.recOK_none {P : Prog S R} (h : P.record = fun _ _ => none) (s : S) 
     P.recOK s v x i :=
   ⟨fun _ _ _ _ _ _ _ hr => (by rw [h] at hr; cases hr), fun _ _ _ _ _ hr => (by rw [h] at hr; cases hr)⟩
 
+/-- A step that writes no cell plainly and whose result is what it consumed
+    obeys the record laws. -/
+theorem Prog.recOK_same {P : Prog S R} {s : S} {v : Nat} {x i : R}
+    (hw : ∀ a, (P.op s).acc = some a → a.write = true → a.atomic = false → False)
+    (he : join (P.post s v x i) (P.dep s v x i) = join x i) : P.recOK s v x i :=
+  ⟨fun a ha h1 h2 => absurd (hw a ha h1 h2) id, fun _ _ _ _ _ hr => by rw [he] at hr; exact hr⟩
+
 /-- The value premise for plain reads: a plain read of a cell its Stake
     records returns the recorded value. -/
 def Prog.vread (P : Prog S R) (s : S) (v : Nat) (x : R) : Prop :=
@@ -87,22 +94,24 @@ structure Prog.ok (P : Prog S R) (perm : Perm R) (Inv : S → R → Prop)
   /-- `VR s v x` is what the step may assume about the value read beyond
       its type: `True` for protocols that hold for every value, `P.vread`
       for those that use a plain read's value. -/
-  step : ∀ s v x i, P.copies s v = false → Inv s x → VR s v x →
+  step : ∀ s v x i, P.copies s v = false → Inv s x → VR s v x → valid (join x i) →
     (P.withdraws s v = true → Msg (P.op s).loc v i) → (P.withdraws s v = false → i = empty) →
     Inv (P.next s v) (P.post s v x i) ∧
     (∀ f, valid (join (join x i) f) → valid (join (join (P.post s v x i) (P.dep s v x i)) f)) ∧
     ((P.op s).writes v = true → Msg (P.op s).loc ((P.op s).wval v) (P.dep s v x i))
   /-- A copying read (a plain acquire load) gets the persistent part of a
       deposit satisfying `Msg`; any number of readers may copy one message. -/
-  copy_step : ∀ s v x d, P.copies s v = true → Inv s x → VR s v x → Msg (P.op s).loc v d →
+  copy_step : ∀ s v x d, P.copies s v = true → Inv s x → VR s v x → valid (join x (P.pers d)) →
+    Msg (P.op s).loc v d →
     Inv (P.next s v) (P.post s v x (P.pers d)) ∧
     (∀ f, valid (join (join x (P.pers d)) f) →
       valid (join (join (P.post s v x (P.pers d)) (P.dep s v x (P.pers d))) f)) ∧
     ((P.op s).writes v = true → Msg (P.op s).loc ((P.op s).wval v) (P.dep s v x (P.pers d)))
-  rec_step : ∀ s v x i, P.copies s v = false → Inv s x → VR s v x →
+  rec_step : ∀ s v x i, P.copies s v = false → Inv s x → VR s v x → valid (join x i) →
     (P.withdraws s v = true → Msg (P.op s).loc v i) → (P.withdraws s v = false → i = empty) →
     P.recOK s v x i
-  rec_copy : ∀ s v x d, P.copies s v = true → Inv s x → VR s v x → Msg (P.op s).loc v d →
+  rec_copy : ∀ s v x d, P.copies s v = true → Inv s x → VR s v x → valid (join x (P.pers d)) →
+    Msg (P.op s).loc v d →
     P.recOK s v x (P.pers d)
   copy_op : ∀ s v, P.copies s v = true →
     (P.op s).reads = true ∧ (P.op s).acq = true ∧ P.withdraws s v = false
@@ -269,6 +278,7 @@ theorem st_eq (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR) {e : Nat}
 theorem step_at (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR) {e : Nat} (he : e < X.N)
     (hinv : Inv (ctl P X val (X.th e) (X.ix e)) (Flow.pre X (flow P X val src) e))
     (hvr : VR (ctl P X val (X.th e) (X.ix e)) (val e) (Flow.pre X (flow P X val src) e))
+    (hval : valid (join (Flow.pre X (flow P X val src) e) (inbox P X val src e)))
     (hsrc : P.withdraws (ctl P X val (X.th e) (X.ix e)) (val e) = true ∨
         P.copies (ctl P X val (X.th e) (X.ix e)) (val e) = true →
       Msg (opAt P X val e).loc (val e) (st P X val src (src e)).2) :
@@ -285,16 +295,17 @@ theorem step_at (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR) {e : Na
   · have hw : P.withdraws s (val e) = false := (hP.copy_op _ _ hc).2.2
     have hi : i = P.pers (st P X val src (src e)).2 := by simp [i, inbox, s, hw, hc]
     have hm := hsrc (Or.inr hc)
-    have := hP.copy_step s (val e) pre _ hc hinv hvr hm
+    have hv' : valid (join pre (P.pers (st P X val src (src e)).2)) := by rw [← hi]; exact hval
+    have := hP.copy_step s (val e) pre _ hc hinv hvr hv' hm
     rw [hi]
-    exact ⟨this.1, this.2.1, this.2.2, hP.rec_copy s (val e) pre _ hc hinv hvr hm⟩
+    exact ⟨this.1, this.2.1, this.2.2, hP.rec_copy s (val e) pre _ hc hinv hvr hv' hm⟩
   · have hc' : P.copies s (val e) = false := by simpa using hc
     have pw : P.withdraws s (val e) = true → Msg (P.op s).loc (val e) i := fun hw => by
       simp only [i, inbox, s] at hw ⊢; simp only [hw, ite_true]; exact hsrc (Or.inl hw)
     have pnw : P.withdraws s (val e) = false → i = empty := fun hw => by
       simp only [i, inbox, s] at hw hc' ⊢; simp [hw, hc']
-    have := hP.step s (val e) pre i hc' hinv hvr pw pnw
-    exact ⟨this.1, this.2.1, this.2.2, hP.rec_step s (val e) pre i hc' hinv hvr pw pnw⟩
+    have := hP.step s (val e) pre i hc' hinv hvr hval pw pnw
+    exact ⟨this.1, this.2.1, this.2.2, hP.rec_step s (val e) pre i hc' hinv hvr hval pw pnw⟩
 
 /-- What an event consumes, in the flow: its holding plus its inbox. -/
 theorem inS_eq (hP : P.ok perm Inv Msg VR) (e : Nat) :
@@ -313,11 +324,12 @@ theorem inS_eq (hP : P.ok perm Inv Msg VR) (e : Nat) :
 theorem good_at (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR) {e : Nat} (he : e < X.N)
     (hinv : Inv (ctl P X val (X.th e) (X.ix e)) (Flow.pre X (flow P X val src) e))
     (hvr : VR (ctl P X val (X.th e) (X.ix e)) (val e) (Flow.pre X (flow P X val src) e))
+    (hval : valid (join (Flow.pre X (flow P X val src) e) (inbox P X val src e)))
     (hsrc : P.withdraws (ctl P X val (X.th e) (X.ix e)) (val e) = true ∨
         P.copies (ctl P X val (X.th e) (X.ix e)) (val e) = true →
       Msg (opAt P X val e).loc (val e) (st P X val src (src e)).2) :
     (flow P X val src).good X perm P.record (fun e => pwAt P X val e) e := by
-  obtain ⟨_, hex, _, hrec⟩ := step_at G hP he hinv hvr hsrc
+  obtain ⟨_, hex, _, hrec⟩ := step_at G hP he hinv hvr hval hsrc
   have hout : Flow.outS (flow P X val src) e =
       join (P.post (ctl P X val (X.th e) (X.ix e)) (val e) (Flow.pre X (flow P X val src) e)
         (inbox P X val src e))
@@ -342,77 +354,6 @@ theorem good_at (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR) {e : Na
   · intro a ha
     rw [G.acc e he] at ha
     exact hP.permits _ _ hinv a ha
-
-/-- The invariant, the value premise and the message invariant, by
-    induction along the rank order. `hVR` establishes the value premise of
-    an event from the justification of everything ranked below it. -/
-theorem inv_all (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR)
-    (hVR : ∀ e, e < X.N →
-      (∀ x, x < X.N → X.rank x < X.rank e →
-        (flow P X val src).good X perm P.record (fun e => pwAt P X val e) x) →
-      Inv (ctl P X val (X.th e) (X.ix e)) (Flow.pre X (flow P X val src) e) →
-      VR (ctl P X val (X.th e) (X.ix e)) (val e) (Flow.pre X (flow P X val src) e)) :
-    ∀ n e, X.rank e = n → e < X.N →
-      Inv (ctl P X val (X.th e) (X.ix e)) (Flow.pre X (flow P X val src) e) ∧
-      VR (ctl P X val (X.th e) (X.ix e)) (val e) (Flow.pre X (flow P X val src) e) ∧
-      ((opAt P X val e).writes (val e) = true →
-        Msg (opAt P X val e).loc ((opAt P X val e).wval (val e)) (st P X val src e).2) := by
-  intro n
-  induction n using Nat.strongRecOn with
-  | ind n ih =>
-  intro e hr he
-  -- the source of a taking read already satisfies the message invariant
-  have srcMsg : ∀ e', e' < X.N → X.rank e' ≤ n →
-      (P.withdraws (ctl P X val (X.th e') (X.ix e')) (val e') = true ∨
-        P.copies (ctl P X val (X.th e') (X.ix e')) (val e') = true) →
-      Msg (opAt P X val e').loc (val e') (st P X val src (src e')).2 := by
-    intro e' he' hle hw
-    have hrd : (opAt P X val e').reads = true := by
-      rcases hw with hw | hw
-      · exact (hP.wd_op _ _ hw).1
-      · exact (hP.copy_op _ _ hw).1
-    have hsr := src_rank G hP he' hw
-    have hs := (src_sw G hP he' hw).1
-    exact src_msg G he' hrd (ih (X.rank (src e')) (by omega) (src e') rfl hs).2.2
-  have goodBelow : ∀ x, x < X.N → X.rank x < n →
-      (flow P X val src).good X perm P.record (fun e => pwAt P X val e) x := by
-    intro x hx hlt
-    have ihx := ih _ hlt x rfl hx
-    exact good_at G hP hx ihx.1 ihx.2.1 (srcMsg x hx (Nat.le_of_lt hlt))
-  have hpre : Inv (ctl P X val (X.th e) (X.ix e)) (Flow.pre X (flow P X val src) e) := by
-    by_cases h0 : X.ix e = 0
-    · simp only [Flow.pre, flow, h0, ite_true]
-      have := hP.start (X.th e)
-      simp only [ctl]; exact this
-    · obtain ⟨hp, _, _, hpr⟩ := prev_facts G.hX he h0
-      have ihp := ih _ (by omega) _ rfl hp
-      have := (step_at G hP hp ihp.1 ihp.2.1 (srcMsg _ hp (by omega))).1
-      rw [ctl_prev G.hX he h0]
-      simp only [Flow.pre, flow, h0, ite_false]
-      rw [st_eq G hP hp]
-      exact this
-  have hvr := hVR e he (fun x hx hlt => goodBelow x hx (by omega)) hpre
-  refine ⟨hpre, hvr, fun hw => ?_⟩
-  have := (step_at G hP he hpre hvr (srcMsg e he (by omega))).2.2.1 hw
-  rw [st_eq G hP he]
-  exact this
-
-/-- Every event is justified. -/
-theorem protocol_good (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR)
-    (hVR : ∀ e, e < X.N →
-      (∀ x, x < X.N → X.rank x < X.rank e →
-        (flow P X val src).good X perm P.record (fun e => pwAt P X val e) x) →
-      Inv (ctl P X val (X.th e) (X.ix e)) (Flow.pre X (flow P X val src) e) →
-      VR (ctl P X val (X.th e) (X.ix e)) (val e) (Flow.pre X (flow P X val src) e))
-    (e : Nat) (he : e < X.N) :
-    (flow P X val src).good X perm P.record (fun e => pwAt P X val e) e := by
-  have ih := inv_all G hP hVR _ e rfl he
-  refine good_at G hP he ih.1 ih.2.1 (fun hw => ?_)
-  have hrd : (opAt P X val e).reads = true := by
-    rcases hw with hw | hw
-    · exact (hP.wd_op _ _ hw).1
-    · exact (hP.copy_op _ _ hw).1
-  exact src_msg G he hrd (inv_all G hP hVR _ (src e) rfl (src_sw G hP he hw).1).2.2
 
 /-- The flow's bookkeeping holds in every execution graph. -/
 theorem protocol_wf (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR)
@@ -455,6 +396,80 @@ theorem protocol_wf (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR)
     · simp at hw
   init_valid := hinit
 
+/-- The invariant, the value premise and the message invariant, by
+    induction along the rank order. `hVR` establishes the value premise of
+    an event from the justification of everything ranked below it. -/
+theorem inv_all (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR)
+    (hinit : valid (big (List.range X.nt) (fun t => (P.start t).2)))
+    (hVR : ∀ e, e < X.N →
+      (∀ x, x < X.N → X.rank x < X.rank e →
+        (flow P X val src).good X perm P.record (fun e => pwAt P X val e) x) →
+      Inv (ctl P X val (X.th e) (X.ix e)) (Flow.pre X (flow P X val src) e) →
+      VR (ctl P X val (X.th e) (X.ix e)) (val e) (Flow.pre X (flow P X val src) e)) :
+    ∀ n e, X.rank e = n → e < X.N →
+      Inv (ctl P X val (X.th e) (X.ix e)) (Flow.pre X (flow P X val src) e) ∧
+      VR (ctl P X val (X.th e) (X.ix e)) (val e) (Flow.pre X (flow P X val src) e) ∧
+      ((opAt P X val e).writes (val e) = true →
+        Msg (opAt P X val e).loc ((opAt P X val e).wval (val e)) (st P X val src e).2) ∧
+      (flow P X val src).good X perm P.record (fun e => pwAt P X val e) e := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+  intro e hr he
+  -- the source of a taking read already satisfies the message invariant
+  have srcMsg : ∀ e', e' < X.N → X.rank e' ≤ n →
+      (P.withdraws (ctl P X val (X.th e') (X.ix e')) (val e') = true ∨
+        P.copies (ctl P X val (X.th e') (X.ix e')) (val e') = true) →
+      Msg (opAt P X val e').loc (val e') (st P X val src (src e')).2 := by
+    intro e' he' hle hw
+    have hrd : (opAt P X val e').reads = true := by
+      rcases hw with hw | hw
+      · exact (hP.wd_op _ _ hw).1
+      · exact (hP.copy_op _ _ hw).1
+    have hsr := src_rank G hP he' hw
+    have hs := (src_sw G hP he' hw).1
+    exact src_msg G he' hrd (ih (X.rank (src e')) (by omega) (src e') rfl hs).2.2.1
+  have goodBelow : ∀ x, x < X.N → X.rank x < n →
+      (flow P X val src).good X perm P.record (fun e => pwAt P X val e) x :=
+    fun x hx hlt => (ih _ hlt x rfl hx).2.2.2
+  -- what an event consumes is valid
+  have valAt : ∀ x, x < X.N → X.rank x ≤ n →
+      valid (join (Flow.pre X (flow P X val src) x) (inbox P X val src x)) := by
+    intro x hx hle
+    rw [← inS_eq hP x]
+    exact inS_valid G.hX (protocol_wf G hP hinit) hx
+      (fun y hy hb => (goodBelow y hy (Nat.lt_of_lt_of_le (rank_hb G.hX hb) hle)).1)
+  have hpre : Inv (ctl P X val (X.th e) (X.ix e)) (Flow.pre X (flow P X val src) e) := by
+    by_cases h0 : X.ix e = 0
+    · simp only [Flow.pre, flow, h0, ite_true]
+      have := hP.start (X.th e)
+      simp only [ctl]; exact this
+    · obtain ⟨hp, _, _, hpr⟩ := prev_facts G.hX he h0
+      have ihp := ih _ (by omega) _ rfl hp
+      have := (step_at G hP hp ihp.1 ihp.2.1 (valAt _ hp (by omega)) (srcMsg _ hp (by omega))).1
+      rw [ctl_prev G.hX he h0]
+      simp only [Flow.pre, flow, h0, ite_false]
+      rw [st_eq G hP hp]
+      exact this
+  have hvr := hVR e he (fun x hx hlt => goodBelow x hx (by omega)) hpre
+  have hval := valAt e he (by omega)
+  refine ⟨hpre, hvr, fun hw => ?_, good_at G hP he hpre hvr hval (srcMsg e he (by omega))⟩
+  have := (step_at G hP he hpre hvr hval (srcMsg e he (by omega))).2.2.1 hw
+  rw [st_eq G hP he]
+  exact this
+
+/-- Every event is justified. -/
+theorem protocol_good (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR)
+    (hinit : valid (big (List.range X.nt) (fun t => (P.start t).2)))
+    (hVR : ∀ e, e < X.N →
+      (∀ x, x < X.N → X.rank x < X.rank e →
+        (flow P X val src).good X perm P.record (fun e => pwAt P X val e) x) →
+      Inv (ctl P X val (X.th e) (X.ix e)) (Flow.pre X (flow P X val src) e) →
+      VR (ctl P X val (X.th e) (X.ix e)) (val e) (Flow.pre X (flow P X val src) e))
+    (e : Nat) (he : e < X.N) :
+    (flow P X val src).good X perm P.record (fun e => pwAt P X val e) e :=
+  (inv_all G hP hinit hVR _ e rfl he).2.2.2
+
 /-- Per-thread proofs give a Stake flow for every execution graph. -/
 theorem protocol_ok (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR)
     (hVR : ∀ e, e < X.N →
@@ -464,8 +479,8 @@ theorem protocol_ok (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR)
       VR (ctl P X val (X.th e) (X.ix e)) (val e) (Flow.pre X (flow P X val src) e))
     (hinit : valid (big (List.range X.nt) (fun t => (P.start t).2))) :
     (flow P X val src).ok X perm :=
-  ⟨protocol_wf G hP hinit, fun e he => (protocol_good G hP hVR e he).1,
-    fun e a he ha => (protocol_good G hP hVR e he).2.2 a ha⟩
+  ⟨protocol_wf G hP hinit, fun e he => (protocol_good G hP hinit hVR e he).1,
+    fun e a he ha => (protocol_good G hP hinit hVR e he).2.2 a ha⟩
 
 /-- So the program is race-free: any two conflicting accesses by different
     threads are ordered by happens-before. -/
@@ -501,7 +516,6 @@ theorem vr_true : ∀ e, e < X.N →
     is earlier in the rank order (no load buffering); no write to the cell
     happens between the source and the read (coherence). -/
 structure PlainGraph (P : Prog S R) (X : Exec) (val src : Nat → Nat) : Prop where
-  pos : ∀ e a, e < X.N → X.acc e = some a → 0 < a.size
   plain_src : ∀ e a, e < X.N → X.acc e = some a → a.write = false → a.atomic = false →
     (opAt P X val e).reads = false →
     src e < X.N ∧ plainWrite X (src e) (cellOf a) ∧ val e = pwAt P X val (src e) ∧
@@ -512,6 +526,7 @@ structure PlainGraph (P : Prog S R) (X : Exec) (val src : Nat → Nat) : Prop wh
     in every execution: records agree, the threads start recording
     nothing, and the plain-read facts hold. -/
 theorem vread_ok (G : GraphOk P X val src mo) (PG : PlainGraph P X val src)
+    (hpos : ∀ s a, (P.op s).acc = some a → 0 < a.size)
     (agree : ∀ x y k u, valid (join x y) → P.record x k = some u → P.record (join x y) k = some u)
     (init_rec : ∀ k, P.record (big (List.range X.nt) (fun t => (P.start t).2)) k = none)
     (hP : P.ok perm Inv Msg P.vread)
@@ -526,7 +541,9 @@ theorem vread_ok (G : GraphOk P X val src mo) (PG : PlainGraph P X val src)
   obtain ⟨s_lt, s_w, s_val, s_rank, s_coh⟩ := PG.plain_src e a he hacc hw hpl hrd
   have pe := hP.permits _ _ hinv a ha
   have hW := protocol_wf G hP hinit
-  exact value_read G.hX hW agree PG.pos init_rec val src he hacc hpl hg pe s_lt s_w s_val s_rank s_coh hu
+  have pos : ∀ e a, e < X.N → X.acc e = some a → 0 < a.size := fun e a he h =>
+    hpos _ a (by rw [G.acc e he] at h; exact h)
+  exact value_read G.hX hW agree pos init_rec val src he hacc hpl hg pe s_lt s_w s_val s_rank s_coh hu
 
 end Proof
 end Storage.Graph

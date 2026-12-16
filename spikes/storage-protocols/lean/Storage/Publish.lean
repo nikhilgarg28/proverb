@@ -137,7 +137,7 @@ theorem pub_ok : pubProg.ok pubPerm pubInv pubMsg (fun _ _ _ => True) where
     simp only [pubProg]; split
     · intro k hk; simp; omega
     · intro k; simp
-  step s v x i hc hinv _ hm he := by
+  step s v x i hc hinv _ _ hm he := by
     have i0 : i = empty := he rfl
     subst i0
     obtain ⟨a, j⟩ := s
@@ -187,7 +187,7 @@ theorem pub_ok : pubProg.ok pubPerm pubInv pubMsg (fun _ _ _ => True) where
       | 3 => simp [pubProg, pubOp] at hw
       | 4 => simp [pubProg, pubOp] at hw
       | a + 6 => simp [pubProg, pubOp] at hw
-  copy_step s v x d hc hinv _ hm := by
+  copy_step s v x d hc hinv _ _ hm := by
     obtain ⟨a, j⟩ := s
     simp only [pubProg, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hc
     obtain ⟨rfl, hv⟩ := hc
@@ -203,8 +203,8 @@ theorem pub_ok : pubProg.ok pubPerm pubInv pubMsg (fun _ _ _ => True) where
       show valid (join (join (join x (pubProg.pers d)) empty) f)
       rw [Charter.unit]; exact hv'
     · intro hw; simp [pubProg, pubOp] at hw
-  rec_step _ _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
-  rec_copy _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
+  rec_step _ _ _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
+  rec_copy _ _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
   copy_op s v hc := by
     obtain ⟨a, j⟩ := s
     simp only [pubProg, Bool.and_eq_true, beq_iff_eq] at hc

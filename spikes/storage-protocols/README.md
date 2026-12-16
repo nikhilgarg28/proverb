@@ -140,5 +140,7 @@ Done in [lean/](lean/README.md), with no `sorry`: a byte machine with
 physical addresses and ABA, adequacy for any number of Corps, Heap's four
 ops, a lock whose vault holds Heap Stakes (no step-indexing needed), race
 freedom under weak memory with no thin-air axiom, mixed-size atomics and
-mode switches, message passing, and transmute with no forging. That README
+mode switches, message passing, per-thread proofs linked to weak-memory
+Stake flows (lock, Arc, publication), a Treiber stack whose pop uses the
+value of a plain read, and transmute with no forging. That README
 maps each question raised here to its theorem and lists what is still open.
