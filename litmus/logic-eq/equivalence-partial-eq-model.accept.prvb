@@ -1,0 +1,9 @@
+//~ question: Does logical equivalence follow `PartialEq` on the model?
+//~ spec: logic.eq.equiv, types.logical.model
+
+
+        use std::logical::ModelOf;
+        logic fn same<T: PartialEq>(a: ModelOf<T>, b: ModelOf<T>) -> Prop { a == b }
+        logic fn ints(a: Nat, b: Nat) -> Prop { same<u32>(a, b) }
+        logic fn options(a: ModelOf<Option<u32>>, b: ModelOf<Option<u32>>) -> Prop { a == b }
+    

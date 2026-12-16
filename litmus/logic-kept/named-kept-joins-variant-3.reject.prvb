@@ -1,0 +1,4 @@
+//~ question: Do named kept joins reject stale proofs and keep old copies, and is it rejected when `x)=_; let old:@(x===x)=h` is written as `1)=_` and `x=3;h=_;} prove(1===1) by old;` is written as `}`?
+//~ spec: logic.kept, elab.join
+
+fn f(a:bool)->u32{let mut x=1u32; let mut h:@(x===1)=_; if a {x=2;h=_;}else{} x} //~ error[P0312]: no fact in scope proves what this needs

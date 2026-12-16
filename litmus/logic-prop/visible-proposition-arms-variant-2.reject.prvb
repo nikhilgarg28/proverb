@@ -1,0 +1,10 @@
+//~ question: Does a visible proposition expose its arms to a proof holder, and is it rejected when `Public` is written as `Private`?
+//~ spec: logic.prop.match, logic.prop.decl
+
+// file: lib/proofs/base.prvb
+pub prop Public(n: Nat) { Zero => { n === 0 } }
+prop Private(n: Nat) { Zero => { n === 0 } }
+// file: lib/client.prvb
+use lib::proofs::Private as Alias; //~ error[P0102]: the proposition `Private` is visible only in its file
+logic fn construct() -> @Alias(0) { Alias::Zero @ _ }
+logic fn extract(n: Nat, h: @Alias(n)) -> @(n === 0) { match h { Alias::Zero @ fact => fact } }

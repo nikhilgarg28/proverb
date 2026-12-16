@@ -1,0 +1,19 @@
+//~ question: Do loop entry and repeated call requirements follow place versions, and is it rejected when `let` is written as `prove(key(n) === key(42)); let` and `42` is written as `41`?
+//~ spec: logic.version, fn.contract.discharge
+
+logic fn key(n: Nat) -> Nat { n }
+
+fn checked(n: u32) -> (r: u32)
+    needs(@(key(n) === key(42))) gives(@(key(r) === key(42))) { n }
+
+fn relay(n: u32, mut repeat: bool) -> (r: u32)
+    needs(@(key(n) === key(42))) gives(@(key(r) === key(42))) {
+    loop {
+        prove(key(n) === key(42));
+        let current = checked(n);
+        if repeat { repeat = false; continue; }
+        return current;
+    }
+}
+
+fn main() -> u32 { relay(41, true) } //~ error[P0312]: cannot prove the condition required by this call

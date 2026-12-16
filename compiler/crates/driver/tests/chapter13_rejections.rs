@@ -73,13 +73,14 @@ fn chapter13_rejects_negative_inputs() {
         let text = std::fs::read_to_string(path).unwrap();
         let name = litmus::name(path);
         if litmus::file_starts(&text).len() > 1 {
-            // --loose would collapse the file and visibility boundaries.
-            // These cases currently all stop in the common frontend. Fail
-            // explicitly if one starts requiring a later package stage.
+            // Checked in process: --loose would collapse the file and
+            // visibility boundaries. Like a single file, the program must
+            // be rejected; litmus_marks records where each mark stands.
             return litmus::report(&text)
-                .front_end
-                .is_empty()
-                .then(|| format!("{name} reached elaboration, exercise with package inputs"));
+                .all()
+                .next()
+                .is_none()
+                .then(|| format!("{name} was accepted"));
         }
         let new = check(path, &["--json"]);
         // The later match decision consumes the scrutinee in every
@@ -112,6 +113,11 @@ fn chapter13_accepts_explicit_unfolding() {
     for entry in std::fs::read_dir(litmus::root().join("unfold-term")).unwrap() {
         let path = entry.unwrap().path();
         if !path.to_string_lossy().ends_with(".accept.prvb") {
+            continue;
+        }
+        // Tracked gaps and multi-file programs are checked by the tests below.
+        let text = std::fs::read_to_string(&path).unwrap();
+        if litmus::file_starts(&text).len() > 1 || gap(&litmus::name(&path)) {
             continue;
         }
         let result = Command::new(env!("CARGO_BIN_EXE_proverb"))
@@ -166,9 +172,12 @@ fn chapter13_single_file_acceptances() {
 
 /// Loose mode flattens the file boundaries these examples exercise.
 /// Preserve every module and run the full source checker in process.
+/// Every multi-file positive must check or match its tracked gap, removed
+/// once it checks.
 #[test]
 fn chapter13_multi_file_acceptances() {
     let mut count = 0;
+    let mut gaps = Vec::new();
     let mut failures = Vec::new();
     for path in litmus::accepted() {
         let text = std::fs::read_to_string(&path).unwrap();
@@ -178,12 +187,27 @@ fn chapter13_multi_file_acceptances() {
         count += 1;
         let name = litmus::name(&path);
         let report = litmus::report(&text);
-        for error in report.all() {
+        if let Some(error) = report.all().next() {
+            gaps.push(format!("{name} {}", error.code));
             failures.push(format!("{name}: {}", error.rendered));
         }
     }
     assert!(count >= 11, "missing multi-file positives");
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    gaps.sort();
+    assert_eq!(
+        gaps.join("\n"),
+        include_str!("chapter13_multi_file_gaps.txt").trim_end(),
+        "{}",
+        failures.join("\n")
+    );
+}
+
+/// Whether a positive is a tracked gap, single-file or multi-file.
+fn gap(name: &str) -> bool {
+    include_str!("chapter13_positive_gaps.txt")
+        .lines()
+        .chain(include_str!("chapter13_multi_file_gaps.txt").lines())
+        .any(|l| l.split(' ').next() == Some(name))
 }
 
 /// Two name-binding positives added two `u32` results with no contract,

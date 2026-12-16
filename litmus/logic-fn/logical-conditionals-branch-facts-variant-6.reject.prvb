@@ -1,0 +1,4 @@
+//~ question: Are logical conditionals that exchange or export branch facts rejected (a program with `wrong`) (variant 6)?
+//~ spec: logic.fn, logic.facts.flow
+
+logic fn wrong(b:bool)->@(b === true) { if b { _ } else { _ } } //~ error[P0312]: no fact in scope proves what this needs

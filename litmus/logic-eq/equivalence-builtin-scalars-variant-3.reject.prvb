@@ -1,0 +1,4 @@
+//~ question: Is logical equivalence built in only for its scalar carriers (a program with `bad`)?
+//~ spec: logic.eq.equiv, logic.eq
+
+logic fn bad<A:Logical + Copy>(x:A,y:A)->Prop { x == y } //~ error[P0206]: `==` is not defined for `A`

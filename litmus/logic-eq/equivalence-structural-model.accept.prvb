@@ -1,0 +1,16 @@
+//~ question: Does logical equivalence work on a structural model?
+//~ spec: logic.eq.equiv, types.logical.model.structural
+
+
+        use std::logical::{PartialEquiv, ModelOf};
+        struct Record { key: u32, ignored: u32 }
+        impl PartialEquiv for ModelOf<Record> {
+            logic fn equiv(a: Self, b: Self) -> Prop { a.key === b.key }
+        }
+        logic fn compare(a: ModelOf<Record>, b: ModelOf<Record>) -> Prop { a == b }
+        struct Pair<T> { key: T, ignored: u32 }
+        impl<T: PartialEq> PartialEquiv for ModelOf<Pair<T>> {
+            logic fn equiv(a: Self, b: Self) -> Prop { a.key == b.key }
+        }
+        logic fn pairs(a: ModelOf<Pair<u32>>, b: ModelOf<Pair<u32>>) -> Prop { a == b }
+    

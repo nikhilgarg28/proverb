@@ -1,0 +1,4 @@
+//~ question: Do diverging initializers keep control flow whatever the binding's type (a program with `f`)?
+//~ spec: logic.unreachable, ops.statement.result
+
+fn f()->u32 { let h:bool; } //~ error[P0200]: the function returns `u32`, and its body ends without a value
