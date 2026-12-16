@@ -2,10 +2,10 @@ use proverb_resolve::{PackageSource, resolve, with_std_for_target};
 use proverb_target::{Endian, PointerWidth, Target};
 
 fn target(bits: u32) -> Target {
-    Target {
-        pointer_width: PointerWidth::from_bits(bits).unwrap(),
-        ..Target::host()
-    }
+    Target::new(
+        PointerWidth::from_bits(bits).unwrap(),
+        Target::host().endian,
+    )
 }
 
 #[path = "common/source.rs"]

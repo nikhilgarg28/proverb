@@ -799,7 +799,7 @@ pub fn load_in(
         vec![]
     };
     let unbound_import = referenced_import(&resolved);
-    let (headers, errors) = proverb_c_headers::probes(&resolved, &checked.sigs);
+    let (headers, errors) = proverb_c_headers::probes(&resolved, &checked.sigs, options.target.c);
     if !errors.is_empty() {
         for (file, d) in errors {
             report_source(&resolved, file, &d, options.json);

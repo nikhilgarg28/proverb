@@ -35,10 +35,7 @@ fn pointer_width_changes_bounds_without_changing_type_identity() {
         "fn u() -> usize { 4294967296usize } fn i() -> isize { -2147483649isize } fn z() -> usize { -0usize }",
     ));
     for (width, expected) in [(PointerWidth::W32, 3), (PointerWidth::W64, 1)] {
-        let t = Target {
-            pointer_width: width,
-            ..Target::host()
-        };
+        let t = Target::new(width, Target::host().endian);
         let c = check_for_target(&r, 1, true, t);
         assert_eq!(c.errors(), expected, "{}", c.render(&r));
     }

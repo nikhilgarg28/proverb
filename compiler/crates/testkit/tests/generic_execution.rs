@@ -1652,10 +1652,7 @@ fn pointer_sized_and_fixed_width_instances_dispatch_independently() {
         };
         let resolved = resolve(vec![source]);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-        let target = proverb_target::Target {
-            pointer_width: width,
-            ..proverb_target::Target::host()
-        };
+        let target = proverb_target::Target::new(width, proverb_target::Target::host().endian);
         let checked = proverb_types::check_for_target(&resolved, 1, true, target);
         assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
         let core = proverb_elab::elaborate(&resolved, &checked, 1);

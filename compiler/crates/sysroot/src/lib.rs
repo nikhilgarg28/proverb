@@ -26,7 +26,7 @@ use proverb_core::chapter13 as c;
 use proverb_store::Bytes;
 use proverb_store::container::{self, Header, kind};
 use proverb_store::terms::{Frozen, Store};
-use proverb_target::{Endian, PointerWidth, Target};
+use proverb_target::{CModel, Endian, PointerWidth, Target};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write as _;
@@ -40,18 +40,9 @@ pub const STAMP: [u8; 32] = include!(concat!(env!("OUT_DIR"), "/stamp.rs"));
 /// The target determines both integer contracts and the native-byte methods.
 pub const TARGETS: [Target; 4] = [
     Target::LITTLE_64,
-    Target {
-        pointer_width: PointerWidth::W32,
-        endian: Endian::Little,
-    },
-    Target {
-        pointer_width: PointerWidth::W64,
-        endian: Endian::Big,
-    },
-    Target {
-        pointer_width: PointerWidth::W32,
-        endian: Endian::Big,
-    },
+    Target::new(PointerWidth::W32, Endian::Little),
+    Target::new(PointerWidth::W64, Endian::Big),
+    Target::new(PointerWidth::W32, Endian::Big),
 ];
 
 /// The checked standard library for one target.
@@ -188,7 +179,17 @@ fn file(dir: &Path, target: Target) -> PathBuf {
         Endian::Little => "le",
         Endian::Big => "be",
     };
-    dir.join(format!("std-{}-{order}.core", target.pointer_width.bits()))
+    // The C model is part of the name only when it is not the pointer-sized
+    // one, which the C type names of `std::ffi` follow.
+    let mut c = String::new();
+    if target.c != CModel::pointer_sized(target.pointer_width) {
+        let sign = if target.c.char_signed { "s" } else { "u" };
+        c = format!("-c{sign}{}", target.c.long.bits());
+    }
+    dir.join(format!(
+        "std-{}-{order}{c}.core",
+        target.pointer_width.bits()
+    ))
 }
 
 /// The library for this target, stored under
