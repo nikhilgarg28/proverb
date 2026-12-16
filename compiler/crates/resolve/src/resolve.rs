@@ -2841,7 +2841,7 @@ impl<'w> R<'w> {
             // `name: type` has its name as a token; a bare type does not
             let named = item
                 .children()
-                .next()
+                .find(|c| c.kind() != Kind::Mut)
                 .filter(|c| c.kind() == Kind::Ident)
                 .filter(|_| item.child(Kind::Colon).is_some());
             self.children(item);

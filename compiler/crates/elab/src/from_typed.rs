@@ -5195,7 +5195,43 @@ impl Types<'_> {
         if let Some(root) = self.root_of(ty) {
             return Err(self.missing_root(node, root, requested));
         }
+        // a permission that would match but is not declared `mut`
+        // (`values.local`): name it, as for a value
+        if requested == t::Mode::Mut
+            && let Some(p) = perms.iter().find(|p| {
+                p.available(requested)
+                    && explicit.is_none_or(|l| l == p.local)
+                    && match (&p.core, exact) {
+                        (Some(have), Some(want)) => have == want,
+                        _ => self.same_ty(p.ty, ty),
+                    }
+            })
+        {
+            return Err(self.immutable_permission(node, &locals[p.local.0 as usize].name));
+        }
         Err(self.missing_permission(node))
+    }
+
+    /// An owned permission lent by `&mut` that is not declared `mut`.
+    fn immutable_permission(&self, node: t::NodeId, name: &str) -> Unsupported {
+        Unsupported {
+            node,
+            construct: "an immutable permission lent exclusively".into(),
+            internal: false,
+            file: None,
+            diagnostic: Some(SourceError {
+                file: self.d.file,
+                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                message: SourceMessage::Plain(
+                    "the permission is not declared `mut`, so it cannot be lent by `&mut`",
+                ),
+                help: if name == "_" {
+                    "Name the permission and declare it `mut` where it is bound.".into()
+                } else {
+                    format!("Declare it `mut {name}` where it is bound.")
+                },
+            }),
+        }
     }
 
     /// A permission moved into a binding written at another type it cannot
@@ -5461,10 +5497,14 @@ impl PermissionInput {
     // Ownership permits a move, but an exclusive loan additionally
     // requires a mutable binding. Reborrowing an existing exclusive
     // loan does not require rebinding the parameter.
+    /// An exclusive loan needs a `&mut` permission or one declared `mut`
+    /// (`values.local`); an unnamed one has nowhere to write `mut` and is
+    /// lent like a temporary.
     fn can_pass(&self, locals: &[t::LocalDecl], requested: t::Mode) -> bool {
         self.available(requested)
             && (requested != t::Mode::Mut
                 || self.mode == t::Mode::Mut
+                || self.unnamed
                 || locals[self.local.0 as usize].mutable)
     }
 
