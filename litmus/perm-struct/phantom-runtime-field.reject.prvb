@@ -1,0 +1,7 @@
+//~ question: Is `Phantom` derived for a type with a runtime field rejected?
+//~ spec: types.class.phantom
+//~ rfc: 0080
+
+#[derive(Phantom)]
+struct Ticket { count: u32 } //~ error[P0264]: `count` has a runtime type
+//~ if-run: `count` is erased and every read of it sees garbage

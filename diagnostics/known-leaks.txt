@@ -93,6 +93,8 @@ ops-using/using-key-escapes.reject.prvb:4 P0300 [word: core] the compiler cannot
 ops-using/using-key-escapes.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 ops-using/using-place-held.reject.prvb:4 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 ops-using/using-place-held.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+perm-struct/entry-runtime-type.reject.prvb:7 P0300 [word: core] the compiler cannot translate a permission in a contract to the core yet
+perm-struct/entry-runtime-type.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a permission in a contract to the core yet
 range-loops/for-range-bound-past.reject.prvb:7 P0300 [word: core] the compiler cannot translate this expression to the core yet
 range-loops/for-range-bound-past.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate this expression to the core yet
 range-loops/for-range-bound-past.reject.prvb:std P0300 [word: core] the compiler cannot translate a permission in this typed contract to the core yet
