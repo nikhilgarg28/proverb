@@ -76,5 +76,7 @@ It can follow once std has Box and Vec.
   time, and the crate graph enforces the boundary.
 - **L2. Decided (12-16):** RFC 0080's build also renames `Deed` to
   `Share` and asset holders to `Corp`, so nothing is renamed twice.
-- **L3. Supersede RFC 0061** (memory deeds) with the machine RFC? Rec yes.
+- **L3. Decided (12-16):** the machine RFC supersedes RFC 0061. There is
+  no `PointsTo`: heap permissions are std Heap's Shares `Init<T, p, frac>`
+  and `Uninit<T, p>` (names tentative), with checked `init`/`take`.
 - **L4. Put the Triple-to-graph link theorem in step 2's Lean work?** Rec yes.
