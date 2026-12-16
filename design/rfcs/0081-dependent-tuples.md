@@ -70,7 +70,7 @@ fn find(xs: &[u32], key: u32) -> Option<(i: usize, @(i < xs.len()), @(xs[i] === 
 
 | Rule | Examples |
 |---|---|
-| `types.tuple.dependent` | `litmus/types-tuple-dependent/max-join.accept.prvb`, `litmus/types-tuple-dependent/wrong-branch.reject.prvb`, `litmus/types-tuple-dependent/mut-local.reject.prvb`, `litmus/types-tuple-dependent/in-option.accept.prvb` |
+| `types.tuple.dependent` | `litmus-packages/types-tuple-dependent/max-join.accept.json`, `litmus-packages/types-tuple-dependent/wrong-branch.reject.json`, `litmus-packages/types-tuple-dependent/mut-local.reject.json`, `litmus-packages/types-tuple-dependent/in-option.accept.json` |
 
 ## Interactions
 

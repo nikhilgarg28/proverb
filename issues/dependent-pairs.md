@@ -21,3 +21,8 @@ Designed alongside RFC 0080. The proposal is
 | P4 | Names from outside | Earlier parts, logical names, parameters and immutable locals; a `mut` local or `&mut` parameter is rejected | decided (Nikhil 2026-12-16 15:45Z) |
 | P5 | Joins | No inference: the tuple's type comes from an annotation, a result type or a generic argument | decided (Nikhil 2026-12-16 15:45Z) |
 | P6 | `gives` | Explained as returning a dependent tuple, unpacked at the call; no behaviour change | decided (Nikhil 2026-12-16 15:45Z) |
+
+## Log
+
+- 2026-12-16 15:42Z: Nikhil chose dependent pairs over a join change (joins thread, litmus 6a1c9e).
+- 2026-12-16 15:45Z: Nikhil agreed P1-P6 as recommended.

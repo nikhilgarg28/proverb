@@ -1,0 +1,14 @@
+{
+  "question": "May each branch of an `if` return a value with a proof about it, checked against one dependent tuple type?",
+  "spec": [
+    "types.tuple.dependent"
+  ],
+  "rfc": "0081",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn maximum(a: u32, b: u32) -> u32 {\n    let (m, left, right): (r: u32, @(a <= r), @(b <= r)) =\n        if a < b { (b, _, _) } else { (a, _, _) };\n    m\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0081 dependent tuple type grammar is not implemented; this is paper source."
+  }
+}
