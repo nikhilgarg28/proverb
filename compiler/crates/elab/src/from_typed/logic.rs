@@ -189,6 +189,21 @@ impl Entry {
         })
     }
 
+    /// The entry with `s`'s terms for its variables.
+    pub(super) fn subst(&self, s: &[(String, c::TmTree)]) -> Entry {
+        // a field of a record written out is that field's value
+        let go = |t: &c::TmTree| super::search::record_fields(&super::holes::subst_under(t, s));
+        match self {
+            Entry::Ty(t) => Entry::Ty(go(t)),
+            Entry::Perm { name, indices } => Entry::Perm {
+                name: name.clone(),
+                indices: indices.iter().map(go).collect(),
+            },
+            Entry::Root(r) => Entry::Root(*r),
+            Entry::Held(m) => Entry::Held(go(m)),
+        }
+    }
+
     /// The entry's type in the store `st`.
     pub(super) fn core(&self, st: &mut proverb_store::terms::Store) -> c::LogicalTy {
         match self {
@@ -575,7 +590,12 @@ impl Types<'_> {
             t::Ty::Adt { path, .. }
                 if self.adt(self.d.path_of(*path)).is_some()
                     || self.env.bound.contains_key(self.d.path_of(*path))
-                    || self.env.own_models.contains_key(self.d.path_of(*path)) =>
+                    || self.env.own_models.contains_key(self.d.path_of(*path))
+                    || self
+                        .env
+                        .structs
+                        .get(self.d.path_of(*path))
+                        .is_some_and(|s| s.permissions) =>
             {
                 Sort::Other(ty)
             }
@@ -670,6 +690,17 @@ impl Types<'_> {
                 if self.env.own_models.contains_key(self.d.path_of(*path)) =>
             {
                 self.own_model_type(node, self.d.path_of(*path), args)
+            }
+            // a record holding permissions is seen in logic as its
+            // snapshot, its permissions there as `()` (`Kernel.shapeOfTy`)
+            t::Ty::Adt { path, .. }
+                if self
+                    .env
+                    .structs
+                    .get(self.d.path_of(*path))
+                    .is_some_and(|s| s.permissions) =>
+            {
+                self.snapshot_type(node, ty)
             }
             t::Ty::Adt { indices, .. } if !indices.is_empty() => {
                 unsupported(node, "a logical type with indices")
@@ -1768,15 +1799,17 @@ impl Types<'_> {
 
     /// The model type of a type argument, as a term (`core.check.trait`):
     /// a logical type's own, a run-time type's model, or a type
-    /// parameter's variable.
+    /// parameter's variable. A type whose declaration names no model is
+    /// seen by its snapshot type (`Kernel.modelImage`).
     pub(super) fn image(&self, node: t::NodeId, ty: t::TyId) -> R<c::TmTree> {
         match self.d.ty(ty) {
             t::Ty::Param(n) => Ok(c::TmTree::Var {
                 x: self.model_var(n),
             }),
-            _ => self
-                .model_type(node, ty)
-                .or_else(|_| unsupported(node, "a logical member at a type without a model")),
+            _ => self.model_type(node, ty).or_else(|_| {
+                self.snapshot_type(node, ty)
+                    .or_else(|_| unsupported(node, "a logical member at a type without a model"))
+            }),
         }
     }
 
@@ -2641,6 +2674,15 @@ impl Types<'_> {
             // an entry over a type not yet known: opaque, passed as a
             // permission is (`core.entry.held`)
             _ if self.held_ty(ty) => Ok((Entry::Held(self.logical_type(node, ty)?), true)),
+            t::Ty::Adt { path, .. }
+                if self
+                    .env
+                    .structs
+                    .get(self.d.path_of(*path))
+                    .is_some_and(|s| s.permissions) =>
+            {
+                unsupported(node, "a record holding a permission in `needs` or `gives`")
+            }
             _ => Ok((Entry::Ty(self.logical_type(node, ty)?), false)),
         }
     }
@@ -2939,6 +2981,13 @@ impl Types<'_> {
                     f: field.clone(),
                 })
             }
+            // a field of a permission record in logic: that field of the
+            // record's snapshot, permissions being unit there
+            // (`types.logical.snapshot`)
+            K::Field { base, field } if self.is_record(base.ty) => Ok(c::TmTree::Field {
+                t: Box::new(self.term(base, s)?),
+                f: field.clone(),
+            }),
             K::Field { base, field }
                 if matches!(self.sort(base.node, base.ty), Ok(Sort::Other(_))) =>
             {
@@ -3059,6 +3108,19 @@ impl Types<'_> {
             // A field of a logical local or binder read in logic is that
             // field: logic moves nothing.
             K::Use { place, .. } if self.rooted_in_binder(place, s) => self.term(place, s),
+            // `&p` passed to a logic fn's `&T` parameter, which reads the
+            // place (decision 4): its snapshot, or a binder's own value
+            // (`types.logical.snapshot`)
+            K::Borrow {
+                mode: t::Mode::Shr,
+                place,
+            } if !matches!(self.d.ty(e.ty), t::Ty::Param(_)) => {
+                if logical_place(place, s) || self.rooted_in_binder(place, s) {
+                    self.term(place, s)
+                } else {
+                    self.snapshot(place, s)
+                }
+            }
             _ => unsupported(e.node, "this logical form"),
         }
     }
@@ -4047,6 +4109,64 @@ impl Types<'_> {
     /// `ty` (when known), after `generic`: the logical arguments written,
     /// each one left out found from the types of the arguments after it by
     /// matching (`logic.fn`), then the arguments.
+    /// The indices of each argument's type are those of its parameter's
+    /// at this call (`perm.index-eq`): a snapshot has none, so nothing
+    /// after this checks them. An index fixed by a logical argument left
+    /// to find is that argument's own, found from the argument.
+    fn call_indices(
+        &self,
+        node: t::NodeId,
+        path: &str,
+        callee: &t::Callee,
+        args: &[t::Expr],
+    ) -> R<()> {
+        let Some(params) = self.env.param_indices.get(path) else {
+            return Ok(());
+        };
+        for (fixed, a) in params.iter().zip(args) {
+            let t::Ty::Adt { indices: have, .. } = self.d.ty(a.ty) else {
+                continue;
+            };
+            let want: Vec<Option<&t::Expr>> = match fixed {
+                None => continue,
+                Some(super::ParamIndices::SelfType) => {
+                    match callee.types.first().map(|&u| self.d.ty(u)) {
+                        Some(t::Ty::Adt { indices, .. }) => {
+                            indices.iter().map(|&id| Some(self.d.term(id))).collect()
+                        }
+                        _ => continue,
+                    }
+                }
+                Some(super::ParamIndices::Logical(at)) => at
+                    .iter()
+                    .map(|g| g.and_then(|g| callee.logical.get(g)))
+                    .collect(),
+            };
+            if want.len() != have.len() {
+                return Err(self.mismatched_permission(a.node));
+            }
+            for (w, &h) in want.iter().zip(have) {
+                let Some(w) = w else { continue };
+                let h = self.d.term(h);
+                let same = match (&w.kind, &h.kind) {
+                    (t::ExprKind::Hole, _) => continue,
+                    (t::ExprKind::Local(x), t::ExprKind::Local(y)) => x == y,
+                    (t::ExprKind::Lit(x), t::ExprKind::Lit(y)) => x == y,
+                    _ => {
+                        return unsupported(
+                            node,
+                            "a call whose argument's indices are not compared here",
+                        );
+                    }
+                };
+                if !same {
+                    return Err(self.mismatched_permission(a.node));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn logical_args(
         &self,
         e: &t::Expr,
@@ -4318,6 +4438,7 @@ impl Types<'_> {
             };
             return Ok(t_::apps(t_::c("False.elim", &[level]), [ty, proof]));
         }
+        self.call_indices(e.node, path, callee, args)?;
         if let Some(m) = self.env.members.get(path)
             && s.interface.as_deref() == Some(m.r#trait.as_str())
             && let Some(t::ImplRef::Bound(_, ty)) = callee.impls.first()
@@ -5394,11 +5515,15 @@ impl Types<'_> {
         // implementation's indices, which the snapshot does not depend on,
         // are not its parameters (`types.logical.model.replace`)
         let own = self.env.own_model_fns.contains(self.d.path_of(self.d.path));
+        // nor are those of a member of an implementation for an indexed
+        // type (`Env::member_indices`)
+        let fixed = self.env.member_indices.get(self.d.path_of(self.d.path));
         for x in f
             .generic
             .iter()
             .filter(|_| !own)
             .map(|(x, _)| *x)
+            .filter(|x| fixed.is_none_or(|fs| !fs.contains(&f.locals[x.0 as usize].name)))
             .chain(f.params.iter().map(|q| q.local))
         {
             let l = self.d_fn_local(node, x)?;

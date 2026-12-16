@@ -181,11 +181,11 @@ pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::
     e.owner = f.owner;
     e.equalities = &f.equalities;
     let path = e.path(fn_path(resolved, sigs, id));
-    if !f.logic || f.permission_step {
+    if !f.logic || f.step() {
         e.returning = Some(decl);
     }
     let kind = e.fn_decl(decl, f)?;
-    let kind = if f.logic && !f.permission_step {
+    let kind = if f.logic && !f.step() {
         t::DeclKind::LogicFn(kind)
     } else {
         t::DeclKind::Fn(kind)
@@ -327,7 +327,10 @@ pub fn emit_impl(
             );
         }
     };
-    let self_ty = e.ty(decl, imp.self_ty)?;
+    let self_ty = match e.impl_self_ty(decl, imp.self_ty)? {
+        Some(indexed) => indexed,
+        None => e.ty(decl, imp.self_ty)?,
+    };
     let mut assoc_tys = Vec::new();
     for (name, value) in &imp.inherited {
         assoc_tys.push((name.clone(), e.ty(decl, *value)?));
@@ -1049,9 +1052,6 @@ impl<'a> Emit<'a> {
     }
 
     fn fn_decl(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<t::FnDecl> {
-        if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
-            return unsupported(decl, "a deed record in `needs` or `gives`");
-        }
         let tree = &self.resolved.world.file(self.file).parsed.tree;
         // the logical parameters, `<p: Prop>`, `<k: Lifetime>`: locals at
         // their types, which the signature's types and terms name
@@ -1190,7 +1190,7 @@ impl<'a> Emit<'a> {
         // classified parametrically, require Copy or a stake witness
         // before export. Check the contract first so a permission
         // step used as a term is diagnosed at the offending expression.
-        if f.logic && !f.permission_step {
+        if f.logic && !f.step() {
             let inputs = f
                 .params
                 .iter()
@@ -1223,7 +1223,7 @@ impl<'a> Emit<'a> {
             None => None,
         };
         let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
-            Some(block) if !f.logic || f.permission_step => Some(self.block(block)?),
+            Some(block) if !f.logic || f.step() => Some(self.block(block)?),
             // a logic fn's body is logical code: a term, or a proof
             Some(block) => {
                 let was = std::mem::replace(&mut self.logic, true);
@@ -1260,7 +1260,7 @@ impl<'a> Emit<'a> {
                 trusted: decl.child(K::TrustedNote).is_some(),
                 // a logic fn with a permission in its signature is an
                 // erased action (`logic.fn.kinds`)
-                erased: f.logic && f.permission_step,
+                erased: f.logic && f.step(),
                 c_abi: decl.child(K::Extern).is_some(),
             },
             unwritten: self
@@ -1639,6 +1639,11 @@ impl<'a> Emit<'a> {
                         Some(g) if g.kind == GenericKind::Logical && g.opaque_index.is_some() => {
                             indices.push(self.index_arg(at, a)?);
                         }
+                        // another logical parameter is fixed by the self
+                        // type's indices, outside selection: elaboration
+                        // reads it from the type selected at
+                        // (`gen.impl.coherence`)
+                        Some(g) if g.kind == GenericKind::Logical => {}
                         _ => types.push(self.ty(at, a)?),
                     }
                 }
@@ -1659,7 +1664,7 @@ impl<'a> Emit<'a> {
     /// found for it.
     fn callee(&mut self, n: Node<'a>) -> R<(&'a FnSig, t::Callee)> {
         let (sig, callee) = self.any_callee(n)?;
-        if sig.logic && !sig.permission_step {
+        if sig.logic && !sig.step() {
             return unsupported(n, "a call of a logic function");
         }
         Ok((sig, callee))
@@ -1672,7 +1677,7 @@ impl<'a> Emit<'a> {
     fn calls_logic_fn(&self, n: Node<'_>) -> bool {
         self.body.calls.get(&n.index()).is_some_and(|c| {
             let sig = &self.sigs.fns[c.function.0 as usize];
-            sig.logic && !sig.permission_step
+            sig.logic && !sig.step()
         })
     }
 
@@ -1683,9 +1688,6 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a call the compiler could not resolve to a function");
         };
         let sig = &self.sigs.fns[call.function.0 as usize];
-        if !sig.record_needs.is_empty() || !sig.record_gives.is_empty() {
-            return unsupported(n, "a call of a function with `needs` or `gives`");
-        }
         let Some(found) = &call.impls else {
             return unsupported(
                 n,
@@ -1794,7 +1796,7 @@ impl<'a> Emit<'a> {
                 },
             ));
         }
-        if sig.permission_step {
+        if sig.step() {
             for &(position, token) in &call.output_names {
                 if outputs.iter().any(|(slot, _)| *slot == position) {
                     continue;
@@ -2857,15 +2859,83 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// The self type `ty` of the implementation being emitted, when its
+    /// header writes it as an indexed record (`impl<key: Key> Tr for
+    /// Right(key)`): the record with those indices. Each index is one of
+    /// the implementation's logical parameters, as for an opaque index.
+    fn impl_self_ty(&mut self, at: Node<'_>, ty: Ty) -> R<Option<t::TyId>> {
+        let Some(owner) = self.owner else {
+            return Ok(None);
+        };
+        let (sigs, resolved) = (self.sigs, self.resolved);
+        let imp = &sigs.impls[owner.0 as usize];
+        let Kind::Adt(item, _) = self.view.kind(ty) else {
+            return Ok(None);
+        };
+        if imp.self_ty != ty || sigs.adts.get(&item).is_none_or(|a| a.indices.is_empty()) {
+            return Ok(None);
+        }
+        let header = resolved.world.file(imp.file).parsed.tree.node(imp.node);
+        let Some(args) = header
+            .children()
+            .filter(|c| c.kind().is_type_node())
+            .last()
+            .and_then(|written| written.child(K::ValueArgs))
+        else {
+            return Ok(None);
+        };
+        let uses = &resolved.files[imp.file.0 as usize].uses;
+        let mut locals = Vec::new();
+        for arg in args.children().filter(|c| !c.is_token()) {
+            let token = (arg.kind() == K::PathExpr)
+                .then(|| self.def_of_path_in(arg, uses))
+                .flatten();
+            let Some(Def::Local(l)) = token else {
+                return unsupported(at, "an implementation header index that is not a parameter");
+            };
+            let Some(&local) = self.local_index.get(&l.decl) else {
+                return unsupported(at, "an index parameter out of place");
+            };
+            locals.push((arg.index(), local));
+        }
+        let id = self.ty(at, ty)?;
+        let t::Ty::Adt {
+            path,
+            args,
+            mut indices,
+        } = self.tys[id.0 as usize].clone()
+        else {
+            return Ok(None);
+        };
+        for (node, local) in locals {
+            indices.push(t::TermId(self.terms.len() as u32));
+            self.terms.push(t::Expr {
+                node: t::NodeId(node),
+                ty: self.locals[local.0 as usize].ty,
+                role: t::Role::Term,
+                kind: t::ExprKind::Local(local),
+            });
+        }
+        Ok(Some(self.intern(t::Ty::Adt {
+            path,
+            args,
+            indices,
+        })))
+    }
+
     fn def_of_path(&self, n: Node<'_>) -> Option<Def> {
+        self.def_of_path_in(n, &self.resolved.files[self.file.0 as usize].uses)
+    }
+
+    /// What a one-segment path means, given its file's resolved names.
+    fn def_of_path_in(&self, n: Node<'_>, uses: &[proverb_resolve::Use]) -> Option<Def> {
         let segs: Vec<Node<'_>> = n.children().filter(|c| c.kind() == K::PathSeg).collect();
         if segs.len() != 1 {
             return None;
         }
         let tok = segs[0]
             .children()
-            .find(|c| matches!(c.kind(), K::Ident | K::SelfLower))?;
-        let uses = &self.resolved.files[self.file.0 as usize].uses;
+            .find(|c| matches!(c.kind(), K::Ident | K::SelfLower | K::SelfUpper))?;
         uses.binary_search_by_key(&tok.index(), |u| u.at)
             .ok()
             .map(|i| uses[i].def)
