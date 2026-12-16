@@ -286,6 +286,8 @@ fn recovered_generic_execution_inputs_return_42() {
         "50b9d253b3cc4480cd3a", // a logic `if` proves by cases on its condition, M1-208
         "6bec697c02e5eef80d52", // `prove(P) by { .. }` in a body proves P by its block, M1-209
         "5ff4ba6882a6e595e688", // a proof statement in a logic fn is a fact for the rest, M1-210
+        "3c014e65d26ea1dacde4", // a named arm on a generic enum proves its variant, M1-211
+        "2519ba1eac8d133988ac", // likewise, in a loop over a shared generic enum
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
