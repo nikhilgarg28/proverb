@@ -1,0 +1,41 @@
+// Pages: a Corp over anonymous mmap. Shows a block whose bytes start as
+// zeros, and why that matters.
+//
+// Spike file, not compiled (see machine.prvb's header).
+
+use std::machine::{Ptr, AbsByte};
+use std::corp::{Corp, Share, View};
+use std::env::{map_anon, unmap, PAGE};
+use std::layout::{FromZeros, size_of};
+
+pub struct Pages { _seal: () }
+
+impl Corp for Pages {
+    type Stake = HeapStake;                // same per-byte algebra as Heap: Own(f, b)
+    type Record = View;
+    logic fn interpret(v: View) -> View { v }
+    logic fn balanced(r: View, x: HeapStake) -> Prop { .. }   // as Heap, with Owe per mapping
+    ..
+}
+
+pub struct PageInit<T, p: Ptr<T>, f: Frac> { .. }            // as Heap's Init, tagged Pages
+
+impl Pages {
+    // Map n pages and hand them out as a ready-made, zero-valued T.
+    // No write happens: the kernel zeroed the pages (Initial::Zero in
+    // map_anon's trusted effect), and FromZeros says zeros decode as T.
+    // Cost: the mmap call, nothing else.
+    pub fn zeroed<T: FromZeros>(len: usize) -> Option<(p: Ptr<T>, m: Mapping<p, len>, v: PageInit<T, p, 1>)>
+        needs(@(len % PAGE === 0 && size_of::<T>() <= len))
+    {
+        let mut s = Share::<Pages>::empty();
+        let raw = map_anon::<Pages>(len, &mut s, post_map(len), by map_ok(..))?;
+        ..
+    }
+}
+
+// A Heap built on pages instead of malloc would be this Corp plus a free
+// list: the same shape as arena.prvb with a different source. Heap could
+// also take blocks from Pages if C1.2 (handing a block to another Corp)
+// is settled; until then, a Corp uses memory from the sources it calls
+// itself, or layers on another Corp's Shares.

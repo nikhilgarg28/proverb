@@ -1,0 +1,48 @@
+// An allocator Corp over a stack buffer, tied to a lifetime, passed to
+// children. (Nikhil's question, 2026-12-16 16:37Z.)
+//
+// Spike file, not compiled (see machine.prvb's header).
+//
+// Needs one primitive: a scoped hand-over of a frame block to a Corp
+// (open question C1.2). The model: Effect::Retag{frame block -> C} at
+// entry and Retag{C -> frame} at exit. The closure must give back a Share
+// covering the whole buffer, so nothing issued can outlive the scope.
+
+use std::corp::{Corp, Share};
+use std::lifetime::{Lifetime, Alive};
+use std::machine::Ptr;
+
+// Core.
+#[attr(Lang { item: "corp.with_block" })]
+pub trusted "Retags the local's block to C for the call, and back after; the closure returns the whole Share"
+fn with_block<C: Corp, const N: usize, R>(
+    buf: &mut [u8; N],
+    f: |k: Lifetime, p: Ptr<u8>, s: Share<C>, a: Alive<k>| -> (R, Share<C>, Alive<k>),
+) -> R
+    // the Share handed in covers the N bytes (holding the buffer's current
+    // bytes); the one handed back must cover exactly those N bytes again.
+    ;
+
+// The Corp: arena.prvb's policy, keyed by a lifetime instead of a fresh key.
+pub struct StackArena<k: Lifetime> { base: Ptr<u8>, cap: usize, next: usize, books: Share<StackArena<k>> }
+impl<k: Lifetime> Corp for StackArena<k> { /* as Arena<k> */ .. }
+
+fn work() -> u32 {
+    let mut buf = [0u8; 65536];
+    with_block::<StackArena<_>, 65536, u32>(&mut buf, |k, p, s, a| {
+        let mut arena = StackArena::<k>::new(p, 65536, s);
+        let x = child(&mut arena, &a);
+        let y = child(&mut arena, &a);
+        (x + y, arena.into_share(by _), a)
+    })
+}
+
+fn child<k: Lifetime>(arena: &mut StackArena<k>, a: &Alive<k>) -> u32 {
+    let (p, c) = arena.put::<u32>(7).unwrap();
+    let v = arena.get(&c);
+    arena.give_back(c);                       // linear: must return or the arena must reset
+    v
+}
+
+// After erasure: a 64 KiB stack array, the closure call (inlined), bump
+// arithmetic, stores and loads. No allocator call at all.
