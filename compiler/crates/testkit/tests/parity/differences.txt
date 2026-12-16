@@ -121,7 +121,6 @@ afaf01cde26cf13f0ad2 legacy_only
 b02344c8e923e87042cd chapter13_only
 b288f6b0fb14f03a5a19 legacy_only
 b39cca74e0d97a5995c5 legacy_only
-b3bd41e7bbfdf38db422 legacy_only
 b3d8e2a6c75523d40444 legacy_only
 b5c3f0b2e745edd54af5 legacy_only
 b6885d0e50ced5f3ddcc legacy_only
