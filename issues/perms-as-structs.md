@@ -153,7 +153,7 @@ otherwise.
 | `perm.fungible.builtin` | Deleted. `std` writes `impl Fungible` for `Deed`, the roots and tuples. A proof type stays built in, since it has one value. |
 | `perm.root`, `fn.entry.roots`, `trust.import.roots*` | Roots are sealed zero-sized structs in `std`. The entry grant is `std`'s `start` language item building them. The rule against giving roots generalizes to sealed types (D7). |
 | `core.entry.held`, `held T` (RFC 0071) | Deleted. A generic entry is a parameter of type `T` in its mode. There is nothing to classify after substitution. |
-| `types.logical`: `()` is both logical and runtime | `()` is a zero-sized runtime type, and its model is the logical type `Unit` (the name `types.logical.model.structural` already uses; Nikhil agreed 2026-12-16), as every runtime type has a model. Only the statement that the two are one type goes, so no rule has to ask which world a `()` entry is in. |
+| `types.logical`: `()` is both logical and runtime | `()` is a zero-sized runtime type, and its model is the logical type `Unit` (the name `types.logical.model.structural` already uses; Nikhil asked for a named logical analog of `()` on 2026-12-16, and `Unit` is the proposed name), as every runtime type has a model. Only the statement that the two are one type goes, so no rule has to ask which world a `()` entry is in. |
 | `core.syntax.types`: `K<T..>(t..)`, root types | Deleted. Ordinary `S<T..; t..>`. |
 | `core.syntax.terms`: "a term never has a permission type" | Holds by construction: terms range over logical types, and no logical type contains a permission. |
 | `core.syntax.steps`, `step`, `core.check.step` | Deleted. Lean has already replaced steps by erased functions (CORE-4); G4 is that. |
