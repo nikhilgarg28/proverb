@@ -1866,6 +1866,14 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
     d.fieldsAt P (image P) (modelImage P) ts is
   | _ => none
 
+/-- The field `f` of `T` is mentioned by the type of a sibling, which
+names it (`values.open.dependent`): a write to it alone would leave that
+sibling's type about another value. -/
+def dependedOnTy (P : Program) (T : Ty) (f : String) : Bool :=
+  match fieldsOf P T with
+  | some fs => fs.any fun (g, U) => g != f && U.mentions f (·.anyVar (· == f)) (·.anyVar (· == f))
+  | none => false
+
 /-- The logical variables of the type parameters in scope. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
@@ -2721,7 +2729,7 @@ def decls (P : Program) : Decls KTm KTy where
   anyType T := anyTypeOk P T = true
   droppable T := isDroppable P T = true
   fields := fieldsOf P
-  dependedOn _ _ := False
+  dependedOn T f := dependedOnTy P T f = true
   destructible _ := True
   linear T := isLinearStruct P T
   variants
@@ -2753,7 +2761,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   plain := isPlain P
   anyType := anyTypeOk P
   droppable := isDroppable P
-  dependedOn _ _ := false
+  dependedOn := dependedOnTy P
   destructible _ := true
   linear := isLinearStruct P
   complete _ := true
