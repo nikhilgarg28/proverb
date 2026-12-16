@@ -257,6 +257,49 @@ fn refuted_payload_binding_migration() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// ccf78b's `choose` matches an owned `Parcel<T>` (`T: ?Discard`) by value
+/// with `Parcel::Keep(_) => .. return p` beside a binding arm
+/// `Parcel::Take(value)`. Some arm moves the value, so every arm that tests
+/// inside it moves it and drops the unbound payload (`values.match.move`),
+/// which a `?Discard` payload cannot be: P0311. Its `restore` assigns `p`
+/// in an arm of `match p` (a `&mut`) whose pattern names `n`, and the named
+/// borrow lasts the whole arm (`values.match.assign`): P0307. Legacy moved
+/// only in binding arms and ended the borrow at its last use. The migration
+/// rebuilds the kept variant from its binding and copies `n` out before
+/// assigning (M1-140).
+#[test]
+fn mixed_value_match_migration() {
+    let scratch = &Workspace::new().0;
+    let id = "ccf78bde023d975a0255";
+    let original = frozen_source(id);
+    let kept = "Parcel::Keep(_) => { prove(42 === 42) by reflexive(42); prove(p === p); return p; },";
+    let restore = "    match p {\n        Parcel::Take(n) => { p = Parcel::Keep(n); prove(n === n) by reflexive(n); prove(p === p); },\n        _ => {}\n    }";
+    assert!(original.contains(kept) && original.contains(restore));
+    let rebuilt = original.replace(
+        kept,
+        "Parcel::Keep(kept) => { prove(42 === 42) by reflexive(42); prove(kept === kept); return Parcel::Keep(kept); },",
+    );
+    let migrated = rebuilt.replace(
+        restore,
+        "    let mut taken = false;\n    let mut value = 0u32;\n    match p {\n        Parcel::Take(n) => { value = n; taken = true; },\n        _ => {}\n    }\n    if taken { p = Parcel::Keep(value); prove(value === value) by reflexive(value); prove(p === p); }",
+    );
+    for (name, text, expected) in [
+        ("original", &original, "error[P0311]"),
+        ("rebuilt", &rebuilt, "error[P0307]"),
+    ] {
+        let dir = scratch.join(format!("{id}-{name}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.prvb"), text).unwrap();
+        let output = proverb(&dir, &["check", "--loose", "."]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{name}: {stderr}");
+        assert_eq!(stderr.matches("error[").count(), 1, "{name}: {stderr}");
+        assert!(stderr.contains(expected), "{name}: {stderr}");
+    }
+    let failures = run_source(id, &migrated, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
 /// Frozen generic execution inputs recovered on Chapter 13, unchanged.
 /// Their original tests expected 42 on every backend and profile.
 #[test]
