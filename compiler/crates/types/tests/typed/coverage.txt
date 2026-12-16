@@ -1,4 +1,4 @@
-trees: 531
+trees: 537
 25: this type
 5: a call the compiler could not resolve to a function
 4: an operator on a type that is not primitive
