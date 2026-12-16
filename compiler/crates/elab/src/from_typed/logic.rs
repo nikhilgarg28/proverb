@@ -106,6 +106,15 @@ pub(super) struct Scope<'s> {
     /// Oriented equalities active in the continuation, in the order
     /// written (`logic.rewrite.compare`).
     rewrites: Vec<Rewrite>,
+    /// The values of the `let`s in scope that bind a value, not a proof:
+    /// the position of the binder in `binders` and the value over the
+    /// binders before it, as [`Self::evaluated`] reads them.
+    let_values: Vec<(usize, c::TmTree)>,
+    /// The proofs in scope bound with no name (`prove(P);` as a
+    /// statement): the position of the binder in `binders` and the
+    /// proposition over the binders before it, which a `rewrite` moves as
+    /// it moves a named one.
+    unnamed: Vec<(usize, c::TmTree)>,
 }
 
 /// `rewrite t => u using h` in force: the binder depth it stands at, and
@@ -116,6 +125,60 @@ struct Rewrite {
     to: c::TmTree,
     ty: c::TmTree,
     proof: c::TmTree,
+}
+
+/// `t`, a term where `s` stands, evaluated as a rewrite compares
+/// (`logic.rewrite.compare`): each variable a `let` in scope defines is its
+/// value, and arithmetic on `Nat` numerals is its numeral.
+fn evaluated(t: &c::TmTree, s: &Scope) -> c::TmTree {
+    let n = s.binders.len();
+    let t = if s.let_values.is_empty() {
+        t.clone()
+    } else {
+        super::holes::map_free(t, 0, &|j, d| {
+            if (j as usize) < n {
+                let pos = n - 1 - j as usize;
+                if let Some((_, v)) = s.let_values.iter().find(|(p, _)| *p == pos) {
+                    return super::holes::shift(v, (n - pos) as u32 + d);
+                }
+            }
+            c::TmTree::Bound { i: j + d }
+        })
+    };
+    fold_numerals(&t)
+}
+
+/// `t` with each `Nat.add`, `Nat.sub` or `Nat.mul` of two numerals its
+/// numeral, innermost first.
+fn fold_numerals(t: &c::TmTree) -> c::TmTree {
+    match t {
+        c::TmTree::App { f, a } => {
+            let (f, a) = (fold_numerals(f), fold_numerals(a));
+            if let c::TmTree::App { f: op, a: x } = &f
+                && let c::TmTree::Const { name, .. } = &**op
+                && let (c::TmTree::Nat { n: x }, c::TmTree::Nat { n: y }) = (&**x, &a)
+                && let (Ok(x), Ok(y)) = (x.parse::<u128>(), y.parse::<u128>())
+                && let Some(v) = match name.as_str() {
+                    "Nat.add" => x.checked_add(y),
+                    "Nat.sub" => Some(x.saturating_sub(y)),
+                    "Nat.mul" => x.checked_mul(y),
+                    _ => None,
+                }
+            {
+                return c::TmTree::Nat { n: v.to_string() };
+            }
+            c::tree::app(f, a)
+        }
+        c::TmTree::Lam { domain, body } => c::TmTree::Lam {
+            domain: Box::new(fold_numerals(domain)),
+            body: Box::new(fold_numerals(body)),
+        },
+        c::TmTree::Pi { domain, body } => c::TmTree::Pi {
+            domain: Box::new(fold_numerals(domain)),
+            body: Box::new(fold_numerals(body)),
+        },
+        t => t.clone(),
+    }
 }
 
 /// The short name of the logic fn being defined, for a hole's message.
@@ -276,6 +339,8 @@ impl<'s> Scope<'s> {
             openings: vec![],
             prerequisites: None,
             rewritten: vec![],
+            let_values: vec![],
+            unnamed: vec![],
             stated: &[],
             inferred: vec![],
             rewrites: vec![],
@@ -3335,6 +3400,7 @@ impl Types<'_> {
         if s.rewrites.is_empty() {
             return Ok(goal);
         }
+        let goal = evaluated(&goal, s);
         let n = s.binders.len() as u32;
         let mut closed = close_binders(&goal, n);
         for r in &s.rewrites {
@@ -3395,7 +3461,7 @@ impl Types<'_> {
         let original = value;
         let mut moved = false;
         let mut value = close_binders(&original, n);
-        let mut actual = actual.map(|a| close_binders(a, n));
+        let mut actual = actual.map(|a| close_binders(&evaluated(a, s), n));
         for [t, u, ty, h] in &steps {
             let Some(actual) = &mut actual else {
                 break;
@@ -3414,7 +3480,7 @@ impl Types<'_> {
             moved = true;
         }
         // `due` after each rewrite in turn
-        let mut dues = vec![close_binders(due, n)];
+        let mut dues = vec![close_binders(&evaluated(due, s), n)];
         for [t, u, ..] in &steps {
             let last = dues.last().unwrap();
             let next = if super::search::occurs(t, last) {
@@ -4028,6 +4094,13 @@ impl Types<'_> {
         }
         if *elided {
             return unsupported(call.node, "`unfold!` of a logic fn without a body");
+        }
+        // A proof's body is one of its proposition, and any two proofs of
+        // one proposition are the same (`logic.prop`): the proofs its body
+        // leaves for the search are not known here, and the call itself
+        // stands for that body.
+        if !holes.is_empty() && matches!(self.d.ty(call.ty), t::Ty::Proof(_)) {
+            return self.term(call, s);
         }
         if !holes.is_empty() {
             return unsupported(
@@ -5364,7 +5437,10 @@ impl Types<'_> {
             let value = self.term(e, s)?;
             let ty = self.proof_type(e, &value, s)?;
             let expect = expect.map(|g| super::holes::shift(g, 1));
-            let body = s.under(None, |s| self.logic_stmts(rest, tail, expect.as_ref(), s))?;
+            s.unnamed.push((s.binders.len(), ty.clone()));
+            let body = s.under(None, |s| self.logic_stmts(rest, tail, expect.as_ref(), s));
+            s.unnamed.pop();
+            let body = body?;
             return Ok(c::TmTree::LetE {
                 ty: Box::new(ty),
                 value: Box::new(value),
@@ -5421,9 +5497,18 @@ impl Types<'_> {
             },
         };
         let expect = expect.map(|g| super::holes::shift(g, 1));
+        let defines = !matches!(self.d.ty(e.ty), t::Ty::Proof(_));
+        if defines {
+            let v = evaluated(&value, s);
+            s.let_values.push((s.binders.len(), v));
+        }
         let body = s.under(Some(*local), |s| {
             self.logic_stmts(rest, tail, expect.as_ref(), s)
-        })?;
+        });
+        if defines {
+            s.let_values.pop();
+        }
+        let body = body?;
         Ok(c::TmTree::LetE {
             ty: Box::new(ty),
             value: Box::new(value),
@@ -5514,6 +5599,10 @@ impl Types<'_> {
             None => self.hole(from.node, t_::eq(ty.clone(), t.clone(), u.clone()), "", s)?,
         };
         s.openings.truncate(outer);
+        // each side read as the compared ones are (`logic.rewrite.compare`):
+        // `h` proves the written sides, which convert to these
+        let (t, u) = (evaluated(&t, s), evaluated(&u, s));
+        let goal = &evaluated(goal, s);
         // the two sides the same where the rewrite stands (a variable the
         // arm of a `match` has made its constructor): nothing to move
         if t == u {
@@ -5551,13 +5640,27 @@ impl Types<'_> {
             rebound.push((*b, *prop));
         }
         let mut lets = vec![];
-        for (x, prop) in rebound {
-            let p = match s.rewritten.iter().rev().find(|(l, ..)| *l == x) {
-                // already rewritten: its proposition at the depth it was bound
-                Some((_, depth, p)) => super::holes::shift(p, n - *depth as u32),
-                None => self.term(self.d.term(prop), s)?,
+        // and each unnamed one, by its position
+        let unnamed: Vec<(usize, c::TmTree)> = s.unnamed.clone();
+        let named = rebound
+            .into_iter()
+            .map(|(x, prop)| (Some(x), Some(prop), None));
+        let unnamed = unnamed
+            .into_iter()
+            .map(|(pos, p)| (None, None, Some((pos, p))));
+        for (x, prop, at) in named.chain(unnamed).collect::<Vec<_>>() {
+            let p = match (x, prop, &at) {
+                (_, _, Some((pos, p))) => super::holes::shift(p, n - *pos as u32),
+                (Some(x), Some(prop), None) => {
+                    match s.rewritten.iter().rev().find(|(l, ..)| *l == x) {
+                        // already rewritten: its proposition at the depth it was bound
+                        Some((_, depth, p)) => super::holes::shift(p, n - *depth as u32),
+                        None => self.term(self.d.term(prop), s)?,
+                    }
+                }
+                _ => continue,
             };
-            let p = close_binders(&p, n);
+            let p = close_binders(&evaluated(&p, s), n);
             if !super::search::occurs(&t_c, &p) {
                 continue;
             }
@@ -5566,8 +5669,15 @@ impl Types<'_> {
             else {
                 return unsupported_form();
             };
-            let Some(proof) = s.local_at(x) else {
-                continue;
+            let proof = match (x, &at) {
+                (_, Some((pos, _))) => c::TmTree::Bound {
+                    i: n - 1 - *pos as u32,
+                },
+                (Some(x), None) => match s.local_at(x) {
+                    Some(proof) => proof,
+                    None => continue,
+                },
+                (None, None) => continue,
             };
             let moved =
                 super::search::forward(&ty_c, &t_c, &u_c, &h_c, body, close_binders(&proof, n));
@@ -5605,7 +5715,7 @@ impl Types<'_> {
     /// a `let` over the ones before it, the goal shifted past them.
     fn rebound(
         &self,
-        lets: &[(t::LocalId, c::TmTree, c::TmTree)],
+        lets: &[(Option<t::LocalId>, c::TmTree, c::TmTree)],
         i: usize,
         goal: &c::TmTree,
         rest: &[t::Stmt],
@@ -5617,11 +5727,21 @@ impl Types<'_> {
         };
         let shifted = |t: &c::TmTree| super::holes::shift(t, i as u32);
         let goal = super::holes::shift(goal, 1);
-        s.rewritten.push((*x, s.binders.len(), shifted(ty)));
-        let body = s.under(Some(*x), |s| {
-            self.rebound(lets, i + 1, &goal, rest, tail, s)
-        });
-        s.rewritten.pop();
+        // a named proof's proposition is its newest; an unnamed one is
+        // moved again by the next rewrite at its new position
+        match x {
+            Some(x) => s.rewritten.push((*x, s.binders.len(), shifted(ty))),
+            None => s.unnamed.push((s.binders.len(), shifted(ty))),
+        }
+        let body = s.under(*x, |s| self.rebound(lets, i + 1, &goal, rest, tail, s));
+        match x {
+            Some(_) => {
+                s.rewritten.pop();
+            }
+            None => {
+                s.unnamed.pop();
+            }
+        }
         let body = body?;
         Ok(c::TmTree::LetE {
             ty: Box::new(shifted(ty)),
