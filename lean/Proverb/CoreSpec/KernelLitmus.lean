@@ -1866,6 +1866,16 @@ def dropCases : List TraitCase :=
     useOut "a projected type carrying its bound" bounded "ok",
     useOut "a projected type with no declared bound" (family false) "core.check.trait",
     projection "a default Discard projection dropped" false "ok",
+    -- `fn main<T: Family>(x: T::Out) {}`: a Copy projection is plain,
+    -- so it ends with no drop (`gen.assoc.copy`, `core.ctx`)
+    { drop "a projected value declared Copy left at the return"
+        { ignoreSig false out with typeParams := [{ name := "T", bounds := ["Family"] }] }
+        (ignoreBody out (drops := false)) "ok" with
+      traits := [{ family false with copyAssocs := ["Out"] }] },
+    { drop "a projected value not declared Copy left at the return"
+        { ignoreSig false out with typeParams := [{ name := "T", bounds := ["Family"] }] }
+        (ignoreBody out (drops := false)) "core.check.return" with
+      traits := [family false] },
     projection "a potentially linear projection dropped" true "core.ctx.drop",
     implementation "a linear associated value without permission" false "core.check.trait",
     implementation "a linear associated value with explicit opt out" true "ok",

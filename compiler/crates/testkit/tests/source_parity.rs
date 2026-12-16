@@ -2697,7 +2697,9 @@ fn a_proof_argument_sees_the_state_where_it_is_written() {
     }
     // the write has not happened where the proof is written
     expect_source_error(
-        &format!("{decl}fn f() -> u32 {{ let mut n: u32 = 42; check(prove(n === 41), write(&mut n)) }}"),
+        &format!(
+            "{decl}fn f() -> u32 {{ let mut n: u32 = 42; check(prove(n === 41), write(&mut n)) }}"
+        ),
         "P0312",
     );
 }
@@ -2818,4 +2820,31 @@ fn associated_types_declared_copy_are_copied() {
     };
     expect_accepted(&family(": Copy"));
     expect_source_error(&family(""), "P0308");
+    // an implementation must supply a Copy type for it
+    expect_source_error(
+        "trait Mint { type Out: Copy; fn make(&self) -> Out; } struct Ticket { n: u32 } \
+         struct Booth { next: u32 } \
+         impl Mint for Booth { type Out = Ticket; fn make(&self) -> Ticket { Ticket { n: self.next } } }",
+        "P0225",
+    );
+}
+
+/// A named arm proves `s === p`, its bindings standing for the parts they
+/// name (`ops.match.named`): also when the scrutinee is borrowed, and in
+/// logic, where the scrutinee is already a logical value.
+#[test]
+fn named_arms_prove_the_scrutinee_equals_the_pattern() {
+    let reading = "#[derive(Copy)] enum Reading { Sample(u32), Empty }";
+    let view = |claim: &str| {
+        format!(
+            "{reading} fn view(x: &Reading) -> u32 {{ match &x {{ h: Reading::Sample(n) => {{ prove({claim}) by h; n }}, Reading::Empty => 0 }} }}"
+        )
+    };
+    expect_accepted(&view("x === Reading::Sample(n)"));
+    expect_source_error(&view("x === Reading::Sample(n + 1)"), "P0200");
+    expect_accepted(
+        "use std::logical::ModelOf; #[derive(Copy)] enum E { None, Some(u32) } \
+         logic fn arms(x: ModelOf<E>) -> Nat { match x { h: E::None => { prove(x === E::None) by h; 0 }, \
+         h: E::Some(n) => { prove(x === E::Some(n)) by h; n } } }",
+    );
 }
