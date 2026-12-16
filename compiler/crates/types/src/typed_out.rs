@@ -4060,6 +4060,10 @@ impl<'a> Emit<'a> {
     /// The model of a run-time operand of a condition: a literal as the
     /// number it is, a place read as its `Model` (`logic.capture`).
     fn model_of(&mut self, e: &t::Expr) -> R<t::Expr> {
+        // a logical value, as logic reads it, is its own model
+        if e.role == t::Role::Term {
+            return Ok(e.clone());
+        }
         let ty = self.model_tid(e.node, e.ty)?;
         let kind = match &e.kind {
             t::ExprKind::Lit(t::Lit::Char(c)) => t::ExprKind::Lit(t::Lit::Int(c.to_string())),
@@ -4338,12 +4342,20 @@ impl<'a> Emit<'a> {
 
     fn pattern_term(&mut self, p: &t::Pat) -> R<t::Expr> {
         let unsupported = |what: &str| Err(Unsupported::new(p.node.0, what));
-        let ty = self.model_tid(p.node, p.ty)?;
+        // in logic the pattern is already over logical values
+        let ty = if self.logic {
+            p.ty
+        } else {
+            self.model_tid(p.node, p.ty)?
+        };
         let kind = match &p.kind {
             t::PatKind::Bind { sub: Some(sub), .. } => return self.pattern_term(sub),
             t::PatKind::Bind {
+                local, sub: None, ..
+            } if self.logic => t::ExprKind::Local(*local),
+            t::PatKind::Bind {
                 local,
-                mode: t::BindMode::ByValue,
+                mode: t::BindMode::ByValue | t::BindMode::ByRef,
                 sub: None,
             } => {
                 let place = t::Expr {
@@ -5192,8 +5204,13 @@ impl<'a> Emit<'a> {
                 K::RefExpr => scrut.children().find(|c| !c.is_token()).unwrap_or(scrut),
                 _ => scrut,
             };
-            let place = self.expr(place)?;
-            Some(self.place_model(place)?)
+            if self.logic {
+                // in logic the scrutinee is already a logical value
+                Some(self.term(place)?)
+            } else {
+                let place = self.expr(place)?;
+                Some(self.place_model(place)?)
+            }
         } else {
             None
         };
@@ -5971,8 +5988,9 @@ fn emit_where(
 /// term (`ops.match.named`).
 fn fully_named(p: &t::Pat) -> bool {
     match &p.kind {
+        // a binding by value or by `&` names the part (`ops.match.named`)
         t::PatKind::Bind {
-            mode: t::BindMode::ByValue,
+            mode: t::BindMode::ByValue | t::BindMode::ByRef,
             sub: None,
             ..
         }

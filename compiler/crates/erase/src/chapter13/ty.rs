@@ -303,7 +303,7 @@ impl Cx<'_> {
         c::kernel::Classes {
             structs: &self.p.structs,
             enums: &self.p.enums,
-            traits: Some(&self.p.traits),
+            traits: &self.p.traits,
             scope: &[],
             norm: &|t: &Ty| t.clone(),
         }

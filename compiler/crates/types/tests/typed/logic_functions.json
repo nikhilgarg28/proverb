@@ -171,14 +171,7 @@
               "ty": 0,
               "role": "term",
               "kind": {
-                "model": {
-                  "node": 114,
-                  "ty": 0,
-                  "role": "term",
-                  "kind": {
-                    "local": 0
-                  }
-                }
+                "local": 0
               }
             },
             {
@@ -209,14 +202,7 @@
               "ty": 0,
               "role": "term",
               "kind": {
-                "model": {
-                  "node": 114,
-                  "ty": 0,
-                  "role": "term",
-                  "kind": {
-                    "local": 0
-                  }
-                }
+                "local": 0
               }
             },
             {

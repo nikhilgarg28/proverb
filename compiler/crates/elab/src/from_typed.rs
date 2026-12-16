@@ -221,6 +221,9 @@ pub struct Env {
     /// Each trait's associated types, by its path: what a `where` bound
     /// naming it hides (`gen.trait.where`).
     pub trait_assocs: LayeredMap<String, Vec<String>>,
+    /// Each trait's associated types declared `Copy`, by the trait's Core
+    /// name (`gen.assoc.copy`): a value of one is copied, not moved.
+    pub copy_assocs: LayeredMap<String, Vec<String>>,
     /// The std declarations bound to the prelude's by language item, by
     /// path: the prelude's name for each (`Charter`, `Asset`, `Deed`,
     /// `Deed::split`). Core checks each equals the prelude's
@@ -293,6 +296,7 @@ impl Env {
         self.fn_proofs.freeze();
         self.logic_generics.freeze();
         self.trait_assocs.freeze();
+        self.copy_assocs.freeze();
         self.bound.freeze();
         self.steps.freeze();
         self.indexed_contracts.freeze();
@@ -624,6 +628,7 @@ impl Env {
             fn_proofs: LayeredMap::new(),
             logic_generics: LayeredMap::new(),
             trait_assocs: LayeredMap::new(),
+            copy_assocs: LayeredMap::new(),
             logical_fields: LayeredMap::new(),
             own_models: LayeredMap::new(),
             own_model_fns: LayeredSet::new(),
@@ -749,6 +754,20 @@ impl Env {
                     }
                     traits.push((d, tr));
                     env.trait_assocs.insert(path.to_string(), tr.assocs.clone());
+                    let copy: Vec<String> = tr
+                        .assoc_decls
+                        .iter()
+                        .filter(|a| a.copy)
+                        .map(|a| a.name.clone())
+                        .collect();
+                    if !copy.is_empty() {
+                        let name = env
+                            .bound
+                            .get(path)
+                            .cloned()
+                            .unwrap_or_else(|| path.to_string());
+                        env.copy_assocs.insert(name, copy);
+                    }
                 }
                 t::DeclKind::Struct(s) => {
                     aggregates.push(d);
@@ -1112,12 +1131,13 @@ impl Env {
     }
 
     /// Core's classes over the declarations as Core has them, under the
-    /// type parameters `scope`; an associated type is not looked through.
+    /// type parameters `scope`; an associated type is not looked through,
+    /// but is `Copy` where its trait declares it so.
     fn classes<'a>(&'a self, scope: &'a [c::TyParam]) -> c::kernel::Classes<'a> {
         c::kernel::Classes {
             structs: &self.adts.0,
             enums: &self.adts.1,
-            traits: None,
+            traits: &self.copy_assocs,
             scope,
             norm: &|t: &c::Ty| t.clone(),
         }
