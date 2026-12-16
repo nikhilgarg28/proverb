@@ -327,6 +327,7 @@ fn recovered_generic_execution_inputs_return_42() {
         "58861daf44c2a577c1a9", // a named guarded arm's proof outlives the move of its scrutinee, M1-213
         "d6607cc9adab7a3d8d9f", // likewise, a named fallback arm after a failed guard
         "b3bd41e7bbfdf38db422", // proof closures whose parameters take the binder types, M1-214
+        "f6e4737d72a6e627f21d", // std's congr and subst over struct models, M1-212
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
