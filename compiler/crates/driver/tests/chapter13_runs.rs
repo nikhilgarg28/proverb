@@ -253,6 +253,7 @@ fn recovered_generic_execution_inputs_return_42() {
         "46caf624e83c1815626c", // `return match` in a loop proves the gives per arm, M1-205
         "15b4aa344a514deebb0a", // a member called at an associated type by its bound, M1-606
         "25fe375916b2e1fde4c4", // a join lists a lent alias written on one path, M1-607
+        "6cde084eea37f4d741e5", // a tail `if` returns from each arm while an alias lends, M1-608
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
