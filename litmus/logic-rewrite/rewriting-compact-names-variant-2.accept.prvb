@@ -1,0 +1,9 @@
+//~ question: Does rewriting keep compact names through repeated helper calls (a program with `f0`, `f1`, `f2`)?
+//~ spec: logic.rewrite
+
+logic fn f0(n: Nat) -> Nat { n }
+logic fn f1(n: Nat) -> Nat { f0(n) + f0(n) }
+logic fn f2(n: Nat) -> Nat { f1(n) + f1(n) }
+logic fn f3(n: Nat) -> Nat { f2(n) + f2(n) }
+logic fn f4(n: Nat) -> Nat { f3(n) + f3(n) }
+logic fn law(n: Nat) -> @(f4(n) === f3(n) + f3(n)) { rewrite f4(n) => f3(n) + f3(n) using prove!(f4(n) === unfold!(f4(n))); _ }

@@ -1,0 +1,4 @@
+//~ question: Does unfolding use the written arity when the result is a function?
+//~ spec: logic.unfold.application
+
+logic fn constant(n: Nat) -> Nat -> Nat { |x: Nat| n } logic fn law(n: Nat) -> @(constant(n) === (|x: Nat| n)) { prove!(constant(n) === unfold!(constant(n))) }

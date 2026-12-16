@@ -1,0 +1,4 @@
+//~ question: Are logical `let` values known when opening or proving?
+//~ spec: logic.unfold.open, logic.hole
+
+logic fn identity(n: Nat) -> Nat { n } logic fn law(n: Nat) -> @(identity(n) === n) { let alias = n; rewrite identity(alias) => (alias) using prove!(identity(alias) === unfold!(identity(alias))); _ }

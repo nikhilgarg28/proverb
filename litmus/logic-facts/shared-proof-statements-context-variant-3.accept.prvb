@@ -1,0 +1,5 @@
+//~ question: Do shared proof statements use one context through overwrites and calls (a program with `model`, `keep`, `f`) (variant 3)?
+//~ spec: logic.facts.flow, logic.version
+
+logic fn model(n: Nat) -> Nat { n }
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n } fn f(b:bool)->u32 { let h: @(model(0) === 0) = { rewrite model(0) => 0 using prove!(model(0) === unfold!(model(0))); _ }; { let x: u32 = if b { 7 } else { 9 }; prove(x === x); }; prove(model(0) === 0) by h; 0 }

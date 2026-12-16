@@ -1,0 +1,4 @@
+//~ question: Does a control guard that survives keep its original capture?
+//~ spec: logic.capture, logic.facts.flow
+
+fn f(choose: bool) { if choose { return; } else {} let h: @(choose === false) = _; }

@@ -1,0 +1,4 @@
+//~ question: Is an equation reused for a different rewrite or a wrong substitution rejected (a program with `next`, `bad`) (variant 4)?
+//~ spec: logic.rewrite, logic.rewrite.compare
+
+use std::logical::{subst,trans}; logic fn next(n: Nat) -> Nat { n + 1 } logic fn bad(n: Nat) -> @(next(n) === n + 1) { rewrite next(n) => n + 2 using prove!(next(n) === unfold!(next(n))); _ } //~ error[P0312]: no fact in scope proves what this needs

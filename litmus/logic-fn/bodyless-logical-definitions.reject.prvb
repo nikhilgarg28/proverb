@@ -1,0 +1,4 @@
+//~ question: Is a logical definition with no body never admitted silently?
+//~ spec: logic.fn, logic.fn.opaque
+
+logic fn assumed(n: Nat) -> @(n === n + 1); //~ error[P0115]: a function declaration needs an implementation

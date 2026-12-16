@@ -1,0 +1,4 @@
+//~ question: Do arithmetic facts respect blocks and returns (`if` written as `let answer=if` and `; answer` added)?
+//~ spec: logic.facts.flow, ops.split
+
+fn keep(n:u32)->(r:u32) gives(@(r === n)) { n }  fn f(n:u32,c:bool)->(r:u32) gives(@(r === n)) { let answer=if c { keep(n) } else { keep(n) }; answer }

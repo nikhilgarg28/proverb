@@ -1,0 +1,4 @@
+//~ question: Does a biconditional check both directions and boolean results (a program with `wrong`) (variant 5)?
+//~ spec: logic.prop.forms, logic.eq
+
+fn wrong(flag: bool) -> (r: bool) gives(@(r <==> flag)) { true } //~ error[P0312]: no fact in scope proves what this needs

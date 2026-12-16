@@ -2,6 +2,8 @@ const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
 gen-trait/interface-keyword.reject.prvb: P0017
+logic-prop/std-propositions.reject.prvb: P0103 Fact
+logic-prop/visible-proposition-arms-variant-2.reject.prvb: P0102
 mem-cell/nested-ownership.accept.prvb: halves whole
 mod-method/method-clash.reject.prvb: P0103 P0103 geo
 mod-method/method-outside-not-imported.reject.prvb: geo P0103
@@ -80,6 +82,8 @@ types-static/text-address-for-c.accept.prvb: Static
 types-static/unsized-type-argument.reject.prvb: Literal Static
 values-alias/alias-per-iteration.accept.prvb: Cell
 values-match/match-moves-per-arm.accept.prvb: Stack Node
+values-match/named-arm-proofs-variant-2.reject.prvb: P0101 h P0101
+values-match/named-arm-proofs-variant-3.reject.prvb: h
 values-open/open-and-restore.accept.prvb: Node
 values-open/open-at-end-of-borrow.reject.prvb: Node
 values-open/states-differ-at-join.reject.prvb: consume

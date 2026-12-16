@@ -1,0 +1,9 @@
+//~ question: Do nested runtime proofs see current calls and exported values (a program with `known`, `learn`, `f`) (variant 3)?
+//~ spec: logic.facts.flow, logic.prove
+
+
+logic fn known(n: Nat) -> Prop { n === n }
+fn learn(n: u32) -> () gives(@(known(n))) {
+    rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n)));
+}
+ fn f(n: u32) { let h = { rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n))); prove(known(n)) }; prove(known(n)) by h; }

@@ -1,0 +1,4 @@
+//~ question: Do `prove` statements keep their checked fact without unfolding anything else?
+//~ spec: logic.prove, logic.unfold.open
+
+use std::logical::{sym,subst}; logic fn relation(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(relation(n)) { prove(relation(n)) by subst(sym(prove!(relation(n) === unfold!(relation(n)))), |p: Prop| p, prove(n === n)); _ }

@@ -1,0 +1,14 @@
+//~ question: Do call witnesses capture the version before a later argument changes it (a program with `key`, `write`, `check`)?
+//~ spec: logic.capture, logic.version
+
+logic fn key(n: Nat) -> Nat { n }
+fn write(n: &mut u32) -> (r: u32) gives(@(key(final(n)) === key(42)), @(key(r) === key(42))) {
+    n = 42;
+    42
+}
+fn check(p: @(42 === 42), n: u32) -> u32 { n }
+fn captured(flag: bool) -> u32 {
+    let mut n: u32 = 41;
+    check(prove(n === 42), if flag { write(&mut n) } else { write(&mut n) }) //~ error[P0312]: cannot prove `(n === 42)`
+}
+fn main() -> u32 { captured(true) }

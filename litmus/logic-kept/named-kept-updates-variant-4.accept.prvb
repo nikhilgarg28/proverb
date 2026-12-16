@@ -1,0 +1,4 @@
+//~ question: Do named kept updates cross continuing branches with current captures (a program with `f`)?
+//~ spec: logic.kept, logic.capture
+
+fn f(a:bool,b:bool)->u32{let mut x=1u32; let mut h:@(x===x)=_; if a { if b {x=2;h=_;} else {x=3;h=_;} } else {x=4;h=_;} prove(x===x) by h; x}

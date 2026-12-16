@@ -1,0 +1,4 @@
+//~ question: Do captured equations survive moves while fresh reads do not (a program with `same`, `f`)?
+//~ spec: logic.capture, logic.version
+
+use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b } fn f<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) { let y = x; let h = prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x))); y } //~ error[P0310]: this value is no longer available on every path

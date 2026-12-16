@@ -27,7 +27,46 @@ gen-impl/overlapping.reject.prvb: P0235
 gen-instance/argument-not-copy.reject.prvb: P0225
 gen-instance/unequal-keys-miss-bound.reject.prvb: P0225
 gen-param/field-of-parameter.reject.prvb: P0203
+logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb: P0206
+logic-eq/equivalence-builtin-scalars-variant-9.reject.prvb: P0206
+logic-eq/equivalence-not-sameness-variant-2.reject.prvb: P0206
+logic-eq/equivalence-partial-eq-model-variant-2.reject.prvb: P0206
+logic-eq/exact-disequality-variant-4.reject.prvb: P0200
+logic-facts/conditional-proof-values-variant-10.reject.prvb: P0255
+logic-facts/conditional-proof-values-variant-22.reject.prvb: P0255
+logic-facts/helper-identity-statement-proofs-variant-2.reject.prvb: P0255
+logic-facts/helper-identity-statement-proofs-variant-4.reject.prvb: P0255
+logic-fn/final-semicolon-no-result-variant-2.reject.prvb: P0200
+logic-fn/final-semicolon-no-result.reject.prvb: P0200
+logic-fn/logical-body-abstract-type.reject.prvb: P0200
+logic-fn/logical-conditionals-branch-facts-variant-3.reject.prvb: P0200
+logic-fn/logical-conditionals-branch-facts-variant-5.reject.prvb: P0200 P0200
+logic-fn/logical-conditionals-branch-facts.reject.prvb: P0200
+logic-fn/pure-logic-shared-inputs-variant-3.reject.prvb: P0202 P0202
+logic-fn/pure-logic-shared-inputs-variant-4.reject.prvb: P0202
+logic-fn/pure-logic-shared-inputs-variant-5.reject.prvb: P0220
+logic-hole/proofs-after-returns-variant-2.reject.prvb: P0255
+logic-hole/proofs-after-returns-variant-4.reject.prvb: P0255
+logic-hole/proofs-after-returns-variant-5.reject.prvb: P0255
+logic-hole/proofs-after-returns-variant-6.reject.prvb: P0255
+logic-hole/proofs-after-returns-variant-7.reject.prvb: P0255
+logic-hole/proofs-after-returns-variant-8.reject.prvb: P0255
+logic-hole/proofs-after-returns.reject.prvb: P0255
+logic-hole/quantified-not-instantiated-variant-2.reject.prvb: P0200
 logic-match-refine/arm-states-variable.accept.prvb: P0225 P0225
+logic-match-refine/enum-matches-evidence-variant-10.reject.prvb: P0214
+logic-match-refine/enum-matches-evidence-variant-11.reject.prvb: P0200
+logic-match-refine/enum-matches-evidence-variant-12.reject.prvb: P0209
+logic-match-refine/enum-matches-evidence-variant-2.reject.prvb: P0241
+logic-match-refine/enum-matches-evidence-variant-3.reject.prvb: P0201
+logic-match-refine/enum-matches-evidence-variant-8.reject.prvb: P0200
+logic-prop/biconditional-both-directions-variant-4.reject.prvb: P0200 P0200
+logic-unreachable/diverging-initializers-variant-2.reject.prvb: P0200
+logic-unreachable/diverging-initializers-variant-3.reject.prvb: P0200
+logic-unreachable/diverging-initializers.reject.prvb: P0255 P0200
+logic-unreachable/empty-match-needs-false-variant-3.reject.prvb: P0214
+logic-unreachable/unreachable-member-calls-variant-2.reject.prvb: P0255
+logic-unreachable/unreachable-member-calls.reject.prvb: P0255
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0203
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225
@@ -80,5 +119,25 @@ types-logical/snapshot-numeral-sum.reject.prvb: P0200
 types-logical/snapshot-numeral-unsigned-negation.reject.prvb: P0206
 types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
 types-static/reference-field.reject.prvb: P0217
+unfold-term/opening-permission-directional-variant-2.reject.prvb: P0250
+unfold-term/opening-permission-directional-variant-5.reject.prvb: P0250
+unfold-term/opening-permission-directional-variant-6.reject.prvb: P0250
+unfold-term/opening-permission-directional-variant-7.reject.prvb: P0250
 values-drop/not-discard-with-drop.reject.prvb: P0216
+values-hold/shared-field-hold-projection-variant-3.reject.prvb: P0243
+values-match/borrowed-enum-guards-variant-4.reject.prvb: P0210
+values-match/borrowed-scalar-matches-variant-3.reject.prvb: P0210
+values-match/guard-changes-scrutinee-variant-2.reject.prvb: P0243
+values-match/guard-changes-scrutinee-variant-3.reject.prvb: P0243
+values-match/guard-changes-scrutinee-variant-4.reject.prvb: P0243
+values-match/guard-changes-scrutinee-variant-5.reject.prvb: P0243
+values-match/guard-changes-scrutinee.reject.prvb: P0243
+values-match/guarded-payload-identity.reject.prvb: P0243
+values-match/mut-arm-binding-guard-borrow.reject.prvb: P0243
+values-match/mutable-field-arms-access.reject.prvb: P0243 P0243
+values-match/named-arm-proofs-variant-2.reject.prvb: P0200 P0200 P0200 P0200
+values-match/nested-constructor-not-binding-variant-3.reject.prvb: P0241
+values-match/sibling-tag-decisions-variant-2.reject.prvb: P0241
+values-match/sibling-tag-decisions-variant-3.reject.prvb: P0214
+values-match/sibling-tag-decisions.reject.prvb: P0214
 values-second-class/ref-not-storable.reject.prvb: P0217

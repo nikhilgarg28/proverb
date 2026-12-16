@@ -1,0 +1,4 @@
+//~ question: Are unreachable logical member calls still checked (`<u32 as L>` written as `T`)?
+//~ spec: logic.unreachable, gen.trait.members
+
+use std::logical::False; trait L { logic fn impossible(p: @False) -> @False; } impl L for u32 { logic fn impossible(p: @False) -> @False { p } } fn f<T: L>(x:u32)->u32 { return x; { T::impossible(_); }; } //~ error[P0255]: this statement is never reached

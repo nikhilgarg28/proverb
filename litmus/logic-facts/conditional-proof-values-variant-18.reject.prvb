@@ -1,0 +1,5 @@
+//~ question: Do conditional proof values check every arm and export only the result, and is it rejected when `let h = if` is written as `if` and `by h` removed?
+//~ spec: logic.facts.flow, ops.match.facts
+
+logic fn model(n: Nat) -> Nat { n }
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n } fn learn(n:u32)->u32 gives(@(model(n) === n)) { rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); n } fn f(n:u32,b:bool,c:bool)->u32 { if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; prove(model(n) === n); n } //~ error[P0312]: cannot prove `(model(n) === n)`

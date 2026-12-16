@@ -1,0 +1,21 @@
+//~ question: Do enum loop guards reject changed values and facts that escape their scope?
+//~ spec: logic.facts.loop-exit, ops.loop
+
+
+        #[derive(Copy)] enum Choice { One(u32), Other(u32) }
+        logic fn P()->Prop { 0 === 0 }
+        fn learn()->u32 gives(@(P())) {
+            rewrite P() => 0 === 0 using prove!(P() === unfold!(P()));
+            0
+        }
+        fn bad(x:Choice)->u32 {
+            loop {
+                match x {
+                    Choice::One(n) => { learn(); break; },
+                    Choice::Other(n) => { learn(); break; },
+                };
+            }
+            
+            0
+        }
+    

@@ -1,0 +1,4 @@
+//~ question: Do nested control guards keep only their primitive dependencies (a program with `f`)?
+//~ spec: logic.facts.flow, logic.capture
+
+fn f(c: bool) { { if c { return; } else {} }; let h: @(c === false) = _; }

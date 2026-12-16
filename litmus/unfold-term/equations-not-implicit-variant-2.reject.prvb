@@ -1,0 +1,4 @@
+//~ question: Do equation values leave their propositions unasserted and calls unopened (`let h = prove` written as `prove`)?
+//~ spec: logic.unfold.open, logic.prove
+
+logic fn relation(n: Nat) -> Prop { n === n } logic fn bad(n: Nat) -> @(relation(n)) { prove!(relation(n) === unfold!(relation(n))); _ } //~ error[P0312]: no fact in scope proves what this needs

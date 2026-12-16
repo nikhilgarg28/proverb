@@ -1,0 +1,4 @@
+//~ question: Does a loop with a compound exit condition export only what each exit proves (a program with `same`, `f`) (variant 9)?
+//~ spec: ops.loop.gives, logic.facts.loop-exit
+
+logic fn same(a:bool,b:bool)->Prop { a === b } fn f(a:bool,b:bool,c:bool,n:u32)->bool { let mut a=a; let mut b=b; let mut c=c; let h=prove!(same(a,a) === unfold!(same(a,a))); { while a || b { a=false; b=false; } } prove(a === false && b === false); a } //~ error[P0312]: cannot prove `(a === false && b === false)`

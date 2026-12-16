@@ -1,0 +1,18 @@
+//~ question: Do loop entry and repeated call requirements follow place versions, and is it rejected when `needs(@(key(n) === key(42)))` removed?
+//~ spec: logic.version, fn.contract.discharge
+
+logic fn key(n: Nat) -> Nat { n }
+
+fn checked(n: u32) -> (r: u32)
+    needs(@(key(n) === key(42))) gives(@(key(r) === key(42))) { n }
+
+fn relay(n: u32, mut repeat: bool) -> (r: u32)
+    gives(@(key(r) === key(42))) {
+    loop {
+        let current = checked(n); //~ error[P0312]: no fact in scope proves what this needs
+        if repeat { repeat = false; continue; }
+        return current;
+    }
+}
+
+fn main() -> u32 { relay(42, true) }

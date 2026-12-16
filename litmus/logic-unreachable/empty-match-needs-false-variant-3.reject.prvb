@@ -1,0 +1,4 @@
+//~ question: Does an empty logical match need a proof of `False` (a program with `not_a_proof`)?
+//~ spec: logic.unreachable, logic.prop.match
+
+logic fn not_a_proof(p: Prop) -> Nat { match p {} } //~ error[P0214]: `_` is not matched by the `match` on `Prop`

@@ -1,0 +1,4 @@
+//~ question: Are quantified proofs left uninstantiated by search (`p:Prop)->Prop { forall` written as `)->@(forall` and `h:@p| p` written as `x:Nat| x === 0) { |x| _`)?
+//~ spec: logic.hole, logic.prop.forall
+
+logic fn bad()->@(forall |x:Nat| x === 0) { |x| _ } //~ error[P0312]: no fact in scope proves what this needs

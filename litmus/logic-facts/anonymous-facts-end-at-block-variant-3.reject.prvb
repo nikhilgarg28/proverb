@@ -1,0 +1,9 @@
+//~ question: Do anonymous call and `prove` facts end at their block (a program with `known`, `learn`, `f`) (variant 3)?
+//~ spec: logic.facts.flow, logic.prove
+
+
+logic fn known(n: Nat) -> Prop { n === n }
+fn learn(n: u32) -> () gives(@(known(n))) {
+    rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n)));
+}
+ fn f(n: u32) { { rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n))); }; prove(known(n)); } //~ error[P0312]: cannot prove `(known(n))`

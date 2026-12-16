@@ -1,0 +1,4 @@
+//~ question: Do declared propositions check arm evidence, identity and elimination (another program)?
+//~ spec: logic.prop.decl, logic.prop.match
+
+prop Recursive(n:Nat) { More => { Recursive(n) ==> (n === n) } } //~ error[P0200]: a recursive proposition cannot appear in an implication premise

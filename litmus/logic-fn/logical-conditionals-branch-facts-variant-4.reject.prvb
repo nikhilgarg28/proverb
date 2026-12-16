@@ -1,0 +1,4 @@
+//~ question: Are logical conditionals that exchange or export branch facts rejected (a program with `leak`)?
+//~ spec: logic.fn, logic.facts.flow
+
+logic fn leak(b:bool)->@(b === true) { let h=if b { prove(b === true || b === false) } else { prove(b === true || b === false) }; _ } //~ error[P0312]: no fact in scope proves what this needs
