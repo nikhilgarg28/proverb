@@ -2627,7 +2627,9 @@ def memberSig (P : Program) (I : String) (ts : List Ty) (m : String) (idx : List
   guard (args.length == t.params.length && idx.length == t.indices.length)
   let sig ← t.members.lookup m
   match recv with
-  | .param _ => guard (implementsTy P recv I args (some idx))
+  -- an abstract receiver: a type parameter, or an associated type of one,
+  -- by its declared bounds
+  | .param _ | .assoc _ _ (.param _ :: _) [] => guard (implementsTy P recv I args (some idx))
   | _ =>
     let (i, _) ← implAt P recv I args (some idx)
     guard ((i.members.lookup m).isSome || (t.defaults.lookup m).isSome)

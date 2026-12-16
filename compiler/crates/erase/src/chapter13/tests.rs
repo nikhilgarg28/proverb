@@ -298,6 +298,27 @@ fn a_named_static_can_be_requested_without_any_table() {
     );
 }
 
+/// A shared body has member tables for its type parameters' bounds, not for
+/// the bound an associated type of one declares, so a body that calls a
+/// member at such a receiver is specialized (M1-606).
+#[test]
+fn a_member_call_at_a_projected_receiver_is_specialized() {
+    let mut st = c::new_store();
+    let p = corpus_program(
+        &mut st,
+        "drops-a-member-called-at-a-projected-type-carrying-its-bound.accept.json",
+    );
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    let cx = Erasure::new(
+        &checked,
+        proverb_target::Target::LITTLE_64,
+        Specialization::AlwaysShare,
+    )
+    .unwrap()
+    .cx;
+    assert!(cx.constraints.contains("main"));
+}
+
 #[test]
 fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
     let mut st = c::new_store();
