@@ -382,3 +382,6 @@ Nikhil kept D3 (2026-12-16) and chose D19 (b), with the forging gap filed as its
 
 ### 2026-12-16, accepted
 Nikhil accepted the design as RFC 0080 (`design/rfcs/0080-permissions-as-structs.md`). Decisions not taken one by one were accepted as recommended. `Held<T>` is renamed `Remains<T>`.
+
+### 2026-12-16 16:21Z, D3 revised
+Nikhil revised D3: `Fungible` means only that coexisting values are equal and no longer implies `Phantom`; `needs`/`gives` entries are appended to the parameter and result lists as ordinary ones and erased by type.

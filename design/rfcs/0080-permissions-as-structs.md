@@ -85,9 +85,15 @@ parts:
   otherwise the `Remains` of each field that contains something linear; `()`
   if nothing is linear. `Discard` means losing it is fine.
 - **Contracts.** `needs`/`gives` entries are proofs and values of `Fungible`
-  types. `Fungible: Phantom` adds that two values existing together have
-  the same snapshot. Lookup by type is unchanged and searches locals and
-  entries in scope, never fields.
+  types: any two values of the type existing together are equal, so it
+  cannot matter which one a call finds. `Fungible` does not imply `Phantom`:
+  a runtime handle fixed by its type's logical arguments, such as
+  `struct ArenaRef<a: ArenaId> { p: Ptr, ok: @(p == a.base) }`, is
+  `Fungible` and may be passed implicitly. Entries are appended to the
+  parameter and result lists as ordinary parameters and results, and
+  erasure then removes those whose types erase (`Phantom` or logical),
+  exactly as for any other parameter. Lookup by type is unchanged and
+  searches locals and entries in scope, never fields.
 - **`std`.** The six deed rules (Create, Split, Join, Validate,
   Validate-two, Update) are trusted erased functions; `Deed::cast` goes. The
   roots are `Phantom` structs built once by `std`'s entry; `abort` is a
@@ -106,7 +112,7 @@ accepted with the RFC as a whole.
 |---|---|
 | D1 | Identity in logical generic parameters, state in fields (as recommended) |
 | D2 | A permission is a zero-sized runtime value in a place (as recommended) |
-| D3 | Entries are `Fungible`: erases, and values agree; logical types may be `Fungible`; runtime `()` has model `Unit`; kept after review |
+| D3 | Entries are `Fungible`: any two coexisting values are equal; logical types may be `Fungible`; runtime `()` has model `Unit`. Revised 2026-12-16 16:21Z: `Fungible` no longer requires erasure; entries are ordinary parameters and results, erased by type |
 | D4 | Sealing by private fields, checked in Core; `_seal: ()` where nothing else is private |
 | D5 | General transport by proved equality; `Deed::cast` stays in M1 until the build |
 | D6 | Six trusted deed functions (as recommended) |
@@ -121,7 +127,7 @@ accepted with the RFC as a whole.
 | D15 | `needs(&Alive<k>)` stays; no `@alive(k)` proposition, which would be unsound (as recommended) |
 | D16 | Memory permissions are indexed by the logical pointer (as recommended) |
 | D17 | Erased functions keep the attribute `#[attr(Erase)]`, opt-in and verified |
-| D18 | The marker trait is `Phantom` |
+| D18 | The marker trait is `Phantom`; since the D3 revision it is independent of `Fungible` |
 | D19 | The defining modules are trusted for now; forging filed for later |
 
 ## Rules
@@ -138,7 +144,7 @@ rejected by it alone.
 | `logic.transport` | `litmus/perm-struct/transport-by-equality.accept.prvb`, `litmus/perm-struct/transport-not-equality.reject.prvb` |
 | `types.class.phantom` | `litmus/perm-struct/phantom-fields-phantom.accept.prvb`, `litmus/perm-struct/phantom-runtime-field.reject.prvb` |
 | `erase.phantom` | `litmus/perm-struct/phantom-values-run.accept.prvb` |
-| `fn.contract.entries` | `litmus/perm-struct/entry-fungible.accept.prvb`, `litmus/perm-struct/entry-runtime-type.reject.prvb` |
+| `fn.contract.entries` | `litmus/perm-struct/entry-fungible.accept.prvb`, `litmus/perm-struct/entry-runtime-fungible.accept.prvb`, `litmus/perm-struct/entry-runtime-type.reject.prvb` |
 | `fn.erase` | `litmus/perm-struct/erase-ghost-split.accept.prvb`, `litmus/perm-struct/erase-runtime-parameter.reject.prvb` |
 | `types.remains` | `litmus/perm-struct/remains-discardable.accept.prvb`, `litmus/perm-struct/remains-linear-dropped.reject.prvb` |
 
@@ -170,7 +176,7 @@ the build PR that replaces it, and their examples migrated:
 | Types and interfaces | New marker trait `Phantom`; `Fungible` drops `Logical`; logical generic parameters carry permission identity |
 | Contracts, logic and proofs | Lookup by type unchanged; G2 adds transport obligations where index equalities were; logic functions never take permissions |
 | Ownership and permissions | One ownership system (places); linearity by `!Discard`; `Remains<T>` replaces `Held<T>` |
-| Erasure and runtime behavior | No runtime cost: `Phantom` values and erased calls are removed |
+| Erasure and runtime behavior | `Phantom` values and erased calls are removed; `needs`/`gives` entries are ordinary parameters and results, erased by type, so a runtime `Fungible` entry costs what the parameter costs |
 | Modules, compilation and caching | Core records each declaration's module for sealing; `#[attr(Erase)]` appears in module specs (RFC 0051) |
 | C interoperability | None |
 | Earlier RFCs | RFC 0071 withdrawn; RFC 0003, 0017 and 0023 (E6) revised as above; M1-302 (`Deed::cast`) and M1-303 (record flattening) become temporary |

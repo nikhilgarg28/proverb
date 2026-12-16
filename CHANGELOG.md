@@ -13,6 +13,9 @@ only the current rules; the history lives here.
   permission context, steps, `take`/`put`, held entries, root types and the
   `abort` operand. The rules change as the build lands; until then the
   current chapters stay in force.
+- `needs`/`gives` take any `Fungible` type, whose coexisting values are
+  equal, whether or not it erases; entries become ordinary parameters and
+  results and are erased by type.
 
 ## 2026-12-13
 
