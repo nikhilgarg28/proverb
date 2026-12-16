@@ -80,13 +80,15 @@ structure ok : Prop where
   rank_sw : ∀ e e', X.sw e e' → X.rank e < X.rank e'
 end Exec
 
-structure Flow (R : Type) where
+structure Flow (R : Type) [Charter R] where
   init : Nat → R      -- each thread's holding before its first event
   post : Nat → R      -- the holding after each event
   dep  : Nat → R      -- what each event deposits in its message
-  wd   : Nat → List Nat   -- the messages each event withdraws
+  wd   : Nat → List Nat   -- the messages each event withdraws (each at most once)
+  cp   : Nat → List Nat := fun _ => []   -- messages whose persistent part it copies
+  pers : R → R := fun _ => empty         -- the persistent (duplicable) part of a Stake
 
-def Flow.pre {R : Type} (X : Exec) (Φ : Flow R) (e : Nat) : R :=
+def Flow.pre {R : Type} [Charter R] (X : Exec) (Φ : Flow R) (e : Nat) : R :=
   if X.ix e = 0 then Φ.init (X.th e) else Φ.post (X.id (X.th e) (X.ix e - 1))
 
 /-- What a Stake permits, and the one law that rules out races. -/
@@ -98,8 +100,12 @@ structure Flow.ok {R : Type} [Charter R] (X : Exec) (P : Perm R) (Φ : Flow R) :
   wd_nodup : ∀ e, (Φ.wd e).Nodup
   wd_hb : ∀ e w, e < X.N → w ∈ Φ.wd e → X.hb w e
   wd_once : ∀ e e' w, e < X.N → e' < X.N → w ∈ Φ.wd e → w ∈ Φ.wd e' → e = e'
+  pers_idem : ∀ a, join (Φ.pers a) (Φ.pers a) = Φ.pers a
+  pers_core : ∀ a, join (Φ.pers a) a = a
+  cp_hb : ∀ e w, e < X.N → w ∈ Φ.cp e → X.hb w e
   exch : ∀ e, e < X.N → ∀ f,
-    valid (join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep)) f) → valid (join (join (Φ.post e) (Φ.dep e)) f)
+    valid (join (join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep)) (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w)))) f) →
+      valid (join (join (Φ.post e) (Φ.dep e)) f)
   init_valid : valid (big (List.range X.nt) Φ.init)
   permits : ∀ e a, e < X.N → X.acc e = some a → P.perm (Φ.pre X e) a
 
@@ -159,8 +165,14 @@ noncomputable def hold (c : Nat → Nat) (t : Nat) : R :=
 noncomputable def active (c : Nat → Nat) (w : Nat) : R :=
   if inCut X c w ∧ ¬ (∃ e, inCut X c e ∧ w ∈ Φ.wd e) then Φ.dep w else empty
 
+/-- The persistent part of every message sent inside the cut: once sent,
+    it stays in the books, whoever withdrew the message. -/
+noncomputable def sent (c : Nat → Nat) (w : Nat) : R :=
+  if inCut X c w then Φ.pers (Φ.dep w) else empty
+
 noncomputable def total (c : Nat → Nat) : R :=
-  join (big (List.range X.nt) (hold X Φ c)) (big (List.range X.N) (active X Φ c))
+  join (join (big (List.range X.nt) (hold X Φ c)) (big (List.range X.N) (active X Φ c)))
+    (big (List.range X.N) (sent X Φ c))
 
 def csize (c : Nat → Nat) : Nat := ((List.range X.nt).map c).sum
 
@@ -245,7 +257,9 @@ theorem cut_valid : ∀ n c, csize X c = n → Closed X c → valid (total X Φ 
       big_congr _ _ _ (fun t _ => by simp [hold, hz' t])
     have h2 : big (List.range X.N) (active X Φ c) = big (List.range X.N) (fun _ => (empty : R)) :=
       big_congr _ _ _ (fun w _ => by simp [active, inCut, hz'])
-    unfold total; rw [h1, h2, big_empty, unit]
+    have h3 : big (List.range X.N) (sent X Φ c) = big (List.range X.N) (fun _ => (empty : R)) :=
+      big_congr _ _ _ (fun w _ => by simp [sent, inCut, hz'])
+    unfold total; rw [h1, h2, h3, big_empty, unit, unit]
     exact hΦ.init_valid
   · -- remove the frontier event of greatest rank
     have hne : ((List.range X.nt).filter (fun t => decide (0 < c t))) ≠ [] := by
@@ -412,14 +426,60 @@ theorem cut_valid : ∀ n c, csize X c = n → Closed X c → valid (total X Φ 
       rw [big_congr _ _ _ (fun w _ => act w), big_join]
       congr 1
       exact big_single _ e _ (List.mem_range.mpr heN) List.nodup_range
+    -- the persistent parts: the cut gains e's
+    have sentE : ∀ w, sent X Φ c w = join (if w = e then Φ.pers (Φ.dep e) else empty) (sent X Φ c' w) := by
+      intro w
+      by_cases hwe : w = e
+      · rw [hwe]
+        have : ¬ inCut X c' e := fun h => ((inCut' e).mp h).2 rfl
+        simp only [sent, this, eIn, ite_true, ite_false]; rw [unit]
+      · simp only [hwe, ite_false]; rw [unit_left]
+        simp only [sent]
+        have : inCut X c' w ↔ inCut X c w := by rw [inCut']; exact ⟨fun h => h.1, fun h => ⟨h, hwe⟩⟩
+        simp only [this]
+    have Ssum : big (List.range X.N) (sent X Φ c) =
+        join (Φ.pers (Φ.dep e)) (big (List.range X.N) (sent X Φ c')) := by
+      rw [big_congr _ _ _ (fun w _ => sentE w), big_join]
+      congr 1
+      exact big_single _ e _ (List.mem_range.mpr heN) List.nodup_range
+    -- copies come from messages already in the smaller cut, so they are absorbed
+    have absorb : join (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w))) (big (List.range X.N) (sent X Φ c')) =
+        big (List.range X.N) (sent X Φ c') := by
+      have eqc : big (Φ.cp e) (fun w => Φ.pers (Φ.dep w)) = big (Φ.cp e) (sent X Φ c') := by
+        apply big_congr; intro w hw
+        have hb := hΦ.cp_hb e w heN hw
+        have : inCut X c' w := (inCut' w).mpr ⟨down_hb X hc hb eIn, fun h => by
+          subst h; exact hb_irrefl hX _ hb⟩
+        simp [sent, this]
+      rw [eqc]
+      apply big_absorb _ _ _ List.nodup_range
+      · intro w hw
+        have hb := hΦ.cp_hb e w heN hw
+        exact List.mem_range.mpr (hb_dom hX hb).1
+      · intro w _
+        simp only [sent]; split
+        · exact hΦ.pers_idem _
+        · exact unit _
     -- the exchange at e takes the smaller cut's total to this one's
-    have v' : valid (join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep)) (join R1 (big (List.range X.N) B))) := by
+    let F := join R1 (big (List.range X.N) B)
+    let S' := big (List.range X.N) (sent X Φ c')
+    have v' : valid (join (join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep))
+        (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w)))) (join F S')) := by
       unfold total at IH
-      rw [th', ev', interchange] at IH
-      exact IH
+      rw [th', ev', interchange, ← absorb] at IH
+      have : join (join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep)) (join R1 (big (List.range X.N) B)))
+          (join (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w))) S') =
+          join (join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep)) (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w))))
+            (join F S') := by
+        simp only [F]; ac_rfl
+      rw [← this]; exact IH
     have v := hΦ.exch e heN _ v'
     unfold total
-    rw [th, ev, interchange]
+    rw [th, ev, Ssum]
+    have e1 : join (join (join (Φ.post e) R1) (join (Φ.dep e) (big (List.range X.N) B)))
+        (join (Φ.pers (Φ.dep e)) S') = join (join (Φ.post e) (join (Φ.pers (Φ.dep e)) (Φ.dep e))) (join F S') := by
+      simp only [F]; ac_rfl
+    rw [e1, hΦ.pers_core]
     exact v
 
 end Cuts
@@ -549,7 +609,7 @@ theorem drf {R : Type} [Charter R] (X : Exec) (hX : X.ok) (P : Perm R) (Φ : Flo
   -- the cut's total contains both threads' holdings, so they are compatible
   have V := cut_valid hX hΦ _ c rfl hc
   unfold total at V
-  have VT := valid_part _ _ V
+  have VT := valid_part _ _ (valid_part _ _ V)
   have m1 : X.th e1 ∈ List.range X.nt := List.mem_range.mpr (hX.th_lt e1 h1)
   have m2 : X.th e2 ∈ (List.range X.nt).erase (X.th e1) :=
     (List.mem_erase_of_ne hth.symm).mpr (List.mem_range.mpr (hX.th_lt e2 h2))

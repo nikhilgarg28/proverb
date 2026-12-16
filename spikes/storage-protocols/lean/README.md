@@ -28,6 +28,7 @@ any number of Corps at once, and weak memory with no "no thin air" axiom.
 | `GraphUse.lean` | `reads_latest`; per-byte Stakes (plain/atomic/mixed size) and `mode_switch`; message passing; RMW once-only withdrawal. |
 | `Protocol.lean` | The link: per-thread proofs that hold for every value a read may return give a Stake flow for every execution graph (`protocol_ok`), so the program is race-free (`protocol_drf`). |
 | `Protocols.lean` | A spin lock and Arc proved this way, plus a concrete lock execution showing the graph assumptions can be met. |
+| `Publish.lean` | Persistent (duplicable) Stakes: a writer publishes versions of a node; any number of readers copy "node frozen" from the message they read and read that node. |
 | `Layout.lean` | Transmute: `encode`/`decode` for scalars and `repr(C)` structs; no pointer or provenance forging. |
 
 ## The questions raised, and where each is answered
@@ -47,6 +48,7 @@ any number of Corps at once, and weak memory with no "no thin air" axiom.
 | Can two threads withdraw the same deposit (a lock acquired twice)? | Not if withdrawals are RMWs: RMW atomicity gives once-only. | `rmw_once`, `wd_once_of_rmw` |
 | Do a Corp's per-step proofs carry over to weak memory? | Yes, for Corps whose proofs hold for every value an atomic read may return and whose Stakes move along release/acquire edges. A thread is a state machine; its proof is thread-local; the only shared fact is a message invariant (what a write of value `v` deposits). From that and RC11's standard facts (reads see their source's value, release→acquire synchronizes, RMW atomicity) a Stake flow exists for EVERY execution graph. | `protocol_ok`, `protocol_drf` |
 | Do real protocols fit that shape? | A spin lock (any number of threads and critical sections) and Arc (N shares; each fetch_sub passes the accumulated shares on, so a write of `v` carries `N - v`; the thread that reads 1 holds all N and frees) are proved race-free in every graph. Odd values are covered too: a CAS that reads 7 or a fetch_sub that reads 0 gets nothing it can use. | `lock_drf`, `arc_drf` |
+| Can many readers take something from ONE message (OnceCell, RCU-style publication, message passing through plain acquire loads)? | Yes: a Stake may have a persistent part (Iris's "core": duplicable, `pers a ⋅ a = a`). Any number of acquire loads copy it; once sent it stays in the books, whoever withdraws the rest. The race-freedom proof carries this for every graph. Readers that see an old version read the old node, which stays frozen. | `drf` (generalized), `pub_drf` |
 | Are the graph assumptions satisfiable, or vacuous? | Satisfiable: a concrete two-thread lock execution meets them. | `lockX_graph` |
 | Transmute: can bytes forge a pointer, or a pointer's bytes launder into an int? | No: a pointer decodes only from its own eight fragments in order; pointer fragments never decode as an integer; uninit never decodes; `bool` only from 0/1; integers decode from any data bytes (`FromBytes`); a padded struct isn't `IntoBytes`. Shares can't be forged since `Value` has no Share. | `decode_encode`, `decode_ptr`, `no_ptr_from_data`, `no_int_from_ptr`, `no_decode_uninit`, `int_from_bytes`, `S_not_into_bytes` |
 
@@ -60,19 +62,21 @@ These are honest limits of this spike, not assumptions in the theorems above.
    method for lock-free structures needs per-thread views of the kind
    iRC11 and Cosmo use. That's a proof-technique question: the Corp
    interface and the machine model don't change.
-2. **Value-dependent atomic reasoning.** `Protocol.lean` covers Corps
-   whose proofs hold for every value a read returns, with a message
-   invariant indexed by the value written. Lock-free structures whose
-   correctness depends on which of several writes a read may see (e.g.
-   a Treiber stack's ABA reasoning, or reads that need modification-order
-   facts beyond RMW atomicity) need per-thread views (item 1). Message
-   passing through plain (non-RMW) acquire loads that take a Stake also
-   needs duplicable or fractional deposits, which this file doesn't do.
+2. **Proofs that use a plain read's value.** Obligations hold for every
+   value an atomic read returns, and publication shows proofs can depend on
+   that value (which node to read). A Treiber stack's `pop` goes one step
+   further: it uses the value of a PLAIN read (`h.next`) in its CAS, so its
+   proof needs "a plain read of a frozen location returns the frozen
+   value". That follows from `reads_latest` once the prefix is race-free,
+   which means proving race freedom and value facts together by induction
+   along happens-before. Not written yet.
 3. **Logically atomic specs and prophecy.** Needed to state what an
    `AtomicUsize::fetch_add` does for a caller, and for helping algorithms.
    Expressible as Corps. Not written.
-4. **Safe memory reclamation** (hazard pointers, epochs). Expressible as
-   a Corp over the ABA-aware machine. Not written.
+4. **Safe memory reclamation** (hazard pointers, epochs). Needs a fact the
+   graph assumptions leave out: the order seq_cst fences impose (RC11's
+   `psc`), because a hazard pointer's "announce, fence, re-check" relies on
+   it. Not written.
 5. **Fences** are modeled only through `sw` edges. A fence-based
    message-passing example would only change which `sw` edges the memory
    model supplies, but it isn't written.

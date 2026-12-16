@@ -17,6 +17,9 @@ class Charter (R : Type) where
 namespace Charter
 variable {R : Type} [Charter R]
 
+instance : Std.Associative (α := R) join := ⟨assoc⟩
+instance : Std.Commutative (α := R) join := ⟨comm⟩
+
 theorem unit_left (a : R) : join empty a = a := by rw [comm, unit]
 
 theorem left_comm (a b c : R) : join a (join b c) = join b (join a c) := by
@@ -96,6 +99,17 @@ theorem big_single {α : Type} [DecidableEq α] (l : List α) (a : α) (v : R) (
     big l (fun b => if b = a then v else empty) = v := by
   have := big_update l (fun _ => (empty : R)) a v ha nd
   rw [this, big_empty, unit]
+
+/-- Joining in idempotent elements already present changes nothing. -/
+theorem big_absorb {α : Type} [DecidableEq α] (l L : List α) (g : α → R) (nd : L.Nodup)
+    (sub : ∀ a ∈ l, a ∈ L) (idem : ∀ a ∈ L, join (g a) (g a) = g a) :
+    join (big l g) (big L g) = big L g := by
+  induction l with
+  | nil => exact unit_left _
+  | cons a l ih =>
+    rw [big_cons, assoc, ih (fun b hb => sub b (List.mem_cons_of_mem _ hb))]
+    have ha := sub a List.mem_cons_self
+    rw [big_erase L g a ha nd, ← assoc, idem a ha]
 
 theorem big_indicator {α : Type} [DecidableEq α] (l s : List α) (g : α → R)
     (nl : l.Nodup) (ns : s.Nodup) (sub : ∀ a ∈ s, a ∈ l) :

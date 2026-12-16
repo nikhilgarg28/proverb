@@ -124,7 +124,7 @@ def lockMsg (_loc v : Nat) (d : Cnt 1) : Prop := if v = 0 then d.n = 1 else d.n 
 theorem lock_ok : lockProg.ok (cntPerm 1) lockInv lockMsg where
   start t := by
     simp only [lockProg]; split <;> simp [lockInv]
-  step s v x i hinv hm he := by
+  step s v x i _ hinv hm he := by
     refine ⟨?_, ?_, ?_⟩
     · match s, hinv with
       | 0, hinv =>
@@ -166,6 +166,11 @@ theorem lock_ok : lockProg.ok (cntPerm 1) lockInv lockMsg where
       | n + 4, hinv =>
         simp only [lockProg, lockOp] at hw
         split at hw <;> simp_all [idle, relStore, lockProg, lockOp, lockMsg, lockInv]
+  copy_step _ _ _ _ h := by simp [lockProg] at h
+  copy_op _ _ h := by simp [lockProg] at h
+  copy_rel _ _ h := by simp [lockProg] at h
+  pers_idem _ := Charter.unit _
+  pers_core _ := Charter.unit_left _
   permits s x hinv a ha := by
     match s, hinv with
     | 0, _ => simp [lockProg, lockOp] at ha; subst ha; simp [cntPerm, flagRMW]
@@ -259,7 +264,7 @@ def arcMsg (N : Nat) (_loc v : Nat) (d : Cnt N) : Prop :=
 theorem arc_ok (N : Nat) : (arcProg N).ok (cntPerm N) (arcInv N) (arcMsg N) where
   start t := by
     simp only [arcProg]; split <;> simp [arcInv]
-  step s v x i hinv hm he := by
+  step s v x i _ hinv hm he := by
     have hm1 : s = 1 → arcMsg N 1 v i := fun h => by
       subst h; have := hm (by simp [arcProg]); simpa [arcProg, arcOp] using this
     have i0 : s ≠ 1 → i = empty := fun h => he (by simp [arcProg, h])
@@ -313,6 +318,11 @@ theorem arc_ok (N : Nat) : (arcProg N).ok (cntPerm N) (arcInv N) (arcMsg N) wher
       | n + 3, _ =>
         simp only [arcProg, arcOp] at hw
         split at hw <;> simp_all [idle, relStore, plain, arcProg, arcOp, arcMsg, arcInv]
+  copy_step _ _ _ _ h := by simp [arcProg] at h
+  copy_op _ _ h := by simp [arcProg] at h
+  copy_rel _ _ h := by simp [arcProg] at h
+  pers_idem _ := Charter.unit _
+  pers_core _ := Charter.unit_left _
   permits s x hinv a ha := by
     match s, hinv with
     | 0, hinv =>

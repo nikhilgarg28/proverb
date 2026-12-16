@@ -329,6 +329,9 @@ def mpFlow : Flow Excl where
 /-- With release/acquire, the Stake flow exists, so by `drf` the program
     is race-free. -/
 theorem mp_flow_ok : mpFlow.ok (mpExec true) mpPerm where
+  pers_idem _ := Charter.unit _
+  pers_core _ := Charter.unit_left _
+  cp_hb _ _ _ h := by simp [mpFlow] at h
   wd_nodup e := by
     show (if e = 2 then [1] else []).Nodup
     split <;> simp
@@ -400,7 +403,7 @@ theorem rmw_once (mo rf : Nat → Nat → Prop) (rmw : Nat → Prop)
 
 /-- So a flow whose withdrawals are made only by RMWs, each from the write
     it reads, withdraws each message at most once. -/
-theorem wd_once_of_rmw {R : Type} (X : Exec) (Φ : Flow R) (mo rf : Nat → Nat → Prop)
+theorem wd_once_of_rmw {R : Type} [Charter R] (X : Exec) (Φ : Flow R) (mo rf : Nat → Nat → Prop)
     (rmw : Nat → Prop)
     (mo_total : ∀ a b, rmw a → rmw b → a ≠ b → mo a b ∨ mo b a)
     (atomic : ∀ w e, rmw e → rf w e → mo w e ∧ ¬ ∃ w', mo w w' ∧ mo w' e)
