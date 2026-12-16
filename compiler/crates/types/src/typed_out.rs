@@ -1031,6 +1031,11 @@ impl<'a> Emit<'a> {
         self.resolved.world.file(self.file).parsed.tree.node(index)
     }
 
+    /// Whether a name after `#` is written `mut r`.
+    fn written_mut(&self, name: Node<'_>) -> bool {
+        name.index() > 0 && self.node(name.index() - 1).kind() == K::Mut
+    }
+
     fn declare(&mut self, token: Node<'_>, name: &str, ty: t::TyId, mutable: bool) -> t::LocalId {
         let id = t::LocalId(self.locals.len() as u32);
         self.locals.push(t::LocalDecl {
@@ -1408,7 +1413,9 @@ impl<'a> Emit<'a> {
             Some(name) => (name, name.text(self.text)),
             None => (entry, "_"),
         };
-        Ok((self.declare(token, name, ty, false), mode, ty))
+        // `needs(mut own: P)`: the body may lend `own` by `&mut`
+        let mutable = entry.child(K::Mut).is_some();
+        Ok((self.declare(token, name, ty, mutable), mode, ty))
     }
 
     /// Lower the definition's written indices once in their own scope.
@@ -1773,7 +1780,8 @@ impl<'a> Emit<'a> {
                 call.output_names.iter().find(|(i, _)| *i == g.position)
             {
                 let name = self.node(*token);
-                self.declare(name, name.text(self.text), ty, false)
+                let mutable = self.written_mut(name);
+                self.declare(name, name.text(self.text), ty, mutable)
             } else {
                 self.declare(n, "_", ty, false)
             };

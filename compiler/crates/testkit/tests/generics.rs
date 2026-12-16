@@ -506,7 +506,7 @@ fn steps_and_runtime_calls_transfer_named_and_unnamed_permissions() {
         logic fn observe_mut<k: Lifetime>() needs(&mut Alive(k)) {}
 
         logic fn forward<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {
-            let _ # returned = relay<k>() # (own);
+            let _ # mut returned = relay<k>() # (own);
             observe_mut<k>() # (&mut returned);
             relay<k>();
         }
@@ -517,7 +517,7 @@ fn steps_and_runtime_calls_transfer_named_and_unnamed_permissions() {
         }
 
         fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: Alive(k)) gives(Alive(k)) {
-            let result # returned = from_runtime<k>(value) # (own);
+            let result # (mut returned) = from_runtime<k>(value) # (own);
             observe_mut<k>() # (&mut returned);
             result
         }
@@ -526,7 +526,7 @@ fn steps_and_runtime_calls_transfer_named_and_unnamed_permissions() {
     "#;
     accepted(source);
     let unnamed = source
-        .replace("let _ # returned = relay<k>() # (own);", "relay<k>();")
+        .replace("let _ # mut returned = relay<k>() # (own);", "relay<k>();")
         .replace("observe_mut<k>() # (&mut returned);", "observe_mut<k>();");
     accepted(&unnamed);
     let shared = source.replace(
@@ -538,6 +538,32 @@ fn steps_and_runtime_calls_transfer_named_and_unnamed_permissions() {
 
     let stale = source.replace("&mut returned", "&mut own");
     let report = proverb_testkit::litmus::report(&stale);
+    assert!(report.all().any(|d| d.code == "P0224"));
+
+    // Owner decision 2026-12-16 (M1-137): an owned permission is lent by
+    // `&mut` only if it is declared `mut`, in `needs` and after `#` as for
+    // a `let`.
+    let immutable = source.replace("# mut returned", "# returned");
+    assert_ne!(immutable, source);
+    let report = proverb_testkit::litmus::report(&immutable);
+    assert!(
+        report.all().any(|d| d.code == "P0224"
+            && d.rendered.contains("not declared `mut`")
+            && d.rendered.contains("mut returned")),
+        "{immutable}"
+    );
+    let needs = source
+        .replace(
+            "logic fn forward<k: Lifetime>() needs(own: Alive(k))",
+            "logic fn forward<k: Lifetime>() needs(mut own: Alive(k))",
+        )
+        .replace(
+            "let _ # mut returned = relay<k>() # (own);\n            observe_mut<k>() # (&mut returned);",
+            "observe_mut<k>() # (&mut own);",
+        );
+    assert!(needs.contains("needs(mut own") && needs.contains("# (&mut own)"));
+    accepted(&needs);
+    let report = proverb_testkit::litmus::report(&needs.replace("needs(mut own", "needs(own"));
     assert!(report.all().any(|d| d.code == "P0224"));
 }
 
