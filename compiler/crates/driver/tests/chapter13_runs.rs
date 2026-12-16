@@ -208,6 +208,34 @@ fn payload_final_spelling_migrations() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// The rest of the archived programs in the superseded spelling `final(x)`
+/// whose current spelling runs unchanged otherwise (M1-611, as M1-21).
+/// The originals stay in the frozen denominator, rejected as a call the
+/// compiler cannot resolve.
+#[test]
+fn remaining_final_spelling_migrations() {
+    let scratch = &Workspace::new().0;
+    let mut count = 0;
+    let mut failures = Vec::new();
+    for line in include_str!("../../testkit/tests/parity/inputs.jsonl").lines() {
+        let (id, stage, _, source) =
+            serde_json::from_str::<(String, String, String, String)>(line).unwrap();
+        let name = match id.as_str() {
+            "6f91dd27247bb7cfb924" => "scalar-match-capture",
+            "6fe75e24b72b852ec1e9" => "loop-mutable-finals",
+            "9706a2aa5624fd30c6ab" => "accessor-yield-guarantee",
+            _ => continue,
+        };
+        assert_eq!(stage, "ok");
+        let current = source.replace("final(", "final!(");
+        assert_ne!(source, current);
+        failures.extend(run_source(name, &current, 42, scratch));
+        count += 1;
+    }
+    assert_eq!(count, 3);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
 /// 52df3f matches an owned linear enum with `Slot::Full(_) => unreachable(_)`
 /// and no other binding, so the match leaves the value whole
 /// (`values.match.move`) and it cannot go out of scope. Legacy dropped the
