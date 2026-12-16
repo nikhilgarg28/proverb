@@ -3001,7 +3001,7 @@ fn mutual_recursion_across_traits_names_its_chain() {
     expect_accepted(&same("_"));
     let report = litmus::report(&same("even_of<S>(n)"));
     let error = report.all().next().expect("the cycle is rejected");
-    assert_eq!(error.code, "P0312", "{}", error.rendered);
+    assert_eq!(error.code, "P0326", "{}", error.rendered);
     assert!(
         error.rendered.contains(
             "`<S as Even>::even` uses `<S as Odd>::odd`, which uses `<S as Even>::even` again"
@@ -3020,7 +3020,7 @@ fn mutual_recursion_across_traits_names_its_chain() {
     );
     let report = litmus::report(&growing);
     let error = report.all().next().expect("the growing cycle is rejected");
-    assert_eq!(error.code, "P0312", "{}", error.rendered);
+    assert_eq!(error.code, "P0326", "{}", error.rendered);
     assert!(
         error.rendered.contains("`<Wrap<T> as Odd>::odd`"),
         "{}",
