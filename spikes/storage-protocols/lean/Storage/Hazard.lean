@@ -32,7 +32,7 @@ Results: `hp_drf` (no data race in any execution) and `hp_read_before_free`
 (every validated read of the node happens before its free: no use after
 free).
 -/
-import Storage.Graph
+import Storage.FenceLog
 
 namespace Storage.Hazard
 open Charter Classical Storage.Graph
@@ -530,14 +530,114 @@ theorem cret_v (G : HPGraph X val rf mo sc) {c : Nat} (hc : Cret X val c) :
     rw [hX.th_id _ _ ht (by omega), hX.ix_id _ _ ht (by omega), show X.ix c - 2 + 2 = X.ix c by omega]
     exact hX.id_th c cN
 
+/-- The fence facts in the generic form of `FenceLog`. -/
+theorem HPGraph.scF (G : HPGraph X val rf mo sc) :
+    FenceLog.SCFences X rf mo sc (fun e => isFence (stAt X val e) = true) where
+  total f g fN gN hf hg hne := G.sc_total f g fN gN hf hg hne
+  rule w f g r wN fN gN rN hwr hf hg h1 h2 h3 := by
+    obtain ⟨x, y, hx, xw, xa, hy, yw, ya, hb, ho⟩ := hwr
+    exact G.fence w f g r x y wN fN gN rN hx xw xa hy yw ya hb ho hf hg h1 h2 h3
+
+/-- The reader's side, about the reclaimer's `head` stores: a validating
+    load cannot see the unlink (only `b1` and `b2` write `head`, in that
+    order, and the load returned `n`, which only `b1` writes). -/
+theorem reader_side (G : HPGraph X val rf mo sc) {r : Nat} (hr : V X val r) (l2 : 2 < X.len 0) :
+    ¬ FenceLog.sees rf mo r (X.id 0 2) := by
+  have hX := G.hX
+  intro ⟨w', hrf, hw'⟩
+  have z : 0 < X.nt := by have := hX.th_lt r hr.1; omega
+  have c2 : ctl X val 0 2 = .b2 := by simp [ctl, start, next]
+  have c1' : ctl X val 0 1 = .b1 := by simp [ctl, start, next]
+  have B2N : X.id 0 2 < X.N := hX.id_lt _ _ z l2
+  have aB2 : X.acc (X.id 0 2) = some (headA true) := by
+    rw [G.acc _ B2N]; show accOf (X.th (X.id 0 2)) (stAt X val (X.id 0 2)) = _
+    rw [stAt_id hX z l2, c2]; rfl
+  obtain ⟨hsrc, l1, B1N⟩ := vsrc G hr
+  rw [hsrc] at hrf; cases hrf
+  have aB1 : X.acc (X.id 0 1) = some (headA true) := by
+    rw [G.acc _ B1N]; show accOf (X.th (X.id 0 1)) (stAt X val (X.id 0 1)) = _
+    rw [stAt_id hX z l1, c1']; rfl
+  rcases hw' with h | h
+  · have := congrArg X.ix h
+    rw [hX.ix_id _ _ z l2, hX.ix_id _ _ z l1] at this; cases this
+  · have m := G.mo_po _ _ _ _ B1N B2N aB1 aB2 rfl rfl rfl rfl rfl rfl (po_id hX z l1 l2 (by omega))
+    exact absurd h (G.mo_asym _ _ m)
+
+/-- The reader's certificate for its own hazard cell: a load of `hz[t]`
+    that sees round `k`'s hazard store and returns something other than
+    `n` read a later reset (reader `t` alone writes `hz[t]`), so round
+    `k`'s reset exists and happens before that load. Only reader `t`'s
+    own events and the load appear. -/
+theorem hazard_cert (G : HPGraph X val rf mo sc) {t k S : Nat} (ht : t < X.nt) (rth : t ≠ 0)
+    (hk : k < X.len t) (rst' : ctl X val t k = .rL) (rv : val (X.id t k) = 1)
+    (k2 : 2 ≤ k) (cF : ctl X val t (k - 1) = .rF) (cP : ctl X val t (k - 2) = .rP)
+    (SN : S < X.N) (aS : X.acc S = some (hzA t false)) (cSv : val S ≠ 1)
+    (hs : FenceLog.sees rf mo S (X.id t (k - 2))) :
+    k + 2 < X.len t ∧ ctl X val t (k + 1) = .rR ∧ X.hb (X.id t (k + 2)) S := by
+  have hX := G.hX
+  have hs' := hs
+  obtain ⟨w', hrf, hw'⟩ := hs
+  have lP : k - 2 < X.len t := by omega
+  let P := X.id t (k - 2)
+  have PN : P < X.N := hX.id_lt _ _ ht lP
+  have aP : X.acc P = some (hzA t true) := by
+    rw [G.acc P PN]; show accOf (X.th P) (stAt X val (X.id t (k - 2))) = _
+    rw [stAt_id hX ht lP, cP]; simp only [P]; rw [hX.th_id _ _ ht lP]; rfl
+  rcases G.rf_load S _ SN aS rfl rfl with ⟨h0, _⟩ | ⟨w, b, hrf2, wN, hb, bw, ba, bblk, boff, hv⟩
+  · rw [hrf] at h0; cases h0
+  rw [hrf] at hrf2; cases hrf2
+  -- classify the store the load read
+  have wt : X.th w' = t ∧ stAt X val w' = .rC := by
+    rcases store_cases G wN hb bw ba with ⟨wth, hs, _, ho⟩ | ⟨_, _, _, ho⟩
+    · simp [hzA] at boff
+      refine ⟨by omega, ?_⟩
+      rcases hs with hs | hs
+      · rw [hs] at hv; exact absurd hv cSv
+      · exact hs
+    · simp [hzA] at boff; omega
+  obtain ⟨wth, wst⟩ := wt
+  have wl := hX.ix_lt w' wN
+  rw [wth] at wl
+  have wid : X.id t (X.ix w') = w' := by rw [← wth]; exact hX.id_th w' wN
+  have stw : ctl X val t (X.ix w') = .rC := by rw [← stAt_id hX ht wl, wid]; exact wst
+  have neP : w' ≠ P := by
+    intro h; rw [h] at stw; simp only [P] at stw
+    have : ctl X val t (k - 2) = ctl X val t (X.ix (X.id t (k - 2))) := by rw [hX.ix_id _ _ ht lP]
+    rw [← this, cP] at stw; cases stw
+  have ixP : X.ix P = k - 2 := hX.ix_id _ _ ht lP
+  have gt : k - 2 < X.ix w' := by
+    have := FenceLog.single_writer (X := X) G.mo_asym hs' hrf neP
+      (fun h => G.mo_po w' P _ _ wN PN hb aP bw rfl ba rfl (by rw [bblk]; rfl) (by rw [boff]; simp [hzA])
+        (by rw [← wid]; rw [ixP] at h; exact po_id hX ht wl lP h))
+      (by intro h; rw [ixP] at h; exact neP (by rw [← wid, h]))
+    rw [ixP] at this; exact this
+  have c1 : ctl X val t (k + 1) = .rR := by
+    rw [ctl_succ, rst']; simp only [next]; rw [if_pos rv]
+  have ge : k + 2 ≤ X.ix w' := by
+    rcases (by omega : X.ix w' = k - 1 ∨ X.ix w' = k ∨ X.ix w' = k + 1 ∨ k + 2 ≤ X.ix w') with
+      h | h | h | h
+    · rw [h, cF] at stw; cases stw
+    · rw [h, rst'] at stw; cases stw
+    · rw [h, c1] at stw; cases stw
+    · exact h
+  refine ⟨by omega, c1, ?_⟩
+  -- cumulativity: the reset is at or before (in program order) the store the load read
+  apply FenceLog.cert_hb G.sw SN wN hrf
+  rcases Nat.lt_or_eq_of_le ge with h | h
+  · refine Or.inr ⟨hX.id_lt _ _ ht (by omega), ?_⟩
+    rw [← wid]; exact po_id hX ht (by omega) wl h
+  · exact Or.inl (by rw [h, wid])
+
 /-- The fence argument: when the reclaimer has decided to free (it is at the
     step before its free), every validating read's hazard reset exists and
-    happens before that step. This is the one place where the proof is not
-    thread-local. -/
+    happens before that step. The one cross-thread step is `dekker`, on the
+    reader's hazard store, fence and load of `head` against the reclaimer's
+    unlink, fence and scan; the rest is `reader_side` and `hazard_cert`. -/
 theorem fence_lemma (G : HPGraph X val rf mo sc) {r W : Nat} (hr : V X val r) (hW : isW X val W) :
     X.ix r + 2 < X.len (X.th r) ∧
     Cof X r < X.N ∧ Cret X val (Cof X r) ∧ Lof X (Cof X r) = r ∧ X.hb (Cof X r) W := by
   have hX := G.hX
+  have hr0 := hr
   obtain ⟨rN, rth, rst, rv⟩ := hr
   obtain ⟨WN, Wth, Wlen, Wst⟩ := hW
   have ht : X.th r < X.nt := hX.th_lt r rN
@@ -554,19 +654,22 @@ theorem fence_lemma (G : HPGraph X val rf mo sc) {r W : Nat} (hr : V X val r) (h
   have z : 0 < X.nt := by omega
   have l0 : X.ix W + 1 < X.len 0 := Wlen
   have Wid : X.id 0 (X.ix W) = W := by rw [← Wth]; exact hX.id_th W WN
-  -- the reader's events
+  -- the reader's events: hazard store, fence, load of `head`
   have lP : k - 2 < X.len t := by omega
   have lF : k - 1 < X.len t := by omega
   let P := X.id t (k - 2)
   let Fr := X.id t (k - 1)
   have PN : P < X.N := hX.id_lt _ _ ht lP
   have FrN : Fr < X.N := hX.id_lt _ _ ht lF
-  -- the reclaimer's events
+  -- the reclaimer's events: unlink, fence, scan of `hz[t]`
   let kb := X.ix W + 1 - X.nt
   have lb : kb < X.len 0 := by omega
   have lS : kb + t < X.len 0 := by omega
+  have l2 : 2 < X.len 0 := by omega
+  let B2 := X.id 0 2
   let Fb := X.id 0 kb
   let S := X.id 0 (kb + t)
+  have B2N : B2 < X.N := hX.id_lt _ _ z l2
   have FbN : Fb < X.N := hX.id_lt _ _ z lb
   have SN : S < X.N := hX.id_lt _ _ z lS
   obtain ⟨cSt, cSv⟩ := cS t (by omega) tnt
@@ -582,55 +685,25 @@ theorem fence_lemma (G : HPGraph X val rf mo sc) {r W : Nat} (hr : V X val r) (h
     simp only [Fr, Fb] at this
     rw [hX.th_id _ _ ht lF, hX.th_id _ _ z lb] at this
     exact rth this
-  rcases G.sc_total Fr Fb FrN FbN fFr fFb neF with hsc | hsc
-  · -- the reader's fence comes first: the scan sees the hazard or a later store to it
-    have aP : X.acc P = some (hzA t true) := by
-      rw [G.acc P PN]; show accOf (X.th P) (stAt X val (X.id t (k - 2))) = _
-      rw [stAt_id hX ht lP, cP]; simp only [P]; rw [hX.th_id _ _ ht lP]; rfl
-    have aS : X.acc S = some (hzA t false) := by
-      rw [G.acc S SN]; show accOf (X.th S) (stAt X val (X.id 0 (kb + t))) = _
-      rw [stAt_id hX z lS, cSt]; rfl
-    obtain ⟨w', hrf, hw'⟩ := G.fence P Fr Fb S _ _ PN FrN FbN SN aP rfl rfl aS rfl rfl rfl rfl fFr fFb
-      (po_id hX ht lP lF (by omega)) hsc (po_id hX z lb lS (by omega))
-    rcases G.rf_load S _ SN aS rfl rfl with ⟨h0, _⟩ | ⟨w, b, hrf2, wN, hb, bw, ba, bblk, boff, hv⟩
-    · rw [hrf] at h0; cases h0
-    rw [hrf] at hrf2; cases hrf2
-    -- classify the store the scan read
-    have wt : X.th w' = t ∧ stAt X val w' = .rC := by
-      rcases store_cases G wN hb bw ba with ⟨wth, hs, _, ho⟩ | ⟨_, _, _, ho⟩
-      · simp [hzA] at boff
-        refine ⟨by omega, ?_⟩
-        rcases hs with hs | hs
-        · rw [hs] at hv; exact absurd hv cSv
-        · exact hs
-      · simp [hzA] at boff; omega
-    obtain ⟨wth, wst⟩ := wt
-    have wl := hX.ix_lt w' wN
-    rw [wth] at wl
-    have wid : X.id t (X.ix w') = w' := by rw [← wth]; exact hX.id_th w' wN
-    have stw : ctl X val t (X.ix w') = .rC := by rw [← stAt_id hX ht wl, wid]; exact wst
-    have neP : w' ≠ P := by
-      intro h; rw [h] at stw; simp only [P] at stw
-      have : ctl X val t (k - 2) = ctl X val t (X.ix (X.id t (k - 2))) := by rw [hX.ix_id _ _ ht lP]
-      rw [← this, cP] at stw; cases stw
-    have hmo : mo P w' := by rcases hw' with h | h; exact absurd h neP; exact h
-    have gt : k - 2 < X.ix w' := by
-      rcases Nat.lt_trichotomy (X.ix w') (k - 2) with h | h | h
-      · have m2 := G.mo_po w' P _ _ wN PN hb aP bw rfl ba rfl (by rw [bblk]; rfl) (by rw [boff]; simp [hzA])
-          (by rw [← wid]; exact po_id hX ht wl lP h)
-        exact absurd hmo (G.mo_asym _ _ m2)
-      · exact absurd (by rw [← wid, h]) neP
-      · exact h
-    have c1 : ctl X val t (k + 1) = .rR := by
-      rw [ctl_succ, rst']; simp only [next]; rw [if_pos (by rw [rid]; exact rv)]
-    have ge : k + 2 ≤ X.ix w' := by
-      rcases (by omega : X.ix w' = k - 1 ∨ X.ix w' = k ∨ X.ix w' = k + 1 ∨ k + 2 ≤ X.ix w') with
-        h | h | h | h
-      · rw [h, cF] at stw; cases stw
-      · rw [h, rst'] at stw; cases stw
-      · rw [h, c1] at stw; cases stw
-      · exact h
-    have lC : k + 2 < X.len t := by omega
+  have aP : X.acc P = some (hzA t true) := by
+    rw [G.acc P PN]; show accOf (X.th P) (stAt X val (X.id t (k - 2))) = _
+    rw [stAt_id hX ht lP, cP]; simp only [P]; rw [hX.th_id _ _ ht lP]; rfl
+  have aS : X.acc S = some (hzA t false) := by
+    rw [G.acc S SN]; show accOf (X.th S) (stAt X val (X.id 0 (kb + t))) = _
+    rw [stAt_id hX z lS, cSt]; rfl
+  have c2 : ctl X val 0 2 = .b2 := by simp [ctl, start, next]
+  have aB2 : X.acc B2 = some (headA true) := by
+    rw [G.acc B2 B2N]; show accOf (X.th B2) (stAt X val (X.id 0 2)) = _
+    rw [stAt_id hX z l2, c2]; rfl
+  have ar : X.acc r = some (headA false) := by
+    rw [G.acc r rN, ← rid]; show accOf _ (stAt X val (X.id t k)) = _
+    rw [stAt_id hX ht hk, rst']; rfl
+  have hpo : X.po Fr r := by rw [← rid]; exact po_id hX ht lF hk (by omega)
+  rcases FenceLog.dekker G.scF PN FrN rN B2N FbN SN fFr fFb neF
+      (po_id hX ht lP lF (by omega)) hpo (po_id hX z l2 lb (by omega)) (po_id hX z lb lS (by omega))
+      ⟨_, _, aP, rfl, rfl, aS, rfl, rfl, rfl, rfl⟩ ⟨_, _, aB2, rfl, rfl, ar, rfl, rfl, rfl, rfl⟩ with h | h
+  · -- the scan sees the hazard store: the reader's certificate gives its reset
+    obtain ⟨lC, c1, hCS⟩ := hazard_cert G ht rth hk rst' (by rw [rid]; exact rv) k2 cF cP SN aS cSv h
     have CN : X.id t (k + 2) < X.N := hX.id_lt _ _ ht lC
     have hCofE : Cof X r = X.id t (k + 2) := by
       unfold Cof; rw [← rid, hX.th_id _ _ ht hk, hX.ix_id _ _ ht hk]
@@ -642,41 +715,10 @@ theorem fence_lemma (G : HPGraph X val rf mo sc) {r W : Nat} (hr : V X val r) (h
     · rw [hX.th_id _ _ ht lC, hX.ix_id _ _ ht lC, show k + 2 - 1 = k + 1 by omega,
         stAt_id hX ht (by omega), c1]
     · unfold Lof; rw [hX.th_id _ _ ht lC, hX.ix_id _ _ ht lC, show k + 2 - 2 = k by omega, rid]
-    · -- C ≤po w' →sw S ≤po W
-      have sw : X.hb w' S := Relation.TransGen.single ⟨wN, SN, Or.inr (G.sw S w' SN hrf)⟩
-      have hCS : X.hb (X.id t (k + 2)) S := by
-        rcases Nat.lt_or_eq_of_le ge with h | h
-        · have hCw := hb_po hX ht wl h
-          rw [wid] at hCw; exact hCw.trans sw
-        · rw [h, wid]; exact sw
-      rw [← Wid]
+    · rw [← Wid]
       exact hb_po_le hX z (by omega) (show kb + t ≤ X.ix W by omega) hCS
-  · -- the reclaimer's fence comes first: the validating load cannot see `n`
-    have l2 : 2 < X.len 0 := by omega
-    have c2 : ctl X val 0 2 = .b2 := by simp [ctl, start, next]
-    have c1' : ctl X val 0 1 = .b1 := by simp [ctl, start, next]
-    let B2 := X.id 0 2
-    have B2N : B2 < X.N := hX.id_lt _ _ z l2
-    have aB2 : X.acc B2 = some (headA true) := by
-      rw [G.acc B2 B2N]; show accOf (X.th B2) (stAt X val (X.id 0 2)) = _
-      rw [stAt_id hX z l2, c2]; rfl
-    have ar : X.acc r = some (headA false) := by
-      rw [G.acc r rN, ← rid]; show accOf _ (stAt X val (X.id t k)) = _
-      rw [stAt_id hX ht hk, rst']; rfl
-    have hpo : X.po Fr r := by rw [← rid]; exact po_id hX ht lF hk (by omega)
-    obtain ⟨w', hrf, hw'⟩ := G.fence B2 Fb Fr r _ _ B2N FbN FrN rN aB2 rfl rfl ar rfl rfl rfl rfl fFb fFr
-      (po_id hX z l2 lb (by omega)) hsc hpo
-    obtain ⟨hsrc, l1, B1N⟩ := vsrc G ⟨rN, by rw [← rid, hX.th_id _ _ ht hk]; exact rth, by
-      rw [← rid, stAt_id hX ht hk]; exact rst', rv⟩
-    rw [hsrc] at hrf; cases hrf
-    have aB1 : X.acc (X.id 0 1) = some (headA true) := by
-      rw [G.acc _ B1N]; show accOf (X.th (X.id 0 1)) (stAt X val (X.id 0 1)) = _
-      rw [stAt_id hX z l1, c1']; rfl
-    rcases hw' with h | h
-    · have := congrArg X.ix h
-      rw [hX.ix_id _ _ z l2, hX.ix_id _ _ z l1] at this; cases this
-    · have m := G.mo_po _ _ _ _ B1N B2N aB1 aB2 rfl rfl rfl rfl rfl rfl (po_id hX z l1 l2 (by omega))
-      exact absurd h (G.mo_asym _ _ m)
+  · -- the validating load sees the unlink: impossible
+    exact absurd h (reader_side G (by rw [← rid] at hr0 ⊢; exact hr0) l2)
 
 end Facts
 
