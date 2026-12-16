@@ -80,6 +80,10 @@ pub(super) struct Scope<'s> {
     /// its proposition is the one expected there (a `match`, a block):
     /// taken by the next term lowered, so it reaches only that one.
     goal: Option<c::TmTree>,
+    /// Set where [`Self::goal`] is a value's type, not a proposition: a
+    /// logic fn's body that cannot finish (`match p {}` on `@False`) is
+    /// due at the fn's result type.
+    goal_is_type: bool,
     pub(super) openings: Vec<super::opening::Opening>,
     /// In a statement only, implicit needs of logical calls outside
     /// binders. These must be checked even if unfolding removes the call.
@@ -233,6 +237,7 @@ impl<'s> Scope<'s> {
             holes: None,
             interface: None,
             goal: None,
+            goal_is_type: false,
             openings: vec![],
             prerequisites: None,
             rewritten: vec![],
@@ -756,10 +761,33 @@ impl Types<'_> {
         // `match p {}` on a proof of `False`: what is due here, from it
         if arms.is_empty() && matches!(self.d.ty(scrutinee.ty), t::Ty::Proof(_)) {
             let proof = self.term(scrutinee, s)?;
+            // only a proof of `False` has no ways to be proved
+            // (`logic.prop.match.proof`, `ops.match.exhaustive`)
+            let prop = self.proof_type(scrutinee, &proof, s)?;
+            if super::search::beta_head(prop) != t_::c("False", &[]) {
+                return Err(super::Unsupported {
+                    node: e.node,
+                    construct:
+                        "a `match` with no arms on a proof of a proposition other than `False`"
+                            .into(),
+                    internal: false,
+                    file: None,
+                    diagnostic: Some(super::SourceError {
+                        file: self.d.file,
+                        code: crate::codes::NOT_EXHAUSTIVE.0,
+                        message: super::SourceMessage::Plain(
+                            "a `match` with no arms needs a proof of `False`",
+                        ),
+                        help: "Give an arm for each way the proposition is proved.".into(),
+                    }),
+                });
+            }
             // typed `!` where a proof is due: that proof
             let never = matches!(self.d.ty(e.ty), t::Ty::Never);
             let (ty, level) = match goal {
-                Some(g) if proves || never => (g, 0),
+                Some(g) if proves => (g, 0),
+                Some(g) if never && s.goal_is_type => (g, 1),
+                Some(g) if never => (g, 0),
                 _ if proves => {
                     return unsupported(
                         e.node,
@@ -5423,7 +5451,14 @@ impl Types<'_> {
                 });
                 scope.holes = Some(vec![]);
                 // A lemma's proof is due at its proposition.
-                let expect = matches!(self.d.ty(f.ret), t::Ty::Proof(_)).then_some(&ret);
+                let proof = matches!(self.d.ty(f.ret), t::Ty::Proof(_));
+                // A body that cannot finish is due at the result type too.
+                let never = b
+                    .tail
+                    .as_ref()
+                    .is_some_and(|t| matches!(self.d.ty(t.ty), t::Ty::Never));
+                let expect = (proof || never).then_some(&ret);
+                scope.goal_is_type = never && !proof;
                 let lower_body = |s: &mut Scope| {
                     s.openings.extend(return_openings);
                     match &b.tail {

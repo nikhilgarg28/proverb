@@ -1279,6 +1279,15 @@ impl fmt::Display for Unsupported {
 
 type R<T> = Result<T, Unsupported>;
 
+/// `e` is an `if`, or a block whose result is one.
+fn ends_in_if(e: &t::Expr) -> bool {
+    match &e.kind {
+        t::ExprKind::If { .. } => true,
+        t::ExprKind::Block(b) => b.tail.as_deref().is_some_and(ends_in_if),
+        _ => false,
+    }
+}
+
 fn unsupported<T>(node: t::NodeId, construct: &'static str) -> R<T> {
     Err(Unsupported {
         node,
@@ -7724,7 +7733,9 @@ impl<'a> Body<'a> {
                     && matches!(self.tys.d.ty(*written), t::Ty::Proof(_))) =>
             {
                 let x = self.local(*local);
-                if matches!(e.kind, t::ExprKind::If { .. }) {
+                // a proof an `if` gives, perhaps as a block's result, is
+                // the one each branch gives (`logic.kept`)
+                if ends_in_if(e) {
                     self.kept.insert(*local, self.loops.len());
                     self.kept_assign(*local, e)?;
                     self.scoped_facts.push((self.local(*local), self.level));

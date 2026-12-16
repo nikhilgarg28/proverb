@@ -32,6 +32,9 @@ pub const UNFOLD_ACCESS: Code = Code(319);
 pub const DISCARD_REQUIRED: Code = Code(320);
 pub const UNDETERMINED_NEED: Code = Code(321);
 pub const PERMISSION_ON_ONE_PATH: Code = Code(322);
+/// `ops.match.exhaustive`: a `match` with no arms on a proof of a
+/// proposition other than `False` (types reports the run-time cases)
+pub const NOT_EXHAUSTIVE: Code = Code(214);
 /// `logic.decide`: `decide!` of a proposition with no decider
 pub const NO_DECIDER: Code = Code(325);
 
