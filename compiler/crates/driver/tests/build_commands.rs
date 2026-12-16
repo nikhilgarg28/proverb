@@ -848,7 +848,7 @@ fn cli_diagnostic_pages_are_executable_examples() {
     for page in [
         "P0023", "P0113", "P0121", "P0122", "P0123", "P0124", "P0125", "P0126", "P0127", "P0128",
         "P0251", "P0252", "P0253", "W0001", "W0002", "W0003", "W0004", "W0005", "W0006", "P0902",
-        "P0903", "P0904", "P0905",
+        "P0903", "P0904", "P0905", "P0908", "P0909",
     ] {
         success(w.run(&["explain", page]));
         let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();
@@ -4290,24 +4290,30 @@ pub fn value() -> u32 { 42u32 }
     manifest("dependencies", ", trusted = \"=1.4.2\"");
     success(w.run(&["run", "app", "--bin", "app"]));
 
-    // Approval cannot supply a foreign runtime binding.
+    // An approved dependency's import is bound to the C function its
+    // header declares, found when linking (owner decision 5).
     w.write(
         "hal/src/lib.prvb",
         r#"
 use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
-pub fn value() -> u32 { if clock() == 0i64 { 0u32 } else { 42u32 } }
+pub fn value() -> u32 { let _ticks = clock(); 42u32 }
 "#,
     );
-    // The signature is sufficient to check the call. Producing a
-    // program requires an implementation, even after a warm check.
     success(w.run(&["check", "app", "--bin", "app"]));
-    let unsupported = w.run(&["build", "app", "--bin", "app"]);
+    success(w.run(&["run", "app", "--bin", "app"]));
+    // a declaration the header contradicts is not checked, so not built
+    w.write(
+        "hal/src/lib.prvb",
+        r#"
+use "time.h" { trusted "matches the documented clock interface" fn clock() -> u32; }
+pub fn value() -> u32 { if clock() == 0u32 { 0u32 } else { 42u32 } }
+"#,
+    );
+    let contradicted = w.run(&["build", "app", "--bin", "app"]);
     assert!(
-        !unsupported.status.success()
-            && text(&unsupported)
-                .contains("a trusted C import without a validated runtime binding"),
+        !contradicted.status.success() && text(&contradicted).contains("P0909"),
         "{}",
-        text(&unsupported),
+        text(&contradicted),
     );
 }
 
@@ -4594,6 +4600,9 @@ fn chapter13_accounts_for_declarations_before_export() {
             text(&out)
         );
     }
+    // an unused import without `trusted` is accepted once its header
+    // confirms it (`trust.import.check`)
+    w.write("cache.h", "void unused(void);\n");
     w.write(
         "main.prvb",
         r#"use "cache.h" { fn unused(); } fn main() {}"#,

@@ -969,6 +969,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-c-headers"
+version = "0.0.0"
+dependencies = [
+ "proverb-elab",
+ "proverb-resolve",
+ "proverb-syntax",
+ "proverb-types",
+]
+
+[[package]]
 name = "proverb-codegen"
 version = "0.0.0"
 dependencies = [
@@ -1014,6 +1024,7 @@ dependencies = [
  "proverb-backend-c",
  "proverb-backend-cranelift",
  "proverb-backend-llvm",
+ "proverb-c-headers",
  "proverb-codegen",
  "proverb-core",
  "proverb-elab",
@@ -1141,6 +1152,7 @@ dependencies = [
  "proverb-backend-c",
  "proverb-backend-cranelift",
  "proverb-backend-llvm",
+ "proverb-c-headers",
  "proverb-codegen",
  "proverb-core",
  "proverb-elab",
@@ -1675,6 +1687,7 @@ dependencies = [
  "proverb-backend-c",
  "proverb-backend-cranelift",
  "proverb-backend-llvm",
+ "proverb-c-headers",
  "proverb-codegen",
  "proverb-core",
  "proverb-elab",

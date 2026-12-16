@@ -202,6 +202,23 @@ fn collect(text: &str, front_only: bool) -> Report {
         out.elaboration.push(error(file.0 as usize, &diagnostic));
         return out;
     }
+    // each import block against its header, as `proverb check` does it
+    // (`trust.import.check`); these sources are not on disk, so a quoted
+    // header is found only on the C compiler's include path
+    let (headers, problems) = proverb_c_headers::probes(&resolved, &checked.sigs);
+    let problems = if problems.is_empty() {
+        proverb_c_headers::check(&headers, |scratch, _| {
+            Ok(proverb_c_headers::host_compiler(scratch, None))
+        })
+        .expect("the C header probe runs")
+    } else {
+        problems
+    };
+    if !problems.is_empty() {
+        out.elaboration
+            .extend(problems.iter().map(|(file, d)| error(*file, d)));
+        return out;
+    }
     let reported = |result: Result<(u32, Diagnostic), diagnostics::Failure>| match result {
         Ok((file, d)) => error(file as usize, &d),
         Err(failure) => Error {

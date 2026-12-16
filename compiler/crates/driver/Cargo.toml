@@ -25,6 +25,7 @@ proverb-core = { path = "../core" }
 proverb-sysroot = { path = "../sysroot" }
 proverb-erase = { path = "../erase" }
 proverb-backend-c = { path = "../backend_c" }
+proverb-c-headers = { path = "../c_headers" }
 serde_json = { version = "1", features = ["unbounded_depth"] }
 serde = { version = "1", features = ["derive"] }
 blake3 = "1"

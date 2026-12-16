@@ -609,6 +609,8 @@ fn check(root: &Path) -> bool {
                 proverb_syntax::Code(901),
                 proverb_syntax::Code(902),
                 proverb_syntax::Code(903),
+                proverb_c_headers::HEADER_UNAVAILABLE,
+                proverb_c_headers::HEADER_MISMATCH,
             ]
             .iter(),
         )
