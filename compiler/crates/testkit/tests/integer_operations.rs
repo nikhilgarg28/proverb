@@ -136,11 +136,17 @@ fn all_integer_widths_signedness_and_target_types() {
             &format!(
                 r#"
 fn id<T: Copy>(x: T) -> (r: T) gives(@(r === x)) {{ x }}
-fn math<T>(owner: &T, x: {ty}) -> {ty} needs(&Abort, @(x === 42)) {{
+// Two functions: one chain of every compound operator would take more
+// facts than `linear` considers (`logic.hole.linear.facts`).
+fn arith(x: {ty}) -> (r: {ty}) needs(&Abort, @(x === 42)) gives(@(r === 42)) {{
     let mut a = x;
     a += 1; assert(a == 43);
     a *= 2; assert(a == 86);
     a -= 2; a /= 2; a %= 100; assert(a == 42);
+    a
+}}
+fn math<T>(owner: &T, x: {ty}) -> {ty} needs(&Abort, @(x === 42)) {{
+    let mut a = arith(x);
     a <<= 1; a >>= 1;
     a &= 63; a |= 0; a ^= 0;
     a
