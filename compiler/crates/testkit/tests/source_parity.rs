@@ -2245,3 +2245,22 @@ fn a_lent_payload_states_the_final_enum() {
         panic!("{source}\n{}", error.rendered);
     }
 }
+
+/// The place an accessor yields is a place: a field of it is borrowed and
+/// matched, and the accessor's hold lasts for the whole match, released
+/// before each exit from its arms (`elab.accessor-extent`, M1-203).
+#[test]
+fn a_match_holds_the_place_an_accessor_yields() {
+    let decl = "enum Slot<T> { Empty, Full(T) }\nstruct Packet<T> { slot: Slot<T> }\n\
+        fn get<T>(p: &Packet<T>) -> (out: &Packet<T>) { p }\n";
+    for body in [
+        "fn f<T: Copy>(p: &Packet<T>, d: &T) -> T { match &get(&p).slot { Slot::Empty => d, Slot::Full(x) => x } }",
+        "fn f<T: Copy>(p: &Packet<T>, d: &T) -> T { match &get(&p).slot { Slot::Empty => { return d; }, Slot::Full(x) => x } }",
+        "fn f<T: Copy>(p: &Packet<T>, d: &T) -> T { let v = match &get(&p).slot { Slot::Empty => d, Slot::Full(x) => x }; v }",
+    ] {
+        let source = format!("{decl}{body}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}\n{}", error.rendered);
+        }
+    }
+}
