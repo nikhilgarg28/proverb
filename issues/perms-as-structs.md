@@ -89,7 +89,8 @@ it does not.
    they are how a contract states preconditions, and search, not lookup,
    discharges them. And zero size is folded into `Fungible` itself rather
    than being a second marker: an `impl Fungible` is accepted only for a type
-   with no runtime representation (D3). Logical values were never entries
+   that erases to nothing (D3, decided). A logical type may be `Fungible`, so
+   "non-logical" is not part of the rule. Logical values were never entries
    (`fn.contract.only`), so "excluding logical data" already holds.
 2. **`using` knows only `Scope` (enter/exit), nothing about perms or
    lending.** Agreed for the language and elaboration: lending is just
@@ -148,11 +149,11 @@ otherwise.
 | `perm.tuple`, `perm.tuple.mut` | A tuple of zero-sized values is an ordinary tuple. Finding `&(A, B)` from separate `A` and `B` lends a tuple of places, which the core already has (`shrs`/`muts`, RFC 0024). |
 | `perm.lookup.normalize` | Kept; it is about associated types in lookup. |
 | `perm.linear` | Deleted: `!Discard` on any type. |
-| `perm.fungible`, `perm.fungible.same.kind` | `Fungible` loses its `Logical` supertrait and requires zero size (D3). `same` becomes an erased function, so it is never a "permission step" (D10). |
+| `perm.fungible`, `perm.fungible.same.kind` | `Fungible` means two things (D3): the type erases to nothing at run time, and any two values of it that exist together have the same snapshot. It loses its `Logical` supertrait, so it covers logical types (proofs, and any logical type with an implementation) and zero-sized runtime types alike. `same` becomes an erased function, so it is never a "permission step" (D10). |
 | `perm.fungible.builtin` | Deleted. `std` writes `impl Fungible` for `Deed`, the roots and tuples. A proof type stays built in, since it has one value. |
 | `perm.root`, `fn.entry.roots`, `trust.import.roots*` | Roots are sealed zero-sized structs in `std`. The entry grant is `std`'s `start` language item building them. The rule against giving roots generalizes to sealed types (D7). |
 | `core.entry.held`, `held T` (RFC 0071) | Deleted. A generic entry is a parameter of type `T` in its mode. There is nothing to classify after substitution. |
-| `types.logical`: `()` is both logical and runtime | Deleted. `()` is a zero-sized runtime type. |
+| `types.logical`: `()` is both logical and runtime | `()` is a zero-sized runtime type, and its model is the logical unit, as every runtime type has a model. Only the statement that the two are one type goes, so no rule has to ask which world a `()` entry is in. |
 | `core.syntax.types`: `K<T..>(t..)`, root types | Deleted. Ordinary `S<T..; t..>`. |
 | `core.syntax.terms`: "a term never has a permission type" | Holds by construction: terms range over logical types, and no logical type contains a permission. |
 | `core.syntax.steps`, `step`, `core.check.step` | Deleted. Lean has already replaced steps by erased functions (CORE-4); G4 is that. |
@@ -296,7 +297,7 @@ are the load-bearing ones; the rest follow from them.
 |---|---|---|---|
 | D1 | Where does a permission's identity (address, lifetime, asset, stake) live? | (a) logical generic parameters, `Alive<k>`; (b) logical fields plus contract facts, `own.life === k` | **(a).** It keeps lookup by type and `Fungible` sound and adds no search work. State stays in fields. |
 | D2 | What is a permission in the core? | (a) a zero-sized runtime value in a place; (b) a linear logical value in `L`, as today, minus the permission kinds | **(a).** One ownership mechanism (places) instead of two (places and `L`). Deletes `take`, `put`, permission arguments, permission join parameters and CORE-5's implicit loss. |
-| D3 | How is "may be a `needs`/`gives` entry" stated? | (a) `Fungible`, whose impls must be zero-sized; (b) separate `Zst` marker plus `Fungible`; (c) any zero-sized type, `Fungible` only for lookup | **(a).** One trait. Erasure reads "bounded `Fungible`" as "zero-sized" for generic entries. |
+| D3 | How is "may be a `needs`/`gives` entry" stated? | (a) `Fungible`, whose impls must erase to nothing; (b) separate `Zst` marker plus `Fungible`; (c) any zero-sized type, `Fungible` only for lookup | **Decided (Nikhil, 2026-12-16): (a).** `Fungible` = erases to nothing at run time, and two values of the type are necessarily the same. Logical types may be `Fungible` (proofs built in; others by implementation); runtime types must be zero-sized. Erasure reads "bounded `Fungible`" as "erases" for generic entries. |
 | D4 | What makes a permission unforgeable? | (a) sealing checked in the core (G1), spelled `sealed struct` or by private fields; (b) privacy in the frontend only | **Decided (Nikhil, 2026-12-16): (a), spelled by private fields.** A struct with any private field is built, destructed and has fields moved out only in its module. A type with nothing else to hold uses a private zero-sized field, `_seal: ()`. Core-level, it also closes CORE-14 and replaces `core.check.reserved`. |
 | D5 | What replaces `Deed::cast` and `perm.index-eq`? | (a) one transport rule in the core for any type's logical arguments (G2); (b) a trusted cast per type | **Decided (Nikhil, 2026-12-16): (a).** It deletes a trusted function and serves const generics too. `Deed::cast` stays in M1 until the build replaces it. |
 | D6 | Which deed functions stay trusted? | (a) Create, Split, Join, Validate, Validate-two, Update, as bodyless erased functions; (b) also try checked bodies for Split/Join/Update inside the sealed module | **(a).** A body would only rebuild the sealed struct; what needs trusting is the ledger, which no body shows. Trusted count goes from 7 to 6. |
