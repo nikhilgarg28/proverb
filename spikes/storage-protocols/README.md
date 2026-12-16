@@ -116,7 +116,7 @@ Read in that order. `corp.prvb` is the heart of it.
 - All 12 transmute idioms in the catalog have a checked form at the same
   run-time cost as Rust's. Pointer and right forging are impossible by
   definition of `decode`, not by extra rules.
-- The trusted surface is small and enumerable: 8 machine ops, 6 erased
+- The trusted surface is small and enumerable: 8 machine ops (plus 5 atomic ones), 6 erased
   Share ops, `fresh_key`, the transmute intrinsic, the layout-codegen
   claim, and one row per extern declaration.
 
