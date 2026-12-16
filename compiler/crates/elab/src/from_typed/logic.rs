@@ -770,6 +770,9 @@ impl Types<'_> {
             };
             return Ok(t_::apps(t_::c("False.elim", &[level]), [ty, proof]));
         }
+        if let t::Ty::Snap(of) = self.d.ty(scrutinee.ty) {
+            return self.snapshot_match(e, scrutinee, *of, arms, proves, s);
+        }
         let (path, adt, args) = self.adt_at(scrutinee.node, scrutinee.ty)?;
         let inst: Vec<(String, c::TmTree)> = adt.params.iter().cloned().zip(args.clone()).collect();
         let whole_decl = t_::apps(
@@ -1503,6 +1506,88 @@ impl Types<'_> {
     }
 
     /// The binder a field's pattern gives: a binding, or none for `_`.
+    /// A `match` on the snapshot of a runtime enum `of`: case analysis of
+    /// the snapshot by its shape, each arm a function of its variant's
+    /// payload, the payload's snapshots (`types.logical.snapshot`,
+    /// `logic.match`).
+    fn snapshot_match(
+        &self,
+        e: &t::Expr,
+        scrutinee: &t::Expr,
+        of: t::TyId,
+        arms: &[t::Arm],
+        proves: bool,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        if proves {
+            return unsupported(e.node, "a proof by `match` on a snapshot");
+        }
+        let shape = self.snapshot_shape(scrutinee.node, of, &mut vec![])?;
+        let c::ShapeTree::Enum { variants, .. } = &shape else {
+            return unsupported(e.node, "a `match` in logic on the snapshot of a struct");
+        };
+        let result = self.logical_type(e.node, e.ty)?;
+        let mut minors = Vec::with_capacity(variants.len());
+        for (variant, payload) in variants {
+            let c::ShapeTree::Record { fields, .. } = payload else {
+                unreachable!("a variant's payload has a record shape");
+            };
+            // The first arm that covers the variant.
+            let mut chosen = None;
+            for a in arms {
+                if a.guard.is_some() {
+                    return unsupported(a.pat.node, "a guard in logic");
+                }
+                if a.name.is_some() {
+                    return unsupported(
+                        a.pat.node,
+                        "a named arm in logic on something other than a variable",
+                    );
+                }
+                let covers = match &a.pat.kind {
+                    t::PatKind::Wild => true,
+                    t::PatKind::Variant { variant: v, .. } => v == variant,
+                    _ => return unsupported(a.pat.node, "this pattern of a snapshot in logic"),
+                };
+                if covers {
+                    chosen = Some(a);
+                    break;
+                }
+            }
+            let Some(arm) = chosen else {
+                return unsupported(e.node, "a `match` in logic that misses a case");
+            };
+            let binders: Vec<Option<t::LocalId>> = match &arm.pat.kind {
+                t::PatKind::Variant { fields: ps, .. } => {
+                    ps.iter().map(|p| self.field_binder(p)).collect::<R<_>>()?
+                }
+                _ => vec![None; fields.len()],
+            };
+            if binders.len() != fields.len() {
+                return unsupported(arm.pat.node, "this pattern of a snapshot in logic");
+            }
+            let base = s.binders.len();
+            s.binders.extend(binders.iter().copied());
+            s.goal = None;
+            let body = self.term(&arm.body, s);
+            s.binders.truncate(base);
+            let mut minor = body?;
+            for (_, field) in fields.iter().rev() {
+                minor = c::TmTree::Lam {
+                    domain: Box::new(shape_type(field.clone())),
+                    body: Box::new(minor),
+                };
+            }
+            minors.push(minor);
+        }
+        Ok(c::TmTree::Cases {
+            t: Box::new(self.term(scrutinee, s)?),
+            s: shape,
+            r: Box::new(result),
+            arms: minors,
+        })
+    }
+
     fn field_binder(&self, p: &t::Pat) -> R<Option<t::LocalId>> {
         match &p.kind {
             t::PatKind::Wild => Ok(None),

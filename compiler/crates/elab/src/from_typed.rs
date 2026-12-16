@@ -7725,8 +7725,13 @@ impl<'a> Body<'a> {
                 els: None,
                 name: None,
             } if e.role == t::Role::Term => {
-                let c::Ty::Logical { ty } = self.tys.ty(self.st, *node, *ty)? else {
-                    return unsupported(e.node, "a logical value of a run-time type");
+                let ty = match self.tys.ty(self.st, *node, *ty)? {
+                    c::Ty::Logical { ty } => ty,
+                    // a type that is its own snapshot, `bool`
+                    // (`types.logical.snapshot`): its logical type
+                    _ => c::LogicalTy::Ty {
+                        r#type: c::tree::id(self.st, &self.tys.logical_type(*node, *ty)?),
+                    },
                 };
                 // a snapshot of a struct, enum or tuple is of its shape
                 let ty = match &ty {
