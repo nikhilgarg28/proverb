@@ -2237,7 +2237,16 @@ def scopeCases : List TraitCase :=
     case_ "ordinary call consumes pin" (finish "consume" (v "key")) "core.check.enter.pinned",
     case_ "matching exit with incompatible permission" endCall "core.check.call"
       { exitSig with needs := [{ name := "p", perm := true, mode := .val, ty := .root .abort }] },
-    case_ "enter omits a binding" endCall "core.check.call" exitSig [] ]
+    case_ "enter omits a binding" endCall "core.check.call" exitSig [],
+    case_ "a join inside the scope keeps the pin" (.join "j" [] [] endCall (.jump "j" [])) "ok",
+    case_ "a jump passes the pin" (.join "j" [] [("q", token)] endCall (.jump "j" [.perm "pin" .val]))
+      "core.check.enter.pinned",
+    case_ "a path exits before a join inside the scope"
+      (.var "early" .bool (.join "j" [] [] endCall
+        (.assign (loc "early")
+          (.call { callee := .fn "begin_exit", indices := [v "key"] } [.shr (loc "held")]
+            [.perm "pin" .val] ["done"] []) (.jump "j" []))))
+      "core.check.hold.exit" ]
 
 /-- Even an unused external entry is checked before erasure. -/
 def foreignCases : List TraitCase :=

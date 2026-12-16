@@ -853,6 +853,10 @@ def listedWhole (S : State Tm LT) : List (Listed Tm) → Inst Tm LT → Chk (Ins
 def noLinear (S : State Tm LT) : Bool :=
   S.perms.all fun e => e.2.lent.isSome || !K.isLinear e.2.ty
 
+/-- `NoLinearAtJump`. -/
+def noLinearAtJump (S : State Tm LT) : Bool :=
+  S.perms.all fun e => e.2.lent.isSome || pinnedTo S e.1 || !K.isLinear e.2.ty
+
 /-- `Mergeable`. -/
 def mergeable (S : State Tm LT) (x : String) : Bool :=
   match S.lookup x with
@@ -913,7 +917,7 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
     M Tm LT Unit := do
   let σ ← listedWhole O S sig.listed {}
   let S2 ← jumpArgs K O S σ as sig.params
-  need (noLinear K S2) (err "core.check.return" "a linear permission is left in L at a jump")
+  need (noLinearAtJump K S2) (err "core.check.return" "a linear permission is left in L at a jump")
   let d ← differing sig.listed S sig.base
   let moved := (S.locals.filter fun e => e.2.content == .moved).map Prod.fst
   let partly := (S.locals.filter fun e => d.contains e.1 && e.2.content.partlyMoved).map
@@ -921,8 +925,8 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
   need (d.all fun x => mergeable O sig.base x || moved.contains x || (partly.lookup x).isSome)
     (err "core.check.join" "a place differs from its state at the join point and is neither moved-out, partly moved, nor a plain unborrowed local")
   need (S.holds == sig.base.holds) (err "core.check.hold.exit" "the holds in force differ from those at the join point")
-  need (lentPerms S2 == lentPerms sig.base)
-    (err "core.check.join" "a lent permission differs from its state at the join point")
+  need (keptPerms S2 == keptPerms sig.base)
+    (err "core.check.join" "a lent or pinned permission differs from its state at the join point")
   recordDiffs j d moved partly
 
 /-- `Enters`. -/
@@ -960,7 +964,7 @@ def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
       holds := base.holds
       logic := base.logic ++ typed ++ shapeVars ++
         params.map (fun q => (q.1, if K.isPerm q.2 then K.permSnap q.2 else q.2))
-      perms := lentPerms base ++
+      perms := keptPerms base ++
         (params.filter fun q => K.isPerm q.2).map (fun q => (q.1, { ty := q.2, snap := K.var q.1 }))
       known := base.known.filter fun e =>
         match e.1.root with
