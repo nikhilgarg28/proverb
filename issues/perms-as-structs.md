@@ -41,7 +41,7 @@ fn get(self) -> (x: T) needs(&Alive(k)) gives(@(x === self))
 Proposed:
 
 ```
-#[derive(!Discard)]
+#[derive(Phantom, !Discard)]
 pub struct Alive<k: Lifetime> { _seal: () }     // private field: only std::lifetime builds one
 
 pub struct Deed<C: Charter, asset: Asset<C>, stake: C> { _seal: () }
@@ -312,7 +312,7 @@ are the load-bearing ones; the rest follow from them.
 | D15 | Lighter spelling for borrowed `Alive` | (a) none: `needs(&Alive<k>)`; (b) a bound `k: Lifetime + live` as sugar for it, in elaboration only; (c) a proposition `@alive(k)` | **(a)** for now, (b) if it proves common in user code. (c) is unsound (see "Ergonomics"). |
 | D16 | Memory permissions' hidden cell identity | (a) index by the logical pointer, `PointsTo<T, p, frac>`; (b) keep `(addr, frac)` with the identity inferred | **(a).** Nothing hidden, nothing inferred, and the address is `p.addr` where needed. |
 | D17 | Spelling of the erased mark | (a) keep the attribute `#[attr(Erase)]`; (b) a qualifier `erased fn` | **Decided (Nikhil, 2026-12-16): (a).** A marked function compiles only if it is verified to have no run-time effect, so erasing it changes nothing a caller can observe. The mark must still appear in module specs (RFC 0051), because an erased body may call only erased or trusted functions. |
-| D18 | A checked marker for "has no runtime representation" | (a) a marker trait `ZeroSized` in `std::marker`, opt-in by `#[derive(ZeroSized)]`, checked structurally (every field logical or `ZeroSized`), with `Fungible: ZeroSized`; logical types and proofs are `ZeroSized` without a derive; (b) the same named `Erased`; (c) `Zero`; (d) a compiler-computed property with no name | **(a)** (Nikhil raised the marker, 2026-12-16). A size-based name fits literal marker structs too, and does not suggest that drop glue vanishes: a zero-sized type may implement `Drop` with side effects, so its values have no bytes but its drop still runs. `Zero` alone would clash with the usual numeric `Zero` (additive identity) trait. Opt-in makes the guarantee part of the type's contract. The marker also lets generic code and trait values carry non-`Fungible` perms (`S: ZeroSized`). An erased function additionally may not drop a value whose type implements `Drop`. |
+| D18 | A checked marker for "has no runtime representation" | (a) a marker trait in `std::marker`, opt-in by derive, checked structurally (every field logical or itself marked), with `Fungible` as a subtrait; logical types and proofs have it without a derive; (b) a compiler-computed property with no name | **Decided (Nikhil, 2026-12-16): (a), named `Phantom`.** `#[derive(Phantom)]`, `trait Fungible: Phantom`, `S: Phantom` in generic code. Opt-in makes the guarantee part of the type's contract, so adding a runtime field later is a compile error. A `Phantom` type may still implement `Drop` with side effects, so an erased function may not drop a value whose type implements `Drop`. Names considered: `Erased`, `Ghost` (both overclaim, given `Drop`), `ZeroSized` (clunky), `Zero` (clashes with numeric `Zero`), `Dataless`, `Zst`. |
 
 ## Costs and risks
 
