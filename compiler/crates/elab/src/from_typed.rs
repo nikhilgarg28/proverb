@@ -10299,6 +10299,16 @@ impl<'a> Body<'a> {
                 .unwrap_or(value);
             self.let_fact(x, &expected, &proof);
         } else {
+            // a binding whose proposition the typed tree left open, as a
+            // lemma's result: what it proves is the one found here, for
+            // the uses of its name (`logic.capture`)
+            if let Some(written) = written
+                && let t::Ty::Proof(p) = self.tys.d.ty(written)
+                && matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
+                && !reads_now(&prop)
+            {
+                self.stated.push((*p, prop.clone()));
+            }
             self.let_fact(x, &prop, &value);
         }
         Ok(())
@@ -13184,6 +13194,13 @@ fn collect_now(t: &c::TmTree, out: &mut Vec<(u32, String)>) {
         out.push((id, x.to_string()));
         None
     });
+}
+
+/// Whether a term reads a current value (`Now`).
+fn reads_now(t: &c::TmTree) -> bool {
+    let mut found = vec![];
+    collect_now(t, &mut found);
+    !found.is_empty()
 }
 
 /// `t` with each current value bound in `bound` read by its name.

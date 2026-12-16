@@ -639,7 +639,10 @@ impl<'a> Emit<'a> {
             let ty = if self.view.kind(local.ty) == Kind::Proof {
                 self.proof_from_callee(name)
             } else if matches!(self.view.kind(local.ty), Kind::Var(_)) && self.is_proof(n) {
-                return unsupported(name, "a parameter of a proof by closure that nothing types");
+                // a parameter of a proof by closure that nothing types:
+                // elaboration takes its type from the binder of the
+                // proposition the closure proves (`logic.prop.forall`)
+                self.intern(t::Ty::Infer)
             } else {
                 self.ty(name, local.ty)?
             };
@@ -1079,8 +1082,12 @@ impl<'a> Emit<'a> {
                 return unsupported(n, "a name bound outside this declaration");
             };
             // The declaration retains propositions erased from the
-            // compact type, including either side of a logical arrow.
-            if matches!(self.view.kind(checked), Kind::Proof | Kind::Arrow(..)) {
+            // compact type, including either side of a logical arrow; a
+            // proof closure's parameter that nothing types is read at the
+            // type elaboration finds for it.
+            if matches!(self.view.kind(checked), Kind::Proof | Kind::Arrow(..))
+                || self.tys[self.locals[id.0 as usize].ty.0 as usize] == t::Ty::Infer
+            {
                 let ty = self.locals[id.0 as usize].ty;
                 return Ok(t::Expr {
                     node: t::NodeId(n.index()),

@@ -2497,6 +2497,29 @@ fn a_named_arm_keeps_the_value_it_was_written_about() {
     );
 }
 
+/// A proof by closure may leave its parameters untyped: each takes the
+/// type of the binder of the `forall` it proves (`logic.prop.forall`), and
+/// a proof bound from a lemma's result is applied at that result.
+#[test]
+fn a_proof_closure_parameter_takes_the_binder_type() {
+    for source in [
+        "logic fn self_eq<A: Logical + Copy>() -> @(forall |x: A| x === x) { |x| _ }",
+        "logic fn flip() -> @(forall |x: Nat, y: Nat| x === y ==> y === x) { |x, y, h| { rewrite x => y using h; _ } }",
+        "logic fn models<T: ?Discard>() -> @(forall |x: ModelOf<T>| x === x) { |x| _ }\n\
+         fn same<T: Copy>(x: T) -> (r: T) gives(@(x === r)) { let all = models<T>(); prove(x === x) by all(x); x }",
+    ] {
+        let source = format!("use std::logical::ModelOf;\n{source}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}\n{}", error.rendered);
+        }
+    }
+    let source = "logic fn bad() -> @(forall |x: Nat| x === 0) { |x| _ }";
+    assert!(
+        litmus::report(source).all().next().is_some(),
+        "x === 0 does not hold for every x: {source}"
+    );
+}
+
 /// What a `return` returns from a form with arms proves the function's
 /// `gives` in each arm, with that arm's facts, as the body's tail does
 /// (`fn.gives`).

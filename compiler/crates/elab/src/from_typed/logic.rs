@@ -98,6 +98,11 @@ pub(super) struct Scope<'s> {
     /// written (`logic.capture`), so a later use does not read its values
     /// again where they may have moved.
     pub(super) stated: &'s [(t::TermId, c::TmTree)],
+    /// The parameters of proofs by closure that no written type types:
+    /// each local, the depth of `binders` its binder stands at, and its
+    /// type, the domain of the proposition's binder, over the binders
+    /// before it (`logic.prop.forall`).
+    inferred: Vec<(t::LocalId, usize, c::TmTree)>,
     /// Oriented equalities active in the continuation, with their binder
     /// depth. The enclosing Eq.rec supplies the proof of each step.
     rewrites: Vec<(usize, c::TmTree, c::TmTree)>,
@@ -262,6 +267,7 @@ impl<'s> Scope<'s> {
             prerequisites: None,
             rewritten: vec![],
             stated: &[],
+            inferred: vec![],
             rewrites: vec![],
         }
     }
@@ -3167,6 +3173,21 @@ impl Types<'_> {
     /// The proposition of the proof `e`, whose term is `value`: its type's
     /// when the typer states it, else read from the lemma or proof it
     /// applies.
+    /// The type of a read of a proof closure's parameter that nothing
+    /// types: its binder's, where the term stands.
+    fn inferred_type(&self, e: &t::Expr, s: &Scope) -> Option<c::TmTree> {
+        let l = match &e.kind {
+            t::ExprKind::Local(l) => *l,
+            t::ExprKind::Use { place, .. } => match place.kind {
+                t::ExprKind::Local(l) => l,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let (_, depth, ty) = s.inferred.iter().rev().find(|(x, ..)| *x == l)?;
+        Some(super::holes::shift(ty, (s.binders.len() - depth) as u32))
+    }
+
     /// The proposition `p` of a proof's type: the one its name was bound
     /// with where it was written, else `p` read where it stands.
     fn stated_or_term(&self, p: t::TermId, s: &mut Scope) -> R<c::TmTree> {
@@ -4066,6 +4087,16 @@ impl Types<'_> {
         // A proof hypothesis gets its proposition from the implication.
         // A quantified value already has a checked carrier, even when
         // the body ignores it. Never replace that type with the goal's.
+        // A parameter nothing types has the binder's type.
+        if matches!(self.d.ty(*ty), t::Ty::Infer) {
+            s.inferred.push((*x, s.binders.len(), (*domain).clone()));
+            let inner = s.under(Some(*x), |s| self.proof_lambda(node, rest, body, *cod, s));
+            s.inferred.pop();
+            return Ok(c::TmTree::Lam {
+                domain,
+                body: Box::new(inner?),
+            });
+        }
         if !matches!(self.d.ty(*ty), t::Ty::Proof(_)) {
             let at = self.d_fn_local(node, *x)?.node;
             let actual = self.logical_type(at, *ty)?;
@@ -5307,7 +5338,11 @@ impl Types<'_> {
         let goal = &super::search::beta_head(goal.clone());
         // propositions are rewritten along an equation of them; `<==>`
         // would need propositional extensionality, which Core lacks
-        if self.sort(from.node, from.ty)? == Sort::Prop
+        let is_prop = match self.inferred_type(from, s) {
+            Some(ty) => ty == c::TmTree::Sort { u: 0 },
+            None => self.sort(from.node, from.ty)? == Sort::Prop,
+        };
+        if is_prop
             && let Some(p) = proof
             && let t::Ty::Proof(prop) = self.d.ty(p.ty)
             && matches!(
@@ -5324,7 +5359,10 @@ impl Types<'_> {
         // sees the rewritten goal and facts in source order, without
         // another use of that opening (logic.rewrite.compare).
         let outer = s.openings.len();
-        let ty = self.logical_type(from.node, from.ty)?;
+        let ty = match self.inferred_type(from, s) {
+            Some(ty) => ty,
+            None => self.logical_type(from.node, from.ty)?,
+        };
         let t = self.term(from, s)?;
         let u = self.term(to, s)?;
         let h = match proof {
