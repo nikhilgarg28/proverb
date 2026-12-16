@@ -1237,11 +1237,22 @@ pub(super) fn solve(
     {
         return Some(p);
     }
-    // `rewrite t => u;` in force (`logic.rewrite.compare`): the goal and
-    // the facts are compared with each `t` replaced by its `u`
-    let eqs = rewrites(st, l);
-    if !eqs.is_empty()
-        && let Some(p) = along(k, st, l, a, &eqs, "$rewritten:")
+    // `rewrite t => u;` in force (`logic.rewrite.compare`), and what a
+    // join point keeps of a listed place's value (`elab.join.common`):
+    // the goal and the facts are compared with each `t` replaced by its
+    // `u`, the written rewrites first
+    let written = rewrites(st, l);
+    let joined = join_values(st, l, a);
+    if !joined.is_empty() {
+        let eqs: Vec<Equation> = written.iter().cloned().chain(joined).collect();
+        if let Some(p) = along(k, st, l, a, &eqs, "$rewritten:")
+            && has_type(k, st, l, &p, a)
+        {
+            return Some(p);
+        }
+    }
+    if !written.is_empty()
+        && let Some(p) = along(k, st, l, a, &written, "$rewritten:")
     {
         return Some(p);
     }
@@ -1657,6 +1668,7 @@ fn pow_apps<'t>(t: &'t c::TmTree, out: &mut Vec<&'t c::TmTree>) {
 
 /// An equation search moves terms along: `call === to`, at type `ty`, by
 /// the proof `h`.
+#[derive(Clone)]
 struct Equation {
     call: c::TmTree,
     to: c::TmTree,
@@ -1693,6 +1705,146 @@ fn rewrites(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<Equation> {
             h: c::TmTree::Var { x: x.clone() },
         });
     }
+    out
+}
+
+/// The facts a join point keeps of its listed places' values
+/// (`elab.join.common`) as equations from the join's side: a field fact
+/// `v.f === t` rewrites `v.f` to `t`, a scrutinee fact `v === s` rewrites
+/// `v` to `s`, and the model of a record with known fields, where the
+/// goal reads it, is also the model of those fields written out.
+fn join_values(st: &Store, l: &[(String, c::LogicalTy)], a: &c::LogicalTy) -> Vec<Equation> {
+    /// Each model type `r` the goal reads `model v` at.
+    fn models_of<'t>(t: &'t c::TmTree, v: &str, out: &mut Vec<&'t c::TmTree>) {
+        match t {
+            c::TmTree::Model { t: x, r } => {
+                if matches!(&**x, c::TmTree::Var { x } if x == v) {
+                    if !out.contains(&&**r) {
+                        out.push(r);
+                    }
+                } else {
+                    models_of(x, v, out);
+                }
+            }
+            c::TmTree::App { f, a } => {
+                models_of(f, v, out);
+                models_of(a, v, out);
+            }
+            c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
+                models_of(domain, v, out);
+                models_of(body, v, out);
+            }
+            _ => {}
+        }
+    }
+    let goal = prop_of(st, a);
+    let mut out = vec![];
+    for (x, a) in l {
+        if super::common::found_for(x).is_none() {
+            continue;
+        }
+        let Some(eq) = prop_of(st, a) else {
+            continue;
+        };
+        let Some(("Eq", _, args)) = spine(&eq) else {
+            continue;
+        };
+        let [ty, t, u] = args.as_slice() else {
+            continue;
+        };
+        // Join facts are stated `v === s` or `v.f === t`: the join's
+        // own name on the left, read as its value on the right.
+        let joined = match t {
+            c::TmTree::Var { .. } => true,
+            c::TmTree::Field { t: v, .. } => matches!(**v, c::TmTree::Var { .. }),
+            _ => false,
+        };
+        if !joined {
+            continue;
+        }
+        let (call, to) = (t, u);
+        out.push(Equation {
+            call: (*call).clone(),
+            to: (*to).clone(),
+            ty: (*ty).clone(),
+            h: c::TmTree::Var { x: x.clone() },
+        });
+    }
+    // A goal about a record's model reads the whole record, not its
+    // fields: the record is also known as its fields, written out, the
+    // known ones at their values (`v === {f: t, g: v.g}` from `Eq.refl v`
+    // by record eta, then along each field's equation), and so is its
+    // model. Only `model v` is rewritten: the written-out record names `v`
+    // in its unknown fields, but never `model v`, so the step does not
+    // apply again inside its own proof
+    let mut whole = vec![];
+    for (v, a) in l {
+        let c::LogicalTy::Snap { s } = a else {
+            continue;
+        };
+        let known: Vec<&Equation> = out
+            .iter()
+            .filter(|e| matches!(&e.call, c::TmTree::Field { t, .. } if matches!(&**t, c::TmTree::Var { x } if x == v)))
+            .collect();
+        if known.is_empty() {
+            continue;
+        }
+        let shape = c::tree::shape_tree(st, *s);
+        let c::ShapeTree::Record { fields, .. } = &shape else {
+            continue;
+        };
+        let var = c::TmTree::Var { x: v.clone() };
+        let ty = c::TmTree::ShapeTy { s: shape.clone() };
+        let mut values: Vec<c::TmTree> = fields
+            .iter()
+            .map(|(f, _)| c::TmTree::Field {
+                t: Box::new(var.clone()),
+                f: f.clone(),
+            })
+            .collect();
+        let mut proof = apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), var.clone()]);
+        for (i, field) in values.clone().iter().enumerate() {
+            let Some(e) = known.iter().find(|e| e.call == *field) else {
+                continue;
+            };
+            let mut hole = values.clone();
+            hole[i] = c::TmTree::Bound { i: 1 };
+            let body = c::tree::eq(
+                ty.clone(),
+                var.clone(),
+                c::TmTree::Record {
+                    s: shape.clone(),
+                    values: hole,
+                },
+            );
+            proof = forward(&e.ty, &e.call, &e.to, &e.h, body, proof);
+            values[i] = e.to.clone();
+        }
+        let record = c::TmTree::Record { s: shape, values };
+        let mut rs = vec![];
+        if let Some(g) = &goal {
+            models_of(g, v, &mut rs);
+        }
+        for r in rs {
+            let model = |t: c::TmTree| c::TmTree::Model {
+                t: Box::new(t),
+                r: Box::new(r.clone()),
+            };
+            let body = c::tree::eq(
+                r.clone(),
+                model(var.clone()),
+                model(c::TmTree::Bound { i: 1 }),
+            );
+            let refl = apps(c::tree::c("Eq.refl", &[1]), [r.clone(), model(var.clone())]);
+            whole.push(Equation {
+                call: model(var.clone()),
+                to: model(record.clone()),
+                ty: r.clone(),
+                h: forward(&ty, &var, &record, &proof, body, refl),
+            });
+        }
+    }
+    out.extend(whole);
     out
 }
 

@@ -396,6 +396,8 @@ pub struct CommonJoin<'a> {
     /// Whether a name is in scope in the join's body: declared before the
     /// join statement, one of its listed variables, or another parameter.
     pub visible: &'a dyn Fn(&str) -> bool,
+    /// Each listed variable, with the snapshot type of its place.
+    pub listed: Vec<(String, LogicalTy)>,
     pub edges: Vec<CommonEdge<'a>>,
 }
 
@@ -2457,12 +2459,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .map(|(_, e)| e.0.as_str()),
             )
             .collect();
-        let visible = |x: &str| scope.contains(x);
+        // the function's type parameters are in scope at every join
+        let visible = |x: &str| scope.contains(x) || self.k.has_type_param(x);
         let found = if edges.is_empty() {
             Common::default()
         } else {
+            let typed = listed
+                .iter()
+                .filter_map(|l| {
+                    let ty = &base.lookup(&l.place)?.ty;
+                    Some((l.var.clone(), self.k.snap(self.st, ty)))
+                })
+                .collect();
             let join = CommonJoin {
                 visible: &visible,
+                listed: typed,
                 edges: edges
                     .iter()
                     .map(|e| CommonEdge {
