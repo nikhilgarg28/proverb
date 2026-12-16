@@ -7453,11 +7453,21 @@ impl<'a> Body<'a> {
     ) -> R<(Flow, Vec<(String, String)>)> {
         self.check_permissions(arrivals, false)?;
         let flow = agree(base, arrivals);
-        let listed = base
+        // A hold an alias names is a place too: one written on some path
+        // takes the join's value like a local (`core.check.join`).
+        let holds = self
+            .alias_holds
             .iter()
+            .map(|(_, h)| h)
+            .chain(&self.holds)
+            .filter(|h| !base.contains(h));
+        let places: Vec<String> = base
+            .iter()
+            .chain(holds)
             .filter(|x| flow.whole.contains(*x) && written.contains(*x))
-            .map(|x| (x.clone(), self.fresh("v")))
+            .cloned()
             .collect();
+        let listed = places.into_iter().map(|x| (x, self.fresh("v"))).collect();
         Ok((flow, listed))
     }
 
