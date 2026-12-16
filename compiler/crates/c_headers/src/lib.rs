@@ -98,6 +98,11 @@ pub fn probes(
                 sigs,
                 items: &items,
                 file,
+                uses: resolved.files[file.0 as usize]
+                    .uses
+                    .iter()
+                    .map(|u| (u.at, u.def))
+                    .collect(),
                 text: String::new(),
                 line: 1,
                 claims: Vec::new(),
@@ -144,6 +149,8 @@ struct Writer<'a> {
     sigs: &'a proverb_types::Sigs,
     items: &'a HashMap<(u32, u32), ItemId>,
     file: FileId,
+    /// What each name of the file refers to, by its token.
+    uses: HashMap<u32, proverb_resolve::Def>,
     text: String,
     line: u32,
     claims: Vec<(u32, Span, String, Claim)>,
@@ -173,6 +180,52 @@ impl Writer<'_> {
             at,
             "this type has no C spelling the compiler knows",
         ));
+    }
+
+    /// The C type of a runtime type as it is written at `at`: a C type
+    /// name of `std::ffi` is spelled as C spells it (`c_long` is `long`,
+    /// not `int64_t`), since C compares prototypes by their types' names
+    /// and not only their sizes. Elsewhere the type alone decides.
+    fn spelled(&self, at: Option<Node<'_>>, ty: Ty) -> Option<String> {
+        if let Some(c) = at.and_then(|n| self.c_name(n)) {
+            return Some(c.into());
+        }
+        let sigs = self.sigs;
+        let pointee = |args| match sigs.interner.global_list(args) {
+            [pointee] => Some(*pointee),
+            _ => None,
+        };
+        match sigs.interner.global_kind(ty) {
+            Kind::Std(Std::Ptr, args) => {
+                let inner = self.spelled(at.and_then(type_argument), pointee(args)?)?;
+                Some(format!("{inner} *"))
+            }
+            Kind::Adt(id, args)
+                if Some(id) == self.resolved.world.lang_item("option")
+                    && let Some(inner) = pointee(args)
+                    && let Kind::Std(Std::Ptr, args) = sigs.interner.global_kind(inner) =>
+            {
+                let written = at.and_then(type_argument).and_then(type_argument);
+                let inner = self.spelled(written, pointee(args)?)?;
+                Some(format!("{inner} *"))
+            }
+            _ => self.c_type(ty),
+        }
+    }
+
+    /// The C name of a type written as one of `std::ffi`'s C type names
+    /// (`trust.import.types`), which are language items.
+    fn c_name(&self, n: Node<'_>) -> Option<&'static str> {
+        let seg = n.children().filter(|c| c.kind() == K::PathSeg).last()?;
+        let name = seg.children().find(|c| c.kind() == K::Ident)?;
+        let proverb_resolve::Def::Item(id) = *self.uses.get(&name.index())? else {
+            return None;
+        };
+        let world = &self.resolved.world;
+        C_NAMES
+            .iter()
+            .find(|(lang, _)| world.is_lang(id, lang))
+            .map(|(_, c)| *c)
     }
 
     /// The C type of a runtime type, as an abstract declarator.
@@ -238,15 +291,24 @@ impl Writer<'_> {
         if f.logic {
             return;
         }
+        let written: Vec<Node<'_>> = node
+            .child(K::Params)
+            .map(|ps| ps.children().filter(|p| p.kind() == K::Param).collect())
+            .unwrap_or_default();
+        let written = |i: usize| {
+            (written.len() == f.params.len())
+                .then(|| type_node(written[i]).map(unreferenced))
+                .flatten()
+        };
         let mut params = Vec::new();
-        for p in &f.params {
+        for (i, p) in f.params.iter().enumerate() {
             if self
                 .sigs
                 .logical_value(self.sigs.interner.global_kind(p.ty))
             {
                 continue;
             }
-            let Some(c) = self.c_type(p.ty) else {
+            let Some(c) = self.spelled(written(i), p.ty) else {
                 self.no_c_type(p.span);
                 return;
             };
@@ -255,9 +317,12 @@ impl Writer<'_> {
                 _ => format!("{c} *"),
             });
         }
+        let ret = node
+            .child(K::Ret)
+            .and_then(|r| type_node(r).or_else(|| r.child(K::NamedRet).and_then(type_node)));
         let result = match self.sigs.interner.global_kind(f.ret) {
             Kind::Tuple(l) if self.sigs.interner.global_list(l).is_empty() => "void".to_string(),
-            _ => match self.c_type(f.ret) {
+            _ => match self.spelled(ret, f.ret) {
                 Some(c) => c,
                 None => {
                     self.no_c_type(f.ret_span.unwrap_or(f.name_span));
@@ -300,9 +365,16 @@ impl Writer<'_> {
         if node.child(K::FieldList).is_none() {
             return;
         }
+        let written: Vec<Node<'_>> = node
+            .child(K::FieldList)
+            .map(|l| l.children().filter(|f| f.kind() == K::Field).collect())
+            .unwrap_or_default();
         let mut fields = Vec::new();
-        for f in &adt.fields {
-            match self.c_type(f.ty) {
+        for (i, f) in adt.fields.iter().enumerate() {
+            let at = (written.len() == adt.fields.len())
+                .then(|| type_node(written[i]))
+                .flatten();
+            match self.spelled(at, f.ty) {
                 Some(c) => fields.push((f, c)),
                 None => {
                     self.no_c_type(f.span);
@@ -365,6 +437,63 @@ impl Writer<'_> {
             )),
         }
     }
+}
+
+/// The language items of `std::ffi` and the C types they name.
+const C_NAMES: [(&str, &str); 12] = [
+    ("c.char", "char"),
+    ("c.schar", "signed char"),
+    ("c.uchar", "unsigned char"),
+    ("c.short", "short"),
+    ("c.ushort", "unsigned short"),
+    ("c.int", "int"),
+    ("c.uint", "unsigned int"),
+    ("c.long", "long"),
+    ("c.ulong", "unsigned long"),
+    ("c.longlong", "long long"),
+    ("c.ulonglong", "unsigned long long"),
+    ("c.void", "void"),
+];
+
+/// The type written in a parameter, field or result.
+fn type_node(n: Node<'_>) -> Option<Node<'_>> {
+    n.children().find(|c| type_node_kind(c.kind()))
+}
+
+/// The type a `&` or `&mut` parameter refers to: the C parameter is a
+/// pointer to it.
+fn unreferenced(n: Node<'_>) -> Node<'_> {
+    match n.kind() {
+        K::RefType => type_node(n).unwrap_or(n),
+        _ => n,
+    }
+}
+
+/// The one type argument written to a path type (`Ptr<c_char>`).
+fn type_argument(n: Node<'_>) -> Option<Node<'_>> {
+    let args = n
+        .children()
+        .filter(|c| c.kind() == K::PathSeg)
+        .last()?
+        .child(K::GenericArgs)
+        .or_else(|| n.child(K::GenericArgs))?;
+    let mut types = args.children().filter(|c| type_node_kind(c.kind()));
+    let first = types.next()?;
+    types.next().is_none().then_some(first)
+}
+
+fn type_node_kind(k: K) -> bool {
+    matches!(
+        k,
+        K::PathType
+            | K::RefType
+            | K::TupleType
+            | K::ArrayType
+            | K::SliceType
+            | K::QualifiedType
+            | K::FnType
+            | K::NeverType
+    )
 }
 
 /// An integer or `bool` literal, as C writes it.
