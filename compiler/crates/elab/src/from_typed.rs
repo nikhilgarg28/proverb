@@ -8175,6 +8175,9 @@ impl<'a> Body<'a> {
             K::Return(Some(v)) if self.accessor => self.expr_into(v, Dest::Yield),
             K::Return(v) => {
                 let o = match v {
+                    // a form with arms proves the `gives` in each arm, as
+                    // the body's tail does
+                    Some(v) if self.result_gives.is_some() && arms(v) => self.result_operand(v)?,
                     Some(v) => self.operand(v)?,
                     None => c::Operand::Const { c: c::Const::Unit },
                 };
@@ -9261,7 +9264,8 @@ impl<'a> Body<'a> {
         }
     }
 
-    /// The body's tail `e`, a form with arms, into a temporary whose joins
+    /// The body's result `e`, its tail or what a `return` returns, a form
+    /// with arms, into a temporary whose joins
     /// carry the `gives` (`Body::join_proofs`), so that each arm proves
     /// them with its own facts.
     fn result_operand(&mut self, e: &t::Expr) -> R<c::Operand> {
@@ -9271,9 +9275,13 @@ impl<'a> Body<'a> {
         }
         let copy = self.copy(&ty);
         let x = self.temp(ty);
-        self.result_temp = Some(x.clone());
+        // a `return` of a form with arms inside another's arm: the outer
+        // form's joins carry the `gives` at its own result
+        let previous = self.result_temp.replace(x.clone());
         let p = c::Place::Loc { x: x.clone() };
-        self.expr_into(e, Dest::Place(p.clone(), e.node))?;
+        let r = self.expr_into(e, Dest::Place(p.clone(), e.node));
+        self.result_temp = previous;
+        r?;
         Ok(if copy {
             c::Operand::Copy { p }
         } else {
