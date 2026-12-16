@@ -4414,6 +4414,17 @@ fn function(
     };
     let name = n.child(K::Ident);
     let logic = n.child(K::Logic).is_some();
+    // the item a contract entry's type names, `Self` that of the
+    // implementation's type
+    let self_item = self_ty.and_then(|t| match sigs.interner.global_kind(t) {
+        Kind::Adt(item, _) => Some(item),
+        _ => None,
+    });
+    let item_named = |token: Node<'_>| match reader.def(file, token.index())? {
+        Def::Item(id) => Some(id),
+        Def::SelfType => self_item,
+        _ => None,
+    };
     let permission_step = logic
         && [K::Needs, K::Gives]
             .into_iter()
@@ -4429,8 +4440,7 @@ fn function(
             })
             .filter_map(last_segment)
             .any(|token| {
-                matches!(reader.def(file, token.index()), Some(Def::Item(id))
-                if reader.item(id).kind == ItemKind::Perm)
+                item_named(token).is_some_and(|id| reader.item(id).kind == ItemKind::Perm)
             });
     let mut filled = Vec::new();
     let mut lower = Lower {
@@ -4620,10 +4630,7 @@ fn function(
                     .or_else(|| entry.child(K::PathType))?;
                 let (mode, path) = mode_of(annotation);
                 let path = path?;
-                let name = last_segment(path)?;
-                let Def::Item(item) = reader.def(file, name.index())? else {
-                    return None;
-                };
+                let item = item_named(last_segment(path)?)?;
                 if !matches!(reader.item(item).kind, ItemKind::Struct | ItemKind::Type) {
                     return None;
                 }

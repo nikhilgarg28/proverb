@@ -4119,10 +4119,12 @@ impl Types<'_> {
         path: &str,
         callee: &t::Callee,
         args: &[t::Expr],
-    ) -> R<()> {
+    ) -> R<Option<t::Callee>> {
         let Some(params) = self.env.param_indices.get(path) else {
-            return Ok(());
+            return Ok(None);
         };
+        // a logical argument left out that an argument's indices fix
+        let mut filled: Option<t::Callee> = None;
         for (fixed, a) in params.iter().zip(args) {
             let t::Ty::Adt { indices: have, .. } = self.d.ty(a.ty) else {
                 continue;
@@ -4145,11 +4147,26 @@ impl Types<'_> {
             if want.len() != have.len() {
                 return Err(self.mismatched_permission(a.node));
             }
-            for (w, &h) in want.iter().zip(have) {
+            let generics = match fixed {
+                Some(super::ParamIndices::Logical(at)) => at.clone(),
+                _ => vec![None; want.len()],
+            };
+            for ((w, &h), g) in want.iter().zip(have).zip(generics) {
                 let Some(w) = w else { continue };
                 let h = self.d.term(h);
+                // as a logical argument is fixed by the type of an
+                // ordinary one (`fn.contract.determined`)
+                let w = match (g, filled.as_ref()) {
+                    (Some(g), Some(f)) => &f.logical[g],
+                    _ => *w,
+                };
                 let same = match (&w.kind, &h.kind) {
-                    (t::ExprKind::Hole, _) => continue,
+                    (t::ExprKind::Hole, _) => {
+                        if let Some(g) = g {
+                            filled.get_or_insert_with(|| callee.clone()).logical[g] = h.clone();
+                        }
+                        continue;
+                    }
                     (t::ExprKind::Local(x), t::ExprKind::Local(y)) => x == y,
                     (t::ExprKind::Lit(x), t::ExprKind::Lit(y)) => x == y,
                     _ => {
@@ -4164,7 +4181,7 @@ impl Types<'_> {
                 }
             }
         }
-        Ok(())
+        Ok(filled)
     }
 
     fn logical_args(
@@ -4438,7 +4455,8 @@ impl Types<'_> {
             };
             return Ok(t_::apps(t_::c("False.elim", &[level]), [ty, proof]));
         }
-        self.call_indices(e.node, path, callee, args)?;
+        let filled = self.call_indices(e.node, path, callee, args)?;
+        let callee = filled.as_ref().unwrap_or(callee);
         if let Some(m) = self.env.members.get(path)
             && s.interface.as_deref() == Some(m.r#trait.as_str())
             && let Some(t::ImplRef::Bound(_, ty)) = callee.impls.first()

@@ -2529,3 +2529,58 @@ fn a_proof_block_ending_in_an_if_takes_each_branch() {
         "P0312",
     );
 }
+
+/// A logic fn's `&R` parameter is the record's snapshot and lends no
+/// permission (`types.logical.snapshot.perm`); permissions are lent through
+/// `needs`, whose records are `Fungible` (`fn.contract.fungible`). These
+/// legacy programs used a permission through a `&R` parameter, which is now
+/// P0230. Their migrations lend it through `needs` (M1-305): a record of
+/// permissions alone with a `Fungible` implementation, or the deed itself
+/// where the record has a logical field. The frozen originals keep their
+/// legacy-only difference.
+#[test]
+fn permissions_are_lent_through_needs_not_snapshots() {
+    let cases = [
+        (
+            "1e9e61ba38fa6546ab39",
+            include_str!("parity/migrated/1e9e61ba38fa6546ab39.prvb"),
+        ),
+        (
+            "204212da3cee393613c7",
+            include_str!("parity/migrated/204212da3cee393613c7.prvb"),
+        ),
+        (
+            "2e3bf87182a034da90d7",
+            include_str!("parity/migrated/2e3bf87182a034da90d7.prvb"),
+        ),
+        (
+            "62e37e12a305819bfc65",
+            include_str!("parity/migrated/62e37e12a305819bfc65.prvb"),
+        ),
+        (
+            "ab4b9e02c13944425082",
+            include_str!("parity/migrated/ab4b9e02c13944425082.prvb"),
+        ),
+        (
+            "ae2e90e216d153d7d51b",
+            include_str!("parity/migrated/ae2e90e216d153d7d51b.prvb"),
+        ),
+        (
+            "f059736ac6529650b3c5",
+            include_str!("parity/migrated/f059736ac6529650b3c5.prvb"),
+        ),
+    ];
+    for (id, migrated) in cases {
+        expect_source_error(&frozen_source(id), "P0230");
+        if let Some(error) = litmus::report(migrated).all().next() {
+            panic!("{id}: {}", error.rendered);
+        }
+        // without its `Fungible` implementation, a record is not lent
+        if let Some(at) = migrated.find("> Fungible for") {
+            let start = migrated[..at].rfind('\n').unwrap() + 1;
+            let end = at + migrated[at..].find("\n}\n").unwrap() + 3;
+            let without = format!("{}{}", &migrated[..start], &migrated[end..]);
+            expect_source_error(&without, "P0200");
+        }
+    }
+}

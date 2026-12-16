@@ -33,6 +33,18 @@ pub(super) fn prop(st: &mut Store, t: &c::TmTree) -> c::LogicalTy {
     }
 }
 
+/// The context entry of a binder of type `t`: a snapshot type's binder
+/// is a described value of its shape, so its fields can be read, as Core
+/// reads a bound variable of that type (`core.ctx`).
+pub(super) fn binder(st: &mut Store, t: &c::TmTree) -> c::LogicalTy {
+    match t {
+        c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
+            s: c::tree::shape_id(st, s),
+        },
+        _ => prop(st, t),
+    }
+}
+
 /// The proposition of `a`, as a tree, where `a` is one: a defined entry's
 /// type is its proposition as well (`core.ctx`).
 pub(super) fn prop_of(st: &Store, a: &c::LogicalTy) -> Option<c::TmTree> {
@@ -839,8 +851,50 @@ fn reflexivity(
     );
     let refl = prop(st, &eq);
     let a = prop(st, goal);
+    if k.conv(st, l, &a, &refl) {
+        return Some(apps(
+            c::tree::c("Eq.refl", levels),
+            [(*ty).clone(), (*x).clone()],
+        ));
+    }
+    // Record extensionality: two records whose fields the kernel converts
+    // are equal. A record converts to its fields rebuilt (record eta), so
+    // `x` rebuilt from its fields at every level is compared field by
+    // field, and its unit and proof fields agree by their own rules.
+    let c::TmTree::ShapeTy { s } = ty else {
+        return None;
+    };
+    let x = expanded(s, x);
+    let eq = apps(
+        c::tree::c("Eq", levels),
+        [(*ty).clone(), x.clone(), x.clone()],
+    );
+    let refl = prop(st, &eq);
     k.conv(st, l, &a, &refl)
-        .then(|| apps(c::tree::c("Eq.refl", levels), [(*ty).clone(), (*x).clone()]))
+        .then(|| apps(c::tree::c("Eq.refl", levels), [(*ty).clone(), x]))
+}
+
+/// `x`, of the record shape `s`, rebuilt from its fields, each nested
+/// record field rebuilt too; `x` itself at any other shape.
+fn expanded(s: &c::ShapeTree, x: &c::TmTree) -> c::TmTree {
+    let c::ShapeTree::Record { fields, .. } = s else {
+        return x.clone();
+    };
+    c::TmTree::Record {
+        s: s.clone(),
+        values: fields
+            .iter()
+            .map(|(f, fs)| {
+                expanded(
+                    fs,
+                    &c::TmTree::Field {
+                        t: Box::new(x.clone()),
+                        f: f.clone(),
+                    },
+                )
+            })
+            .collect(),
+    }
 }
 
 /// The equation of an opening, `f(xs) = unfold!(f(xs))` for a fn with a

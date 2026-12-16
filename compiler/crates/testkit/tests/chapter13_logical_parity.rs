@@ -420,3 +420,48 @@ fn logic_members_of_implementations_for_indexed_records() {
         "P0224",
     );
 }
+
+/// M1-305: `same` of a record is proved by record extensionality
+/// (`fn.contract.fungible`): two snapshots whose fields the proof checker
+/// converts are equal, so a record of permissions alone is `Fungible` and
+/// is lent through `needs(v: &R)`. A record with a logical field is not
+/// proved `same` from nothing.
+#[test]
+fn records_of_permissions_are_lent_through_needs() {
+    let held = "use std::perm::Fungible;
+        #[derive(!Discard)]
+        perm Held(k: Asset<Piece>) {
+            owned: Deed<Piece>(k, Piece::empty()),
+        }
+        impl<k: Asset<Piece>> Fungible for Held(k) {
+            logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+        }
+        logic fn certify<k: Asset<Piece>>() -> @(Piece::valid(Piece::empty()))
+            needs(right: &Held(k))
+        {
+            let Held { owned } = right;
+            Deed<Piece>::validate(&owned)
+        }";
+    accepts(&format!(
+        "{PIECE}{held}
+        fn main() -> u32 {{
+            let (k, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+            let right: Held(k) = Held {{ owned }};
+            let valid = certify<k>() #{{right: &right}};
+            let Held {{ owned }} = right;
+            let again = Deed<Piece>::validate(&owned);
+            1
+        }}"
+    ));
+    rejects(
+        &format!(
+            "{PIECE}{COUNTED}
+            use std::perm::Fungible;
+            impl<k: Asset<Piece>> Fungible for Counted(k) {{
+                logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {{ _ }}
+            }}
+            fn main() -> u32 {{ 1 }}"
+        ),
+        "P0312",
+    );
+}

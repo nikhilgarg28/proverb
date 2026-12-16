@@ -732,8 +732,10 @@ impl Env {
                         let generics = logic_generics(d, &i.type_params);
                         env.logic_generics.insert(path.clone(), generics);
                     }
+                    // only a trait's witness is over the snapshot alone;
+                    // an inherent member takes the indices as any fn does
                     let fixed = impl_indices(d, i);
-                    if !fixed.is_empty() {
+                    if i.r#trait.is_some() && !fixed.is_empty() {
                         for f in members.values() {
                             env.member_indices.insert(f.clone(), fixed.clone());
                         }
