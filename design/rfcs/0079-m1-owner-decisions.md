@@ -95,6 +95,10 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
 - `T: Logical` passed by value in a pure logic fn still needs `Copy`
   evidence in the compiler (ledger M1-44 and M1-125). The accept example
   writes `Logical + Copy` until that is fixed.
+- PR #242 does not yet accept `litmus/life-final/smaller-mut.accept.prvb`
+  (`final!` of a `RefMut` in a postcondition) or
+  `litmus/ops-pat/slice-ends.accept.prvb` (a slice pattern on a slice); both
+  are recorded as Chapter 13 gaps there.
 - A `const T *` parameter has no spelling yet; a separate owner decision is
   pending.
 
@@ -107,11 +111,11 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
 | `logic.fn.model` | `litmus/logic-fn-model/bare-runtime-parameter.reject.prvb`, `litmus/logic-fn-model/model-of-parameter.accept.prvb` |
 | `ops.reachable` | `litmus/ops-reachable/after-return.reject.prvb`, `litmus/ops-reachable/conditional-exits.accept.prvb` |
 | `logic.unreachable.logic` | Example rewritten with decide! (decision 1); `litmus/logic-unreachable/empty-arm.accept.prvb` |
-| `life.final` | Example contract rewritten with decide! (decision 1); meaning unchanged |
-| `trust.import.contract` | Example now imports std::ffi names, passes buf as Ptr<c_void> as POSIX declares it, and decides r < 0 with decide!; meaning unchanged |
-| `trust.import.types` | Names declared in std::ffi, spelled as C spells them by the header check (decision 5); PR #242 driver test c_type_names_are_checked_as_c_spells_them |
-| `ops.pat.modes` | Borrowed bindings read with place syntax (decision 9); PR #242 litmus-packages match-forms/linear-borrowed, match-forms/reference-mode |
-| `ops.pat.slice` | Example drops * (decision 9); meaning unchanged |
+| `life.final` | `litmus/life-final/smaller-mut.accept.prvb` |
+| `trust.import.contract` | `litmus/trust-import/contract-assumed.accept.prvb` |
+| `trust.import.types` | `litmus/trust-import/c-type-name.accept.prvb`, `litmus/trust-import/fixed-width-for-c-name.reject.prvb` |
+| `ops.pat.modes` | `litmus/ops-pat/borrowed-binding.accept.prvb`, `litmus/ops-pat/move-out-of-borrow.reject.prvb` |
+| `ops.pat.slice` | `litmus/ops-pat/slice-ends.accept.prvb`, `litmus/ops-pat/slice-unknown-index.reject.prvb` |
 | `gen.trait.contract.restate` | Example contract rewritten with decide! (decision 1); `litmus/range-loops/restated-concrete.accept.prvb` |
 
 ## Alternatives
