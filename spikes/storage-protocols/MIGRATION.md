@@ -74,7 +74,7 @@ It can follow once std has Box and Vec.
 - **L1. Decided (12-16):** layer 1 is a separate crate named `bedrock`,
   the counterpart of Rust's `core`. It holds more than the machine over
   time, and the crate graph enforces the boundary.
-- **L2. Rename during RFC 0080's build?** Rec yes (`Deed` to `Share`,
-  holders to `Corp`), so nothing is renamed twice.
+- **L2. Decided (12-16):** RFC 0080's build also renames `Deed` to
+  `Share` and asset holders to `Corp`, so nothing is renamed twice.
 - **L3. Supersede RFC 0061** (memory deeds) with the machine RFC? Rec yes.
 - **L4. Put the Triple-to-graph link theorem in step 2's Lean work?** Rec yes.
