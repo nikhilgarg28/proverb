@@ -2,12 +2,13 @@
 
 - **Status:** accepted
 - **Issue:** issues/perms-as-structs.md
-- **Supersedes:** none. It withdraws RFC 0071 (entry kind after substitution)
-  and revises RFC 0003 (`perm.fungible.builtin`, `fn.contract.fungible`),
-  RFC 0017 (the `perm` declaration form) and RFC 0023 (reading E6), as
-  listed under Interactions.
+- **Supersedes:** none
 
 ## Summary
+
+It withdraws RFC 0071 (entry kind after substitution) and revises RFC 0003
+(`perm.fungible.builtin`, `fn.contract.fungible`), RFC 0017 (the `perm`
+declaration form) and RFC 0023 (reading E6), as listed under Interactions.
 
 Permissions stop being a language category. A permission is an ordinary
 struct with no runtime representation: its identity is logical generic
@@ -125,19 +126,34 @@ accepted with the RFC as a whole.
 
 ## Rules
 
-The rules are written with the build. These change:
+The rules are written with the build; no examples exist yet. D14's five
+Lean cases come first. These rules are removed or rewritten:
 
-| Rule | Change |
+| Rule | Examples |
 |---|---|
-| `perm.*` (chapter 8) | Rewritten as library guidance; `perm.linear`, `perm.record`, `perm.fields`, `perm.index-eq`, `perm.fungible.builtin` removed |
-| `fn.contract.fungible`, `perm.fungible` | `Fungible: Phantom`, over logical and runtime types |
-| `types.logical`, `types.logical.held` | `()` is runtime with model `Unit`; `Held<T>` becomes `Remains<T>` (G5) |
-| `core.syntax.*`, `core.check.take`, `.put`, `.step`, `.abort`, `.bound`, `.reserved`, `core.entry.held`, `core.ghost*` | Removed or reduced as the issue's inventory lists; G1, G2 and G4 added |
-| `core.check.enter.pinned` | Restated over a local |
-| `mem.deeds`, `life.types`, `perm.root`, `fn.entry.roots` | Declarations rewritten as `Phantom` structs in `std` |
-
-Examples: none yet. The litmus programs come with the build, starting with
-D14's five Lean cases.
+| `perm.value` | none yet: a permission is a `Phantom` struct |
+| `perm.record` | none yet: removed with the `perm` keyword |
+| `perm.fields` | none yet: removed; a `Phantom` field is a field |
+| `perm.index-eq` | none yet: replaced by transport (G2) |
+| `perm.linear` | none yet: removed; `!Discard` on any type |
+| `perm.fungible` | none yet: `Fungible: Phantom` over logical and runtime types |
+| `perm.fungible.builtin` | none yet: removed; `std` writes the implementations |
+| `fn.contract.fungible` | none yet: entries are proofs and `Fungible` values |
+| `perm.root` | none yet: roots are `Phantom` structs in `std` |
+| `fn.entry.roots` | none yet: `std`'s entry builds the roots |
+| `types.logical.held` | none yet: becomes `Remains<T>` (G5) |
+| `core.entry.held` | none yet: removed |
+| `core.syntax.steps` | none yet: removed; erased functions (G4) |
+| `core.check.take` | none yet: removed |
+| `core.check.put` | none yet: removed |
+| `core.check.step` | none yet: removed |
+| `core.check.abort` | none yet: removed; `abort` is a trusted `std` function |
+| `core.check.bound` | none yet: loses `Asset`, `Charter` and the deed rules |
+| `core.check.reserved` | none yet: replaced by sealing (G1) |
+| `core.check.enter.pinned` | none yet: restated over a local |
+| `core.ghost` | none yet: the ledger moves to TRUST.md |
+| `mem.deeds` | none yet: declarations rewritten as `Phantom` structs |
+| `life.types` | none yet: `Alive<k>` |
 
 ## Interactions
 
@@ -150,3 +166,43 @@ D14's five Lean cases.
 | Modules, compilation and caching | Core records each declaration's module for sealing; `#[attr(Erase)]` appears in module specs (RFC 0051) |
 | C interoperability | None |
 | Earlier RFCs | RFC 0071 withdrawn; RFC 0003, 0017 and 0023 (E6) revised as above; M1-302 (`Deed::cast`) and M1-303 (record flattening) become temporary |
+
+## Alternatives
+
+- **Keep the permission category** and fix its seams one by one (CORE-2,
+  CORE-5, CORE-9, CORE-14). This keeps two ownership systems in Core and
+  every layer's kind checks.
+- **Indices as fields plus contracts** (`Alive { life }` with
+  `own.life === k`). Two values could then exist with different lives, so
+  `Alive` would not be `Fungible`, lookup by type would be unsound for it,
+  and every match would become search work (D1).
+- **Permissions as linear logical values in `L`** without the kinds (D2 (b)).
+  Smaller change, but Core keeps two homes for ownership.
+- **Trusted types** with no constructor for `Deed`, `Alive` and the roots
+  (D19 (a)). Deferred; see the forging issue.
+
+## Prior art
+
+- Rust: zero-sized types, `PhantomData`, privacy as the only way to stop
+  construction, and references to zero-sized types that are still
+  pointers (D13).
+- Verus: `tracked` ghost resources that erase, and ghost code that must
+  terminate. Our erased functions follow the same idea with an explicit,
+  verified attribute.
+- Iris: resource algebras (charters), fractional points-to, and the
+  frame-preserving update that `Update` states.
+- Lean: `Eq.rec` as the model for transport (G2).
+
+## Unresolved questions
+
+- [deed-forging-in-defining-module](../../issues/deed-forging-in-defining-module.md):
+  a defining module can still forge its own permissions. Accepted for now
+  (D19); trusted types are the candidate fix.
+- Recursion in erased functions (`#[decreases]`) for inductive ghost code.
+  Not needed for this RFC; no worse than today.
+- Sequence (D14): after M1 lands, a Lean prototype of five cases (an
+  `Alive<k>` borrowed, consumed, then refused; two `Budget`s with different
+  balances; a fractional `PointsTo` over a cell that owns a resource; an
+  attempt to make a `Deed` outside its module; an erased function over a
+  type with an effectful `Drop`), then the full Lean model, then Rust, with
+  the std check's compile time measured before and after.
