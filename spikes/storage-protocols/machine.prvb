@@ -19,7 +19,7 @@
 // trusted extern declarations that use it (env.prvb).
 
 use std::logical::{Nat, Seq};
-use std::corp::{Corp, Share, Tag, tag_of, triple, Post};
+use std::corp::{Corp, Share, Tag, tag_of, triple, triple2, Post, Post2};
 
 // ---------------------------------------------------------------------------
 // 1. The logical model
@@ -182,6 +182,16 @@ fn copy<C: Corp>(
     h: @(triple::<C>(s.stake, Op::Copy { src: src.addr, dst: dst.addr, n }, post)),
 )
     gives(@(final!(s).stake === post.next(s.stake, Reply::Unit)));
+
+// Copy between two Corps' blocks (Heap buffer -> arena cell). Same
+// instruction; the proof is a triple2 (corp.prvb).
+#[attr(Lang { item: "machine.copy_across" })]
+pub trusted "Lowers to `llvm.memcpy`"
+fn copy_across<C: Corp, D: Corp>(
+    src: Ptr<u8>, s: &Share<C>, dst: Ptr<u8>, d: &mut Share<D>, n: usize, post: Post2<C, D>,
+    h: @(triple2::<C, D>(s.stake, d.stake, Op::Copy { src: src.addr, dst: dst.addr, n }, post)),
+)
+    gives(@(final!(d).stake === post.next_d(d.stake, Reply::Unit)));
 
 #[attr(Lang { item: "machine.move" })]
 pub trusted "Lowers to `llvm.memmove`"

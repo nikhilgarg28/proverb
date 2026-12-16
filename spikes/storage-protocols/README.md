@@ -57,13 +57,14 @@ Read in that order. `corp.prvb` is the heart of it.
 
 **Design questions (need a decision)**
 
-- **Q1. Copying between two Corps' blocks.** `triple::<C>` requires a
+- **Q1. Copying between two Corps' blocks (decided: two-Corp triple).** `triple::<C>` requires a
   step to touch only C's blocks, so `memcpy` from a Heap buffer into an
   arena cell has no proof. Options: (a) a two-Corp triple (`triple2::<C, D>`,
   each side's balance preserved); (b) only scalar load-then-store across
   Corps, plus `copy` within one Corp; (c) copy through a Frame temporary.
-  Recommendation: (a), because bulk copies between allocators are common
-  (I/O buffers into arenas).
+  Nikhil agreed to (a): `triple2` (corp.prvb) and `copy_across`
+  (machine.prvb), proved from each Corp's own readable/writable-bytes
+  lemmas so no Corp opens another's interpretation.
 - **Q2. Handing a block to another Corp (C1.2).** Needed for stack
   allocators ([stack_arena.prvb](stack_arena.prvb)) and for a Heap built on
   Pages. Proposal: only a scoped hand-over, written as a std `Scope` impl
@@ -99,7 +100,7 @@ Read in that order. `corp.prvb` is the heart of it.
 - All 12 transmute idioms in the catalog have a checked form at the same
   run-time cost as Rust's. Pointer and right forging are impossible by
   definition of `decode`, not by extra rules.
-- The trusted surface is small and enumerable: 7 machine ops, 6 erased
+- The trusted surface is small and enumerable: 8 machine ops, 6 erased
   Share ops, `fresh_key`, the transmute intrinsic, the layout-codegen
   claim, and one row per extern declaration.
 
