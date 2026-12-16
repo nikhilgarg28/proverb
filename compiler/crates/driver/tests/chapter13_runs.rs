@@ -349,6 +349,42 @@ fn an_incompatible_header_is_reported_at_the_declaration() {
     );
 }
 
+/// `std::ffi`'s C type names are checked by their C spelling
+/// (`trust.import.types`): `long long` and `int64_t` are different C types
+/// even where they have one size, and `Ptr<c_void>` is `void *`.
+#[test]
+fn c_type_names_are_checked_as_c_spells_them() {
+    let scratch = &Workspace::new().0;
+    let header = "long long scale(long long n);\nint count(void *p, char *s, unsigned long n);\n";
+    std::fs::write(scratch.join("scale.h"), header).unwrap();
+    let source = |n: &str| {
+        format!(
+            "use std::ffi::{{c_char, c_int, c_longlong, c_ulong, c_void}};\n\
+             use \"scale.h\" {{\n\
+             trusted \"test header\" fn scale(n: {n}) -> {n};\n\
+             trusted \"test header\" fn count(p: Option<Ptr<c_void>>, s: Ptr<c_char>, n: c_ulong) -> c_int;\n\
+             }}\nfn main() -> u32 {{ 42 }}\n"
+        )
+    };
+    std::fs::write(scratch.join("main.prvb"), source("c_longlong")).unwrap();
+    let output = proverb(scratch, &["check", "--loose", "main.prvb"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // the near miss: `i64` is `int64_t`, which is `long` on the target
+    std::fs::write(scratch.join("main.prvb"), source("i64")).unwrap();
+    let output = proverb(scratch, &["check", "--loose", "main.prvb"]);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{error}");
+    assert!(
+        error.contains("error[P0909]: `scale` does not have this prototype in `scale.h`"),
+        "{error}"
+    );
+    assert!(!error.contains("`count`"), "{error}");
+}
+
 #[test]
 fn a_valid_header_without_a_definition_fails_to_link() {
     let scratch = &Workspace::new().0;
