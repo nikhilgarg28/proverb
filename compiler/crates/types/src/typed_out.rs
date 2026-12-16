@@ -1023,6 +1023,12 @@ impl<'a> Emit<'a> {
             // a type a pattern opened (after the declaration's own
             // generics) is not `Copy`: a binder's `Copy` bound is not built
             Kind::Param(i) => self.generics.get(i as usize).is_some_and(|g| g.copy),
+            // an abstract associated type declared `type Out: Copy`
+            Kind::Associated(tr, token, _) => self
+                .sigs
+                .traits
+                .get(&tr)
+                .is_some_and(|t| t.associated.iter().any(|a| a.token == token && a.copy)),
             _ => false,
         }
     }

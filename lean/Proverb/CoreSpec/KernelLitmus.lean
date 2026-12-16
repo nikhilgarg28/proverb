@@ -1845,7 +1845,21 @@ def dropCases : List TraitCase :=
   let callOut (name : String) (familyDecl : TraitDecl) (expect : String) : TraitCase :=
     { name, traits := [familyDecl], expect
       sig := { boundSig ["Family"] with params := [("x", .shr, out)] }, body := getOf out "x" }
-  [ callOut "a member called at a projected type carrying its bound" bounded "ok",
+  -- `fn main<T: Family>(x: &T::Out) -> T::Out { copy x }` (`gen.assoc.copy`)
+  let copyOut (name : String) (familyDecl : TraitDecl) (expect : String) : TraitCase :=
+    { name, traits := [familyDecl], expect
+      sig := { typeParams := [{ name := "T", bounds := ["Family"] }], params := [("x", .shr, out)], ret := .owned out }
+      body := .ret (.copy (loc "x")) [] }
+  let copying := { family false with copyAssocs := ["Out"] }
+  let supplyCopy (name : String) (value : Ty) (expect : String) : TraitCase :=
+    { name, traits := [copying], sig := concreteSig, body := getOf pair "p", expect
+      structs := [{ name := "Ticket", fields := [("id", u8)] }]
+      impls := [flagImpl, { ty := .bool, trait := "Family", witness := star, assocTys := [("Out", value)] }] }
+  [ copyOut "a projected type declared Copy is copied" copying "ok",
+    copyOut "a projected type not declared Copy is not copied" (family false) "core.check.copy",
+    supplyCopy "an associated value declared Copy that is Copy" .bool "ok",
+    supplyCopy "an associated value declared Copy that is not" (.named "Ticket" [] []) "core.check.trait",
+    callOut "a member called at a projected type carrying its bound" bounded "ok",
     callOut "a member called at a projected type with no declared bound" (family false) "core.check.trait",
     supply "an associated value meeting its bound" pair "ok",
     supply "an associated value missing its bound" u8 "core.check.trait",
