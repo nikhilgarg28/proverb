@@ -2876,6 +2876,27 @@ pub fn pow2_lemma(pow: &str) -> String {
 /// The proof checker rejected a definition the compiler built: the
 /// compiler's fault (`design/diagnostics.md`), located where known.
 fn not_admitted(name: &str, why: String, at: Option<(u32, t::NodeId)>) -> Unsupported {
+    // The typer checks every logical type but a proof's proposition, so
+    // a proof of another proposition in a definition from source is the
+    // program's error (`logic.prop`).
+    if let Some((file, node)) = at
+        && why.ends_with(proverb_core::proof_kernel::WRONG_PROOF)
+    {
+        return Unsupported {
+            node,
+            construct: "a proof".into(),
+            internal: false,
+            file: Some(file),
+            diagnostic: Some(SourceError {
+                file,
+                code: 312,
+                message: SourceMessage::Plain(
+                    "a proof in this definition does not prove the proposition it is passed for",
+                ),
+                help: "Check each proof passed to a call against the proposition its parameter states.".into(),
+            }),
+        };
+    }
     Unsupported {
         node: at.map_or(t::NodeId(0), |a| a.1),
         construct: format!("the proof checker rejected the definition of `{name}`: {why}").into(),

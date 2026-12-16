@@ -252,3 +252,29 @@ fn a_failed_arithmetic_proof_says_why_it_stopped() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A proof of the wrong proposition passed to a logic call is the
+/// program's error, not the compiler's (`logic.prop`): P0312 at the
+/// definition that passes it.
+#[test]
+fn a_proof_of_the_wrong_proposition_is_a_source_error() {
+    let dir = std::env::temp_dir().join(format!("proverb-wrong-proof-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.prvb");
+    std::fs::write(
+        &path,
+        "logic fn need(n: Nat, h: @(n === 0)) -> @(n === 0) { h }\n\
+         logic fn bad(n: Nat) -> @(n === 0) { need(n, prove(n === n)) }\n\
+         fn main() {}\n",
+    )
+    .unwrap();
+    let out = check(&path, &[]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        err.contains("error[P0312]: a proof in this definition does not prove"),
+        "{err}"
+    );
+    assert!(err.contains("main.prvb:2:1"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
