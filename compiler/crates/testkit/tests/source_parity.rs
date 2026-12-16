@@ -2573,3 +2573,108 @@ fn a_proof_block_ending_in_an_if_takes_each_branch() {
         "P0312",
     );
 }
+
+fn expect_accepted(source: &str) {
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{source}\n{}", error.rendered);
+    }
+}
+
+/// Inputs whose legacy expectation needs a rule the language no longer
+/// has: `assert` needs `&Abort`, a trait law is a lemma the caller states
+/// (search reads no laws), and `final!` is spelled with its `!`.
+#[test]
+fn migrated_phase_c_inputs_follow_current_rules() {
+    let cases = [
+        (
+            "356c8dbef6047852c983",
+            include_str!("parity/migrated/356c8dbef6047852c983.prvb"),
+            "P0224",
+        ),
+        (
+            "fe97e0d42ebceae928bb",
+            include_str!("parity/migrated/fe97e0d42ebceae928bb.prvb"),
+            "P0224",
+        ),
+        (
+            "41bf80f591483603fdfa",
+            include_str!("parity/migrated/41bf80f591483603fdfa.prvb"),
+            "P0312",
+        ),
+        (
+            "71227dc1f15532e6fe16",
+            include_str!("parity/migrated/71227dc1f15532e6fe16.prvb"),
+            "P0312",
+        ),
+        (
+            "f001403e3e3ba7fb2168",
+            include_str!("parity/migrated/f001403e3e3ba7fb2168.prvb"),
+            "P0312",
+        ),
+        (
+            "ef3cde39fb41a72eafdc",
+            include_str!("parity/migrated/ef3cde39fb41a72eafdc.prvb"),
+            "P0300",
+        ),
+    ];
+    for (id, migrated, frozen) in cases {
+        expect_source_error(&frozen_source(id), frozen);
+        expect_accepted(migrated);
+    }
+    // the asserted fact stays in the block that asserts it
+    expect_source_error(
+        "fn f(c: bool) needs(&Abort) { { assert(c); }; prove(c); }",
+        "P0312",
+    );
+    // without the law's proof, the guarantee is not found
+    let law = include_str!("parity/migrated/41bf80f591483603fdfa.prvb");
+    expect_source_error(&law.replacen("let h = T::refl(x); ", "", 1), "P0312");
+}
+
+/// Logical values in run-time bodies and logic: numerals and copies of
+/// `Nat` locals are terms, a borrow of a logical value is the value, a
+/// lifetime-indexed struct has a model, and a proof ending a block in
+/// statement position is checked and then dropped with the block.
+#[test]
+fn logical_values_and_proof_blocks_in_bodies() {
+    expect_accepted("fn f() -> u32 { let j: Nat = 0; let k: Nat = j; prove(k === k); 1 }");
+    expect_source_error(
+        "fn f() -> u32 { let j: Nat = 0; let k: Nat = j; prove(k === 1); 1 }",
+        "P0312",
+    );
+    expect_accepted("fn f() -> u32 { let h: @(0 === 0) = { let k: Nat = 0; prove(k === k) }; 1 }");
+    let shared = "logic fn compare<T: Logical + Copy>(a: &T, b: &T, known: @(a === b)) -> @(snap!(a) === snap!(b)) { known }";
+    expect_accepted(&format!(
+        "{shared} logic fn reflexive(n: Nat) -> @(n === n) {{ compare<Nat>(&n, &n, _) }}"
+    ));
+    expect_source_error(
+        &format!(
+            "{shared} logic fn other(n: Nat, m: Nat) -> @(n === n) {{ let w = compare<Nat>(&n, &m, _); _ }}"
+        ),
+        "P0312",
+    );
+    let indexed = "use std::lifetime::Lifetime; #[derive(!Discard)] struct Indexed<key: Lifetime, T: ?Discard> { data: T } fn checked_take<key: Lifetime>(value: Indexed<key, u32>) -> (out: u32) needs(@(model!(value).data === 42)) { let Indexed { data } = value; data }";
+    expect_accepted(&format!(
+        "{indexed} fn forward<key: Lifetime>(value: Indexed<key, u32>) -> u32 needs(@(model!(value).data === 42)) {{ checked_take(value) }}"
+    ));
+    expect_source_error(
+        &format!(
+            "{indexed} fn forward<key: Lifetime>(value: Indexed<key, u32>) -> u32 needs(@(model!(value).data === 41)) {{ checked_take(value) }}"
+        ),
+        "P0312",
+    );
+    let learn = "logic fn model(n: Nat) -> Nat { n } fn learn(n: u32) -> u32 gives(@(model(n) === n)) { rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); n }";
+    expect_accepted(&format!(
+        "{learn} fn f(n: u32) -> u32 {{ {{ let y = learn(n); prove(model(n) === n) }}; n }}"
+    ));
+    expect_source_error(
+        &format!(
+            "{learn} fn f(n: u32) -> u32 {{ {{ let y = learn(n); prove(model(n) === n) }}; prove(model(n) === n); n }}"
+        ),
+        "P0312",
+    );
+    expect_source_error(
+        &format!("{learn} fn f(n: u32) -> u32 {{ {{ prove(model(n) === n) }}; n }}"),
+        "P0312",
+    );
+}

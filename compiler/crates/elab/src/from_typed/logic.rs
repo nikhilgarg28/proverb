@@ -702,7 +702,12 @@ impl Types<'_> {
             {
                 self.snapshot_type(node, ty)
             }
-            t::Ty::Adt { indices, .. } if !indices.is_empty() => {
+            // a runtime struct whose indices are all of opaque logical
+            // types (`Lifetime`) has a model that does not take them
+            // (`types.logical.opaque`)
+            t::Ty::Adt { path, indices, .. }
+                if !indices.is_empty() && !self.env.models.contains_key(self.d.path_of(*path)) =>
+            {
                 unsupported(node, "a logical type with indices")
             }
             t::Ty::Adt { path, args, .. } => {
