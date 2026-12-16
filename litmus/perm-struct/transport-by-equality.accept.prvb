@@ -1,0 +1,19 @@
+//~ question: Does `o by h` move a value to a type with an equal logical argument?
+//~ spec: logic.transport
+//~ rfc: 0080
+
+#[derive(Phantom, !Discard)]
+struct Token<n: Nat> { _seal: () }
+
+fn retag<a: Nat, b: Nat>(t: Token<a>, h: @(a == b)) -> Token<b> { t by h }
+
+fn spend<n: Nat>(t: Token<n>) { let Token { _seal } = t; }
+
+fn main() -> u32 {
+    let t: Token<3> = Token { _seal: () };
+    let u: Token<3> = retag(t, _);
+    spend(u);
+    3
+}
+
+//~ run: main() => 3

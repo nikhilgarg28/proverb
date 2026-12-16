@@ -19,9 +19,9 @@ deeds, lifetimes, memory permissions and roots are `std` modules.
 
 The owner accepted this on 2026-12-16 after a walkthrough in the project
 thread and an outside review (Codex). Accepting it authorizes the build in
-D14's order. Nothing has been built or run. The specification text, litmus
-programs and TRUST.md entries are written with the build, as each layer
-lands; until then the current chapters stay in force for the code on main.
+D14's order. Nothing has been built or run. The new rules are in a proposed
+chapter with litmus examples; the current chapters stay in force until
+each layer lands, and TRUST.md changes with the build.
 
 ## Motivation
 
@@ -126,36 +126,44 @@ accepted with the RFC as a whole.
 
 ## Rules
 
-The rules are written with the build; no examples exist yet. D14's five
-Lean cases come first. These rules are removed or rewritten:
+The new rules are in the proposed chapter
+[spec/80-proposed-permissions-as-structs.md](../../spec/80-proposed-permissions-as-structs.md),
+with planned diagnostics P0264-P0267. `erase.phantom` has only an accepting
+example: erasure changes no result a program can compute, so no program is
+rejected by it alone.
 
 | Rule | Examples |
 |---|---|
-| `perm.value` | none yet: a permission is a `Phantom` struct |
-| `perm.record` | none yet: removed with the `perm` keyword |
-| `perm.fields` | none yet: removed; a `Phantom` field is a field |
-| `perm.index-eq` | none yet: replaced by transport (G2) |
-| `perm.linear` | none yet: removed; `!Discard` on any type |
-| `perm.fungible` | none yet: `Fungible: Phantom` over logical and runtime types |
-| `perm.fungible.builtin` | none yet: removed; `std` writes the implementations |
-| `fn.contract.fungible` | none yet: entries are proofs and `Fungible` values |
-| `perm.root` | none yet: roots are `Phantom` structs in `std` |
-| `fn.entry.roots` | none yet: `std`'s entry builds the roots |
-| `types.logical.held` | none yet: becomes `Remains<T>` (G5) |
-| `core.entry.held` | none yet: removed |
-| `core.syntax.steps` | none yet: removed; erased functions (G4) |
-| `core.check.take` | none yet: removed |
-| `core.check.put` | none yet: removed |
-| `core.check.step` | none yet: removed |
-| `core.check.abort` | none yet: removed; `abort` is a trusted `std` function |
-| `core.check.bound` | none yet: loses `Asset`, `Charter` and the deed rules |
-| `core.check.reserved` | none yet: replaced by sealing (G1) |
-| `core.check.enter.pinned` | none yet: restated over a local |
-| `core.ghost` | none yet: the ledger moves to TRUST.md |
-| `mem.deeds` | none yet: declarations rewritten as `Phantom` structs |
-| `life.types` | none yet: `Alive<k>` |
+| `perm.struct` | `litmus/perm-struct/sealed-built-in-own-file.accept.prvb`, `litmus/perm-struct/sealed-built-elsewhere.reject.prvb` |
+| `logic.transport` | `litmus/perm-struct/transport-by-equality.accept.prvb`, `litmus/perm-struct/transport-not-equality.reject.prvb` |
+| `types.class.phantom` | `litmus/perm-struct/phantom-fields-phantom.accept.prvb`, `litmus/perm-struct/phantom-runtime-field.reject.prvb` |
+| `erase.phantom` | `litmus/perm-struct/phantom-values-run.accept.prvb` |
+| `fn.contract.entries` | `litmus/perm-struct/entry-fungible.accept.prvb`, `litmus/perm-struct/entry-runtime-type.reject.prvb` |
+| `fn.erase` | `litmus/perm-struct/erase-ghost-split.accept.prvb`, `litmus/perm-struct/erase-runtime-parameter.reject.prvb` |
+| `types.remains` | `litmus/perm-struct/remains-discardable.accept.prvb`, `litmus/perm-struct/remains-linear-dropped.reject.prvb` |
 
 ## Interactions
+
+When the build lands, these current rules are removed or rewritten, each in
+the build PR that replaces it, and their examples migrated:
+
+| Current rule | Becomes |
+|---|---|
+| `perm.value` | `perm.struct` |
+| `perm.record` | removed with the `perm` keyword |
+| `perm.fields` | removed; a `Phantom` field is a field |
+| `perm.index-eq` | `logic.transport` |
+| `perm.linear` | removed; `!Discard` on any type |
+| `perm.fungible`, `perm.fungible.builtin`, `fn.contract.fungible` | `fn.contract.entries`; `std` writes the `Fungible` implementations |
+| `perm.root`, `fn.entry.roots` | roots are `Phantom` structs that `std`'s entry builds |
+| `types.logical.held`, `core.entry.held` | `types.remains` |
+| `core.syntax.steps`, `core.check.take`, `core.check.put`, `core.check.step` | removed; `fn.erase` |
+| `core.check.abort` | removed; `abort` is a trusted `std` function |
+| `core.check.bound` | loses `Asset`, `Charter` and the deed rules |
+| `core.check.reserved` | `perm.struct` |
+| `core.check.enter.pinned` | restated over a local |
+| `core.ghost` | the ledger moves to TRUST.md |
+| `mem.deeds`, `life.types` | declarations rewritten as `Phantom` structs (`Alive<k>`) |
 
 | Area | Effect |
 |---|---|
