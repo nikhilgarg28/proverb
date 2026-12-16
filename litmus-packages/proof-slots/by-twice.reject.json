@@ -6,8 +6,8 @@
   "rfc": "0036",
   "entry": "app",
   "files": {
-    "app/main.prvb": "fn sum(a: u32, b: u32, h: @(a + b < pow2(32))) -> u32 {\n    a + b by h by h\n}\n",
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+    "app/main.prvb": "use std::logical::pow2;\nfn sum(a: u32, b: u32, h: @(a + b < pow2(32))) -> u32 {\n    a + b by h by h\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
   },
   "error": {
     "path": "app/main.prvb",
