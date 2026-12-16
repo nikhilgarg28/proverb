@@ -272,7 +272,8 @@ fn mixed_value_match_migration() {
     let scratch = &Workspace::new().0;
     let id = "ccf78bde023d975a0255";
     let original = frozen_source(id);
-    let kept = "Parcel::Keep(_) => { prove(42 === 42) by reflexive(42); prove(p === p); return p; },";
+    let kept =
+        "Parcel::Keep(_) => { prove(42 === 42) by reflexive(42); prove(p === p); return p; },";
     let restore = "    match p {\n        Parcel::Take(n) => { p = Parcel::Keep(n); prove(n === n) by reflexive(n); prove(p === p); },\n        _ => {}\n    }";
     assert!(original.contains(kept) && original.contains(restore));
     let rebuilt = original.replace(
