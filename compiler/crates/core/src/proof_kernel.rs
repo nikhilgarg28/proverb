@@ -22,6 +22,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
 
+/// The rejection of an application whose argument is not of the
+/// function's domain.
+pub const WRONG_ARGUMENT: &str = "logical argument has the wrong type";
+/// The same, where the domain is a proposition: the argument is a proof
+/// of another one. In a definition from source this is the program's
+/// error, since the typer checks every type but a proof's proposition.
+pub const WRONG_PROOF: &str = "proof argument proves another proposition";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Term {
@@ -1232,7 +1240,12 @@ impl Kernel {
                 };
                 let at = self.infer(context, a)?;
                 if !self.equal(context, at, domain)? {
-                    return Err("logical argument has the wrong type".into());
+                    // which kind of argument, for the diagnostic only
+                    return Err(if self.sort_of(context, domain)? == 0 {
+                        WRONG_PROOF.into()
+                    } else {
+                        WRONG_ARGUMENT.into()
+                    });
                 }
                 self.subst(body, a, 0)?
             }
