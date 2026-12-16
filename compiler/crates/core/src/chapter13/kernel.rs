@@ -4099,8 +4099,12 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn depended_on(&self, _t: &Ty, _f: &str) -> bool {
-        false
+    /// The field `f` of `t` is mentioned by the type of a sibling, which
+    /// names it (`values.open.dependent`): a write to it alone would leave
+    /// that sibling's type about another value.
+    pub fn depended_on(&self, st: &mut Store, t: &Ty, f: &str) -> bool {
+        self.fields_of(st, t)
+            .is_some_and(|fs| fs.iter().any(|(g, u)| g != f && u.mentions(st, f)))
     }
 
     /// A struct type declared `!Discard`: an open place of it keeps an
