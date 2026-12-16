@@ -1,0 +1,10 @@
+//~ question: Is a branch rejected when its value does not satisfy the tuple's proof component?
+//~ spec: types.tuple.dependent
+//~ rfc: 0081
+
+fn maximum(a: u32, b: u32) -> u32 {
+    let (m, left): (r: u32, @(a <= r)) =
+        if a < b { (a, _) } else { (a, _) }; //~ error[P0312]: cannot prove
+    m
+}
+//~ if-run: `left` claims `a <= m` where `m` is not the maximum

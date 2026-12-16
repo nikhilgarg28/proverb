@@ -1,0 +1,11 @@
+//~ question: May each branch of an `if` return a value with a proof about it, checked against one dependent tuple type?
+//~ spec: types.tuple.dependent
+//~ rfc: 0081
+
+fn maximum(a: u32, b: u32) -> u32 {
+    let (m, left, right): (r: u32, @(a <= r), @(b <= r)) =
+        if a < b { (b, _, _) } else { (a, _, _) };
+    m
+}
+
+//~ run: maximum(3, 5) => 5
