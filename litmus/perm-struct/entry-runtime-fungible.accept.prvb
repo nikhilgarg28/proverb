@@ -9,7 +9,7 @@ fn read<a: Nat>() -> u32 needs(&Handle<a>) { 9 }
 
 fn main() -> u32 {
     let h: Handle<9> = Handle { p: 9, ok: _ };
-    read::<9>()
+    read<9>()
 }
 
 //~ run: main() => 9
