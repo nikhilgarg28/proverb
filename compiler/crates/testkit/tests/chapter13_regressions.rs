@@ -2381,6 +2381,31 @@ fn a_proof_closure_parameter_takes_the_binder_type() {
     );
 }
 
+/// std's equality lemmas `sym`, `trans`, `congr` and `subst`
+/// (`logic.eq.use`) are ordinary logic fns with checked bodies.
+#[test]
+fn the_equality_lemmas_are_library_logic_fns() {
+    let decl = "use std::logical::{sym, trans, congr, subst};\n";
+    let accepted = [
+        "logic fn a(p: Nat, q: Nat, h: @(p === q)) -> @(q === p) { sym(h) }",
+        "logic fn b(p: Nat, q: Nat, r: Nat, h: @(p === q), k: @(q === r)) -> @(p === r) { trans(h, k) }",
+        "logic fn c(p: Nat, q: Nat, h: @(p === q)) -> @(p + 1 === q + 1) { congr(h, |s: Nat| s + 1) }",
+        "logic fn d(p: Nat, q: Nat, h: @(p === q), k: @(p === 0)) -> @(q === 0) { subst(h, |s: Nat| s === 0, k) }",
+    ];
+    for body in accepted {
+        let source = format!("{decl}{body}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}\n{}", error.rendered);
+        }
+    }
+    let source =
+        format!("{decl}logic fn a(p: Nat, q: Nat, h: @(p === q)) -> @(p === p + 1) {{ sym(h) }}");
+    assert!(
+        litmus::report(&source).all().next().is_some(),
+        "sym proves q === p, not p === p + 1: {source}"
+    );
+}
+
 /// What a `return` returns from a form with arms proves the function's
 /// `gives` in each arm, with that arm's facts, as the body's tail does
 /// (`fn.gives`).
