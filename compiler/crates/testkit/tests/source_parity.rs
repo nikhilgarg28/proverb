@@ -2682,3 +2682,22 @@ fn a_proof_block_ending_in_an_if_takes_each_branch() {
         "P0312",
     );
 }
+
+/// A proof argument sees the state where it is written: a later argument
+/// that writes the place it states runs after it is proved (M1-612).
+#[test]
+fn a_proof_argument_sees_the_state_where_it_is_written() {
+    let decl = "fn write(n: &mut u32) -> u32 gives(@(final!(n) === 41)) { n = 41; 7 }\n\
+        fn check(p: @(42 === 42), n: u32) -> u32 { n }\n";
+    let accepted = format!(
+        "{decl}fn f() -> u32 {{ let mut n: u32 = 42; check(prove(n === 42), write(&mut n)) }}"
+    );
+    if let Some(error) = litmus::report(&accepted).all().next() {
+        panic!("{accepted}\n{}", error.rendered);
+    }
+    // the write has not happened where the proof is written
+    expect_source_error(
+        &format!("{decl}fn f() -> u32 {{ let mut n: u32 = 42; check(prove(n === 41), write(&mut n)) }}"),
+        "P0312",
+    );
+}
