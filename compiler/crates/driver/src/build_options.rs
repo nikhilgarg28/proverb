@@ -35,8 +35,10 @@ Over it, the least recently used results are removed.
   --features <names>          enable package features (comma or space separated)
   --no-default-features       opt out of the root package's default features
   --std <directory>           replace the built-in standard library
-  --pointer-width 32|64       selected target pointer width (default: host)
-  --endian little|big          selected target byte order (default: host)
+  --target <triple>           target arch-vendor-os[-env], e.g. aarch64-unknown-linux-gnu
+                              (default: host): pointer width, byte order and C types
+  --pointer-width 32|64       selected target pointer width, with a pointer-sized C long
+  --endian little|big          selected target byte order
   --threads <N>               worker count; 0 uses available cores (default: 0)
   --executable                check the executable entry as well (`check` only)
   --types                     print local types while checking source
@@ -219,13 +221,19 @@ impl Options {
                     result.offline = true;
                 }
 
+                "--target" => {
+                    result.target_given = true;
+                    result.target = proverb_target::Target::from_triple(value()?)?;
+                }
                 "--pointer-width" => {
                     result.target_given = true;
-                    result.target.pointer_width = value()?
+                    let width = value()?
                         .parse()
                         .ok()
                         .and_then(proverb_target::PointerWidth::from_bits)
                         .ok_or("--pointer-width needs 32 or 64")?;
+                    result.target.pointer_width = width;
+                    result.target.c = proverb_target::CModel::pointer_sized(width);
                 }
                 "--endian" => {
                     result.target_given = true;

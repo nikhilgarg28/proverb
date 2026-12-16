@@ -6,6 +6,7 @@ publish.workspace = true
 description = "Checking C import blocks against their headers with the target C compiler"
 
 [dependencies]
+proverb-target = { path = "../target_config" }
 proverb-syntax = { path = "../syntax" }
 proverb-resolve = { path = "../resolve" }
 proverb-types = { path = "../types" }

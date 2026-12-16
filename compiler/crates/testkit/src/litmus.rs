@@ -205,7 +205,7 @@ fn collect(text: &str, front_only: bool) -> Report {
     // each import block against its header, as `proverb check` does it
     // (`trust.import.check`); these sources are not on disk, so a quoted
     // header is found only on the C compiler's include path
-    let (headers, problems) = proverb_c_headers::probes(&resolved, &checked.sigs);
+    let (headers, problems) = proverb_c_headers::probes(&resolved, &checked.sigs, target.c);
     let problems = if problems.is_empty() {
         proverb_c_headers::check(&headers, |scratch, _| {
             Ok(proverb_c_headers::host_compiler(scratch, None))

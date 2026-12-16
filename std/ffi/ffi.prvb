@@ -2,8 +2,10 @@
 // (`trust.import.types`). A header check spells each by its C name, so a
 // prototype written with `c_long` must say `long` in the header, not `int64_t`.
 //
-// Every supported target is Linux, so `long` is pointer-sized (LP64 or
-// ILP32), and the one C toolchain is x86-64, where `char` is signed.
+// The sign of `char` and the width of `long` depend on the target: this
+// file is written for a target with signed `char` and a 64-bit `long`
+// (x86-64 Linux), and the compiler rewrites `c_char`, `c_long` and
+// `c_ulong` for any other target (`trust.import.types`).
 
 #[attr(Lang { item: "c.char" })]
 pub type c_char = i8;
@@ -20,9 +22,9 @@ pub type c_int = i32;
 #[attr(Lang { item: "c.uint" })]
 pub type c_uint = u32;
 #[attr(Lang { item: "c.long" })]
-pub type c_long = isize;
+pub type c_long = i64;
 #[attr(Lang { item: "c.ulong" })]
-pub type c_ulong = usize;
+pub type c_ulong = u64;
 #[attr(Lang { item: "c.longlong" })]
 pub type c_longlong = i64;
 #[attr(Lang { item: "c.ulonglong" })]
