@@ -2848,3 +2848,24 @@ fn named_arms_prove_the_scrutinee_equals_the_pattern() {
          h: E::Some(n) => { prove(x === E::Some(n)) by h; n } } }",
     );
 }
+
+/// A written proof passed to a call, or given as a logic fn's value, is
+/// compared with what is due along the rewrites in force
+/// (`logic.rewrite.compare`); a wrong argument still fails.
+#[test]
+fn written_proofs_are_compared_along_rewrites() {
+    let law = |arg: &str| {
+        format!(
+            "logic fn same(a: Nat, b: Nat) -> Prop {{ a === b }} \
+             logic fn take(n: Nat, h: @(same(n, n))) -> @(same(n, n)) {{ h }} \
+             logic fn law(n: Nat, h: @(n === n)) -> @(same(n, n)) {{ \
+             rewrite same(n, n) => (n === n) using prove!(same(n, n) === unfold!(same(n, n))); take({arg}, h) }}"
+        )
+    };
+    expect_accepted(&law("n"));
+    expect_source_error(&law("n + 1"), "P0312");
+    expect_accepted(
+        "logic fn id(n: Nat) -> Nat { n } logic fn refl(n: Nat) -> @(n === n) { _ } \
+         logic fn law(n: Nat) -> @(n === n) { rewrite id(n) => (n) using prove!(id(n) === unfold!(id(n))); refl(id(n)) }",
+    );
+}
