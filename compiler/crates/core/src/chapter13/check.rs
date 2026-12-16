@@ -1008,7 +1008,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         match j {
             RProj::Field(f) => match self.k.fields_of(self.st, t) {
                 Some(fs) => match lookup(&fs, f.as_str()) {
-                    Some(u) => !self.k.depended_on(t, f) && self.through(u, rest),
+                    Some(u) => !self.k.depended_on(self.st, t, f) && self.through(u, rest),
                     None => false,
                 },
                 None => false,
