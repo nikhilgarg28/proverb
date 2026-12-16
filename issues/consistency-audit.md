@@ -232,6 +232,8 @@ The owner asked for this alongside the audit. The pattern behind most rows above
 
 ## Part 2. Decision register
 
+This table is the register as of 2026-12-16. It is now kept in [design/decision-register.md](../design/decision-register.md), which every pull request that acts on an owner decision updates (AGENTS.md rule 10); the copy here is not updated.
+
 One row per decision. "In repo" says where the decision binds: **spec** (rule text), **RFC n** (accepted record), **issue** (closed decision issue), **PR n** (open or closed pull request only), or **notes** (only in thread notes, not in the repository). "Conflicts" points to Part 1.
 
 The initial design's choices are recorded in `DECISIONS.md` (shape, ownership and places, logic, contracts, operations, generics, permissions and memory, trust, first-class references); they are summarised in rows D1-D3 and were checked against the rows below only where a later decision touches them.
