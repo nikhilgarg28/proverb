@@ -32,6 +32,7 @@ any number of Corps at once, and weak memory with no "no thin air" axiom.
 | `Publish.lean` | Persistent (duplicable) Stakes: a writer publishes versions of a node; any number of readers copy "node frozen" from the message they read and read that node. |
 | `FenceLog.lean` | seq_cst fences as a generic proof rule: the C++ fence facts once (`SCFences`), the read rule, `dekker` (two threads each store, fence and load the other's cell: one load sees the other's store), and two helper lemmas for cells one thread alone writes (`single_writer`) and release/acquire cumulativity (`cert_hb`). Stakes never move along the fence order. |
 | `Hazard.lean` | Hazard pointers: any number of readers protect, fence, validate and read a node, and a reclaimer publishes it, unlinks it, fences, scans every slot and frees it. The graph assumptions add the C++ seq_cst fence rule. Plus a concrete execution in which a validated read and the free both happen. |
+| `Reuse.lean` | Hazard pointers with address reuse: one address reused by any number of successive allocations (generations), each publishing, unlinking, fencing, scanning and freeing; readers validate, read and re-check `head` (a pop's CAS) before resetting their hazard. Adds the allocator's contract (a free happens before the next allocation of the same memory) and RC11 read coherence. Plus a concrete execution with two generations and a reader that reads and re-checks in both. |
 | `Treiber.lean` | A Treiber stack: any number of threads, any mix of pushes and pops, push retries that rewrite `next`, pop's CAS using the value of a plain read. Plus a concrete two-thread execution meeting every assumption. |
 | `Layout.lean` | Transmute: `encode`/`decode` for scalars and `repr(C)` structs; no pointer or provenance forging. |
 
@@ -59,6 +60,7 @@ any number of Corps at once, and weak memory with no "no thin air" axiom.
 | Does a thread's Stake plus what it receives stay valid? | Yes, once everything before it is justified, so per-thread proofs may assume it (a pop that copies a frozen list never meets a conflicting record). | `inS_valid` |
 | Can a Stake flow hand one write's content to MANY readers, each its own piece? | Yes. A Flow's messages are numbered apart from its events: an event may deposit several messages, each withdrawn at most once. All earlier results are the case of one message per event. | `Flow.msgs`, `Flow.out`, `cut_step` |
 | Does safe memory reclamation work under weak memory (hazard pointers)? | Yes. The only new graph assumption is the C++ seq_cst fence rule (store, fence, later fence, load: the load sees that store or a later one). The publishing store deposits one piece of the node per possible load, whatever happens later; a load that validates takes its piece and returns it when it resets its hazard slot; the step before the free takes every returned piece and every piece no load took. |  `hp_drf`, `hp_read_before_free`, `hX0_graph` |
+| Does hazard protection survive address reuse, and does it rule out ABA? | Yes, and Shares need no generation counter beyond the address. Which generation a load saw is a fact about the execution (which store it read), not the value. The only new assumptions are the allocator's contract (free happens before the next allocation of the same memory) and RC11 read coherence. A validated read happens before its own generation's free and after its initialization, and a re-check of `head` that returns the node (the pop's CAS) read the same generation's publish: a later generation can only start after the hazard is reset, and an earlier one's publish is overwritten in happens-before. | `Reuse.hp_drf`, `hp_read_before_free`, `reads_own_generation`, `aba_same_generation`, `cX_graph` |
 | Can the fence argument be a local rule instead of a global proof? | Yes, without any new kind of Stake. Fences never carry Stakes; they only tell a proof which store a later load sees. The one cross-thread step is the generic `dekker` lemma (from fence totality and the fence rule). The rest is one thread at a time: the reader's side (a validating load cannot see the unlink) and the reader's certificate for its own hazard cell (a scan that sees this round's hazard store but reads something else read a later reset, so the reset happens before the scan). Ghost claims at fences were not needed: who takes each piece is decided by the load's own result. | `FenceLog.dekker`, `reader_side`, `hazard_cert`, `fence_lemma` |
 | Are the graph assumptions satisfiable, or vacuous? | Satisfiable: a concrete two-thread lock execution meets them, and so does a two-thread Treiber execution in which the pop reads the pusher's plain write. | `lockX_graph`, `tX_graph`, `tX_plain` |
 | Transmute: can bytes forge a pointer, or a pointer's bytes launder into an int? | No: a pointer decodes only from its own eight fragments in order; pointer fragments never decode as an integer; uninit never decodes; `bool` only from 0/1; integers decode from any data bytes (`FromBytes`); a padded struct isn't `IntoBytes`. Shares can't be forged since `Value` has no Share. | `decode_encode`, `decode_ptr`, `no_ptr_from_data`, `no_int_from_ptr`, `no_decode_uninit`, `int_from_bytes`, `S_not_into_bytes` |
@@ -77,10 +79,12 @@ These are honest limits of this spike, not assumptions in the theorems above.
 2. **Logically atomic specs and prophecy.** Needed to state what an
    `AtomicUsize::fetch_add` does for a caller, and for helping algorithms.
    Expressible as Corps. Not written.
-3. **Safe memory reclamation, beyond one node.** `Hazard.lean` proves the
-   hazard-pointer protocol for one node and any number of readers. Not yet
-   done: many nodes with address reuse (ABA) inside a Treiber stack, and
-   epochs. The fence argument is now `dekker` plus per-thread lemmas; a
+3. **Safe memory reclamation, beyond one address.** `Hazard.lean` proves
+   the hazard-pointer protocol for one node and any number of readers;
+   `Reuse.lean` adds address reuse across any number of generations and
+   the ABA re-check. Not yet done: a multi-node list combining these with
+   `Treiber.lean` (no new mechanism expected: each node is its own copy of
+   this protocol), and epochs. The fence argument is now `dekker` plus per-thread lemmas; a
    protocol whose fences decide ownership with no later load to learn it
    from (if one exists) would need ghost claims at fences, not built.
 4. **Release/acquire fences** are modeled only through `sw` edges (seq_cst

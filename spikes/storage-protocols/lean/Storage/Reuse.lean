@@ -1,37 +1,36 @@
 /-
-Hazard pointers, under weak memory with seq_cst fences.
+Hazard pointers with address reuse (ABA), under weak memory with seq_cst fences.
 
-Thread 0 is the reclaimer; threads 1.. are readers. One node `n`
-(address 1, data cell in block 1) is published in `head`.
+One address (the node `n`, address 1, data cell in block 1) is allocated,
+published, unlinked and freed again and again. Threads `0..nr-1` are its
+successive allocations (generations); the other threads are readers.
 
   reader t (loops):  hz[t] := n;  fence(sc);  v := head;
-                     if v = n { read n.data };  hz[t] := null
-  reclaimer:         write n.data;  head := n;  head := null (unlink);
-                     loop { fence(sc); scan hz[1..]; if no slot holds n { free n; stop } }
+                     if v = n { read n.data;  re-check head (the pop's CAS) };
+                     hz[t] := null
+  generation g:      (allocated);  write n.data;  head := n;  head := null;
+                     loop { fence(sc); scan hz[..]; if no slot holds n { free n; stop } }
 
 All atomic stores are release and all atomic loads acquire. Freeing is a
 plain write of `n.data`.
 
-What we assume about executions (`HPGraph`), all standard RC11 facts:
-reads-from (a load returns the value of a same-cell store, or the initial
-0), release/acquire synchronization, modification order agreeing with
-program order for one thread's stores, a total order on seq_cst fences,
-and the seq_cst fence rule: if store W precedes fence F1 in program
-order, F1 is before F2 in the fence order, and F2 precedes load R of the
-same cell, then R reads W or a store after W (RC11's psc acyclicity).
+The graph assumptions (`HPGraph`) are `Hazard`'s RC11 facts plus two:
+the allocator's contract (generation `g + 1` starts only after `g`'s free,
+which happens before it: `handoff`) and RC11 read coherence (`coh`).
 
-The node's ownership is split into one piece per event number. The
-publishing store deposits every piece as its own addressed message,
-whatever happens later. A load that validates takes its piece and the
-reader returns it at its next hazard store; the reclaimer's step before
-its free takes every returned piece and every piece no load took. That
-step needs each returned piece to happen before it: `fence_lemma`, whose
-one cross-thread step is the generic `FenceLog.dekker`; the rest is about
-one thread (`reader_side`, `hazard_cert`).
+Which generation a load saw is decided by the store it read (`genOf`),
+not by the value: every generation publishes the same address. Each
+generation's publishing store deposits one piece per possible load; the
+step before its free takes back every piece returned by a load that
+validated against it, and every piece no such load took; the free hands
+the whole node to the next generation.
 
-Results: `hp_drf` (no data race in any execution) and `hp_read_before_free`
-(every validated read of the node happens before its free: no use after
-free).
+Results: `hp_drf` (no data race), `hp_read_before_free` (a validated read
+happens before its own generation's free), `reads_own_generation` (and
+after that generation's initialization, before the next one's), and
+`aba_same_generation` (a re-check that returns `n` read the same
+generation's publish). `cX_graph` shows the assumptions can all hold, with
+a reader that reads in two generations.
 -/
 import Storage.FenceLog
 
@@ -99,7 +98,7 @@ theorem le_sum_mem {α : Type} (l : List α) (g : α → Nat) {a : α} (ha : a �
 /-! ### The program -/
 
 inductive St
-  | rP | rF | rL | rR | rC
+  | rP | rF | rL | rR | rK | rC
   | bA | b0 | b1 | b2 | b3 | b4 (j : Nat) (seen : Bool) | b5 | b6
   deriving DecidableEq
 
@@ -111,7 +110,8 @@ def next (nt : Nat) : St → Nat → St
   | .rP, _ => .rF
   | .rF, _ => .rL
   | .rL, v => if v = 1 then .rR else .rC
-  | .rR, _ => .rC
+  | .rR, _ => .rK
+  | .rK, _ => .rC
   | .rC, _ => .rP
   | .bA, _ => .b0
   | .b0, _ => .b1
@@ -133,6 +133,7 @@ def accOf (t : Nat) : St → Option Access
   | .rF => none
   | .rL => some (headA false)
   | .rR => some (dataA false)
+  | .rK => some (headA false)
   | .rC => some (hzA t true)
   | .bA => none
   | .b0 => some (dataA true)
@@ -155,7 +156,7 @@ def isFence : St → Bool
   | _ => false
 
 def isR : St → Bool
-  | .rP | .rF | .rL | .rR | .rC => true
+  | .rP | .rF | .rL | .rR | .rK | .rC => true
   | _ => false
 
 section
@@ -194,6 +195,12 @@ structure HPGraph (rf : Nat → Option Nat) (mo sc : Nat → Nat → Prop) : Pro
     X.acc r = some y → y.write = false → y.atomic = true → x.blk = y.blk → x.off = y.off →
     isFence (stAt X nr val f) = true → isFence (stAt X nr val g) = true →
     X.po w f → sc f g → X.po g r → ∃ w', rf r = some w' ∧ (w' = w ∨ mo w w')
+  /-- Read coherence (RC11's `hb ; eco` irreflexive, specialized): a load
+      does not read a store that is overwritten, in happens-before, by a
+      store to the same cell that happens before the load. -/
+  coh : ∀ r w w' x y, r < X.N → rf r = some w → X.acc w = some x → X.acc w' = some y →
+    y.write = true → y.atomic = true → x.blk = y.blk → x.off = y.off →
+    X.hb w w' → X.hb w' r → False
 end
 
 /-! ### The Stake flow's ingredients -/
@@ -204,14 +211,14 @@ variable (X : Exec) (nr : Nat) (val : Nat → Nat)
 /-- A validating load: a reader's load of `head` that returned `n`. -/
 def V (r : Nat) : Prop := r < X.N ∧ nr ≤ X.th r ∧ stAt X nr val r = .rL ∧ val r = 1
 
-/-- The hazard reset two steps after a load, and the load two steps before a reset. -/
-def Cof (r : Nat) : Nat := X.id (X.th r) (X.ix r + 2)
-def Lof (c : Nat) : Nat := X.id (X.th c) (X.ix c - 2)
+/-- The hazard reset three steps after a load, and the load three steps before a reset. -/
+def Cof (r : Nat) : Nat := X.id (X.th r) (X.ix r + 3)
+def Lof (c : Nat) : Nat := X.id (X.th c) (X.ix c - 3)
 
 /-- A hazard reset right after a read of the node: it returns a piece. -/
 def Cret (c : Nat) : Prop :=
   c < X.N ∧ nr ≤ X.th c ∧ stAt X nr val c = .rC ∧ 1 ≤ X.ix c ∧
-    stAt X nr val (X.id (X.th c) (X.ix c - 1)) = .rR
+    stAt X nr val (X.id (X.th c) (X.ix c - 1)) = .rK
 
 /-- A generation's step right before its free. -/
 def isW (e : Nat) : Prop :=
@@ -281,7 +288,8 @@ noncomputable def hpFlow : Flow Pc where
       (if freed X nr val e then (if X.th e + 1 < nr then empty else full)
        else if X.ix e ≤ 1 ∨ done X nr val e then full else rest X)
     else if stAt X nr val e = .rL ∧ val e = 1 then piece e
-    else if stAt X nr val e = .rR then piece (X.id (X.th e) (X.ix e - 1)) else empty
+    else if stAt X nr val e = .rR then piece (X.id (X.th e) (X.ix e - 1))
+    else if stAt X nr val e = .rK then piece (X.id (X.th e) (X.ix e - 2)) else empty
   M := X.N + X.N * X.nt
   msrc m := if m < X.N then m else X.id ((m - X.N) / X.N) 2
   dep m := if m < X.N then own X nr val m
@@ -344,7 +352,9 @@ theorem inv_rL {nt v : Nat} {s : St} (h : next nt s v = .rL) : s = .rF := by
   cases s <;> simp only [next] at h <;> (repeat' split at h) <;> simp_all
 theorem inv_rR {nt v : Nat} {s : St} (h : next nt s v = .rR) : s = .rL ∧ v = 1 := by
   cases s <;> simp only [next] at h <;> (repeat' split at h) <;> simp_all
-theorem inv_rC {nt v : Nat} {s : St} (h : next nt s v = .rC) : s = .rR ∨ (s = .rL ∧ v ≠ 1) := by
+theorem inv_rK {nt v : Nat} {s : St} (h : next nt s v = .rK) : s = .rR := by
+  cases s <;> simp only [next] at h <;> (repeat' split at h) <;> simp_all
+theorem inv_rC {nt v : Nat} {s : St} (h : next nt s v = .rC) : s = .rK ∨ (s = .rL ∧ v ≠ 1) := by
   cases s <;> simp only [next] at h <;> (repeat' split at h) <;> simp_all
 theorem inv_bA {nt v : Nat} {s : St} (h : next nt s v = .bA) : False := by
   cases s <;> simp only [next] at h <;> (repeat' split at h) <;> simp_all
@@ -534,8 +544,16 @@ theorem r_back_R (h : ctl X nr val t k = .rR) (ht : nr ≤ t) :
   · rw [ctl_succ] at h
     exact ⟨by omega, (inv_rR h).1, (inv_rR h).2⟩
 
+theorem r_back_K (h : ctl X nr val t k = .rK) (ht : nr ≤ t) :
+    1 ≤ k ∧ ctl X nr val t (k - 1) = .rR := by
+  have nt : ¬ t < nr := by omega
+  rcases k with _ | k
+  · simp [ctl, start, nt] at h
+  · rw [ctl_succ] at h
+    exact ⟨by omega, inv_rK h⟩
+
 theorem r_back_C (ht : nr ≤ t) (h : ctl X nr val t k = .rC) :
-    1 ≤ k ∧ (ctl X nr val t (k - 1) = .rR ∨ (ctl X nr val t (k - 1) = .rL ∧ val (X.id t (k - 1)) ≠ 1)) := by
+    1 ≤ k ∧ (ctl X nr val t (k - 1) = .rK ∨ (ctl X nr val t (k - 1) = .rL ∧ val (X.id t (k - 1)) ≠ 1)) := by
   have nt : ¬ t < nr := by omega
   rcases k with _ | k
   · simp [ctl, start, nt] at h
@@ -587,11 +605,10 @@ theorem store_cases (G : HPGraph X nr val rf mo sc) {w : Nat} {b : Access} (wN :
 /-- A load of `head` that returns `n` reads some generation's publishing
     store (its third step). Which one is a fact about the execution (`rf`),
     not about the value read: every generation publishes the same address. -/
-theorem vsrc (G : HPGraph X nr val rf mo sc) {r : Nat} (hr : V X nr val r) :
+theorem head_src (G : HPGraph X nr val rf mo sc) {r : Nat} (rN : r < X.N)
+    (hacc : X.acc r = some (headA false)) (rv : val r = 1) :
     rf r = some (X.id (genOf X rf r) 2) ∧ genOf X rf r < nr ∧ genOf X rf r < X.nt ∧
       2 < X.len (genOf X rf r) ∧ X.id (genOf X rf r) 2 < X.N := by
-  obtain ⟨rN, rth, rst, rv⟩ := hr
-  have hacc : X.acc r = some (headA false) := by rw [G.acc r rN]; unfold stAt; unfold stAt at rst; rw [rst]; rfl
   rcases G.rf_load r _ rN hacc rfl rfl with ⟨_, h0⟩ | ⟨w, b, hrf, wN, hb, bw, ba, bblk, boff, hv⟩
   · rw [rv] at h0; cases h0
   · have hX := G.hX
@@ -608,26 +625,35 @@ theorem vsrc (G : HPGraph X nr val rf mo sc) {r : Nat} (hr : V X nr val r) :
         exact ⟨by rw [hrf, hid], ht, hX.th_lt w wN, hl, by rw [hid]; exact wN⟩
       · rw [rv, hs] at hv; cases hv
 
+/-- The same for a validating load. -/
+theorem vsrc (G : HPGraph X nr val rf mo sc) {r : Nat} (hr : V X nr val r) :
+    rf r = some (X.id (genOf X rf r) 2) ∧ genOf X rf r < nr ∧ genOf X rf r < X.nt ∧
+      2 < X.len (genOf X rf r) ∧ X.id (genOf X rf r) 2 < X.N := by
+  obtain ⟨rN, rth, rst, rv⟩ := hr
+  have hacc : X.acc r = some (headA false) := by rw [G.acc r rN]; unfold stAt; unfold stAt at rst; rw [rst]; rfl
+  exact head_src G rN hacc rv
+
 /-- A returned hazard (a `rC` right after a read of the node) comes from a validating load. -/
 theorem cret_v (G : HPGraph X nr val rf mo sc) {c : Nat} (hc : Cret X nr val c) :
-    V X nr val (Lof X c) ∧ Cof X (Lof X c) = c ∧ 2 ≤ X.ix c := by
+    V X nr val (Lof X c) ∧ Cof X (Lof X c) = c ∧ 3 ≤ X.ix c := by
   have hX := G.hX
-  obtain ⟨cN, cth, cst, c1, cR⟩ := hc
+  obtain ⟨cN, cth, cst, c1, cK⟩ := hc
   have ht := hX.th_lt c cN
   have hl := hX.ix_lt c cN
-  have cR' : ctl X nr val (X.th c) (X.ix c - 1) = .rR := by
-    rw [← stAt_id hX ht (by omega)]; exact cR
-  obtain ⟨k1, cL, cv⟩ := r_back_R cR' cth
-  have k2 : 2 ≤ X.ix c := by omega
-  have e2 : X.ix c - 1 - 1 = X.ix c - 2 := by omega
-  rw [e2] at cL cv
+  have cK' : ctl X nr val (X.th c) (X.ix c - 1) = .rK := by
+    rw [← stAt_id hX ht (by omega)]; exact cK
+  obtain ⟨k1, cR'⟩ := r_back_K cK' cth
+  obtain ⟨k2, cL, cv⟩ := r_back_R cR' cth
+  have k3 : 3 ≤ X.ix c := by omega
+  have e3 : X.ix c - 1 - 1 - 1 = X.ix c - 3 := by omega
+  rw [e3] at cL cv
   unfold Lof
-  have lN := hX.id_lt _ _ ht (show X.ix c - 2 < X.len (X.th c) by omega)
-  refine ⟨⟨lN, ?_, ?_, cv⟩, ?_, k2⟩
+  have lN := hX.id_lt _ _ ht (show X.ix c - 3 < X.len (X.th c) by omega)
+  refine ⟨⟨lN, ?_, ?_, cv⟩, ?_, k3⟩
   · rw [hX.th_id _ _ ht (by omega)]; exact cth
   · rw [stAt_id hX ht (by omega)]; exact cL
   · unfold Cof
-    rw [hX.th_id _ _ ht (by omega), hX.ix_id _ _ ht (by omega), show X.ix c - 2 + 2 = X.ix c by omega]
+    rw [hX.th_id _ _ ht (by omega), hX.ix_id _ _ ht (by omega), show X.ix c - 3 + 3 = X.ix c by omega]
     exact hX.id_th c cN
 
 /-- The fence facts in the generic form of `FenceLog`. -/
@@ -671,7 +697,7 @@ theorem hazard_cert (G : HPGraph X nr val rf mo sc) {t k S : Nat} (ht : t < X.nt
     (k2 : 2 ≤ k) (cF : ctl X nr val t (k - 1) = .rF) (cP : ctl X nr val t (k - 2) = .rP)
     (SN : S < X.N) (aS : X.acc S = some (hzA t false)) (cSv : val S ≠ 1)
     (hs : FenceLog.sees rf mo S (X.id t (k - 2))) :
-    k + 2 < X.len t ∧ ctl X nr val t (k + 1) = .rR ∧ X.hb (X.id t (k + 2)) S := by
+    k + 3 < X.len t ∧ ctl X nr val t (k + 2) = .rK ∧ X.hb (X.id t (k + 3)) S := by
   have hX := G.hX
   have hs' := hs
   obtain ⟨w', hrf, hw'⟩ := hs
@@ -711,14 +737,17 @@ theorem hazard_cert (G : HPGraph X nr val rf mo sc) {t k S : Nat} (ht : t < X.nt
     rw [ixP] at this; exact this
   have c1 : ctl X nr val t (k + 1) = .rR := by
     rw [ctl_succ, rst']; simp only [next]; rw [if_pos rv]
-  have ge : k + 2 ≤ X.ix w' := by
-    rcases (by omega : X.ix w' = k - 1 ∨ X.ix w' = k ∨ X.ix w' = k + 1 ∨ k + 2 ≤ X.ix w') with
-      h | h | h | h
+  have c2 : ctl X nr val t (k + 2) = .rK := by
+    rw [ctl_succ, c1]; rfl
+  have ge : k + 3 ≤ X.ix w' := by
+    rcases (by omega : X.ix w' = k - 1 ∨ X.ix w' = k ∨ X.ix w' = k + 1 ∨ X.ix w' = k + 2 ∨
+        k + 3 ≤ X.ix w') with h | h | h | h | h
     · rw [h, cF] at stw; cases stw
     · rw [h, rst'] at stw; cases stw
     · rw [h, c1] at stw; cases stw
+    · rw [h, c2] at stw; cases stw
     · exact h
-  refine ⟨by omega, c1, ?_⟩
+  refine ⟨by omega, c2, ?_⟩
   -- cumulativity: the reset is at or before (in program order) the store the load read
   apply FenceLog.cert_hb G.sw SN wN hrf
   rcases Nat.lt_or_eq_of_le ge with h | h
@@ -733,7 +762,7 @@ theorem hazard_cert (G : HPGraph X nr val rf mo sc) {t k S : Nat} (ht : t < X.nt
     `hazard_cert`. -/
 theorem fence_lemma (G : HPGraph X nr val rf mo sc) {r W : Nat} (hr : V X nr val r) (hW : isW X nr val W)
     (hgen : genOf X rf r = X.th W) :
-    X.ix r + 2 < X.len (X.th r) ∧
+    X.ix r + 3 < X.len (X.th r) ∧
     Cof X r < X.N ∧ Cret X nr val (Cof X r) ∧ Lof X (Cof X r) = r ∧ X.hb (Cof X r) W := by
   have hX := G.hX
   have hr0 := hr
@@ -804,18 +833,18 @@ theorem fence_lemma (G : HPGraph X nr val rf mo sc) {r W : Nat} (hr : V X nr val
       (po_id hX ht lP lF (by omega)) hpo (po_id hX z l3 lb (by omega)) (po_id hX z lb lS (by omega))
       ⟨_, _, aP, rfl, rfl, aS, rfl, rfl, rfl, rfl⟩ ⟨_, _, aB2, rfl, rfl, ar, rfl, rfl, rfl, rfl⟩ with h | h
   · -- the scan sees the hazard store: the reader's certificate gives its reset
-    obtain ⟨lC, c1, hCS⟩ := hazard_cert G ht rth hk rst' (by rw [rid]; exact rv) k2 cF cP SN aS cSv h
-    have CN : X.id t (k + 2) < X.N := hX.id_lt _ _ ht lC
-    have hCofE : Cof X r = X.id t (k + 2) := by
+    obtain ⟨lC, c2, hCS⟩ := hazard_cert G ht rth hk rst' (by rw [rid]; exact rv) k2 cF cP SN aS cSv h
+    have CN : X.id t (k + 3) < X.N := hX.id_lt _ _ ht lC
+    have hCofE : Cof X r = X.id t (k + 3) := by
       unfold Cof; rw [← rid, hX.th_id _ _ ht hk, hX.ix_id _ _ ht hk]
     rw [hCofE]
     refine ⟨lC, CN, ⟨CN, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
     · rw [hX.th_id _ _ ht lC]; exact rth
-    · rw [stAt_id hX ht lC, ctl_succ, c1]; rfl
+    · rw [stAt_id hX ht lC, ctl_succ, c2]; rfl
     · rw [hX.ix_id _ _ ht lC]; omega
-    · rw [hX.th_id _ _ ht lC, hX.ix_id _ _ ht lC, show k + 2 - 1 = k + 1 by omega,
-        stAt_id hX ht (by omega), c1]
-    · unfold Lof; rw [hX.th_id _ _ ht lC, hX.ix_id _ _ ht lC, show k + 2 - 2 = k by omega, rid]
+    · rw [hX.th_id _ _ ht lC, hX.ix_id _ _ ht lC, show k + 3 - 1 = k + 2 by omega,
+        stAt_id hX ht (by omega), c2]
+    · unfold Lof; rw [hX.th_id _ _ ht lC, hX.ix_id _ _ ht lC, show k + 3 - 3 = k by omega, rid]
     · rw [← Wid]
       exact hb_po_le hX z (by omega) (show kb + t ≤ X.ix W by omega) hCS
   · -- the validating load sees the unlink: impossible
@@ -1149,7 +1178,8 @@ theorem post_B {e : Nat} (h : X.th e < nr) :
 
 theorem post_R {e : Nat} (h : ¬ X.th e < nr) :
     (hpFlow X nr val rf).post e = if stAt X nr val e = .rL ∧ val e = 1 then piece e
-      else if stAt X nr val e = .rR then piece (X.id (X.th e) (X.ix e - 1)) else empty := by
+      else if stAt X nr val e = .rR then piece (X.id (X.th e) (X.ix e - 1))
+      else if stAt X nr val e = .rK then piece (X.id (X.th e) (X.ix e - 2)) else empty := by
   show (if X.th e < nr then _ else _) = _; rw [if_neg h]
 
 theorem pre_eq (e : Nat) :
@@ -1311,12 +1341,18 @@ theorem exch_eq (G : HPGraph X nr val rf mo sc) {e : Nat} (he : e < X.N) (i : Na
         have nV : ¬ V X nr val e := fun h => by have h3 := h.2.2.1; rw [hs] at h3; cases h3
         have nC : ¬ Cret X nr val e := fun h => by have h3 := h.2.2.1; rw [hs] at h3; cases h3
         simp [h1, h2, nV, nC, hp]
+      | rK =>
+        have h1 := inv_rK pst.symm
+        have nV : ¬ V X nr val e := fun h => by have h3 := h.2.2.1; rw [hs] at h3; cases h3
+        have nC : ¬ Cret X nr val e := fun h => by have h3 := h.2.2.1; rw [hs] at h3; cases h3
+        have e2 : X.ix e - 1 - 1 = X.ix e - 2 := by omega
+        simp [h1, nV, nC, hp, pth, e2]
       | rC =>
         have nV : ¬ V X nr val e := fun h => by have h3 := h.2.2.1; rw [hs] at h3; cases h3
         rcases inv_rC pst.symm with h1 | ⟨h1, h2⟩
         · have hC : Cret X nr val e := ⟨he, tR, hs, by omega, by rw [hp]; exact h1⟩
-          have hL : Lof X e = X.id (X.th e) (X.ix e - 1 - 1) := by
-            unfold Lof; rw [show X.ix e - 2 = X.ix e - 1 - 1 by omega]
+          have hL : Lof X e = X.id (X.th e) (X.ix e - 1 - 2) := by
+            unfold Lof; rw [show X.ix e - 3 = X.ix e - 1 - 2 by omega]
           simp [h1, nV, hC, hL, pth]
         · have nC : ¬ Cret X nr val e := fun h => by
             have := h.2.2.2.2; rw [hp, h1] at this; cases this
@@ -1495,6 +1531,7 @@ theorem hp_permits (G : HPGraph X nr val rf mo sc) {e : Nat} {a : Access} (he : 
       rw [if_neg k0, post_R (by rw [pth]; exact tB), if_pos ⟨h1, h2⟩]
       simp only [hpPerm, dataA, Bool.false_eq_true, if_false]
       exact ⟨trivial, trivial, trivial, X.id (X.th e) (X.ix e - 1), by simp⟩
+    | rK => simp [accOf, headA] at ha; subst ha; simp [hpPerm]
     | rP => simp [accOf, hzA] at ha; subst ha; simp [hpPerm]
     | rL => simp [accOf, headA] at ha; subst ha; simp [hpPerm]
     | rC => simp [accOf, hzA] at ha; subst ha; simp [hpPerm]
@@ -1554,14 +1591,14 @@ theorem hp_read_before_free {X : Exec} {nr : Nat} {val : Nat → Nat} {rf : Nat 
   have hr : V X nr val r := ⟨hX.id_lt _ _ ht (by omega), by rw [hX.th_id _ _ ht (by omega)]; exact hre,
     by rw [stAt_id hX ht (by omega)]; exact cL, cv⟩
   obtain ⟨lC, CN, _, _, hCW⟩ := fence_lemma G hr hW (by rw [Wth]; exact hgen)
-  have hC : Cof X r = X.id (X.th e) (X.ix e + 1) := by
+  have hC : Cof X r = X.id (X.th e) (X.ix e + 2) := by
     unfold Cof; rw [hX.th_id _ _ ht (by omega), hX.ix_id _ _ ht (by omega),
-      show X.ix e - 1 + 2 = X.ix e + 1 by omega]
+      show X.ix e - 1 + 3 = X.ix e + 2 by omega]
   rw [hC] at hCW
   simp only [r] at lC
-  rw [hX.th_id _ _ ht (by omega), hX.ix_id _ _ ht (by omega), show X.ix e - 1 + 2 = X.ix e + 1 by omega] at lC
-  have h1 : X.hb e (X.id (X.th e) (X.ix e + 1)) := by
-    have := hb_po hX ht lC (show X.ix e < X.ix e + 1 by omega)
+  rw [hX.th_id _ _ ht (by omega), hX.ix_id _ _ ht (by omega), show X.ix e - 1 + 3 = X.ix e + 2 by omega] at lC
+  have h1 : X.hb e (X.id (X.th e) (X.ix e + 2)) := by
+    have := hb_po hX ht lC (show X.ix e < X.ix e + 2 by omega)
     rw [hX.id_th e he] at this; exact this
   have h2 : X.hb W f := by
     have := hb_po hX z hlf (show X.ix f - 1 < X.ix f by omega)
@@ -1608,5 +1645,275 @@ theorem reads_own_generation {X : Exec} {nr : Nat} {val : Nat → Nat} {rf : Nat
     have s1 : X.hb (X.id g k) (X.id (g + 1) 0) :=
       Relation.TransGen.single ⟨fN, hX.id_lt _ _ z1 (by omega), Or.inr hsw⟩
     exact hf.trans (s1.trans (hb_po hX z1 hl1 (by omega)))
+
+/-! ### ABA: the pop's re-check sees the same generation
+
+A Treiber pop re-reads `head` (its CAS) while its hazard still protects
+the node. Here that is the reader's `rK` load. If it returns `n`, it read
+the same generation's publishing store as the validating load, not a
+later generation that reused the address: the generation it validated
+cannot free (so no later generation can start) until the hazard is reset,
+which happens after the re-check; and an earlier generation's publish is
+overwritten, in happens-before, by this generation's. -/
+
+/-- Generations start in order: an earlier generation's free happens
+    before a later generation's first step. -/
+theorem gen_chain (G : HPGraph X nr val rf mo sc) {g : Nat} :
+    ∀ d, g + 1 + d < nr → 0 < X.len (g + 1 + d) →
+      ∃ k, k < X.len g ∧ ctl X nr val g k = .b5 ∧ X.hb (X.id g k) (X.id (g + 1 + d) 0) := by
+  have hX := G.hX
+  intro d
+  induction d with
+  | zero =>
+    intro h1 h2
+    obtain ⟨k, kl, kst, hsw⟩ := G.handoff g (by omega) h2
+    have z : g < X.nt := by have := G.nr_le; omega
+    have z1 : g + 1 < X.nt := by have := G.nr_le; omega
+    exact ⟨k, kl, kst, Relation.TransGen.single
+      ⟨hX.id_lt _ _ z kl, hX.id_lt _ _ z1 h2, Or.inr hsw⟩⟩
+  | succ d ih =>
+    intro h1 h2
+    have hj : g + 1 + d + 1 < nr := by omega
+    obtain ⟨k', kl', kst', hsw⟩ := G.handoff (g + 1 + d) hj (by rw [show g + 1 + d + 1 = g + 1 + (d + 1) by omega]; exact h2)
+    obtain ⟨k, kl, kst, hhb⟩ := ih (by omega) (by omega)
+    have zj : g + 1 + d < X.nt := by have := G.nr_le; omega
+    have zj1 : g + 1 + (d + 1) < X.nt := by have := G.nr_le; omega
+    have k5 := (ctl_late (X := X) (val := val) (show g + 1 + d < nr by omega) k').2.2 kst'
+    have p1 : X.hb (X.id (g + 1 + d) 0) (X.id (g + 1 + d) k') := hb_po hX zj kl' (by omega)
+    have s1 : X.hb (X.id (g + 1 + d) k') (X.id (g + 1 + (d + 1)) 0) := by
+      rw [show g + 1 + (d + 1) = g + 1 + d + 1 by omega]
+      exact Relation.TransGen.single ⟨hX.id_lt _ _ zj kl', hX.id_lt _ _ (by omega) (by omega), Or.inr hsw⟩
+    exact ⟨k, kl, kst, hhb.trans (p1.trans s1)⟩
+
+/-- The ABA property: a re-check of `head` that returns `n`, made while
+    the hazard is still set, read the publishing store of the same
+    generation the validating load read. -/
+theorem aba_same_generation (G : HPGraph X nr val rf mo sc) {r : Nat} (hr : V X nr val r)
+    (hK : X.ix r + 2 < X.len (X.th r)) (hv : val (X.id (X.th r) (X.ix r + 2)) = 1) :
+    genOf X rf (X.id (X.th r) (X.ix r + 2)) = genOf X rf r := by
+  have hX := G.hX
+  have hr0 := hr
+  obtain ⟨rN, rth, rst, rv⟩ := hr
+  have ht : X.th r < X.nt := hX.th_lt r rN
+  have hk : X.ix r < X.len (X.th r) := hX.ix_lt r rN
+  have rid : X.id (X.th r) (X.ix r) = r := hX.id_th r rN
+  have cL : ctl X nr val (X.th r) (X.ix r) = .rL := rst
+  have cK : ctl X nr val (X.th r) (X.ix r + 2) = .rK := by
+    rw [ctl_succ, ctl_succ, cL]; simp only [next]; rw [rid, if_pos rv]
+  let K := X.id (X.th r) (X.ix r + 2)
+  have KN : K < X.N := hX.id_lt _ _ ht hK
+  have aK : X.acc K = some (headA false) := by
+    rw [G.acc K KN]; show accOf (X.th K) (stAt X nr val (X.id (X.th r) (X.ix r + 2))) = _
+    rw [stAt_id hX ht hK, cK]; rfl
+  obtain ⟨hrfK, g'n, g'z, g'l, B1'N⟩ := head_src G KN aK hv
+  obtain ⟨hrf, gn, gz, gl, B1N⟩ := vsrc G hr0
+  -- `K` sees generation `g'`'s publish, so that publish happens before `K`
+  have pubK : X.hb (X.id (genOf X rf K) 2) K := Relation.TransGen.single ⟨B1'N, KN, Or.inr (G.sw _ _ KN hrfK)⟩
+  have rK : X.hb r K := by
+    have := hb_po hX ht hK (show X.ix r < X.ix r + 2 by omega); rw [rid] at this; exact this
+  show genOf X rf K = genOf X rf r
+  generalize hg' : genOf X rf K = g' at hrfK g'n g'z g'l B1'N pubK
+  generalize hg : genOf X rf r = g at hrf gn gz gl B1N
+  rcases Nat.lt_trichotomy g' g with h | h | h
+  · -- an earlier generation: its publish is overwritten by `g`'s, which `K` sees
+    exfalso
+    obtain ⟨k, kl, kst, hhb⟩ := gen_chain G (g := g') (g - g' - 1) (by omega)
+      (by rw [show g' + 1 + (g - g' - 1) = g by omega]; omega)
+    rw [show g' + 1 + (g - g' - 1) = g by omega] at hhb
+    have k5 := (ctl_late (X := X) (val := val) g'n k).2.2 kst
+    have w1 : X.hb (X.id g' 2) (X.id g 2) :=
+      (hb_po hX g'z kl (show 2 < k by omega)).trans (hhb.trans (hb_po hX gz gl (by omega)))
+    have w2 : X.hb (X.id g 2) K :=
+      (Relation.TransGen.single ⟨B1N, rN, Or.inr (G.sw _ _ rN hrf)⟩).trans rK
+    have ab : X.acc (X.id g' 2) = some (headA true) := by
+      rw [G.acc _ B1'N, stAt_id hX g'z g'l, hX.th_id _ _ g'z g'l, ctlg_2 g'n]; rfl
+    have ab2 : X.acc (X.id g 2) = some (headA true) := by
+      rw [G.acc _ B1N, stAt_id hX gz gl, hX.th_id _ _ gz gl, ctlg_2 gn]; rfl
+    exact G.coh K _ _ _ _ KN hrfK ab ab2 rfl rfl rfl rfl w1 w2
+  · exact h
+  · -- a later generation: `g` must have freed first, after the hazard reset, after `K`
+    exfalso
+    obtain ⟨k, kl, kst, hhb⟩ := gen_chain G (g := g) (g' - g - 1) (by omega)
+      (by rw [show g + 1 + (g' - g - 1) = g' by omega]; omega)
+    rw [show g + 1 + (g' - g - 1) = g' by omega] at hhb
+    have k5 := (ctl_late (X := X) (val := val) gn k).2.2 kst
+    let W := X.id g (k - 1)
+    have WN : W < X.N := hX.id_lt _ _ gz (by omega)
+    have Wth : X.th W = g := hX.th_id _ _ gz (by omega)
+    have Wix : X.ix W = k - 1 := hX.ix_id _ _ gz (by omega)
+    have hW : isW X nr val W := ⟨WN, by rw [Wth]; exact gn, by rw [Wth, Wix]; omega,
+      by rw [Wth, Wix, show k - 1 + 1 = k by omega]; exact kst⟩
+    obtain ⟨lC, _, _, _, hCW⟩ := fence_lemma G hr0 hW (by rw [Wth, hg])
+    have hC : Cof X r = X.id (X.th r) (X.ix r + 3) := rfl
+    have h1 : X.hb K (Cof X r) := by rw [hC]; exact hb_po hX ht lC (by omega)
+    have h2 : X.hb W (X.id g k) := hb_po hX gz kl (by omega)
+    have h3 : X.hb (X.id g' 0) (X.id g' 2) := hb_po hX g'z g'l (by omega)
+    exact hb_irrefl hX K (h1.trans (hCW.trans (h2.trans (hhb.trans (h3.trans pubK)))))
+
+/-! ### A concrete execution: two generations at one address, one reader
+
+Thread 0 (generation 0) allocates, publishes, unlinks, fences, scans both
+hazard slots and frees; thread 1 (generation 1) reuses the memory and
+publishes again; thread 2 (a reader) validates, reads and re-checks the
+node twice, once in each generation. Events 0..7 are generation 0's,
+8..10 generation 1's, 11..22 the reader's. The fence order is: the
+reader's first fence, the reclaimer's fence, the reader's second fence. -/
+
+def cSt (e : Nat) : St :=
+  [.bA, .b0, .b1, .b2, .b3, .b4 1 false, .b4 2 false, .b5,
+   .bA, .b0, .b1,
+   .rP, .rF, .rL, .rR, .rK, .rC, .rP, .rF, .rL, .rR, .rK, .rC].getD e .b6
+
+def cTh (e : Nat) : Nat := if e < 8 then 0 else if e < 11 then 1 else 2
+
+def cX : Exec where
+  nt := 3
+  len t := if t = 0 then 8 else if t = 1 then 3 else 12
+  N := 23
+  th := cTh
+  ix e := if e < 8 then e else if e < 11 then e - 8 else e - 11
+  id t j := if t = 0 then j else if t = 1 then j + 8 else j + 11
+  acc e := accOf (cTh e) (cSt e)
+  sw a b := (a = 2 ∧ b = 13) ∨ (a = 2 ∧ b = 15) ∨ (a = 16 ∧ b = 6) ∨ (a = 7 ∧ b = 8) ∨
+    (a = 10 ∧ b = 19) ∨ (a = 10 ∧ b = 21)
+  rank e := if e < 3 then e else if e < 11 then e + 6 else if e < 17 then e - 8 else e
+
+def cVal (e : Nat) : Nat := if e = 13 ∨ e = 15 ∨ e = 19 ∨ e = 21 then 1 else 0
+def cRf (e : Nat) : Option Nat :=
+  if e = 13 ∨ e = 15 then some 2 else if e = 19 ∨ e = 21 then some 10
+  else if e = 6 then some 16 else none
+def cMo (a b : Nat) : Prop :=
+  (a = 2 ∧ b = 3) ∨ (a = 2 ∧ b = 10) ∨ (a = 3 ∧ b = 10) ∨
+  (a = 11 ∧ b = 16) ∨ (a = 11 ∧ b = 17) ∨ (a = 11 ∧ b = 22) ∨
+  (a = 16 ∧ b = 17) ∨ (a = 16 ∧ b = 22) ∨ (a = 17 ∧ b = 22)
+def cSc (a b : Nat) : Prop := (a = 12 ∧ b = 4) ∨ (a = 12 ∧ b = 18) ∨ (a = 4 ∧ b = 18)
+
+theorem twentythree {e : Nat} (h : e < 23) :
+    e = 0 ∨ e = 1 ∨ e = 2 ∨ e = 3 ∨ e = 4 ∨ e = 5 ∨ e = 6 ∨ e = 7 ∨ e = 8 ∨ e = 9 ∨ e = 10 ∨
+    e = 11 ∨ e = 12 ∨ e = 13 ∨ e = 14 ∨ e = 15 ∨ e = 16 ∨ e = 17 ∨ e = 18 ∨ e = 19 ∨ e = 20 ∨
+    e = 21 ∨ e = 22 := by
+  omega
+
+theorem cX_ok : cX.ok where
+  th_lt e h := by simp only [cX, cTh] at *; split <;> (try split) <;> omega
+  ix_lt e h := by
+    simp only [cX, cTh] at *; by_cases h0 : e < 8 <;> by_cases h1 : e < 11 <;> simp [h0, h1] <;> omega
+  id_lt t j ht hj := by
+    simp only [cX] at *; by_cases h0 : t = 0 <;> by_cases h1 : t = 1 <;> simp [h0, h1] at hj ⊢ <;> omega
+  th_id t j ht hj := by
+    simp only [cX, cTh] at *
+    by_cases h0 : t = 0 <;> by_cases h1 : t = 1 <;> simp [h0, h1] at hj ⊢ <;> (repeat' split) <;> omega
+  ix_id t j ht hj := by
+    simp only [cX] at *
+    by_cases h0 : t = 0 <;> by_cases h1 : t = 1 <;> simp [h0, h1] at hj ⊢ <;> (repeat' split) <;> omega
+  id_th e h := by
+    simp only [cX, cTh] at *; by_cases h0 : e < 8 <;> by_cases h1 : e < 11 <;> simp [h0, h1] <;> omega
+  rank_po e e' h h' hp := by
+    simp only [cX, cTh, Exec.po] at *
+    by_cases h0 : e < 8 <;> by_cases h1 : e < 11 <;> by_cases h2 : e' < 8 <;> by_cases h3 : e' < 11 <;>
+      simp [h0, h1, h2, h3] at hp ⊢ <;> (repeat' split) <;> omega
+  rank_sw e e' h := by
+    simp only [cX] at *
+    rcases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide
+
+theorem cX_st {e : Nat} (he : e < 23) : stAt cX 2 cVal e = cSt e := by
+  rcases twentythree he with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+
+theorem cX_acc (e : Nat) : cX.acc e = accOf (cX.th e) (cSt e) := rfl
+
+theorem cX_graph : HPGraph cX 2 cVal cRf cMo cSc where
+  hX := cX_ok
+  nr_pos := by decide
+  nr_le := by decide
+  handoff g hg _ := by
+    have : g = 0 := by omega
+    subst this
+    exact ⟨7, by decide, rfl, Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, rfl⟩)))⟩
+  acc e he := by rw [cX_acc, cX_st he]
+  rf_load e a he hacc hat hw := by
+    have he' : e < 23 := he
+    rw [cX_acc] at hacc
+    rcases twentythree he' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [cX, cTh, cSt, accOf, hzA, headA, dataA] at hacc <;> subst hacc <;> simp at hat hw
+    · exact Or.inl ⟨rfl, rfl⟩
+    · exact Or.inr ⟨16, hzA 2 true, rfl, by decide, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · exact Or.inr ⟨2, headA true, rfl, by decide, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · exact Or.inr ⟨2, headA true, rfl, by decide, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · exact Or.inr ⟨10, headA true, rfl, by decide, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · exact Or.inr ⟨10, headA true, rfl, by decide, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  sw e w he hrf := by
+    have he' : e < 23 := he
+    rcases twentythree he' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [cRf] at hrf <;> subst hrf <;> simp [cX]
+  mo_asym a b h := by simp only [cMo] at *; omega
+  mo_po a b x y ha hb hx hy wx wy ax ay bl ol hp := by
+    have ha' : a < 23 := ha
+    have hb' : b < 23 := hb
+    rw [cX_acc] at hx hy
+    simp only [cX, cTh, Exec.po] at hp
+    rcases twentythree ha' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [cX, cTh, cSt, accOf, hzA, headA, dataA] at hx <;> subst hx <;> simp at wx ax <;>
+    rcases twentythree hb' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [cX, cTh, cSt, accOf, hzA, headA, dataA] at hy <;> subst hy <;> simp at wy ay bl ol hp <;>
+      simp [cMo]
+  sc_total f g hf hg ff fg ne := by
+    have hf' : f < 23 := hf
+    have hg' : g < 23 := hg
+    rw [cX_st hf'] at ff; rw [cX_st hg'] at fg
+    rcases twentythree hf' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [cSt, isFence] at ff <;>
+    rcases twentythree hg' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [cSt, isFence] at fg ne <;> simp [cSc]
+  fence w f g r x y hw hf hg hr ax wx atx ay wy aty bl ol ff fg pwf hsc pgr := by
+    have hw' : w < 23 := hw
+    have hr' : r < 23 := hr
+    rw [cX_acc] at ax ay
+    simp only [cX, cTh, Exec.po] at pwf pgr
+    rcases hsc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    rcases twentythree hw' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp at pwf <;>
+      simp [cX, cTh, cSt, accOf, hzA, headA, dataA] at ax <;> subst ax <;> simp at wx atx <;>
+    rcases twentythree hr' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp at pgr <;>
+      simp [cX, cTh, cSt, accOf, hzA, headA, dataA] at ay <;> subst ay <;> simp at wy aty bl ol <;>
+      simp [cRf, cMo]
+  coh r w w' x y hr hrf hx hy yw ya bl ol h1 h2 := by
+    have r1 := rank_hb cX_ok h1
+    have r2 := rank_hb cX_ok h2
+    have w'N : w' < 23 := (hb_dom cX_ok h1).2
+    have hr' : r < 23 := hr
+    rw [cX_acc] at hx hy
+    rcases twentythree hr' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [cRf] at hrf <;> subst hrf <;>
+      simp [cX, cTh, cSt, accOf, hzA, headA, dataA] at hx <;> subst hx <;>
+    rcases twentythree w'N with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [cX, cTh, cSt, accOf, hzA, headA, dataA] at hy <;> subst hy <;> simp at yw ya bl ol <;>
+      simp [cX] at r1 r2
+
+/-- The theorems apply: the reader's first read of the node (event 14)
+    happens before generation 0's free (event 7); its second read (event
+    20) sees generation 1, whose initializing write (event 9) happens
+    before it; and its second re-check (event 21) read generation 1's
+    publish, the generation its validating load (event 19) read. -/
+example : cX.hb 14 7 :=
+  hp_read_before_free cX_graph (by decide) (by decide) (by decide) (cX_st (by decide))
+    (cX_st (by decide)) rfl
+
+example : cX.hb 9 20 :=
+  (reads_own_generation cX_graph (e := 20) (by decide) (by decide) (cX_st (by decide))).1
+
+example : genOf cX cRf 21 = genOf cX cRf 19 :=
+  aba_same_generation cX_graph (r := 19) ⟨by decide, by decide, cX_st (by decide), rfl⟩ (by decide) rfl
 
 end Storage.Reuse
