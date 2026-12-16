@@ -1,10 +1,10 @@
 # Permissions as ordinary structs
 
-- **Kind:** design
+- **Kind:** decision
 - **Status:** closed
 - **Closed by:** RFC 0080, accepted by Nikhil on 2026-12-16
 - **Blocks:** the build, after M1 lands (D14)
-- **Rules:** `perm.*` (ch08), `perm.fungible*`, `perm.root`, `fn.contract.*`,
+- **Rules:** `perm.value`, `perm.fungible`, `perm.root`, `fn.contract.fungible`,
   `core.syntax.types`, `core.syntax.steps`, `core.entry.held`,
   `core.check.take`, `core.check.put`, `core.check.step`, `core.check.bound`,
   `core.check.reserved`, `core.check.abort`, `core.check.enter.pinned`,
