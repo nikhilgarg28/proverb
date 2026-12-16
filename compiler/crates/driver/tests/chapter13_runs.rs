@@ -231,6 +231,7 @@ fn recovered_generic_execution_inputs_return_42() {
         "c1c1d0aeaba28dc6879e", // a logic match on an enum's snapshot, M1-204
         "632808454fd513df054d", // likewise, of a generic enum's snapshot
         "a581231fda30835c62b9", // likewise, reading a field of a payload's snapshot
+        "46caf624e83c1815626c", // `return match` in a loop proves the gives per arm, M1-205
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
