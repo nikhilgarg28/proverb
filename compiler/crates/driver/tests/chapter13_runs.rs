@@ -283,6 +283,8 @@ fn recovered_generic_execution_inputs_return_42() {
         "15b4aa344a514deebb0a", // a member called at an associated type by its bound, M1-606
         "25fe375916b2e1fde4c4", // a join lists a lent alias written on one path, M1-607
         "6cde084eea37f4d741e5", // a tail `if` returns from each arm while an alias lends, M1-608
+        "50b9d253b3cc4480cd3a", // a logic `if` proves by cases on its condition, M1-208
+        "6bec697c02e5eef80d52", // `prove(P) by { .. }` in a body proves P by its block, M1-209
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
