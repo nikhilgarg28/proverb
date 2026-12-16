@@ -1,0 +1,4 @@
+//~ question: Are model observers that change fields or nominal receivers rejected?
+//~ spec: types.logical.model, gen.trait.logical
+
+use std::logical::ModelOf; struct Pair { n:u32, other:u32 } struct Other { n:u32, other:u32 } logic fn bad(p:ModelOf<Pair>)->Nat { let q:ModelOf<Other>=p; q.n } //~ error[P0200]: this logical expression does not have the required type

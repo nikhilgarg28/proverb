@@ -1,0 +1,8 @@
+//~ question: Do record snapshot fields keep the source visibility?
+//~ spec: types.logical.snapshot, mod.vis
+
+// file: library/store/row.prvb
+pub struct Row { secret: bool }
+// file: library/client.prvb
+use library::store::Row;
+logic fn reveal(s: Snap<Row>) -> bool { s.secret } //~ error[P0204]: the field `secret` of `Row` is visible only in its file

@@ -1,0 +1,4 @@
+//~ question: Is an unused false logical implementation rejected?
+//~ spec: gen.trait.laws, core.sound.statement
+
+trait Bad { logic fn bad(n: Nat) -> @(n === n + 1); } struct S {} impl Bad for S { logic fn bad(n: Nat) -> @(n === n + 1) { _ } } //~ error[P0312]: no fact in scope proves what this needs

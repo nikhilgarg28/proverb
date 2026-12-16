@@ -1,0 +1,4 @@
+//~ question: Is a default called with a changed argument not assumed to decrease?
+//~ spec: gen.trait.default, logic.fn.total
+
+trait Bad { logic fn law(n:Nat)->@(n === n) { { let again=Self::law; again(n) } } } //~ error[P0300]: the compiler cannot translate a recursive logical default used as a value yet

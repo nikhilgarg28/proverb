@@ -1,0 +1,4 @@
+//~ question: Does a concrete `Self` use every visible candidate and qualify another trait, and is it rejected when `<Self` is written as `Self` and `Self as B>` is written as `Self`?
+//~ spec: gen.member.qualified, gen.trait.members
+
+trait A { logic fn value() -> Nat; logic fn choose() -> Nat; } trait B { logic fn value() -> Nat; } struct S {} impl A for S { logic fn value() -> Nat { 7 } logic fn choose() -> Nat { Self::value() } } impl B for S { logic fn value() -> Nat { 8 } } //~ error[P0219]: `S` has 2 methods named `value`

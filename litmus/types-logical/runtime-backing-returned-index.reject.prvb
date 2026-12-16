@@ -1,0 +1,5 @@
+//~ question: Does a runtime backing use a logical index it returned?
+//~ spec: types.param.logical, fn.contract.return
+
+use std::lifetime::exercise_checked_lifetime; //~ error[P0100]: the module `std::lifetime` declares no `exercise_checked_lifetime`
+        fn main() -> u32 { exercise_checked_lifetime(42) }

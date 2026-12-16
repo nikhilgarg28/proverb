@@ -1,0 +1,19 @@
+//~ question: Does a trust marker on a body keep its typed contract obligations, and is it rejected when `relay(42, true` is written as `checked(0`?
+//~ spec: trust.assume.local, fn.contract.discharge
+
+logic fn key(n: Nat) -> Nat { n }
+
+trusted "hardware wrapper" fn checked(n: u32) -> (r: u32)
+    needs(@(key(n) === key(42))) gives(@(key(r) === key(42))) { n }
+
+fn relay(n: u32, mut repeat: bool) -> (r: u32)
+    needs(@(key(n) === key(42))) gives(@(key(r) === key(42))) {
+    loop {
+        prove(key(n) === key(42));
+        let current = checked(n);
+        if repeat { repeat = false; continue; }
+        return current;
+    }
+}
+
+fn main() -> u32 { checked(0) } //~ error[P0312]: cannot prove the condition required by this call

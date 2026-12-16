@@ -1,0 +1,4 @@
+//~ question: Must runtime and logical overrides agree with the declaration (a program with `Value`, `value`, `S`)?
+//~ spec: gen.trait.default.override, gen.trait.contract.restate
+
+trait Value { fn value() -> u32 { 7 } } struct S {} impl Value for S { logic fn value() -> Nat { 8 } } //~ error[P0200]: `value` is an ordinary function in `Value`, and a logic one here

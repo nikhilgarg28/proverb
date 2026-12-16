@@ -1,0 +1,4 @@
+//~ question: Do signed models support generic proofs and keep runtime type identity (a program with `bad`) (variant 3)?
+//~ spec: types.logical.model, types.logical.snapshot.int
+
+fn bad(n:i128)->(r:i128) gives(@(r === n)) { let old=n; let mut n=n; let h: @(n === old) = _; n=-1; prove(n === old) by h; n } //~ error[P0200]: the term does not have the expected logical type

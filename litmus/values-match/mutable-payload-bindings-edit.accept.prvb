@@ -12,14 +12,14 @@ fn edit(owner: &mut Pair) {
 #[derive(!Discard)] struct Ticket { seat: u32 }
 enum Wrapped<T: ?Discard> { Full(T) }
 fn exchange<T: ?Discard>(p: &mut Wrapped<T>, incoming: T) -> (old: T)
-    gives(@(p === Wrapped<T>::Full(old)), @(final(p) === Wrapped<T>::Full(incoming))) {
+    gives(@(p === Wrapped<T>::Full(old)), @(final!(p) === Wrapped<T>::Full(incoming))) {
     match &mut p { Wrapped::Full(value) => { let old = value; value = incoming; old } }
 }
 enum Slot { Empty, Here(u32) }
 fn write_if_full(p: &mut Slot, n: u32)
     gives(@(match p {
-        Slot::Here(_) => final(p) === Slot::Here(n),
-        Slot::Empty => final(p) === Slot::Empty,
+        Slot::Here(_) => final!(p) === Slot::Here(n),
+        Slot::Empty => final!(p) === Slot::Empty,
     })) {
     match &mut p { Slot::Here(value) => { value = n; }, Slot::Empty => {} }
 }
@@ -39,3 +39,5 @@ fn main() -> u32 {
         match p { Pair::Both(a, b) if b == 7u32 => a, _ => 0 }
     } else { 0 }
 }
+
+//~ run: main() => 42

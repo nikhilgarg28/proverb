@@ -1,0 +1,14 @@
+//~ question: Does an exclusive reborrow restore its last value for typed contracts, and is it rejected when `prove(n === n);` added?
+//~ spec: fn.contract.final, values.exclusive
+
+logic fn key(n: Nat) -> Nat { n }
+
+fn change(mut n: u32) -> (r: u32) gives(@(key(r) === key(42))) {
+    {
+        let outer = &mut n;
+        let inner = &mut outer;
+        inner = 42u32; prove(n === n); //~ error[P0307]: n is held by &mut where its value is read
+    }
+    n
+}
+fn main() -> u32 { change(7) }

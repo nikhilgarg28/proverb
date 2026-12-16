@@ -1,0 +1,4 @@
+//~ question: Does a shared scope's key stay inside and its held place stay unchanged (a program with `bad`)?
+//~ spec: life.lend, values.alias.fixed
+
+fn bad() { let mut n = 0u32; using n.lend() as r { n = 1; } } //~ error[P0307]: the place is held, or is not exclusive

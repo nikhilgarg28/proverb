@@ -1,0 +1,18 @@
+//~ question: Do interleaved models and witnesses keep two receivers apart, and is it rejected when `p,q` is written as `q,p`?
+//~ spec: types.logical.model, gen.trait.logical
+
+use std::logical::ModelOf;
+trait Relation {
+    logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));
+    logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }
+}
+impl Relation for u32 {
+    logic fn rel(a: Nat, b: Nat) -> Prop { a === b }
+    logic fn keep(a: Nat, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { proof }
+}
+logic fn helper<T: Relation>(a: ModelOf<T>, proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }
+logic fn concrete(a: Nat, proof: @(u32::rel(a,a))) -> @(u32::rel(a,a)) { helper<u32>(a,proof) }
+impl Relation for u64 { logic fn rel(a: Nat,b: Nat) -> Prop { a === b } logic fn keep(a: Nat,proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { proof } }
+logic fn pair<T: Relation,U: Relation>(a: ModelOf<T>,b: ModelOf<U>,p: @(T::rel(a,a)),q: @(U::rel(b,b))) -> @(U::rel(b,b)) { U::again(b,q) }
+logic fn call(a: Nat,b: Nat,p: @(u32::rel(a,a)),q: @(u64::rel(b,b))) -> @(u64::rel(b,b)) { pair<u32,u64>(a,b,q,p) } //~ error[P0312]: this proof could not be checked against the declared result

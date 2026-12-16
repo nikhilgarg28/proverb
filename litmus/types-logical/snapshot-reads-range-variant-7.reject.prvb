@@ -1,0 +1,4 @@
+//~ question: Do explicit snapshot reads check the range of the current place (a program with `g`) (variant 7)?
+//~ spec: types.logical.snapshot.int, logic.version
+
+fn g()->u8 { let mut a:u8=7; let b:u8=7; let h=prove(snap!(a) === snap!(b)); a=42; prove(snap!(a) === snap!(b)) by h; a } //~ error[P0200]: the term does not have the expected logical type

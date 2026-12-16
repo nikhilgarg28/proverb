@@ -1,0 +1,4 @@
+//~ question: Does a required member break a cycle among defaults?
+//~ spec: gen.trait.default.override, core.check.generic-logic
+
+trait Good { logic fn first(n:Nat)->@(n === n) { Self::second(n) } logic fn second(n:Nat)->@(n === n); } struct S {} impl Good for S { logic fn second(n:Nat)->@(n === n) { _ } }

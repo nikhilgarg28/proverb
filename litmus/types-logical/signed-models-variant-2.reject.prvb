@@ -1,0 +1,4 @@
+//~ question: Do signed models support generic proofs and keep runtime type identity (a program with `bad`)?
+//~ spec: types.logical.model, types.logical.snapshot.int
+
+fn bad(n:i32)->(r:i32) gives(@(r === n)) { let h: @(n === n) = _; -1 } //~ error[P0312]: no fact in scope proves what this needs

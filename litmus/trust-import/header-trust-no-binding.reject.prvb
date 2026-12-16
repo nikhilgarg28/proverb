@@ -1,0 +1,9 @@
+//~ question: Does a trust marker on a header alone fail to supply an executable binding?
+//~ spec: trust.import, trust.base
+
+
+        use "sensor.h" { //~ error[P0908]: cannot read the C header `sensor.h`
+            trusted "calibration protocol" fn read_sensor(n: u32) -> u32;
+        }
+        fn main() -> u32 { read_sensor(42) }
+    
