@@ -1251,10 +1251,25 @@ pub(super) fn solve(
             return Some(p);
         }
     }
-    if !written.is_empty()
-        && let Some(p) = along(k, st, l, a, &written, "$rewritten:")
-    {
-        return Some(p);
+    if !written.is_empty() {
+        if let Some(p) = along(k, st, l, a, &written, "$rewritten:") {
+            return Some(p);
+        }
+        // A conjunction whose parts are compared along the rewrites one by
+        // one: rewriting the whole may leave a part ill-typed (a proof's
+        // proposition inside an equation of proofs), while that part needs
+        // no rewrite and the other does.
+        if let Some(g) = &goal
+            && let Some(("And", _, parts)) = spine(g)
+            && let [p, q] = parts.as_slice()
+        {
+            let (p, q) = ((*p).clone(), (*q).clone());
+            if let Some(hp) = solve_t(k, st, l, &p)
+                && let Some(hq) = solve_t(k, st, l, &q)
+            {
+                return Some(apps(konst("And.intro"), [p, q, hp, hq]));
+            }
+        }
     }
     // The library's `pow(2, n)` is the prelude's `pow2(n)`, which Core's
     // shifts state and `linear` computes at numerals: the goal and the
