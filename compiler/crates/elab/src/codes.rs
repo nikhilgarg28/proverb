@@ -37,10 +37,18 @@ pub const PERMISSION_ON_ONE_PATH: Code = Code(322);
 pub const NOT_EXHAUSTIVE: Code = Code(214);
 /// `logic.decide`: `decide!` of a proposition with no decider
 pub const NO_DECIDER: Code = Code(325);
+/// `core.check.generic-logic`, `logic.fn.total`: a logical definition
+/// that depends on itself through other definitions
+pub const LOGICAL_CYCLE: Code = Code(326);
 
 /// Only the Chapter 13 path emits these. Its diagnostic examples run
 /// in xtask and the CLI suite, outside the default pipeline UI tests.
-pub const CHAPTER13_ONLY: &[Code] = &[GROWING_RECURSION, UNCONSUMED_LINEAR, NO_DECIDER];
+pub const CHAPTER13_ONLY: &[Code] = &[
+    GROWING_RECURSION,
+    UNCONSUMED_LINEAR,
+    NO_DECIDER,
+    LOGICAL_CYCLE,
+];
 
 /// Every code emitted by this stage of the default pipeline.
 pub const ALL: &[Code] = &[
