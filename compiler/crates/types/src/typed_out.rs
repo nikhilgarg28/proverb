@@ -2685,11 +2685,13 @@ impl<'a> Emit<'a> {
 
     /// The variant a variant pattern names, and how many values it holds.
     fn variant_of(&mut self, p: Node<'a>, ty: Ty) -> R<(String, usize)> {
-        // Structural models have the variants of their runtime enum.
+        // Structural models and snapshots have the variants of their
+        // runtime enum (`types.logical.snapshot`).
         let carrier = match self.view.kind(ty) {
             Kind::Associated(tr, _, args) if Some(tr) == self.sigs.model_trait => {
                 self.view.list(args)[0]
             }
+            Kind::Std(Std::Snap, args) => self.view.list(args)[0],
             _ => ty,
         };
         let (Some(Def::Variant(id, v)), Kind::Adt(of, _)) =

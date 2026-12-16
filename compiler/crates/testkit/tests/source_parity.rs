@@ -2294,3 +2294,31 @@ fn a_let_pattern_on_a_borrowed_place_binds_by_borrow() {
         .unwrap_or_else(|| panic!("accepted {source}"));
     assert_eq!(error.code, "P0308", "{}", error.rendered);
 }
+
+/// A logic `match` on the snapshot of a run-time enum takes the snapshot
+/// apart by its variants (`types.logical.snapshot`, `logic.match`), and
+/// unfolding it computes the arm the variant selects.
+#[test]
+fn a_logic_match_takes_an_enum_snapshot_apart() {
+    let decl = "enum Tagged<T> { Missing, Left(T), Right(T) }\n\
+        logic fn left(s: Snap<Tagged<bool>>) -> bool { match s { Tagged::Left(flag) => flag, _ => false } }\n\
+        logic fn payload(s: Snap<Tagged<u8>>, d: Snap<u8>) -> Snap<u8> { match s { Tagged::Missing => d, Tagged::Left(n) => n, Tagged::Right(n) => n } }\n";
+    let accepted = [
+        "fn f() { let t = Tagged::Left(true); prove(left(snap!(t)) === true) by prove!(left(snap!(t)) === unfold!(left(snap!(t)))); }",
+        "fn f(b: u8) { let t = Tagged::Right(b); prove(payload(snap!(t), 0) === snap!(b)) by prove!(payload(snap!(t), 0) === unfold!(payload(snap!(t), 0))); }",
+        "fn f(flag: bool) { let before = snap!(flag); prove(before === flag); }",
+    ];
+    for body in accepted {
+        let source = format!("{decl}{body}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}\n{}", error.rendered);
+        }
+    }
+    let source = format!(
+        "{decl}fn f() {{ let t = Tagged::Right(true); prove(left(snap!(t)) === true) by prove!(left(snap!(t)) === unfold!(left(snap!(t)))); }}"
+    );
+    assert!(
+        litmus::report(&source).all().next().is_some(),
+        "the Right arm gives false: {source}"
+    );
+}
