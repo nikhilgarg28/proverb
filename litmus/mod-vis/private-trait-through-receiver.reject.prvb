@@ -1,0 +1,9 @@
+//~ question: Is reaching a private trait through its public receiver rejected?
+//~ spec: mod.vis, gen.member.qualified
+
+// file: library/definitions.prvb
+trait Hidden { logic fn secret() -> Nat; }
+pub struct S {}
+impl Hidden for S { logic fn secret() -> Nat { 7 } }
+// file: library/client.prvb
+logic fn leak() -> Nat { S::secret() } //~ error[P0204]: the method `secret` of `S` is visible only in its file

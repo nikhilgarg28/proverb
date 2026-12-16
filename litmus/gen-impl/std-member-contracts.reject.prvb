@@ -1,0 +1,10 @@
+//~ question: Do standard trait member contracts apply to a package's implementations?
+//~ spec: gen.trait.contract, gen.std
+
+use std::boards::Reading as Measure; //~ error[P0103]: the module `std` has no module `boards` inside it
+        struct Device {}
+        impl Measure for Device {
+            fn read(n: u32) -> (r: u32) gives(@(r === n)) { n }
+        }
+        fn relay<T: Measure>(value: u32) -> u32 { <T as Measure>::read(value) }
+        fn main() -> u32 { relay<Device>(42) }

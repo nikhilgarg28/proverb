@@ -1,0 +1,4 @@
+//~ question: Are runtime proof inputs checked at calls and erased (another program)?
+//~ spec: fn.contract.discharge, core.ghost
+
+fn main(p: @(42 === 42)) -> u32 { 42 }

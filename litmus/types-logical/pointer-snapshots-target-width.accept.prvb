@@ -1,0 +1,4 @@
+//~ question: Do pointer snapshots use the selected target's width?
+//~ spec: elab.target-width, types.logical.snapshot
+
+logic fn width(x: Snap<usize>) -> Snap<u64> { x }

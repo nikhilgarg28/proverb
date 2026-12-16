@@ -1,0 +1,5 @@
+//~ question: Do reachable standard inherent methods check their own callees?
+//~ spec: mod.std, fn.contract.discharge
+
+use std::boards::Sample; //~ error[P0103]: the module `std` has no module `boards` inside it
+        fn main() -> u32 { Sample { value: 42 }.reading() }

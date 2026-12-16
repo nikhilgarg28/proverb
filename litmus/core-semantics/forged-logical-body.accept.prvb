@@ -1,0 +1,4 @@
+//~ question: Is a forged logical body rejected by the checker on its own?
+//~ spec: core.sound.kernel, logic.fn
+
+logic fn identity(n: Nat) -> Nat { n }

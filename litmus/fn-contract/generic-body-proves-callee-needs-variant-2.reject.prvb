@@ -1,0 +1,14 @@
+//~ question: Must a generic body prove an ordinary callee's requirement, and is it rejected when `7` is written as `8`?
+//~ spec: fn.contract.discharge, core.check.generic
+
+logic fn key(x: Nat) -> Nat { x }
+
+fn read(x: u32) -> (r: u32)
+    needs(@(key(x) === key(7)))
+    gives(@(key(r) === key(7)))
+{
+    prove(key(x) === key(7));
+    x
+}
+
+ fn relay<T>(unused:T)->u32 { read(8) } fn main()->u32 { relay<bool>(true) } //~ error[P0312]: cannot prove the condition required by this call

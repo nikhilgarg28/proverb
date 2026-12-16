@@ -1,0 +1,16 @@
+//~ question: Are typed requirements checked at calls and available at entry?
+//~ spec: fn.contract.discharge, fn.contract
+
+logic fn key(x: Nat) -> Nat { x }
+
+fn read(x: u32) -> (r: u32)
+    needs(@(key(x) === key(7)))
+    gives(@(key(r) === key(7)))
+{
+    prove(key(x) === key(7));
+    x
+}
+
+fn main() -> u32 { read(7) }
+
+//~ run: main() => 7

@@ -1,0 +1,4 @@
+//~ question: Are unused and overridden mutual logical defaults rejected (a program with `Bad`, `first`, `second`)?
+//~ spec: core.check.generic-logic, gen.trait.default
+
+trait Bad { logic fn first(n:Nat)->@(n === n) { { let call=Self::second; call(n) } } logic fn second(n:Nat)->@(n === n) { <Self as Bad>::first(n) } } //~ error[P0300]: the compiler cannot yet check termination through these function values

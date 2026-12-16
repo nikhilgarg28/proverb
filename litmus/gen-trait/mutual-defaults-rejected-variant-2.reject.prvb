@@ -1,0 +1,4 @@
+//~ question: Are unused and overridden mutual logical defaults rejected (a program with `Values`)?
+//~ spec: core.check.generic-logic, gen.trait.default
+
+trait Values { logic fn first(n:Nat)->Nat { let unused=Self::second; n } logic fn second(n:Nat)->Nat { let unused=Self::first; n } } //~ error[P0300]: the compiler cannot yet check termination through these function values

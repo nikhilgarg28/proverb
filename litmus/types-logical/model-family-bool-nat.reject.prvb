@@ -1,0 +1,13 @@
+//~ question: Is a model call that mixes up `bool` and `Nat` rejected?
+//~ spec: types.logical.model, logic.eq
+
+use std::logical::ModelOf;
+trait ModelIdentity {
+    logic fn identity(value: ModelOf<Self>) -> ModelOf<Self>;
+    logic fn forward(value: ModelOf<Self>) -> ModelOf<Self> { Self::identity(value) }
+}
+impl ModelIdentity for u32 { logic fn identity(value: Nat) -> Nat { value } }
+impl ModelIdentity for bool { logic fn identity(value: bool) -> bool { value } }
+logic fn helper<T: ModelIdentity>(value: ModelOf<T>) -> ModelOf<T> { T::forward(value) }
+logic fn natural(value: Nat) -> Nat { helper<u32>(value) }
+logic fn boolean(value: bool) -> bool { helper<u32>(value) } //~ error[P0200]: expected `bool`, found `Nat`

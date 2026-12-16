@@ -1,0 +1,4 @@
+//~ question: Do member contracts keep entry boundaries and operators (`), @(same<ModelOf<Self>>(x,r)` written as `&& x === r` and `same<Nat>(x,r)` written as `x == r`)?
+//~ spec: gen.trait.contract.restate, fn.contract
+
+use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b } trait Identity { fn identity(x: Self) -> (r: Self) gives(@(same<ModelOf<Self>>(x,r) && x === r)); } impl Identity for u32 { fn identity(x: u32) -> (r: u32) gives(@(same<Nat>(x,r) && x == r)) { x } } //~ error[P0200]: the guarantee does not match the trait declaration

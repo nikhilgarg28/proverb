@@ -1,0 +1,4 @@
+//~ question: Do explicit snapshot reads check the range of the current place (a program with `mirror`)?
+//~ spec: types.logical.snapshot.int, logic.version
+
+fn mirror(x:bool)->(r:bool) gives(@(snap!(r) === snap!(x))) { !x } //~ error[P0312]: no fact in scope proves what this needs

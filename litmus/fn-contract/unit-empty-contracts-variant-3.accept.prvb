@@ -1,0 +1,4 @@
+//~ question: Do unit and empty contracts check every erased expression (a program with `same`, `arbitrary`, `f`) (variant 3)?
+//~ spec: fn.contract.unit, core.ghost
+
+logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn arbitrary(x: u32) -> u32 { x } fn f(x: u32) { let y = arbitrary(x); let h = prove!(same(y,y) === unfold!(same(y,y))); rewrite same(y,y) => (y === y) using h; prove(same(y,y)); }

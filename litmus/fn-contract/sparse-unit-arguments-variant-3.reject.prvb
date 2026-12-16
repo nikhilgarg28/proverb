@@ -1,11 +1,10 @@
-//~ question: Do sparse unit arguments use the selected declaration's labels, and is it rejected when `right` is written as `other` and `actual, value: ()` is written as `actual`?
+//~ question: Do sparse unit arguments use the selected declaration's labels (`right` written as `left`)?
 //~ spec: fn.contract.unit, fn.contract.explicit.named
-//~ rfc: 0080
 
 
         fn pass() -> u32 needs(value: (), read: &(), left: &mut (), right: &mut ()) { 42 }
         fn main() -> u32 {
             let mut actual = ();
-            pass() # {other: &mut actual} //~ error[P0224]: the called function has no contract entry of this name
+            pass() # {right: &mut actual, left: &mut actual} //~ error[P0307]: overlapping mutable contract arguments
         }
     

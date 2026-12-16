@@ -1,0 +1,11 @@
+//~ question: Is a forged witness in serialized core rejected?
+//~ spec: core.sound.kernel, core.check.impl
+
+trait Truth {
+    logic fn law(n: Nat) -> @(n === n);
+    logic fn again(n: Nat) -> @(n === n) { Self::law(n) }
+}
+struct S {}
+impl Truth for S { logic fn law(n: Nat) -> @(n === n) { _ } }
+logic fn check<T: Truth>(n: Nat) -> @(n === n) { T::again(n) }
+logic fn concrete(n: Nat) -> @(n === n) { check<S>(n) }
