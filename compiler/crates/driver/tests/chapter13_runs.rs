@@ -226,6 +226,8 @@ fn recovered_generic_execution_inputs_return_42() {
         "61ac92ccb1378a8e4bfe", // a trait law called through a bound, M1-603
         "99cff356d57b716dca24", // likewise, its fact meets a call's requirement
         "6cb6cc1215386998dfcf", // an impl method renames its own type parameter, M1-604
+        "f9a1bf19a9f05129f6de", // a match on a place through deref(), M1-203
+        "c4475a0c6158dea82f2b", // likewise, through two fields
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();

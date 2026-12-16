@@ -2807,7 +2807,8 @@ impl<'a> Emit<'a> {
                 .children()
                 .find(|c| !c.is_token())
                 .is_some_and(|inner| self.place_expr(inner)),
-            _ => false,
+            // an accessor's result is a place (`fn.accessor`)
+            _ => self.accessor_call(n),
         }
     }
 
