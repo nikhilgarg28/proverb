@@ -168,7 +168,6 @@ fn chapter13_single_file_acceptances() {
 /// Preserve every module and run the full source checker in process.
 #[test]
 fn chapter13_multi_file_acceptances() {
-    let mut gaps = Vec::new();
     let mut count = 0;
     let mut failures = Vec::new();
     for path in litmus::accepted() {
@@ -179,37 +178,38 @@ fn chapter13_multi_file_acceptances() {
         count += 1;
         let name = litmus::name(&path);
         let report = litmus::report(&text);
-        // Two frozen positives fail overflow checking. Count them as
-        // gaps and pin the reason against the original source (M1-05).
-        let offset = match name.as_str() {
-            "name-binding/module-and-member.accept.prvb" => Some(3),
-            "name-binding/module-value-coexist.accept.prvb" => Some(2),
-            _ => None,
-        };
-        if let Some(line) = offset {
-            let errors = report.all().collect::<Vec<_>>();
-            assert_eq!(errors.len(), 1, "{name}");
-            assert_eq!(errors[0].code, "P0312", "{name}");
-            assert!(errors[0].message.contains("pow2(32)"), "{name}");
-            let main = litmus::file_starts(&text).last().unwrap().1;
-            assert_eq!(errors[0].line, Some(main + line), "{name}");
-            gaps.push(name);
-            continue;
-        }
         for error in report.all() {
             failures.push(format!("{name}: {}", error.rendered));
         }
     }
-    gaps.sort();
-    assert_eq!(
-        gaps,
-        [
-            "name-binding/module-and-member.accept.prvb",
-            "name-binding/module-value-coexist.accept.prvb"
-        ]
-    );
     assert!(count >= 11, "missing multi-file positives");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Two name-binding positives added two `u32` results with no contract,
+/// which overflow checking rejects; the examples now compare instead
+/// (M1-139). The original sources still reject, at the `+`.
+#[test]
+fn unproved_sums_in_the_original_name_binding_examples_reject() {
+    let originals = [
+        (
+            "// file: dep/math/f.prvb\npub fn one() -> u32 { 1 }\n// file: app/main.prvb\nuse dep::math as m;\nuse dep::math::{one};\nfn f() -> u32 { m::one() + one() }\n",
+            3,
+        ),
+        (
+            "// file: app/io/f.prvb\npub(pkg) fn flush() -> u32 { 0 }\n// file: app/main.prvb\nuse app::io;\nfn f() -> u32 { let io = 7u32; io::flush() + io }\n",
+            2,
+        ),
+    ];
+    for (text, line) in originals {
+        let report = litmus::report(text);
+        let errors = report.all().collect::<Vec<_>>();
+        assert_eq!(errors.len(), 1, "{text}");
+        assert_eq!(errors[0].code, "P0312", "{text}");
+        assert!(errors[0].message.contains("pow2(32)"), "{text}");
+        let main = litmus::file_starts(text).last().unwrap().1;
+        assert_eq!(errors[0].line, Some(main + line), "{text}");
+    }
 }
 
 /// A proof `linear` does not find says why it stopped
