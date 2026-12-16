@@ -2294,6 +2294,63 @@ fn joins_keep_the_value_every_arrival_leaves() {
     );
 }
 
+/// A join keeps a field every arrival leaves one value, and a match that
+/// rebuilds its scrutinee in every arm keeps that its value is the
+/// scrutinee, read through each arm's own fact (`elab.join.common`,
+/// owner decisions of 2026-12-16, M1-504 and M1-505).
+#[test]
+fn joins_keep_unchanged_fields_and_rebuilt_scrutinees() {
+    let kept = [
+        // 3cf25a: the branches write `first`, and leave `keep` as it was
+        "struct Pair { first: u32, keep: u32 }
+         fn f(p: &mut Pair, flag: bool) gives(@(model!(final!(p)).keep === model!(p).keep)) {
+             if flag { p.first = 1u32; } else { p.first = 2u32; }
+         }",
+        // 8ad4bc: every arm rebuilds the scrutinee it matched
+        "enum Choice { Empty, One(u32), Other(u32) }
+         fn r(x: Choice) -> (r: Choice) gives(@(x === r)) {
+             let y = match x {
+                 Choice::Empty => Choice::Empty,
+                 Choice::One(n) => Choice::One(n),
+                 Choice::Other(n) => Choice::Other(n),
+             };
+             y
+         }",
+        // the same at a type parameter's enum
+        "enum Maybe<T> { Nothing, Value(T) }
+         fn r<T: Copy>(x: Maybe<T>) -> (r: Maybe<T>) gives(@(x === r)) {
+             let y = match x { Maybe::Nothing => Maybe::Nothing, Maybe::Value(n) => Maybe::Value(n) };
+             y
+         }",
+    ];
+    for source in kept {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+    // The branches leave `first` different values.
+    expect_source_error(
+        "struct Pair { first: u32, keep: u32 }
+         fn f(p: &mut Pair, flag: bool) gives(@(model!(final!(p)).first === model!(p).first)) {
+             if flag { p.first = 1u32; } else { p.first = 2u32; }
+         }",
+        "P0312",
+    );
+    // One arm builds another variant than it matched.
+    expect_source_error(
+        "enum Choice { Empty, One(u32), Other(u32) }
+         fn r(x: Choice) -> (r: Choice) gives(@(x === r)) {
+             let y = match x {
+                 Choice::Empty => Choice::Empty,
+                 Choice::One(n) => Choice::Other(n),
+                 Choice::Other(n) => Choice::Other(n),
+             };
+             y
+         }",
+        "P0312",
+    );
+}
+
 /// The place an accessor yields is a place: a field of it is borrowed and
 /// matched, and the accessor's hold lasts for the whole match, released
 /// before each exit from its arms (`elab.accessor-extent`, M1-203).
