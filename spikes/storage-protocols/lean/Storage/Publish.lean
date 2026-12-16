@@ -132,12 +132,12 @@ def pubMsg (_loc v : Nat) (d : Mem) : Prop := v = 0 ∨ d = only v .frozen
 @[simp] theorem fun_empty (k : Nat) : (empty : Mem) k = NS.none := rfl
 theorem fun_valid (x : Mem) : Charter.valid x ↔ ∀ k, Charter.valid (x k) := Iff.rfl
 
-theorem pub_ok : pubProg.ok pubPerm pubInv pubMsg where
+theorem pub_ok : pubProg.ok pubPerm pubInv pubMsg (fun _ _ _ => True) where
   start t := by
     simp only [pubProg]; split
     · intro k hk; simp; omega
     · intro k; simp
-  step s v x i hc hinv hm he := by
+  step s v x i hc hinv _ hm he := by
     have i0 : i = empty := he rfl
     subst i0
     obtain ⟨a, j⟩ := s
@@ -187,7 +187,7 @@ theorem pub_ok : pubProg.ok pubPerm pubInv pubMsg where
       | 3 => simp [pubProg, pubOp] at hw
       | 4 => simp [pubProg, pubOp] at hw
       | a + 6 => simp [pubProg, pubOp] at hw
-  copy_step s v x d hc hinv hm := by
+  copy_step s v x d hc hinv _ hm := by
     obtain ⟨a, j⟩ := s
     simp only [pubProg, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hc
     obtain ⟨rfl, hv⟩ := hc
@@ -203,6 +203,8 @@ theorem pub_ok : pubProg.ok pubPerm pubInv pubMsg where
       show valid (join (join (join x (pubProg.pers d)) empty) f)
       rw [Charter.unit]; exact hv'
     · intro hw; simp [pubProg, pubOp] at hw
+  rec_step _ _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
+  rec_copy _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
   copy_op s v hc := by
     obtain ⟨a, j⟩ := s
     simp only [pubProg, Bool.and_eq_true, beq_iff_eq] at hc
@@ -265,6 +267,6 @@ theorem pub_drf (X : Exec) (val src : Nat → Nat) (mo : Nat → Nat → Prop)
     (e1 e2 : Nat) (h1 : e1 < X.N) (h2 : e2 < X.N) (hth : X.th e1 ≠ X.th e2)
     (a1 a2 : Access) (ha1 : X.acc e1 = some a1) (ha2 : X.acc e2 = some a2)
     (hc : conflict a1 a2) : X.hb e1 e2 ∨ X.hb e2 e1 :=
-  protocol_drf G pub_ok (pub_init _) e1 e2 h1 h2 hth a1 a2 ha1 ha2 hc
+  protocol_drf G pub_ok vr_true (pub_init _) e1 e2 h1 h2 hth a1 a2 ha1 ha2 hc
 
 end Storage.Graph

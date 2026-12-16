@@ -96,17 +96,26 @@ structure Perm (R : Type) [Charter R] where
   perm : R → Access → Prop
   separate : ∀ x y a b, valid (join x y) → perm x a → perm y b → ¬ conflict a b
 
-structure Flow.ok {R : Type} [Charter R] (X : Exec) (P : Perm R) (Φ : Flow R) : Prop where
+/-- One event's exchange: what it held before, plus the messages it
+    withdraws and the persistent parts it copies, become what it holds
+    after plus what it deposits, against every frame. -/
+def Flow.exchAt {R : Type} [Charter R] (X : Exec) (Φ : Flow R) (e : Nat) : Prop :=
+  ∀ f, valid (join (join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep)) (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w)))) f) →
+    valid (join (join (Φ.post e) (Φ.dep e)) f)
+
+/-- The bookkeeping facts of a flow, apart from each event's exchange. -/
+structure Flow.wf {R : Type} [Charter R] (X : Exec) (Φ : Flow R) : Prop where
   wd_nodup : ∀ e, (Φ.wd e).Nodup
   wd_hb : ∀ e w, e < X.N → w ∈ Φ.wd e → X.hb w e
   wd_once : ∀ e e' w, e < X.N → e' < X.N → w ∈ Φ.wd e → w ∈ Φ.wd e' → e = e'
   pers_idem : ∀ a, join (Φ.pers a) (Φ.pers a) = Φ.pers a
   pers_core : ∀ a, join (Φ.pers a) a = a
   cp_hb : ∀ e w, e < X.N → w ∈ Φ.cp e → X.hb w e
-  exch : ∀ e, e < X.N → ∀ f,
-    valid (join (join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep)) (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w)))) f) →
-      valid (join (join (Φ.post e) (Φ.dep e)) f)
   init_valid : valid (big (List.range X.nt) Φ.init)
+
+structure Flow.ok {R : Type} [Charter R] (X : Exec) (P : Perm R) (Φ : Flow R) : Prop
+    extends Flow.wf X Φ where
+  exch : ∀ e, e < X.N → Φ.exchAt X e
   permits : ∀ e a, e < X.N → X.acc e = some a → P.perm (Φ.pre X e) a
 
 /-! ### Happens-before facts -/
@@ -235,19 +244,12 @@ theorem exists_max (l : List Nat) (key : Nat → Nat) (hne : l ≠ []) :
           · subst e; exact Nat.le_refl _
           · exact Nat.le_of_lt (Nat.lt_of_le_of_lt (hm u e) (Nat.lt_of_not_le hk))⟩
 
-variable {X} {P : Perm R} {Φ} (hX : X.ok) (hΦ : Φ.ok X P)
+variable {X} {Φ} (hX : X.ok) (hΦ : Φ.wf X)
 include hX hΦ
 
-/-- Every downward-closed cut is valid: the Stakes held at its frontier
-    plus the deposits not yet withdrawn always combine validly. -/
-theorem cut_valid : ∀ n c, csize X c = n → Closed X c → valid (total X Φ c) := by
-  intro n
-  induction n using Nat.strongRecOn with
-  | ind n ih =>
-  intro c hn hc
-  by_cases hz : n = 0
-  · -- the empty cut
-    subst hz
+/-- The empty cut's total is the threads' initial holdings. -/
+theorem total_empty (c : Nat → Nat) (hc : Closed X c) (hn : csize X c = 0) :
+    total X Φ c = big (List.range X.nt) Φ.init := by
     have z := sum_zero hn
     have hz' : ∀ t, c t = 0 := fun t => by
       by_cases ht : t < X.nt
@@ -260,12 +262,20 @@ theorem cut_valid : ∀ n c, csize X c = n → Closed X c → valid (total X Φ 
     have h3 : big (List.range X.N) (sent X Φ c) = big (List.range X.N) (fun _ => (empty : R)) :=
       big_congr _ _ _ (fun w _ => by simp [sent, inCut, hz'])
     unfold total; rw [h1, h2, h3, big_empty, unit, unit]
-    exact hΦ.init_valid
-  · -- remove the frontier event of greatest rank
+
+/-- A non-empty cut is a smaller cut plus its frontier event of greatest
+    rank `e`, and the two totals differ exactly by `e`'s exchange: the
+    smaller one is what `e` consumes plus a remainder `G`, this one is
+    what `e` produces plus the same `G`. -/
+theorem cut_step (c : Nat → Nat) (hc : Closed X c) (hz : csize X c ≠ 0) :
+    ∃ e c' G, inCut X c e ∧ (∀ x, inCut X c' x ↔ inCut X c x ∧ x ≠ e) ∧ Closed X c' ∧
+      csize X c' < csize X c ∧ (∀ x, inCut X c x → ¬ X.hb e x) ∧
+      total X Φ c' = join (join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep))
+        (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w)))) G ∧
+      total X Φ c = join (join (Φ.post e) (Φ.dep e)) G := by
     have hne : ((List.range X.nt).filter (fun t => decide (0 < c t))) ≠ [] := by
       intro h
       apply hz
-      rw [← hn]
       unfold csize
       have : ∀ t ∈ List.range X.nt, c t = 0 := by
         intro t ht
@@ -330,11 +340,9 @@ theorem cut_valid : ∀ n c, csize X c = n → Closed X c → valid (total X Φ 
         refine (inCut' x').mpr ⟨hc.down x x' hs hx1, fun h => ?_⟩
         subst h
         exact noAfter x hx1 (Relation.TransGen.single hs)
-    have hlt : csize X c' < n := by
-      rw [← hn]
-      exact sum_lt (List.mem_range.mpr htn) (List.nodup_range) (by simp [c']; omega)
+    have hlt : csize X c' < csize X c :=
+      sum_lt (List.mem_range.mpr htn) (List.nodup_range) (by simp [c']; omega)
         (fun u _ hu => by simp [c', hu])
-    have IH := ih _ hlt c' rfl hc'
     -- the threads' part
     have pre_e : Φ.pre X e = hold X Φ c' t := by
       simp only [Flow.pre, hold, c', ite_true, hthe, hixe]
@@ -460,27 +468,35 @@ theorem cut_valid : ∀ n c, csize X c = n → Closed X c → valid (total X Φ 
         simp only [sent]; split
         · exact hΦ.pers_idem _
         · exact unit _
-    -- the exchange at e takes the smaller cut's total to this one's
     let F := join R1 (big (List.range X.N) B)
     let S' := big (List.range X.N) (sent X Φ c')
-    have v' : valid (join (join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep))
-        (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w)))) (join F S')) := by
-      unfold total at IH
-      rw [th', ev', interchange, ← absorb] at IH
-      have : join (join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep)) (join R1 (big (List.range X.N) B)))
-          (join (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w))) S') =
-          join (join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep)) (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w))))
-            (join F S') := by
+    refine ⟨e, c', join F S', eIn, inCut', hc', hlt, noAfter, ?_, ?_⟩
+    · unfold total
+      rw [th', ev']
+      conv => lhs; rw [← absorb]
+      simp only [F, S']; ac_rfl
+    · unfold total
+      rw [th, ev, Ssum]
+      have e1 : join (join (join (Φ.post e) R1) (join (Φ.dep e) (big (List.range X.N) B)))
+          (join (Φ.pers (Φ.dep e)) S') = join (join (Φ.post e) (join (Φ.pers (Φ.dep e)) (Φ.dep e))) (join F S') := by
         simp only [F]; ac_rfl
-      rw [← this]; exact IH
-    have v := hΦ.exch e heN _ v'
-    unfold total
-    rw [th, ev, Ssum]
-    have e1 : join (join (join (Φ.post e) R1) (join (Φ.dep e) (big (List.range X.N) B)))
-        (join (Φ.pers (Φ.dep e)) S') = join (join (Φ.post e) (join (Φ.pers (Φ.dep e)) (Φ.dep e))) (join F S') := by
-      simp only [F]; ac_rfl
-    rw [e1, hΦ.pers_core]
-    exact v
+      rw [e1, hΦ.pers_core]
+
+/-- Every downward-closed cut whose events all make valid exchanges is
+    valid: the Stakes held at its frontier plus the deposits not yet
+    withdrawn always combine validly. -/
+theorem cut_valid : ∀ n c, csize X c = n → Closed X c →
+    (∀ e, inCut X c e → Φ.exchAt X e) → valid (total X Φ c) := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+  intro c hn hc hgood
+  by_cases hz : n = 0
+  · subst hz; rw [total_empty hX hΦ c hc hn]; exact hΦ.init_valid
+  · obtain ⟨e, c', G, eIn, inCut', hc', hlt, _, h', h⟩ := cut_step hX hΦ c hc (by omega)
+    have IH := ih _ (by omega) c' rfl hc' (fun x hx => hgood x ((inCut' x).mp hx).1)
+    rw [h'] at IH
+    rw [h]; exact hgood e eIn _ IH
 
 end Cuts
 
@@ -518,12 +534,11 @@ theorem prefix_count (L : Nat) (p : Nat → Bool)
       · simp only [Bool.false_eq_true, ite_false, Nat.add_zero]
         exact ih' j (by omega)
 
-/-- Data-race freedom from Stakes, in any execution graph whose
-    happens-before is acyclic. -/
-theorem drf {R : Type} [Charter R] (X : Exec) (hX : X.ok) (P : Perm R) (Φ : Flow R) (hΦ : Φ.ok X P)
-    (e1 e2 : Nat) (h1 : e1 < X.N) (h2 : e2 < X.N) (hth : X.th e1 ≠ X.th e2)
-    (a1 a2 : Access) (ha1 : X.acc e1 = some a1) (ha2 : X.acc e2 = some a2)
-    (n12 : ¬ X.hb e1 e2) (n21 : ¬ X.hb e2 e1) : ¬ conflict a1 a2 := by
+/-- The cut of everything that happens before `e1` or `e2`; each of
+    them sits on its frontier unless it happens before the other. -/
+theorem below_cut (X : Exec) (hX : X.ok) (e1 e2 : Nat) (h1 : e1 < X.N) (h2 : e2 < X.N) :
+    ∃ c, Closed X c ∧ (∀ x, x < X.N → (inCut X c x ↔ (x < X.N ∧ (X.hb x e1 ∨ X.hb x e2)))) ∧
+      (¬ X.hb e1 e2 → c (X.th e1) = X.ix e1) ∧ (¬ X.hb e2 e1 → c (X.th e2) = X.ix e2) := by
   -- the cut: everything that happens before e1 or e2
   let Q : Nat → Prop := fun x => x < X.N ∧ (X.hb x e1 ∨ X.hb x e2)
   let c : Nat → Nat := fun t =>
@@ -602,12 +617,26 @@ theorem drf {R : Type} [Charter R] (X : Exec) (hX : X.ok) (P : Perm R) (Φ : Flo
       have hcl : c (X.th e) < X.len (X.th e) := by omega
       have := (chr _ hcl).mpr hlt
       exact Nat.lt_irrefl _ ((pfx _ ht _ hcl).mp this)
-  have f1 := frontier e1 h1 (Or.inl rfl) (hb_irrefl hX e1) n12
-  have f2 := frontier e2 h2 (Or.inr rfl) n21 (hb_irrefl hX e2)
+  exact ⟨c, hc, fun x hx => (cutQ x hx), fun n12 => frontier e1 h1 (Or.inl rfl) (hb_irrefl hX e1) n12,
+    fun n21 => frontier e2 h2 (Or.inr rfl) n21 (hb_irrefl hX e2)⟩
+
+/-- Data-race freedom from Stakes, in any execution graph whose
+    happens-before is acyclic. Only the events that happen before the
+    pair need valid exchanges, and only the pair's own accesses need
+    to be permitted: this is what lets a proof by induction along
+    happens-before use race freedom for the part already justified. -/
+theorem drf_on {R : Type} [Charter R] (X : Exec) (hX : X.ok) (P : Perm R) (Φ : Flow R) (hΦ : Φ.wf X)
+    (e1 e2 : Nat) (h1 : e1 < X.N) (h2 : e2 < X.N) (hth : X.th e1 ≠ X.th e2)
+    (hgood : ∀ e, e < X.N → (X.hb e e1 ∨ X.hb e e2) → Φ.exchAt X e)
+    (a1 a2 : Access) (p1 : P.perm (Φ.pre X e1) a1) (p2 : P.perm (Φ.pre X e2) a2)
+    (n12 : ¬ X.hb e1 e2) (n21 : ¬ X.hb e2 e1) : ¬ conflict a1 a2 := by
+  obtain ⟨c, hc, cutQ, fr1, fr2⟩ := below_cut X hX e1 e2 h1 h2
+  have f1 := fr1 n12
+  have f2 := fr2 n21
   have hold1 : hold X Φ c (X.th e1) = Φ.pre X e1 := by simp only [hold, Flow.pre, f1]
   have hold2 : hold X Φ c (X.th e2) = Φ.pre X e2 := by simp only [hold, Flow.pre, f2]
   -- the cut's total contains both threads' holdings, so they are compatible
-  have V := cut_valid hX hΦ _ c rfl hc
+  have V := cut_valid hX hΦ _ c rfl hc (fun x hx => hgood x hx.1 ((cutQ x hx.1).mp hx).2)
   unfold total at V
   have VT := valid_part _ _ (valid_part _ _ V)
   have m1 : X.th e1 ∈ List.range X.nt := List.mem_range.mpr (hX.th_lt e1 h1)
@@ -615,6 +644,15 @@ theorem drf {R : Type} [Charter R] (X : Exec) (hX : X.ok) (P : Perm R) (Φ : Flo
     (List.mem_erase_of_ne hth.symm).mpr (List.mem_range.mpr (hX.th_lt e2 h2))
   rw [big_erase _ _ _ m1 List.nodup_range,
       big_erase _ _ _ m2 (List.nodup_range.erase _), hold1, hold2, ← assoc] at VT
-  exact P.separate _ _ a1 a2 (valid_part _ _ VT) (hΦ.permits e1 a1 h1 ha1) (hΦ.permits e2 a2 h2 ha2)
+  exact P.separate _ _ a1 a2 (valid_part _ _ VT) p1 p2
+
+/-- Data-race freedom from Stakes, in any execution graph whose
+    happens-before is acyclic. -/
+theorem drf {R : Type} [Charter R] (X : Exec) (hX : X.ok) (P : Perm R) (Φ : Flow R) (hΦ : Φ.ok X P)
+    (e1 e2 : Nat) (h1 : e1 < X.N) (h2 : e2 < X.N) (hth : X.th e1 ≠ X.th e2)
+    (a1 a2 : Access) (ha1 : X.acc e1 = some a1) (ha2 : X.acc e2 = some a2)
+    (n12 : ¬ X.hb e1 e2) (n21 : ¬ X.hb e2 e1) : ¬ conflict a1 a2 :=
+  drf_on X hX P Φ hΦ.towf e1 e2 h1 h2 hth (fun e he _ => hΦ.exch e he) a1 a2
+    (hΦ.permits e1 a1 h1 ha1) (hΦ.permits e2 a2 h2 ha2) n12 n21
 
 end Storage.Graph

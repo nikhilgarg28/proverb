@@ -121,10 +121,10 @@ def lockInv : Nat → Cnt 1 → Prop
 /-- What a write of `v` to the flag deposits: the data's share iff `v = 0`. -/
 def lockMsg (_loc v : Nat) (d : Cnt 1) : Prop := if v = 0 then d.n = 1 else d.n = 0
 
-theorem lock_ok : lockProg.ok (cntPerm 1) lockInv lockMsg where
+theorem lock_ok : lockProg.ok (cntPerm 1) lockInv lockMsg (fun _ _ _ => True) where
   start t := by
     simp only [lockProg]; split <;> simp [lockInv]
-  step s v x i _ hinv hm he := by
+  step s v x i _ hinv _ hm he := by
     refine ⟨?_, ?_, ?_⟩
     · match s, hinv with
       | 0, hinv =>
@@ -167,6 +167,8 @@ theorem lock_ok : lockProg.ok (cntPerm 1) lockInv lockMsg where
         simp only [lockProg, lockOp] at hw
         split at hw <;> simp_all [idle, relStore, lockProg, lockOp, lockMsg, lockInv]
   copy_step _ _ _ _ h := by simp [lockProg] at h
+  rec_step _ _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
+  rec_copy _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
   copy_op _ _ h := by simp [lockProg] at h
   copy_rel _ _ h := by simp [lockProg] at h
   pers_idem _ := Charter.unit _
@@ -216,7 +218,7 @@ theorem lock_drf (X : Exec) (val src : Nat → Nat) (mo : Nat → Nat → Prop)
     (e1 e2 : Nat) (h1 : e1 < X.N) (h2 : e2 < X.N) (hth : X.th e1 ≠ X.th e2)
     (a1 a2 : Access) (ha1 : X.acc e1 = some a1) (ha2 : X.acc e2 = some a2)
     (hc : conflict a1 a2) : X.hb e1 e2 ∨ X.hb e2 e1 :=
-  protocol_drf G lock_ok (lock_init _) e1 e2 h1 h2 hth a1 a2 ha1 ha2 hc
+  protocol_drf G lock_ok vr_true (lock_init _) e1 e2 h1 h2 hth a1 a2 ha1 ha2 hc
 
 /-! ### Arc
 
@@ -261,10 +263,10 @@ def arcInv (N : Nat) : Nat → Cnt N → Prop
 def arcMsg (N : Nat) (_loc v : Nat) (d : Cnt N) : Prop :=
   if v = 0 then True else v ≤ N ∧ d.n = N - v
 
-theorem arc_ok (N : Nat) : (arcProg N).ok (cntPerm N) (arcInv N) (arcMsg N) where
+theorem arc_ok (N : Nat) : (arcProg N).ok (cntPerm N) (arcInv N) (arcMsg N) (fun _ _ _ => True) where
   start t := by
     simp only [arcProg]; split <;> simp [arcInv]
-  step s v x i _ hinv hm he := by
+  step s v x i _ hinv _ hm he := by
     have hm1 : s = 1 → arcMsg N 1 v i := fun h => by
       subst h; have := hm (by simp [arcProg]); simpa [arcProg, arcOp] using this
     have i0 : s ≠ 1 → i = empty := fun h => he (by simp [arcProg, h])
@@ -319,6 +321,8 @@ theorem arc_ok (N : Nat) : (arcProg N).ok (cntPerm N) (arcInv N) (arcMsg N) wher
         simp only [arcProg, arcOp] at hw
         split at hw <;> simp_all [idle, relStore, plain, arcProg, arcOp, arcMsg, arcInv]
   copy_step _ _ _ _ h := by simp [arcProg] at h
+  rec_step _ _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
+  rec_copy _ _ _ _ _ _ _ _ := Prog.recOK_none rfl _ _ _ _
   copy_op _ _ h := by simp [arcProg] at h
   copy_rel _ _ h := by simp [arcProg] at h
   pers_idem _ := Charter.unit _
@@ -368,7 +372,7 @@ theorem arc_drf (N : Nat) (X : Exec) (val src : Nat → Nat) (mo : Nat → Nat �
     (e1 e2 : Nat) (h1 : e1 < X.N) (h2 : e2 < X.N) (hth : X.th e1 ≠ X.th e2)
     (a1 a2 : Access) (ha1 : X.acc e1 = some a1) (ha2 : X.acc e2 = some a2)
     (hc : conflict a1 a2) : X.hb e1 e2 ∨ X.hb e2 e1 :=
-  protocol_drf G (arc_ok N) (arc_init N _ hn) e1 e2 h1 h2 hth a1 a2 ha1 ha2 hc
+  protocol_drf G (arc_ok N) vr_true (arc_init N _ hn) e1 e2 h1 h2 hth a1 a2 ha1 ha2 hc
 
 /-! ### The graph assumptions are satisfiable
 
