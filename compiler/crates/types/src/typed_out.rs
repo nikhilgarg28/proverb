@@ -3070,6 +3070,18 @@ impl<'a> Emit<'a> {
         if self.logic && !matches!(n.kind(), K::MatchExpr | K::IfExpr | K::Block) {
             return self.term(n);
         }
+        // a numeral or arithmetic of a mathematical number type (`Nat`,
+        // `Int`) has no run-time form: it is a term, as in logic
+        // (`logic.classify`)
+        if matches!(n.kind(), K::Lit | K::BinExpr | K::PrefixExpr | K::ParenExpr)
+            && self
+                .body
+                .exprs
+                .get(&n.index())
+                .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Nat | Kind::LogicInt))
+        {
+            return self.term(n);
+        }
         if n.kind() == K::WithPerms {
             return self.with_givens(n);
         }
