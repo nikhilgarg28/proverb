@@ -35,7 +35,17 @@ impl<k: Lifetime> Corp for StackArena<k> { /* as Arena<k> in arena.prvb */ .. }
 pub struct Books<k: Lifetime> { share: Share<StackArena<k>> }
 impl<k: Lifetime> Fungible for Books<k> { .. }
 
-impl<const N: usize> Scope for StackBuf<N> {
+// The policy is chosen by a method, as `lend()` does (`using r = p.lend()`):
+// the buffer is storage, the returned handle is a Scope whose Inside is one
+// policy's Corp. One buffer can serve different policies at different
+// times (`buf.arena()`, `buf.pool::<T>()`), and users add their own
+// policies without touching StackBuf.
+impl<const N: usize> StackBuf<N> {
+    pub fn arena(&mut self) -> ArenaScope<'_, N>;            // just &mut self, renamed
+}
+pub struct ArenaScope<'b, const N: usize> { buf: &'b mut StackBuf<N> }
+
+impl<'b, const N: usize> Scope for ArenaScope<'b, N> {
     type Key = Lifetime;
     type Inside<k: Lifetime> = StackArena<k>;
     type Deed<k: Lifetime> = Books<k>;
@@ -60,8 +70,8 @@ impl<k: Lifetime> StackArena<k> {
 
 // Using it.
 fn work() -> u32 {
-    let buf = StackBuf::<65536>::new();          // 64 KiB on the stack, not initialised
-    using arena = buf {                          // enter: retag, Books<k> now in context
+    let mut buf = StackBuf::<65536>::new();      // 64 KiB on the stack, not initialised
+    using arena = buf.arena() {                          // enter: retag, Books<k> now in context
         let x = child(&mut arena);
         let y = child(&mut arena);
         x + y
@@ -76,8 +86,8 @@ fn child<k: Lifetime>(arena: &mut StackArena<k>) -> u32 needs(&mut Books<k>) {
     v                                            // Cell<k, ..> is !Discard and cannot leave the block
 }
 
-// What std needs: StackBuf, StackArena (the arena policy), Books, and the
-// two trusted Scope functions. What Core needs: only the Retag effect in
+// What std needs: StackBuf, ArenaScope + StackArena (the arena policy),
+// Books, and the two trusted Scope functions (per policy). What Core needs: only the Retag effect in
 // the machine model, used by those two functions. No `with_block`
 // primitive, no new syntax.
 //
