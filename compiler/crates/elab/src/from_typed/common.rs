@@ -216,10 +216,184 @@ pub(super) fn common(
     st: &mut Store,
     join: &c::check::CommonJoin<'_>,
 ) -> c::check::Common {
-    c::check::Common {
-        defined: common_values(st, join),
-        facts: common_facts(k, st, join),
+    let defined = common_values(st, join);
+    let mut facts = common_facts(k, st, join);
+    for f in value_facts(st, join, &defined) {
+        // a fact whose statement names what is not in scope after the
+        // join (a type parameter's shape, say) is not kept
+        if !f.0.any_var(st, &|y| !(join.visible)(y)) && !facts.iter().any(|e| e.0 == f.0) {
+            facts.push(f);
+        }
     }
+    c::check::Common { defined, facts }
+}
+
+/// The names in scope at the join statement, as arrival `e` sees them.
+fn before<'a>(e: &'a c::check::CommonEdge<'_>) -> BTreeSet<&'a str> {
+    let fresh: BTreeSet<usize> = e.fresh.iter().copied().collect();
+    e.logic
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !fresh.contains(i))
+        .map(|(_, x)| x.0.as_str())
+        .collect()
+}
+
+/// Field `f` of the value `t`, read through the updates and record values
+/// that write it.
+fn project(st: &mut Store, t: c::Tm, f: &str) -> c::Tm {
+    match st.tm_view(t) {
+        View::SetField { t: u, f: g, v } => {
+            if st.name(g) == f {
+                v
+            } else {
+                project(st, u, f)
+            }
+        }
+        View::Record { s, values } => {
+            let fields = match st.shape_view(s) {
+                c::terms::ShapeView::Record { fields, .. } => st.parts_items(fields),
+                _ => vec![],
+            };
+            let values = st.tms_items(values);
+            match fields.iter().position(|(g, _)| st.name(*g) == f) {
+                Some(i) if i < values.len() => values[i],
+                _ => mk::field(st, t, f),
+            }
+        }
+        _ => mk::field(st, t, f),
+    }
+}
+
+/// `b = a` at `A`, from `h : a = b`: `Eq.rec` along `h` of `Eq.refl a`.
+fn symm(st: &mut Store, at: c::Tm, a: c::Tm, b: c::Tm, h: c::Tm) -> c::Tm {
+    let z1 = mk::bound(st, 1);
+    let z0 = mk::bound(st, 0);
+    let inner = c::kernel::eq(st, at, z1, a);
+    let hz = c::kernel::eq(st, at, a, z0);
+    let motive_body = mk::lam(st, hz, inner);
+    let motive = mk::lam(st, at, motive_body);
+    let refl = c::kernel::refl(st, at, a);
+    let rec = mk::c(st, "Eq.rec", &[0, 1]);
+    mk::apps(st, rec, [at, a, motive, refl, b, h])
+}
+
+/// `A`, `a` and `b` of `t`, the proposition `a = b` at `A`.
+fn equation(st: &Store, t: c::Tm) -> Option<(c::Tm, c::Tm, c::Tm)> {
+    let mut args = vec![];
+    let mut h = t;
+    while let View::App { f, a } = st.tm_view(h) {
+        args.push(a);
+        h = f;
+    }
+    match st.tm_view(h) {
+        View::Const { name, .. } if st.name(name) == "Eq" && args.len() == 3 => {
+            Some((args[2], args[1], args[0]))
+        }
+        _ => None,
+    }
+}
+
+/// What every arrival's value of a listed place shows, beyond a value
+/// they all leave it (`elab.join.common`, owner decisions of 2026-12-16):
+/// a field `f` every arrival leaves one value `t`, the fact `v.f === t`,
+/// proved at each arrival by evaluation; and a term `s` every arrival's
+/// value equals by a fact of its own (`s === V(n)` in a `case` arm whose
+/// value is `V(n)`), the fact `v === s`, proved by that fact turned
+/// around. Both read as the join's name on the left, its value on the
+/// right, as the search uses them (`join_values`).
+fn value_facts(
+    st: &mut Store,
+    join: &c::check::CommonJoin<'_>,
+    defined: &[(String, c::Tm)],
+) -> Vec<(c::Tm, Vec<c::Tm>)> {
+    let mut out = vec![];
+    if join.edges.is_empty() {
+        return out;
+    }
+    'listed: for (v, ty) in &join.listed {
+        if defined.iter().any(|d| d.0 == *v) {
+            continue;
+        }
+        // each arrival's value, read through its own definitions
+        let mut values = vec![];
+        for e in &join.edges {
+            let Some((t, _)) = e.contents.iter().find(|c| c.1 == *v) else {
+                continue 'listed;
+            };
+            let defs = definitions(e, &[]);
+            values.push(read_through(st, *t, &defs));
+        }
+        let var = mk::var(st, v);
+        // fields every arrival leaves one value
+        if let c::LogicalTy::Snap { s } = ty
+            && let c::terms::ShapeView::Record { fields, .. } = st.shape_view(*s)
+        {
+            for (f, fs) in st.parts_items(fields) {
+                let f = st.name(f).to_owned();
+                let mut shared: Option<c::Tm> = None;
+                let mut ok = true;
+                for (e, t) in join.edges.iter().zip(&values) {
+                    let a = project(st, *t, &f);
+                    let names = before(e);
+                    if a.any_var(st, &|y| !names.contains(y)) || shared.is_some_and(|b| b != a) {
+                        ok = false;
+                        break;
+                    }
+                    shared = Some(a);
+                }
+                if let (true, Some(a)) = (ok, shared) {
+                    let at = mk::shape_ty(st, fs);
+                    let lhs = mk::field(st, var, &f);
+                    let p = c::kernel::eq(st, at, lhs, a);
+                    let q = c::kernel::refl(st, at, a);
+                    out.push((p, vec![q; join.edges.len()]));
+                }
+            }
+        }
+        // a term every arrival's value equals by a fact of its own
+        let first = &join.edges[0];
+        let names = before(first);
+        let mut candidates: Vec<(c::Tm, c::Tm)> = vec![];
+        for &i in &first.fresh {
+            let (_, c::LogicalTy::Ty { r#type }) = &first.logic[i] else {
+                continue;
+            };
+            if let Some((at, s, u)) = equation(st, *r#type)
+                && u == values[0]
+                && !s.any_var(st, &|y| !names.contains(y))
+                && !candidates.iter().any(|c| c.0 == s)
+            {
+                candidates.push((s, at));
+            }
+        }
+        for (s, at) in candidates {
+            let mut proofs = vec![];
+            for (e, t) in join.edges.iter().zip(&values) {
+                let proof = e.fresh.iter().find_map(|&i| match &e.logic[i] {
+                    (h, c::LogicalTy::Ty { r#type }) => match equation(st, *r#type) {
+                        Some((_, a, b)) if a == s && b == *t => Some(h.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                let proof = proof.map(|h| {
+                    let h = mk::var(st, &h);
+                    symm(st, at, s, *t, h)
+                });
+                match proof {
+                    Some(q) => proofs.push(q),
+                    None if *t == s => proofs.push(c::kernel::refl(st, at, s)),
+                    None => break,
+                }
+            }
+            if proofs.len() == join.edges.len() {
+                let p = c::kernel::eq(st, at, var, s);
+                out.push((p, proofs));
+            }
+        }
+    }
+    out
 }
 
 /// The facts every arrival knows, in the first arrival's order, each with
