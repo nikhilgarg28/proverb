@@ -378,7 +378,7 @@ impl Walk<'_, '_> {
     /// The body of a binder of type `domain`, its variable a named local
     /// while the walk is under it.
     fn under(&mut self, domain: &c::TmTree, body: &c::TmTree) -> Result<c::TmTree, Unfilled> {
-        let domain = search::prop(self.st, domain);
+        let domain = search::binder(self.st, domain);
         self.open_binder(domain, body)
     }
 
