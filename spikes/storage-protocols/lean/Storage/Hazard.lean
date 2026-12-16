@@ -20,13 +20,14 @@ and the seq_cst fence rule: if store W precedes fence F1 in program
 order, F1 is before F2 in the fence order, and F2 precedes load R of the
 same cell, then R reads W or a store after W (RC11's psc acyclicity).
 
-The Stake flow is built from the whole execution. The node's ownership
-is split into a core (piece 0) and one piece per successful validation
-(piece v+1). The publishing store hands each validating load its own
-piece (an addressed message); the reader returns it at its next hazard
-store; the reclaimer's scan load that first sees that store collects
-it. The fence rule shows that when the reclaimer frees, it holds every
-piece: that is the only place the proof is not thread-local.
+The node's ownership is split into one piece per event number. The
+publishing store deposits every piece as its own addressed message,
+whatever happens later. A load that validates takes its piece and the
+reader returns it at its next hazard store; the reclaimer's step before
+its free takes every returned piece and every piece no load took. That
+step needs each returned piece to happen before it: `fence_lemma`, whose
+one cross-thread step is the generic `FenceLog.dekker`; the rest is about
+one thread (`reader_side`, `hazard_cert`).
 
 Results: `hp_drf` (no data race in any execution) and `hp_read_before_free`
 (every validated read of the node happens before its free: no use after
@@ -215,25 +216,40 @@ def full : Pc := ⟨fun _ => 1⟩
 section Defs2
 variable (X : Exec) (val : Nat → Nat)
 
-/-- Which pieces the publishing store hands out. -/
-noncomputable def comp (i : Nat) : Nat := if V X val i then 1 else 0
-noncomputable def rest : Pc := ⟨fun i => 1 - comp X val i⟩
+/-- The publishing store exists. -/
+def hasB1 : Prop := 0 < X.nt ∧ 1 < X.len 0
+
+/-- The publishing store hands out one piece per possible key (every
+    event number), whatever happens later: the deposit does not depend on
+    which loads will validate. -/
+def stat (i : Nat) : Nat := if i < X.N then 1 else 0
+def rest : Pc := ⟨fun i => 1 - stat X i⟩
+
+/-- Where piece `i` reaches the reclaimer's step before its free: through
+    the validating load's reset, or straight from the publishing store. -/
+noncomputable def wTarget (i : Nat) : Nat := if V X val i then Cof X i else X.N + i
+
+/-- What the reclaimer's step before its free withdraws: every returned
+    piece, and every piece of the publishing store whose load did not
+    validate. -/
+def wW (m : Nat) : Prop := if m < X.N then Cret X val m else ¬ V X val (m - X.N)
 noncomputable def Cdep (c : Nat) : Pc := if Cret X val c then piece (Lof X c) else empty
 
 /-- The Stake flow. Messages `0..N-1` are the events' own (a hazard reset
-    returns its piece); message `N + r` is the piece the publishing store
-    addresses to validating load `r`. The step before the free withdraws
-    every returned piece. -/
+    returns its piece); message `N + r` is piece `r` of the publishing
+    store, deposited for every `r` whatever happens later. A load that
+    validates withdraws its piece; the reclaimer's step before its free
+    withdraws every returned piece and every piece no load took. -/
 noncomputable def hpFlow : Flow Pc where
   init t := if t = 0 then full else empty
-  post e := if X.th e = 0 then (if X.ix e = 0 ∨ done X val e then full else rest X val)
+  post e := if X.th e = 0 then (if X.ix e = 0 ∨ done X val e then full else rest X)
     else if stAt X val e = .rL ∧ val e = 1 then piece e
     else if stAt X val e = .rR then piece (X.id (X.th e) (X.ix e - 1)) else empty
   M := X.N + X.N
   msrc m := if m < X.N then m else X.id 0 1
-  dep m := if m < X.N then Cdep X val m else if V X val (m - X.N) then piece (m - X.N) else empty
+  dep m := if m < X.N then Cdep X val m else if hasB1 X then piece (m - X.N) else empty
   wd e := if V X val e then [X.N + e]
-    else if isW X val e then (List.range X.N).filter (fun c => decide (Cret X val c)) else []
+    else if isW X val e then (List.range (X.N + X.N)).filter (fun m => decide (wW X val m)) else []
 
 /-- Data accesses need a piece to read and every piece to write; atomics are free. -/
 def hpPerm : Perm Pc where
@@ -760,16 +776,29 @@ theorem b5_unique {k k' : Nat} (h : ctl X val 0 k = .b5) (h' : ctl X val 0 k' = 
   · exact l
   · have := after_b5 h' (k - k' - 1); rw [show k' + (k - k' - 1) + 1 = k by omega, h] at this; cases this
 
-theorem comp_le (i : Nat) : comp X val i ≤ 1 := by unfold comp; split <;> omega
+theorem stat_le (i : Nat) : stat X i ≤ 1 := by unfold stat; split <;> omega
+
+theorem hasB1_of_V (G : HPGraph X val rf mo sc) {e : Nat} (hv : V X val e) : hasB1 X := by
+  obtain ⟨_, l1, _⟩ := vsrc G hv
+  exact ⟨by have := G.hX.th_lt e hv.1; omega, l1⟩
+
+theorem hasB1_of_W (G : HPGraph X val rf mo sc) {e : Nat} (hw : isW X val e) : hasB1 X := by
+  obtain ⟨WN, Wth, Wlen, Wst⟩ := hw
+  have k4 := (ctl0_late _).2.2 Wst
+  exact ⟨by have := G.hX.th_lt e WN; omega, by omega⟩
+
+theorem B1_facts' (hX : X.ok) (hb : hasB1 X) :
+    X.th (X.id 0 1) = 0 ∧ X.ix (X.id 0 1) = 1 ∧ X.id 0 1 < X.N :=
+  ⟨hX.th_id 0 1 hb.1 hb.2, hX.ix_id 0 1 hb.1 hb.2, hX.id_lt 0 1 hb.1 hb.2⟩
 
 theorem out_f (e i : Nat) : ((hpFlow X val).out e).f i =
-    (if e < X.N then (Cdep X val e).f i else 0) + (if e = X.id 0 1 ∧ V X val i then 1 else 0) := by
+    (if e < X.N then (Cdep X val e).f i else 0) + (if hasB1 X ∧ e = X.id 0 1 ∧ i < X.N then 1 else 0) := by
   unfold Flow.out Flow.msgs
   rw [← big_filter, big_f]
   have key : ∀ m ∈ List.range (hpFlow X val).M,
       (if decide ((hpFlow X val).msrc m = e) = true then (hpFlow X val).dep m else empty).f i =
       (if m = e then (if e < X.N then (Cdep X val e).f i else 0) else 0) +
-      (if m = X.N + i then (if e = X.id 0 1 ∧ V X val i then 1 else 0) else 0) := by
+      (if m = X.N + i then (if hasB1 X ∧ e = X.id 0 1 then 1 else 0) else 0) := by
     intro m _
     dsimp only [hpFlow]
     by_cases hm : m < X.N
@@ -788,15 +817,15 @@ theorem out_f (e i : Nat) : ((hpFlow X val).out e).f i =
       · subst hmi
         simp only [if_true, show X.N + i - X.N = i by omega]
         by_cases hB : X.id 0 1 = e
-        · by_cases hv : V X val i
-          · simp [hB, hv]
-          · simp [hB, hv]
+        · by_cases hb : hasB1 X
+          · simp [hB, hb]
+          · simp [hB, hb]
         · simp [hB, Ne.symm hB]
       · simp only [hmi, if_false]
         by_cases hB : X.id 0 1 = e
-        · by_cases hv : V X val (m - X.N)
-          · simp only [hB, decide_true, if_true, hv, piece_f]; rw [if_neg (by omega)]
-          · simp [hB, hv]
+        · by_cases hb : hasB1 X
+          · simp only [hB, decide_true, if_true, hb, piece_f]; rw [if_neg (by omega)]
+          · simp [hB, hb]
         · simp [hB]
   rw [List.map_congr_left key, sum_map_add, sum_ite_single _ List.nodup_range,
     sum_ite_single _ List.nodup_range]
@@ -804,56 +833,90 @@ theorem out_f (e i : Nat) : ((hpFlow X val).out e).f i =
   · by_cases he : e < X.N
     · rw [if_pos (List.mem_range.mpr (show e < (hpFlow X val).M from show e < X.N + X.N by omega))]
     · simp [he]
-  · by_cases hv : V X val i
-    · have := hv.1
-      rw [if_pos (List.mem_range.mpr (show X.N + i < (hpFlow X val).M from show X.N + i < X.N + X.N by omega))]
-    · simp [hv]
+  · by_cases hi : i < X.N
+    · rw [if_pos (List.mem_range.mpr (show X.N + i < (hpFlow X val).M from show X.N + i < X.N + X.N by omega))]
+      by_cases h1 : hasB1 X <;> by_cases h2 : e = X.id 0 1 <;> simp [h1, h2, hi]
+    · rw [if_neg (fun h => hi (by
+        have := List.mem_range.mp h; change _ < X.N + X.N at this; omega))]
+      simp [hi]
 
 theorem wd_f (G : HPGraph X val rf mo sc) (e i : Nat) :
     (big ((hpFlow X val).wd e) (hpFlow X val).dep).f i =
-      if V X val e then (if i = e then 1 else 0) else if isW X val e then comp X val i else 0 := by
+      if V X val e then (if i = e then 1 else 0) else if isW X val e then stat X i else 0 := by
   by_cases hv : V X val e
   · have eN := hv.1
     dsimp only [hpFlow]
     rw [if_pos hv, if_pos hv, big_cons, big_nil, join_f, empty_f, Nat.add_zero,
-      if_neg (by omega), show X.N + e - X.N = e by omega, if_pos hv, piece_f]
+      if_neg (by omega), show X.N + e - X.N = e by omega, if_pos (hasB1_of_V G hv), piece_f]
   · by_cases hw : isW X val e
-    · dsimp only [hpFlow]
+    · have hb := hasB1_of_W G hw
+      dsimp only [hpFlow]
       rw [if_neg hv, if_neg hv, if_pos hw, if_pos hw, ← big_filter, big_f]
-      have key : ∀ c ∈ List.range X.N,
-          (if decide (Cret X val c) = true then
-            (if c < X.N then Cdep X val c else if V X val (c - X.N) then piece (c - X.N) else empty)
-            else empty).f i = if c = Cof X i then comp X val i else 0 := by
-        intro c hc
-        have cN := List.mem_range.mp hc
-        simp only [cN, if_true, Cdep]
-        by_cases hC : Cret X val c
-        · obtain ⟨hvL, hCL, _⟩ := cret_v G hC
-          simp only [hC, decide_true, if_true, piece_f]
-          by_cases hi : i = Lof X c
-          · rw [if_pos hi, hi, hCL, if_pos rfl]; unfold comp; rw [if_pos hvL]
-          · rw [if_neg hi]
-            by_cases hci : c = Cof X i
-            · rw [if_pos hci]; unfold comp
+      have key : ∀ m ∈ List.range (X.N + X.N),
+          (if decide (wW X val m) = true then
+            (if m < X.N then Cdep X val m else if hasB1 X then piece (m - X.N) else empty)
+            else empty).f i = if m = wTarget X val i then stat X i else 0 := by
+        intro m hm
+        have mM := List.mem_range.mp hm
+        by_cases mN : m < X.N
+        · have ww : wW X val m ↔ Cret X val m := by unfold wW; rw [if_pos mN]
+          by_cases hC : Cret X val m
+          · obtain ⟨hvL, hCL, _⟩ := cret_v G hC
+            simp only [ww.mpr hC, decide_true, if_true, mN, Cdep, hC, piece_f]
+            by_cases hi : i = Lof X m
+            · have hvi : V X val i := hi ▸ hvL
+              have ht : wTarget X val i = m := by unfold wTarget; rw [if_pos hvi, hi, hCL]
+              rw [if_pos hi, if_pos ht.symm]; unfold stat; rw [if_pos hvi.1]
+            · rw [if_neg hi]
               by_cases hvi : V X val i
-              · have := (fence_lemma G hvi hw).2.2.2.1; rw [← hci] at this; exact absurd this.symm hi
-              · rw [if_neg hvi]
-            · rw [if_neg hci]
-        · simp only [hC, decide_false, Bool.false_eq_true, if_false, empty_f]
-          by_cases hci : c = Cof X i
-          · rw [if_pos hci]; unfold comp
+              · have : ¬ m = wTarget X val i := by
+                  unfold wTarget; rw [if_pos hvi]; intro hm'
+                  have := (fence_lemma G hvi hw).2.2.2.1; rw [← hm'] at this; exact hi this.symm
+                rw [if_neg this]
+              · have : ¬ m = wTarget X val i := by unfold wTarget; rw [if_neg hvi]; omega
+                rw [if_neg this]
+          · have nw : ¬ wW X val m := fun h => hC (ww.mp h)
+            simp only [nw, decide_false, Bool.false_eq_true, if_false, empty_f]
             by_cases hvi : V X val i
-            · have := (fence_lemma G hvi hw).2.2.1; rw [← hci] at this; exact absurd this hC
-            · rw [if_neg hvi]
-          · rw [if_neg hci]
+            · have : ¬ m = wTarget X val i := by
+                unfold wTarget; rw [if_pos hvi]; intro hm'
+                have := (fence_lemma G hvi hw).2.2.1; rw [← hm'] at this; exact hC this
+              rw [if_neg this]
+            · have : ¬ m = wTarget X val i := by unfold wTarget; rw [if_neg hvi]; omega
+              rw [if_neg this]
+        · have ww : wW X val m ↔ ¬ V X val (m - X.N) := by unfold wW; rw [if_neg mN]
+          simp only [mN, if_false, hb, if_true]
+          by_cases hmi : m = X.N + i
+          · have mi : m - X.N = i := by omega
+            rw [mi] at ww
+            by_cases hvi : V X val i
+            · have nw : ¬ wW X val m := fun h => ww.mp h hvi
+              have : ¬ m = wTarget X val i := by
+                unfold wTarget; rw [if_pos hvi]; have := (fence_lemma G hvi hw).2.1; omega
+              simp only [nw, decide_false, Bool.false_eq_true, if_false, empty_f]; rw [if_neg this]
+            · have yw : wW X val m := ww.mpr hvi
+              have : m = wTarget X val i := by unfold wTarget; rw [if_neg hvi]; exact hmi
+              simp only [yw, decide_true, if_true, piece_f, mi]; rw [if_pos this]
+              unfold stat; rw [if_pos (by omega)]
+          · have : ¬ m = wTarget X val i := by
+              unfold wTarget; split
+              · rename_i hvi; have := (fence_lemma G hvi hw).2.1; omega
+              · exact hmi
+            rw [if_neg this]
+            by_cases yw : wW X val m
+            · simp only [yw, decide_true, if_true, piece_f]; rw [if_neg (by omega)]
+            · simp only [yw, decide_false, Bool.false_eq_true, if_false, empty_f]
       rw [List.map_congr_left key, sum_ite_single _ List.nodup_range]
-      by_cases hvi : V X val i
-      · rw [if_pos (List.mem_range.mpr (fence_lemma G hvi hw).2.1)]
-      · unfold comp; simp [hvi]
+      by_cases hi : i < X.N
+      · rw [if_pos (List.mem_range.mpr ?_)]
+        unfold wTarget; split
+        · rename_i hvi; have := (fence_lemma G hvi hw).2.1; omega
+        · omega
+      · unfold stat; rw [if_neg hi]; split <;> rfl
     · dsimp only [hpFlow]; rw [if_neg hv, if_neg hv, if_neg hw, if_neg hw]; rfl
 
 theorem post_B {e : Nat} (h : X.th e = 0) :
-    (hpFlow X val).post e = if X.ix e = 0 ∨ done X val e then full else rest X val := by
+    (hpFlow X val).post e = if X.ix e = 0 ∨ done X val e then full else rest X := by
   show (if X.th e = 0 then _ else _) = _; rw [if_pos h]
 
 theorem post_R {e : Nat} (h : X.th e ≠ 0) :
@@ -876,13 +939,6 @@ theorem prev_st (hX : X.ok) {e : Nat} (he : e < X.N) (h0 : X.ix e ≠ 0) :
   unfold stAt
   rw [show X.ix e = (X.ix e - 1) + 1 by omega, ctl_succ, show X.ix e - 1 + 1 - 1 = X.ix e - 1 by omega]
 
-theorem B1_facts (G : HPGraph X val rf mo sc) {i : Nat} (hv : V X val i) :
-    X.th (X.id 0 1) = 0 ∧ X.ix (X.id 0 1) = 1 := by
-  have hX := G.hX
-  obtain ⟨_, l1, _⟩ := vsrc G hv
-  have z : 0 < X.nt := by have := hX.th_lt i hv.1; omega
-  exact ⟨hX.th_id 0 1 z l1, hX.ix_id 0 1 z l1⟩
-
 theorem exch_eq (G : HPGraph X val rf mo sc) {e : Nat} (he : e < X.N) (i : Nat) :
     ((hpFlow X val).post e).f i + ((hpFlow X val).out e).f i =
       (Flow.pre X (hpFlow X val) e).f i + (big ((hpFlow X val).wd e) (hpFlow X val).dep).f i := by
@@ -898,8 +954,8 @@ theorem exch_eq (G : HPGraph X val rf mo sc) {e : Nat} (he : e < X.N) (i : Nat) 
     have eid : X.id 0 (X.ix e) = e := by rw [← t0]; exact hX.id_th e he
     have z : 0 < X.nt := by omega
     by_cases k0 : X.ix e = 0
-    · have nB : ¬ (e = X.id 0 1 ∧ V X val i) := fun ⟨h, hv⟩ => by
-        have := (B1_facts G hv).2; rw [← h] at this; omega
+    · have nB : ¬ (hasB1 X ∧ e = X.id 0 1 ∧ i < X.N) := fun ⟨hb, h, _⟩ => by
+        have := (B1_facts' hX hb).2.1; rw [← h] at this; omega
       have nW : ¬ isW X val e := fun ⟨_, _, _, h⟩ => by
         rw [k0] at h; simp [ctl, start, next] at h
       rw [if_neg nB, if_neg nW, if_pos k0, if_pos t0, if_pos (Or.inl k0)]
@@ -914,12 +970,12 @@ theorem exch_eq (G : HPGraph X val rf mo sc) {e : Nat} (he : e < X.N) (i : Nat) 
           rw [post_B (by rw [t0, k1]; exact hX.th_id 0 0 z l0), if_pos (Or.inl (by
             rw [t0, k1]; exact hX.ix_id 0 0 z l0))]
         rw [if_neg k0, pB, if_neg nW, if_neg (fun h => h.elim k0 nd : ¬ (X.ix e = 0 ∨ done X val e))]
-        show 1 - comp X val i + _ = 1 + 0
-        have := comp_le (X := X) (val := val) i
-        unfold comp at this ⊢
-        by_cases hv : V X val i <;> simp [hv, eB]
-      · have nB : ¬ (e = X.id 0 1 ∧ V X val i) := fun ⟨h, hv⟩ => by
-          have := (B1_facts G hv).2; rw [← h] at this; exact k1 this
+        have hb1 : hasB1 X := ⟨z, by have := hX.ix_lt e he; rw [t0, k1] at this; exact this⟩
+        show 1 - stat X i + _ = 1 + 0
+        unfold stat
+        by_cases hi : i < X.N <;> simp [hi, hb1, eB]
+      · have nB : ¬ (hasB1 X ∧ e = X.id 0 1 ∧ i < X.N) := fun ⟨hb, h, _⟩ => by
+          have := (B1_facts' hX hb).2.1; rw [← h] at this; exact k1 this
         rw [if_neg nB, Nat.add_zero, if_neg k0]
         obtain ⟨pN, pth, pix, _⟩ := prev_st (val := val) hX he k0
         rw [post_B (by rw [pth]; exact t0), pix]
@@ -939,8 +995,8 @@ theorem exch_eq (G : HPGraph X val rf mo sc) {e : Nat} (he : e < X.N) (i : Nat) 
             have := b5_unique hb hw.2.2.2; rw [pix] at hk; omega
           have de : done X val e := dp.mpr (Or.inr hw)
           rw [if_pos (Or.inr de), if_pos hw, if_neg (fun h => h.elim (fun h => by omega) nd)]
-          show 1 = 1 - comp X val i + comp X val i
-          have := comp_le (X := X) (val := val) i; omega
+          show 1 = 1 - stat X i + stat X i
+          have := stat_le (X := X) i; omega
         · rw [if_neg hw, Nat.add_zero]
           have : (X.ix e = 0 ∨ done X val e) ↔ (X.ix e - 1 = 0 ∨ done X val (X.id (X.th e) (X.ix e - 1))) := by
             rw [dp]; constructor
@@ -955,8 +1011,8 @@ theorem exch_eq (G : HPGraph X val rf mo sc) {e : Nat} (he : e < X.N) (i : Nat) 
           · rw [if_pos hd, if_pos (this.mp hd)]
           · rw [if_neg hd, if_neg (fun h => hd (this.mpr h))]
   · -- a reader
-    have nB : ¬ (e = X.id 0 1 ∧ V X val i) := fun ⟨h, hv⟩ => by
-      have := (B1_facts G hv).1; rw [← h] at this; exact t0 this
+    have nB : ¬ (hasB1 X ∧ e = X.id 0 1 ∧ i < X.N) := fun ⟨hb, h, _⟩ => by
+      have := (B1_facts' hX hb).1; rw [← h] at this; exact t0 this
     have nW : ¬ isW X val e := fun h => t0 h.2.1
     rw [if_neg nB, Nat.add_zero, if_neg nW, post_R t0, if_neg t0]
     have hR : isR (stAt X val e) = true := ctl_R t0 _
@@ -1031,12 +1087,22 @@ theorem hp_wf (G : HPGraph X val rf mo sc) : (hpFlow X val).wf X where
       exact Relation.TransGen.single ⟨B1N, he, Or.inr (G.sw e _ he hrf)⟩
     · split at hw
       · rename_i _ hW
-        obtain ⟨hm, hc⟩ := List.mem_filter.mp hw
-        have hC : Cret X val w := by simpa using hc
-        rw [if_pos (List.mem_range.mp hm)]
-        obtain ⟨hvL, hCL, _⟩ := cret_v G hC
-        have := (fence_lemma G hvL hW).2.2.2.2
-        rw [hCL] at this; exact this
+        obtain ⟨_, hc⟩ := List.mem_filter.mp hw
+        have hc' : wW X val w := by simpa using hc
+        by_cases wN : w < X.N
+        · have hC : Cret X val w := by unfold wW at hc'; rwa [if_pos wN] at hc'
+          rw [if_pos wN]
+          obtain ⟨hvL, hCL, _⟩ := cret_v G hC
+          have := (fence_lemma G hvL hW).2.2.2.2
+          rw [hCL] at this; exact this
+        · -- the publishing store precedes the reclaimer's step in program order
+          rw [if_neg wN]
+          obtain ⟨WN, Wth, Wlen, Wst⟩ := hW
+          have hX := G.hX
+          have k4 := (ctl0_late _).2.2 Wst
+          have z : 0 < X.nt := by have := hX.th_lt e WN; omega
+          have Wid : X.id 0 (X.ix e) = e := by rw [← Wth]; exact hX.id_th e WN
+          rw [← Wid]; exact hb_po hX z (by omega) (by omega)
       · simp at hw
   wd_once e e' w he he' hw hw' := by
     dsimp only [hpFlow] at hw hw'
@@ -1045,12 +1111,16 @@ theorem hp_wf (G : HPGraph X val rf mo sc) : (hpFlow X val).wf X where
     · rename_i hv _
       split at hw'
       · simp at hw; subst hw
-        have := List.mem_range.mp (List.mem_filter.mp hw').1; omega
+        have hc' : wW X val (X.N + e) := by simpa using (List.mem_filter.mp hw').2
+        unfold wW at hc'; rw [if_neg (by omega), show X.N + e - X.N = e by omega] at hc'
+        exact absurd hv hc'
       · simp at hw'
     · rename_i _ hv'
       split at hw
       · simp at hw'; subst hw'
-        have := List.mem_range.mp (List.mem_filter.mp hw).1; omega
+        have hc' : wW X val (X.N + e') := by simpa using (List.mem_filter.mp hw).2
+        unfold wW at hc'; rw [if_neg (by omega), show X.N + e' - X.N = e' by omega] at hc'
+        exact absurd hv' hc'
       · simp at hw
     · split at hw <;> split at hw' <;> try simp at hw hw'
       rename_i hW hW'
