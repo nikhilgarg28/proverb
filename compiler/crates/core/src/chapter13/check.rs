@@ -286,6 +286,8 @@ fn perm_finals(s: &State) -> Vec<(String, Tm)> {
 
 type Uses = Vec<(RPlace, Mode)>;
 type Writes = Vec<(RPlace, Tm)>;
+/// A join's listed places and parameters.
+type JoinShape = (Vec<Listed>, Vec<(String, LogicalTy)>);
 
 /// The checker of one function: the kernel instance, the next fresh name,
 /// and for each join point being checked the locals found to differ at a
@@ -2396,7 +2398,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         listed: &[Listed],
         params: &[(String, LogicalTy)],
         jumps: &[Jump],
-    ) -> Chk<(Vec<Listed>, Vec<(String, LogicalTy)>)> {
+    ) -> Chk<JoinShape> {
         let unchanged = || Ok((listed.to_vec(), params.to_vec()));
         let Some((i, hole)) = self.placeholder(params) else {
             return unchanged();
