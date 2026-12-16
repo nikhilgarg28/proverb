@@ -1377,6 +1377,13 @@ impl<'a> Emit<'a> {
                 k => logical(k),
             };
             args.push(if logical {
+                // a logical value has no place: `&v` passed to a borrowed
+                // parameter is `v` itself, as a borrowed parameter of a
+                // logical type reads its argument's value
+                let a = match a.children().find(|c| !c.is_token()) {
+                    Some(inner) if m != Mode::Val && a.kind() == K::RefExpr => inner,
+                    _ => a,
+                };
                 self.term(a)?
             } else {
                 // a borrowed parameter is passed the place it reads
