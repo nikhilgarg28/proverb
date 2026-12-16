@@ -7054,3 +7054,74 @@ fn accessor_fact_timing_is_a_caller_dependency() {
     drop(request);
     assert!(child.wait().unwrap().success());
 }
+
+/// Owner decision 10: the source prelude stays fixed, so the proof-slot
+/// examples import `pow2`, and each names its library root. Every
+/// example the parser reads is checked as a package: an accepted one
+/// checks, and a rejected one stops at its intended obligation, the
+/// text it expects in the first error's message or help (M1-130).
+#[test]
+fn proof_slot_packages_reach_their_decided_verdicts() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../litmus-packages/proof-slots");
+    let mut paths: Vec<_> = fs::read_dir(&fixtures)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    paths.sort();
+    let check = |path: &std::path::Path| -> Option<Result<(), String>> {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let fixture: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        if fixture.get("unparsed").is_some() {
+            return None;
+        }
+        let w = Workspace::new();
+        let entry = proverb_testkit::package_fixture::materialize(
+            &w.0.join("case"),
+            fixture["entry"].as_str().unwrap(),
+            &serde_json::from_value(fixture["files"].clone()).unwrap(),
+        )
+        .unwrap();
+        let mut command = w.command(&["check", "--threads", "1", "--json"]);
+        command.current_dir(entry);
+        let out = command.output().unwrap();
+        if name.ends_with(".accept.json") {
+            return Some(if out.status.success() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{name}: {}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    text(&out)
+                ))
+            });
+        }
+        if out.status.code() != Some(1) {
+            return Some(Err(format!("{name}: {}", text(&out))));
+        }
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let first = stdout
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|d| d["severity"] != "warning");
+        let expected = fixture["error"]["contains"].as_str().unwrap();
+        Some(match first {
+            Some(d) if d.to_string().contains(expected) => Ok(()),
+            other => Err(format!("{name}: expected `{expected}` in {other:?}")),
+        })
+    };
+    let results: Vec<_> = std::thread::scope(|scope| {
+        paths
+            .chunks(paths.len().div_ceil(8))
+            .map(|chunk| {
+                scope.spawn(move || chunk.iter().filter_map(|p| check(p)).collect::<Vec<_>>())
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect()
+    });
+    let failures: Vec<_> = results.iter().filter_map(|r| r.as_ref().err()).collect();
+    assert!(failures.is_empty(), "{failures:#?}");
+    assert_eq!(results.len(), 42);
+}

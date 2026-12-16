@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "fn last_index(xs: &[u32], h: @(1 <= xs.len())) -> usize {\n    xs.len() - 1 by h\n}\n",
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
   }
 }
