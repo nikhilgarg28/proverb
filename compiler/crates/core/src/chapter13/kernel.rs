@@ -2311,7 +2311,16 @@ impl<'p> Kernel<'p> {
         }
         let sig = lookup(&t.members, m)?;
         match recv {
+            // an abstract receiver: a type parameter, or an associated type
+            // of one, by its declared bounds
             Ty::Param { .. } => {
+                if !self.impls().implements_at(st, recv, i, args, Some(idx)) {
+                    return None;
+                }
+            }
+            Ty::Assoc {
+                args: ts, indices, ..
+            } if indices.is_empty() && matches!(ts.first(), Some(Ty::Param { .. })) => {
                 if !self.impls().implements_at(st, recv, i, args, Some(idx)) {
                     return None;
                 }
