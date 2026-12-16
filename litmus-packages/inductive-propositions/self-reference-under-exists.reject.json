@@ -1,0 +1,15 @@
+{
+  "question": "May a proposition refer to itself under exists?",
+  "spec": [
+    "logic.prop.decl.recursive"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Down(n: Nat) {\n    Zero => { n === 0 }\n    Step => { exists |m: Nat| m + 1 === n && Down(m) }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Down` cannot appear under `exists` in the condition of `Down::Step`"
+  }
+}

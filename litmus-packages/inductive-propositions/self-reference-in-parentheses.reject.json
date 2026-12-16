@@ -1,0 +1,16 @@
+{
+  "question": "May a self-reference stand inside a parenthesized part?",
+  "spec": [
+    "logic.prop.decl.recursive",
+    "logic.prop.decl.parts"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Chain(n: Nat) {\n    Zero => { n === 0 }\n    Step(m: Nat) => { (n === m + 1 && Chain(m)) }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Chain` cannot appear inside a parenthesized part in the condition of `Chain::Step`"
+  }
+}

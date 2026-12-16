@@ -1,0 +1,15 @@
+{
+  "question": "May a proposition refer to itself under ||?",
+  "spec": [
+    "logic.prop.decl.recursive"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Either(n: Nat) {\n    E => { Either(n + 1) || n === 0 }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Either` cannot appear under `||` in the condition of `Either::E`"
+  }
+}

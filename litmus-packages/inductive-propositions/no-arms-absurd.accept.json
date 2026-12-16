@@ -1,0 +1,12 @@
+{
+  "question": "Does a proof of a proposition with no arms rule out its path?",
+  "spec": [
+    "core.decl.prop",
+    "logic.prop.match.proof"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Never(n: Nat) {}\n\nlogic fn anything(n: Nat, h: @Never(n)) -> @(n === 7) {\n    match h {}\n}\n\nfn main() {}\n"
+  }
+}
