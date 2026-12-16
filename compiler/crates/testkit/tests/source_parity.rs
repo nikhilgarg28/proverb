@@ -2264,3 +2264,33 @@ fn a_match_holds_the_place_an_accessor_yields() {
         }
     }
 }
+
+/// Owner decision 9: a borrowed binding names its place with ordinary place
+/// syntax, and a `let` pattern that takes apart a place reached through a
+/// borrowed parameter matches it in that mode, as `match` does: its
+/// bindings borrow, a linear part may stay under `..`, and moving a part out
+/// through the shared borrow is rejected (M1-131).
+#[test]
+fn a_let_pattern_on_a_borrowed_place_binds_by_borrow() {
+    let decl = "#[derive(!Discard)]\nstruct Ticket { id: u32 }\n\
+        #[derive(!Discard)]\nstruct Pair { a: u32, b: Ticket }\n\
+        fn eat(t: Ticket) { let Ticket { id } = t; }\n";
+    for body in [
+        "fn f(p: &Pair) -> u32 { let Pair { a, .. } = p; a }",
+        "fn f(p: &Pair) -> u32 { let Pair { a, b } = p; a }",
+        "fn f(p: &Pair) -> u32 { match p { Pair { a, .. } => a } }",
+        "fn f(p: &mut Pair) -> u32 { let Pair { a, .. } = p; a = 7; 7 }",
+    ] {
+        let source = format!("{decl}{body}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}\n{}", error.rendered);
+        }
+    }
+    let source = format!("{decl}fn f(p: &Pair) -> u32 {{ let Pair {{ a, b }} = p; eat(b); a }}");
+    let report = litmus::report(&source);
+    let error = report
+        .all()
+        .next()
+        .unwrap_or_else(|| panic!("accepted {source}"));
+    assert_eq!(error.code, "P0308", "{}", error.rendered);
+}
