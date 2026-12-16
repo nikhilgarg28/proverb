@@ -5,7 +5,7 @@ Goal: three layers, each depending only on the one below it.
 | Layer | Knows | Does not know |
 |---|---|---|
 | 0. Core (compiler) | values, locals and statics (the stack), places and borrows of places, calls, linear logical values, the logic kernel, `Ptr` as an opaque word, a closed list of intrinsics | heap memory, Charters, Corps, Shares, lifetimes |
-| 1. Machine layer | the machine model (bytes, blocks, tags), memory intrinsics and their lowering, the environment's effect vocabulary, layout (`size`/`align`/`encode`/`decode`), `trait Corp`, `Share`, the Exchange and Triple rules | Heap, Box, Vec, references, locks |
+| 1. `bedrock` crate | the machine model (bytes, blocks, tags), memory intrinsics and their lowering, the environment's effect vocabulary, layout (`size`/`align`/`encode`/`decode`), `trait Corp`, `Share`, the Exchange and Triple rules | Heap, Box, Vec, references, locks |
 | 2. std | Heap, Box, Vec, Partial/Slot, `Ref`/`RefMut` and lifetimes, locks, Arc, OS bindings | the compiler's internals |
 
 ## Where we are (main, 9c9c8af)
@@ -46,7 +46,7 @@ Each step lands green and leaves the tree consistent. The sizes are rough.
 | 0 | Finish M1 and delete the old path, as planned. This removes item 1 above. | nothing new | (in flight) |
 | 1 | Build RFC 0080 (perms as structs) with the new names: `Deed<C>` becomes `Share<C, x>`, `Charter` stays, and an asset holder becomes `trait Corp`. Its six trusted rules are already the Exchange rule. | nothing (renaming once, not twice) | M |
 | 2 | **Machine RFC** (new number). It supersedes RFC 0061 and the Slot-storage trusted fns from the Partial design (`Slot`/`Partial` keep their shape). It covers the machine model, intrinsics, environment effects, the one Triple rule and the layer boundary. The Lean spike's `Machine`/`Corp`/`Layout` move into `lean/Proverb/Machine/`, and `CoreSpec/Exec` gets a byte memory for the new intrinsics, so the oracle runs them. This step also adds the theorem linking Triples to weak-memory Stake flows. | RFC 0061 draft (never built) | M |
-| 3 | **Layer 1 package** `machine`: logic types (`Mem`, `Block`, `AByte`, `Op`, `Step`, `Faults`), a sealed `Scalar` trait, the intrinsics `load`/`store`/`copy`/`fill`/`forget` plus the strict-provenance pointer ops, `trait Corp`, `Share`, and `triple` as the seventh trusted rule beside the six Exchange rules. Core gains only new `Intrinsic` variants and signature checks (`intrinsic_ok`). Erasure is unchanged, because Shares are Phantom. Each backend (C, Cranelift, LLVM) lowers about ten intrinsics. | nothing | M |
+| 3 | **Layer 1 crate** `bedrock`: logic types (`Mem`, `Block`, `AByte`, `Op`, `Step`, `Faults`), a sealed `Scalar` trait, the intrinsics `load`/`store`/`copy`/`fill`/`forget` plus the strict-provenance pointer ops, `trait Corp`, `Share`, and `triple` as the seventh trusted rule beside the six Exchange rules. Core gains only new `Intrinsic` variants and signature checks (`intrinsic_ok`). Erasure is unchanged, because Shares are Phantom. Each backend (C, Cranelift, LLVM) lowers about ten intrinsics. | nothing | M |
 | 4 | **Stack Corp and `addr_of`**: one Core form takes a place's address, and a pinned local's block gets a Share. `Ref`/`RefMut` then become checked std code over `load`/`copy`, and the nine trusted lifetime fns go away, which also closes the runtime gap. | 9 trusted fns | M |
 | 5 | **Environment and Heap**: extern decls with effect contracts (birth/retire/writes-data), std `Heap` over `malloc`/`free`, then `Box` and `Vec`. | nothing (not built yet) | M |
 | 6 | **Layout and transmute**: compiler-generated `size`/`align`/`offset`/`encode`/`decode` (repr(C) exact, default layout opaque), the marker traits `FromBytes`/`IntoBytes`, and checked `transmute`. | nothing | L |
@@ -59,21 +59,21 @@ It can follow once std has Box and Vec.
 
 ## How the boundary is enforced
 
-- **Package graph.** `machine` depends on nothing but Core, and std
-  depends on `machine`. Core names `machine`'s items only through lang
+- **Crate graph.** `bedrock` depends on nothing but Core, and std
+  depends on `bedrock`. Core names `bedrock`'s items only through lang
   items (RFC 0018), for example the allocator hook.
-- **Trust.** `trusted` is allowed only in `machine` and in the
+- **Trust.** `trusted` is allowed only in `bedrock` and in the
   environment bindings (`std::sys`). Anywhere else it's a compile error,
   so std's trusted count drops to its OS bindings. The rule is one check
   in resolve.
-- **Sealing.** `Share`'s fields are private to `machine` (RFC 0080 D4),
-  so only `machine`'s seven rules can create or reshape one.
+- **Sealing.** `Share`'s fields are private to `bedrock` (RFC 0080 D4),
+  so only `bedrock`'s seven rules can create or reshape one.
 
 ## Decisions for Nikhil
 
-- **L1. Where does layer 1 live?** As a separate package `machine` (like
-  Rust's `core` under `std`) or as a privileged std module. Rec: a
-  separate package, because then the package graph enforces the boundary.
+- **L1. Decided (12-16):** layer 1 is a separate crate named `bedrock`,
+  the counterpart of Rust's `core`. It holds more than the machine over
+  time, and the crate graph enforces the boundary.
 - **L2. Rename during RFC 0080's build?** Rec yes (`Deed` to `Share`,
   holders to `Corp`), so nothing is renamed twice.
 - **L3. Supersede RFC 0061** (memory deeds) with the machine RFC? Rec yes.
