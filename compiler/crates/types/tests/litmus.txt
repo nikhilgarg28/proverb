@@ -27,7 +27,6 @@ gen-impl/overlapping.reject.prvb: P0235
 gen-instance/argument-not-copy.reject.prvb: P0225
 gen-instance/unequal-keys-miss-bound.reject.prvb: P0225
 gen-param/field-of-parameter.reject.prvb: P0203
-logic-hole/constructor-facts.accept.prvb: P0225 P0225
 logic-match-refine/arm-states-variable.accept.prvb: P0225 P0225
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0203
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
