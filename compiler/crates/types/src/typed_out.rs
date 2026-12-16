@@ -4012,6 +4012,9 @@ impl<'a> Emit<'a> {
             ) => t::Ty::IntLogic,
             t::Ty::Int(_) | t::Ty::Char => t::Ty::Nat,
             t::Ty::Bool => t::Ty::Bool,
+            // a type parameter in logic stands for its model, as in a
+            // signature's `ModelOf<T>` (`types.logical.model`)
+            t::Ty::Param(_) => return Ok(ty),
             t::Ty::Adt {
                 path,
                 args,
