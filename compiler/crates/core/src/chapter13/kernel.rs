@@ -4753,6 +4753,21 @@ impl Lo<'_> {
         };
         let kind = match st.shape_view(s) {
             ShapeView::Scalar { r#type } => LoweredKind::Scalar {
+                // an array's or a slice's snapshot (`seqTy`): its elements'
+                // shape, for the list of their models
+                elem: match self.seq_elem(r#type) {
+                    Some(e) => Some(Box::new(match st.tm_view(e) {
+                        View::ShapeTy { s } => self.lowered(bound, s)?,
+                        _ => Lowered {
+                            ty: self.tm(bound, e)?,
+                            kind: LoweredKind::Scalar {
+                                model_of: None,
+                                elem: None,
+                            },
+                        },
+                    })),
+                    None => None,
+                },
                 model_of: match st.tm_view(r#type) {
                     View::Var { x } if self.names.contains(&model_fn_name(self.name(x))) => {
                         Some(Term::Bound {
@@ -4784,6 +4799,30 @@ impl Lo<'_> {
             ty: self.shape(bound, s)?,
             kind,
         })
+    }
+
+    /// `E` of a sequence's snapshot type `PSigma (List E) R` (`seqTy`).
+    fn seq_elem(&self, t: Tm) -> Option<Tm> {
+        let st = self.st;
+        let View::App { f, .. } = st.tm_view(t) else {
+            return None;
+        };
+        let View::App { f: sigma, a: list } = st.tm_view(f) else {
+            return None;
+        };
+        let View::Const { name, levels } = st.tm_view(sigma) else {
+            return None;
+        };
+        if self.name(name) != "PSigma" || st.items(levels) != [1, 0] {
+            return None;
+        }
+        let View::App { f: head, a: e } = st.tm_view(list) else {
+            return None;
+        };
+        let View::Const { name, .. } = st.tm_view(head) else {
+            return None;
+        };
+        (self.name(name) == "List").then_some(e)
     }
 
     /// The types of a payload's components.
@@ -4822,9 +4861,11 @@ struct Lowered {
 
 enum LoweredKind {
     /// A scalar, with the model function of its type when that is a type
-    /// variable (`a::model_of`).
+    /// variable (`a::model_of`), and the shape of its elements when it is
+    /// an array's or a slice's snapshot.
     Scalar {
         model_of: Option<Term>,
+        elem: Option<Box<Lowered>>,
     },
     Record {
         fields: Vec<Lowered>,
@@ -4842,10 +4883,14 @@ impl Lowered {
         Ok(Lowered {
             ty: runtime_model::shift(&self.ty, n, 0)?,
             kind: match &self.kind {
-                LoweredKind::Scalar { model_of } => LoweredKind::Scalar {
+                LoweredKind::Scalar { model_of, elem } => LoweredKind::Scalar {
                     model_of: model_of
                         .as_ref()
                         .map(|f| runtime_model::shift(f, n, 0))
+                        .transpose()?,
+                    elem: elem
+                        .as_ref()
+                        .map(|e| e.shift(n).map(Box::new))
                         .transpose()?,
                 },
                 LoweredKind::Record { fields, tail } => LoweredKind::Record {
@@ -4963,17 +5008,69 @@ fn model_term(
         // its model is the value; a value of a type variable `a` at `a`'s
         // model type is `a::model_of` of it; any other scalar is its own
         // model.
-        LoweredKind::Scalar { model_of: Some(f) } if r != &x.ty => Ok(Term::App {
+        LoweredKind::Scalar {
+            model_of: Some(f), ..
+        } if r != &x.ty => Ok(Term::App {
             r#fn: Box::new(f.clone()),
             arg: Box::new(value),
         }),
-        LoweredKind::Scalar { .. } => match spine(&x.ty) {
+        LoweredKind::Scalar { elem, .. } => match spine(&x.ty) {
             (Term::Constant { name, levels }, args)
-                if name == "PSigma" && levels == &[1, 0] && args.len() == 2 && &args[0] == r =>
+                if name == "PSigma" && levels == &[1, 0] && args.len() == 2 =>
             {
-                Ok(kapps(
+                let list = kapps(
                     kc("PSigma.fst", &[1, 0]),
-                    [args[0].clone(), args[1].clone(), value],
+                    [args[0].clone(), args[1].clone(), value.clone()],
+                );
+                if &args[0] == r {
+                    return Ok(list);
+                }
+                // an array's or a slice's list of its elements' models
+                // (`types.logical.model.structural`): each element mapped
+                // to its model by the list's recursor
+                let (
+                    Some(x),
+                    (Term::Constant { name: l, .. }, es),
+                    (Term::Constant { name: k, .. }, ms),
+                ) = (elem, spine(&args[0]), spine(r))
+                else {
+                    return Ok(value);
+                };
+                let ([e], [m], "List", "List") = (&es[..], &ms[..], l.as_str(), k.as_str()) else {
+                    return Ok(value);
+                };
+                let shifted = |t: &Term, n: u32| runtime_model::shift(t, n, 0);
+                let list_of = |t: Term| kapps(kc("List", &[]), [t]);
+                let g = model_term(
+                    inds,
+                    &x.shift(3)?,
+                    Term::Bound { index: 2 },
+                    &shifted(m, 3)?,
+                )?;
+                Ok(kapps(
+                    kc("List.rec", &[1]),
+                    [
+                        e.clone(),
+                        Term::Lam {
+                            domain: Box::new(list_of(e.clone())),
+                            body: Box::new(list_of(shifted(m, 1)?)),
+                        },
+                        kapps(kc("List.Nil", &[]), [m.clone()]),
+                        Term::Lam {
+                            domain: Box::new(e.clone()),
+                            body: Box::new(Term::Lam {
+                                domain: Box::new(list_of(shifted(e, 1)?)),
+                                body: Box::new(Term::Lam {
+                                    domain: Box::new(list_of(shifted(m, 2)?)),
+                                    body: Box::new(kapps(
+                                        kc("List.Cons", &[]),
+                                        [shifted(m, 3)?, g, Term::Bound { index: 0 }],
+                                    )),
+                                }),
+                            }),
+                        },
+                        list,
+                    ],
                 ))
             }
             _ => Ok(value),
