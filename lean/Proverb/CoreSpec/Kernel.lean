@@ -2469,8 +2469,10 @@ def isCopy (P : Program) (t : Ty) : Bool := isCopyF P 64 t
 *plain*): a primitive, a pointer, a function pointer, a proof or a logical
 value, or a struct, enum, tuple or array of plain types, a struct or enum
 being plain only where its declaration says it has no cleanup and holds no
-permission. A type parameter is plain only when bounded `Copy`, since a Copy
-type has no cleanup and holds no permission (`types.class.copy`). A runtime
+permission. A type parameter is plain only when bounded `Copy`, and an
+abstract associated type only when its trait declares it `Copy`
+(`gen.assoc.copy`), since a Copy type has no cleanup and holds no permission
+(`types.class.copy`). A runtime
 type does not contain itself, so `fuel` only bounds a malformed program. -/
 def isPlainF (P : Program) : Nat → Ty → Bool
   | 0, _ => false
@@ -2483,6 +2485,7 @@ def isPlainF (P : Program) : Nat → Ty → Bool
     | .logical (.perm ..) => false
     | .logical _ => true
     | .param x => (P.scope.find? (·.name == x)).any (·.copy)
+    | .assoc I N _ _ => (P.traits.find? (·.name == I)).any (·.copyAssocs.contains N)
     | .named nm args _ =>
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
       | some d, _ =>

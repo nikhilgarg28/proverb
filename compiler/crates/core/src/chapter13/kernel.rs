@@ -1013,16 +1013,38 @@ struct Telescope {
 pub struct Classes<'a> {
     pub structs: &'a LayeredVec<StructDecl>,
     pub enums: &'a LayeredVec<EnumDecl>,
-    /// The traits, for their associated types declared `Copy`; `None`
-    /// where an associated type is not looked at.
-    pub traits: Option<&'a LayeredVec<super::TraitDecl>>,
+    /// Which associated types are declared `Copy` (`gen.assoc.copy`).
+    pub traits: &'a dyn CopyAssocs,
     pub scope: &'a [TyParam],
     pub norm: &'a dyn Fn(&Ty) -> Ty,
 }
 
+/// Which associated types their trait declares `Copy`: Core's trait
+/// declarations, or elaboration's table of them by trait name.
+pub trait CopyAssocs {
+    /// The associated type `name` of the trait `r#trait` is declared `Copy`.
+    fn copy_assoc(&self, r#trait: &str, name: &str) -> bool;
+}
+
+impl CopyAssocs for LayeredVec<super::TraitDecl> {
+    fn copy_assoc(&self, r#trait: &str, name: &str) -> bool {
+        self.iter()
+            .find(|tr| tr.name == r#trait)
+            .is_some_and(|tr| tr.copy_assocs.iter().any(|a| a == name))
+    }
+}
+
+impl CopyAssocs for crate::layered::LayeredMap<String, Vec<String>> {
+    fn copy_assoc(&self, r#trait: &str, name: &str) -> bool {
+        self.get(r#trait)
+            .is_some_and(|ns| ns.iter().any(|a| a == name))
+    }
+}
+
 impl Classes<'_> {
     /// *Plain* (chapter 13): a primitive, a pointer, a function pointer, a
-    /// type parameter bounded `Copy`, or a struct, enum, tuple or array of
+    /// type parameter bounded `Copy`, an associated type declared `Copy`
+    /// (`gen.assoc.copy`), or a struct, enum, tuple or array of
     /// plain types declared with no cleanup and holding no permission
     /// (`Kernel.isPlain`).
     pub fn plain(&self, t: &Ty) -> bool {
@@ -1090,11 +1112,7 @@ fn copy_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         Ty::Logical { .. } => true,
         Ty::Param { name } => c.param_copy(&name),
         // an abstract associated type, by its declaration (`gen.assoc.copy`)
-        Ty::Assoc { r#trait, name, .. } => c.traits.is_some_and(|ts| {
-            ts.iter()
-                .find(|tr| tr.name == r#trait)
-                .is_some_and(|tr| tr.copy_assocs.contains(&name))
-        }),
+        Ty::Assoc { r#trait, name, .. } => c.traits.copy_assoc(&r#trait, &name),
         Ty::Any { binders, body, .. } => {
             let scope = super::any::in_any(c.scope, &binders);
             copy_fuel(
@@ -1134,6 +1152,7 @@ fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         } => false,
         Ty::Logical { .. } => true,
         Ty::Param { name } => c.param_copy(&name),
+        Ty::Assoc { r#trait, name, .. } => c.traits.copy_assoc(&r#trait, &name),
         Ty::Any { binders, body, .. } => {
             let scope = super::any::in_any(c.scope, &binders);
             plain_fuel(
@@ -4013,7 +4032,7 @@ impl<'p> Kernel<'p> {
         Classes {
             structs: &self.program.structs,
             enums: &self.program.enums,
-            traits: Some(&self.program.traits),
+            traits: &self.program.traits,
             scope: &self.scope,
             norm,
         }

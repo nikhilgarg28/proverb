@@ -337,3 +337,16 @@ fn erased_member_calls_select_the_override_or_default() {
         }
     }
 }
+
+/// A projection declared `Copy` is copied, not moved, when a generic body
+/// uses it twice, and a tuple of it ends with no drop (`gen.assoc.copy`).
+#[test]
+fn a_copy_projection_used_twice_in_a_generic_body_runs() {
+    assert_source_returns_42(
+        "trait Mint { type Out: Copy; fn make(&self) -> Out; } \
+         struct Booth { next: u32 } \
+         impl Mint for Booth { type Out = u32; fn make(&self) -> u32 { self.next } } \
+         fn twice<M: Mint>(m: &M) -> (M::Out, M::Out) { let o = m.make(); (o, o) } \
+         fn main() -> u32 { let b = Booth { next: 42 }; let (x, _) = twice(&b); x }",
+    );
+}
