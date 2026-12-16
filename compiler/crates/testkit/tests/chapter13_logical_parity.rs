@@ -311,3 +311,112 @@ fn logic_fns_take_and_give_whole_permission_records() {
         "P0310",
     );
 }
+
+/// A record whose permission a logic fn can read through `&`, a
+/// constructor and a run-time fn that takes it apart.
+const COUNTED: &str = "#[derive(!Discard)]
+    perm Counted(k: Asset<Piece>) {
+        count: Nat,
+        owned: Deed<Piece>(k, Piece::empty()),
+    }
+    fn make<k: Asset<Piece>>(owned: Deed<Piece>(k, Piece::empty())) -> (out: Counted(k)) {
+        let out: Counted(k) = Counted { count: 42, owned };
+        out
+    }
+    fn release<k: Asset<Piece>>(right: Counted(k)) -> u32 {
+        let Counted { count, owned } = right;
+        let valid = Deed<Piece>::validate(&owned);
+        42
+    }";
+
+/// `main` making a `Counted(k)` named `right`, running `body`, then
+/// releasing it.
+fn with_right(body: &str) -> String {
+    format!(
+        "fn main() -> u32 {{
+            let (k, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+            let right = make<k>(owned);
+            {body}
+            release<k>(right)
+        }}"
+    )
+}
+
+/// M1-304: a logic fn's `&R` parameter is the record's snapshot
+/// (`types.logical.snapshot.perm`): its logical fields are read, at the
+/// indices the parameter is at, and no permission is used through it.
+/// Permissions are lent through `needs(v: &R)`, whose record must be
+/// `Fungible`.
+#[test]
+fn logic_fns_read_borrowed_records_as_snapshots() {
+    let read = "logic fn read<k: Asset<Piece>>(right: &Counted(k)) -> Nat { right.count }";
+    accepts(&format!(
+        "{PIECE}{COUNTED}{read}{}",
+        with_right("let n = read<k>(&right);")
+    ));
+    // the indices of the record passed are those the parameter is at
+    rejects(
+        &format!(
+            "{PIECE}{COUNTED}{read}{}",
+            with_right(
+                "let (j, other) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+                let n = read<j>(&right);"
+            )
+        ),
+        "P0224",
+    );
+    // a snapshot grants nothing
+    rejects(
+        &format!(
+            "{PIECE}{COUNTED}
+            logic fn certify<k: Asset<Piece>>(right: &Counted(k)) -> @(Piece::valid(Piece::empty())) {{
+                Deed<Piece>::validate(&right.owned)
+            }}
+            fn main() -> u32 {{ 1 }}"
+        ),
+        "P0230",
+    );
+    // a record in `needs` is `Fungible` (`fn.contract.fungible`)
+    rejects(
+        &format!(
+            "{PIECE}{COUNTED}
+            logic fn certify<k: Asset<Piece>>() -> @(Piece::valid(Piece::empty()))
+                needs(right: &Counted(k))
+            {{
+                let Counted {{ count, owned }} = right;
+                Deed<Piece>::validate(&owned)
+            }}
+            fn main() -> u32 {{ 1 }}"
+        ),
+        "P0200",
+    );
+}
+
+/// M1-304: a logic member of an implementation for an indexed record
+/// does not take the implementation's index, which its witness over the
+/// snapshot cannot depend on (`core.check.trait`); a receiver written
+/// with its indices is at them.
+#[test]
+fn logic_members_of_implementations_for_indexed_records() {
+    let counter = "trait Counter { logic fn total(value: &Self) -> Nat; }
+        impl<key: Asset<Piece>> Counter for Counted(key) {
+            logic fn total(value: &Self) -> Nat { value.count }
+        }";
+    accepts(&format!(
+        "{PIECE}{COUNTED}{counter}{}",
+        with_right(
+            "let n = Counted::total(&right);
+            let m = <Counted(k) as Counter>::total(&right);"
+        )
+    ));
+    rejects(
+        &format!(
+            "{PIECE}{COUNTED}{counter}{}",
+            with_right(
+                "let (j, other) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+                let m = <Counted(j) as Counter>::total(&right);"
+            )
+        ),
+        "P0224",
+    );
+}

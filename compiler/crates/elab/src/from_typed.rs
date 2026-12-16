@@ -186,6 +186,16 @@ pub struct Env {
     /// Each implementation's members, by its path: member name to the
     /// path of the item that implements it.
     pub impl_members: LayeredMap<String, BTreeMap<String, String>>,
+    /// The index parameters of an implementation that its self type fixes
+    /// (`impl<key: Asset<R>> Tr for Right<R>(key)`), by the path of each
+    /// logic fn the implementation names. Its witness is over the model
+    /// types alone, which do not depend on them (`core.check.trait`), so
+    /// these logic fns do not take them.
+    pub member_indices: LayeredMap<String, Vec<String>>,
+    /// How each parameter's declared type fixes its indices, by logic fn
+    /// path (`ParamIndices`). A snapshot has no indices, so a call checks
+    /// them against its arguments' types here.
+    pub param_indices: LayeredMap<String, Vec<Option<ParamIndices>>>,
     /// Ordinary client definitions. The flag requests a checked equation
     /// alongside the opaque body when a client explicitly opens it.
     #[serde(skip)]
@@ -277,6 +287,8 @@ impl Env {
         self.simple_supers.freeze();
         self.logic_decls.freeze();
         self.impl_members.freeze();
+        self.member_indices.freeze();
+        self.param_indices.freeze();
         self.witnesses.freeze();
         self.fn_proofs.freeze();
         self.logic_generics.freeze();
@@ -460,6 +472,55 @@ struct DeclarationIndex<'a> {
     functions: Vec<(&'a t::TypedDecl, &'a t::FnDecl)>,
 }
 
+/// An implementation's logical index parameters that its self type fixes
+/// (`Env::member_indices`).
+fn impl_indices(d: &t::TypedDecl, i: &t::ImplDecl) -> Vec<String> {
+    let t::Ty::Adt { indices, .. } = d.ty(i.self_ty) else {
+        return vec![];
+    };
+    i.indices
+        .iter()
+        .filter(|q| !q.opaque)
+        .filter(|q| {
+            indices.iter().any(|&id| {
+                matches!(d.term(id).kind, t::ExprKind::Local(l)
+                    if i.locals[l.0 as usize].name == q.name)
+            })
+        })
+        .map(|q| q.name.clone())
+        .collect()
+}
+
+/// What fixes the indices of a logic fn parameter's type, where it has
+/// any to fix.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ParamIndices {
+    /// `Self`: the call's first type, its indices those of its receiver.
+    SelfType,
+    /// A record type whose indices are the fn's own logical parameters,
+    /// by position in its logical group (`None` for another term).
+    Logical(Vec<Option<usize>>),
+}
+
+fn param_indices(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<Option<ParamIndices>> {
+    f.params
+        .iter()
+        .map(|q| match d.ty(q.ty) {
+            t::Ty::Param(a) if a == "Self" => Some(ParamIndices::SelfType),
+            t::Ty::Adt { indices, .. } if !indices.is_empty() => Some(ParamIndices::Logical(
+                indices
+                    .iter()
+                    .map(|&id| match d.term(id).kind {
+                        t::ExprKind::Local(l) => f.generic.iter().position(|(g, _)| *g == l),
+                        _ => None,
+                    })
+                    .collect(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Logic functions, permission steps and implementation witnesses all
 /// pass the same named bounds and fixed associated types.
 fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> {
@@ -553,6 +614,8 @@ impl Env {
             indexed_contracts: LayeredMap::new(),
             logic_decls: LayeredSet::new(),
             impl_members: LayeredMap::new(),
+            member_indices: LayeredMap::new(),
+            param_indices: LayeredMap::new(),
             source_logic: BTreeMap::new(),
             restated: BTreeSet::new(),
             law_calls: BTreeMap::new(),
@@ -647,6 +710,10 @@ impl Env {
                     }
                     let generics = logic_generics(d, &f.type_params);
                     env.logic_generics.insert(path.clone(), generics);
+                    let indices = param_indices(d, f);
+                    if indices.iter().any(Option::is_some) {
+                        env.param_indices.insert(path.clone(), indices);
+                    }
                     env.logic_decls.insert(path);
                 }
                 t::DeclKind::Impl(i) => {
@@ -654,7 +721,7 @@ impl Env {
                         implementations.push((d, i, tr));
                     }
                     let path = path.to_string();
-                    let members = i
+                    let members: BTreeMap<String, String> = i
                         .members
                         .iter()
                         .map(|(m, f)| (m.clone(), d.path_of(*f).to_string()))
@@ -664,6 +731,12 @@ impl Env {
                     if !i.type_params.is_empty() {
                         let generics = logic_generics(d, &i.type_params);
                         env.logic_generics.insert(path.clone(), generics);
+                    }
+                    let fixed = impl_indices(d, i);
+                    if !fixed.is_empty() {
+                        for f in members.values() {
+                            env.member_indices.insert(f.clone(), fixed.clone());
+                        }
                     }
                     env.impl_members.insert(path, members);
                 }
@@ -1862,9 +1935,6 @@ fn elaborate_with_reads(
             let Some(tr) = &i.r#trait else {
                 return Ok(Elaborated::Nothing);
             };
-            if i.indices.iter().any(|x| !x.opaque) {
-                return unsupported(d.node, "an implementation with a logical parameter");
-            }
             // A type's own model replaces its structural one wherever the
             // type is modeled, which elaboration does not do yet: refused,
             // never ignored.
@@ -3853,13 +3923,15 @@ impl Types<'_> {
         let mut slots: BTreeMap<t::LocalId, steps::Slot> = BTreeMap::new();
         // generics a record's fields bring: kept though nothing names them
         let mut fields_kept: Vec<String> = vec![];
+        // each record parameter's snapshot, read from its fields
+        let mut flat: Vec<(String, c::TmTree)> = vec![];
         for p in &values {
             let mut s = logic::Scope::new(&logical, &modeled, names);
             let x = names[p.local.0 as usize].clone();
             if let Some(fields) = self.record_fields(st, node, p.ty, &x, &mut s)? {
-                if p.mode != t::Mode::Val {
-                    return unsupported(node, "a permission step borrowing a record");
-                }
+                // A borrowed record is read as its snapshot: its logical
+                // fields are read, and it lends no permission (`fn.erase`).
+                let borrowed = p.mode != t::Mode::Val;
                 let mut slot = vec![];
                 for (name, ty) in fields {
                     let field = name[x.len() + 1..].to_string();
@@ -3867,6 +3939,9 @@ impl Types<'_> {
                         return unsupported(node, "a record field of this type in a signature");
                     };
                     if matches!(ty, c::LogicalTy::Perm { .. } | c::LogicalTy::Root { .. }) {
+                        if borrowed {
+                            continue;
+                        }
                         slot.push((field, steps::Slot::Need(needs.len())));
                         needs.push(Need {
                             name,
@@ -3881,6 +3956,17 @@ impl Types<'_> {
                         from.push(Gen::Param);
                     }
                 }
+                let named: Vec<String> = slot
+                    .iter()
+                    .filter(|(_, s)| matches!(s, steps::Slot::Generic(_)))
+                    .map(|(f, _)| f.clone())
+                    .collect();
+                let snapshot = self.flat_snapshot(node, p.ty, &|f| {
+                    named.iter().any(|g| g == f).then(|| c::TmTree::Var {
+                        x: format!("{x}.{f}"),
+                    })
+                })?;
+                flat.push((x.clone(), snapshot));
                 slots.insert(p.local, steps::Slot::Record(slot));
                 continue;
             }
@@ -3922,9 +4008,50 @@ impl Types<'_> {
             });
         }
         // Contract entries follow ordinary parameters in both the
-        // signature and the call's logical arguments.
+        // signature and the call's logical arguments. A permission record
+        // is flattened, as a parameter is: each permission field an entry
+        // at the record's mode, each logical field a generic.
+        let mut entries = vec![];
         for q in &f.needs {
             let mut s = logic::Scope::new(&logical, &modeled, names);
+            let x = names[q.local.0 as usize].clone();
+            if let Some(fields) = self.record_fields(st, node, q.ty, &x, &mut s)? {
+                let mut slot = vec![];
+                for (name, ty) in fields {
+                    let field = name[x.len() + 1..].to_string();
+                    let Some(entry) = logic::Entry::of(st, &ty) else {
+                        return unsupported(node, "a record field of this type in a signature");
+                    };
+                    if matches!(ty, c::LogicalTy::Perm { .. } | c::LogicalTy::Root { .. }) {
+                        slot.push((field, steps::Slot::Need(needs.len())));
+                        needs.push(Need {
+                            name,
+                            mode: mode(q.mode),
+                            ty: entry,
+                            perm: true,
+                        });
+                    } else {
+                        slot.push((field, steps::Slot::Generic(Some(name.clone()))));
+                        fields_kept.push(name.clone());
+                        generic.push((name, entry));
+                        from.push(Gen::Param);
+                    }
+                }
+                let named: Vec<String> = slot
+                    .iter()
+                    .filter(|(_, s)| matches!(s, steps::Slot::Generic(_)))
+                    .map(|(f, _)| f.clone())
+                    .collect();
+                let snapshot = self.flat_snapshot(node, q.ty, &|f| {
+                    named.iter().any(|g| g == f).then(|| c::TmTree::Var {
+                        x: format!("{x}.{f}"),
+                    })
+                })?;
+                flat.push((x, snapshot));
+                entries.push(steps::Slot::Record(slot));
+                continue;
+            }
+            entries.push(steps::Slot::Need(needs.len()));
             let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
             if !perm && !matches!(self.d.ty(q.ty), t::Ty::Proof(_)) {
                 return unsupported(node, "a non-proof logical requirement on a permission step");
@@ -4010,9 +4137,11 @@ impl Types<'_> {
                 || needs.iter().any(|n| lt(&n.ty))
                 || gives.iter().any(|(_, t)| lt(t))
         };
+        // a value parameter is always one: the call passes it
         let keep: Vec<bool> = generic
             .iter()
-            .map(|(x, _)| fields_kept.contains(x) || named(x))
+            .zip(&from)
+            .map(|((x, _), g)| matches!(g, Gen::Param) || fields_kept.contains(x) || named(x))
             .collect();
         let kept: Vec<(String, c::LogicalTy)> = generic
             .iter()
@@ -4020,17 +4149,21 @@ impl Types<'_> {
             .filter(|(_, k)| **k)
             .map(|((x, t), _)| (x.clone(), t.core(st)))
             .collect();
-        let needs = needs
+        // a record parameter read in the signature is read from its fields
+        let needs: Vec<c::NeedsParam> = needs
             .into_iter()
             .map(|n: Need| c::NeedsParam {
                 name: n.name,
                 mode: n.mode,
-                ty: n.ty.core(st),
+                ty: n.ty.subst(&flat).core(st),
                 perm: n.perm,
                 after: None,
             })
             .collect();
-        let gives = gives.into_iter().map(|(x, t)| (x, t.core(st))).collect();
+        let gives: Vec<(String, c::LogicalTy)> = gives
+            .into_iter()
+            .map(|(x, t)| (x, t.subst(&flat).core(st)))
+            .collect();
         let from: Vec<Gen> = from
             .into_iter()
             .zip(&keep)
@@ -4056,6 +4189,10 @@ impl Types<'_> {
             from,
             params,
             parts: part_fields,
+            entries: match entries.iter().all(|e| matches!(e, steps::Slot::Need(_))) {
+                true => vec![],
+                false => entries,
+            },
             sig: c::FnSig {
                 type_params,
                 generic: kept,
@@ -5554,6 +5691,9 @@ struct Body<'a> {
     /// about the result and the parameters alone (no `final` value): a
     /// join that carries the result to the return carries them too.
     result_gives: Option<ResultGives>,
+    /// The signature's type of a checked result split from the runtime
+    /// one (`$returned`), over the parameters' models at entry.
+    returned: Option<c::LogicalTy>,
     /// The temporary that holds the body's tail value, which it returns.
     result_temp: Option<String>,
     /// The body result's joins whose arms return instead, with the
@@ -5891,6 +6031,11 @@ impl<'a> Body<'a> {
             elements: vec![],
             gives: &f.gives,
             result_gives,
+            returned: sig
+                .gives
+                .iter()
+                .find(|(x, _)| x == "$returned")
+                .map(|(_, a)| a.clone()),
             result_temp: None,
             returning: BTreeMap::new(),
             giving: None,

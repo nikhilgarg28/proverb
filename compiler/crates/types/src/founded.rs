@@ -1441,7 +1441,7 @@ pub(crate) fn where_evidence(
 
 /// Whether `actual` is `pattern` with its parameters replaced, the
 /// replacements recorded in `subst`.
-fn matches(
+pub(crate) fn matches(
     store: &crate::ty::Types<'_>,
     pattern: Ty,
     actual: Ty,

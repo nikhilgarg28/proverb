@@ -19,6 +19,32 @@ impl Types<'_> {
             if self.env.structs.get(self.d.path_of(*path)).is_some_and(|s| s.permissions))
     }
 
+    /// The snapshot of a record of type `ty` held flattened: the record of
+    /// its fields' values, `fields` giving each logical field's term and a
+    /// permission field unit, as permissions are in a snapshot
+    /// (`types.logical.snapshot`). A term reading the record reads it.
+    pub(super) fn flat_snapshot(
+        &self,
+        node: t::NodeId,
+        ty: t::TyId,
+        fields: &dyn Fn(&str) -> Option<c::TmTree>,
+    ) -> R<c::TmTree> {
+        let c::TmTree::ShapeTy {
+            s: shape @ c::ShapeTree::Record { .. },
+        } = self.snapshot_type(node, ty)?
+        else {
+            return unsupported(node, "the snapshot of this permission record");
+        };
+        let c::ShapeTree::Record { fields: shaped, .. } = &shape else {
+            unreachable!()
+        };
+        let values = shaped
+            .iter()
+            .map(|(f, _)| fields(f).unwrap_or_else(|| c::tree::c("PUnit.unit", &[1])))
+            .collect();
+        Ok(c::TmTree::Record { s: shape, values })
+    }
+
     /// A record declared `!Discard`: taken apart only by consuming it.
     pub(super) fn linear_record(&self, ty: t::TyId) -> bool {
         matches!(self.d.ty(ty), t::Ty::Adt { path, .. } if {
@@ -140,6 +166,63 @@ impl Body<'_> {
 
     /// Resolve a borrowed permission in place. Core checks the field
     /// against its actual siblings and retains ownership in the record.
+    /// The fields of the run-time record `&r` a step borrows, each logical
+    /// one its value in the record's snapshot (`fn.erase`). Nothing moves.
+    /// A parameter lends no permission; a `needs` entry (`lend`) lends each
+    /// permission field, its place.
+    pub(super) fn borrowed_record(
+        &mut self,
+        e: &t::Expr,
+        lend: bool,
+    ) -> R<Vec<(String, steps::Field)>> {
+        let t::ExprKind::Borrow { place: base, .. } = &e.kind else {
+            return unsupported(
+                e.node,
+                "a permission record borrowed other than from a local",
+            );
+        };
+        if !matches!(base.kind, t::ExprKind::Local(_)) {
+            return unsupported(base.node, "a borrowed permission in a computed record");
+        }
+        let p = self.place(base)?;
+        let Some(snapshot) = self.place_snapshot(&p) else {
+            return unsupported(e.node, "a borrowed record without a snapshot");
+        };
+        // the local's own type, as in `unpack_record`
+        let ty = match &p {
+            c::Place::Loc { x } => match self.owned.get(x) {
+                Some(ty) => ty.clone(),
+                None => self.ty(base)?,
+            },
+            _ => self.ty(base)?,
+        };
+        let mut terms = self.tys.field_terms(e.node, base.ty)?;
+        let mut out = vec![];
+        for (f, fty) in self.fields_of(&ty)? {
+            let value = c::TmTree::Field {
+                t: Box::new(snapshot.clone()),
+                f: f.clone(),
+            };
+            match fty {
+                c::Ty::Logical {
+                    ty: ty @ (c::LogicalTy::Perm { .. } | c::LogicalTy::Root { .. }),
+                } => {
+                    if lend {
+                        let ty = steps::subst_logical(self.st, &ty, &terms);
+                        let at = c::Place::Field {
+                            p: Box::new(p.clone()),
+                            f: f.clone(),
+                        };
+                        out.push((f.clone(), steps::Field::Place { p: at, ty }));
+                    }
+                }
+                _ => out.push((f.clone(), steps::Field::Term(value.clone()))),
+            }
+            terms.push((f, value));
+        }
+        Ok(out)
+    }
+
     pub(super) fn permission_place(&mut self, e: &t::Expr) -> R<Option<(c::Place, c::LogicalTy)>> {
         use t::ExprKind as K;
         match &e.kind {
@@ -358,6 +441,9 @@ impl Body<'_> {
             match field {
                 steps::Field::Perm { k, .. } => self.push(Frame::Put { p: target, k }),
                 steps::Field::Term(t) => terms.push((target, t)),
+                steps::Field::Place { .. } => {
+                    return unsupported(node, "a lent permission given back as a record");
+                }
             }
         }
         for (target, t) in terms {

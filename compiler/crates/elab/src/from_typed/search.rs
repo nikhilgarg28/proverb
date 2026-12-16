@@ -2046,7 +2046,7 @@ fn has_record_field(t: &c::TmTree) -> bool {
 
 /// `t` with each field of a record value written out replaced by that
 /// field's value.
-fn record_fields(t: &c::TmTree) -> c::TmTree {
+pub(super) fn record_fields(t: &c::TmTree) -> c::TmTree {
     let go = |t: &c::TmTree| Box::new(record_fields(t));
     match t {
         c::TmTree::Field { t: r, f } => match record_fields(r) {
