@@ -1,8 +1,9 @@
 # Permissions as ordinary structs
 
 - **Kind:** design
-- **Status:** open
-- **Blocks:** nothing yet; a successor RFC, then a build after M1 lands
+- **Status:** closed
+- **Closed by:** RFC 0080, accepted by Nikhil on 2026-12-16
+- **Blocks:** the build, after M1 lands (D14)
 - **Rules:** `perm.*` (ch08), `perm.fungible*`, `perm.root`, `fn.contract.*`,
   `core.syntax.types`, `core.syntax.steps`, `core.entry.held`,
   `core.check.take`, `core.check.put`, `core.check.step`, `core.check.bound`,
@@ -378,3 +379,6 @@ permission such as `Budget` an ordinary parameter (its revision of
 that rule had not already moved.
 
 Nikhil kept D3 (2026-12-16) and chose D19 (b), with the forging gap filed as its own issue.
+
+### 2026-12-16, accepted
+Nikhil accepted the design as RFC 0080 (`design/rfcs/0080-permissions-as-structs.md`). Decisions not taken one by one were accepted as recommended. `Held<T>` is renamed `Remains<T>`.
