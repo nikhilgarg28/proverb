@@ -3054,7 +3054,8 @@ fn fill_sig(
 type Dependent<'a> = (&'a str, Option<(u32, t::NodeId)>, BTreeSet<&'a str>);
 
 /// A logical definition that depends on itself through other definitions
-/// (`logic.fn.total`; owner decision 3): a trait member's implementation
+/// (`core.check.generic-logic`, `logic.fn.total`; owner decision 3, P0326):
+/// a trait member's implementation
 /// that, through a helper or another trait's member at some type, needs
 /// that same implementation, can never be admitted. Reported at the first
 /// such definition written, with the chain of definitions it uses until
@@ -3136,7 +3137,7 @@ fn logical_cycles(
         file: Some(file),
         diagnostic: Some(SourceError {
             file,
-            code: 312,
+            code: crate::codes::LOGICAL_CYCLE.0,
             message: SourceMessage::Plain(
                 "this logical definition depends on itself through the definitions it uses",
             ),
