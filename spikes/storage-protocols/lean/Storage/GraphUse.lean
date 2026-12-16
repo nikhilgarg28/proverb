@@ -323,6 +323,7 @@ theorem mpExec_ok (rel : Bool) : (mpExec rel).ok where
 def mpFlow : Flow Excl where
   init t := if t = 0 then 1 else 0
   post e := if e = 1 then 0 else 1
+  M := 4
   dep e := if e = 1 then 1 else 0
   wd e := if e = 2 then [1] else []
 
@@ -332,6 +333,10 @@ theorem mp_flow_ok : mpFlow.ok (mpExec true) mpPerm where
   pers_idem _ := Charter.unit _
   pers_core _ := Charter.unit_left _
   cp_hb _ _ _ h := by simp [mpFlow] at h
+  cp_lt _ _ _ h := by simp [mpFlow] at h
+  wd_lt e w _ hw := by
+    simp only [mpFlow] at hw
+    split at hw <;> simp at hw; subst hw; decide
   wd_nodup e := by
     show (if e = 2 then [1] else []).Nodup
     split <;> simp
@@ -347,6 +352,7 @@ theorem mp_flow_ok : mpFlow.ok (mpExec true) mpPerm where
   exch e he f hv := by
     have he' : e < 4 := he
     have hv' : _ := hv
+    rw [Flow.out_id rfl (show e < 4 by omega)]
     simp only [Charter.join, Charter.valid, Flow.pre, mpFlow, mpExec, big] at hv' ⊢
     rcases (by omega : e = 0 ∨ e = 1 ∨ e = 2 ∨ e = 3) with rfl | rfl | rfl | rfl <;>
       simp_all [Charter.empty]

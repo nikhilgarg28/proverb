@@ -157,6 +157,7 @@ decreasing_by all_goals exact h.2
 def flow : Flow R where
   init t := (P.start t).2
   post e := (st P X val src e).1
+  M := X.N
   dep e := (st P X val src e).2
   wd e := if P.withdraws (ctl P X val (X.th e) (X.ix e)) (val e) = true then [src e] else []
   cp e := if P.copies (ctl P X val (X.th e) (X.ix e)) (val e) = true then [src e] else []
@@ -335,7 +336,9 @@ theorem good_at (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR) {e : Na
         (inbox P X val src e))
         (P.dep (ctl P X val (X.th e) (X.ix e)) (val e) (Flow.pre X (flow P X val src) e)
         (inbox P X val src e)) := by
-    simp only [Flow.outS, flow]; rw [st_eq G hP he]; rfl
+    simp only [Flow.outS]
+    rw [Flow.out_id rfl (show e < (flow P X val src).M from he)]
+    simp only [flow]; rw [st_eq G hP he]; rfl
   have hin := inS_eq (X := X) (val := val) (src := src) hP e
   have pwr : ∀ k, plainWrite X e k ↔ ∃ a, (opAt P X val e).acc = some a ∧ a.write = true ∧
       a.atomic = false ∧ cellOf a = k := by
@@ -386,6 +389,20 @@ theorem protocol_wf (G : GraphOk P X val src mo) (hP : P.ok perm Inv Msg VR)
     · exact (G.atomic e he r1 m1 x1).2 ⟨e', by rw [hw']; exact (G.atomic e' he' r2 m2 x2).1, m⟩
   pers_idem := hP.pers_idem
   pers_core := hP.pers_core
+  wd_lt e w he hw := by
+    simp only [flow] at hw ⊢
+    split at hw
+    · rename_i hwd
+      simp at hw; subst hw
+      exact G.src_lt e he (hP.wd_op _ _ hwd).1
+    · simp at hw
+  cp_lt e w he hw := by
+    simp only [flow] at hw ⊢
+    split at hw
+    · rename_i hc
+      simp at hw; subst hw
+      exact G.src_lt e he (hP.copy_op _ _ hc).1
+    · simp at hw
   cp_hb e w he hw := by
     simp only [flow] at hw
     split at hw

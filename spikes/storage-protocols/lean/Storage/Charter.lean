@@ -111,6 +111,16 @@ theorem big_absorb {α : Type} [DecidableEq α] (l L : List α) (g : α → R) (
     have ha := sub a List.mem_cons_self
     rw [big_erase L g a ha nd, ← assoc, idem a ha]
 
+theorem big_filter {α : Type} (l : List α) (p : α → Bool) (g : α → R) :
+    big l (fun a => if p a = true then g a else empty) = big (l.filter p) g := by
+  induction l with
+  | nil => rfl
+  | cons a l ih =>
+    by_cases h : p a = true
+    · simp only [big_cons, h, ite_true, List.filter_cons_of_pos h, ih]
+    · have h' : p a = false := by simpa using h
+      simp only [big_cons, h', List.filter_cons_of_neg h, ih, Bool.false_eq_true, ite_false, unit_left]
+
 theorem big_indicator {α : Type} [DecidableEq α] (l s : List α) (g : α → R)
     (nl : l.Nodup) (ns : s.Nodup) (sub : ∀ a ∈ s, a ∈ l) :
     big l (fun a => if a ∈ s then g a else empty) = big s g := by

@@ -13,8 +13,10 @@ acyclic (no "no thin air" axiom). So the result covers RC11, LLVM's model
 and IMM, including load buffering and Codex's dependency counterexample.
 
 A Stake flow annotates each event with what its thread holds before and
-after it, what it deposits into its message, and which messages it
-withdraws from. The rules: each event's change is frame-preserving (the
+after it, the messages it deposits, and which messages it withdraws. An
+event may deposit several messages (`msrc m` is the event that deposits
+message `m`), each withdrawn by at most one event: so one write read by
+many loads can hand each of them its own piece (addressed messages). The rules: each event's change is frame-preserving (the
 `Exchange` rule), a message can be withdrawn only by an event it
 happens-before, and only once. A Corp proves that its protocol admits
 such a flow (`Lock` below does, from RMW atomicity).
@@ -83,13 +85,32 @@ end Exec
 structure Flow (R : Type) [Charter R] where
   init : Nat → R      -- each thread's holding before its first event
   post : Nat → R      -- the holding after each event
-  dep  : Nat → R      -- what each event deposits in its message
+  M    : Nat          -- messages are numbered 0..M-1
+  msrc : Nat → Nat := id   -- the event that deposits each message
+  dep  : Nat → R      -- what each message carries
   wd   : Nat → List Nat   -- the messages each event withdraws (each at most once)
   cp   : Nat → List Nat := fun _ => []   -- messages whose persistent part it copies
   pers : R → R := fun _ => empty         -- the persistent (duplicable) part of a Stake
 
+/-- The messages an event deposits, and their sum. -/
+def Flow.msgs {R : Type} [Charter R] (Φ : Flow R) (e : Nat) : List Nat :=
+  (List.range Φ.M).filter (fun m => decide (Φ.msrc m = e))
+def Flow.out {R : Type} [Charter R] (Φ : Flow R) (e : Nat) : R := big (Φ.msgs e) Φ.dep
+
 def Flow.pre {R : Type} [Charter R] (X : Exec) (Φ : Flow R) (e : Nat) : R :=
   if X.ix e = 0 then Φ.init (X.th e) else Φ.post (X.id (X.th e) (X.ix e - 1))
+
+/-- When each event deposits one message, numbered by the event. -/
+theorem Flow.out_id {R : Type} [Charter R] {Φ : Flow R} (h : Φ.msrc = id) {e : Nat} (he : e < Φ.M) :
+    Φ.out e = Φ.dep e := by
+  unfold Flow.out Flow.msgs
+  rw [← big_filter]
+  have : (fun m => if decide (Φ.msrc m = e) = true then Φ.dep m else (empty : R)) =
+      (fun m => if m = e then Φ.dep e else empty) := by
+    funext m; rw [h]; by_cases hm : m = e
+    · subst hm; simp
+    · simp [hm]
+  rw [this]; exact big_single _ e _ (List.mem_range.mpr he) List.nodup_range
 
 /-- What a Stake permits, and the one law that rules out races. -/
 structure Perm (R : Type) [Charter R] where
@@ -101,16 +122,18 @@ structure Perm (R : Type) [Charter R] where
     after plus what it deposits, against every frame. -/
 def Flow.exchAt {R : Type} [Charter R] (X : Exec) (Φ : Flow R) (e : Nat) : Prop :=
   ∀ f, valid (join (join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep)) (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w)))) f) →
-    valid (join (join (Φ.post e) (Φ.dep e)) f)
+    valid (join (join (Φ.post e) (Φ.out e)) f)
 
 /-- The bookkeeping facts of a flow, apart from each event's exchange. -/
 structure Flow.wf {R : Type} [Charter R] (X : Exec) (Φ : Flow R) : Prop where
   wd_nodup : ∀ e, (Φ.wd e).Nodup
-  wd_hb : ∀ e w, e < X.N → w ∈ Φ.wd e → X.hb w e
+  wd_lt : ∀ e w, e < X.N → w ∈ Φ.wd e → w < Φ.M
+  wd_hb : ∀ e w, e < X.N → w ∈ Φ.wd e → X.hb (Φ.msrc w) e
   wd_once : ∀ e e' w, e < X.N → e' < X.N → w ∈ Φ.wd e → w ∈ Φ.wd e' → e = e'
   pers_idem : ∀ a, join (Φ.pers a) (Φ.pers a) = Φ.pers a
   pers_core : ∀ a, join (Φ.pers a) a = a
-  cp_hb : ∀ e w, e < X.N → w ∈ Φ.cp e → X.hb w e
+  cp_lt : ∀ e w, e < X.N → w ∈ Φ.cp e → w < Φ.M
+  cp_hb : ∀ e w, e < X.N → w ∈ Φ.cp e → X.hb (Φ.msrc w) e
   init_valid : valid (big (List.range X.nt) Φ.init)
 
 structure Flow.ok {R : Type} [Charter R] (X : Exec) (P : Perm R) (Φ : Flow R) : Prop
@@ -172,16 +195,16 @@ noncomputable def hold (c : Nat → Nat) (t : Nat) : R :=
   if c t = 0 then Φ.init t else Φ.post (X.id t (c t - 1))
 
 noncomputable def active (c : Nat → Nat) (w : Nat) : R :=
-  if inCut X c w ∧ ¬ (∃ e, inCut X c e ∧ w ∈ Φ.wd e) then Φ.dep w else empty
+  if inCut X c (Φ.msrc w) ∧ ¬ (∃ e, inCut X c e ∧ w ∈ Φ.wd e) then Φ.dep w else empty
 
 /-- The persistent part of every message sent inside the cut: once sent,
     it stays in the books, whoever withdrew the message. -/
 noncomputable def sent (c : Nat → Nat) (w : Nat) : R :=
-  if inCut X c w then Φ.pers (Φ.dep w) else empty
+  if inCut X c (Φ.msrc w) then Φ.pers (Φ.dep w) else empty
 
 noncomputable def total (c : Nat → Nat) : R :=
-  join (join (big (List.range X.nt) (hold X Φ c)) (big (List.range X.N) (active X Φ c)))
-    (big (List.range X.N) (sent X Φ c))
+  join (join (big (List.range X.nt) (hold X Φ c)) (big (List.range Φ.M) (active X Φ c)))
+    (big (List.range Φ.M) (sent X Φ c))
 
 def csize (c : Nat → Nat) : Nat := ((List.range X.nt).map c).sum
 
@@ -257,9 +280,9 @@ theorem total_empty (c : Nat → Nat) (hc : Closed X c) (hn : csize X c = 0) :
       · exact hc.out t (Nat.le_of_not_lt ht)
     have h1 : big (List.range X.nt) (hold X Φ c) = big (List.range X.nt) Φ.init :=
       big_congr _ _ _ (fun t _ => by simp [hold, hz' t])
-    have h2 : big (List.range X.N) (active X Φ c) = big (List.range X.N) (fun _ => (empty : R)) :=
+    have h2 : big (List.range Φ.M) (active X Φ c) = big (List.range Φ.M) (fun _ => (empty : R)) :=
       big_congr _ _ _ (fun w _ => by simp [active, inCut, hz'])
-    have h3 : big (List.range X.N) (sent X Φ c) = big (List.range X.N) (fun _ => (empty : R)) :=
+    have h3 : big (List.range Φ.M) (sent X Φ c) = big (List.range Φ.M) (fun _ => (empty : R)) :=
       big_congr _ _ _ (fun w _ => by simp [sent, inCut, hz'])
     unfold total; rw [h1, h2, h3, big_empty, unit, unit]
 
@@ -272,7 +295,7 @@ theorem cut_step (c : Nat → Nat) (hc : Closed X c) (hz : csize X c ≠ 0) :
       csize X c' < csize X c ∧ (∀ x, inCut X c x → ¬ X.hb e x) ∧
       total X Φ c' = join (join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep))
         (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w)))) G ∧
-      total X Φ c = join (join (Φ.post e) (Φ.dep e)) G := by
+      total X Φ c = join (join (Φ.post e) (Φ.out e)) G := by
     have hne : ((List.range X.nt).filter (fun t => decide (0 < c t))) ≠ [] := by
       intro h
       apply hz
@@ -362,13 +385,12 @@ theorem cut_step (c : Nat → Nat) (hc : Closed X c) (hz : csize X c ≠ 0) :
       · subst hu; simp
       · simp [hu]
     -- the messages' part
-    have wdIn : ∀ w ∈ Φ.wd e, inCut X c w ∧ w ≠ e := by
+    have wdIn : ∀ w ∈ Φ.wd e, inCut X c (Φ.msrc w) ∧ Φ.msrc w ≠ e := by
       intro w hw
       have h := hΦ.wd_hb e w heN hw
       refine ⟨down_hb X hc h eIn, fun x => ?_⟩
-      subst x; exact hb_irrefl hX _ h
-    have eNotWd : e ∉ Φ.wd e := fun h => (wdIn e h).2 rfl
-    let B : Nat → R := fun w => if w ∈ Φ.wd e ∨ w = e then empty else active X Φ c w
+      rw [x] at h; exact hb_irrefl hX _ h
+    let B : Nat → R := fun w => if w ∈ Φ.wd e ∨ Φ.msrc w = e then empty else active X Φ c w
     have act' : ∀ w, active X Φ c' w = join (if w ∈ Φ.wd e then Φ.dep w else empty) (B w) := by
       intro w
       by_cases hw : w ∈ Φ.wd e
@@ -377,22 +399,22 @@ theorem cut_step (c : Nat → Nat) (hc : Closed X c) (hz : csize X c ≠ 0) :
         rw [unit]
         simp only [active]
         rw [if_pos]
-        refine ⟨(inCut' w).mpr ⟨hwc, hwe⟩, ?_⟩
+        refine ⟨(inCut' _).mpr ⟨hwc, hwe⟩, ?_⟩
         rintro ⟨x, hx, hwx⟩
         have := hΦ.wd_once x e w ((inCut' x).mp hx).1.1 heN hwx hw
         exact ((inCut' x).mp hx).2 this
-      · by_cases hwe : w = e
-        · subst hwe
-          simp only [hw, ite_false, or_true, ite_true, B]
+      · by_cases hwe : Φ.msrc w = e
+        · simp only [hw, ite_false, hwe, or_true, ite_true, B]
           rw [unit]
           simp only [active]
           rw [if_neg]
           rintro ⟨h, _⟩
+          rw [hwe] at h
           exact ((inCut' _).mp h).2 rfl
         · simp only [hw, hwe, ite_false, or_false, B]
           rw [unit_left]
           simp only [active]
-          have i1 : inCut X c' w ↔ inCut X c w := by
+          have i1 : inCut X c' (Φ.msrc w) ↔ inCut X c (Φ.msrc w) := by
             rw [inCut']; exact ⟨fun h => h.1, fun h => ⟨h, hwe⟩⟩
           have i2 : (∃ x, inCut X c' x ∧ w ∈ Φ.wd x) ↔ (∃ x, inCut X c x ∧ w ∈ Φ.wd x) := by
             constructor
@@ -401,75 +423,80 @@ theorem cut_step (c : Nat → Nat) (hc : Closed X c) (hz : csize X c ≠ 0) :
               refine ⟨x, (inCut' x).mpr ⟨hx, fun hxe => ?_⟩, h⟩
               subst hxe; exact hw h
           simp only [i1, i2]
-    have act : ∀ w, active X Φ c w = join (if w = e then Φ.dep e else empty) (B w) := by
+    have act : ∀ w, active X Φ c w =
+        join (if decide (Φ.msrc w = e) = true then Φ.dep w else empty) (B w) := by
       intro w
       by_cases hw : w ∈ Φ.wd e
-      · have hwe : w ≠ e := (wdIn w hw).2
-        simp only [hwe, ite_false, hw, true_or, ite_true, B]
+      · have hwe : Φ.msrc w ≠ e := (wdIn w hw).2
+        simp only [hwe, decide_false, Bool.false_eq_true, ite_false, hw, true_or, ite_true, B]
         rw [unit]
         simp only [active]
         rw [if_neg]
         rintro ⟨_, h⟩
         exact h ⟨e, eIn, hw⟩
-      · by_cases hwe : w = e
-        · subst hwe
-          simp only [ite_true, hw, or_true, B]
+      · by_cases hwe : Φ.msrc w = e
+        · simp only [hwe, decide_true, ite_true, hw, or_true, B]
           rw [unit]
           simp only [active]
           rw [if_pos]
-          refine ⟨eIn, ?_⟩
+          refine ⟨by rw [hwe]; exact eIn, ?_⟩
           rintro ⟨x, hx, hwx⟩
-          exact noAfter x hx (hΦ.wd_hb x _ hx.1 hwx)
-        · simp only [hwe, ite_false, hw, or_false, B]
+          have := hΦ.wd_hb x _ hx.1 hwx
+          rw [hwe] at this
+          exact noAfter x hx this
+        · simp only [hwe, decide_false, Bool.false_eq_true, ite_false, hw, or_false, B]
           rw [unit_left]
-    have Bs := big (List.range X.N) B
-    have ev' : big (List.range X.N) (active X Φ c') =
-        join (big (Φ.wd e) Φ.dep) (big (List.range X.N) B) := by
+    have ev' : big (List.range Φ.M) (active X Φ c') =
+        join (big (Φ.wd e) Φ.dep) (big (List.range Φ.M) B) := by
       rw [big_congr _ _ _ (fun w _ => act' w), big_join]
       congr 1
       apply big_indicator _ _ _ List.nodup_range (hΦ.wd_nodup e)
       intro w hw
-      exact List.mem_range.mpr (wdIn w hw).1.1
-    have ev : big (List.range X.N) (active X Φ c) = join (Φ.dep e) (big (List.range X.N) B) := by
-      rw [big_congr _ _ _ (fun w _ => act w), big_join]
-      congr 1
-      exact big_single _ e _ (List.mem_range.mpr heN) List.nodup_range
+      exact List.mem_range.mpr (hΦ.wd_lt e w heN hw)
+    have ev : big (List.range Φ.M) (active X Φ c) = join (Φ.out e) (big (List.range Φ.M) B) := by
+      rw [big_congr _ _ _ (fun w _ => act w), big_join, big_filter]
+      rfl
     -- the persistent parts: the cut gains e's
-    have sentE : ∀ w, sent X Φ c w = join (if w = e then Φ.pers (Φ.dep e) else empty) (sent X Φ c' w) := by
+    have sentE : ∀ w, sent X Φ c w =
+        join (if decide (Φ.msrc w = e) = true then Φ.pers (Φ.dep w) else empty) (sent X Φ c' w) := by
       intro w
-      by_cases hwe : w = e
-      · rw [hwe]
-        have : ¬ inCut X c' e := fun h => ((inCut' e).mp h).2 rfl
-        simp only [sent, this, eIn, ite_true, ite_false]; rw [unit]
-      · simp only [hwe, ite_false]; rw [unit_left]
+      by_cases hwe : Φ.msrc w = e
+      · have : ¬ inCut X c' (Φ.msrc w) := fun h => ((inCut' _).mp h).2 hwe
+        have hin : inCut X c (Φ.msrc w) := by rw [hwe]; exact eIn
+        simp only [sent]; rw [if_pos hin, if_neg this, decide_eq_true hwe, if_pos rfl, unit]
+      · simp only [hwe, decide_false, Bool.false_eq_true, ite_false]; rw [unit_left]
         simp only [sent]
-        have : inCut X c' w ↔ inCut X c w := by rw [inCut']; exact ⟨fun h => h.1, fun h => ⟨h, hwe⟩⟩
+        have : inCut X c' (Φ.msrc w) ↔ inCut X c (Φ.msrc w) := by
+          rw [inCut']; exact ⟨fun h => h.1, fun h => ⟨h, hwe⟩⟩
         simp only [this]
-    have Ssum : big (List.range X.N) (sent X Φ c) =
-        join (Φ.pers (Φ.dep e)) (big (List.range X.N) (sent X Φ c')) := by
-      rw [big_congr _ _ _ (fun w _ => sentE w), big_join]
-      congr 1
-      exact big_single _ e _ (List.mem_range.mpr heN) List.nodup_range
+    have Ssum : big (List.range Φ.M) (sent X Φ c) =
+        join (big (Φ.msgs e) (fun w => Φ.pers (Φ.dep w))) (big (List.range Φ.M) (sent X Φ c')) := by
+      rw [big_congr _ _ _ (fun w _ => sentE w), big_join, big_filter]
+      rfl
     -- copies come from messages already in the smaller cut, so they are absorbed
-    have absorb : join (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w))) (big (List.range X.N) (sent X Φ c')) =
-        big (List.range X.N) (sent X Φ c') := by
+    have absorb : join (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w))) (big (List.range Φ.M) (sent X Φ c')) =
+        big (List.range Φ.M) (sent X Φ c') := by
       have eqc : big (Φ.cp e) (fun w => Φ.pers (Φ.dep w)) = big (Φ.cp e) (sent X Φ c') := by
         apply big_congr; intro w hw
         have hb := hΦ.cp_hb e w heN hw
-        have : inCut X c' w := (inCut' w).mpr ⟨down_hb X hc hb eIn, fun h => by
-          subst h; exact hb_irrefl hX _ hb⟩
+        have : inCut X c' (Φ.msrc w) := (inCut' _).mpr ⟨down_hb X hc hb eIn, fun h => by
+          rw [h] at hb; exact hb_irrefl hX _ hb⟩
         simp [sent, this]
       rw [eqc]
       apply big_absorb _ _ _ List.nodup_range
       · intro w hw
-        have hb := hΦ.cp_hb e w heN hw
-        exact List.mem_range.mpr (hb_dom hX hb).1
+        exact List.mem_range.mpr (hΦ.cp_lt e w heN hw)
       · intro w _
         simp only [sent]; split
         · exact hΦ.pers_idem _
         · exact unit _
-    let F := join R1 (big (List.range X.N) B)
-    let S' := big (List.range X.N) (sent X Φ c')
+    -- a message's persistent part is already in it
+    have core : join (big (Φ.msgs e) (fun w => Φ.pers (Φ.dep w))) (Φ.out e) = Φ.out e := by
+      unfold Flow.out
+      rw [← big_join]
+      exact big_congr _ _ _ (fun w _ => hΦ.pers_core _)
+    let F := join R1 (big (List.range Φ.M) B)
+    let S' := big (List.range Φ.M) (sent X Φ c')
     refine ⟨e, c', join F S', eIn, inCut', hc', hlt, noAfter, ?_, ?_⟩
     · unfold total
       rw [th', ev']
@@ -477,10 +504,11 @@ theorem cut_step (c : Nat → Nat) (hc : Closed X c) (hz : csize X c ≠ 0) :
       simp only [F, S']; ac_rfl
     · unfold total
       rw [th, ev, Ssum]
-      have e1 : join (join (join (Φ.post e) R1) (join (Φ.dep e) (big (List.range X.N) B)))
-          (join (Φ.pers (Φ.dep e)) S') = join (join (Φ.post e) (join (Φ.pers (Φ.dep e)) (Φ.dep e))) (join F S') := by
+      have e1 : join (join (join (Φ.post e) R1) (join (Φ.out e) (big (List.range Φ.M) B)))
+          (join (big (Φ.msgs e) (fun w => Φ.pers (Φ.dep w))) S') =
+          join (join (Φ.post e) (join (big (Φ.msgs e) (fun w => Φ.pers (Φ.dep w))) (Φ.out e))) (join F S') := by
         simp only [F]; ac_rfl
-      rw [e1, hΦ.pers_core]
+      rw [e1, core]
 
 /-- Every downward-closed cut whose events all make valid exchanges is
     valid: the Stakes held at its frontier plus the deposits not yet

@@ -47,7 +47,7 @@ variable {R : Type} [Charter R]
 def Flow.inS (X : Exec) (Φ : Flow R) (e : Nat) : R :=
   join (join (Φ.pre X e) (big (Φ.wd e) Φ.dep)) (big (Φ.cp e) (fun w => Φ.pers (Φ.dep w)))
 
-def Flow.outS (Φ : Flow R) (e : Nat) : R := join (Φ.post e) (Φ.dep e)
+def Flow.outS (Φ : Flow R) (e : Nat) : R := join (Φ.post e) (Φ.out e)
 
 /-- The record laws of one event, against every frame. -/
 def Flow.recAt (X : Exec) (Φ : Flow R) (rec : R → Nat × Nat → Option Nat) (wv : Nat → Nat)
@@ -183,7 +183,7 @@ theorem value_read (hX : X.ok) (hW : Φ.wf X)
   have m1 : X.th e ∈ List.range X.nt := List.mem_range.mpr (hX.th_lt e he)
   have split : total X Φ c = join (Φ.pre X e)
       (join (join (big ((List.range X.nt).erase (X.th e)) (hold X Φ c))
-        (big (List.range X.N) (active X Φ c))) (big (List.range X.N) (sent X Φ c))) := by
+        (big (List.range Φ.M) (active X Φ c))) (big (List.range Φ.M) (sent X Φ c))) := by
     unfold total
     rw [big_erase _ _ _ m1 List.nodup_range, hold_e]
     ac_rfl
