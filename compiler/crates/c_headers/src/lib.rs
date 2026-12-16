@@ -37,6 +37,8 @@ enum Claim {
     Size,
     Field,
     Value,
+    /// The C compiler's `char` and `long` are those of the target.
+    Model,
 }
 
 /// One header and the assertions that check a block against it.
@@ -62,6 +64,7 @@ pub struct Probe {
 pub fn probes(
     resolved: &Resolved,
     sigs: &proverb_types::Sigs,
+    c: proverb_target::CModel,
 ) -> (Vec<Probe>, Vec<(usize, Diagnostic)>) {
     let world = &resolved.world;
     let mut items: HashMap<(u32, u32), ItemId> = HashMap::new();
@@ -119,6 +122,18 @@ pub fn probes(
             writer.line_out("#include <stddef.h>");
             writer.line_out("#include <stdint.h>");
             writer.line_out("#include <stdbool.h>");
+            writer.line_out("#include <limits.h>");
+            // the C names of `std::ffi` stand for the target's integer types
+            writer.claim(
+                &format!(
+                    "_Static_assert((CHAR_MIN < 0) == {} && sizeof(long) * CHAR_BIT == {}, \"the C model\");",
+                    u8::from(c.char_signed),
+                    c.long.bits()
+                ),
+                name.span(),
+                &header,
+                Claim::Model,
+            );
             let include = writer.line;
             writer.line_out(&format!("#include \"{header}\""));
             for item in list.children() {
@@ -689,6 +704,11 @@ fn diagnostics(probe: &Probe, stderr: &str) -> Vec<Diagnostic> {
                 HEADER_MISMATCH,
                 format!("`{name}` has another value in `{header}`"),
                 "declared here",
+            ),
+            Claim::Model => (
+                HEADER_MISMATCH,
+                "the target's C compiler does not agree with the target on the sign of `char` or the width of `long`".to_string(),
+                "checked with this header",
             ),
         };
         let d = Diagnostic::new(code, text, *span, label);

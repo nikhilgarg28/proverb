@@ -975,6 +975,7 @@ dependencies = [
  "proverb-elab",
  "proverb-resolve",
  "proverb-syntax",
+ "proverb-target",
  "proverb-types",
 ]
 
@@ -1142,7 +1143,9 @@ dependencies = [
 name = "proverb-target"
 version = "0.0.0"
 dependencies = [
+ "postcard",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

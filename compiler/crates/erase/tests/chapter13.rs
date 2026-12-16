@@ -245,10 +245,7 @@ fn erasure_does_not_depend_on_the_thread_count() {
 fn programs_erase_for_a_32_bit_target() {
     use proverb_erase::chapter13::{Specialization, erase_with};
     use proverb_target::{Endian, PointerWidth, Target};
-    let target = Target {
-        pointer_width: PointerWidth::W32,
-        endian: Endian::Little,
-    };
+    let target = Target::new(PointerWidth::W32, Endian::Little);
     let mut failures = vec![];
     let mut erased = 0;
     let mut records = 0;

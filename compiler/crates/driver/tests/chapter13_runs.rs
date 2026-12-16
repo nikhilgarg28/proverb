@@ -419,6 +419,58 @@ fn c_type_names_are_checked_as_c_spells_them() {
     assert!(!error.contains("`count`"), "{error}");
 }
 
+/// `c_char` and `c_long` are the target triple's: `char` is unsigned on
+/// aarch64 Linux, and `long` is 32 bits on Windows. A header probe checks
+/// that the C compiler agrees with the target.
+#[test]
+fn c_type_names_follow_the_target_triple() {
+    let scratch = &Workspace::new().0;
+    let char_u8 = "use std::ffi::c_char;\nfn a(c: c_char) -> u8 { c }\nfn main() -> u32 { 42 }\n";
+    let long_i32 = "use std::ffi::c_long;\nfn b(l: c_long) -> i32 { l }\nfn main() -> u32 { 42 }\n";
+    let probe = "use std::ffi::c_long;\nuse \"h.h\" {\ntrusted \"test header\" fn f(n: c_long) -> c_long;\n}\nfn main() -> u32 { 42 }\n";
+    std::fs::write(scratch.join("h.h"), "long f(long n);\n").unwrap();
+    let check = |source: &str, triple: &str| {
+        std::fs::write(scratch.join("main.prvb"), source).unwrap();
+        let output = proverb(
+            scratch,
+            &["check", "--loose", "--target", triple, "main.prvb"],
+        );
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+    let linux = "x86_64-unknown-linux-gnu";
+    let arm = "aarch64-unknown-linux-gnu";
+    let windows = "x86_64-pc-windows-msvc";
+    for (source, triple, accepted) in [
+        (char_u8, linux, false),
+        (char_u8, arm, true),
+        (char_u8, windows, false),
+        (long_i32, linux, false),
+        (long_i32, arm, false),
+        (long_i32, windows, true),
+    ] {
+        let (ok, error) = check(source, triple);
+        assert_eq!(ok, accepted, "{triple}\n{source}\n{error}");
+    }
+    let (ok, error) = check(probe, linux);
+    assert!(ok, "{error}");
+    // the host's C compiler is not a Windows one
+    let (ok, error) = check(probe, windows);
+    assert!(!ok);
+    assert!(
+        error.contains("error[P0909]: the target's C compiler does not agree with the target"),
+        "{error}"
+    );
+    let (ok, error) = check(char_u8, "mips-unknown-linux-gnu");
+    assert!(!ok);
+    assert!(
+        error.contains("the target architecture `mips` is not supported"),
+        "{error}"
+    );
+}
+
 #[test]
 fn a_valid_header_without_a_definition_fails_to_link() {
     let scratch = &Workspace::new().0;
