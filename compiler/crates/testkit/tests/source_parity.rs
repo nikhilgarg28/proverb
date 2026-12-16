@@ -2434,3 +2434,45 @@ fn a_guarded_arm_name_proves_the_pattern_and_the_guard() {
         }
     }
 }
+
+/// `match p {}` on a proof of `False` is `unreachable` wherever a value or
+/// proof is due, a logic fn's result included; on a proof of any other
+/// proposition it leaves that proposition's proofs unmatched (M1-609).
+#[test]
+fn an_empty_match_needs_a_proof_of_false() {
+    let accepted = "use std::logical::False;\n\
+        logic fn absurd_value(p: @False) -> Nat { match p {} }\n\
+        logic fn absurd_proof(p: @False) -> @(1 === 2) { match p {} }\n\
+        logic fn identity(p: @False) -> @False { p }\n\
+        logic fn composed(p: @False) -> Nat { match identity(p) {} }\n";
+    if let Some(error) = litmus::report(accepted).all().next() {
+        panic!("{accepted}\n{}", error.rendered);
+    }
+    for source in [
+        "logic fn absurd_value(p: @(1 === 1)) -> Nat { match p {} }",
+        "logic fn absurd_proof(p: @(1 === 1)) -> @(1 === 2) { match p {} }",
+    ] {
+        expect_source_error(source, "P0214");
+    }
+}
+
+/// A proof bound from a block whose result is an `if` is the proof each
+/// branch gives, as for `let h = if ..` (`logic.kept`, M1-610).
+#[test]
+fn a_proof_block_ending_in_an_if_takes_each_branch() {
+    let decl = "logic fn model(n: Nat) -> Nat { n }\n\
+        fn learn(n: u32) -> u32 gives(@(model(n) === n)) { rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); n }\n";
+    let accepted = format!(
+        "{decl}fn f(n: u32, b: bool) -> u32 {{ let h = {{ let a = learn(n); if b {{ let y = learn(n); prove(model(n) === n) }} else {{ prove(model(n) === n) }} }}; prove(model(n) === n) by h; n }}"
+    );
+    if let Some(error) = litmus::report(&accepted).all().next() {
+        panic!("{accepted}\n{}", error.rendered);
+    }
+    // a branch that cannot prove the binding's proposition
+    expect_source_error(
+        &format!(
+            "{decl}fn f(n: u32, b: bool) -> u32 {{ let h = {{ if b {{ let y = learn(n); prove(model(n) === n) }} else {{ prove(model(n) === n) }} }}; n }}"
+        ),
+        "P0312",
+    );
+}
