@@ -5550,7 +5550,7 @@ struct Body<'a> {
     /// The body result's joins whose arms return instead, with the
     /// result's type: a hold is live at the tail, so the `gives` about the
     /// places it lends are proved after it ends (`elab.result-arms`).
-    returning: BTreeMap<String, c::Ty>,
+    returning: BTreeMap<String, (c::Ty, t::NodeId)>,
     /// An accessor's body: its tails and returns yield places.
     accessor: bool,
     /// How many places it yields, where its result is a tuple of them
@@ -9329,8 +9329,9 @@ impl<'a> Body<'a> {
         }
         if !self.alias_holds.is_empty()
             && let Some(ty) = self.owned.get(x).cloned()
+            && let Dest::Place(_, node) = dest
         {
-            self.returning.insert(j.to_string(), ty);
+            self.returning.insert(j.to_string(), (ty, *node));
             return;
         }
         let ResultGives { values, gives } = rg.clone();
@@ -9358,9 +9359,14 @@ impl<'a> Body<'a> {
     /// Where `j` is a join of the body's result whose arms return
     /// ([`Self::result_join`]), return the result here instead of jumping.
     fn return_result(&mut self, j: &str) -> R<bool> {
-        let (Some(ty), Some(x)) = (self.returning.get(j).cloned(), self.result_temp.clone()) else {
+        let (Some((ty, node)), Some(x)) =
+            (self.returning.get(j).cloned(), self.result_temp.clone())
+        else {
             return Ok(false);
         };
+        // a `gives` it cannot prove is reported at the result, as at the
+        // join it replaces
+        let at = mem::replace(&mut self.at, node);
         let p = c::Place::Loc { x: x.clone() };
         let o = if self.copy(&ty) {
             c::Operand::Copy { p }
@@ -9375,6 +9381,7 @@ impl<'a> Body<'a> {
             .retain(|(_, h)| self.seg.flow.whole.contains(h) || self.seg.flow.open.contains_key(h));
         let r = self.ret(o, Some(ty), None);
         self.alias_holds = listed;
+        self.at = at;
         r?;
         Ok(true)
     }
