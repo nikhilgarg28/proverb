@@ -61,10 +61,15 @@ decidability is deferred (decision 1).
 Reachability uses only the written control flow: the typer's `!`. Nothing is
 constant folded, so `while true { }` can finish (decision 7).
 
-`c_long` is `isize` because every supported target is Linux, where `long`
-is pointer-sized. `c_char` is `i8` because the one C toolchain is x86-64,
-where `char` is signed. A target with an unsigned `char` would select
-`u8` there.
+The C type names follow the selected target, as Rust's `core::ffi` does. A
+target is named by its triple, `arch-vendor-os[-env]`, and the triple
+decides the sign of `char` and the width of `long`: `char` is unsigned on
+aarch64, arm, PowerPC, RISC-V and s390x except on Apple and Windows
+targets, and `long` is 32 bits on Windows and on 32-bit targets. An
+architecture the compiler does not know is an error, not a guess. The
+header probe asserts that the target's C compiler has the same `char` and
+`long`, so a target and a C toolchain that disagree are caught at check
+(owner decision, 12-16).
 
 ## Interactions
 
@@ -89,6 +94,8 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
 - Whether `T: Logical` alone should be enough for a by-value parameter of a
   pure logic fn without `Copy`.
 - How a `const T *` parameter is written (pending owner decision).
+- Which further architectures the target table should name; each needs its
+  C ABI's `char` sign and `long` width.
 
 ## Known gaps
 

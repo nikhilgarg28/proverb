@@ -75,8 +75,13 @@ each list of arguments it is called with, each marked `variadic`.
 r[trust.import.types]
 `c_char`, `c_schar`, `c_uchar`, `c_short`, `c_ushort`, `c_int`, `c_uint`,
 `c_long`, `c_ulong`, `c_longlong` and `c_ulonglong` are declared in
-`std::ffi` as aliases of the integer types they have on the target; they add
-no type. `c_void` there is a type with no values, written behind a pointer.
+`std::ffi` as aliases of the integer types they have on the selected target;
+they add no type. The target's triple decides the two that vary: `c_char` is
+`u8` where the target's C ABI makes plain `char` unsigned (aarch64, arm,
+PowerPC, RISC-V and s390x, except on Apple and Windows targets) and `i8`
+elsewhere, and `c_long` and `c_ulong` are 32 bits on Windows and on 32-bit
+targets and 64 bits elsewhere. The header check also checks that the target's
+C compiler agrees with the target on both. `c_void` there is a type with no values, written behind a pointer.
 `Ptr<T>` is a pointer that is not null, and `Option<Ptr<T>>` one that may be.
 The header check compares a prototype with C's own type compatibility, and
 spells a type written with one of these names as C does: `c_long` is
