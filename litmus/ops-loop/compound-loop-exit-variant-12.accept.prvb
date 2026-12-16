@@ -1,0 +1,4 @@
+//~ question: Does a loop with a compound exit condition export only what each exit proves (`b` written as `n < 7` and `b === false` written as `7 <= n`)?
+//~ spec: ops.loop.gives, logic.facts.loop-exit
+
+fn f(a:bool,n:u32)->bool { let mut a=a; loop gives(@(a === false || 7 <= n)) { if a { if n < 7 { a=false; } else { break; } } else { break; } } prove(a === false || 7 <= n); a }

@@ -1,0 +1,4 @@
+//~ question: Does a control guard that survives keep its original capture (a program with `f`)?
+//~ spec: logic.capture, logic.facts.flow
+
+fn f(input: bool) { let mut choose = input; if choose { return; } else {} choose = true; let h: @(choose === false) = _; } //~ error[P0312]: no fact in scope proves what this needs

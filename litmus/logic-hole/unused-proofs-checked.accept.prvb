@@ -1,0 +1,4 @@
+//~ question: Are unused proofs still checked?
+//~ spec: core.sound.statement, logic.hole
+
+fn f(x: u32) { let y = x; let h: @(y === y) = _; }

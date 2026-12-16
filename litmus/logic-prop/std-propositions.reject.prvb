@@ -1,0 +1,8 @@
+//~ question: Do standard propositions follow resolved families and check their helpers?
+//~ spec: logic.prop.decl, gen.std.logical
+
+use std::boards::Reported as Fact; //~ error[P0103]: the module `std` has no module `boards` inside it
+        logic fn preserve(n: Nat, h: @Fact(n)) -> @Fact(n) {
+            match h { Fact::Sample @ evidence => Fact::Sample @ evidence }
+        }
+        fn main() -> u32 { 42 }

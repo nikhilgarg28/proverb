@@ -1,0 +1,4 @@
+//~ question: Do arithmetic diagnostics name the trait or impl member they are in (a program with `T`, `S`)?
+//~ spec: ops.split, gen.trait.members
+
+trait T { fn f(c: bool); } struct S {} impl T for S { fn f(c: bool) { { assert(c); }; prove(c); } } //~ error[P0224]: no permission of type Abort is in scope for this call

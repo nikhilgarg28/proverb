@@ -1,0 +1,4 @@
+//~ question: Does an empty logical match need a proof of `False` (a program with `missing`)?
+//~ spec: logic.unreachable, logic.prop.match
+
+logic fn missing(p: @(0 === 0)) -> Nat { match p {} } //~ error[P0214]: a `match` with no arms needs a proof of `False`

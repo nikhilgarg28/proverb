@@ -1,0 +1,4 @@
+//~ question: Do declared propositions check arm evidence, identity and elimination (a program with `f`) (variant 9)?
+//~ spec: logic.prop.decl, logic.prop.match
+
+prop A { C => { 0===0 } D => { 0===0 } } logic fn f(h:@A)->@(0===0) { let A::C @ c = h; c } //~ error[P0214]: a `let` can destructure only a proposition with one arm

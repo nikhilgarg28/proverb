@@ -1,0 +1,4 @@
+//~ question: Are quantified proofs left uninstantiated by search (`p:Prop` removed and `h:@p| p` written as `x:Nat| x`)?
+//~ spec: logic.hole, logic.prop.forall
+
+logic fn bad()->Prop { forall |x:Nat| x } //~ error[P0200]: expected `Prop`, found `Nat`

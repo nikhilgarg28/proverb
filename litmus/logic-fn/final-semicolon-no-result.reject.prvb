@@ -1,0 +1,4 @@
+//~ question: Does a final semicolon keep a logical value or proof from being returned?
+//~ spec: ops.statement.result, logic.fn
+
+logic fn bad(n: Nat) -> Nat { n; } //~ error[P0200]: the function returns `Nat`, and its body ends without a value

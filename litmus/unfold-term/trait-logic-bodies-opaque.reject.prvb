@@ -1,0 +1,4 @@
+//~ question: Are trait logic bodies opaque even in their implementation's file?
+//~ spec: logic.fn.opaque, logic.unfold.privacy
+
+trait Value { logic fn value() -> Nat; } struct S {} impl Value for S { logic fn value() -> Nat { 7 } } logic fn leak() -> @(S::value() === 7) { _ } //~ error[P0312]: no fact in scope proves what this needs

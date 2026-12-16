@@ -1,0 +1,5 @@
+//~ question: Does an opening's scope end while a checked proof from it escapes?
+//~ spec: logic.unfold.scope, logic.unfold.open
+
+logic fn identity(n: Nat) -> Nat { n }
+logic fn law(n: Nat) -> @(identity(n) === n) { let h: @(identity(n) === n) = { rewrite identity(n) => (n) using prove!(identity(n) === unfold!(identity(n))); _ }; h }

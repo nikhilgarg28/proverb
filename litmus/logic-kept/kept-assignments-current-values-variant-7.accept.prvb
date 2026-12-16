@@ -1,0 +1,4 @@
+//~ question: Do explicit kept assignments use current template values and export updates (a program with `f`) (variant 7)?
+//~ spec: logic.kept, logic.kept.loop
+
+fn f()->u32{let mut x=1u32; let mut h:@(x===x)=_; { let h:@(x===x)=_; prove(x===x) by h; }; x=2; h=_; prove(x===x) by h; x}

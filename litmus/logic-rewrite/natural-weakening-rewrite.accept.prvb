@@ -1,0 +1,4 @@
+//~ question: Does a rewrite read a named weaker fact?
+//~ spec: logic.rewrite.compare, logic.hole
+
+logic fn test(a:Nat,b:Nat,p:Prop,h:@(a<b),e:@((a<=b)===p))->@p { let w: @(a <= b) = _; rewrite (a<=b) => p using e; _ }
