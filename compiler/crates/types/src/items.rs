@@ -268,6 +268,11 @@ pub struct FnSig {
     pub ret_span: Option<Span>,
     pub logic: bool,
     pub permission_step: bool,
+    /// A permission step only because it borrows a record holding a
+    /// permission. The chapter 13 path reads a borrowed record as its
+    /// snapshot, which lends no permission, so there it is a logic fn
+    /// (`fn.erase`). The legacy path still lowers it as a step.
+    pub snapshot_step: bool,
     pub owner: Option<ImplId>,
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
@@ -292,6 +297,12 @@ pub struct FnSig {
 }
 
 impl FnSig {
+    /// A permission step on the chapter 13 path: called as a step, with
+    /// its `needs` and `gives` (`fn.erase`). See [`FnSig::snapshot_step`].
+    pub fn step(&self) -> bool {
+        self.permission_step && !self.snapshot_step
+    }
+
     /// The non-proof entries in `gives`, with their slot in the
     /// instantiated contract. Entry.position includes preceding proofs.
     pub(crate) fn permission_outputs(&self) -> impl Iterator<Item = (usize, &RecordEntry)> {
@@ -3113,10 +3124,18 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
                 .any(has_deed_record),
             _ => has_deed_record(f.ret),
         };
-        f.permission_step = returns_record
+        let takes = |by_value: bool| {
+            f.params
+                .iter()
+                .any(|p| (p.mode == Mode::Val) == by_value && has_deed_record(p.ty))
+        };
+        let step = returns_record
             || !f.record_needs.is_empty()
             || !f.record_gives.is_empty()
-            || f.params.iter().any(|p| has_deed_record(p.ty));
+            || takes(true);
+        let borrows = takes(false);
+        f.permission_step = step || borrows;
+        f.snapshot_step = borrows && !step;
         // A standalone logic definition is a closed kernel term. Unlike a
         // runtime body it has no Core scope to supply the dictionaries of
         // supertraits. Make simple inherited bounds explicit here, after
@@ -4689,6 +4708,7 @@ fn function(
         ret_span,
         logic,
         permission_step,
+        snapshot_step: false,
         owner,
         self_ty,
         trait_owner: None,

@@ -110,7 +110,11 @@ impl Body<'_> {
                 explicit: Some(local),
                 mode: t::Mode::Val,
             };
-            self.entries(checked.node, &[entry], &[])?.remove(0)
+            // The result is checked at the signature's type: an index
+            // naming a parameter, as `stake` in `Deed<R>(place, stake)`,
+            // is the parameter's model at entry there.
+            let exact: Vec<_> = self.returned.clone().map(|a| (0, a)).into_iter().collect();
+            self.entries(checked.node, &[entry], &exact)?.remove(0)
         };
         let ty = layout.runtime_type(&self.tys, self.st, e.node)?;
         self.ret(operand, Some(ty), Some(output))
