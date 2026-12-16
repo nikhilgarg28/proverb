@@ -53,6 +53,30 @@ pub(super) enum GaveUp {
     NotImplied,
 }
 
+impl GaveUp {
+    /// Why `linear` stopped, in the program's words, and what to do
+    /// (`logic.hole.linear.fail`).
+    pub(super) fn reason(&self) -> String {
+        let why = match self {
+            GaveUp::Cap(name, value) => {
+                format!("`linear` stopped at its limit of {value} {name}")
+            }
+            GaveUp::NonLinear(terms) => format!(
+                "`linear` read {} product{}, quotient{} or remainder{} of non-numeral terms as unknowns",
+                terms.len(),
+                if terms.len() == 1 { "" } else { "s" },
+                if terms.len() == 1 { "" } else { "s" },
+                if terms.len() == 1 { "" } else { "s" },
+            ),
+            GaveUp::Inexact => {
+                "`linear` would need to split on integer cases, which it does not do".to_owned()
+            }
+            GaveUp::NotImplied => "the facts in scope do not imply it".to_owned(),
+        };
+        format!("{why}; state the step with `by` or as a named fact")
+    }
+}
+
 fn konst(name: &str) -> c::TmTree {
     c::tree::c(name, &[])
 }

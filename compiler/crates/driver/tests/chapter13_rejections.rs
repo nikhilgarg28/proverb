@@ -211,3 +211,70 @@ fn chapter13_multi_file_acceptances() {
     assert!(count >= 11, "missing multi-file positives");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// A proof `linear` does not find says why it stopped
+/// (`logic.hole.linear.fail`): the cap and its value, or the products it
+/// read as unknowns.
+#[test]
+fn a_failed_arithmetic_proof_says_why_it_stopped() {
+    let dir = std::env::temp_dir().join(format!("proverb-linear-why-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let params = (0..34)
+        .map(|i| format!("x{i}: u32"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sum = (0..34)
+        .map(|i| format!("x{i}"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let cases = [
+        (
+            format!("fn f({params}) {{ let h = prove!({sum} < 1); }}\nfn main() {{}}"),
+            "`linear` stopped at its limit of 32 atoms",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let h = prove!(a * b < 1); }\nfn main() {}".to_owned(),
+            "`linear` read 1 product, quotient or remainder of non-numeral terms as unknowns",
+        ),
+    ];
+    for (i, (text, why)) in cases.iter().enumerate() {
+        let path = dir.join(format!("case{i}.prvb"));
+        std::fs::write(&path, text).unwrap();
+        let out = check(&path, &[]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{text}");
+        assert!(err.contains("error[P0312]"), "{err}");
+        assert!(err.contains(why), "{err}");
+        assert!(
+            err.contains("state the step with `by` or as a named fact"),
+            "{err}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A proof of the wrong proposition passed to a logic call is the
+/// program's error, not the compiler's (`logic.prop`): P0312 at the
+/// definition that passes it.
+#[test]
+fn a_proof_of_the_wrong_proposition_is_a_source_error() {
+    let dir = std::env::temp_dir().join(format!("proverb-wrong-proof-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.prvb");
+    std::fs::write(
+        &path,
+        "logic fn need(n: Nat, h: @(n === 0)) -> @(n === 0) { h }\n\
+         logic fn bad(n: Nat) -> @(n === 0) { need(n, prove(n === n)) }\n\
+         fn main() {}\n",
+    )
+    .unwrap();
+    let out = check(&path, &[]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        err.contains("error[P0312]: a proof in this definition does not prove"),
+        "{err}"
+    );
+    assert!(err.contains("main.prvb:2:1"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

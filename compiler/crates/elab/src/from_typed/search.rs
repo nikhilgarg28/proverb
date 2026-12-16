@@ -193,6 +193,45 @@ impl c::check::Search for FactSearch {
         Some(c::tree::id(st, &p))
     }
 
+    fn solve_or_why(
+        &self,
+        context: c::check::SearchContext<'_, '_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+    ) -> Result<c::Tm, Option<String>> {
+        let Some(id) = context.hole else {
+            return Err(None);
+        };
+        let kernel = context.kernel;
+        let l = visible(l);
+        if let Some(p) = solve_hole(id, kernel, st, &l, a) {
+            return Ok(c::tree::id(st, &p));
+        }
+        // Only a failed search asks why: the arithmetic procedure runs
+        // once more on the goal, never on a program that checks.
+        let goal = prop_of(st, a).ok_or(None)?;
+        let arithmetic = matches!(
+            super::holes::procedure(id),
+            Some(proverb_typed::Procedure::Linear)
+        ) || matches!(&goal, c::TmTree::Pi { body, .. } if **body == konst("False"))
+            || matches!(
+                spine(&goal),
+                Some((
+                    "Eq" | "False" | "Int.le" | "Int.lt" | "Nat.le" | "Nat.lt",
+                    _,
+                    _
+                ))
+            );
+        if !arithmetic {
+            return Err(None);
+        }
+        match super::linear::prove(kernel, st, &l, &goal) {
+            Ok(_) => Err(None),
+            Err(why) => Err(Some(why.reason())),
+        }
+    }
+
     fn complete(
         &self,
         context: c::check::SearchContext<'_, '_>,

@@ -279,6 +279,11 @@ pub struct CoreError {
     pub detail: String,
     #[serde(skip)]
     pub cause: Option<Cause>,
+    /// Why elaboration's search found no proof, in the program's words,
+    /// for the diagnostic only (`logic.hole.linear.fail`). Like `cause`,
+    /// outside equality and the comparison with the model.
+    #[serde(skip)]
+    pub why: Option<Box<String>>,
 }
 
 // Equality is equality of the four model fields, including the exact
@@ -300,6 +305,7 @@ impl CoreError {
             path: vec![],
             detail: detail.into(),
             cause: None,
+            why: None,
         }
     }
 

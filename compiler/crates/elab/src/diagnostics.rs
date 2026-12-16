@@ -9,6 +9,9 @@ pub struct Failure {
     pub code: u16,
     pub message: String,
     pub help: String,
+    /// What the compiler found out on the way, such as why a search for
+    /// a proof stopped.
+    pub notes: Vec<String>,
 }
 
 impl Failure {
@@ -17,6 +20,7 @@ impl Failure {
             code,
             message: message.into(),
             help: help.into(),
+            notes: Vec::new(),
         }
     }
 
@@ -32,7 +36,11 @@ impl Failure {
             }
             _ => failure.message,
         };
-        Diagnostic::new(Code(failure.code), message, at.span(), "here").help(failure.help)
+        let mut d = Diagnostic::new(Code(failure.code), message, at.span(), "here");
+        for note in failure.notes {
+            d = d.note(note);
+        }
+        d.help(failure.help)
     }
 }
 
@@ -87,7 +95,10 @@ pub fn rejection<'a>(
     origins: &[FnOrigins],
     file: impl Fn(u32) -> Option<(&'a Tree, &'a str)>,
 ) -> Result<(u32, Diagnostic), Failure> {
-    let failure = chapter13_failure(e);
+    let mut failure = chapter13_failure(e);
+    if let Some(why) = &e.why {
+        failure.notes.push(why.to_string());
+    }
     let decl = match &e.cause {
         Some(Cause::ErasedCycle(caller)) => caller,
         _ => &e.decl,
