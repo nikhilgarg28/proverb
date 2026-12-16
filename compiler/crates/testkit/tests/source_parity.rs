@@ -2396,3 +2396,41 @@ fn a_returned_match_proves_the_gives_in_each_arm() {
         "the first arm returns 1 for 0: {source}"
     );
 }
+
+/// RFC 0029's guarded name: the name of an arm with a guard proves the
+/// pattern and the guard together (`h` proves `p && G`, M9). These legacy
+/// programs used the name for the pattern alone, which is now a proof of the
+/// wrong proposition; the migration states the conjunction (M1-133). The
+/// frozen originals keep their legacy-only difference.
+#[test]
+fn a_guarded_arm_name_proves_the_pattern_and_the_guard() {
+    let cases = [
+        (
+            "d2d427ef3d2dac4c2b62",
+            "prove(event === Reading::Value(n)) by original",
+            "prove(event === Reading::Value(n) && flag) by original",
+        ),
+        (
+            "fc096122af66f8a59359",
+            "prove(b === true) by early",
+            "prove(b === true && first) by early",
+        ),
+    ];
+    for (id, old, new) in cases {
+        let original = frozen_source(id);
+        expect_source_error(&original, "P0200");
+        let migrated = original.replace(old, new);
+        assert_ne!(migrated, original);
+        if let Some(error) = litmus::report(&migrated).all().next() {
+            panic!("{migrated}: {}", error.rendered);
+        }
+        // an unguarded arm's name still proves the pattern alone
+        let stronger = migrated.replace(
+            "prove(b === true) by matched",
+            "prove(b === true && first) by matched",
+        );
+        if stronger != migrated {
+            expect_source_error(&stronger, "P0200");
+        }
+    }
+}
