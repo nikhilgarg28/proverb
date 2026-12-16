@@ -3050,6 +3050,9 @@ fn fill_sig(
 }
 
 /// A definition can use only definitions already admitted by the kernel.
+/// A definition's name, where it is written, and the names it uses.
+type Dependent<'a> = (&'a str, Option<(u32, t::NodeId)>, BTreeSet<&'a str>);
+
 /// A logical definition that depends on itself through other definitions
 /// (`logic.fn.total`; owner decision 3): a trait member's implementation
 /// that, through a helper or another trait's member at some type, needs
@@ -3063,7 +3066,7 @@ fn logical_cycles(
     sites: &BTreeMap<String, (u32, t::NodeId)>,
 ) -> R<()> {
     // each definition of this batch, where it is written and what it uses
-    let mut defs: Vec<(&str, Option<(u32, t::NodeId)>, BTreeSet<&str>)> = vec![];
+    let mut defs: Vec<Dependent<'_>> = vec![];
     for d in p.definitions.iter() {
         let mut used = constants(&d.r#type);
         used.extend(constants(&d.value));
