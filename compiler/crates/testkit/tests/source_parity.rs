@@ -2292,3 +2292,29 @@ fn a_logic_match_takes_an_enum_snapshot_apart() {
         "the Right arm gives false: {source}"
     );
 }
+
+/// What a `return` returns from a form with arms proves the function's
+/// `gives` in each arm, with that arm's facts, as the body's tail does
+/// (`fn.gives`).
+#[test]
+fn a_returned_match_proves_the_gives_in_each_arm() {
+    let decl = "enum Split<T: ?Discard> { Left(T), Right(T) }\n";
+    for body in [
+        "fn f(x: u32) -> (r: u32) gives(@(x === r)) { return match x { 0 => 0, n => n }; }",
+        "fn f(x: u32) -> (r: u32) gives(@(x === r)) { loop { return match x { 0 => 0, n => n }; } }",
+        "fn f<T: ?Discard>(x: Split<T>) -> (r: Split<T>) gives(@(x === r)) { loop { return match x { Split::Left(n) => Split::Left(n), Split::Right(n) => Split::Right(n) }; } }",
+        "fn f(x: u32, b: bool) -> (r: u32) gives(@(x === r)) { if b { return match x { 0 => 0, n => n }; } x }",
+    ] {
+        let source = format!("{decl}{body}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}\n{}", error.rendered);
+        }
+    }
+    let source = format!(
+        "{decl}fn f(x: u32) -> (r: u32) gives(@(x === r)) {{ loop {{ return match x {{ 0 => 1, n => n }}; }} }}"
+    );
+    assert!(
+        litmus::report(&source).all().next().is_some(),
+        "the first arm returns 1 for 0: {source}"
+    );
+}
