@@ -2979,3 +2979,51 @@ fn an_unnamed_proved_fact_is_moved_along_a_rewrite() {
     expect_accepted(&law("a <= b"));
     expect_source_error(&law("a < b"), "P0312");
 }
+
+/// Owner decision 3: implementations of two traits that use each other at
+/// the same receiver, or through successively larger wrappers, form a
+/// cycle the program is rejected for, with the chain of definitions in
+/// the message; an override that does not use the other trait ends it.
+#[test]
+fn mutual_recursion_across_traits_names_its_chain() {
+    let traits = "trait Even { logic fn even(n: Nat) -> @(n === n); } \
+                  trait Odd { logic fn odd(n: Nat) -> @(n === n); } \
+                  logic fn odd_of<T: ?Discard + Odd>(n: Nat) -> @(n === n) { T::odd(n) } \
+                  logic fn even_of<T: ?Discard + Even>(n: Nat) -> @(n === n) { T::even(n) }";
+    let same = |odd: &str| {
+        format!(
+            "{traits} struct S {{}} \
+             impl Even for S {{ logic fn even(n: Nat) -> @(n === n) {{ odd_of<S>(n) }} }} \
+             impl Odd for S {{ logic fn odd(n: Nat) -> @(n === n) {{ {odd} }} }} \
+             logic fn use_it(n: Nat) -> @(n === n) {{ <S as Even>::even(n) }}"
+        )
+    };
+    expect_accepted(&same("_"));
+    let report = litmus::report(&same("even_of<S>(n)"));
+    let error = report.all().next().expect("the cycle is rejected");
+    assert_eq!(error.code, "P0312", "{}", error.rendered);
+    assert!(
+        error.rendered.contains(
+            "`<S as Even>::even` uses `<S as Odd>::odd`, which uses `<S as Even>::even` again"
+        ),
+        "{}",
+        error.rendered
+    );
+    // through successively larger wrappers: never the same instance, still
+    // the same definitions
+    let growing = format!(
+        "{traits} struct Wrap<T: ?Discard> {{ value: T }} \
+         impl<T: ?Discard + Odd> Even for Wrap<T> {{ logic fn even(n: Nat) -> @(n === n) {{ odd_of<Wrap<Wrap<T>>>(n) }} }} \
+         impl<T: ?Discard + Odd> Odd for Wrap<T> {{ logic fn odd(n: Nat) -> @(n === n) {{ even_of<Wrap<T>>(n) }} }} \
+         struct S {{}} impl Odd for S {{ logic fn odd(n: Nat) -> @(n === n) {{ _ }} }} \
+         logic fn use_it(n: Nat) -> @(n === n) {{ <Wrap<S> as Even>::even(n) }}"
+    );
+    let report = litmus::report(&growing);
+    let error = report.all().next().expect("the growing cycle is rejected");
+    assert_eq!(error.code, "P0312", "{}", error.rendered);
+    assert!(
+        error.rendered.contains("`<Wrap<T> as Odd>::odd`"),
+        "{}",
+        error.rendered
+    );
+}
