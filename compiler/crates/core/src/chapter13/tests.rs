@@ -542,6 +542,17 @@ fn models_of_struct_and_enum_values_reduce() {
             r#type: pi(kc("Nat"), pi(opt_t(kc("Nat")), kc("Pair.model"))),
         }],
     });
+    // `Grid.model` with `mk(List Pair.model)`, the model of a struct with
+    // an array field.
+    p.inductives.push(Inductive {
+        name: "Grid.model".into(),
+        params: 0,
+        r#type: s1(),
+        ctors: vec![Ctor {
+            name: "Grid.model.mk".into(),
+            r#type: pi(kapp(kc("List"), kc("Pair.model")), kc("Grid.model")),
+        }],
+    });
     let mut st = super::new_store();
     let k = Kernel::new(&mut st, &p);
     let con = |n: &str, ls: &[u32]| Tm::Const {
@@ -603,14 +614,18 @@ fn models_of_struct_and_enum_values_reduce() {
         s: pair.clone(),
         values: vec![num("1"), some5],
     };
-    let want = app(app(con("Pair.model.mk", &[]), num("1")), some(num("5")));
+    let pair_want = app(app(con("Pair.model.mk", &[]), num("1")), some(num("5")));
     assert_eq!(
         check(
             &k,
             &mut st,
             &[],
-            &refl(pair_nat.clone(), want.clone()),
-            &eq(pair_nat.clone(), model(v, pair_nat.clone()), want)
+            &refl(pair_nat.clone(), pair_want.clone()),
+            &eq(
+                pair_nat.clone(),
+                model(v.clone(), pair_nat.clone()),
+                pair_want.clone()
+            )
         ),
         Ok(())
     );
@@ -631,6 +646,84 @@ fn models_of_struct_and_enum_values_reduce() {
     assert_eq!(check(&k, &mut st, &[], &under, &fun_ty), Ok(()));
     let wrong = model(Tm::Var { x: "o".into() }, opt_nat.clone());
     assert!(check(&k, &mut st, &l, &wrong, &opt_nat).is_err());
+    // An array field's model is the list of its elements' models
+    // (`types.logical.model.structural`):
+    // model Grid{rows: [pair]} === Grid.model.mk [Pair.model.mk 1 (Some 5)]
+    let pair_s = Tm::ShapeTy { s: pair.clone() };
+    let list = |e: Tm| app(con("List", &[]), e);
+    let range = Tm::Lam {
+        domain: Box::new(list(pair_s.clone())),
+        body: Box::new(eq(
+            nat.clone(),
+            app(
+                app(con("List.length", &[]), pair_s.clone()),
+                Tm::Bound { i: 0 },
+            ),
+            num("1"),
+        )),
+    };
+    let rows_ty = app(
+        app(con("PSigma", &[1, 0]), list(pair_s.clone())),
+        range.clone(),
+    );
+    let grid = record(
+        "Grid",
+        vec![(
+            "rows",
+            Shape::Scalar {
+                r#type: Box::new(rows_ty),
+            },
+        )],
+    );
+    let grid_m = con("Grid.model", &[]);
+    let one = app(
+        app(app(con("List.Cons", &[]), pair_s.clone()), v.clone()),
+        app(con("List.Nil", &[]), pair_s.clone()),
+    );
+    let rows = [
+        list(pair_s.clone()),
+        range,
+        one,
+        refl(nat.clone(), num("1")),
+    ]
+    .into_iter()
+    .fold(con("PSigma.mk", &[1, 0]), app);
+    let g = Tm::Record {
+        s: grid.clone(),
+        values: vec![rows],
+    };
+    let models = |xs: Vec<Tm>| {
+        xs.into_iter()
+            .rev()
+            .fold(app(con("List.Nil", &[]), pair_nat.clone()), |acc, x| {
+                app(app(app(con("List.Cons", &[]), pair_nat.clone()), x), acc)
+            })
+    };
+    let want = app(con("Grid.model.mk", &[]), models(vec![pair_want.clone()]));
+    assert_eq!(
+        check(
+            &k,
+            &mut st,
+            &[],
+            &refl(grid_m.clone(), want.clone()),
+            &eq(grid_m.clone(), model(g.clone(), grid_m.clone()), want)
+        ),
+        Ok(())
+    );
+    let empty = app(con("Grid.model.mk", &[]), models(vec![]));
+    assert!(
+        check(
+            &k,
+            &mut st,
+            &[],
+            &refl(grid_m.clone(), empty.clone()),
+            &eq(grid_m.clone(), model(g, grid_m.clone()), empty)
+        )
+        .is_err()
+    );
+    let l = vec![("g".to_string(), snap(&mut st, &grid))];
+    let on_var = model(Tm::Var { x: "g".into() }, grid_m.clone());
+    assert_eq!(check(&k, &mut st, &l, &on_var, &grid_m), Ok(()));
 }
 
 /// `L |- t : a`, the two trees interned first.
