@@ -228,6 +228,9 @@ fn recovered_generic_execution_inputs_return_42() {
         "6cb6cc1215386998dfcf", // an impl method renames its own type parameter, M1-604
         "f9a1bf19a9f05129f6de", // a match on a place through deref(), M1-203
         "c4475a0c6158dea82f2b", // likewise, through two fields
+        "c1c1d0aeaba28dc6879e", // a logic match on an enum's snapshot, M1-204
+        "632808454fd513df054d", // likewise, of a generic enum's snapshot
+        "a581231fda30835c62b9", // likewise, reading a field of a payload's snapshot
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
