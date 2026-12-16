@@ -1,0 +1,8 @@
+//~ question: Is a nested constructor kept from being read as a fresh binding (a program with `Envelope`, `read`)?
+//~ spec: ops.pat.forms, ops.pat.bind
+
+use std::logical::ModelOf;
+        enum Envelope { Payload(Option<u32>) }
+        logic fn read(x: ModelOf<Envelope>) -> Nat {
+            match x { Envelope::Payload(None) => 7, Envelope::Payload(_) => 42 } //~ error[P0300]: the compiler cannot translate a nested logical match pattern yet
+        }

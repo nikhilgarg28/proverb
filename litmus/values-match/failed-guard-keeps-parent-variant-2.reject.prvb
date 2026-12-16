@@ -1,0 +1,26 @@
+//~ question: Does a failed guard keep the non-discardable parent live (a program with `Ticket`, `redeem`, `choose`)?
+//~ spec: ops.match.order, ops.pat.linear
+
+#[derive(!Discard)]
+enum Ticket { Seat(u32), Row(u32) }
+
+fn redeem(t: Ticket) -> u32 {
+    match t { Ticket::Seat(n) => n, Ticket::Row(n) => n }
+}
+
+fn choose(t: Ticket, take: bool, visited: &mut bool) -> u32 {
+    match t { //~ error[P0311]: a linear value would be discarded here
+        Ticket::Seat(n) if { visited = true; take && n == 42 } => n,
+        _ => 0,
+    }
+}
+
+fn main() -> u32 {
+    let mut yes = false;
+    let mut no = false;
+    let mut skip = false;
+    let accepted = choose(Ticket::Seat(42u32), true, &mut yes);
+    let rejected = choose(Ticket::Seat(7u32), false, &mut no);
+    let other = choose(Ticket::Row(9u32), true, &mut skip);
+    if yes && no && !skip && rejected == 7 && other == 9 { accepted } else { 0 }
+}

@@ -1,0 +1,13 @@
+//~ question: Does a shared pattern's proof carry the selected payload?
+//~ spec: ops.match.named, ops.pat.modes
+
+#[derive(Copy)] enum Reading { Sample(u32), Empty }
+fn view(x: &Reading) -> u32 {
+    match &x {
+        h: Reading::Sample(n) => { prove(x === Reading::Sample(n)) by h; n },
+        Reading::Empty => 0,
+    }
+}
+fn main() -> u32 { let x = Reading::Sample(42); view(&x) }
+
+//~ run: main() => 42

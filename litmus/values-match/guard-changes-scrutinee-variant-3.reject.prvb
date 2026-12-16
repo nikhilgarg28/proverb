@@ -1,0 +1,7 @@
+//~ question: Is a guard that changes what its match tests rejected (a program with `effects`)?
+//~ spec: ops.match.order, values.match.place
+
+
+        fn effects(n: &mut u32, pick: bool) -> u32 {
+            match &mut n { 3 if { n = 9u32; pick } => 2u32, v => v } //~ error[P0243]: a guard cannot change `n`
+        }

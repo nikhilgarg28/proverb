@@ -1,0 +1,18 @@
+//~ question: Do record pattern proofs tell an entry value from a moved parent?
+//~ spec: ops.match.named, logic.version
+
+#[derive(!Discard)]
+struct Ticket<T: ?Discard> { row: u32, seat: T }
+
+fn redeem<T: ?Discard>(t: Ticket<T>) -> (r: T)
+    gives(@(r === t.seat)) {
+    let original_row = t.row;
+    let Ticket { row, seat } = t;
+    prove!(row === 42); //~ error[P0312]: cannot prove `(row === 42)`
+    seat
+}
+
+fn main() -> u32 {
+    let ticket = Ticket { row: 7u32, seat: 42u32 };
+    redeem(ticket)
+}

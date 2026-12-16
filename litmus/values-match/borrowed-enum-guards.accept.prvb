@@ -1,0 +1,23 @@
+//~ question: Do guards on a borrowed enum dispatch on the original tag and keep ownership?
+//~ spec: ops.match.order, ops.pat.modes
+
+enum Reading { Value(u32), Empty }
+
+fn observe(r: &mut Reading) -> u32 {
+    match &mut r { Reading::Value(n) => n, Reading::Empty => 0 }
+}
+
+fn replace(r: &mut Reading) -> u32 {
+    match &mut r {
+        Reading::Value(_) if false => 0,
+        Reading::Empty => 1,
+        Reading::Value(_) => { r = Reading::Value(42); 2 }
+    }
+}
+
+fn main() -> u32 {
+    let mut r = Reading::Value(7);
+    if observe(&mut r) == 1 && replace(&mut r) == 2 {
+        match r { Reading::Empty => 0, Reading::Value(n) => n }
+    } else { 0 }
+}

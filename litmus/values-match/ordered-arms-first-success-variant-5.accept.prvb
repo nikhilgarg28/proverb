@@ -1,0 +1,50 @@
+//~ question: Do ordered match arms run the first arm that succeeds (a program with `Parcel`, `reflexive`, `choose`)?
+//~ spec: ops.match.order
+
+enum Parcel<T: ?Discard> { Keep(T), Take(T), Empty }
+
+logic fn reflexive(n: Nat) -> @(n === n) { _ }
+
+fn choose<T: ?Discard>(p: Parcel<T>) -> Parcel<T> {
+    loop {
+        match p {
+            Parcel::Keep(kept) => { prove(42 === 42) by reflexive(42); prove(kept === kept); return Parcel::Keep(kept); },
+            Parcel::Take(value) => { prove(value === value); return Parcel::Keep(value); },
+            _ => { return p; }
+        }
+    }
+}
+
+fn payload(p: Parcel<u32>) -> u32 {
+    match p { Parcel::Keep(n) => n, Parcel::Take(n) => n, Parcel::Empty => 0 }
+}
+
+fn restore(p: &mut Parcel<u32>) -> u32 {
+    let mut taken = false;
+    let mut value = 0u32;
+    match p {
+        Parcel::Take(n) => { value = n; taken = true; },
+        _ => {}
+    }
+    if taken { p = Parcel::Keep(value); prove(value === value) by reflexive(value); prove(p === p); }
+    match p { Parcel::Empty => 0, Parcel::Keep(_) => 1, Parcel::Take(_) => 2 }
+}
+
+#[derive(!Discard)]
+struct Ticket { row: u32, seat: u32 }
+
+fn redeem(t: Ticket) -> u32 {
+    let Ticket { row, seat } = t;
+    if row == 7 { seat } else { 0 }
+}
+
+fn main() -> u32 {
+    let mut restored = Parcel::Take(11u32);
+    let linear = choose(Parcel::Take(Ticket { row: 7, seat: 42 }));
+    let seat = match { linear } {
+        Parcel::Keep(t) => redeem(t), Parcel::Take(t) => redeem(t), Parcel::Empty => 0
+    };
+    if restore(&mut restored) == 1 && payload(restored) == 11 && payload(choose(Parcel::Keep(7u32))) == 7 {
+        if payload(choose(Parcel::Take(42u32))) == 42 { seat } else { 0 }
+    } else { 0 }
+}
