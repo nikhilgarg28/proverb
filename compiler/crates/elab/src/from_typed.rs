@@ -2504,6 +2504,7 @@ fn elaborate_program_over(
     })?;
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
+    logical_cycles(st, &p, &pending, &sites)?;
     if !pending.is_empty() || !sigs.is_empty() {
         fill_definitions(
             st,
@@ -3049,6 +3050,142 @@ fn fill_sig(
 }
 
 /// A definition can use only definitions already admitted by the kernel.
+/// A logical definition that depends on itself through other definitions
+/// (`logic.fn.total`; owner decision 3): a trait member's implementation
+/// that, through a helper or another trait's member at some type, needs
+/// that same implementation, can never be admitted. Reported at the first
+/// such definition written, with the chain of definitions it uses until
+/// it comes back. A definition naming itself is left to its own check.
+fn logical_cycles(
+    st: &Store,
+    p: &c::Program,
+    pending: &[Pending],
+    sites: &BTreeMap<String, (u32, t::NodeId)>,
+) -> R<()> {
+    // each definition of this batch, where it is written and what it uses
+    let mut defs: Vec<(&str, Option<(u32, t::NodeId)>, BTreeSet<&str>)> = vec![];
+    for d in p.definitions.iter() {
+        let mut used = constants(&d.r#type);
+        used.extend(constants(&d.value));
+        defs.push((d.name.as_str(), sites.get(&d.name).copied(), used));
+    }
+    for d in pending {
+        let mut used = holes::constants(&d.def.ty);
+        used.extend(holes::constants(&d.def.value));
+        defs.push((d.name.as_str(), Some((d.file, d.node)), used));
+    }
+    let index: BTreeMap<&str, usize> = defs.iter().enumerate().map(|(i, d)| (d.0, i)).collect();
+    let edges: Vec<Vec<usize>> = defs
+        .iter()
+        .map(|(name, _, used)| {
+            used.iter()
+                .filter(|u| *u != name)
+                .filter_map(|u| index.get(u).copied())
+                .collect()
+        })
+        .collect();
+    // the shortest way back to `from`, by breadth-first search
+    let back_to = |from: usize| -> Option<Vec<usize>> {
+        let mut prev = vec![None; defs.len()];
+        let mut queue = std::collections::VecDeque::from([from]);
+        while let Some(i) = queue.pop_front() {
+            for &j in &edges[i] {
+                if j == from {
+                    let mut path = vec![i];
+                    let mut k = i;
+                    while let Some(q) = prev[k] {
+                        path.push(q);
+                        k = q;
+                    }
+                    path.reverse();
+                    return Some(path);
+                }
+                if prev[j].is_none() && j != from {
+                    prev[j] = Some(i);
+                    queue.push_back(j);
+                }
+            }
+        }
+        None
+    };
+    // the first one written that is on a cycle
+    let mut on_cycle: Vec<(u32, t::NodeId, Vec<usize>)> = vec![];
+    for (i, (_, site, _)) in defs.iter().enumerate() {
+        if let Some((file, node)) = site
+            && let Some(path) = back_to(i)
+        {
+            on_cycle.push((*file, *node, path));
+        }
+    }
+    let Some((file, node, path)) = on_cycle.into_iter().min_by_key(|(f, n, _)| (*f, n.0)) else {
+        return Ok(());
+    };
+    let names: Vec<String> = path.iter().map(|&i| readable(st, p, defs[i].0)).collect();
+    let chain = names
+        .iter()
+        .skip(2)
+        .map(|n| format!(", which uses `{n}`"))
+        .collect::<String>();
+    Err(Unsupported {
+        node,
+        construct: "a proof".into(),
+        internal: false,
+        file: Some(file),
+        diagnostic: Some(SourceError {
+            file,
+            code: 312,
+            message: SourceMessage::Plain(
+                "this logical definition depends on itself through the definitions it uses",
+            ),
+            help: format!(
+                "`{}` uses `{}`{chain}, which uses `{}` again. Prove one of them without the others, or override the default that closes the cycle.",
+                names[0],
+                names.get(1).unwrap_or(&names[0]),
+                names[0]
+            ),
+        }),
+    })
+}
+
+/// A logical definition's name as written: a trait member's
+/// implementation as `<T as Trait>::member`, any other without its
+/// package.
+fn readable(st: &Store, p: &c::Program, name: &str) -> String {
+    let short = |path: &str| path.rsplit("::").next().unwrap_or(path).to_string();
+    let member = short(name);
+    for i in p.impls.iter() {
+        let witness = c::tree::tree(st, i.witness);
+        if holes::constants(&witness).contains(name) {
+            // the type's paths without their modules
+            let ty = shorten_paths(&c::print::ty(st, &i.ty));
+            return format!("<{ty} as {}>::{member}", short(&i.r#trait));
+        }
+    }
+    name.split_once("::")
+        .map_or(name, |(_, rest)| rest)
+        .to_string()
+}
+
+/// Each `a::b::C` in `text` as `C`.
+fn shorten_paths(text: &str) -> String {
+    let mut out = String::new();
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        out.push_str(word.rsplit("::").next().unwrap_or(word));
+        word.clear();
+    };
+    for ch in text.chars() {
+        if ch.is_alphanumeric() || ch == '_' || ch == ':' {
+            word.push(ch);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(ch);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
 fn in_dependency_order(
     items: Vec<proverb_core::proof_kernel::Definition>,
 ) -> Vec<proverb_core::proof_kernel::Definition> {
