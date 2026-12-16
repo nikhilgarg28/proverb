@@ -290,6 +290,7 @@ fn recovered_generic_execution_inputs_return_42() {
         "2519ba1eac8d133988ac", // likewise, in a loop over a shared generic enum
         "58861daf44c2a577c1a9", // a named guarded arm's proof outlives the move of its scrutinee, M1-213
         "d6607cc9adab7a3d8d9f", // likewise, a named fallback arm after a failed guard
+        "b3bd41e7bbfdf38db422", // proof closures whose parameters take the binder types, M1-214
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
