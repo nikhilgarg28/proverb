@@ -93,6 +93,11 @@ pub(super) struct Scope<'s> {
     /// proposition over the binders before it; the newest of a local is
     /// its proposition, not the one it was declared with.
     rewritten: Vec<(t::LocalId, usize, c::TmTree)>,
+    /// In a body, the proposition each named proof was bound with, at
+    /// the body's own depth: what the name proves is captured where it is
+    /// written (`logic.capture`), so a later use does not read its values
+    /// again where they may have moved.
+    pub(super) stated: &'s [(t::TermId, c::TmTree)],
     /// Oriented equalities active in the continuation, with their binder
     /// depth. The enclosing Eq.rec supplies the proof of each step.
     rewrites: Vec<(usize, c::TmTree, c::TmTree)>,
@@ -256,6 +261,7 @@ impl<'s> Scope<'s> {
             openings: vec![],
             prerequisites: None,
             rewritten: vec![],
+            stated: &[],
             rewrites: vec![],
         }
     }
@@ -2584,7 +2590,7 @@ impl Types<'_> {
                 super::holes::shift(&self.arrow_component(node, *ret, scope)?, 1),
             )),
             t::Ty::Proof(p) => match scope {
-                Some(s) => self.term(self.d.term(*p), s),
+                Some(s) => self.stated_or_term(*p, s),
                 None => unsupported(node, "a proof outside its declaration scope"),
             },
             _ => self.logical_type(node, ty),
@@ -3161,6 +3167,15 @@ impl Types<'_> {
     /// The proposition of the proof `e`, whose term is `value`: its type's
     /// when the typer states it, else read from the lemma or proof it
     /// applies.
+    /// The proposition `p` of a proof's type: the one its name was bound
+    /// with where it was written, else `p` read where it stands.
+    fn stated_or_term(&self, p: t::TermId, s: &mut Scope) -> R<c::TmTree> {
+        match s.stated.iter().find(|(q, _)| *q == p) {
+            Some((_, prop)) => Ok(super::holes::shift(prop, s.binders.len() as u32)),
+            None => self.term(self.d.term(p), s),
+        }
+    }
+
     pub(super) fn proof_type(&self, e: &t::Expr, value: &c::TmTree, s: &mut Scope) -> R<c::TmTree> {
         let t::Ty::Proof(p) = self.d.ty(e.ty) else {
             return unsupported(e.node, "a proof of this type");
@@ -3168,7 +3183,7 @@ impl Types<'_> {
         let at_impl = matches!(&e.kind, t::ExprKind::Call { callee, .. }
             if self.member_at_impl(self.d.path_of(callee.item), value));
         if !at_impl && !matches!(self.d.term(*p).kind, t::ExprKind::Hole) {
-            return self.term(self.d.term(*p), s);
+            return self.stated_or_term(*p, s);
         }
         match &e.kind {
             t::ExprKind::Call { callee, .. } => self
