@@ -1,0 +1,15 @@
+//~ question: Do generic requirements keep the parameter's model in callers and callees, and is it rejected when `a` is written as `a === b)) gives(@(r` and `42` is written as `41`?
+//~ spec: fn.contract.discharge, types.logical.model
+
+fn take<T: Copy>(a: T, b: T) -> (r: T)
+    needs(@(a === b))
+    gives(@(r === b))
+{
+    a
+}
+
+fn duplicate<T: Copy>(x: T) -> T { take<T>(x, x) }
+
+fn main() -> u32 {
+    if duplicate<bool>(true) { take<u32>(42, 41) } else { 0 } //~ error[P0312]: no fact in scope proves what this needs
+}

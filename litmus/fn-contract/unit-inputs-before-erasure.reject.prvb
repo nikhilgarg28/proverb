@@ -1,0 +1,17 @@
+//~ question: Are unit contract inputs checked before erasure?
+//~ spec: fn.contract.unit, core.ghost
+
+
+        fn pass() -> u32 needs(value: (), read: &(), left: &mut (), right: &mut ()) {
+            left = value;
+            right = read;
+            42
+        }
+        fn main() -> u32 {
+            let read = ();
+            let mut left = ();
+            let mut right = ();
+            pass();
+            pass() # ((), &read, &mut left, &mut left) //~ error[P0307]: overlapping mutable contract arguments
+        }
+    

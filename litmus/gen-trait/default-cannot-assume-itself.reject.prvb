@@ -1,0 +1,4 @@
+//~ question: Is a default that assumes its own implementation rejected?
+//~ spec: gen.trait.default, core.check.generic-logic
+
+trait Bad { logic fn bad(n: Nat) -> @(n === n + 1) { Self::bad(n) } } struct S {} impl Bad for S {} //~ error[P0312]: this logical default depends on its own witness

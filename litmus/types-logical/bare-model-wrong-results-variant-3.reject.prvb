@@ -1,0 +1,4 @@
+//~ question: Do contracts on bare models reject wrong results (a program with `bad`)?
+//~ spec: types.logical.model, fn.contract.return
+
+fn bad<T:Copy>(x:T,y:T)->(r:T) gives(@(x === r)) { y } //~ error[P0312]: no fact in scope proves what this needs

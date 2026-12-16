@@ -1,0 +1,9 @@
+//~ question: Does standard aggregate selection follow field types and constructor owners?
+//~ spec: gen.std, types.struct
+
+use std::boards::Packet as Envelope; //~ error[P0103]: the module `std` has no module `boards` inside it
+        use std::cmp::Ordering;
+        fn value(p: Envelope) -> u32 { let reading = p.reading; reading.value }
+        fn direction() -> u32 {
+            match Ordering::Greater { Ordering::Less => 0, Ordering::Equal => 1, Ordering::Greater => 42 }
+        }

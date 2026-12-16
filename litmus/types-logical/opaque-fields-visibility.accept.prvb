@@ -1,0 +1,23 @@
+//~ question: Are opaque logical fields available only where they are visible?
+//~ spec: types.logical.model.visibility, mod.vis
+
+
+// file: main/keys/key.prvb
+#[derive(Logical, Copy)]
+pub struct Key { number: Nat }
+#[derive(Logical, Copy)]
+pub struct Other { number: Nat }
+
+pub logic fn make(number: Nat) -> Key { Key { number } }
+pub logic fn inspect(key: Key) -> Nat { key.number }
+logic fn checked_round_trip(n: Nat) -> @((Key { number: n }).number === n) { _ }
+logic fn direct(n: Nat) -> Nat { (Key { number: n }).number }
+logic fn through_local(n: Nat) -> Nat {
+    let key = Key { number: n };
+    key.number
+}
+
+// file: main/main.prvb
+use main::keys::{Key as Imported, make, inspect};
+logic fn round(n: Nat) -> Nat { inspect(make(n)) }
+fn main() -> u32 { 42 }

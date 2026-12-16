@@ -1,7 +1,7 @@
-trees: 1617
+trees: 2623
 47: this type
-19: a call the compiler could not resolve to a function
 10: a proposition with its ways to prove it
+9: a call the compiler could not resolve to a function
 4: an operator on a type that is not primitive
 3: this static initializer
 2: a call whose implementations the compiler could not find

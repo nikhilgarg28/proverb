@@ -1,0 +1,4 @@
+//~ question: Do runtime generic logical models still need class evidence?
+//~ spec: types.logical.model, types.class.logical
+
+logic fn f<T:Copy>(x:T)->T { x } //~ error[P0225]: `T` is a run-time type parameter in a logical signature

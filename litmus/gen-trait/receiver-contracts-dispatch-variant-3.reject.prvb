@@ -1,0 +1,11 @@
+//~ question: Do typed receiver contracts capture `self` and follow method dispatch, and is it rejected when `self` is written as `0`?
+//~ spec: fn.method, gen.trait.contract
+
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
+trait Identity {
+    fn identity(self) -> (r: Self) gives(@(same<ModelOf<Self>>(self,r)));
+}
+impl Identity for u32 {
+    fn identity(self) -> (r: u32) gives(@(same<Nat>(self,r))) { rewrite same<Nat>(self,self) => (self === self) using prove!(same<Nat>(self,self) === unfold!(same<Nat>(self,self))); 0 } //~ error[P0312]: no fact in scope proves what this needs
+}

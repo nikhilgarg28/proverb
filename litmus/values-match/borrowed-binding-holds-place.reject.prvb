@@ -3,8 +3,8 @@
 
 logic fn key(n: Nat) -> Nat { n }
 
-fn replace(n: &mut u32) -> (r: u32) gives(@(key(final(n)) === key(42))) {
-    match &mut n { slot => { n = 42u32; } }; //~ error[P0307]: `n` is changed while `slot`, an alias of `n`, lasts
+fn replace(n: &mut u32) -> (r: u32) gives(@(key(final!(n)) === key(42))) {
+    match &mut n { slot => { n = 42u32; } }; //~ error[P0307]: the place is held, or is not exclusive
     n
 }
 

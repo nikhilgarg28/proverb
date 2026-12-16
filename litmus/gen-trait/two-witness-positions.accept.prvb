@@ -1,0 +1,10 @@
+//~ question: Do two trait witness parameters keep their own positions?
+//~ spec: gen.trait.logical, elab.dictionary
+
+trait First { logic fn first(n: Nat) -> @(n === n); }
+trait Second { logic fn second(n: Nat) -> @(n <= n); }
+struct S {}
+impl First for S { logic fn first(n: Nat) -> @(n === n) { _ } }
+impl Second for S { logic fn second(n: Nat) -> @(n <= n) { _ } }
+logic fn helper<A: First, B: Second>(n: Nat) -> @(n <= n) { B::second(n) }
+logic fn call(n: Nat) -> @(n <= n) { helper<S,S>(n) }

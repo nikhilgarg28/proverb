@@ -1,0 +1,15 @@
+//~ question: Do shared element accessors need a bound in the body and at the call (`3usize` written as `2usize` and `1usize` written as `2usize`)?
+//~ spec: fn.accessor, ops.split
+
+fn element(values: &[u32; 2], index: usize) -> &u32
+    needs(@(index < 2usize))
+{ values[index] }
+
+fn main() -> u32 {
+    let values = [7u32, 42u32];
+    let mut index = 2usize;
+    let chosen = &element(&values, index); //~ error[P0312]: no fact in scope proves what this needs
+    index = 0usize;
+    let first = &element(&values, index);
+    if first == 7u32 { chosen } else { 0u32 }
+}

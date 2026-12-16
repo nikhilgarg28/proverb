@@ -1,0 +1,14 @@
+//~ question: Are typed requirements checked at calls and available at entry, and is it rejected when `x` is written as `8`?
+//~ spec: fn.contract.discharge, fn.contract
+
+logic fn key(x: Nat) -> Nat { x }
+
+fn read(x: u32) -> (r: u32)
+    needs(@(key(x) === key(7)))
+    gives(@(key(r) === key(7)))
+{
+    prove(key(x) === key(7));
+    8 //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() -> u32 { read(7) }

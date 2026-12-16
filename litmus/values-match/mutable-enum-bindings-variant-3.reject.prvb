@@ -12,14 +12,14 @@ fn edit(owner: &mut Pair) {
 #[derive(!Discard)] struct Ticket { seat: u32 }
 enum Wrapped<T: ?Discard> { Full(T) }
 fn exchange<T: ?Discard>(p: &mut Wrapped<T>, incoming: T) -> (old: T)
-    gives(@(p === Wrapped<T>::Full(old)), @(final(p) === Wrapped<T>::Full(incoming))) {
-    match &mut p { Wrapped::Full(value) => { let old = value; old } } //~ error[P0309]: `value` is moved out where control leaves the block of `value`, an alias of `p`
+    gives(@(p === Wrapped<T>::Full(old)), @(final!(p) === Wrapped<T>::Full(incoming))) {
+    match &mut p { Wrapped::Full(value) => { let old = value; old } } //~ error[P0309]: the borrowed place is missing a value when the alias ends
 }
 enum Slot { Empty, Here(u32) }
 fn write_if_full(p: &mut Slot, n: u32)
     gives(@(match p {
-        Slot::Here(_) => final(p) === Slot::Here(n),
-        Slot::Empty => final(p) === Slot::Empty,
+        Slot::Here(_) => final!(p) === Slot::Here(n),
+        Slot::Empty => final!(p) === Slot::Empty,
     })) {
     match &mut p { Slot::Here(value) => { value = n; }, Slot::Empty => {} }
 }

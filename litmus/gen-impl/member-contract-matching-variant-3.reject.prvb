@@ -1,0 +1,17 @@
+//~ question: Is an implementation contract matched without unfolding or computing (a program with `other`)?
+//~ spec: gen.trait.contract.restate
+
+use std::logical::ModelOf;
+trait Identity {
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    fn identity(x: Self) -> (r: Self) gives(@(Self::same(x,r)));
+}
+impl Identity for u32 {
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop { a === b }
+    fn identity(x: u32) -> (r: u32) gives(@(other(x,r))) { //~ error[P0200]: the guarantee does not match the trait declaration
+        rewrite other(x,x) => (x === x) using prove!(other(x,x) === unfold!(other(x,x)));
+        x
+    }
+}
+
+logic fn other(a: Nat,b: Nat) -> Prop { a === b }

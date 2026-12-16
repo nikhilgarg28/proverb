@@ -1,0 +1,4 @@
+//~ question: Do pointer snapshots use the selected target's width, and is it rejected when `u64` is written as `u32`?
+//~ spec: elab.target-width, types.logical.snapshot
+
+logic fn width(x: Snap<usize>) -> Snap<u32> { x } //~ error[P0200]: expected `Snap<u32>`, found `Snap<u64>`

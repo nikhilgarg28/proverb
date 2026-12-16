@@ -1,0 +1,4 @@
+//~ question: Are logical requirements always checked?
+//~ spec: fn.contract.discharge
+
+trait Need {} logic fn f() -> Nat where bool: Need { 1 } //~ error[P0225]: `bool` does not satisfy `Need`

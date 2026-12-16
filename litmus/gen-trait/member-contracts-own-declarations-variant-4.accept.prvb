@@ -1,0 +1,21 @@
+//~ question: Do runtime member contracts keep their own logical declarations (a program with `forward`) (variant 4)?
+//~ spec: gen.trait.contract, gen.trait.logical
+
+use std::logical::ModelOf;
+trait Identity {
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    fn identity(x: Self) -> (r: Self) gives(@(Self::same(x,r)));
+}
+impl Identity for u32 {
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop { a === b }
+    fn identity(renamed: u32) -> (r: u32) gives(@(Self::same(renamed,r))) {
+        rewrite Self::same(renamed,renamed) => (renamed === renamed) using prove!(Self::same(renamed,renamed) === unfold!(Self::same(renamed,renamed)));
+        renamed
+    }
+}
+fn forward<T: Identity>(x: T) -> (r: T) gives(@(T::same(x,r))) {
+    <T as Identity>::identity(x)
+}
+fn main() -> u32 { forward<u32>(42) }
+
+//~ run: main() => 42

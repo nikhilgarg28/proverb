@@ -5,21 +5,21 @@ enum Pair { Both(u32, u32), Empty }
 
 fn edit(owner: &mut Pair) {
     match &mut owner {
-        Pair::Both(a, b) => { owner = Pair::Empty; b = a; a = 42u32; }, //~ error[P0307]: `owner` is changed while `a`, an alias of `owner`, lasts
+        Pair::Both(a, b) => { owner = Pair::Empty; b = a; a = 42u32; }, //~ error[P0307]: the place is held, or is not exclusive
         Pair::Empty => {},
     }
 }
 #[derive(!Discard)] struct Ticket { seat: u32 }
 enum Wrapped<T: ?Discard> { Full(T) }
 fn exchange<T: ?Discard>(p: &mut Wrapped<T>, incoming: T) -> (old: T)
-    gives(@(p === Wrapped<T>::Full(old)), @(final(p) === Wrapped<T>::Full(incoming))) {
+    gives(@(p === Wrapped<T>::Full(old)), @(final!(p) === Wrapped<T>::Full(incoming))) {
     match &mut p { Wrapped::Full(value) => { let old = value; value = incoming; old } }
 }
 enum Slot { Empty, Here(u32) }
 fn write_if_full(p: &mut Slot, n: u32)
     gives(@(match p {
-        Slot::Here(_) => final(p) === Slot::Here(n),
-        Slot::Empty => final(p) === Slot::Empty,
+        Slot::Here(_) => final!(p) === Slot::Here(n),
+        Slot::Empty => final!(p) === Slot::Empty,
     })) {
     match &mut p { Slot::Here(value) => { value = n; }, Slot::Empty => {} }
 }

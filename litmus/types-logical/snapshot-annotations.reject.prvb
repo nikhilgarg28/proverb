@@ -1,0 +1,5 @@
+//~ question: Do snapshot annotations keep the source type's requirements?
+//~ spec: types.logical.snapshot, types.class.logical
+
+struct Checked<T: Copy> { value: T } struct NonCopy { value: u8 }
+         logic fn bad(x: Snap<Checked<NonCopy>>) -> Snap<Checked<NonCopy>> { x } //~ error[P0225]: `NonCopy` does not satisfy `Copy` required by `Checked`

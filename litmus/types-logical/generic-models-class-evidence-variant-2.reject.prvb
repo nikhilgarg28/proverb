@@ -1,0 +1,4 @@
+//~ question: Do runtime generic logical models still need class evidence (a program with `R`, `g`)?
+//~ spec: types.logical.model, types.class.logical
+
+use std::logical::ModelOf; struct R { n:u32 } logic fn f<T:Copy>(x:ModelOf<T>)->ModelOf<T> { x } logic fn g(x:ModelOf<R>)->ModelOf<R> { f<R>(x) } //~ error[P0225]: `R` does not satisfy `Copy` required by `f`

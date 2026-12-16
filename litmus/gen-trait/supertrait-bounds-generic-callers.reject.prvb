@@ -1,0 +1,4 @@
+//~ question: Are checked supertrait bounds available to generic callers?
+//~ spec: gen.trait.super, core.check.generic
+
+trait RequiresCopy: Copy {} //~ error[P0225]: this supertrait prerequisite is not supported

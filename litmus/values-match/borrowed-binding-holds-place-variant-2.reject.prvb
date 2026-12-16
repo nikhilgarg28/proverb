@@ -3,9 +3,9 @@
 
 logic fn key(n: Nat) -> Nat { n }
 
-fn replace(n: &mut u32) -> (r: u32) gives(@(key(final(n)) === key(n))) { //~ error[P0312]: cannot establish `gives(@(key(final(n)) === key(n)))`
+fn replace(n: &mut u32) -> (r: u32) gives(@(key(final!(n)) === key(n))) {
     match &mut n { slot => { slot = 42u32; } };
-    n
+    n //~ error[P0312]: no fact in scope proves what this needs
 }
 
 fn read(n: &u32) -> (r: u32) gives(@(key(r) === key(n))) { match &n { slot => slot } }

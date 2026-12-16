@@ -1,11 +1,10 @@
-//~ question: Do sparse unit arguments use the selected declaration's labels, and is it rejected when `value: ()` is written as `right: &mut actual`?
+//~ question: Do sparse unit arguments use the selected declaration's labels (`right: &mut actual, right` written as `other`)?
 //~ spec: fn.contract.unit, fn.contract.explicit.named
-//~ rfc: 0080
 
 
         fn pass() -> u32 needs(value: (), read: &(), left: &mut (), right: &mut ()) { 42 }
         fn main() -> u32 {
             let mut actual = ();
-            pass() # {right: &mut actual, right: &mut actual} //~ error[P0224]: the same contract entry is supplied twice
+            pass() # {other: &mut actual} //~ error[P0224]: the called function has no contract entry of this name
         }
     

@@ -14,6 +14,9 @@ conservative-extern/ordinary-type.reject.prvb: P0221
 core-case-consume/linear-payload-not-dropped.reject.prvb: P0225
 core-semantics/incomplete-whole.reject.prvb: P0205
 core-semantics/integer-out-of-range.reject.prvb: P0207
+fn-contract/logical-context-own-candidates.reject.prvb: P0219
+fn-contract/logical-context-runtime-candidates-variant-2.reject.prvb: P0219
+fn-contract/logical-requirements-kept.reject.prvb: P0225
 fn-contract/return-entries-count.reject.prvb: P0201
 fn-pointer/fn-pointer-compare.reject.prvb: P0206
 fn-pointer/fn-pointer-contract.reject.prvb: P0226
@@ -21,12 +24,39 @@ gen-assoc/abstract-in-generic.reject.prvb: P0200
 gen-assoc/definition-names-itself.reject.prvb: P0236
 gen-assoc/definitions-name-each-other.reject.prvb: P0236 P0236
 gen-assoc/linear-item-undeclared.reject.prvb: P0225
+gen-assoc/logical-assoc-outputs-variant-2.reject.prvb: P0200
+gen-assoc/logical-assoc-outputs-variant-3.reject.prvb: P0200
+gen-assoc/logical-assoc-outputs-variant-4.reject.prvb: P0200 P0200
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
+gen-impl/concrete-equality-conditional-impls.reject.prvb: P0225
 gen-impl/identity-differs.reject.prvb: P0225
+gen-impl/impl-signature-trait-contract.reject.prvb: P0200
+gen-impl/member-contract-matching-variant-2.reject.prvb: P0200
+gen-impl/member-contracts-boundaries-variant-2.reject.prvb: P0200
 gen-impl/overlapping.reject.prvb: P0235
+gen-impl/overrides-agree-variant-2.reject.prvb: P0200
+gen-impl/overrides-agree.reject.prvb: P0200
+gen-impl/std-dictionary-selection-variant-2.reject.prvb: P0203
+gen-impl/std-dictionary-selection.reject.prvb: P0203
+gen-impl/std-member-contracts-variant-2.reject.prvb: P0203
+gen-impl/std-member-contracts.reject.prvb: P0203
+gen-impl/trait-signatures-structural.reject.prvb: P0200
 gen-instance/argument-not-copy.reject.prvb: P0225
 gen-instance/unequal-keys-miss-bound.reject.prvb: P0225
 gen-param/field-of-parameter.reject.prvb: P0203
+gen-trait/bound-equality-contract-variant-2.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+gen-trait/bound-equality-contract-variant-3.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+gen-trait/bound-equality-contract.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+gen-trait/bounded-equality-dispatch.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+gen-trait/concrete-self-candidates-variant-2.reject.prvb: P0219
+gen-trait/qualified-call-keeps-indices.reject.prvb: P0201
+gen-trait/required-member-no-default.reject.prvb: P0225
+gen-trait/supertrait-bounds-generic-callers-variant-2.reject.prvb: P0203
+gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb: P0203
+gen-trait/supertrait-bounds-generic-callers.reject.prvb: P0225
+life-lend/shared-scope-key-variant-2.reject.prvb: P0234
+life-lend/shared-scope-key-variant-3.reject.prvb: P0234
+life-lend/shared-scope-key.reject.prvb: P0234
 logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb: P0206
 logic-eq/equivalence-builtin-scalars-variant-9.reject.prvb: P0206
 logic-eq/equivalence-not-sameness-variant-2.reject.prvb: P0206
@@ -72,6 +102,7 @@ mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225
 mod-method/two-traits-still-clash.reject.prvb: P0219
 mod-vis/field-other-file.reject.prvb: P0204
+mod-vis/private-trait-through-receiver.reject.prvb: P0204
 name-binding/constant-call.reject.prvb: P0209
 name-binding/nearest-call.reject.prvb: P0209
 name-binding/ordinary-method-other-file.reject.prvb: P0204
@@ -100,6 +131,7 @@ type-numeric/tuple-arity.reject.prvb: P0206
 type-numeric/unsigned-negation.reject.prvb: P0206
 types-class/copy-not-discard.reject.prvb: P0215
 types-class/copy-with-drop.reject.prvb: P0215
+types-class/evidence-type-args-discard.reject.prvb: P0225
 types-class/linear-field-undeclared.reject.prvb: P0216
 types-class/structural-bound-float.reject.prvb: P0206
 types-class/structural-enum.accept.prvb: P0206
@@ -107,16 +139,59 @@ types-class/structural-written-eq.accept.prvb: P0206
 types-finite/direct.reject.prvb: P0248
 types-finite/through-argument.reject.prvb: P0248
 types-finite/through-associated.reject.prvb: P0248
+types-logical/aggregate-model-visibility.reject.prvb: P0204
+types-logical/enum-model-annotations-variant-2.reject.prvb: P0225
+types-logical/enum-model-annotations.reject.prvb: P0225
+types-logical/enum-snapshot-matches.reject.prvb: P0200 P0200
+types-logical/generic-models-class-evidence-variant-2.reject.prvb: P0225
+types-logical/generic-models-class-evidence.reject.prvb: P0225
+types-logical/model-family-bool-nat.reject.prvb: P0200 P0200
+types-logical/model-forms-place-identity-variant-2.reject.prvb: P0202
+types-logical/model-forms-place-identity-variant-3.reject.prvb: P0204
+types-logical/model-forms-place-identity-variant-4.reject.prvb: P0220
+types-logical/model-observations-visibility-variant-2.reject.prvb: P0204
+types-logical/model-observations-visibility-variant-4.reject.prvb: P0204
+types-logical/model-observations-visibility-variant-7.reject.prvb: P0204
+types-logical/model-observations-visibility-variant-8.reject.prvb: P0204
+types-logical/models-resolved-place-variant-3.reject.prvb: P0204
 types-logical/nested-through-negative.reject.prvb: P0239
+types-logical/opaque-fields-visibility-variant-2.reject.prvb: P0200
+types-logical/opaque-fields-visibility-variant-3.reject.prvb: P0204
+types-logical/opaque-fields-visibility-variant-4.reject.prvb: P0204
+types-logical/opaque-fields-visibility-variant-5.reject.prvb: P0200
+types-logical/opaque-fields-visibility-variant-6.reject.prvb: P0200
+types-logical/opaque-fields-visibility-variant-8.reject.prvb: P0205
+types-logical/pointer-snapshots-target-width-variant-2.reject.prvb: P0200
+types-logical/pointer-snapshots-target-width-variant-3.reject.prvb: P0200
+types-logical/record-snapshot-ranges-variant-5.reject.prvb: P0200
+types-logical/record-snapshot-visibility.reject.prvb: P0204
 types-logical/recursive-mutual.reject.prvb: P0239 P0239
 types-logical/recursive-negative.reject.prvb: P0239
 types-logical/recursive-non-uniform.reject.prvb: P0239
 types-logical/size-declared-by-source.reject.prvb: P0219
+types-logical/snapshot-annotations.reject.prvb: P0225
 types-logical/snapshot-numeral-generic.reject.prvb: P0200
 types-logical/snapshot-numeral-inferred.accept.prvb: P0225
 types-logical/snapshot-numeral-range.reject.prvb: P0207
 types-logical/snapshot-numeral-sum.reject.prvb: P0200
 types-logical/snapshot-numeral-unsigned-negation.reject.prvb: P0206
+types-logical/snapshot-reads-range-variant-5.reject.prvb: P0200
+types-logical/snapshot-reads-range-variant-8.reject.prvb: P0204
+types-logical/snapshot-receiver-binders-variant-2.reject.prvb: P0200 P0200
+types-logical/snapshot-receiver-binders-variant-3.reject.prvb: P0200 P0200
+types-logical/snapshot-receiver-binders-variant-4.reject.prvb: P0200 P0200
+types-logical/snapshots-in-signatures-variant-10.reject.prvb: P0200
+types-logical/snapshots-in-signatures-variant-11.reject.prvb: P0200
+types-logical/snapshots-in-signatures-variant-13.reject.prvb: P0200 P0200
+types-logical/snapshots-in-signatures-variant-2.reject.prvb: P0200
+types-logical/snapshots-in-signatures-variant-3.reject.prvb: P0200
+types-logical/snapshots-in-signatures-variant-5.reject.prvb: P0200
+types-logical/snapshots-in-signatures-variant-6.reject.prvb: P0225 P0200
+types-logical/snapshots-in-signatures-variant-7.reject.prvb: P0200
+types-logical/snapshots-in-signatures-variant-8.reject.prvb: P0200
+types-logical/snapshots-in-signatures-variant-9.reject.prvb: P0200
+types-param/logical-type-arguments.reject.prvb: P0200
+types-param/runtime-type-not-logical-param.reject.prvb: P0225
 types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
 types-static/reference-field.reject.prvb: P0217
 unfold-term/opening-permission-directional-variant-2.reject.prvb: P0250

@@ -1,0 +1,5 @@
+//~ question: Does an assignment leave the contract's entry snapshot unchanged?
+//~ spec: fn.contract.final, logic.version
+
+logic fn model(n: Nat) -> Nat { n }
+fn keep(mut n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n = 7; n } //~ error[P0312]: no fact in scope proves what this needs

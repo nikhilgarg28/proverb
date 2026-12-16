@@ -1,0 +1,4 @@
+//~ question: Must an implementation's logical signature match the trait's structurally?
+//~ spec: gen.trait.contract.restate
+
+trait Law { logic fn law(n: Nat) -> @(n === n); } struct S {} impl Law for S { logic fn law(n: Nat) -> @(n === n + 0) { _ } } //~ error[P0200]: the logical method's signature does not match the trait declaration
