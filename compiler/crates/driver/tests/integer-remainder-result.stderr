@@ -3,4 +3,6 @@ error[P0312]: no fact in scope proves what this needs
   |
 2 |     -7i8 % 3i8
   |     ^^^^^^^^^^ here
+  |
+  = the facts in scope do not imply it; state the step with `by` or as a named fact
 help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
