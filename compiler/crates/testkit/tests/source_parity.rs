@@ -2371,6 +2371,59 @@ fn a_logic_match_takes_an_enum_snapshot_apart() {
     );
 }
 
+/// A logic `if` whose branches are proofs is a proof by cases on the
+/// condition (`logic.if`): each branch proves the stated proposition, and a
+/// `let` may name the proof. A logic fn's own type parameter stands for its
+/// model, so a generic `if` selects between models.
+#[test]
+fn a_logic_if_proves_by_cases_on_its_condition() {
+    let decl = "logic fn same(n: Nat) -> Prop { n === n }\n";
+    for body in [
+        "logic fn cases(b: bool) -> @(b === true || b === false) { if b { _ } else { _ } }",
+        "logic fn carry(b: bool, n: Nat) -> @(n === n) { let h = if b { prove(n === n) } else { prove(n === n) }; h }",
+        "logic fn select<A: Logical + Copy>(b: bool, x: A, y: A) -> A { let s = if b { x } else { y }; s }",
+    ] {
+        let source = format!("{decl}{body}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}\n{}", error.rendered);
+        }
+    }
+    let source =
+        format!("{decl}logic fn wrong(b: bool) -> @(b === true) {{ if b {{ _ }} else {{ _ }} }}");
+    assert!(
+        litmus::report(&source).all().next().is_some(),
+        "the else branch cannot prove b === true: {source}"
+    );
+}
+
+/// `prove(P) by { .. }` in a body: the block proves `P`, as the block of
+/// `let h: @(P) = { .. }` does, with its statements where it stands
+/// (`logic.prove`).
+#[test]
+fn a_proof_block_after_by_proves_the_stated_proposition() {
+    let decl = "logic fn same(a: Nat, b: Nat) -> Prop { a === b }\n";
+    let accepted = [
+        "fn f(x: u32) -> u32 { prove(x === x) by { _ }; x }",
+        "fn f(x: u32) -> u32 { prove(same(x, x)) by { rewrite same(x, x) => (x === x) using prove!(same(x, x) === unfold!(same(x, x))); _ }; x }",
+    ];
+    for body in accepted {
+        let source = format!("{decl}{body}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}\n{}", error.rendered);
+        }
+    }
+    for body in [
+        "fn f(x: u32) -> u32 { prove(x === 1) by { _ }; x }",
+        "fn f(x: u32, y: u32) -> u32 { prove(x === y) by { prove(x === x) }; x }",
+    ] {
+        let source = format!("{decl}{body}");
+        assert!(
+            litmus::report(&source).all().next().is_some(),
+            "the block does not prove the stated proposition: {source}"
+        );
+    }
+}
+
 /// What a `return` returns from a form with arms proves the function's
 /// `gives` in each arm, with that arm's facts, as the body's tail does
 /// (`fn.gives`).

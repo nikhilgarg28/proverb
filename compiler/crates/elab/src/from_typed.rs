@@ -10012,6 +10012,14 @@ impl<'a> Body<'a> {
     }
 
     fn fact_value(&mut self, x: String, e: &t::Expr, written: Option<t::TyId>) -> R<()> {
+        // `prove(P) by { .. }` in a body: the block proves `P` as the
+        // block of `let h: @(P) = { .. }` does, its statements run where
+        // it stands (`logic.prove`)
+        if let t::ExprKind::ByProof(proof) = &e.kind
+            && matches!(proof.kind, t::ExprKind::Block(_))
+        {
+            return self.fact_value(x, proof, Some(e.ty));
+        }
         if let t::ExprKind::Block(b) = &e.kind {
             return self.block_with(b, false, |this, tail| {
                 if this.ended() {
