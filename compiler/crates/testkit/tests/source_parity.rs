@@ -2244,6 +2244,7 @@ fn a_lent_payload_states_the_final_enum() {
     if let Some(error) = litmus::report(&source).all().next() {
         panic!("{source}\n{}", error.rendered);
     }
+}
 
 #[test]
 fn joins_keep_the_value_every_arrival_leaves() {

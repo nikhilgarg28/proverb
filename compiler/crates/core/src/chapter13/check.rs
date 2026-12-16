@@ -2147,7 +2147,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// `ListedWhole`.
     fn listed_whole(&mut self, s: &State, listed: &[Listed], mut inst: Inst) -> Chk<Inst> {
-        for Listed { place: x, var: v, value } in listed {
+        for Listed {
+            place: x,
+            var: v,
+            value,
+        } in listed
+        {
             match s.lookup(x) {
                 Some(Local {
                     content: Content::Whole(t),
@@ -2456,7 +2461,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let mut defined = vec![];
         for (v, t) in found.defined {
             let Some(l) = listed.iter_mut().find(|l| l.var == v && l.value.is_none()) else {
-                fail!(Rule::ElabHole, "a value is found for {v}, which is not listed")
+                fail!(
+                    Rule::ElabHole,
+                    "a value is found for {v}, which is not listed"
+                )
             };
             need!(
                 !t.any_var(self.st, &|x| !before.contains(x)),
@@ -3474,16 +3482,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// The end of a function: what `return` and `return places` share.
     fn leaves(&mut self, sig: &FnSig, s: &State, inst0: Inst, gs: &[LArg]) -> Chk<()> {
-        let inst = self.listed_whole(
-            s,
-            &mut_params(sig),
-            Inst {
-                types: vec![],
-                terms: perm_finals(s),
-                params: vec![],
-            },
-        )
-        .map_err(|e| e.because(Cause::IncompleteReturn))?;
+        let inst = self
+            .listed_whole(
+                s,
+                &mut_params(sig),
+                Inst {
+                    types: vec![],
+                    terms: perm_finals(s),
+                    params: vec![],
+                },
+            )
+            .map_err(|e| e.because(Cause::IncompleteReturn))?;
         let mut terms = inst0.terms;
         terms.extend(inst.terms);
         let s2 = self.jump_args(
