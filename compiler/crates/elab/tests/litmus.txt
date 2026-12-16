@@ -173,8 +173,6 @@ ops-using/using-in-loop.accept.prvb: 1 left out
 ops-using/using-key-escapes.reject.prvb: 1 left out
 ops-using/using-place-held.reject.prvb: 1 left out
 perm-record/declared.accept.prvb: 6 left out
-perm-struct/entry-runtime-type.reject.prvb: 1 left out
-perm-struct/erase-runtime-parameter.reject.prvb: core accepts
 range-loops/for-range-bound-past.reject.prvb: 7 left out
 range-loops/for-range-bound.accept.prvb: 7 left out
 range-loops/not-restated.reject.prvb: P0200
