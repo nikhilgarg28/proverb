@@ -7980,7 +7980,7 @@ impl<'a> Body<'a> {
                 init: Some(e),
                 els: None,
                 name: None,
-            } if e.role == t::Role::Term => {
+            } if e.role == t::Role::Term || self.logical_read(e) => {
                 let ty = self.logical_let_ty(*node, *ty)?;
                 let x = self.local(*local);
                 let value = self.logic_term(e)?;
@@ -8217,6 +8217,17 @@ impl<'a> Body<'a> {
         {
             self.kept_assign(h, value)?;
             self.unit_into(dest);
+            return Ok(());
+        }
+        // a proof whose value is dropped, such as `prove(P)` ending a block
+        // in statement position: checked where it stands (`logic.prove`),
+        // and, like the value, gone after it (`elab.join.common`)
+        if e.role == t::Role::Proof && matches!(dest, Dest::Discard) {
+            let x = self.fresh("fact");
+            self.fact_value(x.clone(), e, None)?;
+            if !self.ended() {
+                self.end_fact(&x);
+            }
             return Ok(());
         }
         if e.role != t::Role::Runtime {
@@ -10334,6 +10345,14 @@ impl<'a> Body<'a> {
     /// A logical term of the body, its current values numbered on.
     /// Each `Nat` quotient it writes gives its facts, which join `L` here,
     /// before the term's use (see [`logic::quotients`]).
+    /// A copy or move of a logical local of the body (`let k: Nat = j`):
+    /// a logical value has no place to read, so it is the local's value
+    /// (`logic.classify`).
+    fn logical_read(&self, e: &t::Expr) -> bool {
+        matches!(&e.kind, t::ExprKind::Use { place, .. }
+            if matches!(place.kind, t::ExprKind::Local(l) if self.contract.contains(&l)))
+    }
+
     fn logic_term(&mut self, e: &t::Expr) -> R<c::TmTree> {
         self.logic_with_openings(e).map(|(t, _)| t)
     }
