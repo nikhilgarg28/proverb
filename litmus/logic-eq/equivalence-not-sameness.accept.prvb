@@ -1,0 +1,4 @@
+//~ question: Is logical equivalence different from sameness?
+//~ spec: logic.eq.equiv, logic.eq
+
+logic fn good(p: Prop) -> @(p === p) { _ }

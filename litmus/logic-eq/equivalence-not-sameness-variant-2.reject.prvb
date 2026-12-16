@@ -1,0 +1,4 @@
+//~ question: Is logical equivalence different from sameness, and is it rejected when `good` is written as `bad` and `=` removed?
+//~ spec: logic.eq.equiv, logic.eq
+
+logic fn bad(p: Prop) -> @(p == p) { _ } //~ error[P0206]: `==` is not defined for `Prop`

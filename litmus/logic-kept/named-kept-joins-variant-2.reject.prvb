@@ -1,0 +1,4 @@
+//~ question: Do named kept joins reject stale proofs and keep old copies (a program with `f`)?
+//~ spec: logic.kept, elab.join
+
+fn f(a:bool)->u32{let mut x=1u32; let mut h:@(x===x)=_; if a {x=2;h=_;}else{x=3;h=_;} x=4; prove(x===x) by h; x} //~ error[P0200]: the term does not have the expected logical type

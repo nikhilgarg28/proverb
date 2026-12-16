@@ -1,0 +1,4 @@
+//~ question: Are logical `let` values known when opening or proving (a program with `law`)?
+//~ spec: logic.unfold.open, logic.hole
+
+logic fn law() -> @(0 === 0) { let zero: Nat = 0; let proof: @(zero === 0) = _; _ }

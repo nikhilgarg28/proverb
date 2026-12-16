@@ -1,0 +1,4 @@
+//~ question: Does `!==` use checked negation on abstract and enum values (a program with `bad`)?
+//~ spec: logic.eq, logic.prop.forms
+
+logic fn bad(a:bool,n:Nat)->Prop { a !== n } //~ error[P0200]: expected `bool`, found `Nat`
