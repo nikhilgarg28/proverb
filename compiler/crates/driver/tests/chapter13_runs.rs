@@ -231,24 +231,70 @@ fn failed_guards_preserve_the_linear_enum_and_outer_effects() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// A trust declaration provides a contract. It cannot supply executable
-/// code. Preserve the original source and test at the binding boundary.
-#[test]
-fn a_header_contract_still_needs_an_executable_binding() {
-    let scratch = &Workspace::new().0;
+/// The frozen ded4b4 input: a trusted declaration from `sensor.h`, called
+/// by `main`. A trust declaration provides a contract; its header is
+/// checked when the program is checked, and its executable code is the C
+/// function of that name, found when linking (owner decision 5).
+fn sensor_source() -> String {
     let (_, stage, _, text) = include_str!("../../testkit/tests/parity/inputs.jsonl")
         .lines()
         .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
         .find(|(id, ..)| id == "ded4b4e64d580d2e78a9")
         .unwrap();
     assert_eq!(stage, "elab");
-    std::fs::write(scratch.join("main.prvb"), text).unwrap();
+    text
+}
+
+#[test]
+fn a_missing_header_is_reported_at_its_import() {
+    let scratch = &Workspace::new().0;
+    std::fs::write(scratch.join("main.prvb"), sensor_source()).unwrap();
+    let output = proverb(scratch, &["check", "--loose", "main.prvb"]);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{error}");
+    assert!(
+        error.contains("error[P0908]: cannot read the C header `sensor.h`")
+            && error.contains("main.prvb:2:13"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_incompatible_header_is_reported_at_the_declaration() {
+    let scratch = &Workspace::new().0;
+    std::fs::write(scratch.join("main.prvb"), sensor_source()).unwrap();
+    // `u32` is `uint32_t`, which is not C's `int`
+    std::fs::write(scratch.join("sensor.h"), "int read_sensor(int n);\n").unwrap();
+    let output = proverb(scratch, &["check", "--loose", "main.prvb"]);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{error}");
+    assert!(
+        error.contains("error[P0909]: `read_sensor` does not have this prototype in `sensor.h`"),
+        "{error}"
+    );
+    // the near miss: the same prototype in C's spelling
+    std::fs::write(
+        scratch.join("sensor.h"),
+        "#include <stdint.h>\nuint32_t read_sensor(uint32_t n);\n",
+    )
+    .unwrap();
     let output = proverb(scratch, &["check", "--loose", "main.prvb"]);
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn a_valid_header_without_a_definition_fails_to_link() {
+    let scratch = &Workspace::new().0;
+    std::fs::write(scratch.join("main.prvb"), sensor_source()).unwrap();
+    std::fs::write(
+        scratch.join("sensor.h"),
+        "#include <stdint.h>\nuint32_t read_sensor(uint32_t n);\n",
+    )
+    .unwrap();
     for backend in ["c", "cranelift"] {
         let output = proverb(
             scratch,
@@ -257,12 +303,21 @@ fn a_header_contract_still_needs_an_executable_binding() {
         let error = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{backend}: {error}");
         assert!(
-            error.contains("P0901")
-                && error.contains("read_sensor")
-                && error.contains("no trusted runtime binding"),
+            error.contains("P0903")
+                && error.contains("linking failed")
+                && error.contains("read_sensor"),
             "{backend}: {error}"
         );
     }
+}
+
+#[test]
+fn a_header_function_the_c_library_defines_runs() {
+    let scratch = &Workspace::new().0;
+    let source = "use \"stdlib.h\" {\n    trusted \"C standard: abs of a value above INT_MIN\" fn abs(n: i32) -> i32;\n}\n\
+        fn main() -> u32 { if abs(0 - 42) == 42 { 42 } else { 1 } }\n";
+    let failures = run_source("header-bound", source, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
 #[test]

@@ -87,6 +87,11 @@ pub struct Chapter13Source {
     /// in this program. Keep their locations only for an inventory.
     pub trust_origins: std::collections::HashMap<String, (u32, u32)>,
     pub unbound_import: Option<(usize, Span)>,
+    /// Each C header with the import blocks' declarations to check
+    /// against it (`trust.import.check`).
+    pub headers: Vec<proverb_c_headers::Probe>,
+    /// Each imported function's program path and C name.
+    pub imports: Vec<(String, String)>,
     pub foreign: proverb_erase::chapter13::Foreign,
     pub requests: Option<proverb_work::Requests>,
     /// The library's logical declarations, admitted once.
@@ -794,6 +799,14 @@ pub fn load_in(
         vec![]
     };
     let unbound_import = referenced_import(&resolved);
+    let (headers, errors) = proverb_c_headers::probes(&resolved, &checked.sigs);
+    if !errors.is_empty() {
+        for (file, d) in errors {
+            report_source(&resolved, file, &d, options.json);
+        }
+        return Err(Failure::reported());
+    }
+    let imports = proverb_c_headers::imports(&resolved, &checked.sigs);
     let foreign = foreign_interface(&resolved, &checked.sigs, options.json)?;
     let main = root_main(&resolved, &checked)
         .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
@@ -927,6 +940,8 @@ pub fn load_in(
             source: Chapter13Source {
                 trust_origins,
                 unbound_import,
+                headers,
+                imports,
                 foreign,
                 requests,
                 library_kernel: library.and_then(|l| l.kernel.clone()),

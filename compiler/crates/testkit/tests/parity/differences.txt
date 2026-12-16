@@ -177,7 +177,6 @@ d5db5def1a3ed441dc3d legacy_only
 d6607cc9adab7a3d8d9f legacy_only
 d7183b74e5fe643e1f51 legacy_only
 dc1a5fd9946b22e0cfa0 legacy_only
-ded4b4e64d580d2e78a9 chapter13_only
 e0e4c7c88494857a626e legacy_only
 e501ea8c065a896a9102 legacy_only
 e55e947a23c404f8f71c legacy_only
