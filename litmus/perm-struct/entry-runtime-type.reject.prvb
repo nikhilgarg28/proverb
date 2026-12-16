@@ -1,4 +1,4 @@
-//~ question: Is a `needs` entry whose type has runtime data rejected?
+//~ question: Is a `needs` entry whose type is not `Fungible` rejected?
 //~ spec: fn.contract.entries
 //~ rfc: 0080
 

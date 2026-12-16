@@ -43,10 +43,14 @@ reference stored in a runtime place is an ordinary pointer.
 
 r[fn.contract.entries]
 An entry of `needs` or `gives` is a proof or a value, or a reference to a
-value, whose type implements `Fungible`. `trait Fungible: Phantom` adds
-that any two values of the type that exist at once are equal. A call finds
-a `needs` entry by its type among the locals and entries in scope; it does
-not look inside the fields of a local.
+value, whose type implements `Fungible`: any two values of the type that
+exist at once are equal. `Fungible` is derived when each field's type is
+`Fungible` or the field is fixed by a proof field over the type's logical
+arguments, and may be implemented by hand with a proof of that law; it does
+not require `Phantom`. A call finds a `needs` entry by its type among the
+locals and entries in scope; it does not look inside the fields of a local.
+Entries are appended to the function's parameters and results as ordinary
+ones, and are erased exactly when their types are (`erase.phantom`).
 
 r[fn.erase]
 `#[attr(Erase)]` on a function marks it erased: its calls are removed from
