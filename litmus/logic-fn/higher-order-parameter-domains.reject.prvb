@@ -1,0 +1,4 @@
+//~ question: Do higher-order logical parameters keep distinct domain types?
+//~ spec: logic.fn, types.logical
+
+logic fn bad<A: Logical + Copy, B: Logical + Copy>(f: A -> B, x: B) -> B { f(x) } //~ error[P0200]: this logical expression does not have the required type

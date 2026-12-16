@@ -1,0 +1,4 @@
+//~ question: Are quantified proofs left uninstantiated by search (`p:Prop)->Prop { forall` written as `)->@(forall` and `h:@p| p` written as `x:Nat| x === x) { |x:bool| _`)?
+//~ spec: logic.hole, logic.prop.forall
+
+logic fn bad()->@(forall |x:Nat| x === x) { |x:bool| _ } //~ error[P0200]: this parameter's type does not match the proposition

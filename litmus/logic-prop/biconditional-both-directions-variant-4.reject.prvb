@@ -1,0 +1,4 @@
+//~ question: Does a biconditional check both directions and boolean results (a program with `wrong`)?
+//~ spec: logic.prop.forms, logic.eq
+
+logic fn wrong(n: Nat) -> @(n <==> n) { _ } //~ error[P0200]: expected `Prop`, found `Nat`

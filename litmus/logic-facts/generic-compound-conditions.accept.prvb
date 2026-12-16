@@ -1,0 +1,4 @@
+//~ question: Do generic compound conditions keep earlier named values and check `||` proofs?
+//~ spec: logic.facts.flow.named, logic.prop.forms
+
+logic fn left(p:Prop,q:Prop,h:@p)->@(p || q) { _ } logic fn right(p:Prop,q:Prop,h:@q)->@(p || q) { _ }

@@ -1,0 +1,31 @@
+//~ question: Do proof bodies get equations for aliases and deferred members?
+//~ spec: logic.unfold.defaults, logic.unfold.open
+
+
+// file: example/definitions.prvb
+pub logic fn opened(n: Nat) -> @(n === n) { _ }
+logic fn unused_proof(n: Nat) -> @(n === n) { _ }
+
+// file: example/uses.prvb
+use example::opened as aliased;
+
+logic fn alias_proof(n: Nat) -> @(n === n) {
+    let evidence = prove!(aliased(n) === unfold!(aliased(n)));
+    aliased(n)
+}
+
+struct State {}
+trait Claims {
+    logic fn member(n: Nat) -> @(n === n);
+}
+impl Claims for State {
+    logic fn member(n: Nat) -> @(n === n) { _ }
+}
+impl State {
+    logic fn member_proof(n: Nat) -> @(n === n) {
+        let evidence = prove!(<State as Claims>::member(n) === unfold!(<State as Claims>::member(n)));
+        <State as Claims>::member(n)
+    }
+}
+
+fn main() -> u32 { 42 }

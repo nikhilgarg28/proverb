@@ -1,0 +1,11 @@
+//~ question: Does a runtime empty proof match check its actual subject?
+//~ spec: logic.unreachable, ops.match.unreachable
+
+
+        use std::logical::False;
+        fn unreachable(p: @False) -> ! { match p {} }
+        fn dead(p: @False) -> u32 { unreachable(_) }
+        fn main() -> u32 { 42 }
+    
+
+//~ run: main() => 42

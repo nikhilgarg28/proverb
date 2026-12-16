@@ -1,0 +1,4 @@
+//~ question: Do recursive propositions check positive layers without assuming inhabitants (another program) (variant 6)?
+//~ spec: logic.prop.decl, logic.prop.build
+
+prop Bad(n:Nat) { Contra(h:@Bad(n)) => { n === n } } //~ error[P0300]: the compiler cannot translate recursion in a proposition witness type yet

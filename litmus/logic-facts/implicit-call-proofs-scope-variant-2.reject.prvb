@@ -1,0 +1,11 @@
+//~ question: Do implicit call proofs follow their scope (a program with `P`, `learn`, `need`)?
+//~ spec: logic.facts.flow, fn.contract.return
+
+
+        logic fn P()->Prop { 0 === 0 }
+        fn learn()->u32 gives(@(P())) {
+            rewrite P() => 0 === 0 using prove!(P() === unfold!(P()));
+            7
+        }
+        fn need()->u32 needs(@(P())) { prove(P()); 7 }
+     fn call(b:bool)->u32 { { learn(); }; need() } //~ error[P0312]: cannot prove the condition required by this call

@@ -1,0 +1,5 @@
+//~ question: Do runtime certificates follow both paths and their common continuation, and is it rejected when `n` is written as `7`?
+//~ spec: elab.join, logic.facts.flow
+
+logic fn model(n: Nat) -> Nat { n }
+fn keep(n: u32, choose: bool) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); let answer = if choose { n } else { 7 }; answer } //~ error[P0312]: no fact in scope proves what this needs

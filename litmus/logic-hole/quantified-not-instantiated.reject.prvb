@@ -1,0 +1,4 @@
+//~ question: Are quantified proofs left uninstantiated by search?
+//~ spec: logic.hole, logic.prop.forall
+
+logic fn bad(p:Prop)->Prop { forall |h:@p| p } //~ error[P0300]: the compiler cannot translate quantification over proof values yet

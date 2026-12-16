@@ -1,0 +1,4 @@
+//~ question: Do recursive propositions check positive layers without assuming inhabitants (a program with `invent`)?
+//~ spec: logic.prop.decl, logic.prop.build
+
+prop Empty(n:Nat) { Again => { Empty(n) } } logic fn invent(n:Nat)->@Empty(n) { Empty::Again @ _ } //~ error[P0312]: cannot prove the condition of `Empty::Again`

@@ -1,0 +1,5 @@
+//~ question: Does an explicit opening prove only the selected application (a program with `identity`, `law`)?
+//~ spec: logic.unfold.application, logic.unfold.open
+
+logic fn identity(n: Nat) -> Nat { n }
+logic fn law(n: Nat) -> @(identity(n) === n) { rewrite identity(0) => (0) using prove!(identity(0) === unfold!(identity(0))); _ } //~ error[P0312]: no fact in scope proves what this needs
