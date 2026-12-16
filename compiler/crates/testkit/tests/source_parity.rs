@@ -2447,6 +2447,27 @@ fn a_proof_statement_in_logic_is_a_fact_for_the_rest() {
     }
 }
 
+/// A named arm of a `match` on a value of a generic enum proves the
+/// scrutinee's model is the arm's variant, the type parameter standing for
+/// its own model (`ops.match.named`, `types.logical.model`).
+#[test]
+fn a_named_arm_on_a_generic_enum_proves_its_variant() {
+    let decl = "enum Parcel<T: ?Discard> { Empty, Item(T) }\n";
+    let source = format!(
+        "{decl}fn keep<T: ?Discard>(p: Parcel<T>) -> Parcel<T> {{ match p {{ e: Parcel::Empty => {{ prove(p === Parcel<T>::Empty) by e; }}, Parcel::Item(_) => {{}} }} p }}"
+    );
+    if let Some(error) = litmus::report(&source).all().next() {
+        panic!("{source}\n{}", error.rendered);
+    }
+    let source = format!(
+        "{decl}fn keep<T: ?Discard>(p: Parcel<T>) -> Parcel<T> {{ match p {{ e: Parcel::Empty => {{ prove(p === Parcel<T>::Empty) by e; }}, Parcel::Item(_) => {{ prove(p === Parcel<T>::Empty); }} }} p }}"
+    );
+    assert!(
+        litmus::report(&source).all().next().is_some(),
+        "the Item arm does not know the Empty variant: {source}"
+    );
+}
+
 /// What a `return` returns from a form with arms proves the function's
 /// `gives` in each arm, with that arm's facts, as the body's tail does
 /// (`fn.gives`).
