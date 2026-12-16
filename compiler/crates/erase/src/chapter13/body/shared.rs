@@ -2597,6 +2597,16 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     body_targets(body, &mut targets);
     let mut calls = vec![];
     for target in targets {
+        // A shared body has tables for its type parameters' bounds only, not
+        // for the bounds an associated type of one declares: a member call
+        // at such a receiver needs the instance's concrete type.
+        if let Callee::Member { args, .. } = &target.callee
+            && let Some(recv) = args.first().map(|t| cx.close(t, &vec![]))
+            && !matches!(recv, Ty::Param { .. })
+            && mentions_param(&recv)
+        {
+            return Some(Requirement::Concrete);
+        }
         let Some(Called {
             g,
             types,

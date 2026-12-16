@@ -1839,7 +1839,15 @@ def dropCases : List TraitCase :=
       sig := { boundSig ["Family"] with params := [("x", .val, .bool)] }
       fns := [("fixed", { boundSig ["Flag"] with params := [("x", .val, .bool)] })]
       bodies := [("fixed", retBool true)], body := fixedCall out }
-  [ supply "an associated value meeting its bound" pair "ok",
+  -- `fn main<T: Family>(x: &T::Out) -> bool { Flag::get<T::Out>(&x) }`:
+  -- an abstract receiver that is an associated type dispatches by the
+  -- bound its trait declares on it.
+  let callOut (name : String) (familyDecl : TraitDecl) (expect : String) : TraitCase :=
+    { name, traits := [familyDecl], expect
+      sig := { boundSig ["Family"] with params := [("x", .shr, out)] }, body := getOf out "x" }
+  [ callOut "a member called at a projected type carrying its bound" bounded "ok",
+    callOut "a member called at a projected type with no declared bound" (family false) "core.check.trait",
+    supply "an associated value meeting its bound" pair "ok",
     supply "an associated value missing its bound" u8 "core.check.trait",
     useOut "a projected type carrying its bound" bounded "ok",
     useOut "a projected type with no declared bound" (family false) "core.check.trait",
