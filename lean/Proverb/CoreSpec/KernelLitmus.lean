@@ -1043,6 +1043,33 @@ def moveSecond : S :=
   .assign (loc "r") (.call { callee := .fn "sink" } [.val (.move (.field (loc "o") "1"))] [] [] [])
     (.jump "j" [])
 
+/-- `fn keep(c: bool, b: bool) -> (bool; pf: @(result = b))`. -/
+def keepSig : Sig :=
+  { params := [("c", .val, .bool), ("b", .val, .bool)], ret := .owned .bool
+    gives := [("pf", .ty (eq boolTy (v "result") (v "b")))] }
+
+/-- `var r: bool; join j[r -> rv (:= <value>)] = return (copy r) [refl b]
+in case c { true => r := copy b; jump j | false => r := <other>; jump j }`:
+the return's proof is about `b`, so it checks only where `rv` is defined
+as `b` (`core.check.join`). -/
+def keepBody (value : Option KTm) (other : Operand KTm KTy) : S :=
+  let arm (o : Operand KTm KTy) : S := .assign (loc "r") (.use o) (.jump "j" [])
+  .var "r" .bool (.join "j" [{ place := "r", var := "rv", value }] []
+    (.ret (.copy (loc "r")) [.term (refl boolTy (v "b"))])
+    (.case (.copy (loc "c")) "h" [("true", none, arm (.copy (loc "b"))), ("false", none, arm other)]))
+
+/-- A join's variable defined as the value every arrival leaves its place
+(`core.check.join`). -/
+def keepCases : List TraitCase := [
+  { name := "a variable defined as the value every path leaves", sig := keepSig,
+    body := keepBody (some (v "b")) (.copy (loc "b")), expect := "ok" },
+  { name := "a variable defined as a value one path does not leave", sig := keepSig,
+    body := keepBody (some (v "b")) (.const (.bool true)), expect := "core.check.join" },
+  { name := "a variable not defined knows nothing of the value", sig := keepSig,
+    body := keepBody none (.copy (loc "b")), expect := "core.check.join" },
+  { name := "a variable defined as a value of another type", sig := keepSig,
+    body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }]
+
 /-- A place that is not plain may differ at a join only by being moved-out
 on every path, or partly moved in one shape on every path
 (`values.open.join`, `core.check.join`). -/
@@ -2793,6 +2820,7 @@ def programs (base : Program) : List (String × Program) :=
   staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++
   primCases.map (fun t => (s!"primitive operations, {t.name}", traitProgram P t)) ++
   joinCases.map (fun t => (s!"joins, {t.name}", traitProgram P t)) ++
+  keepCases.map (fun t => (s!"joins keep, {t.name}", traitProgram P t)) ++
   dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
   foreignCases.map (fun t => (s!"foreign entries, {t.name}", traitProgram P t)) ++
   scopeCases.map (fun t => (s!"scope pins, {t.name}", traitProgram P t)) ++

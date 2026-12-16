@@ -429,7 +429,7 @@ impl State {
 /// A join point's or loop's signature, with the state at its statement.
 #[derive(Debug, Clone)]
 pub struct JoinSig {
-    pub listed: Vec<(String, String)>,
+    pub listed: Vec<super::Listed>,
     pub params: Vec<(String, LogicalTy)>,
     pub base: State,
 }

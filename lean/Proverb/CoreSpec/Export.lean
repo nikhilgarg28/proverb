@@ -66,6 +66,21 @@ instance {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Bound Tm L) where
       let bindings := (j.getObjValAs? (List (String × CTy Tm L)) "bindings").toOption.getD []
       pure { trait, args, indices, bindings }
 
+/-- A listed place is the pair `[x, v]`, or `[x, v, t]` when its variable
+is defined as `t`, so joins that define nothing keep their form. -/
+instance {Tm : Type} [ToJson Tm] : ToJson (Listed Tm) where
+  toJson xv := match xv.value with
+    | none => Json.arr #[toJson xv.place, toJson xv.var]
+    | some t => Json.arr #[toJson xv.place, toJson xv.var, toJson t]
+
+instance {Tm : Type} [FromJson Tm] : FromJson (Listed Tm) where
+  fromJson? j := do
+    let xs ← j.getArr?
+    match xs.toList with
+    | [x, v] => pure { place := ← Lean.fromJson? x, var := ← Lean.fromJson? v }
+    | [x, v, t] => pure { place := ← Lean.fromJson? x, var := ← Lean.fromJson? v, value := some (← Lean.fromJson? t) }
+    | _ => throw "a listed place is not a pair or a triple"
+
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
   Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
 

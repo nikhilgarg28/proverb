@@ -450,7 +450,7 @@ fn an_if_value_is_listed_at_its_join_point() {
         panic!("a join point")
     };
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].0, "m");
+    assert_eq!(listed[0].place, "m");
 }
 
 /// `fn r(c: bool) -> i32 { if c { return 1; } 2 }`

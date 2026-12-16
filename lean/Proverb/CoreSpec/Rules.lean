@@ -221,13 +221,21 @@ inductive JumpArgsOk : State Tm LT → Inst Tm LT → List (LArg Tm LT) → List
       JumpArgsOk (S.removePerm k) (σ.bind y pv.snap) as ps S2 →
       JumpArgsOk S σ (.perm k .val :: as) ((y, A) :: ps) S2
 
-/-- Each listed local is whole; its content variable is bound to its
-content. -/
-inductive ListedWhole : State Tm LT → List (String × String) → Inst Tm LT → Inst Tm LT → Prop
+/-- A listed place's content `t` agrees with what its variable is
+defined as, if it is defined: the kernel converts one to the other
+(`core.check.join`). -/
+def Defines (L : List (String × LT)) : Option Tm → Tm → Prop
+  | none, _ => True
+  | some u, t => K.same L t u
+
+/-- Each listed local is whole, with the content its variable is defined
+as, if any; its content variable is bound to its content. -/
+inductive ListedWhole : State Tm LT → List (Listed Tm) → Inst Tm LT → Inst Tm LT → Prop
   | nil {S σ} : ListedWhole S [] σ σ
-  | cons {S x v l t rest σ σ'} :
-      S.lookup x = some l → l.content = .whole t → ListedWhole S rest (σ.bind v t) σ' →
-      ListedWhole S ((x, v) :: rest) σ σ'
+  | cons {S x v d l t rest σ σ'} :
+      S.lookup x = some l → l.content = .whole t → Defines K S.logic d t →
+      ListedWhole S rest (σ.bind v t) σ' →
+      ListedWhole S ({ place := x, var := v, value := d } :: rest) σ σ'
 
 /-- No linear permission of the function's own is left in `L`
 (`core.check.return`). A permission a parameter lends stays. -/
@@ -240,9 +248,9 @@ def lentPerms (S : State Tm LT) : List (String × PermVar Tm LT) :=
 
 /-- The locals a join point does not list, with each one that merges as
 unavailable taken as moved-out. -/
-def unlisted (listed : List (String × String)) (unavailable : List String) (S : State Tm LT) :
+def unlisted (listed : List (Listed Tm)) (unavailable : List String) (S : State Tm LT) :
     List (String × Local Tm LT) :=
-  (S.locals.filter fun e => e.1 ∉ listed.map Prod.fst).map fun e =>
+  (S.locals.filter fun e => e.1 ∉ listed.map (·.place)).map fun e =>
     if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e
 
 /-- Leaving to a join point: the listed places are whole, each shaped
@@ -250,7 +258,7 @@ local has its shape, the arguments check, no linear permission is left
 behind, and every other place, every hold and every lent permission are as
 at the join statement (`core.check.join`, `core.check.hold.exit`). -/
 def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) : Prop :=
-  ∃ σ S2, ListedWhole S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params S2 ∧ NoLinear K S2 ∧
+  ∃ σ S2, ListedWhole K S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params S2 ∧ NoLinear K S2 ∧
     unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) S =
       unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) sig.base ∧
     (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
@@ -267,23 +275,27 @@ loop: the listed places whole at fresh variables, the unavailable locals
 moved-out, each shaped local in its shape with its whole components at
 fresh variables, and `L` what was known at the statement with the
 variables and the parameters. -/
-def Enters (base : State Tm LT) (listed : List (String × String)) (params : List (String × LT))
+def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (String × LT))
     (unavailable moved : List String) (shaped : List (String × Content Tm LT))
     (entered : State Tm LT) : Prop :=
   ∃ typed shapeVars : List (String × LT),
-    (listed.map Prod.snd ++ shapeVars.map Prod.fst ++ params.map Prod.fst).Nodup ∧
-    (∀ v ∈ listed.map Prod.snd ++ shapeVars.map Prod.fst ++ params.map Prod.fst, base.fresh v) ∧
-    Forall₂ (fun (xv : String × String) (vA : String × LT) =>
-      vA.1 = xv.2 ∧ ∃ l, base.lookup xv.1 = some l ∧ vA.2 = K.snap l.ty) listed typed ∧
-    (∀ x ∈ unavailable, (Mergeable D base x ∨ x ∈ moved) ∧ x ∉ listed.map Prod.fst) ∧
-    (∀ e ∈ shaped, e.2.partlyMoved = true ∧ e.1 ∉ listed.map Prod.fst ∧ e.1 ∉ unavailable ∧
+    (listed.map (·.var) ++ shapeVars.map Prod.fst ++ params.map Prod.fst).Nodup ∧
+    (∀ v ∈ listed.map (·.var) ++ shapeVars.map Prod.fst ++ params.map Prod.fst, base.fresh v) ∧
+    Forall₂ (fun (xv : Listed Tm) (vA : String × LT) =>
+      vA.1 = xv.var ∧ ∃ l, base.lookup xv.place = some l ∧
+        match xv.value with
+        | none => vA.2 = K.snap l.ty
+        | some t => K.hasType base.logic t (K.snap l.ty) ∧ vA.2 = K.defined (K.snap l.ty) t)
+      listed typed ∧
+    (∀ x ∈ unavailable, (Mergeable D base x ∨ x ∈ moved) ∧ x ∉ listed.map (·.place)) ∧
+    (∀ e ∈ shaped, e.2.partlyMoved = true ∧ e.1 ∉ listed.map (·.place) ∧ e.1 ∉ unavailable ∧
       (base.lookup e.1).isSome) ∧
     Forall₂ (fun (tT : Tm × CTy Tm LT) (vA : String × LT) => tT.1 = K.var vA.1 ∧ vA.2 = K.snap tT.2)
       (shaped.flatMap fun e => e.2.wholeLeaves .bool) shapeVars ∧
     entered =
       { locals := base.locals.map (fun e =>
-          match listed.lookup e.1 with
-          | some v => (e.1, { e.2 with content := .whole (K.var v) })
+          match listed.find? (·.place = e.1) with
+          | some xv => (e.1, { e.2 with content := .whole (K.var xv.var) })
           | none =>
             match shaped.lookup e.1 with
             | some c => (e.1, { e.2 with content := c })
@@ -296,11 +308,11 @@ def Enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
             (fun q => (q.1, { ty := q.2, snap := K.var q.1 }))
         known := base.known.filter fun e =>
           match e.1.root with
-          | .loc x => x ∉ listed.map Prod.fst ++ shaped.map Prod.fst
+          | .loc x => x ∉ listed.map (·.place) ++ shaped.map Prod.fst
           | .stat _ => true
         payloads := base.payloads.filter fun e =>
           match e.1.root with
-          | .loc x => x ∉ listed.map Prod.fst ++ shaped.map Prod.fst
+          | .loc x => x ∉ listed.map (·.place) ++ shaped.map Prod.fst
           | .stat _ => true
         opened := base.opened
         openParams := base.openParams
@@ -721,9 +733,9 @@ inductive Discardable : CTy Tm LT → Content Tm LT → Prop
 /-- The parameters that must be whole at a return, each with the name of
 its final content. The `self` of a `Drop` implementation's `drop` is not
 one of them (`core.check.drop-def`). -/
-def mutParams : List (String × String) :=
+def mutParams : List (Listed Tm) :=
   (if sig.dropDef then sig.params.drop 1 else sig.params).filterMap fun q =>
-    if q.2.1 = .mut then some (q.1, finalName q.1) else none
+    if q.2.1 = .mut then some { place := q.1, var := finalName q.1 } else none
 
 /-- `final k` for each permission the `needs` block lends by `&mut`. -/
 def permFinals (S : State Tm LT) : List (String × Tm) :=
@@ -1036,7 +1048,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   permission is left in `L`. -/
   | ret {J S S1 S2 o T R t gives σ} :
       sig.ret = .owned R → OperandOk K D S o T t S1 → K.convTy S1.logic [] T R →
-      ListedWhole S1 (mutParams sig) { terms := permFinals S1 } σ →
+      ListedWhole K S1 (mutParams sig) { terms := permFinals S1 } σ →
       (∀ e ∈ S1.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
       (∀ e ∈ S1.locals, e.2.content.hasAnyOpen = false) →
       DropSelf D sig S1 → S1.holds = [] →
@@ -1061,7 +1073,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       WritesAll K D (S.addLogic ((fvs.zip cs).map fun e => (e.1, K.snap e.2.2)))
         ((rps.zip fvs).filterMap fun e => if e.1.2 then some (e.1.1, K.var e.2) else none) S1 →
       Unwinds K D S1 S2 →
-      ListedWhole S2 (mutParams sig) { terms := permFinals S2 } σ →
+      ListedWhole K S2 (mutParams sig) { terms := permFinals S2 } σ →
       JumpArgsOk K S2
         ((σ.bind sig.result (resultTerm K (.tuple (cs.map (·.2))) ts)).bind (finalName sig.result)
           (resultTerm K (.tuple (cs.map (·.2))) ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)))
