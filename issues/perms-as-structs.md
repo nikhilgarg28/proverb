@@ -42,24 +42,24 @@ Proposed:
 
 ```
 #[derive(!Discard)]
-pub sealed struct Alive<k: Lifetime> {}          // sealed: only std::lifetime builds one
+pub struct Alive<k: Lifetime> { _seal: () }     // private field: only std::lifetime builds one
 
-pub sealed struct Deed<C: Charter, asset: Asset<C>, stake: C> {}
+pub struct Deed<C: Charter, asset: Asset<C>, stake: C> { _seal: () }
 
 #[derive(!Discard)]
-pub sealed struct PointsTo<T, p: Ptr<T>, frac: Frac> {
+pub struct PointsTo<T, p: Ptr<T>, frac: Frac> {   // fields private
     value: Snap<T>,                              // logical field: the state
     deed: Deed<Heap, cell_asset(p), cell(p, frac, value)>,
 }
 
-pub sealed struct Abort {}                       // a root: std builds it once, at entry
+pub struct Abort { _seal: () }                   // a root: std builds it once, at entry
 
 fn get(self) -> (x: T) needs(&Alive<k>) gives(@(x === self))   // unchanged
 ```
 
 `needs`, `gives`, `#` arguments and lookup by type read exactly as they do
 now. The visible changes are the declaration keyword, `Alive(k)` becoming
-`Alive<k>`, and `sealed` (spelling open, D4).
+`Alive<k>`, and a private field where a type has nothing else to keep private (D4).
 
 ## Where this departs from the earlier sketch
 
@@ -297,7 +297,7 @@ are the load-bearing ones; the rest follow from them.
 | D1 | Where does a permission's identity (address, lifetime, asset, stake) live? | (a) logical generic parameters, `Alive<k>`; (b) logical fields plus contract facts, `own.life === k` | **(a).** It keeps lookup by type and `Fungible` sound and adds no search work. State stays in fields. |
 | D2 | What is a permission in the core? | (a) a zero-sized runtime value in a place; (b) a linear logical value in `L`, as today, minus the permission kinds | **(a).** One ownership mechanism (places) instead of two (places and `L`). Deletes `take`, `put`, permission arguments, permission join parameters and CORE-5's implicit loss. |
 | D3 | How is "may be a `needs`/`gives` entry" stated? | (a) `Fungible`, whose impls must be zero-sized; (b) separate `Zst` marker plus `Fungible`; (c) any zero-sized type, `Fungible` only for lookup | **(a).** One trait. Erasure reads "bounded `Fungible`" as "zero-sized" for generic entries. |
-| D4 | What makes a permission unforgeable? | (a) sealing checked in the core (G1), spelled `sealed struct` or by private fields; (b) privacy in the frontend only | **(a)**, spelled by private fields if you prefer no keyword. Core-level, it also closes CORE-14 and replaces `core.check.reserved`. Lean must model modules on declarations. |
+| D4 | What makes a permission unforgeable? | (a) sealing checked in the core (G1), spelled `sealed struct` or by private fields; (b) privacy in the frontend only | **Decided (Nikhil, 2026-12-16): (a), spelled by private fields.** A struct with any private field is built, destructed and has fields moved out only in its module. A type with nothing else to hold uses a private zero-sized field, `_seal: ()`. Core-level, it also closes CORE-14 and replaces `core.check.reserved`. |
 | D5 | What replaces `Deed::cast` and `perm.index-eq`? | (a) one transport rule in the core for any type's logical arguments (G2); (b) a trusted cast per type | **(a).** It deletes a trusted function and serves const generics too. This revisits yesterday's M1 choice of `Deed::cast`, which can stay until the build. |
 | D6 | Which deed functions stay trusted? | (a) Create, Split, Join, Validate, Validate-two, Update, as bodyless erased functions; (b) also try checked bodies for Split/Join/Update inside the sealed module | **(a).** A body would only rebuild the sealed struct; what needs trusting is the ledger, which no body shows. Trusted count goes from 7 to 6. |
 | D7 | Roots and `abort` | (a) `Abort`, `Heap`, `Globals` are sealed zero-sized `std` structs; `std`'s `start` builds them for `main`; `abort` is a trusted `std` function needing `&Abort`; the core has no `abort` statement; the "no trusted function gives a root" rule applies to every sealed type of another module | **(a).** No root is known to the core or the typer. |
