@@ -1,0 +1,4 @@
+//~ question: Do explicit snapshot reads check the range of the current place (a program with `f`, `g`)?
+//~ spec: types.logical.snapshot.int, logic.version
+
+logic fn f(x:Snap<u16>)->@(x===x) {_} fn g()->u8 { let a:u8=7; let h=f(snap!(a)); a } //~ error[P0200]: expected `Snap<u16>`, found `Snap<u8>`

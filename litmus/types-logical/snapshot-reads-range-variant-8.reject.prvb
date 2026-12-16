@@ -1,0 +1,7 @@
+//~ question: Do explicit snapshot reads check the range of the current place (a program with `Data`, `expose`)?
+//~ spec: types.logical.snapshot.int, logic.version
+
+// file: lib/model/data.prvb
+pub struct Data { hidden: bool }
+// file: lib/client.prvb
+use lib::model::Data; fn expose(x: Data) needs(@(snap!(x.hidden) === true)) {} //~ error[P0204]: the field `hidden` of `Data` is visible only in its file

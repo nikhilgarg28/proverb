@@ -1,0 +1,35 @@
+//~ question: Does trait evidence that depends on models erase and run (a program with `Order`, `below`, `refl`)?
+//~ spec: gen.trait.laws, types.logical.model
+
+use std::logical::ModelOf;
+trait Order {
+    logic fn below(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a));
+    fn compare(a: &Self, b: &Self) -> (r: bool)
+        gives(@((r === true ==> Self::below(a,b)) && (r === false ==> Self::below(b,a))));
+}
+impl Order for u32 {
+    logic fn below(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop {
+        a <= b
+    }
+    logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a)) {
+        rewrite Self::below(a,a) => (a <= a) using prove!(Self::below(a,a) === unfold!(Self::below(a,a)));
+        _
+    }
+    fn compare(a: &u32, b: &u32) -> (r: bool)
+        gives(@((r === true ==> Self::below(a,b)) && (r === false ==> Self::below(b,a)))) {
+        rewrite Self::below(a,b) => (a <= b) using prove!(Self::below(a,b) === unfold!(Self::below(a,b)));
+        rewrite Self::below(b,a) => (b <= a) using prove!(Self::below(b,a) === unfold!(Self::below(b,a)));
+        a <= b
+    }
+}
+fn max<T: Copy + Order>(a: T,b: T) -> (r: T) gives(@(T::below(a,r) && T::below(b,r))) {
+    if <T as Order>::compare(&a,&b) { let law = T::refl(b); b } else { let law = T::refl(a); a }
+}
+fn main() -> u32 {
+    if max<u32>(0,0) == 0 && max<u32>(7,42) == 42 && max<u32>(42,7) == 42
+        && max<u32>(4294967295,42) == 4294967295
+        && max<u32>(42,4294967295) == 4294967295 { 42 } else { 0 }
+}
+
+//~ run: main() => 42

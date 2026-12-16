@@ -1,0 +1,14 @@
+//~ question: Does a shared accessor keep the explicit proof with its call?
+//~ spec: fn.accessor, ops.by
+
+fn select<T: ?Discard>(x: &T, b: bool, h: @(b === true)) -> (r: &T)
+    gives(@(r === x)) { x }
+fn main() -> u32 {
+    let x = 42u32;
+    let h = prove!(true === true);
+    let a = &select(&x, true, h);
+    prove!(a === x);
+    a
+}
+
+//~ run: main() => 42

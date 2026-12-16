@@ -1,0 +1,4 @@
+//~ question: Is a default called with a changed argument not assumed to decrease (a program with `Bad`, `law`)?
+//~ spec: gen.trait.default, logic.fn.total
+
+trait Bad { #[decreases(n)] logic fn law(n:Nat)->@(n === n) { if false { Self::law(n) } else { _ } } } //~ error[P0312]: this logical default depends on its own witness

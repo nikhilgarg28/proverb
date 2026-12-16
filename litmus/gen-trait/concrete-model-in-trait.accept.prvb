@@ -1,0 +1,4 @@
+//~ question: Does a concrete model in a trait not need the receiver's model?
+//~ spec: types.logical.model, gen.trait.logical
+
+use std::logical::ModelOf; trait Identity { logic fn identity(value: ModelOf<u32>) -> Nat; } struct S {} impl Identity for S { logic fn identity(value: Nat) -> Nat { value } } logic fn concrete(n: Nat) -> Nat { S::identity(n) }

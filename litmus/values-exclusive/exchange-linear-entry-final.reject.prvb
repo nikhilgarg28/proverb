@@ -5,21 +5,21 @@
 struct Ticket { seat: u32 }
 
 fn exchange<T: ?Discard>(slot: &mut T, incoming: T) -> (old: T)
-    gives(@(old === incoming), @(final(slot) === incoming)) { //~ error[P0312]: cannot establish `gives(@(old === incoming), @(final(slot) === incoming))`
+    gives(@(old === incoming), @(final!(slot) === incoming)) {
     let before = slot;
     slot = incoming;
-    before
+    before //~ error[P0312]: no fact in scope proves what this needs
 }
 
 fn trade<T: ?Discard>(a: &mut T, b: &mut T)
-    gives(@(final(a) === b), @(final(b) === a)) {
+    gives(@(final!(a) === b), @(final!(b) === a)) {
     let before = a;
     a = b;
     b = before;
 }
 
 fn exchange_checked<T: ?Discard>(slot: &mut T, incoming: T) -> (old: T)
-    gives(@(old === slot), @(final(slot) === incoming)) {
+    gives(@(old === slot), @(final!(slot) === incoming)) {
     exchange(&mut slot, incoming)
 }
 

@@ -1,0 +1,4 @@
+//~ question: Is a default called at a constructed receiver not a cycle?
+//~ spec: gen.trait.default, core.check.generic-logic
+
+struct Wrap<T:?Discard> { value:T } trait Good { logic fn law(n:Nat)->@(n === n) { helper<Wrap<Self>>(n) } } impl<T:?Discard> Good for Wrap<T> { logic fn law(n:Nat)->@(n === n) { _ } } logic fn helper<T:?Discard+Good>(n:Nat)->@(n === n) { T::law(n) }

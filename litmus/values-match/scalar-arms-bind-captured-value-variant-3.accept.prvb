@@ -3,7 +3,7 @@
 
 logic fn key(n: Nat) -> Nat { n }
 
-fn replace(n: &mut u32) -> (r: u32) gives(@(key(final(n)) === key(42))) {
+fn replace(n: &mut u32) -> (r: u32) gives(@(key(final!(n)) === key(42))) {
     match &mut n { slot => { slot = 42u32; } };
     n
 }
@@ -23,3 +23,5 @@ fn main() -> u32 {
     replace(&mut n);
     if through_break(0) == 42u32 && through_return(0) == 42u32 { read(&n) } else { 0u32 }
 }
+
+//~ run: main() => 42

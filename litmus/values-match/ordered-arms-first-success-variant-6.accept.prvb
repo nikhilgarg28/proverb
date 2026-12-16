@@ -22,3 +22,5 @@ fn main() -> u32 {
         _ => read(event, false)
     }
 }
+
+//~ run: main() => 42

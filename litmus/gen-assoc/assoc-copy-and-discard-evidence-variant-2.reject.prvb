@@ -1,0 +1,8 @@
+//~ question: Do associated type declarations keep their Copy and Discard bounds in generic code (a program with `abandon`)?
+//~ spec: gen.assoc.copy, gen.assoc.discard
+
+
+        trait Family { type Out: ?Discard; }
+        fn abandon<T: Family>(value: <T as Family>::Out) { } //~ error[P0311]: this value cannot be discarded
+        fn main() { }
+    

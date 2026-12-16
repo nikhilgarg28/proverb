@@ -1,0 +1,4 @@
+//~ question: Are model observers that change fields or nominal receivers rejected (`Nat { let q:ModelOf<Other` written as `@(p.n === p.other` and `ther>=p; q.n` written as `ther) { _`)?
+//~ spec: types.logical.model, gen.trait.logical
+
+use std::logical::ModelOf; struct Pair { n:u32, other:u32 } struct Other { n:u32, other:u32 } logic fn bad(p:ModelOf<Pair>)->@(p.n === p.other) { _ } //~ error[P0312]: no fact in scope proves what this needs

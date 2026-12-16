@@ -1,0 +1,4 @@
+//~ question: Does `?Discard` allow evidence for linear types without a value?
+//~ spec: types.class.discard.param, types.class.logical
+
+trait Truth { logic fn law(n: Nat) -> @(n === n); } #[derive(!Discard)] struct S {} impl Truth for S { logic fn law(n: Nat) -> @(n === n) { _ } } logic fn check<T: ?Discard + Truth>(n: Nat) -> @(n === n) { T::law(n) } logic fn concrete(n: Nat) -> @(n === n) { check<S>(n) }

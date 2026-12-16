@@ -1,0 +1,16 @@
+//~ question: Must a generic body prove an ordinary callee's requirement?
+//~ spec: fn.contract.discharge, core.check.generic
+
+logic fn key(x: Nat) -> Nat { x }
+
+fn read(x: u32) -> (r: u32)
+    needs(@(key(x) === key(7)))
+    gives(@(key(r) === key(7)))
+{
+    prove(key(x) === key(7));
+    x
+}
+
+ fn relay<T>(unused:T)->u32 { read(7) } fn main()->u32 { relay<bool>(true) }
+
+//~ run: main() => 7
