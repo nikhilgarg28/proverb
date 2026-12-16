@@ -5715,6 +5715,9 @@ struct Body<'a> {
     /// The locals of the function's logic (`contract_locals`), then the
     /// proofs its body names.
     contract: Vec<t::LocalId>,
+    /// The proposition each named proof of the body was bound with,
+    /// captured where it is written (`logic.capture`).
+    stated: Vec<(t::TermId, c::TmTree)>,
     /// Each proof binding of the body, with the number of loops it is
     /// declared in: one assigned in a loop it is declared outside of is
     /// carried by that loop (`logic.kept.loop`).
@@ -5942,7 +5945,16 @@ impl<'a> Body<'a> {
         let t::Ty::Proof(p) = self.tys.d.ty(ty) else {
             return unsupported(self.at, "a proof binding of this type");
         };
-        self.logic_term(self.tys.d.term(*p))
+        self.stated_prop(*p)
+    }
+
+    /// The proposition `p` of a proof's type: the one a name was bound
+    /// with where it was written (`logic.capture`), else `p` read here.
+    fn stated_prop(&mut self, p: t::TermId) -> R<c::TmTree> {
+        match self.stated.iter().find(|(q, _)| *q == p) {
+            Some((_, prop)) => Ok(prop.clone()),
+            None => self.logic_term(self.tys.d.term(p)),
+        }
     }
 
     /// `h = e` for a kept binding `h`: a new proof of its template at the
@@ -6083,6 +6095,7 @@ impl<'a> Body<'a> {
             prims: BTreeMap::new(),
             strings: BTreeMap::new(),
             contract,
+            stated: vec![],
             drop_self,
             next_id: 0,
             bounds: BTreeMap::new(),
@@ -7968,24 +7981,7 @@ impl<'a> Body<'a> {
                 els: None,
                 name: None,
             } if e.role == t::Role::Term => {
-                let ty = match self.tys.ty(self.st, *node, *ty)? {
-                    c::Ty::Logical { ty } => ty,
-                    // a type that is its own snapshot, `bool`
-                    // (`types.logical.snapshot`): its logical type
-                    _ => c::LogicalTy::Ty {
-                        r#type: c::tree::id(self.st, &self.tys.logical_type(*node, *ty)?),
-                    },
-                };
-                // a snapshot of a struct, enum or tuple is of its shape
-                let ty = match &ty {
-                    c::LogicalTy::Ty { r#type } => match c::tree::tree(self.st, *r#type) {
-                        c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
-                            s: c::tree::shape_id(self.st, &s),
-                        },
-                        _ => ty,
-                    },
-                    _ => ty,
-                };
+                let ty = self.logical_let_ty(*node, *ty)?;
                 let x = self.local(*local);
                 let value = self.logic_term(e)?;
                 let value = self.id(&value);
@@ -10285,7 +10281,7 @@ impl<'a> Body<'a> {
                             None => return unsupported(e.node, "a call of this lemma"),
                         }
                     }
-                    _ => self.logic_term(self.tys.d.term(*p))?,
+                    _ => self.stated_prop(*p)?,
                 };
                 (prop, value, vec![])
             }
@@ -10337,6 +10333,7 @@ impl<'a> Body<'a> {
         let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
         s.parts = parts;
         s.prerequisites = Some(vec![]);
+        s.stated = &self.stated;
         let t = self.tys.term(e, &mut s)?;
         self.next_id = s.next_id.unwrap_or(self.next_id);
         let openings = s.openings;
@@ -12444,10 +12441,88 @@ impl<'a> Body<'a> {
     /// bindings and the match's case facts are known.
     fn named_fact(&mut self, h: t::LocalId, at: t::NodeId, holds: bool) -> R<()> {
         let r#type = self.named_prop(h, at, holds)?;
+        // What the name proves is captured here, where it is written
+        // (`logic.capture`): each current value it reads is a logical
+        // value of the body from here on, and a later use of the name
+        // reads the proposition over those values, not the places again.
+        // The proof is found over the places as they are here, and the
+        // name states it over the captured values, which are those
+        // places' values here: the same proposition (`core.ctx`).
+        let captured = self.capture_now(&r#type, at)?;
         let id = self.next_id;
         self.next_id += 1;
-        self.let_fact(self.local(h), &r#type, &c::TmTree::Hole { id });
+        if captured == r#type {
+            self.let_fact(self.local(h), &r#type, &c::TmTree::Hole { id });
+            return Ok(());
+        }
+        if holds && let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(h)) {
+            self.stated.push((*p, captured.clone()));
+        }
+        let here = self.renumber_now(&r#type, &mut BTreeMap::new());
+        let found = self.fresh("named");
+        self.let_fact(found.clone(), &here, &c::TmTree::Hole { id });
+        self.let_fact(self.local(h), &captured, &c::TmTree::Var { x: found });
         Ok(())
+    }
+
+    /// The logical type of a body's logical value of type `ty`, as
+    /// `let before = snap!(p)` binds it: a struct, enum or tuple's snapshot
+    /// is of its shape (`types.logical.snapshot`).
+    fn logical_let_ty(&mut self, node: t::NodeId, ty: t::TyId) -> R<c::LogicalTy> {
+        let ty = match self.tys.ty(self.st, node, ty)? {
+            c::Ty::Logical { ty } => ty,
+            // a type that is its own snapshot, `bool`: its logical type
+            _ => c::LogicalTy::Ty {
+                r#type: c::tree::id(self.st, &self.tys.logical_type(node, ty)?),
+            },
+        };
+        Ok(match &ty {
+            c::LogicalTy::Ty { r#type } => match c::tree::tree(self.st, *r#type) {
+                c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
+                    s: c::tree::shape_id(self.st, &s),
+                },
+                _ => ty,
+            },
+            _ => ty,
+        })
+    }
+
+    /// `t` with each current value of a local of the body (`Now`) bound
+    /// here as a logical value of the body and read by name: `t` then
+    /// means the same wherever it is used later.
+    fn capture_now(&mut self, t: &c::TmTree, at: t::NodeId) -> R<c::TmTree> {
+        let mut nows = vec![];
+        collect_now(t, &mut nows);
+        let mut bound: Vec<(u32, String)> = vec![];
+        for (id, x) in nows {
+            if bound.iter().any(|(i, _)| *i == id) {
+                continue;
+            }
+            let Some(l) = self.names.iter().position(|n| *n == x) else {
+                return Ok(t.clone());
+            };
+            // the snapshot of the local's type, a shape's as a shape
+            let snap = self
+                .tys
+                .snapshot_type(at, self.f_local_ty(t::LocalId(l as u32)))?;
+            let ty = match snap {
+                c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
+                    s: c::tree::shape_id(self.st, &s),
+                },
+                snap => c::LogicalTy::Ty {
+                    r#type: c::tree::id(self.st, &snap),
+                },
+            };
+            let v = self.fresh("captured");
+            let value = self.id(&c::TmTree::Now { id, x });
+            self.push(Frame::LetE {
+                x: v.clone(),
+                ty,
+                value,
+            });
+            bound.push((id, v));
+        }
+        Ok(replace_now(t, &bound))
     }
 
     /// The proposition a name proves (`holds`) or refutes, and the name
@@ -13100,5 +13175,120 @@ fn plain_expr(e: &t::Expr) -> bool {
         t::ExprKind::Block(b) => plain_block(b),
         t::ExprKind::Return(value) => value.as_deref().is_none_or(plain_expr),
         _ => false,
+    }
+}
+
+/// The current values (`Now`) a term reads, in order.
+fn collect_now(t: &c::TmTree, out: &mut Vec<(u32, String)>) {
+    map_now(t, &mut |id, x| {
+        out.push((id, x.to_string()));
+        None
+    });
+}
+
+/// `t` with each current value bound in `bound` read by its name.
+fn replace_now(t: &c::TmTree, bound: &[(u32, String)]) -> c::TmTree {
+    map_now(t, &mut |id, _| {
+        bound
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, v)| c::TmTree::Var { x: v.clone() })
+    })
+}
+
+/// `t` with each current value `Now { id, x }` replaced by `f(id, x)`
+/// where that gives one, in every subterm and shape.
+fn map_now(t: &c::TmTree, f: &mut dyn FnMut(u32, &str) -> Option<c::TmTree>) -> c::TmTree {
+    fn shape(s: &c::ShapeTree, f: &mut dyn FnMut(u32, &str) -> Option<c::TmTree>) -> c::ShapeTree {
+        match s {
+            c::ShapeTree::Scalar { r#type } => c::ShapeTree::Scalar {
+                r#type: Box::new(map_now(r#type, f)),
+            },
+            c::ShapeTree::Record { name, fields } => c::ShapeTree::Record {
+                name: name.clone(),
+                fields: fields
+                    .iter()
+                    .map(|(n, s)| (n.clone(), shape(s, f)))
+                    .collect(),
+            },
+            c::ShapeTree::Enum { name, variants } => c::ShapeTree::Enum {
+                name: name.clone(),
+                variants: variants
+                    .iter()
+                    .map(|(n, s)| (n.clone(), shape(s, f)))
+                    .collect(),
+            },
+        }
+    }
+    let mut go = |t: &c::TmTree| Box::new(map_now(t, f));
+    match t {
+        c::TmTree::Now { id, x } => f(*id, x).unwrap_or_else(|| t.clone()),
+        c::TmTree::ShapeTy { s } => c::TmTree::ShapeTy { s: shape(s, f) },
+        c::TmTree::App { f: g, a } => {
+            let g = go(g);
+            c::TmTree::App { f: g, a: go(a) }
+        }
+        c::TmTree::Lam { domain, body } => {
+            let domain = go(domain);
+            c::TmTree::Lam {
+                domain,
+                body: go(body),
+            }
+        }
+        c::TmTree::Pi { domain, body } => {
+            let domain = go(domain);
+            c::TmTree::Pi {
+                domain,
+                body: go(body),
+            }
+        }
+        c::TmTree::LetE { ty, value, body } => {
+            let (ty, value) = (go(ty), go(value));
+            c::TmTree::LetE {
+                ty,
+                value,
+                body: go(body),
+            }
+        }
+        c::TmTree::Field { t, f: n } => c::TmTree::Field {
+            t: go(t),
+            f: n.clone(),
+        },
+        c::TmTree::SetField { t, f: n, v } => {
+            let t = go(t);
+            c::TmTree::SetField {
+                t,
+                f: n.clone(),
+                v: go(v),
+            }
+        }
+        c::TmTree::Record { s, values } => c::TmTree::Record {
+            s: shape(s, f),
+            values: values.iter().map(|v| map_now(v, f)).collect(),
+        },
+        c::TmTree::Variant { s, v, values } => c::TmTree::Variant {
+            s: shape(s, f),
+            v: v.clone(),
+            values: values.iter().map(|v| map_now(v, f)).collect(),
+        },
+        c::TmTree::IsBool { t, value } => c::TmTree::IsBool {
+            t: go(t),
+            value: *value,
+        },
+        c::TmTree::Cases { s, t, r, arms } => {
+            let s = shape(s, f);
+            let (t, r) = (Box::new(map_now(t, f)), Box::new(map_now(r, f)));
+            c::TmTree::Cases {
+                s,
+                t,
+                r,
+                arms: arms.iter().map(|a| map_now(a, f)).collect(),
+            }
+        }
+        c::TmTree::Model { t, r } => {
+            let t = go(t);
+            c::TmTree::Model { t, r: go(r) }
+        }
+        _ => t.clone(),
     }
 }

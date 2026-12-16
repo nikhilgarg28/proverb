@@ -2468,6 +2468,35 @@ fn a_named_arm_on_a_generic_enum_proves_its_variant() {
     );
 }
 
+/// A named arm's proof is about the scrutinee as it is where the name is
+/// written (`logic.capture`): it stays usable after the arm moves or
+/// changes the value, and it says nothing about the value written later.
+#[test]
+fn a_named_arm_keeps_the_value_it_was_written_about() {
+    let linear = "#[derive(!Discard)] enum Ticket { Seat(u32), Row(u32) }\n\
+        fn redeem(t: Ticket) -> u32 { match t { Ticket::Seat(n) => n, Ticket::Row(n) => n } }\n";
+    let copy = "#[derive(Copy)] enum Tag { Seat(u32), Row(u32) }\n";
+    for source in [
+        format!(
+            "{linear}fn f(t: Ticket, go: bool) -> u32 {{ match t {{ h: Ticket::Seat(n) if go => {{ prove(h === h); n }}, _ => redeem(t) }} }}"
+        ),
+        format!(
+            "{copy}fn f(start: Tag) -> u32 {{ let mut t = start; match t {{ h: Tag::Seat(n) => {{ t = Tag::Row(2); prove(start === Tag::Seat(n)) by h; n }}, Tag::Row(n) => n }} }}"
+        ),
+    ] {
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}\n{}", error.rendered);
+        }
+    }
+    let source = format!(
+        "{copy}fn f(start: Tag) -> u32 {{ let mut t = start; match t {{ h: Tag::Seat(n) => {{ t = Tag::Row(2); prove(t === Tag::Seat(n)) by h; n }}, Tag::Row(n) => n }} }}"
+    );
+    assert!(
+        litmus::report(&source).all().next().is_some(),
+        "h is about t before the write: {source}"
+    );
+}
+
 /// What a `return` returns from a form with arms proves the function's
 /// `gives` in each arm, with that arm's facts, as the body's tail does
 /// (`fn.gives`).

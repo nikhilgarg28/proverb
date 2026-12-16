@@ -288,6 +288,8 @@ fn recovered_generic_execution_inputs_return_42() {
         "5ff4ba6882a6e595e688", // a proof statement in a logic fn is a fact for the rest, M1-210
         "3c014e65d26ea1dacde4", // a named arm on a generic enum proves its variant, M1-211
         "2519ba1eac8d133988ac", // likewise, in a loop over a shared generic enum
+        "58861daf44c2a577c1a9", // a named guarded arm's proof outlives the move of its scrutinee, M1-213
+        "d6607cc9adab7a3d8d9f", // likewise, a named fallback arm after a failed guard
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
