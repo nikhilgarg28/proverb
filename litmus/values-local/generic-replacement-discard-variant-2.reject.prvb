@@ -1,0 +1,4 @@
+//~ question: Does generic replacement use Discard evidence and keep old proofs (a program with `bad`)?
+//~ spec: types.class.discard.param, logic.version
+
+fn bad<T:?Discard>(a:T,b:T)->T { let mut x=a; x=b; x } //~ error[P0311]: this value cannot be discarded

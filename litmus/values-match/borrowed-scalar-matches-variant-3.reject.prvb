@@ -1,0 +1,4 @@
+//~ question: Do matches on a borrowed scalar keep the place and check the access asked for (a program with `bad`) (variant 3)?
+//~ spec: values.match.place, ops.pat.modes
+
+fn bad(n: &u32) -> u32 { match &mut n { 7 => 42, _ => 0 } } //~ error[P0210]: `n` is held by `&`, so `n` cannot be borrowed by `&mut`

@@ -1,0 +1,10 @@
+//~ question: Is a guard that changes what its match tests rejected?
+//~ spec: ops.match.order, values.match.place
+
+
+        #[derive(!Discard)] struct Ticket { seat: u32 }
+        fn consume(t: Ticket) -> u32 { let Ticket { seat } = t; seat }
+        fn reset(t: &mut Ticket) -> bool { t.seat = 0; false }
+        fn restore(mut t: Ticket) -> u32 {
+            match t { Ticket { seat: 1 } if reset(&mut t) => consume(t), _ => consume(t) } //~ error[P0243]: a guard cannot change `t`
+        }

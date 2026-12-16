@@ -1,0 +1,15 @@
+//~ question: Does inspecting nested tags keep the owner and the captured equation (`x` written as `&mut x`)?
+//~ spec: ops.match.facts, logic.capture
+
+
+#[derive(Copy)]
+enum Signal { On, Off }
+#[derive(!Discard)]
+enum Envelope { Packet(Signal) }
+fn confirm(mut x: Envelope) -> Envelope {
+    match &mut x {
+        h: Envelope::Packet(Signal::On) => { prove(x === Envelope::Packet(Signal::On)) by h; },
+        _ => {},
+    };
+    x
+}

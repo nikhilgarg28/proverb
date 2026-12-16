@@ -1,6 +1,5 @@
 //~ question: Does borrowing a nested enum through a reference need that reference's capability?
 //~ spec: ops.pat.modes, values.modes
-//~ rfc: 0080
 
 use std::lifetime::{Alive, Lifetime, Ref};
 enum Slot<T> { Empty, Full(T) }

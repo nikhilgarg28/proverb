@@ -1,0 +1,11 @@
+//~ question: Does a nested value binding check the actual payload and its Copy evidence (`#[derive(Copy)] enum` written as `enum`)?
+//~ spec: ops.pat.bind, types.class.copy
+
+enum Reading { Value(u32), Missing }
+enum Container<T> { Item(T) }
+fn item(x: Container<Reading>) -> u32 {
+    match { x } {
+        Container::Item(Reading::Value(n)) if n == 0 => n, Container::Item(Reading::Value(m)) => m,
+        Container::Item(Reading::Missing) => 0,
+    }
+}

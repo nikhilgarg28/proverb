@@ -1,0 +1,14 @@
+//~ question: Is replacing the selected constructor with another tag rejected?
+//~ spec: ops.match.facts, logic.eq
+
+
+        #[derive(Copy)] enum Choice { Empty, One(u32), Other(u32) }
+        fn bad(x:Choice)->(r:Choice) gives(@(x === r)) {
+            let captured=prove(x === x);
+            match x {
+                Choice::Empty => Choice::Empty,
+                Choice::One(n) => Choice::One(n),
+                Choice::Other(n) => Choice::Other(n),
+            }
+        }
+    
