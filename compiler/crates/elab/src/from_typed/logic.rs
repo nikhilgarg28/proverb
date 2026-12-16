@@ -5052,6 +5052,22 @@ impl Types<'_> {
         if let t::Stmt::Rewrite { from, to, proof } = first {
             return self.rewrite(from, to, proof.as_deref(), rest, tail, expect, s);
         }
+        // `prove(P) by e;` or another proof as a statement: a fact for the
+        // rest, unnamed, as `let _ = e;` binds it (`logic.let`)
+        if let t::Stmt::Expr(e) = first
+            && e.role == t::Role::Proof
+        {
+            s.goal = None;
+            let value = self.term(e, s)?;
+            let ty = self.proof_type(e, &value, s)?;
+            let expect = expect.map(|g| super::holes::shift(g, 1));
+            let body = s.under(None, |s| self.logic_stmts(rest, tail, expect.as_ref(), s))?;
+            return Ok(c::TmTree::LetE {
+                ty: Box::new(ty),
+                value: Box::new(value),
+                body: Box::new(body),
+            });
+        }
         let t::Stmt::Let {
             pat:
                 t::Pat {

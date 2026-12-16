@@ -2424,6 +2424,29 @@ fn a_proof_block_after_by_proves_the_stated_proposition() {
     }
 }
 
+/// A proof as a statement of a logic fn, `prove(P) by e;`, is an unnamed
+/// fact for the statements after it (`logic.let`).
+#[test]
+fn a_proof_statement_in_logic_is_a_fact_for_the_rest() {
+    let decl = "logic fn next(n: Nat) -> Nat { n + 1 }\n";
+    let source = format!(
+        "{decl}logic fn f(n: Nat) -> @(next(n) === n + 1) {{ prove(next(n) === n + 1) by prove!(next(n) === unfold!(next(n))); _ }}"
+    );
+    if let Some(error) = litmus::report(&source).all().next() {
+        panic!("{source}\n{}", error.rendered);
+    }
+    for body in [
+        "logic fn f(n: Nat) -> @(next(n) === n + 1) { _ }",
+        "logic fn g(n: Nat) -> @(n === 1) { prove(n === 1); _ }",
+    ] {
+        let source = format!("{decl}{body}");
+        assert!(
+            litmus::report(&source).all().next().is_some(),
+            "no fact proves the result: {source}"
+        );
+    }
+}
+
 /// What a `return` returns from a form with arms proves the function's
 /// `gives` in each arm, with that arm's facts, as the body's tail does
 /// (`fn.gives`).

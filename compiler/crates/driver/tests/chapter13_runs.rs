@@ -285,6 +285,7 @@ fn recovered_generic_execution_inputs_return_42() {
         "6cde084eea37f4d741e5", // a tail `if` returns from each arm while an alias lends, M1-608
         "50b9d253b3cc4480cd3a", // a logic `if` proves by cases on its condition, M1-208
         "6bec697c02e5eef80d52", // `prove(P) by { .. }` in a body proves P by its block, M1-209
+        "5ff4ba6882a6e595e688", // a proof statement in a logic fn is a fact for the rest, M1-210
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
