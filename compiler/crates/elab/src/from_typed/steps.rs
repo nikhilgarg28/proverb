@@ -64,6 +64,11 @@ pub struct PermStep {
     /// flattened, one `gives` entry for each field; none for one entry.
     #[serde(default)]
     pub parts: Vec<Option<RecordPart>>,
+    /// For each written `needs` entry, in order: its `needs` entry, or a
+    /// permission record's fields flattened (`needs(v: &R)`). Empty where
+    /// each is the entry at its place in the suffix of `sig.needs`.
+    #[serde(default)]
+    pub entries: Vec<Slot>,
 }
 
 /// A permission record a step gives, flattened.
@@ -97,18 +102,47 @@ pub(super) struct Bundle {
     pub ty: Option<c::Ty>,
     /// Declared `!Discard`: a step must pass it on or take it apart.
     pub linear: bool,
+    /// A record the step borrows, at this mode: read, never moved or taken
+    /// apart, and holding no permission (`fn.erase`).
+    pub lent: Option<c::Mode>,
 }
 
 #[derive(Debug, Clone)]
 pub(super) enum Field {
-    Perm { k: String, ty: c::LogicalTy },
+    Perm {
+        k: String,
+        ty: c::LogicalTy,
+    },
     Term(c::TmTree),
+    /// A permission field of a run-time record lent by a `needs` entry:
+    /// its place.
+    Place {
+        p: c::Place,
+        ty: c::LogicalTy,
+    },
 }
 
 impl Bundle {
+    /// The record held at `local`, taken; a borrowed one is not.
     pub(super) fn take(records: &mut Vec<Bundle>, local: t::LocalId) -> Option<Bundle> {
-        let i = records.iter().rposition(|b| b.local == local)?;
+        let i = records
+            .iter()
+            .rposition(|b| b.local == local && b.lent.is_none())?;
         Some(records.remove(i))
+    }
+
+    /// Whether its permissions can be passed at `mode`: an owned record's
+    /// at any, a lent one's at its loan or weaker.
+    pub(super) fn lends(&self, mode: c::Mode) -> bool {
+        matches!(
+            (self.lent, mode),
+            (None, _) | (_, c::Mode::Shr) | (Some(c::Mode::Mut), c::Mode::Mut)
+        )
+    }
+
+    /// The record held at `local`, owned or borrowed, left held.
+    pub(super) fn held(records: &[Bundle], local: t::LocalId) -> Option<&Bundle> {
+        records.iter().rev().find(|b| b.local == local)
     }
 
     /// Its fields as the arguments of a call or return, in order.
@@ -122,6 +156,10 @@ impl Bundle {
                 },
                 Field::Term(t) => c::LArg::Term {
                     t: c::tree::id(st, t),
+                },
+                Field::Place { p, .. } => c::LArg::Place {
+                    p: p.clone(),
+                    exclusive: false,
                 },
             })
             .collect()
@@ -204,6 +242,9 @@ impl Types<'_> {
         let mut logical = super::contract_locals(self.d, f);
         let mut perms = vec![];
         let mut records = vec![];
+        // a record parameter read as a term is its snapshot, read from its
+        // fields (`Types::flat_snapshot`)
+        let mut lets = vec![];
         for (p, slot) in f.params.iter().zip(&step.params) {
             match slot {
                 Slot::Record(fields) => {
@@ -228,11 +269,25 @@ impl Types<'_> {
                             },
                         ));
                     }
+                    let terms: Vec<(String, c::TmTree)> = held
+                        .iter()
+                        .filter_map(|(g, v)| match v {
+                            Field::Term(t) => Some((g.clone(), t.clone())),
+                            _ => None,
+                        })
+                        .collect();
+                    let snapshot = self.flat_snapshot(self.d.node, p.ty, &|g| {
+                        terms.iter().find(|(h, _)| h == g).map(|(_, t)| t.clone())
+                    })?;
+                    lets.push((names[p.local.0 as usize].clone(), snapshot));
+                    logical.push(p.local);
+                    let lent = (p.mode != t::Mode::Val).then(|| super::mode(p.mode));
                     records.push(Bundle {
                         local: p.local,
                         fields: held,
                         ty: None,
-                        linear: self.linear_record(p.ty),
+                        linear: lent.is_none() && self.linear_record(p.ty),
+                        lent,
                     });
                 }
                 Slot::Generic(_) => logical.push(p.local),
@@ -246,7 +301,63 @@ impl Types<'_> {
                 Slot::Need(_) => logical.push(p.local),
             }
         }
-        perms.extend(self.permission_inputs(f, sig));
+        if step.entries.is_empty() {
+            perms.extend(self.permission_inputs(f, sig));
+        }
+        for (q, slot) in f.needs.iter().zip(&step.entries) {
+            match slot {
+                Slot::Need(i) if sig.needs[*i].perm => {
+                    let n = &sig.needs[*i];
+                    perms.push(PermissionInput {
+                        mode: q.mode,
+                        unnamed: f.locals[q.local.0 as usize].name == "_",
+                        ..PermissionInput::owned(q.local, n.name.clone(), q.ty, n.ty.clone(), 0)
+                    });
+                }
+                Slot::Need(_) | Slot::Generic(_) => {}
+                // a record `needs` lends or gives: held flattened, its
+                // snapshot read from its fields
+                Slot::Record(fields) => {
+                    let mut held = vec![];
+                    let mut terms = vec![];
+                    for (field, slot) in fields {
+                        held.push((
+                            field.clone(),
+                            match slot {
+                                Slot::Need(i) => Field::Perm {
+                                    k: sig.needs[*i].name.clone(),
+                                    ty: sig.needs[*i].ty.clone(),
+                                },
+                                Slot::Generic(Some(x)) => {
+                                    let t = c::TmTree::Var { x: x.clone() };
+                                    terms.push((field.clone(), t.clone()));
+                                    Field::Term(t)
+                                }
+                                _ => {
+                                    return unsupported(
+                                        self.d.node,
+                                        "a record field the step does not take",
+                                    );
+                                }
+                            },
+                        ));
+                    }
+                    let snapshot = self.flat_snapshot(self.d.node, q.ty, &|g| {
+                        terms.iter().find(|(h, _)| h == g).map(|(_, t)| t.clone())
+                    })?;
+                    lets.push((names[q.local.0 as usize].clone(), snapshot));
+                    logical.push(q.local);
+                    let lent = (q.mode != t::Mode::Val).then(|| super::mode(q.mode));
+                    records.push(Bundle {
+                        local: q.local,
+                        fields: held,
+                        ty: None,
+                        linear: lent.is_none() && self.linear_record(q.ty),
+                        lent,
+                    });
+                }
+            }
+        }
         let mut body = StepBody {
             tys: self,
             st,
@@ -259,7 +370,7 @@ impl Types<'_> {
             outputs: &f.gives,
             frames: vec![],
             fresh: 0,
-            lets: vec![],
+            lets,
             next_id: 0,
         };
         let ret = body.block(b)?;
@@ -275,6 +386,15 @@ pub(super) fn read_local(e: &t::Expr) -> Option<t::LocalId> {
     match &e.kind {
         t::ExprKind::Local(l) => Some(*l),
         t::ExprKind::Use { place, .. } | t::ExprKind::Borrow { place, .. } => read_local(place),
+        _ => None,
+    }
+}
+
+/// The field of a local `e` reads, through a move or a borrow.
+fn read_field(e: &t::Expr) -> Option<(t::LocalId, String)> {
+    match &e.kind {
+        t::ExprKind::Use { place, .. } | t::ExprKind::Borrow { place, .. } => read_field(place),
+        t::ExprKind::Field { base, field } => Some((read_local(base)?, field.clone())),
         _ => None,
     }
 }
@@ -517,12 +637,19 @@ impl StepBody<'_, '_> {
             fields: out,
             ty: None,
             linear: self.tys.linear_record(e.ty),
+            lent: None,
         }))
     }
 
     /// `let R { f: p, .. } = r;`: each field bound by name, the record's
     /// permissions passing to the names that bind them.
     fn let_record(&mut self, pat: &t::Pat, fields: &[(String, t::Pat)], init: &t::Expr) -> R<()> {
+        if let Some(l) = read_local(init)
+            && let Some(b) = Bundle::held(&self.records, l).filter(|b| b.lent.is_some())
+        {
+            let b = b.clone();
+            return self.let_lent_record(pat, fields, b);
+        }
         let Some(bundle) = self.record(init)? else {
             return unsupported(pat.node, "this pattern in a permission step");
         };
@@ -550,6 +677,50 @@ impl StepBody<'_, '_> {
                 Field::Term(t) => {
                     self.logical.push(local);
                     self.lets.push((self.names[local.0 as usize].clone(), t));
+                }
+                Field::Place { .. } => {
+                    return unsupported(pat.node, "a lent record taken apart");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `let R { f: p, .. } = r;` of a record the step borrows: each
+    /// permission field bound to a loan of it at the record's mode, each
+    /// logical field to its value. The record stays held.
+    fn let_lent_record(
+        &mut self,
+        pat: &t::Pat,
+        fields: &[(String, t::Pat)],
+        bundle: Bundle,
+    ) -> R<()> {
+        let mode = match bundle.lent {
+            Some(c::Mode::Mut) => t::Mode::Mut,
+            _ => t::Mode::Shr,
+        };
+        for (f, field) in bundle.fields {
+            let Some((_, p)) = fields.iter().find(|(g, _)| *g == f) else {
+                continue;
+            };
+            let local = match &p.kind {
+                t::PatKind::Bind {
+                    local, sub: None, ..
+                } => *local,
+                t::PatKind::Wild => continue,
+                _ => return unsupported(p.node, "a nested pattern in a permission record"),
+            };
+            match field {
+                Field::Perm { k, ty } => self.perms.push(PermissionInput {
+                    mode,
+                    ..PermissionInput::owned(local, k, p.ty, ty, 0)
+                }),
+                Field::Term(t) => {
+                    self.logical.push(local);
+                    self.lets.push((self.names[local.0 as usize].clone(), t));
+                }
+                Field::Place { .. } => {
+                    return unsupported(pat.node, "a lent record taken apart");
                 }
             }
         }
@@ -618,6 +789,8 @@ impl StepBody<'_, '_> {
     fn call(&mut self, e: &t::Expr, binds: Vec<Option<t::LocalId>>) -> R<Vec<c::LArg>> {
         let (call, given) = Call {
             places: Default::default(),
+            lent: Default::default(),
+            need_records: Default::default(),
             level: 0,
             tys: self.tys,
             st: self.st,
@@ -641,6 +814,12 @@ impl StepBody<'_, '_> {
 /// in another step. Keep the caller's control flow outside this operation.
 struct Call<'t, 'a> {
     places: std::collections::BTreeMap<usize, (c::Place, c::LogicalTy)>,
+    /// The logical fields of the run-time records the step borrows, by
+    /// argument.
+    lent: std::collections::BTreeMap<usize, Vec<(String, Field)>>,
+    /// The run-time records the `needs` entries pass, by entry: taken
+    /// apart, or lent field by field.
+    need_records: std::collections::BTreeMap<usize, Vec<(String, Field)>>,
     level: usize,
     tys: &'t Types<'a>,
     st: &'t mut Store,
@@ -691,6 +870,23 @@ impl Call<'_, '_> {
                 },
                 ty,
             ));
+        }
+        // a permission field of a record the step holds whole, borrowed
+        if let Some((l, f)) = read_field(a)
+            && let Some(b) = Bundle::held(self.records, l)
+        {
+            let Some((_, Field::Perm { k, ty })) = b.fields.iter().find(|(g, _)| *g == f) else {
+                return Err(self.tys.missing_permission(a.node));
+            };
+            // a lent record's permission is passed at its loan or weaker
+            if !b.lends(mode) {
+                return Err(self.tys.missing_permission(a.node));
+            }
+            // an owned record's permission passed by value leaves it
+            if mode == c::Mode::Val {
+                return unsupported(a.node, "a permission moved out of a record held whole");
+            }
+            return Ok((c::LArg::Perm { k: k.clone(), mode }, ty.clone()));
         }
         let Some(l) = read_local(a) else {
             return unsupported(a.node, "a permission argument without a binding or place");
@@ -795,11 +991,26 @@ impl Call<'_, '_> {
         for (index, (a, slot)) in args.iter().zip(&step.params).enumerate() {
             match slot {
                 Slot::Record(slots) => {
-                    let held = read_local(a).and_then(|l| Bundle::take(self.records, l));
-                    let Some(held) = held else {
-                        return Err(self.tys.missing_permission(a.node));
+                    let borrowed = matches!(a.kind, t::ExprKind::Borrow { .. });
+                    let fields = match self.lent.remove(&index) {
+                        Some(fields) => fields,
+                        None => {
+                            let held = match (read_local(a), borrowed) {
+                                (Some(l), false) => Bundle::take(self.records, l),
+                                (Some(l), true) => Bundle::held(self.records, l).cloned(),
+                                (None, _) => None,
+                            };
+                            let Some(held) = held else {
+                                return Err(self.tys.missing_permission(a.node));
+                            };
+                            held.fields
+                        }
                     };
-                    for ((_, slot), (_, field)) in slots.iter().zip(held.fields) {
+                    for (name, slot) in slots {
+                        let Some((_, field)) = fields.iter().find(|(g, _)| g == name).cloned()
+                        else {
+                            return unsupported(a.node, "a record of another layout");
+                        };
                         match (slot, field) {
                             (Slot::Need(i), Field::Perm { k, ty }) => {
                                 if let (
@@ -857,6 +1068,74 @@ impl Call<'_, '_> {
                 }
             }
         }
+        // a record a `needs` entry passes, flattened: each permission field
+        // its entry, each logical field the generic it fixes
+        for (i, slot) in step.entries.iter().enumerate() {
+            let Slot::Record(slots) = slot else { continue };
+            let Some(t::Entry::Perm { mode, explicit, .. }) = needs.get(i) else {
+                return unsupported(
+                    node,
+                    "a permission record in `needs` not written at the call",
+                );
+            };
+            let fields = match self.need_records.remove(&i) {
+                Some(fields) => fields,
+                None => {
+                    let held = match (explicit, mode) {
+                        (Some(l), t::Mode::Val) => Bundle::take(self.records, *l),
+                        (Some(l), _) => Bundle::held(self.records, *l)
+                            .filter(|b| b.lends(super::mode(*mode)))
+                            .cloned(),
+                        (None, _) => {
+                            return unsupported(
+                                node,
+                                "a permission record in `needs` not written at the call",
+                            );
+                        }
+                    };
+                    let Some(held) = held else {
+                        return Err(self.tys.missing_permission(node));
+                    };
+                    held.fields
+                }
+            };
+            for (name, slot) in slots {
+                let Some((_, field)) = fields.iter().find(|(g, _)| g == name).cloned() else {
+                    return unsupported(node, "a record of another layout");
+                };
+                match (slot, field) {
+                    (Slot::Need(j), field @ (Field::Perm { .. } | Field::Place { .. })) => {
+                        let need = &step.sig.needs[*j];
+                        let (arg, ty) = match field {
+                            Field::Perm { k, ty } => (c::LArg::Perm { k, mode: need.mode }, ty),
+                            Field::Place { p, ty } => (
+                                c::LArg::Place {
+                                    p,
+                                    exclusive: need.mode == c::Mode::Mut,
+                                },
+                                ty,
+                            ),
+                            Field::Term(_) => unreachable!(),
+                        };
+                        if let (
+                            c::LogicalTy::Perm { indices: want, .. },
+                            c::LogicalTy::Perm { indices: have, .. },
+                        ) = (&need.ty, &ty)
+                        {
+                            for (w, h) in want.iter().zip(have) {
+                                let (w, h) =
+                                    (c::tree::tree(self.st, *w), c::tree::tree(self.st, *h));
+                                logic::first_order_match(&w, &h, &mut solved);
+                            }
+                        }
+                        largs[*j] = Some(arg);
+                    }
+                    (Slot::Generic(Some(x)), Field::Term(t)) => at(&mut solved, x, t),
+                    (Slot::Generic(None), Field::Term(_)) => {}
+                    _ => return unsupported(node, "a record of another layout"),
+                }
+            }
+        }
         let mut indices = vec![];
         let mut subst = vec![];
         for (x, v) in solved {
@@ -870,7 +1149,13 @@ impl Call<'_, '_> {
             return unsupported(node, "a step call with too many contract entries");
         };
         for (i, entry) in super::ordered_entries(needs) {
-            largs[first + i] = Some(match entry {
+            let at = match step.entries.get(i) {
+                None if step.entries.is_empty() => first + i,
+                Some(Slot::Need(j)) => *j,
+                Some(_) => continue,
+                None => return unsupported(node, "a step call with another `needs`"),
+            };
+            largs[at] = Some(match entry {
                 t::Entry::Hole => proof_hole(self.st, self.next_id),
                 t::Entry::Given(p) => {
                     let mut scope = logic::Scope::in_body(self.logical, self.names, *self.next_id);
@@ -881,7 +1166,7 @@ impl Call<'_, '_> {
                     }
                 }
                 t::Entry::Perm { ty, mode, explicit } => {
-                    let exact = subst_logical(self.st, &step.sig.needs[first + i].ty, &subst);
+                    let exact = subst_logical(self.st, &step.sig.needs[at].ty, &subst);
                     let k = self.tys.permission_input(
                         self.locals,
                         self.perms,
@@ -937,6 +1222,7 @@ impl Call<'_, '_> {
                         fields: vec![(f, value)],
                         ty: None,
                         linear: self.tys.linear_record(self.locals[l.0 as usize].ty),
+                        lent: None,
                     }),
                 }
             }
@@ -1082,7 +1368,58 @@ impl super::Body<'_> {
         records: &mut Vec<Bundle>,
     ) -> R<(c::RVal, Vec<c::LArg>)> {
         let mut places = std::collections::BTreeMap::new();
-        if let t::ExprKind::Call { callee, args, .. } = &e.kind {
+        let mut lent = std::collections::BTreeMap::new();
+        let mut need_records = std::collections::BTreeMap::new();
+        if let t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        } = &e.kind
+        {
+            let entries = self
+                .tys
+                .env
+                .steps
+                .get(self.tys.d.path_of(callee.item))
+                .map(|s| s.entries.clone())
+                .unwrap_or_default();
+            // a record a `needs` entry names: given whole, or lent
+            for (i, (entry, slot)) in needs.iter().zip(&entries).enumerate() {
+                let Slot::Record(_) = slot else { continue };
+                let t::Entry::Perm {
+                    ty,
+                    mode,
+                    explicit: Some(l),
+                } = entry
+                else {
+                    return unsupported(
+                        e.node,
+                        "a permission record in `needs` not written at the call",
+                    );
+                };
+                let local = t::Expr {
+                    node: e.node,
+                    ty: *ty,
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Local(*l),
+                };
+                let fields = match mode {
+                    t::Mode::Val => self.unpack_record(&local)?,
+                    m => self.borrowed_record(
+                        &t::Expr {
+                            node: e.node,
+                            ty: *ty,
+                            role: t::Role::Term,
+                            kind: t::ExprKind::Borrow {
+                                mode: *m,
+                                place: Box::new(local),
+                            },
+                        },
+                        true,
+                    )?,
+                };
+                need_records.insert(i, fields);
+            }
             let slots = self
                 .tys
                 .env
@@ -1091,6 +1428,12 @@ impl super::Body<'_> {
                 .map(|s| s.params.clone())
                 .unwrap_or_default();
             for (i, arg) in args.iter().enumerate() {
+                if matches!(slots.get(i), Some(Slot::Record(_)))
+                    && matches!(arg.kind, t::ExprKind::Borrow { .. })
+                {
+                    lent.insert(i, self.borrowed_record(arg, false)?);
+                    continue;
+                }
                 if matches!(slots.get(i), Some(Slot::Record(_))) {
                     let Some(local) = read_local(arg) else {
                         return unsupported(arg.node, "a permission record other than a local");
@@ -1101,6 +1444,7 @@ impl super::Body<'_> {
                         fields,
                         ty: None,
                         linear: false,
+                        lent: None,
                     });
                     continue;
                 }
@@ -1111,6 +1455,8 @@ impl super::Body<'_> {
         }
         Call {
             places,
+            lent,
+            need_records,
             level: self.level,
             tys: &self.tys,
             st: self.st,
@@ -1136,6 +1482,6 @@ fn logical_term(
     let t = tys.term(e, scope)?;
     Ok(match lets.is_empty() {
         true => t,
-        false => holes::subst_under(&t, lets),
+        false => super::search::record_fields(&holes::subst_under(&t, lets)),
     })
 }

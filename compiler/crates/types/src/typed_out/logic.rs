@@ -7,7 +7,9 @@
 //! its proposition as a term of the declaration's term table.
 
 use super::{Emit, R, fn_path, unsupported};
+use crate::items::Mode;
 use crate::ty::{Kind, Std};
+use crate::{FnSig, GenericKind};
 use proverb_resolve::Def;
 use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
@@ -204,6 +206,13 @@ impl<'a> Emit<'a> {
             } = self.tys[id.0 as usize].clone()
         {
             if syntax.child(K::ValueArgs).is_none() {
+                // `Self` in an implementation for an indexed record is the
+                // record with the indices its header writes.
+                if matches!(self.def_of_path(syntax), Some(Def::SelfType))
+                    && let Some(own) = self.impl_self_ty(syntax, ty)?
+                {
+                    return Ok(own);
+                }
                 if !matches!(self.def_of_path(syntax), Some(Def::Item(id)) if id == item) {
                     return unsupported(syntax, "an indexed record behind an indirect type");
                 }
@@ -1245,23 +1254,73 @@ impl<'a> Emit<'a> {
     /// A call of a logic function: a logical argument is a term, a
     /// runtime one is passed as the value it is.
     fn logic_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
-        let (sig, callee) = self.any_callee(n)?;
+        let (sig, mut callee) = self.any_callee(n)?;
+        // `<R(j) as Tr>::m`: the receiver as written, with its indices,
+        // which the solver's types leave out
+        if let Some(q) = n.children().find(|c| c.kind() == K::QualifiedExpr)
+            && let Some(written) = q.children().find(|c| !c.is_token())
+            && written.child(K::ValueArgs).is_some()
+            && let Some(at) = sig
+                .generics
+                .iter()
+                .position(|g| g.kind != GenericKind::Logical)
+            && let Some(&ty) = self
+                .body
+                .calls
+                .get(&n.index())
+                .and_then(|c| c.arguments.get(at))
+            && !callee.types.is_empty()
+        {
+            // the solver's type with the indices written, each read as an
+            // index term is (`index_term`), as the checker leaves them
+            let id = self.ty(written, ty)?;
+            if let t::Ty::Adt { path, args, .. } = self.tys[id.0 as usize].clone()
+                && let Some(values) = written.child(K::ValueArgs)
+            {
+                let mut indices = vec![];
+                for arg in values.children().filter(|c| !c.is_token()) {
+                    let term = match self.def_of_path(arg) {
+                        // a name the checker leaves unchecked here
+                        Some(Def::Local(l)) if !self.body.exprs.contains_key(&arg.index()) => {
+                            let Some(&id) = self.local_index.get(&l.decl) else {
+                                return unsupported(arg, "a name bound outside this declaration");
+                            };
+                            t::Expr {
+                                node: t::NodeId(arg.index()),
+                                ty: self.locals[id.0 as usize].ty,
+                                role: t::Role::Term,
+                                kind: t::ExprKind::Local(id),
+                            }
+                        }
+                        _ => self.index_term(arg)?,
+                    };
+                    indices.push(t::TermId(self.terms.len() as u32));
+                    self.terms.push(term);
+                }
+                callee.types[0] = self.intern(t::Ty::Adt {
+                    path,
+                    args,
+                    indices,
+                });
+            }
+        }
         // `unreachable(p)` is the one run-time function logical code calls
         // (`logic.unreachable.logic`): its type is the expected one
         let unreachable = self.body.calls.get(&n.index()).is_some_and(|c| {
             let lang = self.sigs.unreachable;
             lang.and_then(|id| self.sigs.fn_of_item.get(&id)) == Some(&c.function)
         });
-        if (!sig.logic || sig.permission_step) && !unreachable {
+        if (!sig.logic || sig.step()) && !unreachable {
             let mut error =
                 super::Unsupported::new(n.index(), "a call of a runtime function in logical code");
-            if sig.permission_step {
+            if sig.step() {
                 error.problem = Some(super::SourceProblem::PermissionStepAsTerm);
             }
             return Err(error);
         }
         let mut written: Vec<Node<'a>> = Vec::new();
         let mut params: Vec<crate::ty::Ty> = Vec::new();
+        let mut modes: Vec<Mode> = Vec::new();
         if n.kind() == K::MethodCall {
             let Some(recv) = n.children().find(|c| super::is_expr(c.kind())) else {
                 return unsupported(n, "a method call with no receiver");
@@ -1272,6 +1331,7 @@ impl<'a> Emit<'a> {
             };
             written.push(recv);
             params.push(self_ty);
+            modes.push(sig.receiver.map_or(Mode::Val, |(m, _)| m));
         }
         written.extend(
             n.child(K::Args)
@@ -1280,12 +1340,20 @@ impl<'a> Emit<'a> {
                 .filter(|c| !c.is_token()),
         );
         params.extend(sig.params.iter().map(|p| p.ty));
+        modes.extend(sig.params.iter().map(|p| p.mode));
         if written.len() != params.len() {
             return unsupported(n, "a call with a different number of arguments");
         }
         let mut args = Vec::new();
         let instance = self.body.calls.get(&n.index()).map(|c| &c.arguments);
-        for (a, p) in written.into_iter().zip(params) {
+        let at_param: Vec<Option<u32>> = params
+            .iter()
+            .map(|&p| match self.view.kind(p) {
+                Kind::Param(i) => Some(i),
+                _ => None,
+            })
+            .collect();
+        for ((a, p), m) in written.into_iter().zip(params).zip(modes) {
             // a parameter's type in the callee's own terms: logical or not
             // is all that is asked of it here; a type parameter is what
             // the call instantiates it with
@@ -1304,18 +1372,75 @@ impl<'a> Emit<'a> {
             args.push(if logical {
                 self.term(a)?
             } else {
+                // a borrowed parameter is passed the place it reads
+                // (`&value`), as a run-time call passes it
                 let was = std::mem::replace(&mut self.logic, false);
-                let e = self.value(a);
+                let e = match m {
+                    Mode::Val => self.value(a),
+                    m => self.argument(a, m),
+                };
                 self.logic = was;
                 e?
             });
         }
+        self.indexed_type_args(sig, &mut callee, &at_param, &args);
         let needs = self.call_needs(n, sig, &callee.types)?;
         Ok(t::ExprKind::Call {
             callee,
             args,
             needs,
         })
+    }
+
+    /// A type argument that is an indexed record, its indices read from an
+    /// argument at a parameter of that type: indices are outside type
+    /// identity (`types.logical.opaque`), so the call's type arguments
+    /// have none, and an argument's type has them. Elaboration passes an
+    /// implementation's index parameters from them (`gen.impl.coherence`);
+    /// Core checks each argument against them.
+    fn indexed_type_args(
+        &self,
+        sig: &FnSig,
+        callee: &mut t::Callee,
+        at_param: &[Option<u32>],
+        args: &[t::Expr],
+    ) {
+        for (i, a) in at_param.iter().zip(args) {
+            let Some(i) = *i else { continue };
+            let i = i as usize;
+            if sig
+                .generics
+                .get(i)
+                .is_none_or(|g| g.kind != GenericKind::Type)
+            {
+                continue;
+            }
+            // the call's types leave out its logical parameters
+            let slot = sig.generics[..i]
+                .iter()
+                .filter(|g| g.kind != GenericKind::Logical)
+                .count();
+            let Some(&u) = callee.types.get(slot) else {
+                continue;
+            };
+            match (self.tys[u.0 as usize].clone(), &self.tys[a.ty.0 as usize]) {
+                (
+                    t::Ty::Adt {
+                        path,
+                        args,
+                        indices,
+                    },
+                    t::Ty::Adt {
+                        path: p2,
+                        args: a2,
+                        indices: i2,
+                    },
+                ) if indices.is_empty() && !i2.is_empty() && path == *p2 && args == *a2 => {
+                    callee.types[slot] = a.ty;
+                }
+                _ => {}
+            }
+        }
     }
 
     fn logic_binary(&mut self, n: Node<'a>) -> R<t::ExprKind> {
