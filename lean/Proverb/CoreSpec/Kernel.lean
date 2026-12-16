@@ -2029,7 +2029,13 @@ partial def lowered (inds : List ProofKernel.Inductive) (L : List (String × KTy
     let modelOf ← match A with
       | .var x => if names.contains (modelFnName x) then some <$> lower inds L names bound (.var (modelFnName x)) else pure none
       | _ => pure none
-    return .scalar (← lowerShape inds L names bound s) modelOf
+    -- an array's or a slice's snapshot (`seqTy`): its elements' shape,
+    -- for the list of their models
+    let elem ← match A with
+      | .app (.app (.const "PSigma" [1, 0]) (.app (.const "List" []) E)) _ =>
+        some <$> lowered inds L names bound (match E with | .shapeTy s => s | E => .scalar E)
+      | _ => pure none
+    return .scalar (← lowerShape inds L names bound s) modelOf elem
   | s@(.record n fs) => do
     let fields ← fs.toList.mapM fun e => lowered inds L names bound e.2
     return .record (← lowerShape inds L names bound s) fields (RuntimeModel.marker { name := n }).1

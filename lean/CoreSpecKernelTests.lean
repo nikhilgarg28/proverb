@@ -206,7 +206,9 @@ def main : IO UInt32 := do
       ctors := [{ name := "Opt.model.None", type := kpi (.sort 1) (optT (.bound 0)) },
         { name := "Opt.model.Some", type := kpi (.sort 1) (kpi (.bound 0) (optT (.bound 1))) }] },
     { name := "Pair.model", params := 0, type := .sort 1,
-      ctors := [{ name := "Pair.model.mk", type := kpi (kc "Nat") (kpi (optT (kc "Nat")) (kc "Pair.model")) }] }] }
+      ctors := [{ name := "Pair.model.mk", type := kpi (kc "Nat") (kpi (optT (kc "Nat")) (kc "Pair.model")) }] },
+    { name := "Grid.model", params := 0, type := .sort 1,
+      ctors := [{ name := "Grid.model.mk", type := kpi (kapp (kc "List") (kc "Pair.model")) (kc "Grid.model") }] }] }
   let pair := Shape.record "Pair" (.cons "a" (.scalar nat) (.cons "b" opt .nil))
   let optNat := KTm.app (.const "Opt.model" []) nat
   let pairM := KTm.const "Pair.model" []
@@ -215,7 +217,20 @@ def main : IO UInt32 := do
   let reflAt (T a : KTm) := KTm.app (.app (.const "Eq.refl" [1]) T) a
   let pairV := KTm.record pair (.cons (.nat 1) (.cons some5 .nil))
   let pairWant := KTm.app (.app (.const "Pair.model.mk" []) (.nat 1)) (someM (.nat 5))
+  -- a struct with an array field: the list of its elements' models
+  -- (`types.logical.model.structural`)
+  let pairS := KTm.shapeTy pair
+  let grid := Shape.record "Grid" (.cons "rows" (.scalar (arrayTy pairS (.nat 1))) .nil)
+  let gridM := KTm.const "Grid.model" []
+  let rowsV := apps (c "PSigma.mk" [1, 0]) [listTy pairS, arrayRange pairS (.nat 1),
+    apps (c "List.Cons") [pairS, pairV, .app (c "List.Nil") pairS], reflAt nat (.nat 1)]
+  let gridV := KTm.record grid (.cons rowsV .nil)
+  let gridWant := KTm.app (.const "Grid.model.mk" [])
+    (apps (c "List.Cons") [pairM, pairWant, .app (c "List.Nil") pairM])
   let casesChecks := casesChecks ++ [
+    ("model of an array field", (check Pm [] (reflAt gridM gridWant) (eqAt gridM (.model gridV gridM) gridWant)).toBool),
+    ("model of an array field of a variable", (check Pm [("g", .snap grid)] (.model (.var "g") gridM) (.ty gridM)).toBool),
+    ("model of an array field is not the empty list", !(check Pm [] (reflAt gridM (.app (.const "Grid.model.mk" []) (.app (c "List.Nil") pairM))) (eqAt gridM (.model gridV gridM) (.app (.const "Grid.model.mk" []) (.app (c "List.Nil") pairM)))).toBool),
     ("model of Some", (check Pm [] (reflAt optNat (someM (.nat 5))) (eqAt optNat (.model some5 optNat) (someM (.nat 5)))).toBool),
     ("model of a nested struct", (check Pm [] (reflAt pairM pairWant) (eqAt pairM (.model pairV pairM) pairWant)).toBool),
     ("model of a variable", (check Pm [("o", .snap pair)] (.model (.var "o") pairM) (.ty pairM)).toBool),
@@ -224,7 +239,7 @@ def main : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 9
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 12
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.
