@@ -208,6 +208,25 @@ fn payload_final_spelling_migrations() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// 52df3f matches an owned linear enum with `Slot::Full(_) => unreachable(_)`
+/// and no other binding, so the match leaves the value whole
+/// (`values.match.move`) and it cannot go out of scope. Legacy dropped the
+/// known payload-free variant. The migration binds the payload, so every arm
+/// moves the value, and spells `final!` (M1-206, M1-21).
+#[test]
+fn refuted_payload_binding_migration() {
+    let scratch = &Workspace::new().0;
+    let id = "52df3fd10ae9b2ad149e";
+    let original = frozen_source(id);
+    let refuted = "Slot::Full(_) => unreachable(_)";
+    assert!(original.contains(refuted));
+    let migrated = original
+        .replace(refuted, "Slot::Full(_payload) => unreachable(_)")
+        .replace("final(", "final!(");
+    let failures = run_source(id, &migrated, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
 /// Frozen generic execution inputs recovered on Chapter 13, unchanged.
 /// Their original tests expected 42 on every backend and profile.
 #[test]
