@@ -1,0 +1,10 @@
+//~ question: Is a nested constructor kept from being read as a fresh binding?
+//~ spec: ops.pat.forms, ops.pat.bind
+
+enum Envelope { Payload(Option<u32>) }
+        fn read(x: Envelope) -> u32 {
+            match { x } { Envelope::Payload(None) => 7, Envelope::Payload(_) => 42 }
+        }
+        fn main() -> u32 { read(Envelope::Payload(Some(1u32))) }
+
+//~ run: main() => 42

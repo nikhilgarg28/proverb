@@ -1,0 +1,25 @@
+//~ question: Does a fallback arm for the same variant bind its own proof after a failed guard?
+//~ spec: ops.match.named, ops.match.order
+
+#[derive(!Discard)]
+enum Ticket { Seat(u32), Row(u32) }
+
+fn choose(t: Ticket, take: bool, visited: &mut bool) -> u32 {
+    match t {
+        Ticket::Seat(n) if { visited = true; take } => n,
+        Ticket::Row(n) => n,
+        fallback: Ticket::Seat(n) => { prove(fallback === fallback); n },
+    }
+}
+
+fn main() -> u32 {
+    let mut yes = false;
+    let mut no = false;
+    let mut unrelated = false;
+    let accepted = choose(Ticket::Seat(42), true, &mut yes);
+    let rejected = choose(Ticket::Seat(7), false, &mut no);
+    let other = choose(Ticket::Row(9), true, &mut unrelated);
+    if yes && no && !unrelated && rejected == 7 && other == 9 { accepted } else { 0 }
+}
+
+//~ run: main() => 42

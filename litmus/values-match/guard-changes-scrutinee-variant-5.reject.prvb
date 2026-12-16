@@ -1,0 +1,8 @@
+//~ question: Is a guard that changes what its match tests rejected (a program with `Reading`, `replace`)?
+//~ spec: ops.match.order, values.match.place
+
+
+        enum Reading { Pair(u32, u32), Empty }
+        fn replace(r: &mut Reading) -> u32 {
+            match &mut r { Reading::Empty if { r = Reading::Pair(6, 7); false } => 1, _ => 3 } //~ error[P0243]: a guard cannot change `r`
+        }

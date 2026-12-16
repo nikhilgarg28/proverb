@@ -1,0 +1,4 @@
+//~ question: Do logical enum matches reject missing, wrong or leaked evidence (`@(x === E::None)` written as `Nat` and `_, E::Some(n)=>_, E::Other(n)=>_` written as `true, _=>0`)?
+//~ spec: logic.match.refine, logic.prop.match
+
+use std::logical::ModelOf; #[derive(Copy)] enum E { None, Some(u32), Other(u32) } #[derive(Copy)] enum F { None } logic fn f(x:ModelOf<E>)->Nat { match x { E::None=>true, _=>0 } } //~ error[P0200]: expected `Nat`, found `bool`
