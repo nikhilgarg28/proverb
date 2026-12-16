@@ -422,6 +422,19 @@ pub trait Search: Sync {
         a: &LogicalTy,
     ) -> Option<Tm>;
 
+    /// `solve`, or why it found nothing, in the program's words, when the
+    /// search can say (`logic.hole.linear.fail`). The reason is for the
+    /// diagnostic only: it changes no verdict.
+    fn solve_or_why(
+        &self,
+        context: SearchContext<'_, '_>,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        a: &LogicalTy,
+    ) -> Result<Tm, Option<String>> {
+        self.solve(context, st, l, a).ok_or(None)
+    }
+
     /// A term for each hole of `t`, a term with holes in it written where
     /// a term of type `a` is wanted (`elab.hole`).
     fn complete(
@@ -612,14 +625,20 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             return Ok(*p);
         }
         context.hole = Some(id);
-        let found = self
-            .search
-            .and_then(|f| f.solve(context, self.st, &s.logic, a));
-        let Some(p) = found else {
-            fail!(
-                Rule::ElabHole,
-                "no fact in scope proves what the hole needs"
-            );
+        let found = match self.search {
+            Some(f) => f.solve_or_why(context, self.st, &s.logic, a),
+            None => Err(None),
+        };
+        let p = match found {
+            Ok(p) => p,
+            Err(why) => {
+                let mut e = CoreError::new(
+                    Rule::ElabHole,
+                    "no fact in scope proves what the hole needs",
+                );
+                e.why = why.map(Box::new);
+                return Err(e);
+            }
         };
         if let Err(e) = self.k.check(self.st, &s.logic, &p, a) {
             fail!(
