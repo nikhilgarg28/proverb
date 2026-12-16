@@ -1,0 +1,4 @@
+//~ question: Do implications and branch facts produce checked proofs (a program with `missing`)?
+//~ spec: logic.facts.flow, logic.prop.forms
+
+use std::logical::False; logic fn missing(p: Prop,q: Prop,h: @(p ==> q)) -> @q { _ } //~ error[P0312]: no fact in scope proves what this needs

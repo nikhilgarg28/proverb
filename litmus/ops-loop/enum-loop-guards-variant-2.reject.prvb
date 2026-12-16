@@ -1,0 +1,20 @@
+//~ question: Do enum loop guards reject changed values and facts that escape their scope (a program with `Choice`, `bad`)?
+//~ spec: logic.facts.loop-exit, ops.loop
+
+
+        #[derive(Copy)] enum Choice { One(u32), Other(u32) }
+        fn bad(x:Choice)->u32 {
+            let mut current=x;
+            loop {
+                match current {
+                    Choice::One(n) => {
+                        let expected=Choice::One(n);
+                        current=Choice::Other(n);
+                        let h=prove(current === expected); //~ error[P0312]: no fact in scope proves what this needs
+                        return 0;
+                    },
+                    Choice::Other(n) => return 0,
+                };
+            }
+        }
+    

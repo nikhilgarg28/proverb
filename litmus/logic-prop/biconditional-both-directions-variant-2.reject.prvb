@@ -1,0 +1,4 @@
+//~ question: Does a biconditional check both directions and boolean results (a program with `bad`)?
+//~ spec: logic.prop.forms, logic.eq
+
+fn only(flag: bool) -> u32 needs(@(flag <==> true)) { 42 } fn bad() -> u32 { only(false) } //~ error[P0312]: cannot prove the condition required by this call

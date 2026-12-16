@@ -1,0 +1,10 @@
+//~ question: Does an empty logical match need a proof of `False`?
+//~ spec: logic.unreachable, logic.prop.match
+
+
+        use std::logical::False;
+        logic fn absurd_value(p: @False) -> Nat { match p {} }
+        logic fn absurd_proof(p: @False) -> @(1 === 2) { match p {} }
+        logic fn identity(p: @False) -> @False { p }
+        logic fn composed(p: @False) -> Nat { match identity(p) {} }
+    

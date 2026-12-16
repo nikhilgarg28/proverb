@@ -1,0 +1,4 @@
+//~ question: Do arithmetic facts respect blocks and returns, and is it rejected when `->(r:u32) gives(@(r === n)) { if c {` is written as `{ let mut x = n; { x =` and `} else { keep(n) } }` is written as `; prove(x === n); }; prove(x === n); }`?
+//~ spec: logic.facts.flow, ops.split
+
+fn keep(n:u32)->(r:u32) gives(@(r === n)) { n }  fn f(n:u32,c:bool) { let mut x = n; { x = keep(n); prove(x === n); }; prove(x === n); } //~ error[P0312]: cannot prove `(x === n)`

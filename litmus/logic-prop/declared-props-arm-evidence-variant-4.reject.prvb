@@ -1,0 +1,4 @@
+//~ question: Do declared propositions check arm evidence, identity and elimination (a program with `f`)?
+//~ spec: logic.prop.decl, logic.prop.match
+
+prop A { C => { 0===0 } } prop B { C => { 0===0 } } logic fn f(h:@A)->@B { h } //~ error[P0200]: this logical expression does not have the required type

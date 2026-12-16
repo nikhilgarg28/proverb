@@ -1,0 +1,4 @@
+//~ question: Are logical conditionals that exchange or export branch facts rejected (a program with `wrong`)?
+//~ spec: logic.fn, logic.facts.flow
+
+logic fn wrong(b:bool)->Nat { if b { 1 } else { true } } //~ error[P0200]: expected `Nat`, found `bool`

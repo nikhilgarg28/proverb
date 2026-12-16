@@ -9,8 +9,14 @@ fn-closure/for-filter-captures-ref.accept.prvb P0300
 fn-closure/move-closure-stored.accept.prvb P0300
 gen-instance/two-keys-one-instance.accept.prvb P0300
 life-lend/using-lend-mut.accept.prvb P0300
+logic-facts/helper-identity-statement-proofs-variant-3.accept.prvb P0300
+logic-hole/prove-keeps-checked-fact.accept.prvb P0300
+logic-kept/generic-kept-loops-compose-variant-8.accept.prvb P0312
 logic-match-refine/arm-states-variable.accept.prvb P0225
 logic-match-refine/logical-matches-run.accept.prvb P0300
+logic-prop/declared-propositions-erase.accept.prvb P0300
+logic-prop/declared-props-construct-match.accept.prvb P0300
+logic-prop/recursive-propositions-erase.accept.prvb P0300
 logic-prop/witness-as-logical-result.accept.prvb P0300
 logic-prop/witness-used-in-proof.accept.prvb P0300
 mem-cell/nested-ownership.accept.prvb P0100
@@ -22,6 +28,8 @@ ops-for/for-consume.accept.prvb P0300
 ops-for/for-lend.accept.prvb P0300
 ops-for/for-range-fact.accept.prvb P0300
 ops-int/left-shift-overflow.accept.prvb P0312
+ops-loop/loops-mutable-finals-variant-3.accept.prvb P0300
+ops-loop/loops-mutable-finals.accept.prvb P0300
 ops-union/union-known-variant.accept.prvb P0312
 ops-using/deed-borrowed-by-helper.accept.prvb P0203
 ops-using/using-block-value.accept.prvb P0300
@@ -72,6 +80,8 @@ types-static/read-through-dot.accept.prvb P0100
 types-static/static-equal-by-contents.accept.prvb P0100
 types-static/static-field.accept.prvb P0100
 types-static/text-address-for-c.accept.prvb P0100
+unfold-term/model-observers-after-unfolding.accept.prvb P0300
+unfold-term/unfolding-equations-lemmas.accept.prvb P0300
 values-alias/alias-as-accessor-result.accept.prvb P0300
 values-alias/alias-per-iteration.accept.prvb P0100
 values-alias/alias-read-keeps-root-readable.accept.prvb P0300
