@@ -2398,6 +2398,11 @@ partial def letStmt (n : Nat) : B Bool := do
       let found ← expr e annTy
       diverges := (← shallow found) == .never
       t := annTy.getD found
+      -- a pattern that takes apart a place reached through a local held
+      -- by `&` or `&mut` matches it in that mode, as `match` does
+      -- (`ops.pat.modes`); a plain name still takes the value
+      if let some p := pat then
+        if f.kind p != "IdentPat" then mode ← heldMode (some e) .val
   | none =>
     t ← match annTy with
       | some a => pure a

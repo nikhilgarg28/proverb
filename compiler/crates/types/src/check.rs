@@ -4617,7 +4617,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // initializer finish. Preserve that control fact before coercion.
             let diverges = init.is_some() && matches!(self.kind(ty), Kind::Never);
             let ty = exp.as_ref().map_or(ty, |e| e.ty);
-            (ty, Mode::Val, diverges)
+            // a pattern that takes apart a place reached through a local
+            // held by `&` or `&mut` matches it in that mode, as `match`
+            // does (`ops.pat.modes`); a plain name still takes the value
+            let mode = match pat {
+                Some(p) if p.kind() != K::IdentPat => self.held_mode(init, Mode::Val),
+                _ => Mode::Val,
+            };
+            (ty, mode, diverges)
         };
         // `let p = e else { b };` (`ops.match.let-else`): `b` must not finish
         let otherwise = s

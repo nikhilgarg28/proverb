@@ -6708,6 +6708,9 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
             Some("P0115"),
         ),
         ("surface-grammar/early-return-fact.accept", false, None),
+        // owner decision 9: borrowed bindings use place syntax (M1-131)
+        ("logical-matches/runtime-bool.accept", false, None),
+        ("match-forms/linear-borrowed.accept", false, None),
         ("code-organization/logical-prove.accept", false, None),
         (
             "code-organization/logical-prove.reject",

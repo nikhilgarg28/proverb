@@ -10744,10 +10744,17 @@ impl<'a> Body<'a> {
                 mode: t::UseMode::Copy,
                 place,
             } => (self.place(place)?, false),
+            // a local this body owns is matched by value; a borrowed
+            // parameter names a place it does not own, so a pattern on it
+            // is matched there and its bindings borrow, as in a `match`
+            // on it (`ops.pat.modes`, owner decision 9)
             K::Use {
                 mode: t::UseMode::Move,
                 place,
-            } if matches!(place.kind, K::Local(_)) => (self.place(place)?, true),
+            } if let K::Local(x) = &place.kind => {
+                let owned = self.owned.contains_key(&self.names[x.0 as usize]);
+                (self.place(place)?, owned)
+            }
             _ => {
                 let ty = self.ty(scrutinee)?;
                 let x = self.temp(ty);
