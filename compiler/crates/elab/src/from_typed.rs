@@ -10476,7 +10476,46 @@ impl<'a> Body<'a> {
         names: &[Option<(t::LocalId, bool)>],
         dest: Dest,
     ) -> R<()> {
+        let held = self.holds.len();
         let (place, by_value) = self.matched(scrutinee)?;
+        // A place an accessor yields is held for the whole match, the
+        // smallest statement that uses it (`elab.accessor-extent`), and
+        // released before each exit from the arms as an alias's is.
+        let named: Vec<String> = self.holds.drain(held..).collect();
+        for h in &named {
+            if self.tuples.contains(h) {
+                self.seg.flow.open.insert(h.clone(), Opened::new());
+            } else {
+                self.seg.flow.whole.insert(h.clone());
+            }
+        }
+        // at the enclosing block's level: an arm's own scope ends inside it
+        let level = self.level;
+        self.alias_holds
+            .extend(named.iter().map(|h| (level, h.clone())));
+        let r = self.match_held(place, by_value, scrutinee, arms, names, dest);
+        self.alias_holds.retain(|(_, h)| !named.contains(h));
+        r?;
+        if !self.ended() {
+            for h in named.into_iter().rev() {
+                self.seg.flow.whole.remove(&h);
+                self.seg.flow.open.remove(&h);
+                self.release_hold(h);
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Self::match_named`] once the scrutinee is a place.
+    fn match_held(
+        &mut self,
+        place: c::Place,
+        by_value: bool,
+        scrutinee: &t::Expr,
+        arms: &[t::Arm],
+        names: &[Option<(t::LocalId, bool)>],
+        dest: Dest,
+    ) -> R<()> {
         if self.ended() {
             return Ok(());
         }
