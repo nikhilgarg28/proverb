@@ -10389,10 +10389,20 @@ impl<'a> Body<'a> {
     }
 
     fn args<E: std::borrow::Borrow<t::Expr>>(&mut self, es: &[E]) -> R<Vec<c::Arg>> {
+        self.args_with(es, &mut |_, _| Ok(()))
+    }
+
+    /// [`Self::args`], calling `before(i)` before the `i`-th is evaluated.
+    fn args_with<E: std::borrow::Borrow<t::Expr>>(
+        &mut self,
+        es: &[E],
+        before: &mut dyn FnMut(&mut Self, usize) -> R<()>,
+    ) -> R<Vec<c::Arg>> {
         let last = es.iter().rposition(|e| e.borrow().may_emit()).unwrap_or(0);
         let mut args = vec![];
         for (i, e) in es.iter().enumerate() {
             let e = e.borrow();
+            before(self, i)?;
             args.push(match &e.kind {
                 t::ExprKind::Borrow { mode, place } => {
                     let p = self.place(place)?;
@@ -10531,10 +10541,20 @@ impl<'a> Body<'a> {
                 let contract = self.applied_contract(e.node, callee, &indices)?;
                 let f = self.target_at(e.node, callee, indices)?;
                 // proof arguments first, as the callee's `needs` entries
-                let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
+                let evidence = |a: &t::Expr| t::is_evidence(&self.tys.d.tys, a.ty);
+                // a proof argument sees the state where it is written: one
+                // that a later argument may change is proved before that
+                // argument runs, after the ones before it
+                let positions: Vec<usize> = args
                     .iter()
-                    .partition(|a| t::is_evidence(&self.tys.d.tys, a.ty));
+                    .enumerate()
+                    .filter(|(_, a)| evidence(a))
+                    .map(|(i, _)| args[..i].iter().filter(|b| !evidence(b)).count())
+                    .collect();
+                let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) =
+                    args.iter().partition(|a| evidence(a));
                 let mut largs = vec![];
+                let mut early: Vec<(usize, String, c::TmTree, c::TmTree)> = vec![];
                 let target = self.tys.path(callee.item);
                 for (i, a) in proofs.into_iter().enumerate() {
                     let (value, openings) = self.logic_with_openings(a)?;
@@ -10548,11 +10568,31 @@ impl<'a> Body<'a> {
                                 .find_map(|o| o.fold_argument(expected, &value))
                         })
                         .unwrap_or(value);
+                    let at = positions[i];
+                    if args[at..].iter().any(|b| b.may_emit())
+                        && let t::Ty::Proof(p) = self.tys.d.ty(a.ty)
+                        && !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
+                    {
+                        let prop = self.logic_term(self.tys.d.term(*p))?;
+                        let x = self.fresh("arg");
+                        largs.push(c::LArg::Term {
+                            t: self.id(&c::TmTree::Var { x: x.clone() }),
+                        });
+                        early.push((at, x, prop, value));
+                        continue;
+                    }
                     largs.push(c::LArg::Term { t: self.id(&value) });
                 }
                 // Evaluate arguments before choosing implicit permissions.
                 // A nested call may consume or produce one.
-                let args = self.args(&args)?;
+                let args = self.args_with(&args, &mut |fx, i| {
+                    for (at, x, prop, value) in &early {
+                        if *at == i {
+                            fx.let_fact(x.clone(), prop, value);
+                        }
+                    }
+                    Ok(())
+                })?;
                 largs.extend(self.entries(e.node, needs, &contract.needs)?);
                 let gives = self.tys.gives_count(&target).immediate;
                 let mut binds: Vec<_> = (0..gives).map(|_| self.fresh("given")).collect();

@@ -224,6 +224,8 @@ fn remaining_final_spelling_migrations() {
             "6f91dd27247bb7cfb924" => "scalar-match-capture",
             "6fe75e24b72b852ec1e9" => "loop-mutable-finals",
             "9706a2aa5624fd30c6ab" => "accessor-yield-guarantee",
+            // its proof argument also sees the state where it is written (M1-612)
+            "b5c3f0b2e745edd54af5" => "proof-argument-before-write",
             _ => continue,
         };
         assert_eq!(stage, "ok");
@@ -232,7 +234,7 @@ fn remaining_final_spelling_migrations() {
         failures.extend(run_source(name, &current, 42, scratch));
         count += 1;
     }
-    assert_eq!(count, 3);
+    assert_eq!(count, 4);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
