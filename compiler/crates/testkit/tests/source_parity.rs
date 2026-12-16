@@ -2641,6 +2641,33 @@ fn a_guarded_arm_name_proves_the_pattern_and_the_guard() {
     }
 }
 
+/// A rewrite applies to the facts in scope and to what is due
+/// (`logic.rewrite.compare`), not to what the hole search derives on its
+/// way: from `a < b` it can prove `a <= b`, but a goal `p` mentions no
+/// `a <= b` to rewrite. Legacy rewrote the search's derived weakening. The
+/// migration names the weaker fact first, so the rewrite reads it as `p`
+/// (M1-141). The frozen originals keep their legacy-only difference.
+#[test]
+fn a_rewrite_reads_a_named_weakening_not_a_derived_one() {
+    let old = "{ rewrite (a<=b) => p using e; _ }";
+    let new = "{ let w: @(a <= b) = _; rewrite (a<=b) => p using e; _ }";
+    for id in ["ce64f6a70eca30da3a09", "ce98e70683b09eb6ae63"] {
+        let original = frozen_source(id);
+        expect_source_error(&original, "P0312");
+        let migrated = original.replace(old, new);
+        assert_ne!(migrated, original);
+        if let Some(error) = litmus::report(&migrated).all().next() {
+            panic!("{migrated}: {}", error.rendered);
+        }
+        // the named fact is what the rewrite reads: without it, no fact
+        let unnamed = migrated.replace("let w: @(a <= b) = _; ", "");
+        expect_source_error(&unnamed, "P0312");
+        // and the rewrite is what turns it into `p`
+        let unrewritten = migrated.replace("rewrite (a<=b) => p using e; ", "");
+        expect_source_error(&unrewritten, "P0312");
+    }
+}
+
 /// `match p {}` on a proof of `False` is `unreachable` wherever a value or
 /// proof is due, a logic fn's result included; on a proof of any other
 /// proposition it leaves that proposition's proofs unmatched (M1-609).
