@@ -2201,6 +2201,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             .all(|e| e.1.lent.is_some() || !self.k.is_linear(&e.1.ty))
     }
 
+    /// `NoLinearAtJump`: as [`Self::no_linear`], but a permission pinned to
+    /// a hold in force stays, as the hold does (`core.check.join`).
+    fn no_linear_at_jump(&mut self, s: &State) -> bool {
+        s.perms
+            .iter()
+            .all(|e| e.1.lent.is_some() || s.pinned(&e.0) || !self.k.is_linear(&e.1.ty))
+    }
+
     /// `Mergeable`.
     fn mergeable(&mut self, s: &State, x: &str) -> bool {
         match s.lookup(x) {
@@ -2342,7 +2350,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }
         };
         need!(
-            self.no_linear(&s2),
+            self.no_linear_at_jump(&s2),
             Rule::CheckReturn,
             Cause::NoDrop,
             "a linear permission is left in L at a jump"
@@ -2373,9 +2381,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             "the holds in force differ from those at the join point"
         );
         need!(
-            s2.lent_perms() == sig.base.lent_perms(),
+            s2.kept_perms() == sig.base.kept_perms(),
             Rule::CheckJoin,
-            "a lent permission differs from its state at the join point"
+            "a lent or pinned permission differs from its state at the join point"
         );
         self.record_diffs(
             j,
@@ -2678,7 +2686,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 },
             )
         }));
-        let mut perms = base.lent_perms();
+        let mut perms = base.kept_perms();
         perms.extend(params.iter().filter(|q| k.is_perm(&q.1)).map(|q| {
             (
                 q.0.clone(),

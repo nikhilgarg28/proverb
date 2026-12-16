@@ -246,6 +246,22 @@ def NoLinear (S : State Tm LT) : Prop :=
 def lentPerms (S : State Tm LT) : List (String × PermVar Tm LT) :=
   S.perms.filter fun e => e.2.lent.isSome
 
+/-- Whether `k` is pinned to a hold in force (`core.check.enter.pinned`). -/
+def pinnedTo (S : State Tm LT) (k : String) : Bool :=
+  S.holds.any fun h => h.pinned == some k
+
+/-- The permission variables that stay in `L` across a jump: those the
+`needs` block lends, and those pinned to a hold in force, which a jump
+never passes and the join point keeps with the hold
+(`core.check.join`, `core.check.enter.pinned`). -/
+def keptPerms (S : State Tm LT) : List (String × PermVar Tm LT) :=
+  S.perms.filter fun e => e.2.lent.isSome || pinnedTo S e.1
+
+/-- No linear permission is left in `L` at a jump, other than one pinned
+to a hold in force (`core.check.join`). -/
+def NoLinearAtJump (S : State Tm LT) : Prop :=
+  ∀ e ∈ S.perms, e.2.lent = none → pinnedTo S e.1 = false → K.isLinear e.2.ty = false
+
 /-- The locals a join point does not list, with each one that merges as
 unavailable taken as moved-out. -/
 def unlisted (listed : List (Listed Tm)) (unavailable : List String) (S : State Tm LT) :
@@ -255,15 +271,15 @@ def unlisted (listed : List (Listed Tm)) (unavailable : List String) (S : State 
 
 /-- Leaving to a join point: the listed places are whole, each shaped
 local has its shape, the arguments check, no linear permission is left
-behind, and every other place, every hold and every lent permission are as
-at the join statement (`core.check.join`, `core.check.hold.exit`). -/
+behind but one pinned to a hold, and every other place, every hold and
+every lent or pinned permission are as at the join statement (`core.check.join`, `core.check.hold.exit`). -/
 def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) : Prop :=
-  ∃ σ S2, ListedWhole K S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params S2 ∧ NoLinear K S2 ∧
+  ∃ σ S2, ListedWhole K S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params S2 ∧ NoLinearAtJump K S2 ∧
     unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) S =
       unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) sig.base ∧
     (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
     (∀ e ∈ sig.shaped, ∃ l, S.lookup e.1 = some l ∧ l.content.sameShape e.2 = true) ∧
-    S.holds = sig.base.holds ∧ lentPerms S2 = lentPerms sig.base
+    S.holds = sig.base.holds ∧ keptPerms S2 = keptPerms sig.base
 
 /-- A local that may merge as unavailable: owned, plain and unborrowed
 (`core.check.join`, `values.open.join`). -/
@@ -303,7 +319,7 @@ def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
         holds := base.holds
         logic := base.logic ++ typed ++ shapeVars ++
           params.map (fun q => (q.1, if K.isPerm q.2 then K.permSnap q.2 else q.2))
-        perms := lentPerms base ++
+        perms := keptPerms base ++
           (params.filter fun q => K.isPerm q.2).map
             (fun q => (q.1, { ty := q.2, snap := K.var q.1 }))
         known := base.known.filter fun e =>

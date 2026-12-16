@@ -416,11 +416,14 @@ impl State {
         })
     }
 
-    /// The permission variables the `needs` block lends.
-    pub fn lent_perms(&self) -> Vec<(String, PermVar)> {
+    /// The permission variables that stay in `L` across a jump: those the
+    /// `needs` block lends, and those pinned to a hold in force, which the
+    /// join point keeps with the hold (`core.check.join`,
+    /// `core.check.enter.pinned`).
+    pub fn kept_perms(&self) -> Vec<(String, PermVar)> {
         self.perms
             .iter()
-            .filter(|e| e.1.lent.is_some())
+            .filter(|e| e.1.lent.is_some() || self.pinned(&e.0))
             .cloned()
             .collect()
     }
