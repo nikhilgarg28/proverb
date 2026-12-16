@@ -1,0 +1,4 @@
+//~ question: Do guards on a borrowed enum dispatch on the original tag and keep ownership (a program with `E`, `bad`)?
+//~ spec: ops.match.order, ops.pat.modes
+
+enum E { V(u32), Z } fn bad(n: &E) -> u32 { match &mut n { E::V(_) => 1, _ => 0 } } //~ error[P0210]: `n` is held by `&`, so `n` cannot be borrowed by `&mut`

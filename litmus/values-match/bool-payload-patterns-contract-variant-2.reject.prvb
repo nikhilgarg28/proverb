@@ -1,0 +1,26 @@
+//~ question: Do boolean payload patterns check each result against the declared contract (`3` written as `2` and `1` written as `0`)?
+//~ spec: ops.match.facts, fn.contract.return
+
+enum Flags { Both(bool, bool), Empty }
+fn read(p: &Flags) -> (r: u32)
+    gives(@(match p {
+        Flags::Both(a,b) => if a { if b { r === 4 } else { r === 3 } }
+                            else { if b { r === 2 } else { r === 1 } },
+        Flags::Empty => r === 0,
+    })) {
+    match &p { //~ error[P0312]: no fact in scope proves what this needs
+        Flags::Both(false, false) => 1,
+        Flags::Both(false, true) => 2,
+        Flags::Both(true, false) => 2,
+        Flags::Both(true, true) => 4,
+        Flags::Empty => 0,
+    }
+}
+fn main() -> u32 {
+    let p = Flags::Both(false, false);
+    let b = Flags::Both(false, true);
+    let c = Flags::Both(true, false);
+    let d = Flags::Both(true, true);
+    if read(&p) == 1 && read(&b) == 2 &&
+        read(&c) == 3 && read(&d) == 4 { 42 } else { 0 }
+}
