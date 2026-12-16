@@ -103,9 +103,19 @@ pub(super) struct Scope<'s> {
     /// type, the domain of the proposition's binder, over the binders
     /// before it (`logic.prop.forall`).
     inferred: Vec<(t::LocalId, usize, c::TmTree)>,
-    /// Oriented equalities active in the continuation, with their binder
-    /// depth. The enclosing Eq.rec supplies the proof of each step.
-    rewrites: Vec<(usize, c::TmTree, c::TmTree)>,
+    /// Oriented equalities active in the continuation, in the order
+    /// written (`logic.rewrite.compare`).
+    rewrites: Vec<Rewrite>,
+}
+
+/// `rewrite t => u using h` in force: the binder depth it stands at, and
+/// `t`, `u`, their type and `h : t = u`, all at that depth.
+struct Rewrite {
+    depth: usize,
+    from: c::TmTree,
+    to: c::TmTree,
+    ty: c::TmTree,
+    proof: c::TmTree,
 }
 
 /// The short name of the logic fn being defined, for a hole's message.
@@ -3311,26 +3321,120 @@ impl Types<'_> {
     /// proposition independent: a different claim must still fail.
     fn written_goal(&self, p: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
         let goal = self.term(p, s)?;
+        self.rewritten(p.node, goal, s)
+    }
+
+    /// `goal` with each rewrite in force applied, in the order written.
+    fn rewritten(&self, node: t::NodeId, goal: c::TmTree, s: &Scope) -> R<c::TmTree> {
         if s.rewrites.is_empty() {
             return Ok(goal);
         }
         let n = s.binders.len() as u32;
         let mut closed = close_binders(&goal, n);
-        for (depth, from, to) in &s.rewrites {
-            let at_use = |t| close_binders(&super::holes::shift(t, n - *depth as u32), n);
-            let from = at_use(from);
+        for r in &s.rewrites {
+            let at_use = |t| close_binders(&super::holes::shift(t, n - r.depth as u32), n);
+            let from = at_use(&r.from);
             if !super::search::occurs(&from, &closed) {
                 continue;
             }
             let Some(open) = super::search::abstract_term(&closed, &from, 0) else {
-                return unsupported(p.node, "a rewrite in a written proof of this form");
+                return unsupported(node, "a rewrite in a written proof of this form");
             };
-            closed = super::holes::instantiate(&open, &at_use(to));
+            closed = super::holes::instantiate(&open, &at_use(&r.to));
         }
         match open_binders(&closed, n, 0) {
             Some(goal) => Ok(goal),
-            None => unsupported(p.node, "a rewrite in a written proof under these binders"),
+            None => unsupported(node, "a rewrite in a written proof under these binders"),
         }
+    }
+
+    /// `e` is a call whose value is a proof of its callee's proposition at
+    /// the arguments, as written: no rewrite in force has been applied to
+    /// it. A written `prove!(P)` is already read along the rewrites, and a
+    /// proof in scope is bound again along each one.
+    fn lemma_call(&self, e: &t::Expr) -> bool {
+        matches!(self.d.ty(e.ty), t::Ty::Proof(_)) && matches!(e.kind, t::ExprKind::Call { .. })
+    }
+
+    /// `value`, a proof of `actual`, as a proof of `due`, the two compared
+    /// along the rewrites in force (`logic.rewrite.compare`): moved forward
+    /// along each rewrite whose left side `actual` mentions, then back
+    /// along each one `due` mentions, in reverse. A proof already read
+    /// along the rewrites has no `actual`: it is only moved back. Unchanged
+    /// when nothing mentions one; Core checks the result.
+    fn along_rewrites(
+        &self,
+        node: t::NodeId,
+        value: c::TmTree,
+        actual: Option<&c::TmTree>,
+        due: &c::TmTree,
+        s: &Scope,
+    ) -> R<c::TmTree> {
+        if s.rewrites.is_empty() {
+            return Ok(value);
+        }
+        let n = s.binders.len() as u32;
+        let at_use = |depth: usize, t: &c::TmTree| {
+            close_binders(&super::holes::shift(t, n - depth as u32), n)
+        };
+        let steps: Vec<[c::TmTree; 4]> = s
+            .rewrites
+            .iter()
+            .map(|r| [&r.from, &r.to, &r.ty, &r.proof].map(|t| at_use(r.depth, t)))
+            .collect();
+        let unsupported_form = || unsupported(node, "a rewrite in a proposition of this form");
+        let replaced = |p: &c::TmTree, t: &c::TmTree, u: &c::TmTree| {
+            super::search::abstract_term(p, t, 0).map(|open| super::holes::instantiate(&open, u))
+        };
+        let original = value;
+        let mut moved = false;
+        let mut value = close_binders(&original, n);
+        let mut actual = actual.map(|a| close_binders(a, n));
+        for [t, u, ty, h] in &steps {
+            let Some(actual) = &mut actual else {
+                break;
+            };
+            if !super::search::occurs(t, actual) {
+                continue;
+            }
+            let (Some(body), Some(next)) = (
+                super::search::abstract_term(actual, t, 1),
+                replaced(actual, t, u),
+            ) else {
+                return unsupported_form();
+            };
+            value = super::search::forward(ty, t, u, h, body, value);
+            *actual = next;
+            moved = true;
+        }
+        // `due` after each rewrite in turn
+        let mut dues = vec![close_binders(due, n)];
+        for [t, u, ..] in &steps {
+            let last = dues.last().unwrap();
+            let next = if super::search::occurs(t, last) {
+                match replaced(last, t, u) {
+                    Some(next) => next,
+                    None => return unsupported_form(),
+                }
+            } else {
+                last.clone()
+            };
+            dues.push(next);
+        }
+        for (i, [t, u, ty, h]) in steps.iter().enumerate().rev() {
+            if !super::search::occurs(t, &dues[i]) {
+                continue;
+            }
+            let Some(body) = super::search::abstract_term(&dues[i], t, 1) else {
+                return unsupported_form();
+            };
+            value = super::search::transport(ty, t, u, h, body, value);
+            moved = true;
+        }
+        if !moved {
+            return Ok(original);
+        }
+        open_binders(&value, n, 0).map_or_else(unsupported_form, Ok)
     }
 
     /// A proof of `goal` for the search to find where it stands, in a
@@ -4286,6 +4390,20 @@ impl Types<'_> {
                 _ => self.term(a, s)?,
             };
             if let Some(c::TmTree::Pi { domain, .. }) = &ty {
+                // a written proof meets its parameter as compared along
+                // the rewrites in force (`logic.rewrite.compare`)
+                if !s.rewrites.is_empty()
+                    && solved.is_empty()
+                    && matches!(self.d.ty(a.ty), t::Ty::Proof(_))
+                    && !matches!(a.kind, t::ExprKind::Hole)
+                {
+                    let actual = match self.lemma_call(a) {
+                        true => Some(self.arg_type(a, &t, s)?),
+                        false => None,
+                    };
+                    let due = super::search::beta_head((**domain).clone());
+                    t = self.along_rewrites(a.node, t, actual.as_ref(), &due, s)?;
+                }
                 // A `Nat` where the callee takes an `Int` is that `Int`.
                 if **domain == t_::c("Int", &[]) && self.sort(a.node, a.ty)? == Sort::Nat {
                     t = t_::int_of_nat(t);
@@ -5215,7 +5333,14 @@ impl Types<'_> {
                     s.goal = expect.cloned();
                     let value = self.term(tail, s)?;
                     if let Some(goal) = expect {
-                        return Ok(self.transport(tail, value, goal, s));
+                        let value = self.transport(tail, value, goal, s);
+                        // a lemma's result, whose proposition a rewrite in
+                        // force changes (`logic.rewrite.compare`)
+                        if !s.rewrites.is_empty() && self.lemma_call(tail) {
+                            let actual = self.proof_type(tail, &value, s)?;
+                            return self.along_rewrites(tail.node, value, Some(&actual), goal, s);
+                        }
+                        return Ok(value);
                     }
                     Ok(value)
                 }
@@ -5274,6 +5399,14 @@ impl Types<'_> {
             (Some(goal), _) => {
                 value = self.transport(e, value, &goal, s);
                 goal
+            }
+            // a lemma's result arrives read along the rewrites in force,
+            // as a proof in scope is (`logic.rewrite.compare`)
+            (None, t::Ty::Proof(_)) if !s.rewrites.is_empty() && self.lemma_call(e) => {
+                let actual = self.proof_type(e, &value, s)?;
+                let ty = self.rewritten(e.node, actual.clone(), s)?;
+                value = self.along_rewrites(e.node, value, Some(&actual), &ty, s)?;
+                ty
             }
             (None, t::Ty::Proof(_)) => self.proof_type(e, &value, s)?,
             _ => match self.entry_type(e.node, e.ty, s)? {
@@ -5442,7 +5575,13 @@ impl Types<'_> {
         let Some(at_u) = replaced(&goal_c).and_then(|g| open_binders(&g, n, 0)) else {
             return unsupported_form();
         };
-        s.rewrites.push((s.binders.len(), t, u));
+        s.rewrites.push(Rewrite {
+            depth: s.binders.len(),
+            from: t.clone(),
+            to: u.clone(),
+            ty: ty.clone(),
+            proof: h.clone(),
+        });
         let result = self.rebound(&lets, 0, &at_u, rest, tail, s);
         s.rewrites.pop();
         let p = result?;
