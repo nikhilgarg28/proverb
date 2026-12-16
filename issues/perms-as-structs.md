@@ -47,9 +47,9 @@ pub sealed struct Alive<k: Lifetime> {}          // sealed: only std::lifetime b
 pub sealed struct Deed<C: Charter, asset: Asset<C>, stake: C> {}
 
 #[derive(!Discard)]
-pub sealed struct PointsTo<T, id: CellId, a: Addr, frac: Frac> {
+pub sealed struct PointsTo<T, p: Ptr<T>, frac: Frac> {
     value: Snap<T>,                              // logical field: the state
-    deed: Deed<Heap, cell_asset(id), cell(a, frac, value)>,
+    deed: Deed<Heap, cell_asset(p), cell(p, frac, value)>,
 }
 
 pub sealed struct Abort {}                       // a root: std builds it once, at entry
@@ -226,6 +226,67 @@ already on its way out with PR #242 and is not ported.
 - Memory permissions (spec only today) are written as sealed structs when
   `std::mem` is built.
 
+## Ergonomics of indexed permissions
+
+Nikhil asked (2026-12-16) to keep lifetimes in mind, for example a `needs`
+entry written as a proposition `@alive(k)`, and to do the same for the other
+common indexed permissions. Usage on PR #242: 26 files mention `Alive`, and
+most entries are `needs(&Alive(k))` (16 of 27); memory permissions appear in
+17 files, almost always as `PointsTo<T>(p.addr, f)` or a range from
+`buf.addr`; `&Deed` and `&mut Deed` appear 48 times, mostly inside library
+records.
+
+**Why `Alive` cannot be a proposition.** A proposition, once known, stays
+true and can be copied into any later fact. `Alive<k>` is true only until
+`End` consumes it, which is what makes a reference unusable after the
+lifetime ends. If `alive(k)` were a fact, this would be accepted:
+
+```
+let (r, lent) = lend(b);             // r: Ref<k, u8>, alive(k) known
+let dead = end(k);                   // the lifetime ends; alive(k) is still a known fact
+free(reclaim(lent, dead));           // the owner takes the box back and frees it
+let x = r.get();                     // needs @alive(k): still provable. Use after free.
+```
+
+So `alive` has to be something that is used up, which is what a permission
+is. A *borrowed* permission in `needs` already behaves like a precondition
+for the length of the call: it is found by type, nothing is passed at run
+time, and the caller keeps it. What can be made lighter is the spelling.
+
+**What the struct design already gives.** `needs(&Alive<k>)` is the same
+length as today, and with D1(a) it stays a type match. The fields-and-
+contracts alternative would have made it `needs(a: &Alive) requires(a.life
+=== k)`, which is worse.
+
+**Memory permissions lose their hidden indices.** Today `PointsTo<T>(a,
+frac)` hides a third index, the cell's identity, which "is inferred from the
+pointer". With generic parameters, index the permission by the logical
+pointer itself, which already carries its address and identity:
+
+```
+sealed struct PointsTo<T, p: Ptr<T>, frac: Frac> { value: Snap<T>, deed: .. }
+sealed struct Range<T, base: Ptr<T>, lo: Nat, hi: Nat, frac: Frac> { values: Seq<Snap<T>>, deed: .. }
+
+fn read(p: Ptr<u32>) -> (x: u32) needs(c: &PointsTo<u32, p, 1/2>) gives(@(x === c.value))
+```
+
+Nothing is implicit, and two cells at equal addresses still differ, because
+the pointers differ. The same applies to `Uninit`, `UninitRange` and
+`UninitCells`.
+
+**Library records name their deed by what they are about.** `&Deed<C, a,
+s>` is rarely written by users: `Budget`, `Right` and the arena examples
+wrap a deed in their own sealed struct indexed by what users talk about (a
+pool, a seat). That pattern stays and needs nothing new.
+
+**Optional sugar for the lifetime case (D15).** If `needs(&Alive<k>)` is
+still too heavy in practice, one elaboration-only rule would cover it: a
+bound on a lifetime parameter, `fn get<k: Lifetime + live>(r: Ref<k, T>)`,
+meaning exactly `needs(&Alive<k>)`. It reads like the proposition you had in
+mind, it is sound because it is a borrowed permission for the call, and the
+core never sees it. I recommend waiting: it is a second spelling of one
+thing, and `std` writes most of these entries, not users.
+
 ## Decisions
 
 Each has a recommendation. They can be settled in one pass. D1, D2 and D4
@@ -247,6 +308,8 @@ are the load-bearing ones; the rest follow from them.
 | D12 | Syntax | (a) drop `perm`; declarations are `struct` with logical generics; types are written `Alive<k>`; (b) keep `perm` as sugar for `#[derive(!Discard)] sealed struct` | **(a).** One form. (b) would bring the category back in name. |
 | D13 | Borrowed permissions stored long-term (`Ref<k, Alive<j>>` in a struct) cost a pointer, as `&()` does in Rust | (a) accept, and pass zero-sized values by value or through `needs` where it matters; (b) make references to zero-sized types zero-sized | **(a)** for now. Nothing in `std` on PR #242 stores one. |
 | D14 | Order of work | (a) RFC (needs a number), then Lean, then Rust, starting after M1 lands; (b) fold into M1 | **(a).** M1 is mid-flight on the current representation. M1-303 flattening and M1-302 cast are throwaway under this design, so nothing new should build on them. |
+| D15 | Lighter spelling for borrowed `Alive` | (a) none: `needs(&Alive<k>)`; (b) a bound `k: Lifetime + live` as sugar for it, in elaboration only; (c) a proposition `@alive(k)` | **(a)** for now, (b) if it proves common in user code. (c) is unsound (see "Ergonomics"). |
+| D16 | Memory permissions' hidden cell identity | (a) index by the logical pointer, `PointsTo<T, p, frac>`; (b) keep `(addr, frac)` with the identity inferred | **(a).** Nothing hidden, nothing inferred, and the address is `p.addr` where needed. |
 
 ## Costs and risks
 
