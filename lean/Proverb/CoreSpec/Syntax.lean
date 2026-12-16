@@ -126,6 +126,18 @@ inductive Const where
   | str (value : String)
   deriving Repr, DecidableEq, Inhabited
 
+/-- A place a join point or loop lists, `x -> v`: the variable `v` names
+the place's content in the join's body. Where every arrival leaves the
+place one value, `x -> v := t` defines the variable as that value, and each
+arrival's content must convert to it (`core.check.join`). -/
+structure Listed (Tm : Type) where
+  place : String
+  var : String
+  value : Option Tm := none
+  deriving Repr, DecidableEq, Inhabited
+
+instance {Tm : Type} : Coe (String × String) (Listed Tm) := ⟨fun (x, v) => { place := x, var := v }⟩
+
 mutual
 /-- `p` of `core.syntax.places`. A tuple component is the field named by its
 position. -/
@@ -260,13 +272,13 @@ inductive Stmt (Tm LT : Type) where
   | selectVal (o : Operand Tm LT) (v : String) (proof : Tm) (h : String) (binds : List String)
       (rest : Stmt Tm LT)
   /-- `join J[x -> v, ..](y: A, ..) = body in rest` -/
-  | join (j : String) (listed : List (String × String)) (params : List (String × LT))
+  | join (j : String) (listed : List (Listed Tm)) (params : List (String × LT))
       (body : Stmt Tm LT) (rest : Stmt Tm LT)
   /-- `jump J(t..)`; a permission parameter is passed as a variable. -/
   | jump (j : String) (args : List (LArg Tm LT))
   /-- `loop L[x -> v, ..](y: A := t, ..) exit [x -> w, ..](z: A, ..) { body }; rest` -/
-  | loop (l : String) (listed : List (String × String)) (params : List (String × LT))
-      (inits : List (LArg Tm LT)) (exitListed : List (String × String))
+  | loop (l : String) (listed : List (Listed Tm)) (params : List (String × LT))
+      (inits : List (LArg Tm LT)) (exitListed : List (Listed Tm))
       (exitParams : List (String × LT)) (body : Stmt Tm LT) (rest : Stmt Tm LT)
   | continue (l : String) (args : List (LArg Tm LT))
   | break (l : String) (args : List (LArg Tm LT))

@@ -215,7 +215,7 @@ impl c::check::Search for FactSearch {
         context: c::check::SearchContext<'_, '_>,
         st: &mut Store,
         join: &c::check::CommonJoin<'_>,
-    ) -> Vec<(c::Tm, Vec<c::Tm>)> {
+    ) -> c::check::Common {
         super::common::common(context.kernel, st, join)
     }
 }

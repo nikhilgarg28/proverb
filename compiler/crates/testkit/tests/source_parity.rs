@@ -2246,6 +2246,54 @@ fn a_lent_payload_states_the_final_enum() {
     }
 }
 
+#[test]
+fn joins_keep_the_value_every_arrival_leaves() {
+    let kept = [
+        // 7422a7: both branches leave `copy` the content of `n`, so a written
+        // witness about `n` is one about `copy`
+        "fn f(n: u32, _a: @(n === 42)) -> u32 { n }
+         fn g(n: u32, h: @(n === 42), flag: bool) -> u32 { let copy = if flag { n } else { n }; f(copy, h) }",
+        // 6e45c5: the one exit leaves `x` the content of `b`
+        "fn g<T: Copy>(a: T, b: T) -> (r: T) gives(@(r === b)) {
+             let mut x = a; let mut again = false;
+             loop { x = b; if again { break; } again = true; }
+             x
+         }",
+        // a value named on each path is read through its definition
+        "fn f(n: u32, _a: @(n === 43)) -> u32 { n }
+         fn g(n: u32, flag: bool) -> u32 {
+             if n == 42 { let copy = if flag { n + 1 } else { n + 1 }; f(copy, _) } else { 0 }
+         }",
+    ];
+    for source in kept {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+    // The branches leave different values.
+    expect_source_error(
+        "fn f(n: u32, _a: @(n === 42)) -> u32 { n }
+         fn g(n: u32, m: u32, h: @(n === 42), flag: bool) -> u32 { let copy = if flag { n } else { m }; f(copy, h) }",
+        "P0200",
+    );
+    // The exits leave different values.
+    expect_source_error(
+        "fn g<T: Copy>(a: T, b: T) -> (r: T) gives(@(r === b)) {
+             let mut x = a; let mut again = false;
+             loop { if again { x = b; break; } x = a; if again { break; } again = true; }
+             x
+         }",
+        "P0312",
+    );
+    // Two calls leave two results, about which nothing says they are equal.
+    expect_source_error(
+        "fn id(n: u32) -> u32 { n }
+         fn f(n: u32, _a: @(n === 42)) -> u32 { n }
+         fn g(n: u32, h: @(n === 42), flag: bool) -> u32 { let copy = if flag { id(n) } else { id(n) }; f(copy, h) }",
+        "P0200",
+    );
+}
+
 /// The place an accessor yields is a place: a field of it is borrowed and
 /// matched, and the accessor's hold lasts for the whole match, released
 /// before each exit from its arms (`elab.accessor-extent`, M1-203).

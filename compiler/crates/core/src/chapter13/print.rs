@@ -621,14 +621,18 @@ fn any_built(st: &Store, t: &Ty, witnesses: &[Ty], logical: &[Tm]) -> String {
     )
 }
 
-/// `[x -> v, ..]`, nothing when nothing is listed.
-fn listed(xs: &[(String, String)]) -> String {
+/// `[x -> v, ..]`, with `x -> v := t` for a defined variable, nothing
+/// when nothing is listed.
+fn listed(st: &Store, xs: &[super::Listed]) -> String {
     if xs.is_empty() {
         String::new()
     } else {
         format!(
             "[{}]",
-            commas(xs.iter().map(|(x, v)| format!("{x} -> {v}")))
+            commas(xs.iter().map(|l| match &l.value {
+                None => format!("{} -> {}", l.place, l.var),
+                Some(t) => format!("{} -> {} := {}", l.place, l.var, term(st, t)),
+            }))
         )
     }
 }
@@ -742,7 +746,7 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 line(
                     out,
                     d,
-                    &format!("join {j}{}{} = {{", listed(ls), params(st, ps)),
+                    &format!("join {j}{}{} = {{", listed(st, ls), params(st, ps)),
                 );
                 stmt(st, out, d + 1, body);
                 line(out, d, "} in");
@@ -776,8 +780,8 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                     d,
                     &format!(
                         "loop {l}{}({ps}) exit {}{} {{",
-                        listed(ls),
-                        listed(exit_listed),
+                        listed(st, ls),
+                        listed(st, exit_listed),
                         params(st, exit_params)
                     ),
                 );
