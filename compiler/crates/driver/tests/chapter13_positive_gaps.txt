@@ -42,8 +42,6 @@ life-lend/mutable-scopes-restore-referent.accept.prvb P0100
 life-lend/shared-lending-runs.accept.prvb P0100
 life-lend/shared-reads-export-model.accept.prvb P0100
 life-lend/using-lend-mut.accept.prvb P0300
-logic-facts/helper-identity-statement-proofs-variant-3.accept.prvb P0300
-logic-hole/prove-keeps-checked-fact.accept.prvb P0300
 logic-match-refine/arm-states-variable.accept.prvb P0225
 logic-prop/declared-propositions-erase.accept.prvb P0300
 logic-prop/declared-props-construct-match.accept.prvb P0300
@@ -250,8 +248,6 @@ types-static/read-through-dot.accept.prvb P0100
 types-static/static-equal-by-contents.accept.prvb P0100
 types-static/static-field.accept.prvb P0100
 types-static/text-address-for-c.accept.prvb P0100
-unfold-term/model-observers-after-unfolding.accept.prvb P0300
-unfold-term/unfolding-equations-lemmas.accept.prvb P0300
 values-alias/alias-as-accessor-result.accept.prvb P0300
 values-alias/alias-per-iteration.accept.prvb P0100
 values-alias/alias-read-keeps-root-readable.accept.prvb P0300
