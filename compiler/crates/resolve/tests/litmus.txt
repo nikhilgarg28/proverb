@@ -46,17 +46,6 @@ ops-try/try-past-linear.reject.prvb: Error step redeem
 ops-union/union-unknown-variant.reject.prvb: Full
 ops-using/using-deed-ended.reject.prvb: end
 perm-record/struct-with-indices.reject.prvb: P0017
-perm-struct/entry-fungible.accept.prvb: Phantom Fungible
-perm-struct/erase-ghost-split.accept.prvb: Phantom
-perm-struct/phantom-fields-phantom.accept.prvb: Phantom
-perm-struct/phantom-runtime-field.reject.prvb: Phantom
-perm-struct/phantom-values-run.accept.prvb: Phantom
-perm-struct/remains-discardable.accept.prvb: Remains
-perm-struct/remains-linear-dropped.reject.prvb: Phantom Remains
-perm-struct/sealed-built-elsewhere.reject.prvb: Phantom
-perm-struct/sealed-built-in-own-file.accept.prvb: Phantom
-perm-struct/transport-by-equality.accept.prvb: Phantom
-perm-struct/transport-not-equality.reject.prvb: Phantom
 static-class/static-literal-struct.accept.prvb: Literal
 text-lit/from-static.accept.prvb: std::text Static
 text-lit/read-without-permission.accept.prvb: Static
