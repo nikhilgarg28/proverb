@@ -42,17 +42,19 @@ Proposed:
 
 ```
 #[derive(Phantom, !Discard)]
-pub struct Alive<k: Lifetime> { _seal: () }     // private field: only std::lifetime builds one
+pub trusted "minted only by New and the lending scopes" struct Alive<k: Lifetime>;   // D19: no constructor anywhere
 
-pub struct Deed<C: Charter, asset: Asset<C>, stake: C> { _seal: () }
+#[derive(Phantom)]
+pub trusted "minted only by the deed rules" struct Deed<C: Charter, asset: Asset<C>, stake: C>;
 
-#[derive(!Discard)]
+#[derive(Phantom, !Discard)]
 pub struct PointsTo<T, p: Ptr<T>, frac: Frac> {   // fields private
     value: Snap<T>,                              // logical field: the state
     deed: Deed<Heap, cell_asset(p), cell(p, frac, value)>,
 }
 
-pub struct Abort { _seal: () }                   // a root: std builds it once, at entry
+#[derive(Phantom)]
+pub trusted "granted once, at entry" struct Abort;   // a root
 
 fn get(self) -> (x: T) needs(&Alive<k>) gives(@(x === self))   // unchanged
 ```
@@ -87,10 +89,9 @@ it does not.
 1. **`needs`/`gives` take any zero-sized, non-logical, `Fungible` type.**
    Agreed, with two adjustments. Proofs (`@P`) stay as entries, because
    they are how a contract states preconditions, and search, not lookup,
-   discharges them. And zero size is folded into `Fungible` itself rather
-   than being a second marker: an `impl Fungible` is accepted only for a type
-   that erases to nothing (D3, decided). A logical type may be `Fungible`, so
-   "non-logical" is not part of the rule. Logical values were never entries
+   discharges them. And "erases to nothing" is the marker trait `Phantom`
+   (D18), with `Fungible: Phantom` (D3, decided). A logical type may be
+   `Fungible`, so "non-logical" is not part of the rule. Logical values were never entries
    (`fn.contract.only`), so "excluding logical data" already holds.
 2. **`using` knows only `Scope` (enter/exit), nothing about perms or
    lending.** Agreed for the language and elaboration: lending is just
@@ -125,10 +126,31 @@ it does not.
 | G2 | **Transport by equality.** A value of `S<.., a, ..>` may be used as `S<.., b, ..>` given a proof `a === b` for each differing logical argument. It erases to nothing. | `Ref<k, T>`, `[T; n]` against `[T; m]` (RFC 0058), any type with logical arguments | Per-type: `Deed::cast` (trusted), `perm.index-eq`, equalities at `pack` |
 | G3 | **Zero-sized values erase.** A value whose type has no runtime representation is removed by erasure, including generic values bounded `Fungible`. | `()`, marker structs, phantom types | Permissions are erased because they are logical, not because of their size |
 | G4 | **Erased functions.** A function marked `#[attr(Erase)]` whose parameters and result all erase, with no loops, no abort and an acyclic call graph, is checked as a body and removed at run time. Only marked functions are erased; the compiler verifies the mark (conservatively at first) and rejects a function that fails it. An unmarked function with zero-sized inputs is an ordinary function, since it may have side effects. This is how permissions are manipulated outside trusted code. | Any ghost manipulation of zero-sized values | Exists in Lean (`fn.erase`, RFC 0023), not yet in ch13 (audit CORE-4) |
+| G5 | **`Held<T>` over `Phantom` parts.** `types.logical.held` keeps its shape with "a permission field is kept" replaced by "a field whose type is `Phantom` and not `Copy` is kept". Runtime data and `Copy` phantom parts (`()`, copyable markers) are dropped; a type declared `!Discard` stays an obligation of its own, as today. `Held<T>` is itself a compiler-derived `Phantom` type, not a logical one (D11). `abandon` and `Dissolve` keep their contracts as trusted or erased functions. | Any container release that runs no code | Defined over "permission fields" |
 
 G4 needs termination. A diverging erased function would erase to "returns"
 and so forge whatever it gives. The current rule (no loops, acyclic calls)
 gives that; recursion with `#[decreases]` is a later extension.
+
+**G4 stated as one rule (after Codex's review).** A function marked
+`#[attr(Erase)]` is accepted only if: (1) every parameter and its result are
+`Phantom` or logical; (2) it terminates (no loops, no cycle among erased
+calls); (3) it calls only functions marked `#[attr(Erase)]`, either verified
+by this rule or trusted and listed as erasable in TRUST.md, and a trait
+member only where the trait declares that member erased, so every
+implementation is verified at the `impl` and dispatch stays sound in
+generic code; (4) it runs no destructor: it drops no value whose type
+implements `Drop` or whose type is a parameter not known to be plain;
+(5) it does not abort, enter a scope, or touch a `static`; (6) its body
+meets every ownership and borrowing rule a body does. Zero runtime
+representation does not imply zero runtime behaviour, so (3) and (4) are
+what make deletion unobservable.
+
+**G2 and identity.** Transport needs a kernel proof that the logical
+arguments are equal as terms of their types. For `PointsTo<T, p, f>` that
+is equality of logical pointers, which includes the cell identity; equal
+byte addresses never suffice (`mem.cell.identity`).
+
 
 ## Inventory: every permission-specific rule, and what replaces it
 
@@ -308,11 +330,12 @@ are the load-bearing ones; the rest follow from them.
 | D11 | Can a `Logical` type contain a permission? | (a) no; a struct that holds one is an ordinary (erased) struct; logical trait values over permissions become ordinary trait values; (b) yes | **Decided (Nikhil, 2026-12-16): (a).** The 18 `#[derive(Logical)]` deed wrappers drop `Logical`; no program matches on a held perm in logic or uses a logical trait value over one. A logical value is copyable data. Holding a resource is what runtime values do. |
 | D12 | Syntax | (a) drop `perm`; declarations are `struct` with logical generics; types are written `Alive<k>`; (b) keep `perm` as sugar for `#[derive(!Discard)] sealed struct` | **(a).** One form. (b) would bring the category back in name. |
 | D13 | Borrowed permissions stored long-term (`Ref<k, Alive<j>>` in a struct) cost a pointer, as `&()` does in Rust | (a) accept, and pass zero-sized values by value or through `needs` where it matters; (b) make references to zero-sized types zero-sized | **(a)** for now. Nothing in `std` on PR #242 stores one. |
-| D14 | Order of work | (a) RFC (needs a number), then Lean, then Rust, starting after M1 lands; (b) fold into M1 | **(a).** M1 is mid-flight on the current representation. M1-303 flattening and M1-302 cast are throwaway under this design, so nothing new should build on them. |
+| D14 | Order of work | (a) RFC (needs a number), then a small Lean prototype of five cases (an `Alive<k>` borrowed, consumed, then refused; two `Budget`s with different balances; a fractional `PointsTo` over a cell that owns a resource; an attempt to make a `Deed`; an erased function over a type with an effectful `Drop`), then Lean in full, then Rust, starting after M1 lands; (b) fold into M1 | **(a).** The prototype comes from Codex's review. M1 is mid-flight on the current representation. M1-303 flattening and M1-302 cast are throwaway under this design, so nothing new should build on them. |
 | D15 | Lighter spelling for borrowed `Alive` | (a) none: `needs(&Alive<k>)`; (b) a bound `k: Lifetime + live` as sugar for it, in elaboration only; (c) a proposition `@alive(k)` | **(a)** for now, (b) if it proves common in user code. (c) is unsound (see "Ergonomics"). |
 | D16 | Memory permissions' hidden cell identity | (a) index by the logical pointer, `PointsTo<T, p, frac>`; (b) keep `(addr, frac)` with the identity inferred | **(a).** Nothing hidden, nothing inferred, and the address is `p.addr` where needed. |
 | D17 | Spelling of the erased mark | (a) keep the attribute `#[attr(Erase)]`; (b) a qualifier `erased fn` | **Decided (Nikhil, 2026-12-16): (a).** A marked function compiles only if it is verified to have no run-time effect, so erasing it changes nothing a caller can observe. The mark must still appear in module specs (RFC 0051), because an erased body may call only erased or trusted functions. |
 | D18 | A checked marker for "has no runtime representation" | (a) a marker trait in `std::marker`, opt-in by derive, checked structurally (every field logical or itself marked), with `Fungible` as a subtrait; logical types and proofs have it without a derive; (b) a compiler-computed property with no name | **Decided (Nikhil, 2026-12-16): (a), named `Phantom`.** `#[derive(Phantom)]`, `trait Fungible: Phantom`, `S: Phantom` in generic code. Opt-in makes the guarantee part of the type's contract, so adding a runtime field later is a compile error. A `Phantom` type may still implement `Drop` with side effects, so an erased function may not drop a value whose type implements `Drop`. Names considered: `Erased`, `Ghost` (both overclaim, given `Drop`), `ZeroSized` (clunky), `Zero` (clashes with numeric `Zero`), `Dataless`, `Zst`. |
+| D19 | Who may make a `Deed` (or `Alive`, or a root)? Private fields stop clients, but any checked function in `std::perm` could still write `Deed { _seal: () }`, so the trusted base would be the whole module (Codex's review) | (a) *trusted types*: `pub trusted "reason" struct Deed<..>;`, declared without fields, has no constructor or destructor anywhere, and its values come only from trusted declarations, listed in TRUST.md as trusted functions are; (b) treat each defining module as trusted and document it | **(a).** It mirrors a bodyless `trusted fn`, keeps the trusted base exactly the listed declarations, and gives roots their provenance (only the entry grant makes one, and no trusted declaration gives one it was not given). Types with fields (`PointsTo`, `Budget`) stay ordinary sealed structs, since they cannot be built without a `Deed`. |
 
 ## Costs and risks
 
@@ -320,7 +343,10 @@ are the load-bearing ones; the rest follow from them.
   files declare a `perm` (two in `std`: `Deed`, `Alive`) and 63 mention
   `Deed`, `Deed::cast` or `Alive`. The 241 files with `needs(` keep their
   contracts and change only `X(i)` type spellings. This is mechanical.
-- **The compiler change is mostly deletion,** but it touches every layer:
+- **The compiler change deletes a lot, but it is not mostly deletion.**
+  Sealing, transport, the `Phantom` check, the erasure rule, `Held` over
+  `Phantom` parts and trusted types are real foundational work in both
+  kernels (Codex's review). It touches every layer:
   Lean CoreSpec (the list above), `chapter13`, the typer's index handling,
   elaboration's charter code and erasure. Litmus Core programs that use
   `take`/`put`/steps are regenerated from the model.
@@ -341,3 +367,12 @@ are the load-bearing ones; the rest follow from them.
 Written at Nikhil's request ("move perms into structs that removes all these
 and other special cases"), from main 9c9c8af and PR #242 at 2dbde716, the
 consistency audit (PR #256) and the project's decision history.
+
+### 2026-12-16, after Codex's review
+Added G5 (`Held<T>` over `Phantom` parts), D19 (trusted types for `Deed`,
+`Alive` and roots), one consolidated rule for G4, the identity note on G2,
+the five-case Lean prototype in D14, and a less optimistic cost estimate.
+D3 is kept as decided: RFC 0003 (accepted) already makes a stateful
+permission such as `Budget` an ordinary parameter (its revision of
+`perm.state.choose`), so requiring `Fungible` for entries loses nothing
+that rule had not already moved.
