@@ -5062,6 +5062,12 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
             "unknown associated type marked ?Discard in {}",
             t.name
         );
+        need!(
+            t.copy_assocs.iter().all(|n| t.assocs.contains(n)),
+            Rule::CheckTrait,
+            "unknown associated type marked Copy in {}",
+            t.name
+        );
         for (m, f) in &t.defaults {
             (|st: &mut Store| -> Chk<()> {
                 let Some(msig) = lookup(&t.members, m.as_str()) else {
@@ -5246,6 +5252,11 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 t.maybe_linear_assocs.contains(n) || under.discard(st, 64, value),
                 Rule::CheckTrait,
                 "the associated type {}::{n} requires Discard", i.r#trait
+            );
+            need!(
+                !t.copy_assocs.contains(n) || under.copy(st, value),
+                Rule::CheckTrait,
+                "the associated type {}::{n} requires Copy", i.r#trait
             );
             for b in under.impls().assoc_requirements(st, t, n, &i.ty, &i.args, &i.trait_indices) {
                 let actual = under.norm_ty(st, value);

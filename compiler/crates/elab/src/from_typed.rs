@@ -1117,6 +1117,7 @@ impl Env {
         c::kernel::Classes {
             structs: &self.adts.0,
             enums: &self.adts.1,
+            traits: None,
             scope,
             norm: &|t: &c::Ty| t.clone(),
         }
@@ -1917,6 +1918,12 @@ fn elaborate_with_reads(
                     .assoc_decls
                     .iter()
                     .filter(|a| a.maybe_linear)
+                    .map(|a| a.name.clone())
+                    .collect(),
+                copy_assocs: tr
+                    .assoc_decls
+                    .iter()
+                    .filter(|a| a.copy)
                     .map(|a| a.name.clone())
                     .collect(),
                 members: vec![],

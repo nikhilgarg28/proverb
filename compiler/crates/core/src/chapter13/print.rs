@@ -1202,6 +1202,9 @@ fn trait_decl(st: &Store, t: &TraitDecl) -> String {
         if t.maybe_linear_assocs.contains(n) {
             bounds.push("?Discard".to_string());
         }
+        if t.copy_assocs.contains(n) {
+            bounds.push("Copy".to_string());
+        }
         for (name, b) in &t.assoc_bounds {
             if name == n {
                 bounds.push(bound(st, b));

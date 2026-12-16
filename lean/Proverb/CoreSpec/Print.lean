@@ -410,6 +410,7 @@ def traitDecl (t : Kernel.TraitDecl) : String :=
     ++ indent 1 ++ "interface := " ++ term t.interface ++ ";\n"
     ++ String.join (t.assocs.map fun n =>
       let bs := (if t.maybeLinearAssocs.contains n then ["?Discard"] else []) ++
+        (if t.copyAssocs.contains n then ["Copy"] else []) ++
         (t.assocBounds.filterMap fun (m, b) => if m == n then some (bound b) else none)
       indent 1 ++ "type " ++ n ++ (if bs.isEmpty then "" else ": " ++ " + ".intercalate bs) ++ ";\n")
     ++ String.join (t.members.map fun (m, s) =>
