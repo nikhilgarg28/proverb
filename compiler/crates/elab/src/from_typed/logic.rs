@@ -3603,10 +3603,15 @@ impl Types<'_> {
                         if ty.any_var(&open) {
                             return unsupported(node, "the snapshot type of an indexed type");
                         }
+                        let ty = Box::new(ty.subst(&terms));
+                        // a proof field's snapshot is the proof
+                        // (`types.logical.snapshot`)
                         return Ok((
                             f.clone(),
-                            c::ShapeTree::Scalar {
-                                r#type: Box::new(ty.subst(&terms)),
+                            if d.proofs.contains(f) {
+                                c::ShapeTree::Proof { prop: ty }
+                            } else {
+                                c::ShapeTree::Scalar { r#type: ty }
                             },
                         ));
                     }
@@ -5243,6 +5248,17 @@ impl Types<'_> {
                 goal
             }
             (None, t::Ty::Proof(_)) => self.proof_type(e, &value, s)?,
+            // a record holding a permission, in logic, is its snapshot
+            // (`types.logical.snapshot.perm`)
+            (None, t::Ty::Adt { path, .. })
+                if self
+                    .env
+                    .structs
+                    .get(self.d.path_of(*path))
+                    .is_some_and(|s| s.permissions) =>
+            {
+                self.logical_type(e.node, e.ty)?
+            }
             _ => match self.entry_type(e.node, e.ty, s)? {
                 (Entry::Ty(r#type), false) => r#type,
                 _ => return unsupported(e.node, "a permission in logic"),

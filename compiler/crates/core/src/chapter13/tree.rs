@@ -563,6 +563,9 @@ impl Shape {
             Shape::Scalar { r#type } => Shape::Scalar {
                 r#type: Box::new(r#type.fill(fs)),
             },
+            Shape::Proof { prop } => Shape::Proof {
+                prop: Box::new(prop.fill(fs)),
+            },
             Shape::Record { name, fields } => Shape::Record {
                 name: name.clone(),
                 fields: fields
@@ -582,7 +585,7 @@ impl Shape {
 
     fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
         match self {
-            Shape::Scalar { r#type } => r#type.holes_into(out),
+            Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.holes_into(out),
             Shape::Record { fields, .. }
             | Shape::Enum {
                 variants: fields, ..
@@ -592,18 +595,31 @@ impl Shape {
 }
 
 impl Shape {
+    /// A record's field names the fields before it, which `s` does not
+    /// reach (`types.logical.snapshot`).
     pub fn subst(&self, s: &[(String, Tm)]) -> Shape {
         match self {
             Shape::Scalar { r#type } => Shape::Scalar {
                 r#type: Box::new(r#type.subst(s)),
             },
-            Shape::Record { name, fields } => Shape::Record {
-                name: name.clone(),
-                fields: fields
-                    .iter()
-                    .map(|(f, x)| (f.clone(), x.subst(s)))
-                    .collect(),
+            Shape::Proof { prop } => Shape::Proof {
+                prop: Box::new(prop.subst(s)),
             },
+            Shape::Record { name, fields } => {
+                let mut s = s.to_vec();
+                let fields = fields
+                    .iter()
+                    .map(|(f, x)| {
+                        let x = x.subst(&s);
+                        s.retain(|(y, _)| y != f);
+                        (f.clone(), x)
+                    })
+                    .collect();
+                Shape::Record {
+                    name: name.clone(),
+                    fields,
+                }
+            }
             Shape::Enum { name, variants } => Shape::Enum {
                 name: name.clone(),
                 variants: variants
@@ -616,11 +632,11 @@ impl Shape {
 
     pub fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
         match self {
-            Shape::Scalar { r#type } => r#type.any_var(p),
-            Shape::Record { fields, .. }
-            | Shape::Enum {
-                variants: fields, ..
-            } => fields.iter().any(|(_, x)| x.any_var(p)),
+            Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_var(p),
+            Shape::Record { fields, .. } => fields.iter().enumerate().any(|(i, (_, x))| {
+                x.any_var(&|y: &str| p(y) && !fields[..i].iter().any(|(g, _)| g == y))
+            }),
+            Shape::Enum { variants, .. } => variants.iter().any(|(_, x)| x.any_var(p)),
         }
     }
 }

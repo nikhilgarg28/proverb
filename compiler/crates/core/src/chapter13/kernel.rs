@@ -539,7 +539,7 @@ impl ShapeId {
     pub fn as_type(st: &mut Store, shape: Option<Shape>) -> Tm {
         match shape {
             Some(s) => match st.shape_view(s) {
-                ShapeView::Scalar { r#type } => r#type,
+                ShapeView::Scalar { r#type } | ShapeView::Proof { prop: r#type } => r#type,
                 _ => mk::shape_ty(st, s),
             },
             None => mk::unrepresented(st, "the snapshot type of this type"),
@@ -2580,8 +2580,13 @@ impl<'p> Kernel<'p> {
                 let shapes = fields
                     .iter()
                     .map(|(f, t)| {
-                        self.shape_of_ty_fuel(st, fuel - 1, t)
-                            .map(|s| (f.clone(), s))
+                        let s = self.shape_of_ty_fuel(st, fuel - 1, t)?;
+                        Some((f.clone(), match st.shape_view(s) {
+                            ShapeView::Scalar { r#type } if d.proofs.contains(f) => {
+                                st.shape(ShapeView::Proof { prop: r#type })
+                            }
+                            _ => s,
+                        }))
                     })
                     .collect::<Option<Vec<_>>>()?;
                 Some(mk::record_shape(st, name, &shapes))
@@ -4099,8 +4104,12 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn depended_on(&self, _t: &Ty, _f: &str) -> bool {
-        false
+    /// The field `f` of `t` is mentioned by the type of a sibling, which
+    /// names it (`values.open.dependent`): a write to it alone would leave
+    /// that sibling's type about another value.
+    pub fn depended_on(&self, st: &mut Store, t: &Ty, f: &str) -> bool {
+        self.fields_of(st, t)
+            .is_some_and(|fs| fs.iter().any(|(g, u)| g != f && u.mentions(st, f)))
     }
 
     /// A struct type declared `!Discard`: an open place of it keeps an
@@ -4179,7 +4188,12 @@ fn record_shape(st: &mut Store, r: &PermRecord, indices: &[Tm]) -> Shape {
         .iter()
         .map(|(f, t)| {
             let t = t.subst(st, &s);
-            (f.clone(), mk::scalar(st, t))
+            let shape = if r.proofs.contains(f) {
+                st.shape(ShapeView::Proof { prop: t })
+            } else {
+                mk::scalar(st, t)
+            };
+            (f.clone(), shape)
         })
         .collect();
     mk::record_shape(st, &r.name, &fields)
@@ -4436,9 +4450,19 @@ impl Lo<'_> {
                 let Some((_, fields)) = self.record(s) else {
                     return Err(format!("a field {f} of a value that is not a struct"));
                 };
-                lookup(&fields, f)
-                    .map(|s| (*s, k))
-                    .ok_or_else(|| format!("no field {f}"))
+                let i = fields
+                    .iter()
+                    .position(|e| e.0 == f)
+                    .ok_or_else(|| format!("no field {f}"))?;
+                // a field read as a struct or enum; one whose snapshot
+                // names the fields before it is not
+                let s = fields[i].1;
+                if s.any_var(self.st, &|x| fields[..i].iter().any(|(g, _)| g == x)) {
+                    return Err(format!(
+                        "the field {f}, whose snapshot type names the fields before it, read as a struct"
+                    ));
+                }
+                Ok((s, k))
             }
             View::SetField { t, .. } => self.shape_of(bound, t),
             View::Record { s, .. } | View::Variant { s, .. } => Ok((s, 0)),
@@ -4497,8 +4521,28 @@ impl Lo<'_> {
             .iter()
             .position(|e| e.0 == f)
             .ok_or_else(|| format!("no field {f}"))?;
+        if !self.plain(&fields) {
+            let types = self.field_types_at(bound, k, &fields)?;
+            let tail = runtime_model::marker(&origin(&name))?.0;
+            return runtime_model::telescope_project(&types, &tail, self.tm(bound, inner)?, i);
+        }
         let product = self.product_of(bound, k, &name, &fields)?;
         runtime_model::project_at(&product.types, &product.families, self.tm(bound, inner)?, i)
+    }
+
+    /// [`Lo::field_types`] of a shape written `k` binders out, here: the
+    /// type of field `j` is under the `j` field binders before it.
+    fn field_types_at(
+        &self,
+        bound: &[Option<Shape>],
+        k: u32,
+        fields: &[(String, Shape)],
+    ) -> Result<Vec<(Term, u32)>, String> {
+        self.field_types(Self::outer(bound, k)?, fields)?
+            .into_iter()
+            .enumerate()
+            .map(|(j, (t, u))| Ok((runtime_model::shift(&t, k, j as u32)?, u)))
+            .collect()
     }
 
     /// The struct value of shape `name { fields }`, written `k` binders
@@ -4511,6 +4555,11 @@ impl Lo<'_> {
         fields: &[(String, Shape)],
         values: &[Term],
     ) -> Result<Term, String> {
+        if !self.plain(fields) {
+            let types = self.field_types_at(bound, k, fields)?;
+            let (tail, unit) = runtime_model::marker(&origin(name))?;
+            return runtime_model::telescope_value(&types, &tail, values, unit);
+        }
         let p = self.product_of(bound, k, name, fields)?;
         runtime_model::product_value_at(&p.types, &p.families, values, p.unit.clone())
     }
@@ -4725,13 +4774,17 @@ impl Lo<'_> {
 
     fn shape(&self, bound: &[Option<Shape>], s: Shape) -> Result<Term, String> {
         match self.st.shape_view(s) {
-            ShapeView::Scalar { r#type } => self.tm(bound, r#type),
+            ShapeView::Scalar { r#type } | ShapeView::Proof { prop: r#type } => {
+                self.tm(bound, r#type)
+            }
             ShapeView::Record { name, fields } => {
-                let types = self.shapes(bound, 0, &mk::parts_named(self.st, fields))?;
-                runtime_model::product_type(
-                    &types,
-                    runtime_model::marker(&origin(self.name(name)))?.0,
-                )
+                let fields = mk::parts_named(self.st, fields);
+                let tail = runtime_model::marker(&origin(self.name(name)))?.0;
+                if !self.plain(&fields) {
+                    return runtime_model::telescope_type(&self.field_types(bound, &fields)?, &tail);
+                }
+                let types = self.shapes(bound, 0, &fields)?;
+                runtime_model::product_type(&types, tail)
             }
             ShapeView::Enum { variants, .. } => {
                 let payloads = mk::parts_named(self.st, variants)
@@ -4781,10 +4834,20 @@ impl Lo<'_> {
                     _ => None,
                 },
             },
-            ShapeView::Record { name, fields } => LoweredKind::Record {
-                fields: all(&mk::parts_named(st, fields))?,
-                tail: runtime_model::marker(&origin(self.name(name)))?.0,
+            ShapeView::Proof { .. } => LoweredKind::Scalar {
+                model_of: None,
+                elem: None,
             },
+            ShapeView::Record { name, fields } => {
+                let fields = mk::parts_named(st, fields);
+                if !self.plain(&fields) {
+                    return Err("the model of a record with proof fields is not represented".into());
+                }
+                LoweredKind::Record {
+                    fields: all(&fields)?,
+                    tail: runtime_model::marker(&origin(self.name(name)))?.0,
+                }
+            }
             ShapeView::Enum { variants, .. } => LoweredKind::Enum {
                 variants: mk::parts_named(st, variants)
                     .iter()
@@ -4830,7 +4893,67 @@ impl Lo<'_> {
         let Some((_, fields)) = self.record(s) else {
             return Err("a payload that is not a record".into());
         };
+        if !self.plain(&fields) {
+            return Err("a payload with proof fields is not represented".into());
+        }
         self.shapes(bound, 0, &fields)
+    }
+
+    /// No field is a proof or names a field before it: the record's
+    /// snapshot is the plain product `runtime_model::product_type` builds.
+    fn plain(&self, fields: &[(String, Shape)]) -> bool {
+        fields.iter().enumerate().all(|(i, (_, s))| {
+            !matches!(self.st.shape_view(*s), ShapeView::Proof { .. })
+                && !s.any_var(self.st, &|x| fields[..i].iter().any(|(g, _)| g == x))
+        })
+    }
+
+    /// The types of a record's fields: each under the binders of the fields
+    /// before it, which it names by their names, and in `Sort 0` for a
+    /// proof, else in `Type` (`types.logical.snapshot`). A field is lowered
+    /// with the fields before it as the innermost named variables, then its
+    /// binders are reordered: those fields are bound inside `bound`'s
+    /// binders, not outside them.
+    fn field_types(
+        &self,
+        bound: &[Option<Shape>],
+        fields: &[(String, Shape)],
+    ) -> Result<Vec<(Term, u32)>, String> {
+        let outer = bound.len() as u32;
+        let mut l = self.l.to_vec();
+        let mut names = self.names.to_vec();
+        let mut out = Vec::with_capacity(fields.len());
+        for (k, (f, s)) in fields.iter().enumerate() {
+            let k = k as u32;
+            let lo = Lo {
+                st: self.st,
+                inds: self.inds,
+                l: &l,
+                names: &names,
+                products: RefCell::default(),
+            };
+            let t = runtime_model::map_bound(&lo.shape(bound, *s)?, 0, &|i, d| {
+                let j = i - d;
+                Ok(Term::Bound {
+                    index: if j < outer {
+                        i + k
+                    } else if j < outer + k {
+                        i - outer
+                    } else {
+                        i
+                    },
+                })
+            })?;
+            let level = match self.st.shape_view(*s) {
+                ShapeView::Proof { .. } => 0,
+                _ => 1,
+            };
+            out.push((t, level));
+            // the nearest field first, ahead of any variable of its name
+            l.insert(0, (f.clone(), LogicalTy::Snap { s: *s }));
+            names.push(f.clone());
+        }
+        Ok(out)
     }
 
     fn ty(&self, bound: &[Option<Shape>], a: &LogicalTy) -> Result<Term, String> {

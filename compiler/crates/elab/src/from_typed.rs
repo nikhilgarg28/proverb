@@ -1830,6 +1830,12 @@ fn elaborate_with_reads(
                 linear: s.linear,
                 copy: s.copy,
                 fields,
+                proofs: s
+                    .fields
+                    .iter()
+                    .filter(|f| matches!(tys.d.ty(f.ty), t::Ty::Proof(_)))
+                    .map(|f| f.name.clone())
+                    .collect(),
                 drop: s.drop.map(|f| d.path_of(f).to_string()),
             }))
         }

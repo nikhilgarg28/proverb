@@ -129,6 +129,7 @@ pub enum View {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShapeView {
     Scalar { r#type: TmId },
+    Proof { prop: TmId },
     Record { name: Sym, fields: Parts },
     Enum { name: Sym, variants: Parts },
 }
@@ -275,6 +276,7 @@ impl Terms for Store {
     fn shape(&mut self, v: ShapeView) -> ShapeId {
         let n = match v {
             ShapeView::Scalar { r#type } => node(tag::SHAPE_SCALAR, [r#type.0.0, 0, 0]),
+            ShapeView::Proof { prop } => node(tag::SHAPE_PROOF, [prop.0.0, 0, 0]),
             ShapeView::Record { name, fields } => node(tag::SHAPE_RECORD, [name.0, fields.0.0, 0]),
             ShapeView::Enum { name, variants } => node(tag::SHAPE_ENUM, [name.0, variants.0.0, 0]),
         };
@@ -288,6 +290,7 @@ impl Terms for Store {
             tag::SHAPE_SCALAR => ShapeView::Scalar {
                 r#type: TmId(Id(a)),
             },
+            tag::SHAPE_PROOF => ShapeView::Proof { prop: TmId(Id(a)) },
             tag::SHAPE_RECORD => ShapeView::Record {
                 name: Sym(a),
                 fields: Parts(List(b)),
@@ -591,6 +594,10 @@ pub fn intern_shape(s: &mut Store, sh: &Shape) -> Result<ShapeId, String> {
             let r#type = intern(s, r#type)?;
             s.shape(ShapeView::Scalar { r#type })
         }
+        Shape::Proof { prop } => {
+            let prop = intern(s, prop)?;
+            s.shape(ShapeView::Proof { prop })
+        }
         Shape::Record { name, fields } => {
             let name = s.sym(name);
             let fields = intern_parts(s, fields)?;
@@ -689,6 +696,9 @@ pub fn unfold_shape(s: &Store, sh: ShapeId) -> Shape {
         ShapeView::Scalar { r#type } => Shape::Scalar {
             r#type: Box::new(unfold(s, r#type)),
         },
+        ShapeView::Proof { prop } => Shape::Proof {
+            prop: Box::new(unfold(s, prop)),
+        },
         ShapeView::Record { name, fields } => Shape::Record {
             name: s.name(name).to_owned(),
             fields: parts(fields),
@@ -703,6 +713,9 @@ pub fn unfold_shape(s: &Store, sh: ShapeId) -> Shape {
 /// `t` with each variable `x` that `s` names replaced by its term
 /// (`Tm::subst`). Binders are indices, so nothing is captured. A subterm
 /// with no variable is kept as it is.
+///
+/// A record's field names the fields before it, which `s` does not reach
+/// (`types.logical.snapshot`).
 pub fn subst(st: &mut Store, t: TmId, s: &[(Sym, TmId)]) -> TmId {
     if s.is_empty() {
         return t;
@@ -711,11 +724,33 @@ pub fn subst(st: &mut Store, t: TmId, s: &[(Sym, TmId)]) -> TmId {
     TmId(st.rewrite(
         t.0,
         &|i| !i.has_var(),
-        &mut |_, n| {
-            (n.tag == tag::VAR)
-                .then(|| s.iter().find(|(x, _)| x.0 == n.ops[0]).map(|(_, v)| v.0.0))
-                .flatten()
-                .map(Id)
+        &mut |st, n| match n.tag {
+            tag::VAR => s
+                .iter()
+                .find(|(x, _)| x.0 == n.ops[0])
+                .map(|(_, v)| v.0.0)
+                .map(Id),
+            tag::SHAPE_RECORD => {
+                let parts = st.parts_items(Parts(List(n.ops[1])));
+                if !parts.iter().any(|(f, _)| s.iter().any(|(x, _)| x == f)) {
+                    return None;
+                }
+                let mut s = s.to_vec();
+                let mut items = Vec::with_capacity(parts.len());
+                for (f, part) in parts {
+                    items.push((f, ShapeId(subst(st, TmId(part.0), &s).0)));
+                    s.retain(|(x, _)| *x != f);
+                }
+                let fields = st.parts(&items);
+                Some(
+                    st.shape(ShapeView::Record {
+                        name: Sym(n.ops[0]),
+                        fields,
+                    })
+                    .0,
+                )
+            }
+            _ => None,
         },
         &mut memo,
     ))
@@ -791,6 +826,14 @@ fn any_var_in(
     let n = st.node(id);
     if n.tag == tag::VAR {
         return p(st.name(Sym(n.ops[0])));
+    }
+    // a record's field names the fields before it, which are not variables
+    if n.tag == tag::SHAPE_RECORD {
+        let parts = st.parts_items(Parts(List(n.ops[1])));
+        return parts.iter().enumerate().any(|(i, (_, part))| {
+            let q = |x: &str| p(x) && !parts[..i].iter().any(|(g, _)| st.name(*g) == x);
+            any_var_in(st, part.0, &q, &mut Default::default())
+        });
     }
     let mut found = false;
     st.children(id, &mut |c| found = found || any_var_in(st, c, p, seen));

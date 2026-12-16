@@ -121,6 +121,9 @@ pub(super) fn map_shape(
         c::ShapeTree::Scalar { r#type } => c::ShapeTree::Scalar {
             r#type: Box::new(f(r#type)?),
         },
+        c::ShapeTree::Proof { prop } => c::ShapeTree::Proof {
+            prop: Box::new(f(prop)?),
+        },
         c::ShapeTree::Record { name, fields } => c::ShapeTree::Record {
             name: name.clone(),
             fields: fields

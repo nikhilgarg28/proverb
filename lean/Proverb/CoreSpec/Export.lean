@@ -147,6 +147,7 @@ partial def KTm.toJson : KTm → Json
   | .now id x => tagged "now" [("id", id), ("x", x)]
 partial def Shape.toJson : Shape → Json
   | .scalar A => tagged "scalar" [("type", A.toJson)]
+  | .proof A => tagged "proof" [("prop", A.toJson)]
   | .record n fs =>
     tagged "record" [("name", n), ("fields", Json.arr
       (fs.toList.map fun e => Json.arr #[e.1, e.2.toJson]).toArray)]
@@ -195,6 +196,7 @@ partial def Shape.fromJson (j : Json) : Except String Shape := do
   let [(ctor, v)] := kvs.toList | throw "a shape has one constructor"
   match ctor with
   | "scalar" => return .scalar (← KTm.fromJson (← v.getObjVal? "type"))
+  | "proof" => return .proof (← KTm.fromJson (← v.getObjVal? "prop"))
   | "record" =>
     let fields ← (← v.getObjValAs? (Array Json) "fields").toList.mapM fun e => do
       let .arr #[f, s] := e | throw "a field is a pair"
@@ -231,16 +233,33 @@ instance (priority := high) : FromJson TraitDecl where
         (.obj (if kvs.contains "maybeLinearAssocs" then kvs else kvs.insert "maybeLinearAssocs" (.arr #[])))
     | _ => instFromJsonTraitDecl.fromJson? j
 
+/-- `proofs` is written only when a field is a proof, so other records'
+JSON is the same as before proof fields. -/
 instance (priority := high) : ToJson StructDecl where
   toJson s := match instToJsonStructDecl.toJson s with
-    | .obj kvs => .obj (if s.cAbi then kvs else kvs.erase "cAbi")
+    | .obj kvs =>
+      let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
+      .obj (if s.cAbi then kvs else kvs.erase "cAbi")
     | j => j
 
 instance (priority := high) : FromJson StructDecl where
   fromJson? j := match j with
-    | .obj kvs => instFromJsonStructDecl.fromJson?
+    | .obj kvs =>
+      let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
+      instFromJsonStructDecl.fromJson?
         (.obj (if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)))
     | _ => instFromJsonStructDecl.fromJson? j
+
+instance (priority := high) : ToJson PermRecord where
+  toJson r := match instToJsonPermRecord.toJson r with
+    | .obj kvs => .obj (if r.proofs.isEmpty then kvs.erase "proofs" else kvs)
+    | j => j
+
+instance (priority := high) : FromJson PermRecord where
+  fromJson? j := match j with
+    | .obj kvs => instFromJsonPermRecord.fromJson?
+        (.obj (if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])))
+    | _ => instFromJsonPermRecord.fromJson? j
 
 
 /-- An enum; `union` is written only when it holds, so a plain enum's JSON

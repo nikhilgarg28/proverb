@@ -2013,6 +2013,20 @@ def dependentInit (name : String) (first correct change : Bool) (expect : String
     sig := { params := [("x", .val, .bool)], ret := .owned .bool },
     body := .var "h" (.named "Holder" [] []) (.unpack p body), expect }
 
+/-- `fn flip(r: &mut bool)` (trusted), called on a field of a whole
+`Holder { x: bool, y: bool, check: x === x }`. A call may write a field only
+when no sibling's type mentions it (`core.check.call.part`), else the proof
+would go stale without the struct being opened. -/
+def dependentWrite (name f : String) (expect : String) : TraitCase :=
+  let holder : Ty := .named "Holder" [] []
+  { name, structs := [{name := "Holder", fields := [("x", .bool), ("y", .bool),
+      ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true}],
+    fns := [("pair_get", pairGetSig), ("flip", { params := [("r", .mut, .bool)], ret := .owned (.tuple []) })],
+    sig := { params := [("h", .mut, holder)], ret := .owned .bool },
+    body := .var "u" (.tuple []) (.assign (loc "u")
+      (.call { callee := .fn "flip" } [.mut (.field (loc "h") f)] [] [] [])
+      (.ret (.const (.bool true)) [])), expect }
+
 /-- The declared stake reduces to true. Packing should agree with putting
 the deed into a permission local, including rejection of a different stake. -/
 def packDeed (name : String) (stake : KTm) (expect : String) : TraitCase :=
@@ -2061,6 +2075,8 @@ def clearCases : List TraitCase :=
     dependentInit "proof of another sibling value" true false false "core.check.construct",
     dependentInit "proof before its sibling is initialized" false true false "core.check.construct",
     dependentInit "sibling changed after its proof" true true true "core.check.pack",
+    dependentWrite "a call writes a field no sibling mentions" "y" "ok",
+    dependentWrite "a call writes a field a sibling's type mentions" "x" "core.check.call.part",
     logicalInit "construct a logical field" (.logical (.ty boolTy)) (c "Bool.true") "ok",
     logicalInit "construct a logical field with the wrong type" (.logical (.ty boolTy)) (.nat 3) "core.check.construct",
     logicalInit "a term cannot grant a permission field" (.logical (.root .abort)) (c "Bool.true") "core.check.put",
