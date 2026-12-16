@@ -2806,3 +2806,16 @@ fn logical_values_and_proof_blocks_in_bodies() {
         "P0312",
     );
 }
+
+/// An abstract associated type is Copy only when its declaration says so
+/// (`gen.assoc.copy`), and an implementation must then give a Copy type.
+#[test]
+fn associated_types_declared_copy_are_copied() {
+    let family = |bound: &str| {
+        format!(
+            "trait Family<A> {{ type Out{bound}; }} fn duplicate<T: Family<u32>>(value: &<T as Family<u32>>::Out) -> <T as Family<u32>>::Out {{ value }}"
+        )
+    };
+    expect_accepted(&family(": Copy"));
+    expect_source_error(&family(""), "P0308");
+}

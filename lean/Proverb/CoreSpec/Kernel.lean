@@ -1085,6 +1085,8 @@ structure TraitDecl where
   assocs : List String := []
   /-- Associated types explicitly declared `?Discard` (`gen.assoc.discard`). -/
   maybeLinearAssocs : List String := []
+  /-- Associated types declared `Copy` (`gen.assoc.copy`). -/
+  copyAssocs : List String := []
   /-- Bounds on the associated value, in the trait's type scope. -/
   assocBounds : List (String × Bound) := []
   /-- `trait I: I' + ..`: its supertraits, which every implementer also
@@ -2448,6 +2450,8 @@ def isCopyF (P : Program) : Nat → Ty → Bool
     | .logical (.perm ..) => false
     | .logical _ => true
     | .param x => (P.scope.find? (·.name == x)).any (·.copy)
+    -- an abstract associated type, by its declaration (`gen.assoc.copy`)
+    | .assoc I N _ _ => (P.traits.find? (·.name == I)).any (·.copyAssocs.contains N)
     | .named nm args _ =>
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
       | some d, _ =>
@@ -3024,6 +3028,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
   for t in P.traits do
     unless t.maybeLinearAssocs.all (t.assocs.contains ·) do
       throw (err "core.check.trait" s!"unknown associated type marked ?Discard in {t.name}")
+    unless t.copyAssocs.all (t.assocs.contains ·) do
+      throw (err "core.check.trait" s!"unknown associated type marked Copy in {t.name}")
     for (m, f) in t.defaults do
       (do
         let some msig := t.members.lookup m
@@ -3090,6 +3096,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
           | throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
         unless t.maybeLinearAssocs.contains N || isDiscardF { P with scope := i.typeParams } 64 value do
           throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires Discard")
+        unless !t.copyAssocs.contains N || isCopyF { P with scope := i.typeParams } 64 value do
+          throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires Copy")
         let under := { P with scope := i.typeParams }
         for b in assocRequirements under t N i.ty i.args i.traitIndices do
           unless meets under (normTy under value) b do
