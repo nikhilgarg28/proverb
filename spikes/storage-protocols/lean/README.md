@@ -30,6 +30,7 @@ any number of Corps at once, and weak memory with no "no thin air" axiom.
 | `Protocol.lean` | The link: per-thread proofs give a Stake flow for every execution graph (`protocol_ok`), so the program is race-free (`protocol_drf`). A step may assume what it holds plus what it receives is valid, and (`vread`) that a plain read returns the recorded value; `vread_ok` discharges that for every graph. |
 | `Protocols.lean` | A spin lock and Arc proved this way, plus a concrete lock execution showing the graph assumptions can be met. |
 | `Publish.lean` | Persistent (duplicable) Stakes: a writer publishes versions of a node; any number of readers copy "node frozen" from the message they read and read that node. |
+| `Hazard.lean` | Hazard pointers: any number of readers protect, fence, validate and read a node, and a reclaimer publishes it, unlinks it, fences, scans every slot and frees it. The graph assumptions add the C++ seq_cst fence rule. Plus a concrete execution in which a validated read and the free both happen. |
 | `Treiber.lean` | A Treiber stack: any number of threads, any mix of pushes and pops, push retries that rewrite `next`, pop's CAS using the value of a plain read. Plus a concrete two-thread execution meeting every assumption. |
 | `Layout.lean` | Transmute: `encode`/`decode` for scalars and `repr(C)` structs; no pointer or provenance forging. |
 
@@ -55,6 +56,8 @@ any number of Corps at once, and weak memory with no "no thin air" axiom.
 | Does it work for a real lock-free structure? | A Treiber stack with no reclamation: any number of threads each run any sequence of pushes and pops; a push may fail its CAS and rewrite `next` many times before publishing; a pop acquire-loads the head, reads `next` with a plain load and CASes the head to the value read. Proved race-free in every graph, every plain read returns the `next` frozen into the node when it was pushed, and every head write publishes a closed, read-only list. | `treiber_drf`, `treiber_reads`, `treiber_head` |
 | What does the plain-read value proof assume about the hardware? | RC11's facts about plain reads, for programs that access each cell at one size and one mode: a plain read returns the value of a plain write to its cell; that write comes earlier in a rank order that also extends happens-before (no load buffering for plain reads); no write to the cell happens between them (coherence). C++ requires more: a non-atomic read returns a *visible* side effect, which happens before it. Here happens-before is derived from race freedom instead of assumed. | `PlainGraph`, `value_read` |
 | Does a thread's Stake plus what it receives stay valid? | Yes, once everything before it is justified, so per-thread proofs may assume it (a pop that copies a frozen list never meets a conflicting record). | `inS_valid` |
+| Can a Stake flow hand one write's content to MANY readers, each its own piece? | Yes. A Flow's messages are numbered apart from its events: an event may deposit several messages, each withdrawn at most once. All earlier results are the case of one message per event. | `Flow.msgs`, `Flow.out`, `cut_step` |
+| Does safe memory reclamation work under weak memory (hazard pointers)? | Yes. The only new graph assumption is the C++ seq_cst fence rule (store, fence, later fence, load: the load sees that store or a later one). The publishing store lends each validating load its own piece of the node; the reader returns it when it resets its hazard slot; the step before the free collects every returned piece. Showing that every piece is back is the one non-thread-local argument: compare the two fences in the SC order. Either the reclaimer's scan sees the reader's reset, or the reader's validation would have seen the unlink. Result: no data race, and every read of the node happens before its free. | `fence_lemma`, `hp_drf`, `hp_read_before_free`, `hX0_graph` |
 | Are the graph assumptions satisfiable, or vacuous? | Satisfiable: a concrete two-thread lock execution meets them, and so does a two-thread Treiber execution in which the pop reads the pusher's plain write. | `lockX_graph`, `tX_graph`, `tX_plain` |
 | Transmute: can bytes forge a pointer, or a pointer's bytes launder into an int? | No: a pointer decodes only from its own eight fragments in order; pointer fragments never decode as an integer; uninit never decodes; `bool` only from 0/1; integers decode from any data bytes (`FromBytes`); a padded struct isn't `IntoBytes`. Shares can't be forged since `Value` has no Share. | `decode_encode`, `decode_ptr`, `no_ptr_from_data`, `no_int_from_ptr`, `no_decode_uninit`, `int_from_bytes`, `S_not_into_bytes` |
 
@@ -72,12 +75,15 @@ These are honest limits of this spike, not assumptions in the theorems above.
 2. **Logically atomic specs and prophecy.** Needed to state what an
    `AtomicUsize::fetch_add` does for a caller, and for helping algorithms.
    Expressible as Corps. Not written.
-3. **Safe memory reclamation** (hazard pointers, epochs). The Treiber stack
-   here never frees a popped node. Freeing one needs a fact the graph
-   assumptions leave out: the order seq_cst fences impose (RC11's `psc`),
-   because a hazard pointer's "announce, fence, re-check" relies on it. Not
-   written.
-4. **Fences** are modeled only through `sw` edges. A fence-based
+3. **Safe memory reclamation, beyond one node.** `Hazard.lean` proves the
+   hazard-pointer protocol for one node and any number of readers. Not yet
+   done: many nodes with address reuse (ABA) inside a Treiber stack, and
+   epochs. Also open: the flow is built from the whole execution, so the
+   fence argument is a global proof, not a per-thread Corp obligation.
+   Stating it as a local rule a Corp author discharges (a Stake that
+   crosses a pair of SC fences) is a separate design question.
+4. **Release/acquire fences** are modeled only through `sw` edges (seq_cst
+   fences have their own rule, used by `Hazard.lean`). A fence-based
    message-passing example would only change which `sw` edges the memory
    model supplies, but it isn't written.
 5. **Layout** covers scalars and `repr(C)` structs. Enums (tag + payload)

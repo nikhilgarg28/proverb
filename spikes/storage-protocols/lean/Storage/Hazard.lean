@@ -1145,4 +1145,109 @@ theorem hp_read_before_free {X : Exec} {val : Nat → Nat} {rf : Nat → Option 
     rw [fid] at this; exact this
   exact h1.trans (hCW.trans h2)
 
+/-! ### A concrete execution: the axioms are satisfiable with a real free -/
+
+/-- One reader validates and reads the node; the reclaimer unlinks it,
+    fences, scans the reader's reset slot and frees. Events 0..5 are the
+    reclaimer's, 6..10 the reader's; the SC fence order puts the reader's
+    fence first. -/
+def hSt (e : Nat) : St :=
+  [.b0, .b1, .b2, .b3, .b4 1 false, .b5, .rP, .rF, .rL, .rR, .rC].getD e .b6
+
+def hX0 : Exec where
+  nt := 2
+  len t := if t = 0 then 6 else 5
+  N := 11
+  th e := if e < 6 then 0 else 1
+  ix e := if e < 6 then e else e - 6
+  id t j := if t = 0 then j else j + 6
+  acc e := accOf (if e < 6 then 0 else 1) (hSt e)
+  sw a b := (a = 1 ∧ b = 8) ∨ (a = 10 ∧ b = 4)
+  rank e := if e < 2 then e else if e < 6 then e + 5 else e - 4
+
+def hVal (e : Nat) : Nat := if e = 8 then 1 else 0
+def hRf (e : Nat) : Option Nat := if e = 8 then some 1 else if e = 4 then some 10 else none
+def hMo (a b : Nat) : Prop := (a = 1 ∧ b = 2) ∨ (a = 6 ∧ b = 10)
+def hSc (a b : Nat) : Prop := a = 7 ∧ b = 3
+
+theorem eleven {e : Nat} (h : e < 11) :
+    e = 0 ∨ e = 1 ∨ e = 2 ∨ e = 3 ∨ e = 4 ∨ e = 5 ∨ e = 6 ∨ e = 7 ∨ e = 8 ∨ e = 9 ∨ e = 10 := by
+  omega
+
+theorem hX0_ok : hX0.ok where
+  th_lt e h := by simp only [hX0] at *; split <;> omega
+  ix_lt e h := by simp only [hX0] at *; by_cases h0 : e < 6 <;> simp [h0] <;> omega
+  id_lt t j ht hj := by simp only [hX0] at *; by_cases h0 : t = 0 <;> simp [h0] at hj ⊢ <;> omega
+  th_id t j ht hj := by
+    simp only [hX0] at *; by_cases h0 : t = 0 <;> simp [h0] at hj ⊢ <;> (try split) <;> omega
+  ix_id t j ht hj := by
+    simp only [hX0] at *; by_cases h0 : t = 0 <;> simp [h0] at hj ⊢ <;> (try split) <;> omega
+  id_th e h := by simp only [hX0] at *; by_cases h0 : e < 6 <;> simp [h0] <;> omega
+  rank_po e e' h h' hp := by
+    simp only [hX0, Exec.po] at *
+    by_cases h0 : e < 6 <;> by_cases h1 : e' < 6 <;> simp [h0, h1] at hp ⊢ <;> (repeat' split) <;> omega
+  rank_sw e e' h := by simp only [hX0] at *; rcases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide
+
+theorem hX0_st {e : Nat} (he : e < 11) : stAt hX0 hVal e = hSt e := by
+  rcases eleven he with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+
+theorem hX0_acc {e : Nat} (he : e < 11) : hX0.acc e = accOf (hX0.th e) (hSt e) := rfl
+
+theorem hX0_graph : HPGraph hX0 hVal hRf hMo hSc where
+  hX := hX0_ok
+  acc e he := by rw [hX0_acc he, hX0_st he]
+  rf_load e a he hacc hat hw := by
+    have he' : e < 11 := he
+    rw [hX0_acc he'] at hacc
+    rcases eleven he' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [hX0, hSt, accOf, hzA, headA, dataA] at hacc <;> subst hacc <;> simp at hat hw
+    · exact Or.inr ⟨10, hzA 1 true, rfl, by decide, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · exact Or.inr ⟨1, headA true, rfl, by decide, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  sw e w he hrf := by
+    simp only [hRf] at hrf
+    split at hrf
+    · cases hrf; rename_i h; subst h; exact Or.inl ⟨rfl, rfl⟩
+    · split at hrf
+      · cases hrf; rename_i h; subst h; exact Or.inr ⟨rfl, rfl⟩
+      · cases hrf
+  mo_asym a b h := by simp only [hMo] at *; omega
+  mo_po a b x y ha hb hx hy wx wy ax ay bl ol hp := by
+    have ha' : a < 11 := ha
+    have hb' : b < 11 := hb
+    rw [hX0_acc ha'] at hx; rw [hX0_acc hb'] at hy
+    simp only [hX0, Exec.po] at hp
+    rcases eleven ha' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [hX0, hSt, accOf, hzA, headA, dataA] at hx <;> subst hx <;> simp at wx ax <;>
+    rcases eleven hb' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [hX0, hSt, accOf, hzA, headA, dataA] at hy <;> subst hy <;> simp at wy ay bl ol hp <;>
+      simp [hMo]
+  sc_total f g hf hg ff fg ne := by
+    have hf' : f < 11 := hf
+    have hg' : g < 11 := hg
+    rw [hX0_st hf'] at ff; rw [hX0_st hg'] at fg
+    rcases eleven hf' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [hSt, isFence] at ff <;>
+    rcases eleven hg' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [hSt, isFence] at fg ne <;> simp [hSc]
+  fence w f g r x y hw hf hg hr ax wx atx ay wy aty bl ol ff fg pwf hsc pgr := by
+    obtain ⟨rfl, rfl⟩ := hsc
+    have hw' : w < 11 := hw
+    have hr' : r < 11 := hr
+    simp only [hX0, Exec.po] at pwf pgr
+    rw [hX0_acc hw'] at ax; rw [hX0_acc hr'] at ay
+    have w6 : w = 6 := by
+      by_cases h0 : w < 6 <;> simp [h0] at pwf <;> omega
+    have r4 : r = 4 ∨ r = 5 := by
+      by_cases h0 : r < 6 <;> simp [h0] at pgr <;> omega
+    subst w6
+    rcases r4 with rfl | rfl
+    · exact ⟨10, rfl, Or.inr (Or.inr ⟨rfl, rfl⟩)⟩
+    · simp [hX0, hSt, accOf, dataA] at ay; subst ay; simp at aty
+
+/-- The theorems apply to this execution: its read of the node (event 9)
+    happens before its free (event 5), and it has no data race. -/
+example : hX0.hb 9 5 :=
+  hp_read_before_free hX0_graph (by decide) (by decide) (by decide) (hX0_st (by decide))
+    (hX0_st (by decide))
+
 end Storage.Hazard
