@@ -1,0 +1,15 @@
+//~ question: Do trait members enforce typed requirements at concrete and abstract calls (a program with `key`, `Read`, `read`) (variant 8)?
+//~ spec: gen.trait.contract, fn.contract.discharge
+
+logic fn key(n: Nat) -> Nat { n }
+
+trait Read {
+    fn read(n: u32) -> (r: u32)
+        needs(@(key(n) === key(42))) gives(@(key(r) === key(42))) { n }
+}
+impl Read for u32 {}
+fn relay<T: Read>(n: u32) -> (r: u32)
+    needs(@(key(n) === key(42))) gives(@(key(r) === key(42))) {
+    <T as Read>::read(n)
+}
+fn main() -> u32 { relay<u32>(41) } //~ error[P0312]: cannot prove the condition required by this call

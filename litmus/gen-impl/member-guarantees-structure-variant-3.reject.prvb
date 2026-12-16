@@ -1,0 +1,17 @@
+//~ question: Must member guarantees match in structure, not only be equivalent (a program with `same`, `Identity`, `identity`)?
+//~ spec: gen.trait.contract.restate
+
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
+trait Identity {
+    fn identity(x: Self) -> (r: Self) gives(@(same<ModelOf<Self>>(x,r)));
+}
+impl Identity for u32 {
+    fn identity(x: u32) -> (r: u32) gives(@(other<Nat>(x,r))) { rewrite other<Nat>(x,x) => (x === x) using prove!(other<Nat>(x,x) === unfold!(other<Nat>(x,x))); x } //~ error[P0200]: this method's `needs` and `gives` are not the contract its trait declares
+}
+fn forward<T: Identity>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    <T as Identity>::identity(x)
+}
+fn main() -> u32 { forward<u32>(42) }
+
+logic fn other<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }

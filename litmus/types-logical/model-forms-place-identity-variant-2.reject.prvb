@@ -1,0 +1,4 @@
+//~ question: Do model forms respect place identity and scope (a program with `gate`)?
+//~ spec: types.logical.model, logic.version
+
+fn gate(x:&mut bool) needs(@(model!(final!(x)) === true)) {} //~ error[P0202]: `final!` requires an exclusive borrow in a function postcondition

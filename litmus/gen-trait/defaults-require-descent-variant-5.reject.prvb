@@ -1,0 +1,4 @@
+//~ question: Do unused and overridden logical defaults still need to descend (`Self` written as `if true { Self` and `}` written as `else { _ } } }`)?
+//~ spec: gen.trait.default, logic.fn.total
+
+trait Bad { logic fn law(n:Nat)->@(n === n) { if true { Self::law(n) } else { _ } } } //~ error[P0312]: this logical default depends on its own witness

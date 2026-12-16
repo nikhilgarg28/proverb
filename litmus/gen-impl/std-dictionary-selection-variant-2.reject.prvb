@@ -1,0 +1,6 @@
+//~ question: Does standard dictionary selection check transitive witnesses only when used (`Other` written as `Device` and `Other` written as `Device`)?
+//~ spec: elab.dictionary, gen.impl.conditional
+
+use std::boards::{Device, Wrap, Read}; //~ error[P0103]: the module `std` has no module `boards` inside it
+        fn relay<T: Read>(n: u32) -> u32 { <T as Read>::read(n) }
+        fn main() -> u32 { relay<Wrap<Device>>(42) }

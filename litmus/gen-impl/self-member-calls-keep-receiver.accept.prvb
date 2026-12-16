@@ -1,0 +1,22 @@
+//~ question: Do `Self` member calls keep the implementation's receiver?
+//~ spec: gen.member.qualified, gen.impl
+
+use std::perm::Abort;
+trait Make<A> { fn make(value: A) -> A { value } }
+struct Wrap<T> { value: T }
+impl<T> Make<T> for Wrap<T> { }
+impl<T> Wrap<T> {
+    fn twice(value: T) -> T { Self::make(value) }
+    fn own(value: T) -> T { value }
+    fn again(value: T) -> T { Self::own(value) }
+}
+trait Constant { fn value() -> u32; fn from_self() -> u32; }
+impl Constant for u32 { fn value() -> u32 { 42 } fn from_self() -> u32 { Self::value() } }
+fn main() -> u32 needs(Abort) {
+    let x = Wrap::twice(42u32);
+    let y = Wrap::again(x);
+    assert(y == 42);
+    u32::from_self()
+}
+
+//~ run: main() => 42

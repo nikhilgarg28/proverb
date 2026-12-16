@@ -1,0 +1,11 @@
+//~ question: Do defaults reuse their checked proof across file opacity?
+//~ spec: gen.trait.default, logic.unfold.privacy
+
+// file: library/definitions.prvb
+logic fn id(n: Nat) -> Nat { n }
+logic fn refl(n: Nat) -> @(n === n) { _ }
+pub trait Truth { logic fn law(n: Nat) -> @(n === n) { rewrite id(n) => (n) using prove!(id(n) === unfold!(id(n))); refl(id(n)) } }
+// file: library/client.prvb
+struct S {}
+impl Truth for S {}
+logic fn client(n: Nat) -> @(n === n) { S::law(n) }

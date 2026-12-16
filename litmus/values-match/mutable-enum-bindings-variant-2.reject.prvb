@@ -12,14 +12,14 @@ fn edit(owner: &mut Pair) {
 #[derive(!Discard)] struct Ticket { seat: u32 }
 enum Wrapped<T: ?Discard> { Full(T) }
 fn exchange<T: ?Discard>(p: &mut Wrapped<T>, incoming: T) -> (old: T)
-    gives(@(p === Wrapped<T>::Full(incoming)), @(final(p) === Wrapped<T>::Full(incoming))) { //~ error[P0312]: cannot establish `gives(@(p === Wrapped<T>::Full(incoming)), @(final(p) ===
-    match &mut p { Wrapped::Full(value) => { let old = value; value = incoming; old } }
+    gives(@(p === Wrapped<T>::Full(incoming)), @(final!(p) === Wrapped<T>::Full(incoming))) {
+    match &mut p { Wrapped::Full(value) => { let old = value; value = incoming; old } } //~ error[P0312]: no fact in scope proves what this needs
 }
 enum Slot { Empty, Here(u32) }
 fn write_if_full(p: &mut Slot, n: u32)
     gives(@(match p {
-        Slot::Here(_) => final(p) === Slot::Here(n),
-        Slot::Empty => final(p) === Slot::Empty,
+        Slot::Here(_) => final!(p) === Slot::Here(n),
+        Slot::Empty => final!(p) === Slot::Empty,
     })) {
     match &mut p { Slot::Here(value) => { value = n; }, Slot::Empty => {} }
 }

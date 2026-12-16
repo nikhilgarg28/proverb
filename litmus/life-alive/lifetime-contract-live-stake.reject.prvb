@@ -1,0 +1,7 @@
+//~ question: Does the standard lifetime contract move a checked live stake?
+//~ spec: life.rules, perm.deed
+
+
+        use std::lifetime::exercise_checked_lifetime; //~ error[P0100]: the module `std::lifetime` declares no `exercise_checked_lifetime`
+        fn main() -> u32 { exercise_checked_lifetime(42) }
+    

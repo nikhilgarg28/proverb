@@ -1,0 +1,4 @@
+//~ question: Are logical generic modifiers and defaults kept?
+//~ spec: types.param.logical, gen.trait.default
+
+logic fn identity<A: Logical + Copy = Nat>(value: A) -> A { value }
