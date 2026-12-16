@@ -73,9 +73,14 @@ generates. A function with a variable argument list is declared once for
 each list of arguments it is called with, each marked `variadic`.
 
 r[trust.import.types]
-`c_char`, `c_int`, `c_long` and the other C arithmetic types are names for
-the integer types they have on the target. `Ptr<T>` is a pointer that is
-not null, and `Option<Ptr<T>>` one that may be.
+`c_char`, `c_schar`, `c_uchar`, `c_short`, `c_ushort`, `c_int`, `c_uint`,
+`c_long`, `c_ulong`, `c_longlong` and `c_ulonglong` are declared in
+`std::ffi` as aliases of the integer types they have on the target; they add
+no type. `c_void` there is a type with no values, written behind a pointer.
+`Ptr<T>` is a pointer that is not null, and `Option<Ptr<T>>` one that may be.
+The header check compares a prototype with C's own type compatibility, and
+spells a type written with one of these names as C does: `c_long` is
+`long`, so it matches a header that says `long`, while `i64` is `int64_t`.
 
 r[trust.import.out]
 A parameter through which a C function returns a value is a pointer, with a
@@ -89,16 +94,17 @@ checked, and the declaration must carry the keyword `trusted` with a string
 giving the reason.
 
 ```
+use std::ffi::{c_int, c_void};
 use "unistd.h" {
     trusted "POSIX read(2): stores at most n bytes at buf and returns the count, or -1"
-    fn read(fd: c_int, buf: Ptr<u8>, n: usize) -> (r: isize)
+    fn read(fd: c_int, buf: Ptr<c_void>, n: usize) -> (r: isize)
         needs(spare: UninitRange<u8>(buf.addr, 0, n))
         gives(@(r <= n),
               got:  Range<u8>(buf.addr, 0, got_len(r), 1),
               rest: UninitRange<u8>(buf.addr, got_len(r), n));
 }
 
-logic fn got_len(r: Int) -> Nat { if r < 0 { 0 } else { r } }
+logic fn got_len(r: Int) -> Nat { if decide!(r < 0) { 0 } else { r } }
 ```
 
 r[trust.import.all-trusted]
