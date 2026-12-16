@@ -71,6 +71,10 @@ header probe asserts that the target's C compiler has the same `char` and
 `long`, so a target and a C toolchain that disagree are caught at check
 (owner decision, 12-16).
 
+Core records which associated types a trait declares Copy, so a projection
+of one is Copy in Core as `gen.assoc.copy` already says at the surface, and
+an implementation's type for it must be Copy (`core.check.trait`).
+
 ## Interactions
 
 - `logic.match.refine` is unchanged: a `match` on a logical value still
@@ -99,6 +103,8 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
 
 ## Known gaps
 
+- `litmus/gen-assoc/copy-projection-used-twice.accept.prvb` stops at a
+  compiler bug in PR #242 (a Copy projection is moved); it is being fixed.
 - `T: Logical` passed by value in a pure logic fn still needs `Copy`
   evidence in the compiler (ledger M1-44 and M1-125). The accept example
   writes `Logical + Copy` until that is fixed.
@@ -114,6 +120,7 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
 | Rule | Examples |
 |---|---|
 | `logic.if` | `litmus/logic-decide/proposition-condition.reject.prvb`, `litmus/logic-decide/decided-condition.accept.prvb` |
+| `core.check.trait` | `litmus/gen-assoc/copy-projection-used-twice.accept.prvb`, `litmus/gen-assoc/copy-item-not-copy.reject.prvb` |
 | `logic.decide` | `litmus/logic-decide/decided-condition.accept.prvb` |
 | `logic.fn.model` | `litmus/logic-fn-model/bare-runtime-parameter.reject.prvb`, `litmus/logic-fn-model/model-of-parameter.accept.prvb` |
 | `ops.reachable` | `litmus/ops-reachable/after-return.reject.prvb`, `litmus/ops-reachable/conditional-exits.accept.prvb` |
