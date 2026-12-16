@@ -106,13 +106,13 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
 | `logic.decide` | `litmus/logic-decide/decided-condition.accept.prvb` |
 | `logic.fn.model` | `litmus/logic-fn-model/bare-runtime-parameter.reject.prvb`, `litmus/logic-fn-model/model-of-parameter.accept.prvb` |
 | `ops.reachable` | `litmus/ops-reachable/after-return.reject.prvb`, `litmus/ops-reachable/conditional-exits.accept.prvb` |
-| `logic.unreachable.logic` | Example rewritten with `decide!` (decision 1); `litmus/logic-unreachable/empty-arm.accept.prvb` |
-| `life.final` | Example contract rewritten with `decide!` (decision 1); meaning unchanged |
-| `trust.import.contract` | Example now imports `std::ffi` names, passes `buf` as `Ptr<c_void>` as POSIX declares it, and decides `r < 0` with `decide!`; meaning unchanged |
-| `trust.import.types` | Names declared in `std::ffi`, spelled as C spells them by the header check (decision 5); PR #242 driver test `c_type_names_are_checked_as_c_spells_them` |
-| `ops.pat.modes` | Borrowed bindings read with place syntax (decision 9); PR #242 litmus-packages `match-forms/linear-borrowed`, `match-forms/reference-mode` |
-| `ops.pat.slice` | Example drops `*` (decision 9); meaning unchanged |
-| `gen.trait.contract.restate` | Example contract rewritten with `decide!` (decision 1); `litmus/range-loops/restated-concrete.accept.prvb` |
+| `logic.unreachable.logic` | Example rewritten with decide! (decision 1); `litmus/logic-unreachable/empty-arm.accept.prvb` |
+| `life.final` | Example contract rewritten with decide! (decision 1); meaning unchanged |
+| `trust.import.contract` | Example now imports std::ffi names, passes buf as Ptr<c_void> as POSIX declares it, and decides r < 0 with decide!; meaning unchanged |
+| `trust.import.types` | Names declared in std::ffi, spelled as C spells them by the header check (decision 5); PR #242 driver test c_type_names_are_checked_as_c_spells_them |
+| `ops.pat.modes` | Borrowed bindings read with place syntax (decision 9); PR #242 litmus-packages match-forms/linear-borrowed, match-forms/reference-mode |
+| `ops.pat.slice` | Example drops * (decision 9); meaning unchanged |
+| `gen.trait.contract.restate` | Example contract rewritten with decide! (decision 1); `litmus/range-loops/restated-concrete.accept.prvb` |
 
 ## Alternatives
 
