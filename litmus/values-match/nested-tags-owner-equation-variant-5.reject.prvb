@@ -1,0 +1,15 @@
+//~ question: Does inspecting nested tags keep the owner and the captured equation, and is it rejected when `x` is written as `&x` and `On` is written as `Off`?
+//~ spec: ops.match.facts, logic.capture
+
+
+#[derive(Copy)]
+enum Signal { On, Off }
+#[derive(!Discard)]
+enum Envelope { Packet(Signal) }
+fn confirm(mut x: Envelope) -> Envelope {
+    match &x {
+        h: Envelope::Packet(Signal::On) => { prove(x === Envelope::Packet(Signal::Off)) by h; }, //~ error[P0200]: the term does not have the expected logical type
+        _ => {},
+    };
+    x
+}

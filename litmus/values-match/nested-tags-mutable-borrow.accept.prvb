@@ -1,0 +1,9 @@
+//~ question: Does inspecting nested tags through a mutable borrow need exclusive access?
+//~ spec: ops.pat.modes, values.exclusive
+
+
+enum Light { On, Off }
+enum Device { Signal(Light) }
+fn observe(x: &mut Device) -> u32 {
+    match &mut x { Device::Signal(Light::On) => 42, _ => 0 }
+}

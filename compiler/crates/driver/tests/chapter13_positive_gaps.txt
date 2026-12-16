@@ -10,6 +10,7 @@ fn-closure/move-closure-stored.accept.prvb P0300
 gen-instance/two-keys-one-instance.accept.prvb P0300
 life-lend/using-lend-mut.accept.prvb P0300
 logic-match-refine/arm-states-variable.accept.prvb P0225
+logic-match-refine/logical-matches-run.accept.prvb P0300
 logic-prop/witness-as-logical-result.accept.prvb P0300
 logic-prop/witness-used-in-proof.accept.prvb P0300
 mem-cell/nested-ownership.accept.prvb P0100
@@ -78,7 +79,10 @@ values-alias/alias-returned-final.accept.prvb P0300
 values-alias/alias-slice.accept.prvb P0300
 values-element/fact-about-old-version-kept.accept.prvb P0312
 values-exclusive/access-ends-with-expression.accept.prvb P0300
+values-exclusive/generic-exchange-and-swap.accept.prvb P0300
 values-match/match-moves-per-arm.accept.prvb P0100
+values-match/mutable-payload-bindings-edit.accept.prvb P0300
+values-match/scalar-arms-bind-captured-value-variant-3.accept.prvb P0300
 values-modes/modes-at-call-site.accept.prvb P0300
 values-open/dependent-fields-reassigned.accept.prvb P0300
 values-open/open-and-restore.accept.prvb P0100
