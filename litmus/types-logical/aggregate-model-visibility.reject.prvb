@@ -1,0 +1,8 @@
+//~ question: Does field access on an aggregate model respect source visibility?
+//~ spec: types.logical.model.visibility
+
+// file: library/definitions.prvb
+pub struct Pair { n:u32 }
+// file: library/client.prvb
+logic fn same(a:Nat,b:Nat)->Prop { a === b }
+fn read(p:Pair)->(r:u32) gives(@(same(p.n,r))) { let h = prove!(same(0,0) === unfold!(same(0,0))); 0 } //~ error[P0204]: the field `n` of `Pair` is visible only in its file

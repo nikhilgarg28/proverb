@@ -1,0 +1,4 @@
+//~ question: Is a snapshot binding used as a runtime result rejected?
+//~ spec: types.logical.snapshot, core.ghost
+
+fn f(x: bool) -> bool { let erased = snap!(x); erased } //~ error[P0300]: the compiler cannot translate a name bound in this position yet

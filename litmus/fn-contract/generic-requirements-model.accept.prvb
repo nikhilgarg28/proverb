@@ -1,0 +1,16 @@
+//~ question: Do generic requirements keep the parameter's model in callers and callees?
+//~ spec: fn.contract.discharge, types.logical.model
+
+fn take<T: Copy>(a: T, b: T) -> (r: T)
+    needs(@(a === b))
+{
+    a
+}
+
+fn duplicate<T: Copy>(x: T) -> T { take<T>(x, x) }
+
+fn main() -> u32 {
+    if duplicate<bool>(true) { take<u32>(42, 42) } else { 0 }
+}
+
+//~ run: main() => 42

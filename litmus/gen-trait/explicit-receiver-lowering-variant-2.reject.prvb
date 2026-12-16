@@ -1,0 +1,8 @@
+//~ question: Is an explicit receiver kept apart from the method owner's arguments (a program with `Bag`, `Handle`, `identity`)?
+//~ spec: gen.member.qualified, fn.method
+
+
+struct Bag {}
+struct Handle {}
+impl Bag { fn identity(self: Handle) -> Handle { self } } //~ error[P0300]: the compiler cannot translate checking the Deref target of an explicitly typed
+fn main() -> u32 { let b = Bag::identity(Handle {}); 42 }

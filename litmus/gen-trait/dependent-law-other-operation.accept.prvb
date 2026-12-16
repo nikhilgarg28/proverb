@@ -1,0 +1,15 @@
+//~ question: Is a law that returns a fact about a different operation rejected?
+//~ spec: gen.trait.laws, logic.prop
+
+use std::logical::ModelOf;
+trait Relation {
+    logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));
+    logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }
+}
+impl Relation for u32 {
+    logic fn rel(a: Nat, b: Nat) -> Prop { a === b }
+    logic fn keep(a: Nat, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { _ }
+}
+logic fn helper<T: Relation>(a: ModelOf<T>, proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }
+logic fn concrete(a: Nat, proof: @(u32::rel(a,a))) -> @(u32::rel(a,a)) { helper<u32>(a,proof) }

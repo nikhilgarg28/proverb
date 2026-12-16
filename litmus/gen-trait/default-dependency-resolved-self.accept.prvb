@@ -1,0 +1,4 @@
+//~ question: Does a default's dependency use the resolved `Self`, not a matching name?
+//~ spec: gen.trait.default, core.check.generic-logic
+
+trait Other { logic fn law(n: Nat) -> @(n === n); } struct Selfish {} impl Other for Selfish { logic fn law(n: Nat) -> @(n === n) { _ } } logic fn helper<T: Other>(n: Nat) -> @(n === n) { T::law(n) } trait Truth { logic fn law(n: Nat) -> @(n === n) { <Selfish as Other>::law(n) } } struct S {} impl Truth for S {}

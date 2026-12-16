@@ -1,0 +1,4 @@
+//~ question: Is removing ordinary owned candidates in a logical context rejected?
+//~ spec: fn.contract.find.choice, fn.contract.find
+
+trait A { logic fn value() -> Nat; } struct S {} impl A for S { logic fn value() -> Nat { 7 } } impl S { fn value() -> u32 { 8 } } logic fn leak() -> Nat { S::value() } //~ error[P0219]: `S` has 2 methods named `value`

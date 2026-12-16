@@ -1,0 +1,11 @@
+//~ question: Is a cycle among logical defaults reported once?
+//~ spec: core.check.generic-logic, gen.trait.default
+
+trait Bad {
+        logic fn first()->Nat { Self::second() } //~ error[P0312]: this logical default depends on its own witness
+        logic fn second()->Nat { Self::third() }
+        logic fn third()->Nat { Self::first() }
+        logic fn tail()->Nat { Self::first() }
+        logic fn another()->Nat { Self::last() }
+        logic fn last()->Nat { Self::another() }
+    } struct S {} impl Bad for S {}

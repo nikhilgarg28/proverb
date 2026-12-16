@@ -1,0 +1,4 @@
+//~ question: Do explicit snapshot reads check the range of the current place (a program with `bad`)?
+//~ spec: types.logical.snapshot.int, logic.version
+
+struct Inner { flag: bool } struct Outer { inner: Inner } fn gate(x:Outer) needs(@(snap!(x.inner.flag) === true)) {} fn bad() { gate(Outer { inner: Inner { flag: false } }); } //~ error[P0312]: cannot prove the condition required by this call

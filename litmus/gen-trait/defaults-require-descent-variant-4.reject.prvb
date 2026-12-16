@@ -1,0 +1,4 @@
+//~ question: Do unused and overridden logical defaults still need to descend (a program with `S`)?
+//~ spec: gen.trait.default, logic.fn.total
+
+trait Bad { logic fn law(n:Nat)->@(n === n) { Self::law(n) } } struct S {} impl Bad for S { logic fn law(n:Nat)->@(n === n) { _ } } //~ error[P0312]: this logical default depends on its own witness

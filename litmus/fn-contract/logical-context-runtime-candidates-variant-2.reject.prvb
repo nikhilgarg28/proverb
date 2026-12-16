@@ -1,0 +1,4 @@
+//~ question: Is removing runtime candidates in a logical context rejected, and is it rejected when `<S as A>` is written as `S`?
+//~ spec: fn.contract.find.choice, fn.contract.find
+
+trait A { logic fn value() -> Nat; } trait B { fn value() -> u32; } struct S {} impl A for S { logic fn value() -> Nat { 7 } } impl B for S { fn value() -> u32 { 8 } } logic fn leak() -> Nat { S::value() } //~ error[P0219]: `S` has 2 methods named `value`

@@ -1,0 +1,4 @@
+//~ question: Can logical defaults call other declared members?
+//~ spec: gen.trait.default
+
+trait Good { logic fn axiom(n:Nat)->@(n === n); logic fn law(n:Nat)->@(n === n) { <Self as Good>::axiom(n) } }

@@ -1,0 +1,8 @@
+//~ question: Are typed callers checked in dependency order across files?
+//~ spec: core.check.generic, mod.use
+
+// file: library/definitions.prvb
+pub logic fn model(n: Nat) -> Nat { n }
+pub fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n }
+// file: library/client.prvb
+fn forwarding(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); keep(n) }
