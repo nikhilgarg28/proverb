@@ -550,6 +550,81 @@ pub enum RVal {
     },
 }
 
+/// A place a join point or loop lists (`CoreSpec.Syntax.Listed`), `x -> v`:
+/// the variable `var` names the place's content in the join's body. Where
+/// every arrival leaves the place one value, `x -> v := t` defines the
+/// variable as that value, and each arrival's content must convert to it
+/// (`core.check.join`). It is written as the pair `[x, v]`, or `[x, v, t]`
+/// when defined.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub place: String,
+    pub var: String,
+    pub value: Option<Tm>,
+}
+
+impl From<(String, String)> for Listed {
+    fn from((place, var): (String, String)) -> Listed {
+        Listed {
+            place,
+            var,
+            value: None,
+        }
+    }
+}
+
+impl Serialize for Listed {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeTuple;
+        if terms::as_ids() {
+            // every field, in a format that is not self-describing
+            return (&self.place, &self.var, &self.value).serialize(s);
+        }
+        match &self.value {
+            None => {
+                let mut t = s.serialize_tuple(2)?;
+                t.serialize_element(&self.place)?;
+                t.serialize_element(&self.var)?;
+                t.end()
+            }
+            Some(v) => {
+                let mut t = s.serialize_tuple(3)?;
+                t.serialize_element(&self.place)?;
+                t.serialize_element(&self.var)?;
+                t.serialize_element(v)?;
+                t.end()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Listed {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Listed, D::Error> {
+        if terms::as_ids() {
+            let (place, var, value) = <(String, String, Option<Tm>)>::deserialize(d)?;
+            return Ok(Listed { place, var, value });
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Form {
+            Pair(String, String),
+            Defined(String, String, Tm),
+        }
+        Ok(match Form::deserialize(d)? {
+            Form::Pair(place, var) => Listed {
+                place,
+                var,
+                value: None,
+            },
+            Form::Defined(place, var, t) => Listed {
+                place,
+                var,
+                value: Some(t),
+            },
+        })
+    }
+}
+
 /// A by-value `case` arm after its variant: the binder list, if written
 /// (`V(x..)`, even `V()`, moves the operand; `None` is `V =>`), and the body.
 pub type CaseArm = (Option<Vec<String>>, Stmt);
@@ -630,7 +705,7 @@ pub enum Stmt {
     },
     Join {
         j: String,
-        listed: Vec<(String, String)>,
+        listed: Vec<Listed>,
         params: Vec<(String, LogicalTy)>,
         body: Box<Stmt>,
         rest: Box<Stmt>,
@@ -641,10 +716,10 @@ pub enum Stmt {
     },
     Loop {
         l: String,
-        listed: Vec<(String, String)>,
+        listed: Vec<Listed>,
         params: Vec<(String, LogicalTy)>,
         inits: Vec<LArg>,
-        exit_listed: Vec<(String, String)>,
+        exit_listed: Vec<Listed>,
         exit_params: Vec<(String, LogicalTy)>,
         body: Box<Stmt>,
         rest: Box<Stmt>,
