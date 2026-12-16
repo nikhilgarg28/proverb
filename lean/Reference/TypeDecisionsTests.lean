@@ -433,7 +433,9 @@ def run : IO Unit := do
   let branch := node "IfExpr" [node "Lit" [tok "True" "true"], block [stmt (lit "1u32")], block [stmt (lit "2u32")]]
   check "non-tail non-unit block" [fnTree none [stmt branch, letTree "x" (lit "0u32")]] ["P0200"]
   check "explicit discard" [fnTree none [stmt branch true, letTree "x" (lit "0u32")]] []
-  check "diverging non-tail block" [fnTree none [stmt (node "LoopExpr" [block []]), letTree "x" (lit "0u32")]] []
+  -- decision 7: a statement after a diverging one is never reached (P0255),
+  -- which is reported instead of a block type error (P0200)
+  check "diverging non-tail block" [fnTree none [stmt (node "LoopExpr" [block []]), letTree "x" (lit "0u32")]] ["P0255"]
   checkFields "all logical fields explicit" completeFields []
   checkFields "missing runtime field" (completeFields.drop 1) ["P0205"]
   checkFields "missing logical witness" [completeFields[0]!, completeFields[2]!] ["P0205"]
