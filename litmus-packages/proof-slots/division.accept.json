@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "fn ratio(n: u32, d: u32, nz: @(d != 0)) -> u32 {\n    n / d by nz\n}\n",
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
   }
 }
