@@ -32,6 +32,12 @@ each operation in the spike compiles to after erasure, assuming LLVM.
 | `transmute::<T, U>` | bitcast, or a copy through a stack slot for aggregates | |
 | `Init::retype`, `InitRange::as_slice_of`, `view` | nothing | |
 | `InitRange::read_unaligned` | one `load .., align 1` | |
+| `atomic_load/store`, `rmw`, `cas`, `fence` | `load atomic` / `store atomic` / `atomicrmw` / `cmpxchg` / `fence` | one instruction each |
+| `SpinLock::lock` / `unlock` | a `cmpxchg` loop / one atomic store | Guard Share erases |
+| `Arc::clone` / `drop` | one `atomicrmw add` / `sub` (+ free on last) | tickets erase |
+| `Here<t>`, `Open<fd>`, `Rc`'s tickets | nothing | Phantom |
+| OS bindings (`read`, `fstat`, `open`, ...) | `call` with the C arguments only | Phantom and proof args removed |
+| L0/L1 `asm fn` | the instructions, inlined | contracts and verification are compile time |
 | `Box<T>` | one word | `Block` and `Init` erase |
 | `Arena<k>` | three words | `books` erases |
 

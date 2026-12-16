@@ -29,6 +29,9 @@ Nothing outside this directory changes. It builds on Codex's spikes
 | Heap | [heap.prvb](heap.prvb) | `Init`/`Uninit`/`Block`, ranges; thin over malloc | No: checked |
 | Other Corps | [arena.prvb](arena.prvb), [arena_on_heap.prvb](arena_on_heap.prvb), [pages.prvb](pages.prvb), [stack_arena.prvb](stack_arena.prvb) | their own policies | No: checked |
 | Transmute | [transmute.prvb](transmute.prvb), [idioms.prvb](idioms.prvb) | `cast`, `transmute`, `retype`, slice views, unaligned reads; a catalog of 12 Rust idioms | One value-level intrinsic's lowering |
+| Threads, atomics | [atomics.prvb](atomics.prvb) | stage 1 (SC): atomic ops, the no-race law, a spin lock, Arc, `Here<t>` for thread affinity, `spawn`. No Send/Sync | Each atomic op's lowering (one TRUST row each) |
+| OS bindings | [env_bindings.prvb](env_bindings.prvb) | the trusted layer under `std::sys`, by kind: fds, buffers, foreign memory, threads, errno, callbacks, variadics | One TRUST row per binding |
+| Inline asm | [asm.prvb](asm.prvb) | L0 trusted contract stated as machine Ops; L1 per-ISA effect verifier; L2 proved (research) | L0: one row per block. L1: none for safety |
 | Together | [together.prvb](together.prvb) | Heap, two arenas and Pages in one program | n/a |
 | Costs | [costs.md](costs.md) | what every operation compiles to after erasure | n/a |
 
@@ -74,6 +77,16 @@ Read in that order. `corp.prvb` is the heart of it.
   Shares in the block and the receiver to accept a balance change it did
   not prove, which is harder to state.
 
+- **Q3. Inline asm as items or blocks.** [asm.prvb](asm.prvb) uses `asm fn`
+  items (always inlined), so an asm contract sits where an extern
+  contract does. Alternative: Rust-style `asm!` blocks inside a body with
+  the contract on the block. Recommendation: items.
+- **Q4. Spelling thread affinity.** Thread-affine types carry the thread,
+  `Rc<t, T>`, like a lifetime ([atomics.prvb](atomics.prvb) §5).
+  Elide it (every fn implicitly generic over the thread it runs on, so
+  `Rc<T>` means "this thread") or keep it explicit. Recommendation: elide,
+  as lifetimes are.
+
 **Language gaps (the build needs these anyway)**
 
 | # | Gap | Where | Note |
@@ -88,6 +101,9 @@ Read in that order. `corp.prvb` is the heart of it.
 | F8 | A field as a logical argument (`offset_of<T, F>`) | layout.prvb | |
 | F9 | Structural marker derive (checked, not trusted) | layout.prvb | the same mechanism as `Phantom` (RFC 0080 D18) |
 | F10 | Generic "decode the data, then attach the proof fields" | transmute.prvb | per-type constructors work meanwhile |
+| F11 | Closures generic over a logical key (`for<t2: ThreadId> FnOnce(Here<t2>)`) | atomics.prvb `spawn` | same need as scoped `using` keys |
+| F12 | `exec` as a relation (many outcomes: `read(2)`, Unknown bytes) | machine.prvb | `triple` quantifies over every outcome |
+| F13 | `asm fn` items, operand/clobber syntax, the per-ISA effect verifier | asm.prvb | verifier starts with a small instruction table |
 
 **What worked as hoped**
 
@@ -104,10 +120,20 @@ Read in that order. `corp.prvb` is the heart of it.
   Share ops, `fresh_key`, the transmute intrinsic, the layout-codegen
   claim, and one row per extern declaration.
 
+- No Send/Sync ([atomics.prvb](atomics.prvb)). Data races are ruled out
+  by one Charter law (`separate`), so any Share may move to another
+  thread. `!Sync` cases fail their own Triple. Thread affinity is one
+  token, `Here<t>`, which holds the whole Share of the thread's `Local<t>`
+  memory. A moved `Rc` is allowed but unusable until it comes back.
+- Stage-1 `triple` needed no "stable under other threads" condition: it
+  already quantifies over every outside holding.
+- The OS layer reuses the same vocabulary. Only `WritesData`, `ReadsData`,
+  `Reset`, `ThreadStart`, `ThreadJoin` were added, and fds became ghost
+  tokens (`Open<fd>`), which also catch fd-reuse bugs.
+
 **Not covered** (by design or for later): lifetime extension by transmute,
-function ↔ data pointers, integer → pointer without a Share, atomics and
-threads (stage 1 SC, stage 2 weak memory, per Codex's IMM spikes), and
-partial `munmap`.
+function ↔ data pointers, integer → pointer without a Share, weak-memory
+orders (stage 2, per Codex's IMM spikes), `fork`, and partial `munmap`.
 
 ## Part 2 (Lean), once this shape is approved
 
@@ -119,3 +145,5 @@ partial `munmap`.
    yields a Phantom value.
 4. Heap's `read_ok`, `write_ok`, `alloc_ok`, `free_ok`, and Arena's `carve`,
    as representative Corp proofs.
+5. Stage-1 threads: SC interleaving with two-step non-atomic accesses,
+   the no-race theorem from `separate`, and the spin lock and Arc Triples.

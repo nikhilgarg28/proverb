@@ -19,7 +19,7 @@
 
 use std::logical::{Nat, Prop};
 use std::perm::Charter;
-use std::machine::{Mem, Op, Reply, Effect, exec, BlockId, Block, Life};
+use std::machine::{Mem, Op, Reply, Effect, exec, BlockId, Block, Life, ThreadId};
 
 // ---------------------------------------------------------------------------
 // Corp identity
@@ -78,9 +78,9 @@ pub trait Corp {
     // physical address `a`?
     logic fn covers(x: Self::Stake, a: Nat) -> Prop;
 
-    // Added with threads (stage 1, SC): Codex's `permits`, `inherits`,
-    // `separate`, which make two compatible holdings unable to issue
-    // conflicting accesses. Not needed while everything is sequential.
+    // With threads: see `Threaded` in atomics.prvb (Codex's `permits` and
+    // `separate`), which makes two compatible holdings unable to issue
+    // conflicting accesses, so no data race can happen.
 }
 
 // ---------------------------------------------------------------------------
@@ -117,9 +117,9 @@ pub struct Post<C: Corp> {
 // holding. The caller cannot pick a convenient memory; the proof cannot
 // assume anything about other holders except what balance forces.
 pub open logic fn triple<C: Corp>(x: C::Stake, op: Op, post: Post<C>) -> Prop {
-    forall |m: Mem, f: C::Stake|
+    forall |m: Mem, f: C::Stake, t: ThreadId|                           // whichever thread runs it
         C::balanced(C::interpret(view_of(m, tag_of::<C>())), Charter::join(x, f)) ==>
-        match exec(m, op) {
+        match exec(m, t, op) {
             None => false,                                              // never faults
             Some((r, m2)) =>
                 only_touches(m, m2, tag_of::<C>())                       // other Corps' blocks unchanged
@@ -144,10 +144,10 @@ pub open logic fn only_touches(m: Mem, m2: Mem, t: Tag) -> Prop { .. }
 pub open logic fn triple2<C: Corp, D: Corp>(x: C::Stake, y: D::Stake, op: Op, post: Post2<C, D>) -> Prop
     needs(@(tag_of::<C>() !== tag_of::<D>()))
 {
-    forall |m: Mem, f: C::Stake, g: D::Stake|
+    forall |m: Mem, f: C::Stake, g: D::Stake, t: ThreadId|
         C::balanced(C::interpret(view_of(m, tag_of::<C>())), Charter::join(x, f)) &&
         D::balanced(D::interpret(view_of(m, tag_of::<D>())), Charter::join(y, g)) ==>
-        match exec(m, op) {
+        match exec(m, t, op) {
             None => false,
             Some((r, m2)) =>
                 only_touches2(m, m2, tag_of::<C>(), tag_of::<D>())

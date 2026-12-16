@@ -118,18 +118,51 @@ pub enum Op {
     Move      { src: Addr, dst: Addr, n: Nat },
     Fill      { dst: Addr, n: Nat, b: u8 },
     Forget    { at: Addr, n: Nat },                              // bytes := Uninit, no code
+    // Threads (atomics.prvb). Every op above runs on some thread; with
+    // threads, a non-atomic Load/Store is two steps (start, finish) so a
+    // conflicting access by another thread in between is a race = fault.
+    AtomicLoad  { at: Addr, width: Nat, order: Order },
+    AtomicStore { at: Addr, order: Order, bytes: Seq<AbsByte> },
+    Rmw         { at: Addr, width: Nat, order: Order, f: RmwOp },  // fetch_add, swap, ...
+    Cas         { at: Addr, width: Nat, ok: Order, fail: Order, expect: Seq<AbsByte>, new: Seq<AbsByte> },
+    Fence       { order: Order },
     Effect(Effect),                                              // environment only, see below
 }
 
-#[derive(Logical)]
-pub enum Reply { Unit, Bytes(Seq<AbsByte>), Born(Addr) }
+// LLVM's orderings, minus `unordered`; no `consume` (Codex's IMM spike:
+// LLVM may fold a data dependency away, so proofs must never rely on one).
+// Stage 1 (sequentially consistent interleaving) gives `exec` a meaning
+// only for SeqCst; the weaker orders arrive with stage 2 (RC11/IMM).
+#[derive(Logical, Copy)]
+pub enum Order { Relaxed, Acquire, Release, AcqRel, SeqCst }
 
-// One step. None = fault: dead or never-born block, out of bounds,
-// misaligned, access mode forbids it, or (Load) any Uninit byte.
+#[derive(Logical, Copy)]
+pub enum RmwOp { Swap, Add, Sub, And, Or, Xor, Max, Min }
+
+#[derive(Logical)]
+pub enum Reply { Unit, Bytes(Seq<AbsByte>), Born(Addr), Count(Nat), Thread(ThreadId) }
+
+// A thread's logical identity: fresh at ThreadStart, never reused.
+#[derive(Logical, Copy)]
+pub struct ThreadId { key: Nat }
+
+// One step by one thread. None = fault: dead or never-born block, out of
+// bounds, misaligned, access mode forbids it, (Load) any Uninit byte, or
+// (with threads) a data race: an access that conflicts with another
+// thread's non-atomic access in flight, or an atomic access whose width or
+// position differs from an earlier atomic access to overlapping bytes
+// (mixed-size atomics). This is C++20/Rust's rule. It is stricter than
+// LLVM in places (a racing non-atomic read is `undef` there, not UB),
+// which is always safe to lower.
+//
+// GAP(relational-exec): effects such as `read(2)` or a Birth with
+// Initial::Unknown have many outcomes. `exec` must become a relation
+// (`steps(m, t, op, r, m2)`), and `triple` quantifies over every outcome.
+// Shown as a function here for readability.
 // Note what is NOT a fault here: a Load of bytes that do not decode as the
 // requested scalar. That check is `decode`, done by the caller's proof;
 // the machine returns bytes, the typed wrappers below decode them.
-pub open logic fn exec(m: Mem, op: Op) -> Option<(Reply, Mem)> { .. }
+pub open logic fn exec(m: Mem, t: ThreadId, op: Op) -> Option<(Reply, Mem)> { .. }
 
 // ---------------------------------------------------------------------------
 // 2. The operations that lower to instructions
@@ -272,4 +305,20 @@ pub enum Effect {
     SetAccess { block: BlockId, access: Access },
     // Hand a whole block to another Corp. Open question C1.2; see README.
     Retag { block: BlockId, to: Tag },
+    // Added with env_bindings.prvb / atomics.prvb:
+    // Some prefix (up to n bytes) becomes some Data bytes; Reply::Count(k).
+    // `read(2)`, `recv`, `getrandom`, out-param structs (k == n).
+    WritesData { at: Addr, n: Nat, exact: bool },
+    // The bytes must be readable Data (no Uninit, no PtrPart); nothing changes.
+    // `write(2)`, `send`. A pointer leaves the program only as `addr()`.
+    ReadsData { at: Addr, n: Nat },
+    // madvise(DONTNEED) on a private anonymous mapping: bytes become Zero.
+    Reset { at: Addr, n: Nat },
+    // A new thread; Reply::Thread(t2). Its first step is `entry`.
+    ThreadStart { entry: FnId },
+    // Waits until thread t has finished.
+    ThreadJoin { t: ThreadId },
 }
+
+#[derive(Logical, Copy)]
+pub struct FnId { key: Nat }
