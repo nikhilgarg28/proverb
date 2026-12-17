@@ -8,19 +8,19 @@ use std::perm::Fungible;
 enum Marker { Only, Other }
 
 impl Fungible for Marker {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _ //~ error[P0312]: a fact that cannot be proved
     }
 }
 
-logic fn compare<T: Logical + Copy + Fungible>(a: Snap<T>, b: Snap<T>)
-    -> @(a === b)
+logic fn compare<T: Logical + Copy + Fungible>(a: &T, b: &T)
+    -> @(snap!(a) === snap!(b))
 {
-    T::same(a, b)
+    T::same(&a, &b)
 }
 
 logic fn witness(m: Marker) -> @(m === m) {
-    let known = <Marker as Fungible>::same(snap!(m), snap!(m));
+    let known = <Marker as Fungible>::same(&m, &m);
     compare<Marker>(&m, &m)
 }
 
