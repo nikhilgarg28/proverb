@@ -2611,4 +2611,74 @@ theorem collected {c x k : Nat} (hs : stAt X A scr val c = .RD k x) {m : Nat}
 
 end Below
 
+/-! ### A pop's view of the list -/
+
+section QXFacts
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+  (G : TG X A scr val rf mo sc pl)
+include G
+
+/-- A successful pop of `h` swings the head to a different node `n`, which
+    the message it read held with its never-lent key. -/
+theorem qx_list {e : Nat} (he : e < X.N) {k h n : Nat} (hs : stAt X A scr val e = .QX k h n)
+    (hv : val e = h)
+    (hpre : HInv X A scr val rf (X.th e) (X.ix e) (Flow.pre X (flow X A scr val rf) e))
+    (hsrc : ∀ m ∈ wdOf X A scr val rf e,
+      MI X A scr val rf m ((flow X A scr val rf).dep m))
+    (hval : Charter.valid (inp X A scr val rf e)) :
+    ∃ w, rf e = some w ∧ n ≠ h ∧
+      (n ≠ 0 → (flow X A scr val rf).dep (mainM X w) n X.N 0 ≠ U.none) := by
+  have hp := hpre_st G hpre
+  rw [hs] at hp; simp only [HI] at hp
+  obtain ⟨a1, a2, ⟨⟨v0, hu0⟩, hun⟩, hvn⟩ := hp
+  have hr : isRd (stAt X A scr val e) = true := by rw [hs]; rfl
+  obtain ⟨w, hw⟩ := rmw_src G he hr (by rw [hs]; simp [isWr, hv])
+  have hwN : w < X.N := G.rf_lt _ _ hw
+  have hX := G.hX
+  have hwd : wdOf X A scr val rf e = [mainM X w] := by
+    unfold wdOf; rw [hs]; simp only [hv, ite_true]; unfold srcMain; rw [hw]
+  have hc : cellAt X A scr val e = some (0, 0) := by unfold cellAt; rw [hs]; rfl
+  have hH := head_msg G he hr hc hw (hsrc _ (by rw [hwd]; exact List.mem_singleton_self _))
+  rw [hv] at hH
+  have hJ : inp X A scr val rf e =
+      Charter.join (Flow.pre X (flow X A scr val rf) e) ((flow X A scr val rf).dep (mainM X w)) := by
+    rw [inp_eq G he, hwd, big_cons, big_nil, Charter.unit]
+  rw [hJ] at hval
+  obtain ⟨l, nd, h0, hout, rows⟩ := hH
+  cases l with
+  | nil => simp at h0; omega
+  | cons x l1 =>
+  simp only [List.getD_cons_zero] at h0
+  subst h0
+  have hxl : x ∉ l1 := (List.nodup_cons.1 nd).1
+  obtain ⟨_, _, xv, xk⟩ := rows 0 (by simp)
+  simp only [List.getElem_cons_zero, List.getD_cons_succ] at xv xk
+  have xN : (flow X A scr val rf).dep (mainM X w) x X.N 0 ≠ U.none :=
+    xk X.N 0 (fun h' => Nat.lt_irrefl _ (hb_dom hX h').1) (fun h' => Nat.lt_irrefl _ (h'.1 ▸ hwN))
+  have hn : n = l1.getD 0 0 := by
+    obtain ⟨u, hu⟩ := U_one_of xN (fun h' => valid_slot hval x X.N 0 (by
+      rw [join_apply, h']; cases Flow.pre X (flow X A scr val rf) e x X.N 0 <;> rfl))
+    have e1 := join_one_left hval hu0
+    have e2 := join_one_right hval hu
+    have := valid_agree hval e1 e2
+    rw [xv _ _ _ hu] at this
+    have := hvn _ _ _ hu0
+    simp_all
+  refine ⟨w, hw, ?_, fun hn0 => ?_⟩
+  · intro hnx
+    cases l1 with
+    | nil => simp at hn; omega
+    | cons y l2 => simp at hn; exact hxl (by rw [← hnx, hn]; exact List.mem_cons_self ..)
+  · cases l1 with
+    | nil => simp at hn; exact absurd hn hn0
+    | cons y l2 =>
+      simp only [List.getD_cons_zero] at hn
+      subst hn
+      obtain ⟨_, _, _, ck⟩ := rows 1 (by simp)
+      simp only [List.getElem_cons_succ, List.getElem_cons_zero] at ck
+      exact ck X.N 0 (fun h' => Nat.lt_irrefl _ (hb_dom hX h').1) (fun h' => Nat.lt_irrefl _ (h'.1 ▸ hwN))
+
+end QXFacts
+
 end Storage.TreiberHP
