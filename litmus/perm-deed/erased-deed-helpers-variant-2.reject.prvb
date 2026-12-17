@@ -43,30 +43,30 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[attr(Erase)] fn carry<R: ?Discard + Charter, k: Asset<R>>() //~ error[P0224]: no available permission matches the required type and passing mode
-    needs(held: &Deed<R, k, {R::empty()}>)
-    gives(Deed<R, k, {R::empty()}>)
+#[attr(Erase)] fn carry<R: ?Discard + Charter, k: Asset<R>, e: R>() //~ error[P0224]: no available permission matches the required type and passing mode
+    needs(@(e === R::empty()), held: &Deed<R, k, e>)
+    gives(Deed<R, k, e>)
 {
-    let valid = Deed<R>::validate(&held);
+    let valid = Deed::validate(&held);
 }
 
-#[attr(Erase)] fn forward<R: ?Discard + Charter, k: Asset<R>>()
-    needs(Deed<R, k, {R::empty()}>)
-    gives(Deed<R, k, {R::empty()}>)
+#[attr(Erase)] fn forward<R: ?Discard + Charter, k: Asset<R>, e: R>()
+    needs(@(e === R::empty()), Deed<R, k, e>)
+    gives(Deed<R, k, e>)
 {
-    carry<R, k>();
+    carry();
 }
 
-fn observe<k: Asset<Piece>>(data: u32) -> u32
-    needs(held: &Deed<Piece, k, {Piece::empty()}>)
+fn observe<k: Asset<Piece>, e: Piece>(data: u32) -> u32
+    needs(@(e === Piece::empty()), held: &Deed<Piece, k, e>)
 {
-    let valid = Deed<Piece>::validate(&held);
+    let valid = Deed::validate(&held);
     data
 }
 
 fn main() -> u32 {
-    let (key, original) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    forward<Piece, key>();
-    let value = observe<key>(42);
+    let (key, original) = Deed::create(Piece::empty(), Piece::valid_empty());
+    forward();
+    let value = observe(42);
     value
 }
