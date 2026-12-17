@@ -119,6 +119,11 @@ pub struct AdtSig {
     pub phantom: bool,
     /// where the class is written, or the name if it is not
     pub class_span: Span,
+    /// The type of each logical parameter that is not an opaque key
+    /// (`n: Nat`, `stake: C`), by position; `None` for the others
+    /// (`types.param.index`).
+    #[serde(default)]
+    pub logical_tys: Vec<Option<Ty>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -276,6 +281,10 @@ pub struct FnSig {
     /// permission. Elaboration reads a borrowed record as its snapshot,
     /// which lends no permission, so it is a logic fn (`fn.erase`).
     pub snapshot_step: bool,
+    /// `#[attr(Erase)]`: the function's calls are removed from the
+    /// compiled program (`fn.erase`, RFC 0080).
+    #[serde(default)]
+    pub erase: bool,
     pub owner: Option<ImplId>,
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
@@ -1322,6 +1331,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                         if let Some(expected) = p.opaque_index {
                             return self.index_argument(arg, expected);
                         }
+                        if p.kind == GenericKind::Logical {
+                            return self.logical_argument(arg);
+                        }
                         if let Some(error) = p.logical_argument_error(self.reader, self.file, arg) {
                             return self.error(error);
                         }
@@ -1526,6 +1538,32 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             arg.span(),
             "this is not a parameter of the required logical type",
         ))
+    }
+
+    /// The argument written for a logical parameter that is not an opaque
+    /// key (`types.param.index`): a logical parameter in scope, a logical
+    /// binder of a trait value type, or a numeral. Another name, as a
+    /// field a field type depends on, is known only as written: it is
+    /// unknown here, and agrees with every argument.
+    pub(crate) fn logical_argument(&mut self, arg: Node<'r>) -> Ty {
+        if let Some(n) = numeral_argument(self.reader.text(self.file), arg) {
+            return self.mk(Kind::Numeral(n));
+        }
+        if let Some(decl) = index_binding(self.reader, self.file, arg) {
+            if let Some((depth, i, hidden)) = self.binder(decl)
+                && hidden.is_none_or(|h| matches!(self.interner.kind(h), Kind::HiddenValue(_)))
+            {
+                return self.mk(Kind::BoundVar(depth, i));
+            }
+            if let Some(i) = self
+                .generics
+                .iter()
+                .position(|p| p.decl == decl && p.kind == GenericKind::Logical)
+            {
+                return self.mk(Kind::Param(i as u32));
+            }
+        }
+        self.unknown()
     }
 
     fn requirements(&mut self, receiver: Ty, nodes: &[u32]) -> Vec<TraitApplication> {
@@ -2622,6 +2660,23 @@ pub(crate) fn read_generics(
     out
 }
 
+/// The value of a numeral written as a type argument, `7` in `Right<7>`.
+pub(crate) fn numeral_argument(text: &str, arg: Node<'_>) -> Option<u64> {
+    let tok = if arg.kind() == K::Int {
+        arg
+    } else {
+        let inner = arg.children().find(|c| !c.is_token() || c.kind() == K::Int)?;
+        if inner.kind() == K::Int {
+            inner
+        } else if inner.kind() == K::Lit {
+            inner.child(K::Int)?
+        } else {
+            return None;
+        }
+    };
+    tok.text(text).replace('_', "").parse().ok()
+}
+
 /// The `Self` of a trait, its parameter 0 inside it.
 pub(crate) fn self_generic() -> Generic {
     Generic {
@@ -3480,6 +3535,7 @@ fn collect_file(
             filled: None,
             equalities: Vec::new(),
         };
+        let logical_tys = logical_tys(&mut lower, file, &generics);
         let mut fields = Vec::new();
         let mut variants = Vec::new();
         for c in decl.children() {
@@ -3588,6 +3644,7 @@ fn collect_file(
                 logical,
                 phantom,
                 class_span: class_span.unwrap_or(item.name_span),
+                logical_tys,
             },
         );
     }
@@ -3931,6 +3988,9 @@ fn merge(
                     for t in &mut b.arguments {
                         *t = mv(*t);
                     }
+                }
+                for t in adt.logical_tys.iter_mut().flatten() {
+                    *t = mv(*t);
                 }
                 for index in &mut adt.indices {
                     index.ty = mv(index.ty);
@@ -4733,6 +4793,7 @@ fn function(
         logic,
         permission_step,
         snapshot_step: false,
+        erase: proverb_resolve::erase_attr(n, text),
         owner,
         self_ty,
         trait_owner: None,

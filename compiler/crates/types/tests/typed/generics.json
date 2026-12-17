@@ -4,6 +4,7 @@
     "generics::A"
   ],
   "file": 34,
+  "module": "generics",
   "node": 22,
   "tys": [
     {
@@ -28,7 +29,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "generics"
     }
   }
 }
@@ -38,6 +40,7 @@
     "generics::W"
   ],
   "file": 34,
+  "module": "generics",
   "node": 35,
   "tys": [
     {
@@ -70,7 +73,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "generics"
     }
   }
 }
@@ -81,6 +85,7 @@
     "generics::Show::show"
   ],
   "file": 34,
+  "module": "generics",
   "node": 1,
   "tys": [],
   "terms": [],
@@ -107,6 +112,7 @@
     "generics::impl#8dfbef9ccba5aa0a6e97dc96d01d698f834eef5e4281f8c60f84146441278ebd::show"
   ],
   "file": 34,
+  "module": "generics",
   "node": 53,
   "tys": [
     {
@@ -145,6 +151,7 @@
     "generics::impl#f06e555f82ede5dd723217b1fc079501327e25dc91f7777cc9b94cfd50587acc::show"
   ],
   "file": 34,
+  "module": "generics",
   "node": 89,
   "tys": [
     {
@@ -199,6 +206,7 @@
     "generics::Show"
   ],
   "file": 34,
+  "module": "generics",
   "node": 6,
   "tys": [
     {
@@ -262,6 +270,7 @@
     "generics::A"
   ],
   "file": 34,
+  "module": "generics",
   "node": 64,
   "tys": [
     {
@@ -350,6 +359,7 @@
     "generics::Show::show"
   ],
   "file": 34,
+  "module": "generics",
   "node": 117,
   "tys": [
     {
@@ -506,6 +516,7 @@
     "generics::Show::show"
   ],
   "file": 34,
+  "module": "generics",
   "node": 152,
   "tys": [
     {
@@ -621,6 +632,7 @@
     "generics::total"
   ],
   "file": 34,
+  "module": "generics",
   "node": 195,
   "tys": [
     {
@@ -798,6 +810,7 @@
     "generics::impl#8dfbef9ccba5aa0a6e97dc96d01d698f834eef5e4281f8c60f84146441278ebd"
   ],
   "file": 34,
+  "module": "generics",
   "node": 255,
   "tys": [
     {

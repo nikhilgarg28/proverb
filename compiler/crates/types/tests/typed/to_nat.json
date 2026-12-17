@@ -5,6 +5,7 @@
     "std::logical::to_nat"
   ],
   "file": 34,
+  "module": "to_nat",
   "node": 1,
   "tys": [
     "nat",
@@ -134,6 +135,7 @@
     "std::logical::to_nat"
   ],
   "file": 34,
+  "module": "to_nat",
   "node": 43,
   "tys": [
     "nat",
@@ -255,6 +257,7 @@
     "to_nat::widen"
   ],
   "file": 34,
+  "module": "to_nat",
   "node": 76,
   "tys": [
     "nat",

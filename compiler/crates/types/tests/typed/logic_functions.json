@@ -4,6 +4,7 @@
     "logic_functions::S"
   ],
   "file": 34,
+  "module": "logic_functions",
   "node": 1,
   "tys": [],
   "terms": [],
@@ -35,6 +36,7 @@
     "logic_functions::S"
   ],
   "file": 34,
+  "module": "logic_functions",
   "node": 23,
   "tys": [
     {
@@ -468,6 +470,7 @@
     "logic_functions::cases"
   ],
   "file": 34,
+  "module": "logic_functions",
   "node": 186,
   "tys": [
     {
@@ -811,6 +814,7 @@
     "logic_functions::S"
   ],
   "file": 34,
+  "module": "logic_functions",
   "node": 290,
   "tys": [
     {

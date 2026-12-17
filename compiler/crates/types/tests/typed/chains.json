@@ -4,6 +4,7 @@
     "chains::within"
   ],
   "file": 34,
+  "module": "chains",
   "node": 1,
   "tys": [
     {
@@ -197,6 +198,7 @@
     "chains::descending"
   ],
   "file": 34,
+  "module": "chains",
   "node": 49,
   "tys": [
     {
@@ -473,6 +475,7 @@
     "chains::next"
   ],
   "file": 34,
+  "module": "chains",
   "node": 108,
   "tys": [
     {
@@ -564,6 +567,7 @@
     "chains::next"
   ],
   "file": 34,
+  "module": "chains",
   "node": 136,
   "tys": [
     {
@@ -809,6 +813,7 @@
     "chains::next"
   ],
   "file": 34,
+  "module": "chains",
   "node": 183,
   "tys": [
     {
@@ -1110,6 +1115,7 @@
     "chains::fields"
   ],
   "file": 34,
+  "module": "chains",
   "node": 236,
   "tys": [
     {
@@ -1396,6 +1402,7 @@
     "chains::ordered"
   ],
   "file": 34,
+  "module": "chains",
   "node": 310,
   "tys": [
     {

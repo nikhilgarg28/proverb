@@ -7,6 +7,7 @@
 
 use super::{Exp, Fcx, Reason, exprs, first_expr};
 use crate::codes;
+use crate::items::GenericKind;
 use crate::ty::{Kind, Ty};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
 
@@ -28,11 +29,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(&e) = parts.first() else {
             return self.error_ty();
         };
-        let was = std::mem::replace(&mut self.by_operands, true);
-        let t = self.check(e, exp);
-        self.by_operands = was;
         let p = parts.get(1).copied();
         let target = Self::through_parens(e);
+        let operation = operation(target);
+        let was = std::mem::replace(&mut self.by_operands, true);
+        // A value that is no operation may be moved to a type with equal
+        // logical arguments (`logic.transport`), so its own type is not
+        // the expected one.
+        let t = self.check(e, if operation { exp } else { None });
+        self.by_operands = was;
+        if !operation {
+            if let Some(moved) = self.transported(t) {
+                if let Some(p) = p {
+                    self.transport_proofs(p);
+                }
+                self.expect(n, moved, exp);
+                return moved;
+            }
+            self.expect(e, t, exp);
+        }
         let owes = self.owes(target);
         match owes {
             Owes::Proof => {}
@@ -66,6 +81,63 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.by_proof(p, target, matches!(owes, Owes::Proof));
         }
         t
+    }
+
+    /// `t` with each logical argument left to infer, when `t` is a struct,
+    /// enum or union applied to logical arguments: the type a transport of
+    /// a value of `t` has here, fixed by where the value goes. That the
+    /// proofs show each changed argument equal is the core's to check;
+    /// this stage does not see their propositions.
+    fn transported(&mut self, t: Ty) -> Option<Ty> {
+        let t = self.shallow(t);
+        let Kind::Adt(id, l) = self.kind(t) else {
+            return None;
+        };
+        let generics = &self.cx.sigs.adts.get(&id)?.generics;
+        let logical: Vec<bool> = generics
+            .iter()
+            .map(|g| g.kind == GenericKind::Logical || g.opaque_index.is_some())
+            .collect();
+        if !logical.contains(&true) {
+            return None;
+        }
+        let args: Vec<Ty> = self.tys.list(l).to_vec();
+        let args: Vec<Ty> = args
+            .into_iter()
+            .enumerate()
+            .map(|(i, a)| {
+                if logical.get(i).copied().unwrap_or(false) {
+                    self.fresh(super::VarKind::Any)
+                } else {
+                    a
+                }
+            })
+            .collect();
+        let l = self.tys.mk_list(&args);
+        Some(self.mk(Kind::Adt(id, l)))
+    }
+
+    /// The proofs of a transport, `h` or `(h, ..)`: each `_` or a proof
+    /// term, checked as logical code.
+    fn transport_proofs(&mut self, p: Node<'r>) {
+        let proofs = if p.kind() == K::TupleExpr {
+            exprs(p)
+        } else {
+            vec![p]
+        };
+        for p in proofs {
+            if p.kind() == K::Hole {
+                continue;
+            }
+            let proof = self.mk(Kind::Proof);
+            let exp = Exp {
+                ty: proof,
+                why: self.why(p.span(), Reason::Said("`by` gives a proof of an equality")),
+            };
+            self.logical(|s| {
+                s.check(p, Some(&exp));
+            });
+        }
     }
 
     fn through_parens(mut e: Node<'r>) -> Node<'r> {
@@ -254,6 +326,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             _ => false,
         }
     }
+}
+
+/// Whether `target` is an operation that may owe a proof (`ops.by.ops`),
+/// which `by` then gives; any other value under `by` is transported
+/// (`logic.transport`) or owes nothing.
+pub(crate) fn operation(target: Node<'_>) -> bool {
+    matches!(
+        target.kind(),
+        K::ProveExpr | K::BinExpr | K::AssignExpr | K::PrefixExpr | K::CastExpr | K::IndexExpr
+    )
 }
 
 /// Whether a conversion from `from` to `to` may fail (`ops.as.value`), on

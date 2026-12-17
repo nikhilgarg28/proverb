@@ -4,6 +4,7 @@
     "tuple_structs::Pair"
   ],
   "file": 34,
+  "module": "tuple_structs",
   "node": 1,
   "tys": [
     {
@@ -34,7 +35,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "tuple_structs"
     }
   }
 }
@@ -44,6 +46,7 @@
     "tuple_structs::Wrap"
   ],
   "file": 34,
+  "module": "tuple_structs",
   "node": 17,
   "tys": [
     {
@@ -76,7 +79,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "tuple_structs"
     }
   }
 }
@@ -86,6 +90,7 @@
     "tuple_structs::Triple"
   ],
   "file": 34,
+  "module": "tuple_structs",
   "node": 183,
   "tys": [
     {
@@ -120,7 +125,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "tuple_structs"
     }
   }
 }
@@ -131,6 +137,7 @@
     "tuple_structs::Pair"
   ],
   "file": 34,
+  "module": "tuple_structs",
   "node": 33,
   "tys": [
     {
@@ -276,6 +283,7 @@
     "tuple_structs::Pair"
   ],
   "file": 34,
+  "module": "tuple_structs",
   "node": 76,
   "tys": [
     {
@@ -417,6 +425,7 @@
     "tuple_structs::Wrap"
   ],
   "file": 34,
+  "module": "tuple_structs",
   "node": 116,
   "tys": [
     {
@@ -605,6 +614,7 @@
     "tuple_structs::Triple"
   ],
   "file": 34,
+  "module": "tuple_structs",
   "node": 204,
   "tys": [
     {

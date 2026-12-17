@@ -4,6 +4,7 @@
     "snapshots::P"
   ],
   "file": 34,
+  "module": "snapshots",
   "node": 9,
   "tys": [
     {
@@ -28,7 +29,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "snapshots"
     }
   }
 }
@@ -39,6 +41,7 @@
     "snapshots::P"
   ],
   "file": 34,
+  "module": "snapshots",
   "node": 21,
   "tys": [
     {
@@ -151,6 +154,7 @@
     "snapshots::P"
   ],
   "file": 34,
+  "module": "snapshots",
   "node": 72,
   "tys": [
     {
@@ -226,6 +230,7 @@
     "snapshots::never"
   ],
   "file": 34,
+  "module": "snapshots",
   "node": 109,
   "tys": [
     "prop"
@@ -271,6 +276,7 @@
     "snapshots::main"
   ],
   "file": 34,
+  "module": "snapshots",
   "node": 128,
   "tys": [
     {

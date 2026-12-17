@@ -6,6 +6,7 @@
     "std::logical::PartialEquiv::equiv"
   ],
   "file": 34,
+  "module": "equivalence",
   "node": 9,
   "tys": [
     {
@@ -141,6 +142,7 @@
     "std::logical::PartialEquiv::equiv"
   ],
   "file": 34,
+  "module": "equivalence",
   "node": 67,
   "tys": [
     {

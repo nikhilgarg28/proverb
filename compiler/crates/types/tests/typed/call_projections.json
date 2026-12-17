@@ -4,6 +4,7 @@
     "call_projections::Counter"
   ],
   "file": 34,
+  "module": "call_projections",
   "node": 56,
   "tys": [
     {
@@ -28,7 +29,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "call_projections"
     }
   }
 }
@@ -40,6 +42,7 @@
     "call_projections::Step::step"
   ],
   "file": 34,
+  "module": "call_projections",
   "node": 9,
   "tys": [],
   "terms": [],
@@ -82,6 +85,7 @@
     "call_projections::impl#59eae8ec959ae36af01b5dba7ee47c97ed1ba80ce2875597c7a751f13db09c8a::step"
   ],
   "file": 34,
+  "module": "call_projections",
   "node": 71,
   "tys": [
     {
@@ -126,6 +130,7 @@
     "call_projections::Step"
   ],
   "file": 34,
+  "module": "call_projections",
   "node": 26,
   "tys": [
     {
@@ -211,6 +216,7 @@
     "call_projections::Counter"
   ],
   "file": 34,
+  "module": "call_projections",
   "node": 90,
   "tys": [
     {
@@ -297,6 +303,7 @@
     "call_projections::impl#59eae8ec959ae36af01b5dba7ee47c97ed1ba80ce2875597c7a751f13db09c8a"
   ],
   "file": 34,
+  "module": "call_projections",
   "node": 122,
   "tys": [
     {

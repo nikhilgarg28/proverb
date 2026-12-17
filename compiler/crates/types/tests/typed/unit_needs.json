@@ -4,6 +4,7 @@
     "unit_needs::quiet"
   ],
   "file": 34,
+  "module": "unit_needs",
   "node": 1,
   "tys": [
     {
@@ -89,6 +90,7 @@
     "unit_needs::quiet"
   ],
   "file": 34,
+  "module": "unit_needs",
   "node": 35,
   "tys": [
     {

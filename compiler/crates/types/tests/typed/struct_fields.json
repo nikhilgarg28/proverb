@@ -4,6 +4,7 @@
     "struct_fields::Small"
   ],
   "file": 34,
+  "module": "struct_fields",
   "node": 1,
   "tys": [
     {
@@ -90,7 +91,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "struct_fields"
     }
   }
 }
@@ -100,6 +102,7 @@
     "struct_fields::Credits"
   ],
   "file": 34,
+  "module": "struct_fields",
   "node": 31,
   "tys": [
     "nat"
@@ -122,7 +125,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "struct_fields"
     }
   }
 }
@@ -133,6 +137,7 @@
     "struct_fields::Credits"
   ],
   "file": 34,
+  "module": "struct_fields",
   "node": 56,
   "tys": [
     {
@@ -240,7 +245,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "struct_fields"
     }
   }
 }
@@ -250,6 +256,7 @@
     "struct_fields::Flag"
   ],
   "file": 34,
+  "module": "struct_fields",
   "node": 96,
   "tys": [
     "bool",
@@ -333,7 +340,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "struct_fields"
     }
   }
 }

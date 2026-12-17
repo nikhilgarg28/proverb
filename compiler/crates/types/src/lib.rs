@@ -1623,6 +1623,60 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         }
     }
     out.extend(associated_classes(reader, sigs));
+    out.extend(erased_signatures(reader, sigs));
+    out
+}
+
+/// A function marked `#[attr(Erase)]` whose receiver, parameters or result
+/// have a runtime type (`fn.erase`, P0265): its calls could not be removed.
+/// A reference to a `Phantom` value erases with it (`erase.phantom`).
+fn erased_signatures(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    for f in sigs.fns.iter().filter(|f| f.erase) {
+        let runtime = |t: Ty| phantom(sigs, &f.generics, t) == Some(false);
+        let mut parts: Vec<(String, Span, Ty)> = Vec::new();
+        if let (Some(_), Some(t)) = (f.receiver, f.written_receiver.or(f.self_ty)) {
+            parts.push(("self".to_owned(), f.name_span, t));
+        }
+        parts.extend(f.params.iter().map(|p| (p.name.clone(), p.span, p.ty)));
+        for (name, span, ty) in parts {
+            if !runtime(ty) {
+                continue;
+            }
+            let shown = show(reader, sigs, &f.generics, ty);
+            out.push((
+                f.file,
+                Diagnostic::new(
+                    codes::NOT_ERASABLE,
+                    format!(
+                        "`{}` is marked erased, but `{name}` has a runtime type, `{shown}`",
+                        f.name
+                    ),
+                    span,
+                    format!("`{name}` has a runtime type"),
+                )
+                .note("an erased function's calls are removed, so it can take only values with no runtime representation")
+                .help(format!("take `{name}` as a `Phantom` or logical value, or remove `#[attr(Erase)]`")),
+            ));
+        }
+        if runtime(f.ret) {
+            let shown = show(reader, sigs, &f.generics, f.ret);
+            out.push((
+                f.file,
+                Diagnostic::new(
+                    codes::NOT_ERASABLE,
+                    format!(
+                        "`{}` is marked erased, but its result has a runtime type, `{shown}`",
+                        f.name
+                    ),
+                    f.ret_span.unwrap_or(f.name_span),
+                    "a runtime result",
+                )
+                .note("an erased function's calls are removed, so it can return only values with no runtime representation")
+                .help("return a `Phantom` or logical value, or remove `#[attr(Erase)]`"),
+            ));
+        }
+    }
     out
 }
 

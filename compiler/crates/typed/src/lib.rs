@@ -51,6 +51,10 @@ pub struct TypedDecl {
     pub path: PathId,
     pub paths: Vec<String>,
     pub file: u32,
+    /// The path of the module of the declaration's file, such as
+    /// `std::perm`: where its body is, for sealing (`core.check.sealed`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub module: String,
     pub node: NodeId,
     pub tys: Vec<Ty>,
     pub terms: Vec<Expr>,
@@ -204,6 +208,11 @@ pub struct FnAttrs {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub structural_comparison: bool,
     pub erased: bool,
+    /// `#[attr(Erase)]`: an ordinary function whose calls are removed from
+    /// the compiled program (`fn.erase`, RFC 0080). Unlike `erased`, its
+    /// body is runtime code, checked as erasable.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub erase: bool,
     pub trusted: bool,
     pub c_abi: bool,
     /// The language item it is (`#[attr(Lang { item: .. })]`, std only).
@@ -301,6 +310,15 @@ pub struct StructDecl {
     /// The `drop` method of its `Drop` implementation.
     #[serde(default)]
     pub drop: Option<PathId>,
+    /// Declared `Phantom` (`types.class.phantom`): no runtime
+    /// representation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phantom: bool,
+    /// The module whose code sees every field, when some field is not
+    /// visible everywhere (`mod.vis`, `perm.struct`): only there is the
+    /// struct built, unpacked or taken apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -323,6 +341,9 @@ pub struct EnumDecl {
     /// Declared `union` (`types.union`): its tag is logical.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub union: bool,
+    /// Declared `Phantom` (`types.class.phantom`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phantom: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -723,6 +744,15 @@ pub enum ExprKind {
     CallPtr {
         f: Box<Expr>,
         args: Vec<Expr>,
+    },
+    /// `value by h` or `value by (h, ..)` (`logic.transport`, RFC 0080):
+    /// `value`, moved, at a type whose logical arguments differ from its
+    /// own only where a proof, a logical term typed `Proof` or a `Hole`,
+    /// shows the two equal. The expression's type is the value's with
+    /// those arguments unknown; elaboration finds the target type.
+    Transport {
+        value: Box<Expr>,
+        proofs: Vec<Expr>,
     },
     Cast {
         value: Box<Expr>,
@@ -1249,6 +1279,7 @@ mod tests {
             path: PathId(0),
             paths: vec!["app::main".into()],
             file: 0,
+            module: "app".into(),
             node: NodeId(3),
             tys: vec![Ty::Bool, Ty::Tuple(vec![])],
             terms: vec![],

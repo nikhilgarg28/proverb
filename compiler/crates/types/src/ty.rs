@@ -212,6 +212,10 @@ pub enum Kind {
     Error,
     /// A local immutable logical binder used by an erased permission step call.
     LocalIndex(u32, ItemId),
+    /// A numeral given as a logical type argument (`types.param.index`):
+    /// `Right<7>`. Two are the same argument when they are the same
+    /// number.
+    Numeral(u64),
     /// The logical natural numbers (`types.logical`).
     Nat,
     /// The logical integers; written `Int`.

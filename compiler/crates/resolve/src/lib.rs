@@ -22,7 +22,7 @@ mod specs;
 
 pub use package::{
     File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
-    lang_attr,
+    erase_attr, lang_attr,
 };
 pub use resolve::{Def, Local, LocalKind, Use, to_come};
 

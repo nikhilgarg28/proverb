@@ -24,6 +24,7 @@ use crate::ty::{
     Ty, Types,
 };
 pub(crate) use patterns::{ConstValue, const_value, literal_initializer};
+pub(crate) use by::operation;
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help};
@@ -92,7 +93,7 @@ pub(crate) fn int_value(text: &str) -> Option<(u128, Option<Suffix>)> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum VarKind {
+pub(crate) enum VarKind {
     Any,
     Int,
     Float,
@@ -1035,6 +1036,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         logic: true,
         permission_step: false,
         snapshot_step: false,
+        erase: false,
         owner: Some(id),
         self_ty: Some(imp.self_ty),
         trait_owner: None,
@@ -1100,6 +1102,7 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         logic: false,
         permission_step: false,
         snapshot_step: false,
+        erase: false,
         owner: None,
         self_ty: None,
         trait_owner: None,
@@ -1782,6 +1785,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .locals
                 .get(&decl)
                 .map_or_else(|| "a logical index".into(), |local| local.name.clone()),
+            Kind::Numeral(n) => n.to_string(),
             Kind::Never => "!".to_string(),
             Kind::Var(i) => match self.vars[i as usize].kind {
                 VarKind::Int => "{integer}".to_string(),
@@ -6345,7 +6349,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         f.generics
             .iter()
             .map(|g| {
-                if g.kind == GenericKind::Type || g.opaque_index.is_some() {
+                // a logical parameter's argument is inferred as a type's
+                // is (`types.param.index`); one nothing fixes is left to
+                // elaboration
+                if g.kind == GenericKind::Type || g.kind == GenericKind::Logical {
                     let v = self.fresh(VarKind::Any);
                     self.vars.last_mut().unwrap().model = f.logic;
                     v
@@ -9159,7 +9166,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .any(|b| interfaces.iter().any(|n| reader.is_lang(b.interface, n)))
             }
             // logical values are compared in the logic, not at run time
-            Kind::ScopedIndex(..) | Kind::LocalIndex(..) => false,
+            Kind::ScopedIndex(..) | Kind::LocalIndex(..) | Kind::Numeral(_) => false,
             Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
             // function pointers are not compared (`fn.pointer.limits`)
             Kind::FnPtr(..) | Kind::Lent(..) => false,

@@ -5,6 +5,7 @@
     "std::logical::pow2"
   ],
   "file": 34,
+  "module": "proof_slots",
   "node": 12,
   "tys": [
     {
@@ -222,6 +223,7 @@
     "proof_slots::found"
   ],
   "file": 34,
+  "module": "proof_slots",
   "node": 81,
   "tys": [
     {
@@ -331,6 +333,7 @@
     "proof_slots::hole"
   ],
   "file": 34,
+  "module": "proof_slots",
   "node": 117,
   "tys": [
     {

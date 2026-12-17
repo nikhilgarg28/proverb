@@ -4,6 +4,7 @@
     "named_arms::Shape"
   ],
   "file": 34,
+  "module": "named_arms",
   "node": 1,
   "tys": [
     {
@@ -44,6 +45,7 @@
     "named_arms::P"
   ],
   "file": 34,
+  "module": "named_arms",
   "node": 18,
   "tys": [
     {
@@ -74,7 +76,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "named_arms"
     }
   }
 }
@@ -84,6 +87,7 @@
     "named_arms::zero"
   ],
   "file": 34,
+  "module": "named_arms",
   "node": 37,
   "tys": [
     {
@@ -205,6 +209,7 @@
     "std::logical::Model"
   ],
   "file": 34,
+  "module": "named_arms",
   "node": 79,
   "tys": [
     {
@@ -378,6 +383,7 @@
     "std::logical::Model"
   ],
   "file": 34,
+  "module": "named_arms",
   "node": 140,
   "tys": [
     {
@@ -567,6 +573,7 @@
     "named_arms::zero"
   ],
   "file": 34,
+  "module": "named_arms",
   "node": 202,
   "tys": [
     {
@@ -765,6 +772,7 @@
     "named_arms::line"
   ],
   "file": 34,
+  "module": "named_arms",
   "node": 261,
   "tys": [
     {
@@ -1029,6 +1037,7 @@
     "named_arms::point"
   ],
   "file": 34,
+  "module": "named_arms",
   "node": 332,
   "tys": [
     {

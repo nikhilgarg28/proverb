@@ -5,6 +5,7 @@
     "logic_fns::Grow::grow"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 333,
   "tys": [],
   "terms": [],
@@ -39,6 +40,7 @@
     "logic_fns::impl#564fd0e49f40cc90c58146c99777141f425ff2abd2f67438238b753d189f8f63::grow"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 382,
   "tys": [
     "nat"
@@ -71,6 +73,7 @@
     "logic_fns::Grow"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 362,
   "tys": [
     {
@@ -144,6 +147,7 @@
     "logic_fns::double"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 1,
   "tys": [
     "nat"
@@ -221,6 +225,7 @@
     "std::logical::to_nat"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 31,
   "tys": [
     "intLogic",
@@ -675,6 +680,7 @@
     "logic_fns::pick"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 173,
   "tys": [
     "bool",
@@ -833,6 +839,7 @@
     "logic_fns::negate"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 229,
   "tys": [
     "bool"
@@ -908,6 +915,7 @@
     "logic_fns::positive"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 256,
   "tys": [
     "intLogic",
@@ -988,6 +996,7 @@
     "logic_fns::double"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 285,
   "tys": [
     {
@@ -1129,6 +1138,7 @@
     "logic_fns::impl#564fd0e49f40cc90c58146c99777141f425ff2abd2f67438238b753d189f8f63::grow"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 399,
   "tys": [
     "nat"
@@ -1197,6 +1207,7 @@
     "logic_fns::Grow::grow"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 425,
   "tys": [
     {
@@ -1326,6 +1337,7 @@
     "logic_fns::impl#564fd0e49f40cc90c58146c99777141f425ff2abd2f67438238b753d189f8f63"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 498,
   "tys": [
     {
@@ -1482,6 +1494,7 @@
     "logic_fns::double"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 547,
   "tys": [
     "nat",
@@ -1624,6 +1637,7 @@
     "logic_fns::always"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 600,
   "tys": [
     "nat",
@@ -1706,6 +1720,7 @@
     "logic_fns::zero_or"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 624,
   "tys": [
     "nat",
@@ -1900,6 +1915,7 @@
     "std::logical::to_nat"
   ],
   "file": 34,
+  "module": "logic_fns",
   "node": 681,
   "tys": [
     "intLogic",

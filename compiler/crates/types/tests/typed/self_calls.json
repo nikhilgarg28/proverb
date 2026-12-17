@@ -4,6 +4,7 @@
     "self_calls::P"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 76,
   "tys": [
     {
@@ -28,7 +29,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "self_calls"
     }
   }
 }
@@ -38,6 +40,7 @@
     "self_calls::E"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 490,
   "tys": [],
   "terms": [],
@@ -70,6 +73,7 @@
     "self_calls::Same::differs"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 1,
   "tys": [],
   "terms": [],
@@ -99,6 +103,7 @@
     "self_calls::Sum::sum"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 143,
   "tys": [],
   "terms": [],
@@ -128,6 +133,7 @@
     "self_calls::Join::comm"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 386,
   "tys": [],
   "terms": [],
@@ -157,6 +163,7 @@
     "self_calls::Plus::plus"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 761,
   "tys": [
     {
@@ -199,6 +206,7 @@
     "self_calls::impl#881c651998c6d403c77d814b4129c855d64f825539594234c4ff42d4eeb62ef0::same"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 90,
   "tys": [
     {
@@ -238,6 +246,7 @@
     "self_calls::impl#5cc9a101607bcd3998ff3c300855e81376ddb50565cdf73d7630fb4aa9b4fbd1::sum"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 223,
   "tys": [
     {
@@ -278,6 +287,7 @@
     "self_calls::P::twice"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 347,
   "tys": [
     {
@@ -314,6 +324,7 @@
     "self_calls::impl#8f0005fbb24d0ce972c999cde3c2c7e516e8fffff8073cfd000e22a7eddd3438::comm"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 514,
   "tys": [
     {
@@ -354,6 +365,7 @@
     "self_calls::E::left"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 667,
   "tys": [
     {
@@ -387,6 +399,7 @@
     "self_calls::Same"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 8,
   "tys": [
     {
@@ -460,6 +473,7 @@
     "self_calls::Same::same"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 32,
   "tys": [
     {
@@ -613,6 +627,7 @@
     "self_calls::Sum"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 150,
   "tys": [
     "nat",
@@ -684,6 +699,7 @@
     "self_calls::Sum::ok"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 176,
   "tys": [
     {
@@ -824,6 +840,7 @@
     "self_calls::Join"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 399,
   "tys": [
     {
@@ -897,6 +914,7 @@
     "self_calls::Join::join"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 425,
   "tys": [
     {
@@ -1116,6 +1134,7 @@
     "self_calls::Plus"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 777,
   "tys": [
     {
@@ -1202,6 +1221,7 @@
     "self_calls::Plus::plus_ok"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 803,
   "tys": [
     {
@@ -1357,6 +1377,7 @@
     "self_calls::P"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 101,
   "tys": [
     {
@@ -1494,6 +1515,7 @@
     "self_calls::impl#5cc9a101607bcd3998ff3c300855e81376ddb50565cdf73d7630fb4aa9b4fbd1::ok"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 234,
   "tys": [
     "nat",
@@ -1585,6 +1607,7 @@
     "self_calls::impl#5cc9a101607bcd3998ff3c300855e81376ddb50565cdf73d7630fb4aa9b4fbd1"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 271,
   "tys": [
     {
@@ -1845,6 +1868,7 @@
     "self_calls::impl#881c651998c6d403c77d814b4129c855d64f825539594234c4ff42d4eeb62ef0"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 354,
   "tys": [
     {
@@ -1964,6 +1988,7 @@
     "self_calls::E"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 525,
   "tys": [
     {
@@ -2050,6 +2075,7 @@
     "self_calls::impl#8f0005fbb24d0ce972c999cde3c2c7e516e8fffff8073cfd000e22a7eddd3438"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 557,
   "tys": [
     {
@@ -2547,6 +2573,7 @@
     "self_calls::impl#8f0005fbb24d0ce972c999cde3c2c7e516e8fffff8073cfd000e22a7eddd3438"
   ],
   "file": 34,
+  "module": "self_calls",
   "node": 674,
   "tys": [
     {

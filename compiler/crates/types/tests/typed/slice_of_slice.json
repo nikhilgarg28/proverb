@@ -5,6 +5,7 @@
     "std::logical::List"
   ],
   "file": 34,
+  "module": "slice_of_slice",
   "node": 1,
   "tys": [
     {
@@ -225,6 +226,7 @@
     "slice_of_slice::sum2"
   ],
   "file": 34,
+  "module": "slice_of_slice",
   "node": 68,
   "tys": [
     {
@@ -423,6 +425,7 @@
     "slice_of_slice::middle"
   ],
   "file": 34,
+  "module": "slice_of_slice",
   "node": 138,
   "tys": [
     {
