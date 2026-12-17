@@ -233,7 +233,7 @@ cargo run -p proverb-driver -- emit-header <core.json> # approved public C inter
 BLESS=1 cargo test -p proverb-syntax            # re-record tests/ui/*.stderr; read the difference before committing it
 BLESS=1 cargo test -p proverb-resolve           # re-record tests/ui/*/errors.txt, names.txt and tests/litmus.txt; likewise
 BLESS=1 cargo test -p proverb-types             # re-record tests/ui/*/errors.txt, types.txt and tests/litmus.txt; likewise
-BLESS=1 cargo test -p proverb-elab              # re-record tests/ui/*/result.txt, core.json and tests/litmus.txt; likewise
+BLESS=1 cargo test -p proverb-driver --test elab_ui  # re-record tests/elab-ui/*/result.txt; likewise
 BLESS=1 cargo test -p proverb-testkit --test litmus_marks  # re-record what happens to each litmus error mark; likewise
 cargo xtask bench                 # time the core checker; --record --note "<what changed>" adds a line to perf/log.jsonl
 cargo xtask bench-backends --record # backend pipeline including C compilation/linking

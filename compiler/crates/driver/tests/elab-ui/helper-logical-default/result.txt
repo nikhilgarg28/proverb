@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: this logical default calls itself through helpers
+ --> app/main.prvb:2:42
+  |
+2 |     logic fn law(n: Nat) -> @(n === n) { helper<Self>(n) }
+  |                                          ^^^^^^^^^^^^^^^ here
+help: The following helpers need this same law: helper. Use an independently established law.
+

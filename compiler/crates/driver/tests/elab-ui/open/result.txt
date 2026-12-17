@@ -1,0 +1,8 @@
+exit: 1
+error[P0300]: the compiler does not support a call the compiler could not resolve to a function yet
+  --> app/main.prvb:15:32
+   |
+15 | fn bump(p: &mut Point) gives(@(final(p).x === p.x + 1 && final(p).y === p.y)) {
+   |                                ^^^^^^^^ here
+help: This is a limitation of the compiler, not an error in the program. Please report it with a small example.
+
