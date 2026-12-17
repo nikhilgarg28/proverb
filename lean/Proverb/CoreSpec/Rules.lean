@@ -388,10 +388,42 @@ def pointerParams (modes : List Mode) (types : List (CTy Tm LT)) :
     List (String × Mode × CTy Tm LT) :=
   (modes.zip types).mapIdx fun i e => (toString i, e.1, e.2)
 
+/-- The steps of a transport (`logic.transport`): each index that changes,
+in order, with its proof of `@(a === b)`. With `cast`, the snapshot's type
+moves with the indices, so the value is cast along each proof and kept as
+a defined variable; otherwise it is unchanged. -/
+inductive TransportSteps (from_ : CTy Tm LT) (dst : List Tm) (cast : Bool) :
+    List (Nat × Tm) → List Tm → Tm → State Tm LT → Tm → State Tm LT → Prop
+  | nil {now w S} : TransportSteps from_ dst cast [] now w S w S
+  | keep {i p rest now a b want w S w' S'} :
+      now[i]? = some a → dst[i]? = some b → K.eqAt S.logic a b = some want →
+      K.hasType S.logic p want → cast = false →
+      TransportSteps from_ dst cast rest (now.set i b) w S w' S' →
+      TransportSteps from_ dst cast ((i, p) :: rest) now w S w' S'
+  | cast {i p rest now a b want w v x S w' S'} :
+      now[i]? = some a → dst[i]? = some b → K.eqAt S.logic a b = some want →
+      K.hasType S.logic p want → cast = true →
+      K.cast S.logic a b p (fun z => K.snap (from_.withIndices (now.set i z))) w = some v →
+      K.hasType S.logic v (K.snap (from_.withIndices (now.set i b))) → S.fresh x →
+      TransportSteps from_ dst cast rest (now.set i b) (K.var x)
+        (S.addLogic [(x, K.defined (K.snap (from_.withIndices (now.set i b))) v)]) w' S' →
+      TransportSteps from_ dst cast ((i, p) :: rest) now w S w' S'
+
 /-- The right-hand side of `p := r`: its type, its value, and the state it
 leaves (`core.check.assign`). -/
 inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm LT → Prop
   | use {S S1 o T t} : OperandOk K D S o T t S1 → RValOk S (.use o) T t S1
+  /-- `logic.transport`: `o`'s type and `ty` are one type but for their
+  logical indices, and each index that differs takes the next proof. -/
+  | transport {S S1 S2 o T ty ps w v} {cast : Bool} :
+      OperandOk K D S o T w S1 →
+      (D.norm T).indicesOf.length = (D.norm ty).indicesOf.length →
+      (D.norm T).withIndices (D.norm ty).indicesOf = D.norm ty →
+      (changedIndices (D.norm T).indicesOf (D.norm ty).indicesOf).length = ps.length →
+      (cast = false ↔ K.conv S1.logic [] (K.snap (D.norm T)) (K.snap (D.norm ty))) →
+      TransportSteps K (D.norm T) (D.norm ty).indicesOf cast
+        ((changedIndices (D.norm T).indicesOf (D.norm ty).indicesOf).zip ps) (D.norm T).indicesOf w S1 v S2 →
+      RValOk S (.transport o ty ps) ty v S2
   /-- `core.check.call`, and `core.check.prim` for a primitive operation. A
   function implementing `Scope::enter` is called only by `enter`, and one
   implementing `Scope::exit` only by `exitCall`. Each place passed by
@@ -604,6 +636,7 @@ inductive ErasedRVal : RVal Tm LT → Prop
   | repeated {o n} : o.noStatic = true → ErasedRVal (.repeated o n)
   | len {p} : p.noStatic = true → ErasedRVal (.len p)
   | replace {p o} : p.noStatic = true → o.noStatic = true → ErasedRVal (.replace p o)
+  | transport {o T ps} : o.noStatic = true → ErasedRVal (.transport o T ps)
 
 /-- The body of an erased function (`fn.erase.body`, `core.check.erase`):
 every local erasable; no loop, `abort`, `enter`, accessor call, static or

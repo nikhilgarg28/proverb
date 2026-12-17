@@ -2063,6 +2063,54 @@ def permStructCases : List TraitCase :=
     keepCase "a parameter bounded Phantom at ()" (.tuple []) .unit "ok",
     keepCase "a parameter bounded Phantom at a runtime type" u8 (.int 1 8 false false) "types.class.phantom" ]
 
+/-- Transport by proved equality (`logic.transport`): `struct Tag<; i> { b:
+bool }`, `struct Dep<; i> { b: bool, f: i = i -> Nat }`, whose snapshot's
+type depends on its index, and `fn main<; a: Nat, b: Nat>(x: S<; from>;
+h: ha = hb) -> S<; to> { r := move x by (proofs) as S<; to>; return move r }`. -/
+def transportCases : List TraitCase :=
+  let nat := c "Nat"
+  let tag : StructDecl := { name := "Tag", indices := ["i"], fields := [("b", .bool)], plain := true }
+  let dep : StructDecl :=
+    { name := "Dep", indices := ["i"], plain := true,
+      fields := [("b", .bool), ("f", .logical (.ty (.pi (eq nat (.var "i") (.var "i")) nat)))] }
+  let at_ (s x : String) : Ty := .named s [] [.var x]
+  let case_ (s : String) (fromTo hab : String × String) (proofs : List KTm) (expect : String) : TraitCase :=
+    { name := s!"{s}: {fromTo.1} to {fromTo.2} with {hab.1} = {hab.2} and {proofs.length} proofs"
+      structs := [tag, dep], expect
+      sig := { generic := [("a", .ty nat), ("b", .ty nat)], params := [("x", .val, at_ s fromTo.1)],
+               needs := [{ name := "h", ty := .ty (eq nat (.var hab.1) (.var hab.2)) }],
+               ret := .owned (at_ s fromTo.2) }
+      body := .var "r" (at_ s fromTo.2)
+        (.assign (loc "r") (.transport (.move (loc "x")) (at_ s fromTo.2) proofs) (.ret (.move (loc "r")) [])) }
+  ["Tag", "Dep"].flatMap fun s =>
+    [ case_ s ("a", "b") ("a", "b") [.var "h"] "ok",
+      -- no proof for the index that changes
+      case_ s ("a", "b") ("a", "b") [] "logic.transport",
+      -- a proof of another equation
+      case_ s ("a", "b") ("b", "a") [.var "h"] "logic.transport",
+      -- a proof where nothing changes
+      case_ s ("a", "a") ("a", "b") [.var "h"] "logic.transport" ]
+
+/-- An erased function takes only Phantom values (`fn.erase.signature`,
+`types.class.phantom`): `#[attr(Erase)] fn ghost(x: U) -> U { x }` at a
+Phantom struct, a Phantom-bounded parameter, a struct with a runtime field
+and an unbounded parameter. -/
+def erasedPhantomCases : List TraitCase :=
+  let sTy : Ty := .named "S" [] []
+  let s (phantom : Bool) (fields : List (String × Ty)) : StructDecl :=
+    { name := "S", fields, plain := true, phantom }
+  let case_ (name : String) (U : Ty) (ps : List TyParam) (decl : StructDecl) (expect : String) : TraitCase :=
+    { name, structs := [decl], expect, sig := {}, body := .ret (.const .unit) []
+      fns := [("pair_get", pairGetSig),
+              ("ghost", { typeParams := ps, params := [("x", .val, U)], ret := .owned U, erased := true })]
+      bodies := [("pair_get", pairGetBody), ("ghost", .ret (.move (loc "x")) [])] }
+  [ case_ "a declared Phantom struct" sTy [] (s true [("_seal", .tuple [])]) "ok",
+    case_ "a Phantom-bounded parameter" (.param "T") [{ name := "T", phantom := true }]
+      (s false [("_seal", .tuple [])]) "ok",
+    case_ "a struct with a runtime field" sTy [] (s false [("n", u8)]) "fn.erase.signature",
+    case_ "an unbounded parameter" (.param "T") [{ name := "T" }] (s false [("_seal", .tuple [])])
+      "fn.erase.signature" ]
+
 /-- A `Drop` implementation's `drop` (`core.check.drop-def`):
 `struct Hold<T: Flag> { v: T }` with `impl<T: Flag> Drop for Hold<T>`,
 whose `drop` must take the type's own parameters with the bounds the
@@ -2962,6 +3010,8 @@ def programs (base : Program) : List (String × Program) :=
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
   permStructCases.map (fun t => (s!"permission structs, {t.name}", traitProgram P t)) ++
+  transportCases.map (fun t => (s!"transports, {t.name}", traitProgram P t)) ++
+  erasedPhantomCases.map (fun t => (s!"erased Phantom values, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
