@@ -108,7 +108,9 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
 
 - Whether `T: Logical` alone should be enough for a by-value parameter of a
   pure logic fn without `Copy`.
-- How a `const T *` parameter is written (pending owner decision).
+- Whether the `const` mark on a C pointer (D126, provisional) is confirmed.
+  Its grammar line (`type1`, chapter 30) and its litmus examples follow
+  in a design PR once the compiler on main parses the mark.
 - Which further architectures the target table should name; each needs its
   C ABI's `char` sign and `long` width.
 
@@ -134,7 +136,6 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
 |---|---|
 | `logic.if` | `litmus/logic-decide/proposition-condition.reject.prvb`, `litmus/logic-decide/decided-condition.accept.prvb` |
 | `logic.rewrite.compare` | `litmus/logic-rewrite/evaluated-source.accept.prvb`, `litmus/logic-rewrite/different-value.reject.prvb` |
-| `syntax.type` | `litmus/trust-import/const-mark-outside-import.reject.prvb` |
 | `core.check.trait` | `litmus/gen-assoc/copy-projection-used-twice.accept.prvb`, `litmus/gen-assoc/copy-item-not-copy.reject.prvb` |
 | `logic.decide` | `litmus/logic-decide/decided-condition.accept.prvb` |
 | `logic.fn.model` | `litmus/logic-fn-model/bare-runtime-parameter.reject.prvb`, `litmus/logic-fn-model/model-of-parameter.accept.prvb` |
@@ -142,7 +143,7 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
 | `logic.unreachable.logic` | Example rewritten with decide! (decision 1); `litmus/logic-unreachable/empty-arm.accept.prvb` |
 | `life.final` | `litmus/life-final/smaller-mut.accept.prvb` |
 | `trust.import.contract` | `litmus/trust-import/contract-assumed.accept.prvb` |
-| `trust.import.types` | `litmus/trust-import/c-type-name.accept.prvb`, `litmus/trust-import/fixed-width-for-c-name.reject.prvb`, `litmus/trust-import/const-mark-not-pointer.reject.prvb`, `litmus/trust-import/const-mark-outside-import.reject.prvb` |
+| `trust.import.types` | `litmus/trust-import/c-type-name.accept.prvb`, `litmus/trust-import/fixed-width-for-c-name.reject.prvb`; the const mark's examples land with the build PR (P0131 on a non-pointer type and outside an import block) |
 | `ops.pat.modes` | `litmus/ops-pat/borrowed-binding.accept.prvb`, `litmus/ops-pat/move-out-of-borrow.reject.prvb` |
 | `ops.pat.slice` | `litmus/ops-pat/slice-ends.accept.prvb`, `litmus/ops-pat/slice-unknown-index.reject.prvb` |
 | `gen.trait.contract.restate` | Example contract rewritten with decide! (decision 1); `litmus/range-loops/restated-concrete.accept.prvb` |
