@@ -1670,4 +1670,120 @@ theorem good_PA {e : Nat} (he : e < X.N) {k : Nat} (hs : stAt X A scr val e = .P
 
 end Steps2
 
+/-! ### Steps that read the head -/
+
+section Steps3
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+
+theorem start_cases (t : Nat) :
+    start scr t = .I0 ∨ start scr t = .PA 0 ∨ start scr t = .QH 0 ∨ start scr t = .done := by
+  unfold start; split
+  · exact Or.inl rfl
+  · rcases begin_cases (scr := scr) t 0 with h | h | h <;> simp [h]
+
+/-- A validating load reads a nonzero address. -/
+theorem ctl_QV_ne {t j k h : Nat} (hc : ctl X A scr val t j = .QV k h) : h ≠ 0 := by
+  match j, hc with
+  | 0, hc => rcases start_cases (scr := scr) t with h' | h' | h' | h' <;>
+      simp only [ctl] at hc <;> rw [h'] at hc <;> cases hc
+  | j + 1, hc =>
+    simp only [ctl] at hc
+    have h1 := inv_QV hc
+    match j, h1 with
+    | 0, h1 => rcases start_cases (scr := scr) t with h' | h' | h' | h' <;>
+        simp only [ctl] at h1 <;> rw [h'] at h1 <;> cases h1
+    | j + 1, h1 =>
+      simp only [ctl] at h1
+      have h2 := inv_QF h1
+      match j, h2 with
+      | 0, h2 => rcases start_cases (scr := scr) t with h' | h' | h' | h' <;>
+          simp only [ctl] at h2 <;> rw [h'] at h2 <;> cases h2
+      | j + 1, h2 => simp only [ctl] at h2; exact (inv_QC h2).2.2
+
+variable (G : TG X A scr val rf mo sc pl)
+include G
+
+/-- The writers of the head. -/
+theorem head_src {e w : Nat} (he : e < X.N) (hr : isRd (stAt X A scr val e) = true)
+    (hc : cellAt X A scr val e = some (0, 0)) (hw : rf e = some w) :
+    (stAt X A scr val w = .I0 ∨ (∃ k a h, stAt X A scr val w = .PC k a h ∧ val w = h) ∨
+      ∃ k h n, stAt X A scr val w = .QX k h n ∧ val w = h) ∧
+    val e = wvOf A (stAt X A scr val w) (val w) := by
+  obtain ⟨_, hcw, hww, hv⟩ := src_cell G he hr hw
+  refine ⟨?_, hv⟩
+  rw [hc] at hcw
+  unfold cellAt at hcw
+  cases hs : stAt X A scr val w <;> rw [hs] at hcw hww <;>
+    simp_all [accOf, headA, LA, hpA, nextA, isWr] <;> omega
+
+/-- The head message seen by a reader of it. -/
+theorem head_msg {e w : Nat} (he : e < X.N) (hr : isRd (stAt X A scr val e) = true)
+    (hc : cellAt X A scr val e = some (0, 0)) (hw : rf e = some w)
+    (hm : MI X A scr val rf (mainM X w) ((flow X A scr val rf).dep (mainM X w))) :
+    HeadOK X A (val e) ((flow X A scr val rf).dep (mainM X w)) w := by
+  obtain ⟨hk, hv⟩ := head_src G he hr hc hw
+  unfold mainM at hm
+  rw [MI_eq (NB X), if_pos rfl] at hm
+  rw [hv]
+  rcases hk with h | ⟨k, a, h', h, hh⟩ | ⟨k, h', n, h, hh⟩ <;> rw [h] at hm ⊢
+  · exact hm
+  · simp only [hh, ite_true] at hm; exact hm
+  · simp only [hh, ite_true] at hm; exact hm
+
+/-- What a head write lends: the address it wrote, if not null. -/
+theorem head_lend {e w : Nat} (he : e < X.N) (hr : isRd (stAt X A scr val e) = true)
+    (hc : cellAt X A scr val e = some (0, 0)) (hw : rf e = some w) :
+    lendOf (stAt X A scr val w) (val w) = if val e ≠ 0 then some (val e) else none := by
+  obtain ⟨hk, hv⟩ := head_src G he hr hc hw
+  rw [hv]
+  rcases hk with h | ⟨k, a, h', h, hh⟩ | ⟨k, h', n, h, hh⟩ <;> rw [h]
+  · simp [lendOf, wvOf]
+  · simp only [lendOf, wvOf, hh, true_and]; split <;> simp_all
+  · simp only [lendOf, wvOf, hh, true_and]; split <;> simp_all
+
+/-- A validating load that matched takes its keyed piece. -/
+theorem good_QVok {e : Nat} (he : e < X.N) {k h : Nat} (hs : stAt X A scr val e = .QV k h)
+    (hv : val e = h)
+    (hpre : HInv X A scr val rf (X.th e) (X.ix e) (Flow.pre X (flow X A scr val rf) e))
+    (hsrc : ∀ m ∈ wdOf X A scr val rf e,
+      MI X A scr val rf m ((flow X A scr val rf).dep m)) :
+    Good X A scr val rf e := by
+  have hp := hpre_st G hpre
+  rw [hs] at hp; simp only [HI] at hp
+  have hr : isRd (stAt X A scr val e) = true := by rw [hs]; rfl
+  have h0 : h ≠ 0 := ctl_QV_ne (X := X) (A := A) (scr := scr) (val := val) hs
+  obtain ⟨w, hw⟩ : ∃ w, rf e = some w := by
+    rcases G.rd e he hr with ⟨_, h'⟩ | ⟨w, hw, _⟩
+    · exact absurd (hv ▸ h') h0
+    · exact ⟨w, hw⟩
+  have hwd : wdOf X A scr val rf e = [keyM X w e] := by
+    unfold wdOf; rw [hs]; simp only [hv, ite_true, hw]
+  have hc : cellAt X A scr val e = some (0, 0) := by unfold cellAt; rw [hs]; rfl
+  have hl := head_lend G he hr hc hw
+  rw [if_pos (by rw [hv]; exact h0), hv] at hl
+  have hm := hsrc _ (by rw [hwd]; exact List.mem_singleton_self _)
+  unfold keyM at hm
+  have hjB : e < B X := by unfold B; omega
+  rw [MI_eq hjB, if_neg (Nat.ne_of_lt he), hl] at hm
+  obtain ⟨a1, a2, hu⟩ := hm
+  have hinp : ∀ b w' r, inp X A scr val rf e b w' r = (flow X A scr val rf).dep (keyM X w e) b w' r := by
+    intro b w' r; rw [inp_one G he hwd, hp b w' r]
+    cases ((flow X A scr val rf).dep (keyM X w e) b w' r) <;> rfl
+  have hk : ∀ b w r, keep X A scr val rf e b w r := by intro b w r; unfold keep; rw [hs]; trivial
+  refine good_keepall G he (by rw [hs]; rfl) hk (by rw [hs]; rfl) (fun d hd => ?_) ?_ ?_
+  · rw [MI_eq (NB X), if_pos rfl, hs]; exact hd
+  · apply perm_atomic G he; intro a ha; rw [hs] at ha; cases ha; simp [headA]
+  · rw [hs]; simp only [next, if_pos hv, HI]
+    have hid : X.id (X.th e) (X.ix e + 1 - 1) = e := by
+      rw [Nat.add_sub_cancel]; exact G.hX.id_th e he
+    rw [hid]
+    have hsrc' : src rf e = w := by unfold src; rw [hw]; rfl
+    rw [hsrc']
+    refine ⟨a1, a2, ?_, fun b w' r hb => ?_⟩
+    · obtain ⟨⟨v, hv'⟩, _⟩ := hu; exact ⟨v, by rw [hinp]; exact hv'⟩
+    · rw [hinp]; exact hu.2 b w' r hb
+
+end Steps3
+
 end Storage.TreiberHP
