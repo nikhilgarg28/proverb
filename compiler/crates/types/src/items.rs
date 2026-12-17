@@ -921,6 +921,13 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     pub file: FileId,
     pub generics: &'a [Generic],
     pub scoped_indices: Option<&'a FastMap<u32, (u32, ItemId)>>,
+    /// In a function's signature, the declarations of its parameters
+    /// lowered so far: one written as a logical type argument is
+    /// `ValueParam` (`types.param.index`).
+    pub value_params: Vec<u32>,
+    /// In a body, any other local written as a logical type argument is
+    /// `LocalTerm`.
+    pub body_locals: bool,
     pub self_ty: Option<Ty>,
     pub trait_context: Option<TraitApplication>,
     pub short_queries: Vec<(FileId, u32)>,
@@ -1390,6 +1397,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 file,
                 generics: &scope,
                 scoped_indices: None,
+                value_params: Vec::new(),
+                body_locals: false,
                 self_ty: self_param,
                 diags: &mut scratch,
                 aliases: self.aliases,
@@ -1562,6 +1571,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .position(|p| p.decl == decl && p.kind == GenericKind::Logical)
             {
                 return self.mk(Kind::Param(i as u32));
+            }
+            if let Some(i) = self.value_params.iter().position(|&p| p == decl) {
+                return self.mk(Kind::ValueParam(i as u32));
+            }
+            if self.body_locals && self.generics.iter().all(|p| p.decl != decl) {
+                return self.mk(Kind::LocalTerm(decl));
             }
         }
         self.unknown()
@@ -2338,6 +2353,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             file,
             generics: &generics,
             scoped_indices: None,
+            value_params: Vec::new(),
+            body_locals: false,
             self_ty: None,
             diags: &mut *self.diags,
             aliases: self.aliases,
@@ -2492,6 +2509,8 @@ pub(crate) fn index_parameters<S: Store>(
         file,
         generics: &[],
         scoped_indices: None,
+        value_params: Vec::new(),
+        body_locals: false,
         self_ty: None,
         diags: &mut scratch,
         aliases: lower.aliases,
@@ -3160,6 +3179,8 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
             file,
             generics: &[],
             scoped_indices: None,
+            value_params: Vec::new(),
+            body_locals: false,
             self_ty: None,
             diags: &mut sigs.diags,
             aliases: &sigs.aliases,
@@ -3395,6 +3416,8 @@ pub(crate) fn spec_struct(
         file,
         generics: &generics,
         scoped_indices: None,
+        value_params: Vec::new(),
+        body_locals: false,
         self_ty: Some(self_ty),
         diags: &mut diags,
         aliases: &sigs.aliases,
@@ -3451,6 +3474,8 @@ pub(crate) fn lower_in_file(reader: &Reader<'_>, sigs: &mut Sigs, file: FileId, 
         file,
         generics: &[],
         scoped_indices: None,
+        value_params: Vec::new(),
+        body_locals: false,
         self_ty: None,
         diags: &mut diags,
         aliases: &sigs.aliases,
@@ -3525,6 +3550,8 @@ fn collect_file(
             file,
             generics: &generics,
             scoped_indices: None,
+            value_params: Vec::new(),
+            body_locals: false,
             self_ty: Some(self_ty),
             diags: &mut sigs.diags,
             aliases,
@@ -3757,6 +3784,8 @@ fn collect_file(
             file: item.file,
             generics: &outer,
             scoped_indices: None,
+            value_params: Vec::new(),
+            body_locals: false,
             self_ty: Some(self_ty),
             diags: &mut sigs.diags,
             aliases,
@@ -3840,6 +3869,8 @@ fn collect_file(
             file: item.file,
             generics: &[],
             scoped_indices: None,
+            value_params: Vec::new(),
+            body_locals: false,
             self_ty: None,
             diags: &mut sigs.diags,
             aliases,
@@ -3875,6 +3906,8 @@ fn collect_file(
             file: item.file,
             generics: &[],
             scoped_indices: None,
+            value_params: Vec::new(),
+            body_locals: false,
             self_ty: None,
             diags: &mut sigs.diags,
             aliases,
@@ -4278,6 +4311,8 @@ fn implementation(
         file,
         generics: &generics,
         scoped_indices: None,
+        value_params: Vec::new(),
+        body_locals: false,
         self_ty: None,
         diags: &mut sigs.diags,
         aliases,
@@ -4525,6 +4560,8 @@ fn function(
         file,
         generics: binders,
         scoped_indices: None,
+        value_params: Vec::new(),
+        body_locals: false,
         self_ty,
         diags: &mut sigs.diags,
         aliases,
@@ -4572,6 +4609,9 @@ fn function(
                         Some(t) => lower.ty(t),
                         None => lower.interner.mk(Kind::Unknown),
                     };
+                    // later parameters and the result may take it as a
+                    // logical type argument (`types.param.index`)
+                    lower.value_params.push(pname.index());
                     params.push(ParamSig {
                         name: pname.text(text).to_string(),
                         decl: pname.index(),

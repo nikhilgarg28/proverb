@@ -814,6 +814,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
             ..FnResult::default()
         };
     }
+    fcx.bind_value_params();
     fcx.params(decl);
     fcx.signature(decl);
     fcx.signature_unfolds = fcx.unfolds.len();
@@ -832,7 +833,8 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     });
     if logic {
         fcx.definition_calls = Some(fcx.calls.len());
-        fcx.logical(|s| s.body(body, f.ret, why));
+        let ret = fcx.f.ret;
+        fcx.logical(|s| s.body(body, ret, why));
         fcx.unused_locals(decl);
         let mut result = fcx.finish();
         result.logical = result.body.take();
@@ -841,7 +843,8 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     if let Some(t) = exit_tail(body) {
         fcx.return_tails.push(t.index());
     }
-    fcx.body(body, f.ret, why);
+    let ret = fcx.f.ret;
+    fcx.body(body, ret, why);
     fcx.unused_locals(decl);
     fcx.finish()
 }
@@ -849,6 +852,33 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
 impl<'c, 'r> Fcx<'c, 'r> {
     /// A checker of code in the scope of `f`: its generics, bounds, `Self`
     /// and owner.
+    /// In the body, a parameter written as a logical type argument of
+    /// the signature is the parameter's local (`types.param.index`).
+    fn bind_value_params(&mut self) {
+        let values: Vec<Ty> = self
+            .f
+            .params
+            .iter()
+            .map(|p| p.decl)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|decl| self.mk(Kind::LocalTerm(decl)))
+            .collect();
+        let mut params = self.f.params.clone();
+        let mut changed = false;
+        for p in &mut params {
+            let t = self.tys.subst_values(p.ty, &values);
+            changed |= t != p.ty;
+            p.ty = t;
+        }
+        let ret = self.tys.subst_values(self.f.ret, &values);
+        if changed || ret != self.f.ret {
+            let f = self.f.to_mut();
+            f.params = params;
+            f.ret = ret;
+        }
+    }
+
     fn new(cx: &'c Cx<'r>, f: &'r FnSig) -> Self {
         let mut fcx = Fcx {
             cx,
@@ -1786,6 +1816,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .get(&decl)
                 .map_or_else(|| "a logical index".into(), |local| local.name.clone()),
             Kind::Numeral(n) => n.to_string(),
+            Kind::LocalTerm(decl) => self
+                .locals
+                .get(&decl)
+                .map_or_else(|| "a logical value".into(), |local| local.name.clone()),
+            Kind::ValueParam(_) => "a parameter".into(),
             Kind::Never => "!".to_string(),
             Kind::Var(i) => match self.vars[i as usize].kind {
                 VarKind::Int => "{integer}".to_string(),
@@ -2165,13 +2200,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 },
             );
         }
-        for p in &f.params {
+        for (i, p) in f.params.iter().enumerate() {
             let span = self.cx.reader.node(self.file, p.decl).span();
+            // its type with earlier parameters as their locals
+            let ty = self.f.params[i].ty;
             self.locals.insert(
                 p.decl,
                 Local {
                     name: p.name.clone(),
-                    ty: p.ty,
+                    ty,
                     mutable: p.mutable || p.mode == Mode::Mut,
                     mode: p.mode,
                     span,
@@ -4839,6 +4876,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             file: self.file,
             generics: &self.f.generics,
             scoped_indices: Some(&self.named_scope_keys),
+            value_params: Vec::new(),
+            body_locals: true,
             self_ty,
             trait_context: self
                 .f
@@ -5670,7 +5709,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::ReturnExpr => {
                 let f = self.sig;
                 let exp = Exp {
-                    ty: f.ret,
+                    ty: self.f.ret,
                     why: f.ret_span.map(|span| Why {
                         file: self.file,
                         span,
@@ -7688,8 +7727,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let span = self.cx.reader.node(f.file, tok).span();
             params.push(("self", mode, self_ty, span, f.file));
         }
+        // a parameter written as a logical type argument of a later one
+        // is its argument there (`types.param.index`)
+        let first = usize::from(receiver.is_none() && f.receiver.is_some());
+        let values = self.value_arguments(f, args.get(first..).unwrap_or_default());
         for p in &f.params {
             let ty = self.tys.subst(p.ty, &targs);
+            let ty = self.tys.subst_values(ty, &values);
             params.push((&p.name, p.mode, ty, p.span, f.file));
         }
         if args.len() != params.len() {
@@ -7730,7 +7774,59 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // `f(..) # (..)`: its contract arguments are checked against it
             self.calls.push((n.index(), fid, targs.clone()));
         }
-        self.tys.subst(f.ret, &targs)
+        let ret = self.tys.subst(f.ret, &targs);
+        self.tys.subst_values(ret, &values)
+    }
+
+    /// What each argument is as a logical type argument
+    /// (`types.param.index`): a numeral, a logical generic or a local in
+    /// scope; any other argument is left to inference. Empty when no
+    /// parameter is written as one.
+    fn value_arguments(&mut self, f: &FnSig, args: &[Node<'r>]) -> Vec<Ty> {
+        let used = |tys: &Types<'r>, t: Ty| Self::mentions_value_param(tys, t);
+        if !f.params.iter().any(|p| used(&self.tys, p.ty)) && !used(&self.tys, f.ret) {
+            return Vec::new();
+        }
+        (0..f.params.len())
+            .map(|i| match args.get(i) {
+                Some(&arg) => self.value_argument(arg),
+                None => self.unknown(),
+            })
+            .collect()
+    }
+
+    fn value_argument(&mut self, arg: Node<'r>) -> Ty {
+        let text = self.cx.reader.text(self.file);
+        if let Some(n) = crate::items::numeral_argument(text, arg) {
+            return self.mk(Kind::Numeral(n));
+        }
+        if let Some(decl) = index_binding(&self.cx.reader, self.file, arg) {
+            if let Some(i) = self
+                .f
+                .generics
+                .iter()
+                .position(|g| g.decl == decl && g.kind == GenericKind::Logical)
+            {
+                return self.mk(Kind::Param(i as u32));
+            }
+            if self.locals.contains_key(&decl) {
+                return self.mk(Kind::LocalTerm(decl));
+            }
+        }
+        self.fresh(VarKind::Any)
+    }
+
+    fn mentions_value_param(tys: &Types<'r>, t: Ty) -> bool {
+        match tys.kind(t) {
+            Kind::ValueParam(_) => true,
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+                tys.list(l).iter().any(|&t| Self::mentions_value_param(tys, t))
+            }
+            Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+                Self::mentions_value_param(tys, e)
+            }
+            _ => false,
+        }
     }
 
     fn record_input_indices(&mut self, n: Node<'r>, f: &FnSig, types: &[Ty]) {
@@ -9166,7 +9262,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .any(|b| interfaces.iter().any(|n| reader.is_lang(b.interface, n)))
             }
             // logical values are compared in the logic, not at run time
-            Kind::ScopedIndex(..) | Kind::LocalIndex(..) | Kind::Numeral(_) => false,
+            Kind::ScopedIndex(..)
+            | Kind::LocalIndex(..)
+            | Kind::Numeral(_)
+            | Kind::ValueParam(_)
+            | Kind::LocalTerm(_) => false,
             Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
             // function pointers are not compared (`fn.pointer.limits`)
             Kind::FnPtr(..) | Kind::Lent(..) => false,
