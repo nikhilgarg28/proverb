@@ -3209,4 +3209,100 @@ theorem good_RD {c : Nat} (hcN : c < X.N) {k x : Nat} (hs : stAt X A scr val c =
 
 end Free
 
+/-! ### Every event is justified -/
+
+section Main
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+  (G : TG X A scr val rf mo sc pl)
+include G
+
+theorem acc_pos : ∀ e a, e < X.N → X.acc e = some a → 0 < a.size := by
+  intro e a he ha
+  rw [G.acc e he] at ha
+  cases hs : stAt X A scr val e <;> rw [hs] at ha <;> simp [accOf, headA, LA, hpA, nextA] at ha <;>
+    subst ha <;> simp
+
+omit G in
+theorem init_rec : ∀ k, Lend.rec (big (List.range X.nt) (flow X A scr val rf).init) k = none := by
+  intro k
+  unfold Lend.rec
+  split
+  · unfold recv
+    rw [dif_neg]
+    rintro ⟨v, w, r, h⟩
+    have := init_slot (A := A) X.nt k.1 w r
+    simp only [flow] at h
+    rw [this] at h
+    split at h <;> cases h
+  · rfl
+
+/-- The plain read of `h.next` returns what its piece of `h` records. -/
+theorem qn_value {e : Nat} (he : e < X.N) {k h : Nat} (hs : stAt X A scr val e = .QN k h)
+    (hlow : ∀ x, x < X.N → X.rank x < X.rank e → Good X A scr val rf x)
+    (hpre : HInv X A scr val rf (X.th e) (X.ix e) (Flow.pre X (flow X A scr val rf) e))
+    (hval : Charter.valid (inp X A scr val rf e)) :
+    ∀ w r v, (Flow.pre X (flow X A scr val rf) e) h w r = U.one (some v) → val e = v := by
+  intro w r v hu
+  have hp := hpre_st G hpre
+  rw [hs] at hp; simp only [HI] at hp
+  obtain ⟨a1, _, ⟨⟨v', hu'⟩, _⟩⟩ := hp
+  have vpre : Charter.valid (Flow.pre X (flow X A scr val rf) e) := by
+    rw [inp_eq G he] at hval; exact valid_part _ _ hval
+  have ha : X.acc e = some (nextA h false) := by rw [G.acc e he, hs]; rfl
+  have pe : tperm (Flow.pre X (flow X A scr val rf) e) (nextA h false) :=
+    Or.inr ⟨rfl, a1, rfl, rfl, fun h' => absurd h' (by simp [nextA]), fun _ =>
+      ⟨_, _, by show Flow.pre X (flow X A scr val rf) e h _ _ ≠ U.none; rw [hu']; simp⟩⟩
+  obtain ⟨s_lt, s_w, s_val, s_rank, s_coh⟩ := G.plain e he k h hs
+  have hrec : Lend.rec (Flow.pre X (flow X A scr val rf) e) (cellOf (nextA h false)) = some v := by
+    show Lend.rec _ (h, 0) = some v
+    unfold Lend.rec; simp only [ite_true]
+    exact recv_of (vpre h) hu
+  exact value_read (P := P) (wv := wvP X A scr val) G.hX (flow_wf G) (fun x y k u hv hx => rec_agree x y k u hv hx)
+    (acc_pos G) init_rec val pl he ha rfl (fun x hx hr => (hlow x hx hr).1) pe s_lt s_w s_val s_rank s_coh hrec
+
+/-- Every event is justified, by induction along the rank order. -/
+theorem all_good : ∀ n e, X.rank e = n → e < X.N → Good X A scr val rf e := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+  intro e hr he
+  have hlow : ∀ x, x < X.N → X.rank x < X.rank e → Good X A scr val rf x :=
+    fun x hx hrx => ih _ (hr ▸ hrx) x rfl hx
+  have hX := G.hX
+  have hg : ∀ e', X.hb e' e → Good X A scr val rf e' :=
+    fun e' h => hlow e' (hb_dom hX h).1 (rank_hb hX h)
+  obtain ⟨hpre, hsrc, hval⟩ := ready_of G he hg
+  cases hs : stAt X A scr val e with
+  | I0 => exact good_simple G he (Or.inl hs) hpre
+  | IL => exact good_IL G he hs hpre
+  | done => exact good_simple G he (Or.inr (Or.inl hs)) hpre
+  | PA k => exact good_PA G he hs hpre hsrc
+  | PH k a => exact good_simple G he (Or.inr (Or.inr (Or.inl ⟨k, a, hs⟩))) hpre
+  | PW k a h => exact good_PWs G he hs hpre
+  | PC k a h =>
+    by_cases hv : val e = h
+    · exact good_PCok G he hs hv hpre hsrc hval
+    · exact good_simple G he (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨k, a, h, hs, hv⟩))))))))) hpre
+  | QH k => exact good_simple G he (Or.inr (Or.inr (Or.inr (Or.inl ⟨k, hs⟩)))) hpre
+  | QC k h => exact good_simple G he (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨k, h, hs⟩))))) hpre
+  | QF k h => exact good_simple G he (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨k, h, hs⟩)))))) hpre
+  | QV k h =>
+    by_cases hv : val e = h
+    · exact good_QVok G he hs hv hpre hsrc
+    · exact good_simple G he (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨k, h, hs, hv⟩)))))))))) hpre
+  | QN k h => exact good_QN G he hs hpre (qn_value G he hs hlow hpre hval)
+  | QX k h n =>
+    by_cases hv : val e = h
+    · exact good_QXok G he hs hv hpre hsrc hval
+    · exact good_simple G he (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨k, h, n, hs, hv⟩)))))))))) hpre
+  | QZ k h ok => exact good_QZ G he hs hpre
+  | RF k h => exact good_simple G he (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
+      (Or.inl ⟨k, h, hs⟩))))))) hpre
+  | RS k h u => exact good_simple G he (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
+      (Or.inl ⟨k, h, u, hs⟩)))))))) hpre
+  | RD k h => exact good_RD G he hs hg
+
+end Main
+
 end Storage.TreiberHP
