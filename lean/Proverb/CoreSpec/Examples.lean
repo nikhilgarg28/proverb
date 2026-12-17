@@ -306,6 +306,7 @@ example : FnChecks toy decls cellSig roundTrip := by
   apply Checks.unpack
   · exact PlaceOk.loc rfl
   · rfl
+  · exact fun h => h
   · side
   · exact ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩
   apply Checks.take
@@ -363,10 +364,10 @@ example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   unfold FnChecks packWithoutPut cellSig own at h
   replace h := h.2
   cases h with
-  | unpackNew hp _ _ _ _ =>
+  | unpackNew hp _ _ _ _ _ =>
     obtain ⟨_, _, hl⟩ := hp.loc_inv
     simp [State.lookup] at hl
-  | unpack hp hf _ hw h =>
+  | unpack hp hf _ _ hw h =>
   obtain ⟨rfl, _, hl⟩ := hp.loc_inv
   simp [State.lookup] at hl
   obtain ⟨rfl, rfl, rfl⟩ := hl
@@ -419,6 +420,7 @@ example : FnChecks toy decls pairSig takeApart := by
   apply Checks.destruct
   · exact PlaceOk.loc rfl
   · rfl
+  · exact fun h => h
   · trivial
   · exact ⟨"p", _, rfl, rfl, rfl⟩
   · side

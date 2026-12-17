@@ -112,6 +112,20 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {t.name}: {got}"
+  -- A Phantom type has no runtime representation (`erase.phantom`); a
+  -- struct not declared Phantom keeps its own, even with only unit fields.
+  let tokP (phantom : Bool) : Kernel.Program :=
+    { P with structs := P.structs ++ [{ name := "Tok", fields := [("_seal", .tuple [])], plain := true, phantom }] }
+  let tok : Kernel.Ty := .named "Tok" [] []
+  for (name, ok) in [
+      ("a Phantom struct erases", match Erase.rty (tokP true) tok with
+        | .ok .erased => true | _ => false),
+      ("a struct not declared Phantom keeps its type", match Erase.rty (tokP false) tok with
+        | .ok (.named "Tok" []) => true | _ => false),
+      ("a Phantom struct in a tuple erases", match Erase.rty (tokP true) (.tuple [tok, .bool]) with
+        | .ok (.tuple [.erased, .bool]) => true | _ => false)] do
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} erasure, {name}"
   for t in traitCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
@@ -119,7 +133,7 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} trait members, {t.name}: {got}"
-  for t in staticCases ++ primCases ++ joinCases ++ keepCases ++ dropCases ++ foreignCases ++ scopeCases ++ clearCases ++ consumeCases ++ copyCases ++ dropDefCases ++ listCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases do
+  for t in staticCases ++ primCases ++ joinCases ++ keepCases ++ dropCases ++ foreignCases ++ scopeCases ++ clearCases ++ consumeCases ++ copyCases ++ permStructCases ++ dropDefCases ++ listCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
@@ -239,7 +253,7 @@ def main : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 12
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 12
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.
@@ -347,4 +361,4 @@ def main : IO UInt32 := do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
   IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
-  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)
+  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)

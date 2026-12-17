@@ -58,6 +58,10 @@ structure Oracle (Tm LT : Type) where
   complete : CTy Tm LT → Bool
   erasable : CTy Tm LT → Bool
   root : LT → Bool
+  /-- `Decls.sealedFrom`. -/
+  sealedFrom : CTy Tm LT → Option String → Bool := fun _ _ => false
+  /-- `Decls.phantom`. -/
+  phantom : CTy Tm LT → Bool := fun _ => false
   /-- The holes (`none`) and current values (`some x`) a term or a type
   holds, by id (`elab.hole`). A checked program has none. -/
   holes : Tm → List (Nat × Option String) := fun _ => []
@@ -414,6 +418,8 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
   let σ ← indices K O L { types, params := typeParams } f.indices generic
   need ((typeParams.zip f.types).all fun e => e.1.bounds.all fun b => O.implements e.2 (K.substBound σ b))
     (err "core.check.trait" "a type argument does not meet its bound")
+  need ((typeParams.zip f.types).all fun e => !e.1.phantom || O.phantom e.2)
+    (err "types.class.phantom" "a type argument bounded Phantom has a runtime representation")
   pure σ
 
 def Operand.isMove : Operand Tm LT → Bool
@@ -976,7 +982,8 @@ def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
         | .stat _ => true
       opened := base.opened
       openParams := base.openParams
-      closedVars := base.closedVars }
+      closedVars := base.closedVars
+      module := base.module }
 
 /-! ## Trait values (chapter 25) -/
 
@@ -1045,6 +1052,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     pure (R, K.var r, S3.addLogic [(r, K.snap R)])
   | .struct ty rf lf => do
     let some fs := D.fieldsOf ty | throw (err "core.syntax.statements" "not a struct type")
+    need (!O.sealedFrom ty S.module) (err "perm.struct" "the struct is sealed: it is built only in its own module")
     need ((fs.filter fun e => !e.2.isLogical).map Prod.fst == rf.map Prod.fst)
       (err "core.syntax.statements" "the runtime fields given are not the struct's")
     need ((fs.filter fun e => e.2.isLogical).map Prod.fst == lf.map Prod.fst)
@@ -1421,6 +1429,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .unpack p s => do
     let (rp, T, c) ← place K D O S p
     let some fs := D.fieldsOf T | throw (err "core.check.unpack" "not a struct")
+    need (!O.sealedFrom T S.module) (err "perm.struct" "the struct is sealed: its fields are opened only in its own module")
     need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")
     match c with
     | .whole t =>
@@ -1437,6 +1446,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.destruct" "the place is not whole")
     let some fs := D.fieldsOf T | throw (err "core.check.destruct" "not a struct")
+    need (!O.sealedFrom T S.module) (err "perm.struct" "the struct is sealed: its fields are opened only in its own module")
     need (O.destructible T) (err "core.check.destruct" "the fields may not be taken apart here")
     need (match rp.root with
         | .loc x => (S.lookup x).any fun l => l.access == .owned
@@ -1856,6 +1866,7 @@ def entryState (sig : FnSig Tm LT) : State Tm LT :=
       openParams := (sig.typeParams.map TyParam.name ++ sig.generic.map Prod.fst).filter
         (· ∉ sig.closed)
       closedVars := sig.closed
+      module := sig.module
       perms := sig.needs.filterMap fun q =>
         if q.perm then
           some (q.name, { ty := q.ty, snap := K.var q.name

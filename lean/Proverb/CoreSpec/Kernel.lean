@@ -1023,6 +1023,9 @@ structure EnumDecl where
   /-- A union (`types.union`): its tag is logical, so it has no `case`
   (`core.check.select`) and holds no tag at run time. -/
   union : Bool := false
+  /-- Declared `Phantom` (`types.class.phantom`): at most one variant, whose
+  payloads are Phantom (`types.class.phantom`). -/
+  phantom : Bool := false
 
 /-- A struct's own model (`types.logical.model.replace`): its model type,
 a term over the logical variables of the struct's type parameters (each
@@ -1060,6 +1063,13 @@ structure StructDecl where
   /-- Its own model, from its `Model` implementation, which replaces the
   structural one wherever the struct is modeled. -/
   own : Option OwnModel := none
+  /-- Declared `Phantom` (`types.class.phantom`): every field is Phantom
+  (`types.class.phantom`), so its values erase (`erase.phantom`). -/
+  phantom : Bool := false
+  /-- Sealed by a private field (RFC 0080 `perm.struct`): the path of the
+  module that declares it. Code outside that module and its descendants
+  neither builds it nor opens its fields (`perm.struct`). -/
+  sealed : Option String := none
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
 its initializer is a constant. A string literal is a static of type `str`
@@ -2552,14 +2562,62 @@ functions with bodies. -/
 def Program.sigs (P : Program) : List (String × FnSig KTm KTy) :=
   P.fns ++ P.trusted ++ P.records.flatMap PermRecord.fns ++ P.erasedFns.map fun e => (e.1, e.2.1)
 
-/-- A value of the type exists only in checking (`fn.erase.body`). -/
+/-- A Phantom type (`types.class.phantom`): `()`, a
+logical type or a proof, `!`, a tuple or array of Phantom types, a type
+parameter bounded `Phantom`, or a struct or enum declared `Phantom` whose
+fields or payloads, at its arguments, are Phantom (an enum with at most one
+variant, and no union). Its values have no runtime representation
+(`erase.phantom`). `fuel` only bounds a malformed program, as in
+`isPlainF`. -/
+def isPhantomF (P : Program) : Nat → Ty → Bool
+  | 0, _ => false
+  | n + 1, t =>
+    match normTy P t with
+    | .never | .logical _ => true
+    | .tuple ts => ts.all (isPhantomF P n)
+    | .array e _ => isPhantomF P n e
+    | .param x => (P.scope.find? (·.name == x)).any (·.phantom)
+    | .named nm args _ =>
+      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+      | some d, _ =>
+        let σ := (d.typeParams.map (·.name)).zip args
+        d.phantom && d.fields.all fun f => isPhantomF P n (f.2.subst σ id id)
+      | none, some d =>
+        let σ := (d.typeParams.map (·.name)).zip args
+        d.phantom && !d.union && d.variants.length ≤ 1 &&
+          d.variants.all fun v => v.2.all fun u => isPhantomF P n (u.subst σ id id)
+      | none, none => false
+    | _ => false
+
+def isPhantom (P : Program) (t : Ty) : Bool := isPhantomF P 64 t
+
+/-- The module path `m` is `p` or a descendant of it: `p` followed by
+`::` and more segments (`mod.vis.default`). -/
+def withinModule (p : String) : Option String → Bool
+  | some m => m == p || m.startsWith (p ++ "::")
+  | none => false
+
+/-- `Decls.sealedFrom`: the struct type is sealed and `m` is outside the
+module that declares it (`perm.struct`). -/
+def isSealedFrom (P : Program) (t : Ty) (m : Option String) : Bool :=
+  match normTy P t with
+  | .named nm _ _ =>
+    (P.structs.find? (·.name == nm)).any fun d =>
+      match d.sealed with
+      | some p => !withinModule p m
+      | none => false
+  | _ => false
+
+/-- A value of the type exists only in checking (`fn.erase.body`): a
+Phantom type, or a struct whose fields all are. -/
 partial def isErasable (P : Program) : Ty → Bool
   | .logical _ | .tuple [] => true
-  | .named n _ _ =>
+  | t@(.named n _ _) =>
+    isPhantom P t ||
     match P.structs.find? (·.name == n) with
     | some d => d.fields.all fun f => isErasable P f.2
     | none => false
-  | _ => false
+  | t => isPhantom P t
 
 def isRoot (_ : Program) : KTy → Bool
   | .root _ => true
@@ -2757,6 +2815,8 @@ def decls (P : Program) : Decls KTm KTy where
   complete _ := True
   erasable T := isErasable P T = true
   root A := isRoot P A = true
+  sealedFrom T m := isSealedFrom P T m = true
+  phantom T := isPhantom P T = true
 
 def oracle (P : Program) : Oracle KTm KTy where
   hasType L t A := accepted (check P L t A)
@@ -2774,6 +2834,8 @@ def oracle (P : Program) : Oracle KTm KTy where
   complete _ := true
   erasable := isErasable P
   root := isRoot P
+  sealedFrom := isSealedFrom P
+  phantom := isPhantom P
   holes := KTm.holes
   holesTy := KTy.holes
   fill σ t := t.fill σ
@@ -3359,6 +3421,16 @@ def Program.check (P : Program) : Chk Unit := do
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then
       throw { decl := d.name, rule := "core.check.copy", detail := "a type declared Copy has cleanup" }
+  -- A type declared Phantom has only Phantom fields or payloads, at its own
+  -- type parameters, and an enum at most one variant (`types.class.phantom`).
+  for d in P.structs do
+    if d.phantom && !d.fields.all (isPhantom { P with scope := d.typeParams } ·.2) then
+      throw { decl := d.name, rule := "types.class.phantom", detail := "a field of a type declared Phantom has a runtime representation" }
+  for d in P.enums do
+    if d.phantom && (d.union || d.variants.length > 1) then
+      throw { decl := d.name, rule := "types.class.phantom", detail := "an enum declared Phantom has more than one variant" }
+    if d.phantom && !d.variants.all (·.2.all (isPhantom { P with scope := d.typeParams } ·)) then
+      throw { decl := d.name, rule := "types.class.phantom", detail := "a payload of a type declared Phantom has a runtime representation" }
   for d in P.enums do
     if d.linear && d.plain then
       throw { decl := d.name, rule := "core.check.drop-def", detail := "a linear enum cannot be plain" }

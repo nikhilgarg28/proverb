@@ -339,6 +339,9 @@ structure TyParam (Tm LT : Type) where
   /-- Bounded `Copy` (`types.param.copy`): its values may be copied
   (`core.check.generic`). -/
   copy : Bool := false
+  /-- Bounded `Phantom` (`types.class.phantom`): its values have no runtime
+  representation (`types.class.phantom`, `erase.phantom`). -/
+  phantom : Bool := false
 
 /-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
 owned result, or the places an accessor yields, each with its mode. `& T` is
@@ -437,6 +440,10 @@ structure FnSig (Tm LT : Type) where
   cAbi : Bool := false
   /-- The `drop` of a `Drop` implementation (`core.check.drop-def`). -/
   dropDef : Bool := false
+  /-- The path of the module that declares the function, its segments
+  joined by `::` (`perm.struct`). `none` is a function outside every
+  module, which opens no sealed struct. -/
+  module : Option String := none
   /-- Marked `#[attr(Erase)]` (`fn.erase`, RFC 0023): checked by
   `core.check.erase`, and its calls are removed at run time. -/
   erased : Bool := false
