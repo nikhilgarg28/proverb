@@ -2921,6 +2921,56 @@ theorem reader_sees {c k x ip n : Nat} (hcN : c < X.N) (hs : stAt X A scr val c 
   · rw [hrf] at hw'; cases hw'
     exact hpw
 
+
+/-- The freeing thread's own later validating load reads the pop or a
+    later head write (read coherence). -/
+theorem self_sees {c k x ip n : Nat} (hcN : c < X.N) (hip : ip < X.ix c)
+    (hqx : ctl X A scr val (X.th c) ip = .QX k x n) (hpv : val (X.id (X.th c) ip) = x)
+    {r0 w0 k' : Nat} (hr0N : r0 < X.N) (hrs : stAt X A scr val r0 = .QV k' x)
+    (hrf : rf r0 = some w0) (hth : X.th r0 = X.th c) (hlt : X.ix c < X.ix r0) :
+    w0 = X.id (X.th c) ip ∨ mo (X.id (X.th c) ip) w0 := by
+  have hX := G.hX
+  have hT := hX.th_lt c hcN
+  have hl : ip < X.len (X.th c) := by have := hX.ix_lt c hcN; omega
+  have pN := hX.id_lt _ _ hT hl
+  have pth := hX.th_id _ _ hT hl
+  have pix := hX.ix_id _ _ hT hl
+  have pst : stAt X A scr val (X.id (X.th c) ip) = .QX k x n := by
+    unfold stAt; rw [pth, pix]; exact hqx
+  have hpr : X.hb (X.id (X.th c) ip) r0 :=
+    Relation.TransGen.single ⟨pN, hr0N, Or.inl ⟨by rw [pth, hth], by rw [pix]; omega⟩⟩
+  have hrd : isRd (stAt X A scr val r0) = true := by rw [hrs]; rfl
+  obtain ⟨w0N, wcell, wwr, _⟩ := src_cell G hr0N hrd hrf
+  by_cases heq : w0 = X.id (X.th c) ip
+  · exact Or.inl heq
+  · right
+    have awp : AW X A scr val (X.id (X.th c) ip) := ⟨pN, by rw [pst]; simp [isWr, hpv]⟩
+    have aww : AW X A scr val w0 := ⟨w0N, wwr⟩
+    have cp : cellAt X A scr val (X.id (X.th c) ip) = cellAt X A scr val w0 := by
+      rw [wcell]; unfold cellAt; rw [pst, hrs]; rfl
+    rcases G.mo_total _ _ awp aww cp (Ne.symm heq) with h | h
+    · exact h
+    · exact (G.coh r0 w0 _ hr0N hrf h hpr).elim
+
+/-- A load of the head that read `x ≠ 0` read a push of `x` or a pop that
+    left `x` on top. -/
+theorem writer_of {r w x : Nat} (hrN : r < X.N) (hrd : isRd (stAt X A scr val r) = true)
+    (hc : cellAt X A scr val r = some (0, 0)) (hrf : rf r = some w) (hv : val r = x) (hx : x ≠ 0) :
+    (∃ k' a h', stAt X A scr val w = .PC k' a h' ∧ val w = h' ∧ a = x) ∨
+    (∃ k' h' n', stAt X A scr val w = .QX k' h' n' ∧ val w = h' ∧ n' = x) := by
+  obtain ⟨hk, hval⟩ := head_src G hrN hrd hc hrf
+  rcases hk with h | ⟨k', a, h', h, hh⟩ | ⟨k', h', n', h, hh⟩
+  · rw [h] at hval; exact absurd (hv ▸ hval) hx
+  · rw [h] at hval; exact Or.inl ⟨k', a, h', h, hh, by rw [← hv, hval]; rfl⟩
+  · rw [h] at hval; exact Or.inr ⟨k', h', n', h, hh, by rw [← hv, hval]; rfl⟩
+
+/-- A validating load of a nonzero address read some head write. -/
+theorem qv_src {r k h : Nat} (hrN : r < X.N) (hrs : stAt X A scr val r = .QV k h) (hv : val r = h)
+    (h0 : h ≠ 0) : ∃ w, rf r = some w := by
+  rcases G.rd r hrN (by rw [hrs]; rfl) with ⟨_, h'⟩ | ⟨w, hw, _⟩
+  · exact absurd (hv ▸ h') h0
+  · exact ⟨w, hw⟩
+
 end Free
 
 end Storage.TreiberHP
