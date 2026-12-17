@@ -255,6 +255,7 @@ A type is:
 type        = type1 (`->` type)?                       -- a logic function's type
 type1       = path-type | `!`
             | `&` `mut`? type1
+            | `const` path-type                     -- trust.import.types
             | `@` proposition                          -- syntax.type.proof
             | `[` type `]` | `[` type `;` expr `]`
             | `(` list(type) `)`

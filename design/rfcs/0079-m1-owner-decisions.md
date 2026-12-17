@@ -81,6 +81,11 @@ Otherwise a rewrite whose `t` is not already evaluated, such as
 `identity(0 + 1)` or a `let`-bound name, would silently never match
 (owner decision, 12-16).
 
+In an import block, `const` marks a pointer to a `const` value, one
+pointer level at a time (`const Ptr<c_char>` is `const char *`). It only
+changes the C spelling the header check compares; it adds no type
+(provisional, 12-17, register D126).
+
 ## Interactions
 
 - `logic.match.refine` is unchanged: a `match` on a logical value still
@@ -122,8 +127,6 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
   (`final!` of a `RefMut` in a postcondition) or
   `litmus/ops-pat/slice-ends.accept.prvb` (a slice pattern on a slice); both
   are recorded as Chapter 13 gaps there.
-- A `const T *` parameter has no spelling yet; a separate owner decision is
-  pending.
 
 ## Rules
 

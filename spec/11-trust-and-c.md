@@ -86,6 +86,13 @@ C compiler agrees with the target on both. `c_void` there is a type with no valu
 The header check compares a prototype with C's own type compatibility, and
 spells a type written with one of these names as C does: `c_long` is
 `long`, so it matches a header that says `long`, while `i64` is `int64_t`.
+In an import block, `const` before a pointer type marks a pointer to a
+`const` value: `const Ptr<c_char>` is C's `const char *`. Each pointer is
+marked on its own: `const Ptr<Ptr<c_char>>` is `char *const *` and
+`Ptr<const Ptr<c_char>>` is `const char **`. The mark is part of the
+declaration's C spelling, which the header check compares; it adds no
+type, and Proverb code sees a plain `Ptr<T>`. It is an error outside an
+import block and before any type but `Ptr`.
 
 r[trust.import.out]
 A parameter through which a C function returns a value is a pointer, with a
