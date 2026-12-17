@@ -1130,8 +1130,10 @@ impl<'a> Emit<'a> {
             let token = tree.node(token);
             // An explicit receiver other than Self needs a witness for
             // its Deref target (fn.method.receiver). No such evidence is
-            // passed to typed emission yet.
-            if f.written_receiver.is_some() && Some(self_ty) != f.self_ty {
+            // passed to typed emission yet. A logic fn's receiver is a
+            // typed logical parameter, `self: Snap<Self>`, with no Deref
+            // (`logic.fn.signature`).
+            if !f.logic && f.written_receiver.is_some() && Some(self_ty) != f.self_ty {
                 return unsupported(token, "a receiver whose Deref target must be checked");
             }
             let ty = self.ty(token, self_ty)?;
