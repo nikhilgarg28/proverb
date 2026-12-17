@@ -2971,6 +2971,151 @@ theorem qv_src {r k h : Nat} (hrN : r < X.N) (hrs : stAt X A scr val r = .QV k h
   · exact absurd (hv ▸ h') h0
   · exact ⟨w, hw⟩
 
+
+omit G in
+theorem join_ne_left {x y : St} {a w r : Nat} (h : x a w r ≠ U.none) : Charter.join x y a w r ≠ U.none := by
+  rw [join_apply]; cases hx : x a w r <;> cases hy : y a w r <;> simp_all [U.join]
+
+omit G in
+theorem join_ne_right {x y : St} {a w r : Nat} (h : y a w r ≠ U.none) : Charter.join x y a w r ≠ U.none := by
+  rw [Charter.comm]; exact join_ne_left h
+
+omit G in
+theorem big_ne_of_mem {α : Type} {l : List α} {g : α → St} {i : α} (hi : i ∈ l) {a w r : Nat}
+    (h : g i a w r ≠ U.none) : big l g a w r ≠ U.none := by
+  induction l with
+  | nil => simp at hi
+  | cons j l ih =>
+    rw [big_cons]
+    rcases List.mem_cons.1 hi with rfl | hi'
+    · exact join_ne_left h
+    · exact join_ne_right (ih hi')
+
+/-- Completeness: when a free runs, every piece of the node is in its
+    hands: its own, the allocator's, or in a message it collects. -/
+theorem complete {c k x : Nat} (hcN : c < X.N) (hs : stAt X A scr val c = .RD k x)
+    (hg : ∀ e, X.hb e c → Good X A scr val rf e) (w0 r0 : Nat) :
+    inp X A scr val rf c x w0 r0 ≠ U.none := by
+  intro hn
+  obtain ⟨hpre, _, _⟩ := ready_of G hcN hg
+  have hp := hpre_st G hpre; rw [hs] at hp; simp only [HI] at hp
+  obtain ⟨hx1, hxA, _, hown⟩ := hp
+  have hX := G.hX
+  have hT := hX.th_lt c hcN
+  have hnt : 1 ≤ X.nt := by omega
+  have hcRD : ctl X A scr val (X.th c) (X.ix c) = .RD k x := hs
+  obtain ⟨ip, n, hipJ, hqx, hpv, hrec⟩ := recl_back (X.ix c) (Or.inr (Or.inr (Or.inr hcRD)))
+  obtain ⟨hJ1, hfc, hscan⟩ := scan_of_RD hcRD hnt
+  have hip : ip + X.nt + 1 < X.ix c := by
+    apply Nat.lt_of_not_le; intro hle
+    by_cases h1 : ip = X.ix c - X.nt - 1
+    · rw [h1, hfc] at hqx; cases hqx
+    · have e1 : ip = X.ix c - X.nt + (ip - (X.ix c - X.nt)) := by omega
+      have hu : ip - (X.ix c - X.nt) < X.nt := by omega
+      rw [e1, (hscan _ hu).1] at hqx; cases hqx
+  have inp_pre : Flow.pre X (flow X A scr val rf) c x w0 r0 ≠ U.none → False := fun h =>
+    (by rw [inp_eq G hcN]; exact join_ne_left h : inp X A scr val rf c x w0 r0 ≠ U.none) hn
+  have inp_wd : ∀ m ∈ wdOf X A scr val rf c, (flow X A scr val rf).dep m x w0 r0 ≠ U.none → False :=
+    fun m hm h => (by rw [inp_eq G hcN]; exact join_ne_right (big_ne_of_mem hm h) :
+      inp X A scr val rf c x w0 r0 ≠ U.none) hn
+  obtain ⟨C, hC, cin, fr, _⟩ := below_cut X hX c c hcN hcN
+  have fe := fr (hb_irrefl hX c)
+  have inC : ∀ e, inCut X C e → X.hb e c := fun e he => by
+    rcases ((cin e he.1).mp he).2 with h | h <;> exact h
+  have toC : ∀ e, e < X.N → X.hb e c → inCut X C e := fun e heN h => (cin e heN).mpr ⟨heN, Or.inl h⟩
+  have hgC : ∀ e, inCut X C e → Good X A scr val rf e := fun e he => hg e (inC e he)
+  have V := cut_valid hX (flow_wf G) _ C rfl hC (fun e he => (hgC e he).1.1)
+  have holdT : hold X (flow X A scr val rf) C (X.th c) = Flow.pre X (flow X A scr val rf) c := by
+    simp only [hold, Flow.pre, fe]
+  have ownT : hold X (flow X A scr val rf) C (X.th c) x X.N 0 ≠ U.none := by rw [holdT]; exact hown
+  have fin : ∀ w1, X.hb w1 c →
+      ((∃ k' a h', stAt X A scr val w1 = .PC k' a h' ∧ val w1 = h' ∧ a = x) ∨
+        (∃ k' h' n', stAt X A scr val w1 = .QX k' h' n' ∧ val w1 = h' ∧ n' = x)) →
+      (w1 = X.id (X.th c) ip ∨ mo (X.id (X.th c) ip) w1) → False := fun w1 hw1 hwr hpw =>
+    no_rewrite G hcN hx1 hg hipJ hqx hpv hrec (hb_dom hX hw1).1 hw1 hwr hpw
+  have qvRd : ∀ r k' h', stAt X A scr val r = .QV k' h' → isRd (stAt X A scr val r) = true :=
+    fun r k' h' h => by rw [h]; rfl
+  have qvCell : ∀ r k' h', stAt X A scr val r = .QV k' h' → cellAt X A scr val r = some (0, 0) :=
+    fun r k' h' h => by unfold cellAt; rw [h]; rfl
+  rcases located G hC (fun e he => (hgC e he).1.1) hx1 hxA hnt (w := w0) (r := r0) with
+    ⟨t, ht, hh⟩ | ⟨m, hm, ha⟩
+  · -- a thread holds it
+    by_cases htT : t = X.th c
+    · subst htT; rw [holdT] at hh; exact inp_pre hh
+    · rcases HI_slot (hold_HI G hC hgC ht) hx1 hxA hh with h1 | ⟨i, k', hi1, hi2, hqv, hvv, hw0, hr0⟩
+      · exact sep_hold V ht hT htT h1 ownT
+      · have hlen : i < X.len t := by have := hC.le t; omega
+        have r1N := hX.id_lt t i ht hlen
+        have r1th := hX.th_id t i ht hlen
+        have r1ix := hX.ix_id t i ht hlen
+        have hrs : stAt X A scr val (X.id t i) = .QV k' x := by unfold stAt; rw [r1th, r1ix]; exact hqv
+        obtain ⟨w1, hw1⟩ := qv_src G r1N hrs hvv (by omega)
+        have r1c : X.hb (X.id t i) c := inC _ ⟨r1N, by rw [r1th, r1ix]; exact hi1⟩
+        have hw1c : X.hb w1 c := Relation.TransGen.trans (src_hb G r1N (qvRd _ _ _ hrs) hw1) r1c
+        have hafter : ∀ e, e < X.N → X.th e = X.th (X.id t i) → X.ix (X.id t i) + 3 ≤ X.ix e →
+            ¬ X.hb e c := fun e heN he1 he2 hbe => by
+          have := (toC e heN hbe).2; rw [he1, r1th] at this; rw [r1ix] at he2; omega
+        have := reader_sees G hcN hs hnt hip hqx hpv r1N hrs hvv hw1 (by rw [r1th]; exact htT) hafter
+        exact fin w1 hw1c (writer_of G r1N (qvRd _ _ _ hrs) (qvCell _ _ _ hrs) hw1 hvv (by omega)) this
+  · -- a message in transit carries it
+    unfold active at ha
+    split at ha
+    · rename_i hact
+      obtain ⟨hmsrc, hnw⟩ := hact
+      have hmc : X.hb (m / B X) c := inC _ hmsrc
+      have hmi : MI X A scr val rf m ((flow X A scr val rf).dep m) := by
+        have := (hg _ hmc).2.2 (m % B X) (Nat.mod_lt _ (by unfold B; omega))
+        rwa [← msg_eq] at this
+      rcases MI_slot hmsrc.1 hX hmi ha with h1 | ⟨hf, hk⟩
+      · exact sep_active V hT hm ownT (by unfold active; rw [if_pos ⟨hmsrc, hnw⟩]; exact h1)
+      · have hnot : ∀ e, e < X.N → X.hb e c → m ∉ wdOf X A scr val rf e :=
+          fun e heN hbe hme => hnw ⟨e, toC e heN hbe, hme⟩
+        by_cases htk : taken X A scr val rf m
+        · obtain ⟨hlt, ⟨k', h', hqs, hqv⟩, hrf⟩ := htk
+          rcases hk with ⟨hN, _, _⟩ | ⟨_, hw0, hr0⟩
+          · omega
+          · -- a validating load took it: it has not returned it before the free
+            have r0N : m % B X < X.N := hlt
+            have hl := head_lend G r0N (qvRd _ _ _ hqs) (qvCell _ _ _ hqs) hrf
+            have hlx : lendOf (stAt X A scr val (m / B X)) (val (m / B X)) = some x := by
+              rcases hf with ⟨_, h2⟩ | ⟨h2, _⟩
+              · exact h2
+              · omega
+            rw [hlx] at hl
+            have hvx : val (m % B X) = x := by
+              split at hl
+              · cases hl; rfl
+              · cases hl
+            have hhx : h' = x := by rw [← hqv, hvx]
+            subst hhx
+            have notC : ¬ inCut X C (m % B X) := by
+              intro hin
+              apply hnw
+              refine ⟨m % B X, hin, ?_⟩
+              show m ∈ wdOf X A scr val rf (m % B X)
+              unfold wdOf; rw [hqs]; simp only [hvx, ite_true, hrf]
+              unfold keyM; rw [← msg_eq]; exact List.mem_singleton_self _
+            by_cases hth : X.th (m % B X) = X.th c
+            · have hlt' : X.ix c < X.ix (m % B X) := by
+                have h1 : ¬ X.ix (m % B X) < C (X.th c) := fun h' => notC ⟨r0N, by rw [hth]; exact h'⟩
+                rw [fe] at h1
+                rcases Nat.lt_or_ge (X.ix c) (X.ix (m % B X)) with h2 | h2
+                · exact h2
+                · exfalso
+                  have : m % B X = c := by
+                    rw [← hX.id_th _ r0N, ← hX.id_th c hcN, hth, show X.ix (m % B X) = X.ix c by omega]
+                  rw [this, hs] at hqs; cases hqs
+              exact fin _ hmc (writer_of G r0N (qvRd _ _ _ hqs) (qvCell _ _ _ hqs) hrf hvx (by omega))
+                (self_sees G hcN (by omega) hqx hpv r0N hqs hrf hth hlt')
+            · have hafter : ∀ e, e < X.N → X.th e = X.th (m % B X) → X.ix (m % B X) + 3 ≤ X.ix e →
+                  ¬ X.hb e c := fun e heN he1 he2 hbe => by
+                have := (toC e heN hbe).2
+                exact notC ⟨r0N, by rw [← he1]; omega⟩
+              exact fin _ hmc (writer_of G r0N (qvRd _ _ _ hqs) (qvCell _ _ _ hqs) hrf hvx (by omega))
+                (reader_sees G hcN hs hnt hip hqx hpv r0N hqs hvx hrf hth hafter)
+        · exact inp_wd m (collected G hs hm hmc hnot hf htk) ha
+    · exact ha rfl
+
 end Free
 
 end Storage.TreiberHP
