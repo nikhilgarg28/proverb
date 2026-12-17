@@ -1,0 +1,10 @@
+exit: 1
+error[P0312]: cannot prove `a + b < pow2(32)`
+ --> app/main.prvb:9:31
+  |
+9 | fn bump(p: &mut Pair) { p.x = p.x + 1; }
+  |                               ^^^^^^^ here
+  |
+  = the facts in scope do not imply it; state the step with `by` or as a named fact
+help: Here `a` and `b` are the left and right operands. Pass a proof of this proposition with `by`.
+
