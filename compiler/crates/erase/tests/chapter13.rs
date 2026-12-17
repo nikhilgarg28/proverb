@@ -1174,3 +1174,125 @@ fn direct_publication_leaves_the_linker_as_sole_owner_until_a_reader_pins_it() {
     // Even a byte-identical revert cannot bridge an unobserved patch.
     assert_eq!(skipped.publish(&revert, 1).unwrap().0.retained_checks, 0);
 }
+
+/// `erase.phantom`: a struct declared `Phantom` has no runtime
+/// representation, so building, returning and passing one costs nothing.
+#[test]
+fn phantom_values_erase_to_nothing() {
+    use proverb_erase::chapter13::{Specialization, erase_with};
+    let p = serde_json::json!({"named": {"name": "P", "args": [], "indices": []}});
+    let u32_ty = serde_json::json!({"int": {"width": 32, "signed": false}});
+    let t = serde_json::json!({"param": {"name": "T"}});
+    let sig_of =
+        |tps: serde_json::Value, params: serde_json::Value, ret: &serde_json::Value, erased| {
+            serde_json::json!({
+                "typeParams": tps, "generic": [], "params": params, "needs": [],
+                "ret": {"owned": {"ty": ret}}, "result": "result", "gives": [],
+                "scopeEnter": false, "scopeExit": false, "cAbi": false, "dropDef": false,
+                "erased": erased,
+            })
+        };
+    let sig = |params, ret: &serde_json::Value| sig_of(serde_json::json!([]), params, ret, false);
+    let phantom_t = serde_json::json!([{"name": "T", "bounds": [], "phantom": true}]);
+    let call_at = |f: &str, types: serde_json::Value, args: serde_json::Value| {
+        serde_json::json!({"call": {"f": {"callee": {"fn": {"g": f}}, "types": types, "indices": []},
+                           "args": args, "largs": [], "binds": [], "apart": []}})
+    };
+    let call = |f: &str, args| call_at(f, serde_json::json!([]), args);
+    let ret = |x: &str| serde_json::json!({"ret": {"o": {"move": {"p": {"loc": {"x": x}}}}, "gives": []}});
+    let assign =
+        |x: &str, ty: &serde_json::Value, r: serde_json::Value, rest: serde_json::Value| {
+            serde_json::json!({"var": {"x": x, "ty": ty, "rest": {"assign": {
+            "p": {"loc": {"x": x}}, "r": r, "rest": rest}}}})
+        };
+    let moved = |x: &str| serde_json::json!([{"val": {"o": {"move": {"p": {"loc": {"x": x}}}}}}]);
+    let unit = serde_json::json!([["_seal", {"const": {"c": "unit"}}]]);
+    let make = assign(
+        "r",
+        &p,
+        serde_json::json!({"struct": {"ty": p, "fields": unit, "logical": []}}),
+        ret("r"),
+    );
+    // q := make(); q1 := ghost(q); q2 := keep::<P>(q1); n := take(q2)
+    let main = assign(
+        "q",
+        &p,
+        call("make", serde_json::json!([])),
+        assign(
+            "q1",
+            &p,
+            call("ghost", moved("q")),
+            assign(
+                "q2",
+                &p,
+                call_at("keep", serde_json::json!([p]), moved("q1")),
+                assign(
+                    "n",
+                    &u32_ty,
+                    call("take", moved("q2")),
+                    serde_json::json!({"ret": {"o": {"copy": {"p": {"loc": {"x": "n"}}}}, "gives": []}}),
+                ),
+            ),
+        ),
+    );
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
+        "records": [], "trusted": [], "erasedFns": [],
+        "structs": [{"name": "P", "typeParams": [], "indices": [],
+                     "fields": [["_seal", {"tuple": {"elems": []}}]], "plain": true,
+                     "phantom": true}],
+        "fns": [
+            ["make", sig(serde_json::json!([]), &p)],
+            ["take", sig(serde_json::json!([["x", ["val", p]]]), &u32_ty)],
+            ["main", sig(serde_json::json!([]), &u32_ty)],
+            // an erased function, and a generic one over a Phantom parameter
+            ["ghost", sig_of(serde_json::json!([]), serde_json::json!([["x", ["val", p]]]), &p, true)],
+            ["keep", sig_of(phantom_t, serde_json::json!([["x", ["val", t]]]), &t, false)],
+        ],
+        "bodies": [
+            ["make", make],
+            ["take", {"ret": {"o": {"const": {"c": {"int": {"value": "7", "width": 32, "signed": false}}}}, "gives": []}}],
+            ["main", main],
+            ["ghost", ret("x")],
+            ["keep", ret("x")],
+        ],
+    });
+    let mut st = c::new_store();
+    let program: Program = c::terms::with_store(&mut st, || serde_json::from_value(json)).unwrap();
+    let program = program.after(c::prelude());
+    let checked = Checked13::new(&mut st, &program).unwrap();
+    for policy in [
+        Specialization::AlwaysSpecialize,
+        Specialization::AlwaysShare,
+    ] {
+        let ir = erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1).unwrap();
+        proverb_codegen::verify(&ir, 1).unwrap();
+        let f = |name: &str| ir.functions.iter().find(|f| f.name == name).unwrap();
+        assert!(
+            f("make").params.is_empty() && f("make").locals.is_empty(),
+            "{policy:?}"
+        );
+        assert!(f("take").params.is_empty(), "{policy:?}");
+        // `fn.erase`: an erased function is not compiled and its call is gone
+        assert!(ir.functions.iter().all(|f| f.name != "ghost"), "{policy:?}");
+        // main calls make, keep and take: three calls, not four
+        let calls = f("main")
+            .statements
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s,
+                    proverb_erase::Stmt::Assign(_, proverb_erase::Value::Call(..))
+                )
+            })
+            .count();
+        assert_eq!(calls, 3, "{policy:?}");
+        assert!(
+            f("make")
+                .statements
+                .iter()
+                .any(|s| matches!(s, proverb_erase::Stmt::Return(proverb_erase::Operand::Unit))),
+            "{policy:?}"
+        );
+    }
+}

@@ -84,6 +84,19 @@ instance {Tm : Type} [FromJson Tm] : FromJson (Listed Tm) where
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
   Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
 
+/-- A type parameter not bounded `Phantom` is written without the field,
+so programs that do not use Phantom keep their form. -/
+instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyParam Tm L) where
+  toJson q := match instToJsonTyParam.toJson q with
+    | .obj kvs => .obj (if q.phantom then kvs else kvs.erase "phantom")
+    | j => j
+
+instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (TyParam Tm L) where
+  fromJson? j := match j with
+    | .obj kvs => instFromJsonTyParam.fromJson?
+        (.obj (if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)))
+    | _ => instFromJsonTyParam.fromJson? j
+
 /-- A signature with no `Closed` parameter is written without the field,
 so programs that do not use trait values keep their form. -/
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (FnSig Tm L) where
@@ -94,6 +107,9 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (FnSig
     let j := match j, s.scopeEnter with
       | .obj kvs, none => Lean.Json.obj (kvs.insert "scopeEnter" (.bool false))
       | j, _ => j
+    let j := match j, s.module with
+      | .obj kvs, none => Lean.Json.obj (kvs.erase "module")
+      | j, _ => j
     match j, s.held with
     | .obj kvs, [] => .obj (kvs.erase "held")
     | j, _ => j
@@ -103,6 +119,7 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
     | .obj kvs =>
       let kvs := if kvs.contains "closed" then kvs else kvs.insert "closed" (.arr #[])
       let kvs := if kvs.contains "held" then kvs else kvs.insert "held" (.arr #[])
+      let kvs := if kvs.contains "module" then kvs else kvs.insert "module" .null
       let kvs := match kvs.get? "scopeEnter" with
         | some (.bool false) => kvs.insert "scopeEnter" .null
         | _ => kvs
@@ -235,13 +252,19 @@ instance (priority := high) : FromJson TraitDecl where
 
 instance (priority := high) : ToJson StructDecl where
   toJson s := match instToJsonStructDecl.toJson s with
-    | .obj kvs => .obj (if s.cAbi then kvs else kvs.erase "cAbi")
+    | .obj kvs =>
+      let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
+      let kvs := if s.phantom then kvs else kvs.erase "phantom"
+      .obj (if s.sealed.isSome then kvs else kvs.erase "sealed")
     | j => j
 
 instance (priority := high) : FromJson StructDecl where
   fromJson? j := match j with
-    | .obj kvs => instFromJsonStructDecl.fromJson?
-        (.obj (if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)))
+    | .obj kvs =>
+      let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
+      let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
+      instFromJsonStructDecl.fromJson?
+        (.obj (if kvs.contains "sealed" then kvs else kvs.insert "sealed" .null))
     | _ => instFromJsonStructDecl.fromJson? j
 
 
@@ -252,7 +275,8 @@ instance : ToJson EnumDecl where
     ("variants", toJson d.variants), ("plain", toJson d.plain), ("copy", toJson d.copy),
     ("drop", toJson d.drop), ("model", toJson d.model)] ++
     (if d.linear then [("linear", toJson true)] else []) ++
-    (if d.union then [("union", toJson true)] else []))
+    (if d.union then [("union", toJson true)] else []) ++
+    (if d.phantom then [("phantom", toJson true)] else []))
 
 instance : FromJson EnumDecl where
   fromJson? j := do
@@ -268,7 +292,8 @@ instance : FromJson EnumDecl where
              drop := ← opt "drop" none
              model := ← opt "model" none
              linear := ← opt "linear" false
-             union := ← opt "union" false }
+             union := ← opt "union" false
+             phantom := ← opt "phantom" false }
 deriving instance ToJson, FromJson for BoundDecl
 
 /-- A program without the kernel's environment. -/

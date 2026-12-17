@@ -590,6 +590,10 @@ impl<'a> Emit<'a> {
             path,
             paths: self.paths,
             file: file.0,
+            module: {
+                let world = &self.resolved.world;
+                world.module(world.file(file).module).path.join("::")
+            },
             node: t::NodeId(node),
             tys: self.tys,
             terms: self.terms,
@@ -683,6 +687,15 @@ impl<'a> Emit<'a> {
 
     fn index_expr(&mut self, at: Node<'_>, part: Ty) -> R<t::Expr> {
         let decl = match self.view.kind(part) {
+            Kind::Numeral(n) => {
+                let ty = self.intern(t::Ty::Nat);
+                return Ok(t::Expr {
+                    node: t::NodeId(at.index()),
+                    ty,
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Lit(t::Lit::Int(n.to_string())),
+                });
+            }
             Kind::Param(i) => {
                 self.generics
                     .get(i as usize)
@@ -719,6 +732,7 @@ impl<'a> Emit<'a> {
                 Kind::Nat => t::Ty::Nat,
                 Kind::LogicInt => t::Ty::IntLogic,
                 Kind::Prop => t::Ty::Prop,
+                Kind::Numeral(_) => return unsupported(at, "a numeral where a type is expected"),
                 Kind::Proof => {
                     return unsupported(
                         at,
@@ -766,13 +780,14 @@ impl<'a> Emit<'a> {
                 Kind::Slice(elem) => t::Ty::Slice(self.ty_in(at, elem, args)?),
                 Kind::Adt(item, l) => {
                     let parts = self.view.list(l).to_vec();
-                    // an opaque logical parameter's argument is an index term,
-                    // outside type identity (`types.logical.opaque`)
+                    // a logical parameter's argument is an index term,
+                    // outside type identity (`types.logical.opaque`,
+                    // `types.param.index`)
                     let opaque: Vec<bool> = match self.sigs.adts.get(&item) {
                         Some(adt) if adt.generics.len() == parts.len() => adt
                             .generics
                             .iter()
-                            .map(|g| g.kind == GenericKind::Logical && g.opaque_index.is_some())
+                            .map(|g| g.kind == GenericKind::Logical)
                             .collect(),
                         _ => vec![false; parts.len()],
                     };
@@ -1270,6 +1285,7 @@ impl<'a> Emit<'a> {
                 // a logic fn with a permission in its signature is an
                 // erased action (`logic.fn.kinds`)
                 erased: f.logic && f.step(),
+                erase: f.erase,
                 c_abi: decl.child(K::Extern).is_some(),
             },
             unwritten: self
@@ -1764,6 +1780,14 @@ impl<'a> Emit<'a> {
                 .filter(|arg| arg.kind() != K::Hole)
             {
                 logical.push(self.index_term(arg)?);
+                continue;
+            }
+            // an argument checking fixed from the call's types: a logical
+            // parameter in scope or a numeral (`types.param.index`)
+            if let Some(&a) = call.arguments.get(i)
+                && let Ok(known) = self.index_expr(n, a)
+            {
+                logical.push(known);
                 continue;
             }
             logical.push(t::Expr {
@@ -3497,6 +3521,34 @@ impl<'a> Emit<'a> {
         let (Some(e), Some(p)) = (parts.next(), parts.next()) else {
             return unsupported(n, "`by` with a missing part");
         };
+        // a value that is no operation is moved to a type with equal
+        // logical arguments (`logic.transport`)
+        let through = {
+            let mut t = e;
+            while t.kind() == K::ParenExpr
+                && let Some(inner) = t.children().find(|c| !c.is_token())
+            {
+                t = inner;
+            }
+            t
+        };
+        if !crate::check::operation(through) {
+            let value = self.value(e)?;
+            let written = if p.kind() == K::TupleExpr {
+                p.children().filter(|c| !c.is_token()).collect()
+            } else {
+                vec![p]
+            };
+            let was = std::mem::replace(&mut self.logic, true);
+            let proofs: R<Vec<t::Expr>> = written.into_iter().map(|h| self.term(h)).collect();
+            self.logic = was;
+            let ty = self.expr_ty(n)?;
+            let kind = t::ExprKind::Transport {
+                value: Box::new(value),
+                proofs: proofs?,
+            };
+            return Ok(self.node_expr(n, ty, kind));
+        }
         let mut target = self.expr(e)?;
         if p.kind() == K::Hole {
             return Ok(target);
@@ -5523,7 +5575,7 @@ pub fn emit_perm(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDe
         });
     }
     let reader = crate::items::Reader::new(resolved);
-    let linear = crate::items::declared_class(&reader, item).1;
+    let linear = crate::items::declared_class(&reader, item).not_discard;
     let kind = t::DeclKind::Perm(t::PermDecl {
         type_params: vec![],
         indices,
@@ -5600,9 +5652,10 @@ pub fn emit_adt(
         adt.file,
     );
     let path = e.path(item_path(resolved, item));
-    // its opaque indices (`types.logical.opaque`): locals first, which the
-    // field types may name
-    let mut indices = e.opaque_indices(decl, &adt.generics)?;
+    // its logical parameters, opaque keys (`types.logical.opaque`) and
+    // others (`types.param.index`): locals first, which the field types
+    // may name
+    let mut indices = e.logical_indices(decl, &adt.generics, &adt.logical_tys)?;
     for index in &adt.indices {
         let token = file.parsed.tree.node(index.decl);
         let ty = e.ty(token, index.ty)?;
@@ -5616,7 +5669,7 @@ pub fn emit_adt(
     }
     // each parameter with the bounds whose receiver it is (`Asset<C:
     // Charter>`); a bound on another type has no place in a type's tree
-    let (type_params, wheres) = e.type_params(decl, &adt.generics, &adt.bounds, false)?;
+    let (type_params, wheres) = e.type_params(decl, &adt.generics, &adt.bounds, true)?;
     if !wheres.is_empty() {
         return unsupported(decl, "a type whose `where` bounds are on other types");
     }
@@ -5686,6 +5739,8 @@ pub fn emit_adt(
                 linear: adt.not_discard,
                 drops: implements_drop(sigs, adt.item),
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
+                phantom: adt.phantom,
+                sealed: sealed_scope(resolved, adt),
             })
         }
         crate::items::AdtKind::Enum | crate::items::AdtKind::Union => {
@@ -5710,10 +5765,34 @@ pub fn emit_adt(
                 drops: implements_drop(sigs, adt.item),
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
                 union: adt.kind == crate::items::AdtKind::Union,
+                phantom: adt.phantom,
             })
         }
     };
     Ok(e.finish(path, adt.file, it.node, kind))
+}
+
+/// The module whose code sees every field of a struct, when some field is
+/// not visible everywhere (`mod.vis`): the narrowest reach among its
+/// fields, as a module path; the package's root module for a field
+/// visible in its package. A field with no visibility is visible in its
+/// module here: the core checks modules, and the file rule stays with
+/// type checking (`perm.struct`).
+fn sealed_scope(resolved: &Resolved, adt: &crate::items::AdtSig) -> Option<String> {
+    use proverb_resolve::Vis;
+    let world = &resolved.world;
+    let path = &world.module(world.file(adt.file).module).path;
+    let depth = adt
+        .fields
+        .iter()
+        .filter_map(|f| match f.vis {
+            Vis::Public => None,
+            Vis::File | Vis::Module => Some(path.len()),
+            Vis::Ancestor(up) => Some(path.len().saturating_sub(up)),
+            Vis::Package => Some(path.len().min(1)),
+        })
+        .max()?;
+    Some(path[..depth.min(path.len())].join("::"))
 }
 
 /// Whether a declaration implements `Drop`.

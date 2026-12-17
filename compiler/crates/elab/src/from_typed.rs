@@ -441,6 +441,7 @@ pub fn drop_sig() -> c::FnSig {
             bounds: vec![],
             maybe_linear: false,
             copy: false,
+            phantom: false,
         }],
         generic: vec![],
         params: vec![(
@@ -462,6 +463,7 @@ pub fn drop_sig() -> c::FnSig {
         intrinsic: Some(c::Intrinsic::Drop),
         closed: vec![],
         held: vec![],
+        module: None,
     }
 }
 
@@ -1804,13 +1806,9 @@ fn elaborate_with_reads(
         }
         t::DeclKind::Enum(e) if e.logical => Ok(Elaborated::Inductive(tys.inductive(&name)?)),
         t::DeclKind::Struct(s) => {
-            // an index is opaque (`types.logical.opaque`): Core keys the
-            // struct's type by it, outside its fields' values
-            if s.indices.iter().any(|i| !i.opaque)
-                && !(s.linear && s.fields.iter().any(|f| tys.is_permission(f.ty)))
-            {
-                return unsupported(d.node, "a struct with indices");
-            }
+            // an index keys the struct's type, outside its fields' values:
+            // an opaque key (`types.logical.opaque`) or a logical parameter
+            // of any logical type (`types.param.index`)
             // Indices and logical siblings denote their terms directly.
             // Runtime siblings stand for snapshots in the declaration
             // scope (core.check.unpack), including in permission indices.
@@ -1850,6 +1848,8 @@ fn elaborate_with_reads(
                 copy: s.copy,
                 fields,
                 drop: s.drop.map(|f| d.path_of(f).to_string()),
+                phantom: s.phantom,
+                sealed: s.sealed.clone(),
             }))
         }
         t::DeclKind::Enum(e) => {
@@ -1875,6 +1875,7 @@ fn elaborate_with_reads(
                 copy: e.copy,
                 drop: e.drop.map(|f| d.path_of(f).to_string()),
                 union: e.union,
+                phantom: e.phantom,
             }))
         }
         t::DeclKind::Trait(tr) => {
@@ -3346,6 +3347,7 @@ fn intrinsic_sig(
         intrinsic: Some(i),
         closed: vec![],
         held: vec![],
+        module: None,
     };
     c::check::intrinsic_ok(i, &sig).then_some((name, sig))
 }
@@ -3944,6 +3946,7 @@ impl Types<'_> {
                     bounds,
                     maybe_linear: p.maybe_linear,
                     copy: p.copy,
+                    phantom: false,
                 })
             })
             .collect()
@@ -4401,6 +4404,7 @@ impl Types<'_> {
                 intrinsic: None,
                 closed: vec![],
                 held: vec![],
+                module: None,
             },
         })
     }
@@ -4626,10 +4630,11 @@ impl Types<'_> {
             scope_exit: false,
             c_abi: f.attrs.c_abi,
             drop_def: false,
-            erased: f.attrs.erased,
+            erased: f.attrs.erased || f.attrs.erase,
             intrinsic,
             closed: vec![],
             held,
+            module: (!self.d.module.is_empty()).then(|| self.d.module.clone()),
         };
         // A runtime call assigns its owned slot to a place. Logical
         // results must instead be bound by the call (core.syntax.functions).
@@ -6280,6 +6285,47 @@ impl<'a> Body<'a> {
     }
 
     /// [`Self::logic_term`], interned.
+    /// `value by (h, ..)` (`logic.transport`): `value`, moved, at the
+    /// type checking gave the expression, each proof a term (a hole is
+    /// found where Core pairs it with a differing argument). A proof whose
+    /// written proposition is not an equality is P0267.
+    fn transport(&mut self, e: &t::Expr, value: &t::Expr, proofs: &[t::Expr]) -> R<c::RVal> {
+        for p in proofs {
+            if let t::Ty::Proof(prop) = self.tys.d.ty(p.ty)
+                && !matches!(
+                    &self.tys.d.term(*prop).kind,
+                    t::ExprKind::Hole
+                        | t::ExprKind::LogicOp {
+                            op: t::LogicOp::Eq | t::LogicOp::StrictEq,
+                            ..
+                        }
+                )
+            {
+                return Err(Unsupported {
+                    node: p.node,
+                    construct: "a transport by a proof of no equality".into(),
+                    internal: false,
+                    file: None,
+                    diagnostic: Some(SourceError {
+                        file: self.tys.d.file,
+                        code: crate::codes::NOT_AN_EQUALITY.0,
+                        message: SourceMessage::Plain(
+                            "`by` moves a value to a type with equal logical arguments, and this proof does not prove an equality",
+                        ),
+                        help: "give a proof of `a == b` for each argument that changes".into(),
+                    }),
+                });
+            }
+        }
+        let ty = self.ty(e)?;
+        let o = self.operand_before(value, false)?;
+        let proofs = proofs
+            .iter()
+            .map(|p| self.logic_id(p))
+            .collect::<R<Vec<_>>>()?;
+        Ok(c::RVal::Transport { o, ty, proofs })
+    }
+
     fn logic_id(&mut self, e: &t::Expr) -> R<c::Tm> {
         let t = self.logic_term(e)?;
         Ok(self.id(&t))
@@ -10985,6 +11031,7 @@ impl<'a> Body<'a> {
                 };
                 self.prim_call(prim, std::slice::from_ref(&**value), proof.as_ref())?
             }
+            K::Transport { value, proofs } => self.transport(e, value, proofs)?,
             K::CallPtr { f, args } => c::RVal::CallPtr {
                 o: self.operand_before(f, args.iter().any(t::Expr::may_emit))?,
                 args: self.args(args)?,

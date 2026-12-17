@@ -271,9 +271,14 @@ def anchored : P Bool := do
   return ((← at_ "ColonColon") && (← nth 1) == "Ident")
     || ((← at_ "SelfLower") && (← nth 1) == "ColonColon")
 
+/-- `const` before a pointer type in a C import block (`trust.import.types`):
+a mark on the path type that follows; name resolution says where it may stand. -/
+def atConstMark : P Bool := do
+  return (← at_ "Const") && ["Ident", "SelfUpper", "ColonColon"].contains (← nth 1)
+
 def atTypeStart : P Bool := do
   return (← atAny ["Ident", "SelfUpper", "Bang", "Amp", "At", "LBracket", "LParen", "Fn",
-      "Extern", "Pipe", "Lt"]) || (← anchored)
+      "Extern", "Pipe", "Lt"]) || (← anchored) || (← atConstMark)
 
 def atTypeElement : P Bool := return (← atTypeStart) || (← atAttribute)
 
@@ -1122,6 +1127,8 @@ partial def tyNoArrow : P Nat := do
     | "ColonColon" | "SelfLower" =>
       if ← anchored then pathTypeHere; pure "PathType" else expected
     | "Ident" | "SelfUpper" => pathTypeHere; pure "PathType"
+    | "Const" =>
+      if ← atConstMark then bump; pathTypeHere; pure "PathType" else expected
     | _ => expected
   close m kind
 

@@ -58,6 +58,12 @@ structure Oracle (Tm LT : Type) where
   complete : CTy Tm LT → Bool
   erasable : CTy Tm LT → Bool
   root : LT → Bool
+  /-- `Decls.sealedFrom`. -/
+  sealedFrom : CTy Tm LT → Option String → Bool := fun _ _ => false
+  /-- `Decls.phantom`. -/
+  phantom : CTy Tm LT → Bool := fun _ => false
+  /-- `Decls.norm`. -/
+  norm : CTy Tm LT → CTy Tm LT := id
   /-- The holes (`none`) and current values (`some x`) a term or a type
   holds, by id (`elab.hole`). A checked program has none. -/
   holes : Tm → List (Nat × Option String) := fun _ => []
@@ -414,6 +420,8 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
   let σ ← indices K O L { types, params := typeParams } f.indices generic
   need ((typeParams.zip f.types).all fun e => e.1.bounds.all fun b => O.implements e.2 (K.substBound σ b))
     (err "core.check.trait" "a type argument does not meet its bound")
+  need ((typeParams.zip f.types).all fun e => !e.1.phantom || O.phantom e.2)
+    (err "types.class.phantom" "a type argument bounded Phantom has a runtime representation")
   pure σ
 
 def Operand.isMove : Operand Tm LT → Bool
@@ -976,7 +984,8 @@ def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
         | .stat _ => true
       opened := base.opened
       openParams := base.openParams
-      closedVars := base.closedVars }
+      closedVars := base.closedVars
+      module := base.module }
 
 /-! ## Trait values (chapter 25) -/
 
@@ -998,6 +1007,33 @@ def logicWitnessOk (S : State Tm LT) (t : Tm) : Bool :=
   (S.opened.any fun e => t == K.var e.1) || (openNames S).all fun x => !K.occursTm x t
 
 /-! ## Right-hand sides -/
+
+/-- The steps of a transport (`logic.transport`): for each index that
+changes, in order, with its proof, the proof is checked at
+`@(a === b)`; when the snapshot's type moves with the indices, the value
+is cast along it and kept as a defined variable. -/
+def transportSteps (from_ : CTy Tm LT) (dst : List Tm) (same : Bool) :
+    List (Nat × Tm) → List Tm → Tm → State Tm LT → M Tm LT (Tm × State Tm LT)
+  | [], _, w, S => pure (w, S)
+  | (i, p) :: rest, now, w, S => do
+    let (some a, some b) := (now[i]?, dst[i]?)
+      | throw (err "logic.transport" "a logical argument is missing")
+    let some want := K.eqAt S.logic a b
+      | throw (err "logic.transport" "a logical argument does not check")
+    let h ← termHere K O S p want
+    need (O.hasType S.logic h want)
+      (err "logic.transport" "a proof does not prove its logical arguments equal")
+    let next := now.set i b
+    if same then transportSteps from_ dst same rest next w S
+    else
+      let motive := fun z => K.snap (from_.withIndices (now.set i z))
+      let some v := K.cast S.logic a b h motive w
+        | throw (err "logic.transport" "the value is not cast along the proof")
+      let atB := motive b
+      need (O.hasType S.logic v atB)
+        (err "logic.transport" "the value cast along the proof does not check")
+      let x ← fresh S
+      transportSteps from_ dst same rest next (K.var x) (S.addLogic [(x, K.defined atB v)])
 
 /-- `RValOk`. -/
 def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm LT)
@@ -1045,6 +1081,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     pure (R, K.var r, S3.addLogic [(r, K.snap R)])
   | .struct ty rf lf => do
     let some fs := D.fieldsOf ty | throw (err "core.syntax.statements" "not a struct type")
+    need (!O.sealedFrom ty S.module) (err "perm.struct" "the struct is sealed: it is built only in its own module")
     need ((fs.filter fun e => !e.2.isLogical).map Prod.fst == rf.map Prod.fst)
       (err "core.syntax.statements" "the runtime fields given are not the struct's")
     need ((fs.filter fun e => e.2.isLogical).map Prod.fst == lf.map Prod.fst)
@@ -1079,6 +1116,18 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
   | .tuple os => do
     let (Ts, ts, S1) ← operands K D O S os
     pure (.tuple Ts, K.tuple (.tuple Ts) ts, S1)
+  | .transport o ty proofs => do
+    let (T, w, S1) ← operand K D O S o
+    let src := (O.norm T).indicesOf
+    let dst := (O.norm ty).indicesOf
+    need (src.length == dst.length && (O.norm T).withIndices dst == O.norm ty)
+      (err "logic.transport" "the types differ in more than their logical arguments")
+    let changed := changedIndices src dst
+    need (changed.length == proofs.length)
+      (err "logic.transport" s!"{changed.length} logical arguments change, and {proofs.length} proofs are given")
+    let from_ := O.norm T
+    let same := O.conv S1.logic [] (K.snap from_) (K.snap (O.norm ty))
+    transportSteps K O from_ dst same (changed.zip proofs) src w S1 >>= fun (v, S2) => pure (ty, v, S2)
   | .array U os => do
     let (Ts, ts, S1) ← operands K D O S os
     need (Ts.all fun T => O.convTy S.logic [] T U) (err "core.syntax.statements" "an element has another type")
@@ -1421,6 +1470,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .unpack p s => do
     let (rp, T, c) ← place K D O S p
     let some fs := D.fieldsOf T | throw (err "core.check.unpack" "not a struct")
+    need (!O.sealedFrom T S.module) (err "perm.struct" "the struct is sealed: its fields are opened only in its own module")
     need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")
     match c with
     | .whole t =>
@@ -1437,6 +1487,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.destruct" "the place is not whole")
     let some fs := D.fieldsOf T | throw (err "core.check.destruct" "not a struct")
+    need (!O.sealedFrom T S.module) (err "perm.struct" "the struct is sealed: its fields are opened only in its own module")
     need (O.destructible T) (err "core.check.destruct" "the fields may not be taken apart here")
     need (match rp.root with
         | .loc x => (S.lookup x).any fun l => l.access == .owned
@@ -1816,6 +1867,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
   | .repeated o _ => noStatic o.noStatic
   | .len p => noStatic p.noStatic
   | .replace p o => noStatic (p.noStatic && o.noStatic)
+  | .transport o _ _ => noStatic o.noStatic
   | .anyMk .. => throw (err "fn.erase.body" "a trait value is not built in an erased body yet")
 
 /-- `ErasedBody`. -/
@@ -1856,6 +1908,7 @@ def entryState (sig : FnSig Tm LT) : State Tm LT :=
       openParams := (sig.typeParams.map TyParam.name ++ sig.generic.map Prod.fst).filter
         (· ∉ sig.closed)
       closedVars := sig.closed
+      module := sig.module
       perms := sig.needs.filterMap fun q =>
         if q.perm then
           some (q.name, { ty := q.ty, snap := K.var q.name

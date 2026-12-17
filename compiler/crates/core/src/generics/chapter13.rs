@@ -193,6 +193,7 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
                     RVal::Use { o }
                     | RVal::Repeated { o, .. }
                     | RVal::Replace { o, .. }
+                    | RVal::Transport { o, .. }
                     | RVal::AnyMk { o, .. } => address(o),
                     RVal::Call { args, .. } | RVal::CallPtr { args, .. } => {
                         if let RVal::CallPtr { o, .. } = r {

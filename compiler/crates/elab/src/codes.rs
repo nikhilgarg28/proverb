@@ -35,6 +35,10 @@ pub const NO_DECIDER: Code = Code(325);
 /// that depends on itself through other definitions
 pub const LOGICAL_CYCLE: Code = Code(326);
 
+/// RFC 0080 `logic.transport`: `o by h` where a proof `h` is not of an
+/// equality
+pub const NOT_AN_EQUALITY: Code = Code(267);
+
 /// Every code elaboration reports.
 pub const ALL: &[Code] = &[
     PERMISSION_NOT_IN_SCOPE,
@@ -58,4 +62,5 @@ pub const ALL: &[Code] = &[
     NOT_EXHAUSTIVE,
     NO_DECIDER,
     LOGICAL_CYCLE,
+    NOT_AN_EQUALITY,
 ];

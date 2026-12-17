@@ -70,6 +70,6 @@ fn main() -> u32 {
 logic fn same_key(k: Asset<Piece>) -> @(k === k) { _ }
 
 fn reindex<k: Asset<Piece>, j: Asset<Piece>>(right: Right<k>, same: @(k === k)) -> Right<j> {
-    let moved: Right<j> = right; //~ error[P0312]: no fact in scope proves what this needs
+    let moved: Right<j> = right by same; //~ error[P0312]: no fact in scope proves what this needs
     moved
 }
