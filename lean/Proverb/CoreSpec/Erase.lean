@@ -133,8 +133,10 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .slice t => return .slice (← rty P t)
   | .str => pure .str
   | .tuple ts => return .tuple (← ts.mapM (rty P))
-  | .named n as _ =>
-    if (P.structs.any (·.name == n)) || (P.enums.any (·.name == n)) then
+  -- a Phantom type has no runtime representation (`erase.phantom`)
+  | t@(.named n as _) =>
+    if isPhantom P t then pure .erased
+    else if (P.structs.any (·.name == n)) || (P.enums.any (·.name == n)) then
       return .named n (← as.mapM (rty P))
     else throw (unsupported "a named type that is not a struct or an enum")
   | .fnPtr ms ps r => return .fnPtr ((ms.map IMode.ofMode).zip (← ps.mapM (rty P))) (← rty P r)

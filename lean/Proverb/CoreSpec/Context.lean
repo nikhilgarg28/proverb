@@ -429,6 +429,14 @@ structure Decls (Tm LT : Type) where
   /-- A root permission type (`perm.root`): what an erased function takes
   only by `&` (`fn.erase.signature`). -/
   root : LT → Prop
+  /-- The struct type is sealed against code in the module
+  (`perm.struct`, RFC 0080): it has a private field,
+  and the module is neither the one that declares it nor a descendant of
+  that one. Such code neither builds the struct nor opens its fields. -/
+  sealedFrom : CTy Tm LT → Option String → Prop := fun _ _ => False
+  /-- A Phantom type (`types.class.phantom`): its
+  values have no runtime representation (`erase.phantom`). -/
+  phantom : CTy Tm LT → Prop := fun _ => False
 
 /-- The fields of a struct type, or the components of a tuple by position. -/
 def Decls.fieldsOf (D : Decls Tm LT) : CTy Tm LT → Option (List (String × CTy Tm LT))
@@ -645,6 +653,9 @@ structure State (Tm LT : Type) where
   the logical variables declared `Closed` (`core.any.witness`). -/
   openParams : List String := []
   closedVars : List String := []
+  /-- The module of the function being checked (`FnSig.module`), against
+  which sealed structs are closed (`perm.struct`). -/
+  module : Option String := none
 
 /-- A join point's or loop's signature, with the state at its statement and
 the plain locals that merge as unavailable (`core.check.join`,
@@ -971,7 +982,9 @@ def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (
     f.indices generic σ ∧
   -- a bound's indices may name the logical parameters, so it is read under
   -- the whole instantiation
-  (∀ e ∈ typeParams.zip f.types, ∀ b ∈ e.1.bounds, D.implements e.2 (K.substBound σ b))
+  (∀ e ∈ typeParams.zip f.types, ∀ b ∈ e.1.bounds, D.implements e.2 (K.substBound σ b)) ∧
+  -- a parameter bounded `Phantom` takes a Phantom type (`types.class.phantom`)
+  (∀ e ∈ typeParams.zip f.types, e.1.phantom = true → D.phantom e.2)
 
 mutual
 /-- `p` names the resolved place `rp`, of type `T` with content `c`
