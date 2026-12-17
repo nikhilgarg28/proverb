@@ -45,7 +45,7 @@ use std::perm::{Asset, Deed};
 
 #[derive(Phantom, !Discard)]
 struct Right<R: ?Discard + Charter, k: Asset<R>> {
-    owned: Deed<R, k, {R::empty()}>,
+    e: R, et: @(e === R::empty()), owned: Deed<R, k, e>,
 }
 
 fn forward<R: ?Discard + Charter, k: Asset<R>>(right: Right<R, k>) -> (out: Right<R, k>) {
@@ -53,14 +53,14 @@ fn forward<R: ?Discard + Charter, k: Asset<R>>(right: Right<R, k>) -> (out: Righ
 }
 
 fn observe<R: ?Discard + Charter, k: Asset<R>>(right: Right<R, k>) -> u32 {
-    let Right { owned } = right;
-    let validity = Deed<R>::validate(&owned);
+    let Right { e, et, owned } = right;
+    let validity = Deed::validate(&owned);
     42
 }
 
 fn main() -> u32 {
-    let (k, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let right: Right<Piece, k> = Right { owned };
+    let (k, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let right: Right<Piece, k> = Right { e: Piece::empty(), et: _, owned };
     let right = forward<Piece, k>(right);
     observe<Piece, k>(right)
 }

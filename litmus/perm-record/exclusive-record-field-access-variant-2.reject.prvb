@@ -45,25 +45,25 @@ use std::perm::{Asset, Deed};
 
 #[derive(Phantom, !Discard)]
 struct Right<R: ?Discard + Charter, asset: Asset<R>> {
-    owned: Deed<R, asset, {R::empty()}>,
+    e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
 }
 
-logic fn verify_deed<R: ?Discard + Charter, key: Asset<R>>(
-    loan: &mut Deed<R, key, {R::empty()}>
-) -> @(R::valid(R::empty())) { Deed<R>::validate(&loan) }
+logic fn verify_deed<R: ?Discard + Charter, key: Asset<R>, e: R>(
+    loan: Snap<Deed<R, key, e>>
+) -> @(R::valid(R::empty())) needs(@(e === R::empty())) { Deed::validate(&loan) } //~ error[P0230]: a runtime function called from logical code
 
-logic fn certify<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R, key>) -> @(R::valid(R::empty())) {
-    verify_deed<R, key>(&mut right.owned) //~ error[P0230]: a permission step cannot be used as a logical term
+logic fn certify<R: ?Discard + Charter, key: Asset<R>>(right: Snap<Right<R, key>>) -> @(R::valid(R::empty())) {
+    verify_deed(right.owned)
 }
 
-logic fn relay<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R, key>, shared: &Right<R, key>)
-    -> @(R::valid(R::empty())) { certify<R, key>(&mut right) }
+logic fn relay<R: ?Discard + Charter, key: Asset<R>>(right: Snap<Right<R, key>>, shared: Snap<Right<R, key>>)
+    -> @(R::valid(R::empty())) { certify<R, key>(right) }
 
 fn main() -> u32 {
-    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let mut right: Right<Piece, asset> = Right { owned };
-    let checked = relay<Piece, asset>(&mut right, &right);
-    let Right { owned } = right;
-    let verified = Deed<Piece>::validate(&owned);
+    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let mut right: Right<Piece, asset> = Right { e: Piece::empty(), et: _, owned };
+    let checked = relay<Piece, asset>(snap!(right), snap!(right));
+    let Right { e, et, owned } = right;
+    let verified = Deed::validate(&owned);
     42
 }

@@ -52,7 +52,7 @@ use std::perm::{Asset, Deed as Permission};
 #[attr(Erase)] fn created<R: ?Discard + Charter>(value: R, valid: @(R::valid(value)))
     -> (at: Asset<R>, deed: Permission<R, at, value>) {
     let (first, first_deed) = create_direct<R>(value, valid);
-    let (second, second_deed) = Permission<R>::create(value, valid);
+    let (second, second_deed) = Permission::create(value, valid);
     observe<R>(first, value, &first_deed);
     (second, second_deed)
 }
@@ -63,8 +63,8 @@ use std::perm::{Asset, Deed as Permission};
 
 fn main() -> u32 { 42 }
 
-        #[attr(Erase)] fn create_concrete() -> (at: Asset<Piece>, deed: Permission<Piece, at, {Piece::empty()}>) {
-            Permission::create(Piece::empty(), concrete())
+        #[attr(Erase)] fn create_concrete() -> (at: Asset<Piece>, e: Piece, et: @(e === Piece::empty()), deed: Permission<Piece, at, e>) {
+            let (at, deed) = Permission::create(Piece::empty(), concrete()); (at, Piece::empty(), _, deed)
         }
         
 
