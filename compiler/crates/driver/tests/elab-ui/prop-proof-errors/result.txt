@@ -1,0 +1,8 @@
+exit: 1
+error[P0300]: the compiler does not support a proposition with its ways to prove it yet
+ --> example/main.prvb:1:1
+  |
+1 | prop IsZero(n: Nat) {
+  | ^^^^^^^^^^^^^^^^^^^^^ here
+help: This is a limitation of the compiler, not an error in the program. Please report it with a small example.
+
