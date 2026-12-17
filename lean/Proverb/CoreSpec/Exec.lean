@@ -62,6 +62,8 @@ structure Oracle (Tm LT : Type) where
   sealedFrom : CTy Tm LT → Option String → Bool := fun _ _ => false
   /-- `Decls.phantom`. -/
   phantom : CTy Tm LT → Bool := fun _ => false
+  /-- `Decls.norm`. -/
+  norm : CTy Tm LT → CTy Tm LT := id
   /-- The holes (`none`) and current values (`some x`) a term or a type
   holds, by id (`elab.hole`). A checked program has none. -/
   holes : Tm → List (Nat × Option String) := fun _ => []
@@ -1006,6 +1008,33 @@ def logicWitnessOk (S : State Tm LT) (t : Tm) : Bool :=
 
 /-! ## Right-hand sides -/
 
+/-- The steps of a transport (`logic.transport`): for each index that
+changes, in order, with its proof, the proof is checked at
+`@(a === b)`; when the snapshot's type moves with the indices, the value
+is cast along it and kept as a defined variable. -/
+def transportSteps (from_ : CTy Tm LT) (dst : List Tm) (same : Bool) :
+    List (Nat × Tm) → List Tm → Tm → State Tm LT → M Tm LT (Tm × State Tm LT)
+  | [], _, w, S => pure (w, S)
+  | (i, p) :: rest, now, w, S => do
+    let (some a, some b) := (now[i]?, dst[i]?)
+      | throw (err "logic.transport" "a logical argument is missing")
+    let some want := K.eqAt S.logic a b
+      | throw (err "logic.transport" "a logical argument does not check")
+    let h ← termHere K O S p want
+    need (O.hasType S.logic h want)
+      (err "logic.transport" "a proof does not prove its logical arguments equal")
+    let next := now.set i b
+    if same then transportSteps from_ dst same rest next w S
+    else
+      let motive := fun z => K.snap (from_.withIndices (now.set i z))
+      let some v := K.cast S.logic a b h motive w
+        | throw (err "logic.transport" "the value is not cast along the proof")
+      let atB := motive b
+      need (O.hasType S.logic v atB)
+        (err "logic.transport" "the value cast along the proof does not check")
+      let x ← fresh S
+      transportSteps from_ dst same rest next (K.var x) (S.addLogic [(x, K.defined atB v)])
+
 /-- `RValOk`. -/
 def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm LT)
   | .term t => do
@@ -1087,6 +1116,18 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
   | .tuple os => do
     let (Ts, ts, S1) ← operands K D O S os
     pure (.tuple Ts, K.tuple (.tuple Ts) ts, S1)
+  | .transport o ty proofs => do
+    let (T, w, S1) ← operand K D O S o
+    let src := (O.norm T).indicesOf
+    let dst := (O.norm ty).indicesOf
+    need (src.length == dst.length && (O.norm T).withIndices dst == O.norm ty)
+      (err "logic.transport" "the types differ in more than their logical arguments")
+    let changed := changedIndices src dst
+    need (changed.length == proofs.length)
+      (err "logic.transport" s!"{changed.length} logical arguments change, and {proofs.length} proofs are given")
+    let from_ := O.norm T
+    let same := O.conv S1.logic [] (K.snap from_) (K.snap (O.norm ty))
+    transportSteps K O from_ dst same (changed.zip proofs) src w S1 >>= fun (v, S2) => pure (ty, v, S2)
   | .array U os => do
     let (Ts, ts, S1) ← operands K D O S os
     need (Ts.all fun T => O.convTy S.logic [] T U) (err "core.syntax.statements" "an element has another type")
@@ -1826,6 +1867,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
   | .repeated o _ => noStatic o.noStatic
   | .len p => noStatic p.noStatic
   | .replace p o => noStatic (p.noStatic && o.noStatic)
+  | .transport o _ _ => noStatic o.noStatic
   | .anyMk .. => throw (err "fn.erase.body" "a trait value is not built in an erased body yet")
 
 /-- `ErasedBody`. -/
