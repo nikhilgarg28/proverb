@@ -268,7 +268,7 @@ impl Env {
 
     /// The same view, all of it shared by its clones: a build extends a
     /// clone of the library's view with its own declarations, copying
-    /// none of the library's ([`crate::layered`]).
+    /// none of the library's ([`proverb_core::layered`]).
     pub fn freeze(&mut self) {
         self.adts.0.freeze();
         self.adts.1.freeze();
