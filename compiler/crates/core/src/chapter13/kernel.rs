@@ -3312,6 +3312,80 @@ impl<'p> Kernel<'p> {
         Some(embed_named(st, &w, &names))
     }
 
+    /// The type `A` of `t` under `l`, and the universe `A` is in
+    /// (`t : A : Sort w`); `None` when the kernel does not type `t`.
+    pub fn type_of(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<(Tm, u32)> {
+        let inds = &self.program.inductives;
+        let (a, w, names) = self
+            .under(st, l, |l, names, _, env| {
+                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
+                let (a, w) = env.infer_sort_here(&lowered)?;
+                Ok((a, w, names.to_vec()))
+            })
+            .ok()?;
+        Some((embed_named(st, &a, &names), w))
+    }
+
+    /// `w`, a value of the type `motive` states with `z := a`, cast along
+    /// `h : a = b` (at `A`, in the universe `w_univ`) to that type with
+    /// `z := b`: `Eq.rec A a (fun z _ => motive) w b h`
+    /// (`logic.transport`). `z` and `hz` are names fresh in `l`, which
+    /// `motive` may mention as the varying end and its equation. An error
+    /// when the kernel does not represent the parts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cast(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        (a_ty, w_univ): (Tm, u32),
+        (a, b, h): (Tm, Tm, Tm),
+        (z, hz): (&str, &str),
+        motive: &LogicalTy,
+        w: Tm,
+    ) -> Result<Tm, String> {
+        let inds = &self.program.inductives;
+        let zv = mk::var(st, z);
+        let at_z = {
+            let e = c(st, "Eq", &[w_univ]);
+            apps(st, e, [a_ty, a, zv])
+        };
+        // the motive's body, lowered under `l`, then `z`, then `hz`: its
+        // indices are those it has under the two binders it goes under
+        let mut inner = l.to_vec();
+        inner.push((z.to_string(), LogicalTy::Ty { r#type: a_ty }));
+        inner.push((hz.to_string(), LogicalTy::Ty { r#type: at_z }));
+        let (body, u) = self.under(st, &inner, |l, names, _, env| {
+            let body = lower_ty(env.store(), inds, l, names, &[], motive)?;
+            let u = env.sort_here(&body)?;
+            Ok((body, u))
+        })?;
+        let (term, names) = self.under(st, l, |l, names, _, env| {
+            let low = |t: Tm| lower(env.store(), inds, l, names, &[], t);
+            let (a_ty, a, b, h, w) = (low(a_ty)?, low(a)?, low(b)?, low(h)?, low(w)?);
+            let shifted = |t: &Term| runtime_model::shift(t, 1, 0);
+            let eq_z = Term::App {
+                r#fn: Box::new(Term::App {
+                    r#fn: Box::new(Term::App {
+                        r#fn: Box::new(kc("Eq", &[w_univ])),
+                        arg: Box::new(shifted(&a_ty)?),
+                    }),
+                    arg: Box::new(shifted(&a)?),
+                }),
+                arg: Box::new(Term::Bound { index: 0 }),
+            };
+            let motive = Term::Lam {
+                domain: Box::new(a_ty.clone()),
+                body: Box::new(Term::Lam {
+                    domain: Box::new(eq_z),
+                    body: Box::new(body),
+                }),
+            };
+            let term = kapps(kc("Eq.rec", &[u, w_univ]), [a_ty, a, motive, w, b, h]);
+            Ok((term, names.to_vec()))
+        })?;
+        Ok(embed_named(st, &term, &names))
+    }
+
     pub fn snap(&self, st: &mut Store, t: &Ty) -> LogicalTy {
         match self.shape_of_ty(st, t) {
             Some(s) => LogicalTy::Snap { s },

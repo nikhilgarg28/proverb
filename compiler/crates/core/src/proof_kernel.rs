@@ -2112,6 +2112,27 @@ impl CheckedLogicEnv {
         self.in_telescope(extra, |k, c| check_judgements(k, c, [(term, ty)]))
     }
 
+    /// The type of `term` under the kept telescope, and the universe that
+    /// type is in: `term : A : Sort u`.
+    pub fn infer_sort_here(&mut self, term: &Term) -> Result<(Term, u32)> {
+        self.own();
+        self.in_telescope(&[], |k, c| {
+            let e = k.input(term)?;
+            let a = k.infer(c, e)?;
+            let u = k.sort_of(c, a)?;
+            Ok((k.output(a), u))
+        })
+    }
+
+    /// The universe the type `ty` is in, under the kept telescope.
+    pub fn sort_here(&mut self, ty: &Term) -> Result<u32> {
+        self.own();
+        self.in_telescope(&[], |k, c| {
+            let e = k.input(ty)?;
+            k.sort_of(c, e)
+        })
+    }
+
     /// [`Self::equal_under`] under the kept telescope.
     pub fn equal_here(&mut self, left: &Term, right: &Term) -> Result<bool> {
         self.own();
