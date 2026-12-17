@@ -3857,7 +3857,8 @@ impl Types<'_> {
             let fields = d
                 .fields
                 .iter()
-                .map(|(f, u)| {
+                .enumerate()
+                .map(|(j, (f, u))| {
                     let written = logical.and_then(|fs| fs.iter().find(|(g, _)| g == f));
                     if let Some((_, ty)) = written {
                         let open = |x: &str| {
@@ -3870,10 +3871,24 @@ impl Types<'_> {
                         if ty.any_var(&open) {
                             return unsupported(node, "the snapshot type of an indexed type");
                         }
+                        // a mention of a field before it is that field's
+                        // bound variable, before any argument is put in
+                        // (`types.logical.snapshot`)
+                        let before: Vec<(String, u32)> = d.fields[..j]
+                            .iter()
+                            .rev()
+                            .enumerate()
+                            .map(|(i, (g, _))| (g.clone(), i as u32))
+                            .collect();
+                        let ty = Box::new(ty.bind_names(&before, 0).subst(&terms));
+                        // a proof field's snapshot is the proof
+                        // (`types.logical.snapshot`)
                         return Ok((
                             f.clone(),
-                            c::ShapeTree::Scalar {
-                                r#type: Box::new(ty.subst(&terms)),
+                            if d.proofs.contains(f) {
+                                c::ShapeTree::Proof { prop: ty }
+                            } else {
+                                c::ShapeTree::Scalar { r#type: ty }
                             },
                         ));
                     }
