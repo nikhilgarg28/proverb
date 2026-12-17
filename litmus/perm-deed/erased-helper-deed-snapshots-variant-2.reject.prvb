@@ -43,24 +43,24 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[attr(Erase)] fn snapshots_agree<R: ?Discard + Charter, k: Asset<R>, e: R>(
-    a: &Deed<R, k, e>,
-    b: &Deed<R, k, e>
-) -> @(snap!(a) !== ()) needs(@(e === R::empty())) {
+#[attr(Erase)] fn snapshots_agree<R: ?Discard + Charter, k: Asset<R>>(
+    a: &Deed<R, k, {R::empty()}>,
+    b: &Deed<R, k, {R::empty()}>
+) -> @(snap!(a) !== ()) {
     _ //~ error[P0312]: cannot prove `_`
 }
 
-#[attr(Erase)] fn replay<R: ?Discard + Charter, k: Asset<R>, e: R>(
-    a: &Deed<R, k, e>,
-    b: &Deed<R, k, e>,
+#[attr(Erase)] fn replay<R: ?Discard + Charter, k: Asset<R>>(
+    a: &Deed<R, k, {R::empty()}>,
+    b: &Deed<R, k, {R::empty()}>,
     proof: @(snap!(a) === snap!(b))
-) -> @(snap!(a) === snap!(b)) needs(@(e === R::empty())) {
+) -> @(snap!(a) === snap!(b)) {
     proof
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let equality = snapshots_agree(&deed, &deed);
-    let checked = replay(&deed, &deed, equality);
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let equality = snapshots_agree<Piece, key>(&deed, &deed);
+    let checked = replay<Piece, key>(&deed, &deed, equality);
     42
 }

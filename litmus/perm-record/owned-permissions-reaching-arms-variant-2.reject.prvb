@@ -12,7 +12,7 @@
         fn early<k: Lifetime>(choose: bool) -> u32 needs(own: Alive<k>) gives(Alive<k>) {
             if choose {
                 let carried = relay(own);
-                42; //~ error[P0310]: a place used after its value is moved out
+                42; //~ error[P0322]: a permission is available on only one path
             }
             inspect(&own);
             7

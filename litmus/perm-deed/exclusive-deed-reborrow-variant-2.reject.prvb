@@ -43,21 +43,21 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[attr(Erase)] fn validate_loan<R: ?Discard + Charter, key: Asset<R>, e: R>(
-    deed: &mut Deed<R, key, e>, other: &Deed<R, key, e>
-) -> @(R::valid(R::empty())) needs(@(e === R::empty())) {
-    Deed::validate(&deed)
+#[attr(Erase)] fn validate_loan<R: ?Discard + Charter, key: Asset<R>>(
+    deed: &mut Deed<R, key, {R::empty()}>, other: &Deed<R, key, {R::empty()}>
+) -> @(R::valid(R::empty())) {
+    Deed<R>::validate(&deed)
 }
 
-#[attr(Erase)] fn relay<R: ?Discard + Charter, key: Asset<R>, e: R>(
-    deed: &mut Deed<R, key, e>, other: &Deed<R, key, e>
-) -> @(R::valid(R::empty())) needs(@(e === R::empty())) {
-    validate_loan(&mut deed, &deed)
+#[attr(Erase)] fn relay<R: ?Discard + Charter, key: Asset<R>>(
+    deed: &mut Deed<R, key, {R::empty()}>, other: &Deed<R, key, {R::empty()}>
+) -> @(R::valid(R::empty())) {
+    validate_loan<R, key>(&mut deed, &deed)
 }
 
 fn main() -> u32 { //~ error[P0200]: this call passes the same deed to overlapping arguments
-    let (key, mut deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let first = relay(&mut deed, &deed);
-    let second = Deed::validate(&deed);
+    let (key, mut deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let first = relay<Piece, key>(&mut deed, &deed);
+    let second = Deed<Piece>::validate(&deed);
     42
 }
