@@ -72,6 +72,9 @@ pub const SPEC_INCOMPLETE: Code = Code(253);
 pub const TRAIT_VALUE_TYPE: Code = Code(254);
 /// `ops.reachable`: a statement after one that cannot finish
 pub const UNREACHABLE_STATEMENT: Code = Code(255);
+/// RFC 0080 `types.class.phantom`: `Phantom` derived for a type with a
+/// runtime part
+pub const PHANTOM_FIELD: Code = Code(264);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -138,4 +141,5 @@ pub const ALL: &[Code] = &[
     BINDING_NAMED_AS_VARIANT,
     TRAIT_VALUE_TYPE,
     UNREACHABLE_STATEMENT,
+    PHANTOM_FIELD,
 ];
