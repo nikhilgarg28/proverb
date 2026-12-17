@@ -1986,6 +1986,131 @@ def copyCases : List TraitCase :=
     case_ "a type parameter bounded Copy and ?Discard" T [{ name := "T", copy := true, maybeLinear := true }]
       "core.check.copy" ]
 
+/-- Phantom types and sealed structs (RFC 0080: `types.class.phantom`,
+`perm.struct`). `struct Tok { _seal: () }`, declared `Phantom` and
+sealed to the module `perm`. -/
+def permStructCases : List TraitCase :=
+  let tokTy : Ty := .named "Tok" [] []
+  let tok (phantom := true) (fields : List (String × Ty) := [("_seal", .tuple [])]) : StructDecl :=
+    { name := "Tok", fields, plain := true, phantom, sealed := some "perm" }
+  -- `fn main() -> Tok { Tok { _seal: () } }`
+  let build (m : Option String) : Sig := { ret := .owned tokTy, module := m }
+  let buildBody : S :=
+    .var "r" tokTy (.assign (loc "r") (.struct tokTy [("_seal", .const .unit)] []) (.ret (.move (loc "r")) []))
+  -- `fn main(t: Tok) { destruct t; }` and the same with `unpack`
+  let take (m : Option String) : Sig := { params := [("t", .val, tokTy)], module := m }
+  let destructBody : S := .destruct (loc "t") (.ret (.const .unit) [])
+  let unpackBody : S := .unpack (loc "t") (.ret (.const .unit) [])
+  -- `fn keep<T: Phantom>(x: T) -> T { x }`, called at `T`
+  let keepSig : Sig :=
+    { typeParams := [{ name := "T", phantom := true }], params := [("x", .val, .param "T")], ret := .owned (.param "T") }
+  let keepAt (T : Ty) (arg : Const) : S :=
+    .var "r" T (.assign (loc "r") (.call { callee := .fn "keep", types := [T] } [.val (.const arg)] [] [] [])
+      (.ret (.copy (loc "r")) []))
+  let keepCase (name : String) (T : Ty) (arg : Const) (expect : String) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("keep", keepSig)],
+      bodies := [("pair_get", pairGetBody), ("keep", .ret (.move (loc "x")) [])],
+      sig := { ret := .owned T }, body := keepAt T arg, expect }
+  let one (variants : List (String × List Ty)) (union := false) : EnumDecl :=
+    { name := "One", variants, plain := true, phantom := true, union }
+  let unitBody : S := .ret (.const .unit) []
+  let wrap (bounded : Bool) : StructDecl :=
+    { name := "Wrap", typeParams := [{ name := "T", phantom := bounded }], fields := [("v", .param "T")],
+      plain := true, phantom := true }
+  [ { name := "a struct built in its own module", sig := build (some "perm"), body := buildBody,
+      expect := "ok", structs := [tok] },
+    { name := "a struct built in a descendant of its module", sig := build (some "perm::inner"),
+      body := buildBody, expect := "ok", structs := [tok] },
+    { name := "a sealed struct built in another module", sig := build (some "main"), body := buildBody,
+      expect := "perm.struct", structs := [tok] },
+    { name := "a sealed struct built in a module whose name extends its own", sig := build (some "permx"),
+      body := buildBody, expect := "perm.struct", structs := [tok] },
+    { name := "a sealed struct built outside every module", sig := build none, body := buildBody,
+      expect := "perm.struct", structs := [tok] },
+    { name := "a struct not sealed built anywhere", sig := build (some "main"), body := buildBody,
+      expect := "ok", structs := [{ tok true with sealed := none }] },
+    { name := "a sealed struct destructured in its own module", sig := take (some "perm"),
+      body := destructBody, expect := "ok", structs := [tok] },
+    { name := "a sealed struct destructured in another module", sig := take (some "main"),
+      body := destructBody, expect := "perm.struct", structs := [tok] },
+    { name := "a sealed struct opened in another module", sig := take (some "main"),
+      body := unpackBody, expect := "perm.struct", structs := [tok] },
+    { name := "a sealed struct passed along in another module", sig := { take (some "main") with ret := .owned tokTy },
+      body := .ret (.move (loc "t")) [], expect := "ok", structs := [tok] },
+    { name := "a struct declared Phantom with unit, logical and proof fields", sig := {}, body := unitBody,
+      expect := "ok",
+      structs := [tok (fields := [("_seal", .tuple []), ("n", .logical (.ty (c "Nat"))), ("e", .tuple [.never])])] },
+    { name := "a struct declared Phantom with a runtime field", sig := {}, body := unitBody,
+      expect := "types.class.phantom", structs := [tok (fields := [("_seal", .tuple []), ("b", u8)])] },
+    { name := "a struct declared Phantom with a Phantom struct field", sig := {}, body := unitBody,
+      expect := "ok",
+      structs := [tok, { name := "Two", fields := [("a", tokTy), ("b", .array tokTy (.lit 2))], plain := true, phantom := true }] },
+    { name := "a struct declared Phantom with a field of a struct not declared Phantom", sig := {}, body := unitBody,
+      expect := "types.class.phantom",
+      structs := [tok (phantom := false), { name := "Two", fields := [("a", tokTy)], plain := true, phantom := true }] },
+    { name := "a struct declared Phantom over a type parameter bounded Phantom", sig := {}, body := unitBody,
+      expect := "ok", structs := [wrap true] },
+    { name := "a struct declared Phantom over a type parameter not bounded Phantom", sig := {}, body := unitBody,
+      expect := "types.class.phantom", structs := [wrap false] },
+    { name := "an enum declared Phantom with one variant", sig := {}, body := unitBody, expect := "ok",
+      enums := [one [("Only", [.tuple []])]] },
+    { name := "an enum declared Phantom with two variants", sig := {}, body := unitBody,
+      expect := "types.class.phantom", enums := [one [("A", []), ("B", [])]] },
+    { name := "a union declared Phantom", sig := {}, body := unitBody,
+      expect := "types.class.phantom", enums := [one [("Only", [])] (union := true)] },
+    { name := "an enum declared Phantom with a runtime payload", sig := {}, body := unitBody,
+      expect := "types.class.phantom", enums := [one [("Only", [u8])]] },
+    keepCase "a parameter bounded Phantom at ()" (.tuple []) .unit "ok",
+    keepCase "a parameter bounded Phantom at a runtime type" u8 (.int 1 8 false false) "types.class.phantom" ]
+
+/-- Transport by proved equality (`logic.transport`): `struct Tag<; i> { b:
+bool }`, `struct Dep<; i> { b: bool, f: i = i -> Nat }`, whose snapshot's
+type depends on its index, and `fn main<; a: Nat, b: Nat>(x: S<; from>;
+h: ha = hb) -> S<; to> { r := move x by (proofs) as S<; to>; return move r }`. -/
+def transportCases : List TraitCase :=
+  let nat := c "Nat"
+  let tag : StructDecl := { name := "Tag", indices := ["i"], fields := [("b", .bool)], plain := true }
+  let dep : StructDecl :=
+    { name := "Dep", indices := ["i"], plain := true,
+      fields := [("b", .bool), ("f", .logical (.ty (.pi (eq nat (.var "i") (.var "i")) nat)))] }
+  let at_ (s x : String) : Ty := .named s [] [.var x]
+  let case_ (s : String) (fromTo hab : String × String) (proofs : List KTm) (expect : String) : TraitCase :=
+    { name := s!"{s}: {fromTo.1} to {fromTo.2} with {hab.1} = {hab.2} and {proofs.length} proofs"
+      structs := [tag, dep], expect
+      sig := { generic := [("a", .ty nat), ("b", .ty nat)], params := [("x", .val, at_ s fromTo.1)],
+               needs := [{ name := "h", ty := .ty (eq nat (.var hab.1) (.var hab.2)) }],
+               ret := .owned (at_ s fromTo.2) }
+      body := .var "r" (at_ s fromTo.2)
+        (.assign (loc "r") (.transport (.move (loc "x")) (at_ s fromTo.2) proofs) (.ret (.move (loc "r")) [])) }
+  ["Tag", "Dep"].flatMap fun s =>
+    [ case_ s ("a", "b") ("a", "b") [.var "h"] "ok",
+      -- no proof for the index that changes
+      case_ s ("a", "b") ("a", "b") [] "logic.transport",
+      -- a proof of another equation
+      case_ s ("a", "b") ("b", "a") [.var "h"] "logic.transport",
+      -- a proof where nothing changes
+      case_ s ("a", "a") ("a", "b") [.var "h"] "logic.transport" ]
+
+/-- An erased function takes only Phantom values (`fn.erase.signature`,
+`types.class.phantom`): `#[attr(Erase)] fn ghost(x: U) -> U { x }` at a
+Phantom struct, a Phantom-bounded parameter, a struct with a runtime field
+and an unbounded parameter. -/
+def erasedPhantomCases : List TraitCase :=
+  let sTy : Ty := .named "S" [] []
+  let s (phantom : Bool) (fields : List (String × Ty)) : StructDecl :=
+    { name := "S", fields, plain := true, phantom }
+  let case_ (name : String) (U : Ty) (ps : List TyParam) (decl : StructDecl) (expect : String) : TraitCase :=
+    { name, structs := [decl], expect, sig := {}, body := .ret (.const .unit) []
+      fns := [("pair_get", pairGetSig),
+              ("ghost", { typeParams := ps, params := [("x", .val, U)], ret := .owned U, erased := true })]
+      bodies := [("pair_get", pairGetBody), ("ghost", .ret (.move (loc "x")) [])] }
+  [ case_ "a declared Phantom struct" sTy [] (s true [("_seal", .tuple [])]) "ok",
+    case_ "a Phantom-bounded parameter" (.param "T") [{ name := "T", phantom := true }]
+      (s false [("_seal", .tuple [])]) "ok",
+    case_ "a struct with a runtime field" sTy [] (s false [("n", u8)]) "fn.erase.signature",
+    case_ "an unbounded parameter" (.param "T") [{ name := "T" }] (s false [("_seal", .tuple [])])
+      "fn.erase.signature" ]
+
 /-- A `Drop` implementation's `drop` (`core.check.drop-def`):
 `struct Hold<T: Flag> { v: T }` with `impl<T: Flag> Drop for Hold<T>`,
 whose `drop` must take the type's own parameters with the bounds the
@@ -2884,6 +3009,9 @@ def programs (base : Program) : List (String × Program) :=
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
+  permStructCases.map (fun t => (s!"permission structs, {t.name}", traitProgram P t)) ++
+  transportCases.map (fun t => (s!"transports, {t.name}", traitProgram P t)) ++
+  erasedPhantomCases.map (fun t => (s!"erased Phantom values, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++

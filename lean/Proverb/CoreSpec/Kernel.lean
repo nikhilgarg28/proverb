@@ -1023,6 +1023,9 @@ structure EnumDecl where
   /-- A union (`types.union`): its tag is logical, so it has no `case`
   (`core.check.select`) and holds no tag at run time. -/
   union : Bool := false
+  /-- Declared `Phantom` (`types.class.phantom`): at most one variant, whose
+  payloads are Phantom (`types.class.phantom`). -/
+  phantom : Bool := false
 
 /-- A struct's own model (`types.logical.model.replace`): its model type,
 a term over the logical variables of the struct's type parameters (each
@@ -1060,6 +1063,13 @@ structure StructDecl where
   /-- Its own model, from its `Model` implementation, which replaces the
   structural one wherever the struct is modeled. -/
   own : Option OwnModel := none
+  /-- Declared `Phantom` (`types.class.phantom`): every field is Phantom
+  (`types.class.phantom`), so its values erase (`erase.phantom`). -/
+  phantom : Bool := false
+  /-- Sealed by a private field (RFC 0080 `perm.struct`): the path of the
+  module that declares it. Code outside that module and its descendants
+  neither builds it nor opens its fields (`perm.struct`). -/
+  sealed : Option String := none
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
 its initializer is a constant. A string literal is a static of type `str`
@@ -2163,6 +2173,67 @@ def sameIn (P : Program) (L : List (String × KTy)) (a b : KTm) : Except String 
   let (names, types) := telescope P.inductives L
   sameTerm P types (← lower P.inductives L names [] a) (← lower P.inductives L names [] b)
 
+/-- A kernel term under the telescope `names` as a term of the logic: an
+index past the binders it is under names the telescope's variable. -/
+def embedUnder (names : List String) : KTerm → KTm :=
+  go 0
+where
+  go (depth : Nat) : KTerm → KTm
+    | .bound i =>
+      if i < depth then .bound i
+      else match names.reverse[i - depth]? with
+        | some x => .var x
+        | none => .bound i
+    | .sort u => .sort u
+    | .constant n us => .const n us
+    | .app f a => .app (go depth f) (go depth a)
+    | .lam d b => .lam (go depth d) (go (depth + 1) b)
+    | .pi d b => .pi (go depth d) (go (depth + 1) b)
+    | .letE A v b => .letE (go depth A) (go depth v) (go (depth + 1) b)
+    | .nat n => .nat n.toNat!
+
+/-- The type `A` of `a` under `L`, and the universe `A` is in
+(`a : A : Sort w`). -/
+def typeOfIn (P : Program) (L : List (String × KTy)) (a : KTm) : Except String (KTm × Nat) := do
+  let L := scopeContext P ++ L
+  let (names, types) := telescope P.inductives L
+  let A ← inferUnder P types (← lower P.inductives L names [] a)
+  let .sort w ← inferUnder P types A | throw "the type of a logical argument is not in a universe"
+  pure (embedUnder names A, w)
+
+/-- A name not among `taken`, from `base`. -/
+def freshAmong (taken : List String) (base : String) : String :=
+  let rec go (n : Nat) (fuel : Nat) : String :=
+    let x := s!"{base}{n}"
+    match fuel with
+    | 0 => x
+    | f + 1 => if taken.contains x then go (n + 1) f else x
+  go 0 (taken.length + 1)
+
+/-- `w`, a value of `motive a`, cast along `h : a = b` to `motive b`, under
+`L` (`logic.transport`): `Eq.rec.{u,w} A a (fun z hz => motive z) w b h`,
+where `A : Sort w` is the type of `a` and `motive z : Sort u`. -/
+def castIn (P : Program) (L : List (String × KTy)) (a b h : KTm) (motive : KTm → KTy) (w : KTm) :
+    Except String KTm := do
+  let (A, lw) ← typeOfIn P L a
+  let L0 := scopeContext P ++ L
+  let taken := L0.map Prod.fst
+  let z := freshAmong taken "%z"
+  let hz := freshAmong (z :: taken) "%hz"
+  let (names, _) := telescope P.inductives L0
+  -- the motive's body, lowered under `L`, then `z`, then `hz`: those two
+  -- are the binders it goes under
+  let L1 := L0 ++ [(z, .ty A), (hz, .ty (apps (c "Eq" [lw]) [A, a, .var z]))]
+  let (names1, types1) := telescope P.inductives L1
+  unless names1 == names ++ [z, hz] do throw "the motive's binders do not lower"
+  let body ← lowerTy P.inductives L1 names1 [] (motive (.var z))
+  let .sort u ← inferUnder P types1 body | throw "the motive is not a type"
+  let low := lower P.inductives L0 names []
+  let (A', a', b', h', w') := (← low A, ← low a, ← low b, ← low h, ← low w)
+  let eqz := kapps (kc "Eq" [lw]) [shiftFrom 1 0 A', shiftFrom 1 0 a', .bound 0]
+  let mot : KTerm := .lam A' (.lam eqz body)
+  pure (embedUnder names (kapps (kc "Eq.rec" [u, lw]) [A', a', mot, w', b', h']))
+
 /-- Two logical types are equal (`core.check.call`, `core.check.step`):
 permission types of one name whose indices the kernel converts pairwise,
 and other types where the kernel converts one to the other. An equality
@@ -2418,6 +2489,8 @@ def logic (P : Program) : Logic KTm KTy where
   primValue := primValue
   defined := .defined
   indexModel w t := apps (c "PSigma.fst" [1, 0]) [embed (intParts w false).1, embed (intParts w false).2, t]
+  eqAt L a b := (typeOfIn P L a).toOption.map fun (A, w) => .ty (apps (c "Eq" [w]) [A, a, b])
+  cast L a b h motive w := (castIn P L a b h motive w).toOption
   inBounds i n := .ty (natLt i n)
   rangeIn lo hi n := .ty (andProp (natLe lo hi) (natLe hi n))
   ne i j := .ty (notProp (eq (c "Nat") i j))
@@ -2552,14 +2625,62 @@ functions with bodies. -/
 def Program.sigs (P : Program) : List (String × FnSig KTm KTy) :=
   P.fns ++ P.trusted ++ P.records.flatMap PermRecord.fns ++ P.erasedFns.map fun e => (e.1, e.2.1)
 
-/-- A value of the type exists only in checking (`fn.erase.body`). -/
+/-- A Phantom type (`types.class.phantom`): `()`, a
+logical type or a proof, `!`, a tuple or array of Phantom types, a type
+parameter bounded `Phantom`, or a struct or enum declared `Phantom` whose
+fields or payloads, at its arguments, are Phantom (an enum with at most one
+variant, and no union). Its values have no runtime representation
+(`erase.phantom`). `fuel` only bounds a malformed program, as in
+`isPlainF`. -/
+def isPhantomF (P : Program) : Nat → Ty → Bool
+  | 0, _ => false
+  | n + 1, t =>
+    match normTy P t with
+    | .never | .logical _ => true
+    | .tuple ts => ts.all (isPhantomF P n)
+    | .array e _ => isPhantomF P n e
+    | .param x => (P.scope.find? (·.name == x)).any (·.phantom)
+    | .named nm args _ =>
+      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+      | some d, _ =>
+        let σ := (d.typeParams.map (·.name)).zip args
+        d.phantom && d.fields.all fun f => isPhantomF P n (f.2.subst σ id id)
+      | none, some d =>
+        let σ := (d.typeParams.map (·.name)).zip args
+        d.phantom && !d.union && d.variants.length ≤ 1 &&
+          d.variants.all fun v => v.2.all fun u => isPhantomF P n (u.subst σ id id)
+      | none, none => false
+    | _ => false
+
+def isPhantom (P : Program) (t : Ty) : Bool := isPhantomF P 64 t
+
+/-- The module path `m` is `p` or a descendant of it: `p` followed by
+`::` and more segments (`mod.vis.default`). -/
+def withinModule (p : String) : Option String → Bool
+  | some m => m == p || m.startsWith (p ++ "::")
+  | none => false
+
+/-- `Decls.sealedFrom`: the struct type is sealed and `m` is outside the
+module that declares it (`perm.struct`). -/
+def isSealedFrom (P : Program) (t : Ty) (m : Option String) : Bool :=
+  match normTy P t with
+  | .named nm _ _ =>
+    (P.structs.find? (·.name == nm)).any fun d =>
+      match d.sealed with
+      | some p => !withinModule p m
+      | none => false
+  | _ => false
+
+/-- A value of the type exists only in checking (`fn.erase.body`): a
+Phantom type, or a struct whose fields all are. -/
 partial def isErasable (P : Program) : Ty → Bool
   | .logical _ | .tuple [] => true
-  | .named n _ _ =>
+  | t@(.named n _ _) =>
+    isPhantom P t ||
     match P.structs.find? (·.name == n) with
     | some d => d.fields.all fun f => isErasable P f.2
     | none => false
-  | _ => false
+  | t => isPhantom P t
 
 def isRoot (_ : Program) : KTy → Bool
   | .root _ => true
@@ -2757,6 +2878,9 @@ def decls (P : Program) : Decls KTm KTy where
   complete _ := True
   erasable T := isErasable P T = true
   root A := isRoot P A = true
+  sealedFrom T m := isSealedFrom P T m = true
+  phantom T := isPhantom P T = true
+  norm := normTy P
 
 def oracle (P : Program) : Oracle KTm KTy where
   hasType L t A := accepted (check P L t A)
@@ -2774,6 +2898,9 @@ def oracle (P : Program) : Oracle KTm KTy where
   complete _ := true
   erasable := isErasable P
   root := isRoot P
+  sealedFrom := isSealedFrom P
+  phantom := isPhantom P
+  norm := normTy P
   holes := KTm.holes
   holesTy := KTy.holes
   fill σ t := t.fill σ
@@ -3359,6 +3486,16 @@ def Program.check (P : Program) : Chk Unit := do
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then
       throw { decl := d.name, rule := "core.check.copy", detail := "a type declared Copy has cleanup" }
+  -- A type declared Phantom has only Phantom fields or payloads, at its own
+  -- type parameters, and an enum at most one variant (`types.class.phantom`).
+  for d in P.structs do
+    if d.phantom && !d.fields.all (isPhantom { P with scope := d.typeParams } ·.2) then
+      throw { decl := d.name, rule := "types.class.phantom", detail := "a field of a type declared Phantom has a runtime representation" }
+  for d in P.enums do
+    if d.phantom && (d.union || d.variants.length > 1) then
+      throw { decl := d.name, rule := "types.class.phantom", detail := "an enum declared Phantom has more than one variant" }
+    if d.phantom && !d.variants.all (·.2.all (isPhantom { P with scope := d.typeParams } ·)) then
+      throw { decl := d.name, rule := "types.class.phantom", detail := "a payload of a type declared Phantom has a runtime representation" }
   for d in P.enums do
     if d.linear && d.plain then
       throw { decl := d.name, rule := "core.check.drop-def", detail := "a linear enum cannot be plain" }

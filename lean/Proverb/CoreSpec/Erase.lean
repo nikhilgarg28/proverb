@@ -133,8 +133,10 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .slice t => return .slice (← rty P t)
   | .str => pure .str
   | .tuple ts => return .tuple (← ts.mapM (rty P))
-  | .named n as _ =>
-    if (P.structs.any (·.name == n)) || (P.enums.any (·.name == n)) then
+  -- a Phantom type has no runtime representation (`erase.phantom`)
+  | t@(.named n as _) =>
+    if isPhantom P t then pure .erased
+    else if (P.structs.any (·.name == n)) || (P.enums.any (·.name == n)) then
       return .named n (← as.mapM (rty P))
     else throw (unsupported "a named type that is not a struct or an enum")
   | .fnPtr ms ps r => return .fnPtr ((ms.map IMode.ofMode).zip (← ps.mapM (rty P))) (← rty P r)
@@ -2209,6 +2211,8 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
   match r with
   | .term _ => return none
   | .use o => return (← operand P o).map IValue.use
+  -- `logic.transport` changes only logical indices: the value is `o`'s
+  | .transport o _ _ => return (← operand P o).map IValue.use
   | .call f as _ _ _ => do
     match ← call P f as with
     | some v => pure (some v)
@@ -2301,7 +2305,7 @@ def writePart (l : Nat) (off : IOperand) (t : Kernel.Ty) (o : Operand KTm KTy) :
 
 /-- `p := r` where `p` is dynamic, its address in `l`. -/
 def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
-  | .use o => do
+  | .use o | .transport o _ _ => do
     let src ← dynSource P o
     let (size, _) ← liftM (witness P t)
     emit (.copyBytes (.read ⟨l, []⟩) (.read ⟨src, []⟩) size)

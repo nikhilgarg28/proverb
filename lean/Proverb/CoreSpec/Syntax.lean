@@ -224,6 +224,10 @@ inductive RVal (Tm LT : Type) where
   /-- `Any<|..| T>[C..; t..](o)`: a trait value of type `ty` with its type
   witnesses `C..` and logical witnesses `t..` (`core.any.construct`). -/
   | anyMk (ty : CTy Tm LT) (witnesses : List (CTy Tm LT)) (logical : List Tm) (o : Operand Tm LT)
+  /-- `o by (t..)` at `ty` (`logic.transport`): `o`, moved, at a type that is
+  `o`'s but for its logical indices; each index that differs is equal by
+  one of the proofs, in order. -/
+  | transport (o : Operand Tm LT) (ty : CTy Tm LT) (proofs : List Tm)
 
 /-- `s` of `core.syntax.statements`. -/
 inductive Stmt (Tm LT : Type) where
@@ -339,6 +343,9 @@ structure TyParam (Tm LT : Type) where
   /-- Bounded `Copy` (`types.param.copy`): its values may be copied
   (`core.check.generic`). -/
   copy : Bool := false
+  /-- Bounded `Phantom` (`types.class.phantom`): its values have no runtime
+  representation (`types.class.phantom`, `erase.phantom`). -/
+  phantom : Bool := false
 
 /-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
 owned result, or the places an accessor yields, each with its mode. `& T` is
@@ -437,6 +444,10 @@ structure FnSig (Tm LT : Type) where
   cAbi : Bool := false
   /-- The `drop` of a `Drop` implementation (`core.check.drop-def`). -/
   dropDef : Bool := false
+  /-- The path of the module that declares the function, its segments
+  joined by `::` (`perm.struct`). `none` is a function outside every
+  module, which opens no sealed struct. -/
+  module : Option String := none
   /-- Marked `#[attr(Erase)]` (`fn.erase`, RFC 0023): checked by
   `core.check.erase`, and its calls are removed at run time. -/
   erased : Bool := false
