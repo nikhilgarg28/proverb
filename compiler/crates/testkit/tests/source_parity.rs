@@ -2738,6 +2738,48 @@ fn an_empty_match_needs_a_proof_of_false() {
     }
 }
 
+/// A `match` with no arms on the model of an enum with no variants is the
+/// value or proof due where it stands (`ops.match.exhaustive`, M1-614).
+#[test]
+fn an_empty_match_on_an_empty_model_is_what_is_due() {
+    let accepted = "use std::logical::ModelOf;\n\
+        enum Void {}\n\
+        logic fn absurd_value(x: ModelOf<Void>) -> Nat { match x {} }\n\
+        logic fn absurd_proof(x: ModelOf<Void>) -> @(0 === 1) { match x {} }\n";
+    if let Some(error) = litmus::report(accepted).all().next() {
+        panic!("{accepted}\n{}", error.rendered);
+    }
+    // a variant left unmatched
+    expect_source_error(
+        "use std::logical::ModelOf;\n#[derive(Copy)] enum One { A }\n\
+         logic fn f(x: ModelOf<One>) -> Nat { match x {} }",
+        "P0214",
+    );
+}
+
+/// A logic fn's `match` on a parameter of a type that is not recursive,
+/// where no other binder's type mentions it, unfolds to the match as
+/// written (`logic.fn.total.nested`, M1-614).
+#[test]
+fn a_match_on_a_parameter_unfolds_as_written() {
+    let decl = "use std::logical::ModelOf;\n\
+        #[derive(Copy)] enum Maybe { Nothing, Value(u32) }\n\
+        logic fn get(x: ModelOf<Maybe>, o: Nat) -> Nat { match x { Maybe::Nothing => o, Maybe::Value(n) => n } }\n";
+    let accepted = format!(
+        "{decl}fn f(x: Maybe, o: u32) -> u32 {{ rewrite get(x, o) => (match x {{ Maybe::Nothing => o, Maybe::Value(n) => n }}) using prove!(get(x, o) === unfold!(get(x, o))); o }}"
+    );
+    if let Some(error) = litmus::report(&accepted).all().next() {
+        panic!("{accepted}\n{}", error.rendered);
+    }
+    // another match than the body
+    expect_source_error(
+        &format!(
+            "{decl}fn f(x: Maybe, o: u32) -> u32 {{ rewrite get(x, o) => (match x {{ Maybe::Nothing => o, Maybe::Value(n) => o }}) using prove!(get(x, o) === unfold!(get(x, o))); o }}"
+        ),
+        "P0200",
+    );
+}
+
 /// A proof bound from a block whose result is an `if` is the proof each
 /// branch gives, as for `let h = if ..` (`logic.kept`, M1-610).
 #[test]
