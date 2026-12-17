@@ -1,0 +1,11 @@
+logic fn key(n: Nat) -> Nat { n }
+fn write(n: &mut u32) -> (r: u32) gives(@(key(final(n)) === key(41)), @(key(r) === key(42))) {
+    n = 41;
+    42
+}
+fn check(p: @(42 === 42), n: u32) -> u32 { n }
+fn captured(flag: bool) -> u32 {
+    let mut n: u32 = 42;
+    check(prove(n === 42), if flag { write(&mut n) } else { write(&mut n) })
+}
+fn main() -> u32 { captured(true) }

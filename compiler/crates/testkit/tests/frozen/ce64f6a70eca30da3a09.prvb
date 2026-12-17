@@ -1,0 +1,1 @@
+logic fn test(a:Nat,b:Nat,p:Prop,h:@(a<b),e:@((a<=b)===p))->@p { rewrite (a<=b) => p using e; _ }

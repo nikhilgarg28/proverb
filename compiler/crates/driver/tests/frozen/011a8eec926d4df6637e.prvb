@@ -1,0 +1,15 @@
+#[derive(Copy)] enum Packet { Full(u32) }
+fn field(p: &mut Packet) -> (out: &mut u32)
+    gives(@(p === Packet::Full(out)), @(final(p) === Packet::Full(final(out)))) {
+    match &mut p { Packet::Full(v) => v }
+}
+fn change(before: Packet) -> u32 {
+    let mut p = before;
+    {
+        let v = &mut field(&mut p);
+        prove(before === Packet::Full(v));
+        v = 42u32;
+    }
+    match { p } { Packet::Full(x) => x }
+}
+fn main() -> u32 { change(Packet::Full(7u32)) }
