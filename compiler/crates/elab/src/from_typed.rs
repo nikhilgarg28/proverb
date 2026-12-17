@@ -5608,6 +5608,9 @@ struct Flow {
     scope: Vec<String>,
     whole: BTreeSet<String>,
     open: BTreeMap<String, Opened>,
+    /// For each kept binding, the locals written on this path since its
+    /// current proof was bound (`logic.kept`).
+    dirty: BTreeMap<t::LocalId, BTreeSet<String>>,
 }
 
 /// The fields of an open place that are not whole; the others are.
@@ -5720,6 +5723,14 @@ struct LoopCx {
     kept: Vec<t::LocalId>,
     /// The kept bindings declared outside the loop that its body assigns.
     kept_written: BTreeSet<t::LocalId>,
+    /// The kept bindings some `break` leaves after a write to a local its
+    /// template reads, with those locals: there the binding still proves
+    /// the template at their earlier values (`logic.kept`), so the exit
+    /// takes their earlier values as parameters before the proof, as a
+    /// join does (`join_kept`).
+    stale: BTreeMap<t::LocalId, BTreeSet<String>>,
+    /// The same, as found on this pass.
+    stale_found: BTreeMap<t::LocalId, BTreeSet<String>>,
 }
 
 /// A `for` loop's parts (`t::ExprKind::For`).
@@ -5891,6 +5902,10 @@ struct Body<'a> {
     /// declared in: one assigned in a loop it is declared outside of is
     /// carried by that loop (`logic.kept.loop`).
     kept: BTreeMap<t::LocalId, usize>,
+    /// For each proof of a kept binding a loop's exit may find stale, the
+    /// names of the values of the locals its template reads where it was
+    /// bound (`LoopCx::stale`).
+    kept_saved: BTreeMap<String, BTreeMap<String, String>>,
     /// For an unannotated proof conditional the typed tree leaves the
     /// proposition open. Its first producing arm supplies the template.
     inferred_proofs: BTreeMap<t::LocalId, t::TyId>,
@@ -6011,12 +6026,20 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
         .first()
         .map(|a| a.perms.clone())
         .unwrap_or_default();
+    // a write on any path is a write at the join
+    let mut dirty: BTreeMap<t::LocalId, BTreeSet<String>> = BTreeMap::new();
+    for flow in arrivals {
+        for (h, xs) in &flow.dirty {
+            dirty.entry(*h).or_default().extend(xs.iter().cloned());
+        }
+    }
     Flow {
         perms,
         once,
         scope: scope.to_vec(),
         whole,
         open,
+        dirty,
     }
 }
 
@@ -6166,12 +6189,64 @@ impl<'a> Body<'a> {
         };
         let x = self.fresh(&self.local(h));
         self.let_fact(x.clone(), &prop, &value);
-        self.names[h.0 as usize] = x;
+        self.names[h.0 as usize] = x.clone();
+        self.seg.flow.dirty.remove(&h);
+        self.save_reads(h, &x)?;
         let declared = self.kept[&h];
         for l in self.loops.iter_mut().skip(declared) {
             l.kept_written.insert(h);
         }
         Ok(())
+    }
+
+    /// Where the proof `x` of the kept binding `h` is bound inside a loop
+    /// whose exit finds it stale, the values of the locals that exit
+    /// abstracts, bound here (`LoopCx::stale`).
+    fn save_reads(&mut self, h: t::LocalId, x: &str) -> R<()> {
+        let places: BTreeSet<String> = self
+            .loops
+            .iter()
+            .filter_map(|l| l.stale.get(&h))
+            .flatten()
+            .cloned()
+            .collect();
+        let mut saved = BTreeMap::new();
+        for place in places {
+            let s = self.fresh("saved");
+            let ty = self.saved_type(&place)?;
+            let id = self.next_id;
+            self.next_id += 1;
+            let value = self.id(&c::TmTree::Now {
+                id,
+                x: place.clone(),
+            });
+            self.push(Frame::LetE {
+                x: s.clone(),
+                ty,
+                value,
+            });
+            saved.insert(place, s);
+        }
+        if !saved.is_empty() {
+            self.kept_saved.insert(x.to_string(), saved);
+        }
+        Ok(())
+    }
+
+    /// The logical type of the local `place`'s value.
+    fn saved_type(&mut self, place: &str) -> R<c::LogicalTy> {
+        let Some(i) = self.names.iter().position(|x| x == place) else {
+            return unsupported(self.at, "a historical proof about a temporary");
+        };
+        let snap = self.tys.snapshot_type(self.at, self.locals[i].ty)?;
+        Ok(match snap {
+            c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
+                s: c::tree::shape_id(self.st, &s),
+            },
+            _ => c::LogicalTy::Ty {
+                r#type: self.id(&snap),
+            },
+        })
     }
 
     /// The current proofs of the kept bindings loop `i` carries, its
@@ -6246,6 +6321,7 @@ impl<'a> Body<'a> {
             whole: params.iter().cloned().collect(),
             scope: params,
             open: BTreeMap::new(),
+            dirty: BTreeMap::new(),
         };
         Ok(Body {
             split_result: tys.split_result(f),
@@ -6293,6 +6369,7 @@ impl<'a> Body<'a> {
             scoped_facts: vec![],
             join_proofs: BTreeMap::new(),
             kept: BTreeMap::new(),
+            kept_saved: BTreeMap::new(),
             inferred_proofs: BTreeMap::new(),
         })
     }
@@ -6756,6 +6833,14 @@ impl<'a> Body<'a> {
         x
     }
 
+    /// Record that this path writes the local `x`.
+    fn wrote(&mut self, x: String) {
+        for h in self.kept.keys() {
+            self.seg.flow.dirty.entry(*h).or_default().insert(x.clone());
+        }
+        self.seg.written.insert(x);
+    }
+
     fn write(&mut self, p: c::Place, r: c::RVal) {
         if let Some(x) = root(&p) {
             let x = x.to_string();
@@ -6763,7 +6848,7 @@ impl<'a> Body<'a> {
                 self.seg.flow.whole.insert(x.clone());
                 self.seg.flow.open.remove(&x);
             }
-            self.seg.written.insert(x);
+            self.wrote(x);
         }
         self.push(Frame::Assign { p, r });
     }
@@ -7297,7 +7382,7 @@ impl<'a> Body<'a> {
         let old = self.temp(ty);
         // The place's root changes too: a join after this lists it.
         if let Some(x) = root(&p) {
-            self.seg.written.insert(x.to_string());
+            self.wrote(x.to_string());
         }
         self.write_at(
             e.node,
@@ -8881,7 +8966,38 @@ impl<'a> Body<'a> {
             let t = self.id(&t);
             args.push(c::LArg::Term { t });
         }
-        for x in self.kept_names(i) {
+        for h in self.loops[i].kept.clone() {
+            let x = self.local(h);
+            let reads: BTreeSet<String> = self
+                .declared_prop(h)?
+                .holes()
+                .into_iter()
+                .filter_map(|(_, place)| place)
+                .collect();
+            if let Some(dirty) = self.seg.flow.dirty.get(&h) {
+                let stale: BTreeSet<String> = dirty.intersection(&reads).cloned().collect();
+                if !stale.is_empty() {
+                    self.loops[i]
+                        .stale_found
+                        .entry(h)
+                        .or_default()
+                        .extend(stale);
+                }
+            }
+            for place in self.loops[i].stale.get(&h).cloned().unwrap_or_default() {
+                // a proof bound where nothing saved the local's value (a
+                // join's) is taken at its value here, which Core checks
+                let t = match self.kept_saved.get(&x).and_then(|m| m.get(&place)) {
+                    Some(saved) => c::TmTree::Var { x: saved.clone() },
+                    None => {
+                        let id = self.next_id;
+                        self.next_id += 1;
+                        c::TmTree::Now { id, x: place }
+                    }
+                };
+                let t = self.id(&t);
+                args.push(c::LArg::Term { t });
+            }
             let t = self.id(&c::TmTree::Var { x });
             args.push(c::LArg::Term { t });
         }
@@ -9403,6 +9519,7 @@ impl<'a> Body<'a> {
         // with a parameter for each kept binding it is found to assign
         let names = self.names.clone();
         let mut kept: Vec<t::LocalId> = vec![];
+        let mut stale: BTreeMap<t::LocalId, BTreeSet<String>> = BTreeMap::new();
         let (stmt, cx, written, kept_params) = loop {
             self.fresh = fresh;
             self.names = names.clone();
@@ -9418,6 +9535,8 @@ impl<'a> Body<'a> {
                 carry: vec![],
                 kept: kept.clone(),
                 kept_written: BTreeSet::new(),
+                stale: stale.clone(),
+                stale_found: BTreeMap::new(),
             });
             let i = self.loops.len() - 1;
             let child = Seg::new(head.clone());
@@ -9428,12 +9547,13 @@ impl<'a> Body<'a> {
             let r = kept
                 .iter()
                 .try_for_each(|h| {
-                    let r#type = self.declared_prop(*h)?;
-                    let r#type = self.id(&r#type);
+                    let prop = self.declared_prop(*h)?;
+                    let r#type = self.id(&prop);
                     let x = self.fresh(&self.local(*h));
                     params.push((x.clone(), c::LogicalTy::Ty { r#type }));
-                    self.names[h.0 as usize] = x;
-                    Ok(())
+                    self.names[h.0 as usize] = x.clone();
+                    self.seg.flow.dirty.remove(h);
+                    self.save_reads(*h, &x)
                 })
                 .and_then(|()| body(self, i));
             let mut child = mem::replace(&mut self.seg, parent);
@@ -9449,7 +9569,13 @@ impl<'a> Body<'a> {
                 .filter(|h| !kept.contains(h))
                 .copied()
                 .collect();
-            if next == head && more.is_empty() {
+            let mut newly_stale = false;
+            for (h, xs) in &cx.stale_found {
+                let known = stale.entry(*h).or_default();
+                newly_stale |= !xs.is_subset(known);
+                known.extend(xs.iter().cloned());
+            }
+            if next == head && more.is_empty() && !newly_stale {
                 let tail = child.tail.take().expect("a loop body ends");
                 break (close(child.frames, tail), cx, child.written, params);
             }
@@ -9473,9 +9599,26 @@ impl<'a> Body<'a> {
         let mut kept_exit = vec![];
         if !cx.breaks.is_empty() {
             for h in &kept {
-                let r#type = self.declared_prop(*h)?;
+                let mut r#type = self.declared_prop(*h)?;
+                // each local a `break` may have written since the proof:
+                // its value there, a parameter the proof is about
+                if let Some(places) = stale.get(h) {
+                    let mut subst = vec![];
+                    for place in places {
+                        let past = self.fresh("past");
+                        let ty = self.saved_type(place)?;
+                        kept_exit.push((past.clone(), ty));
+                        for (id, x) in r#type.holes() {
+                            if x.as_deref() == Some(place.as_str()) {
+                                subst.push((id, c::TmTree::Var { x: past.clone() }));
+                            }
+                        }
+                    }
+                    r#type = r#type.fill(&subst);
+                }
                 let x = self.fresh(&self.local(*h));
-                kept_exit.push((x.clone(), r#type));
+                let r#type = self.id(&r#type);
+                kept_exit.push((x.clone(), c::LogicalTy::Ty { r#type }));
                 self.names[h.0 as usize] = x;
             }
         }
@@ -9495,21 +9638,22 @@ impl<'a> Body<'a> {
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));
+        let as_ty = |st: &mut Store, (x, r#type): (String, c::TmTree)| {
+            let r#type = c::tree::id(st, &r#type);
+            (x, c::LogicalTy::Ty { r#type })
+        };
         let mut exit_params: Vec<_> = gives_params
             .into_iter()
-            .chain(kept_exit)
-            .chain(never.iter().map(|z| {
-                let r#type = c::TmTree::Const {
-                    name: "False".into(),
-                    levels: vec![],
-                };
-                (z.clone(), r#type)
-            }))
-            .map(|(x, r#type)| {
-                let r#type = c::tree::id(self.st, &r#type);
-                (x, c::LogicalTy::Ty { r#type })
-            })
+            .map(|e| as_ty(self.st, e))
             .collect();
+        exit_params.extend(kept_exit);
+        exit_params.extend(never.iter().map(|z| {
+            let r#type = c::TmTree::Const {
+                name: "False".into(),
+                levels: vec![],
+            };
+            as_ty(self.st, (z.clone(), r#type))
+        }));
         // the carried proof's proposition, at the head's value of its local
         // the origin, then `within(origin, it)` at the head's value of the
         // iterator
@@ -10605,7 +10749,7 @@ impl<'a> Body<'a> {
                         t::Mode::Shr => c::Arg::Shr { p },
                         t::Mode::Mut => {
                             if let Some(x) = root(&p) {
-                                self.seg.written.insert(x.to_string());
+                                self.wrote(x.to_string());
                             }
                             c::Arg::Mut { p }
                         }
@@ -10622,7 +10766,7 @@ impl<'a> Body<'a> {
                         t::Mode::Mut => {
                             for p in &ps {
                                 if let Some(x) = root(p) {
-                                    self.seg.written.insert(x.to_string());
+                                    self.wrote(x.to_string());
                                 }
                             }
                             c::Arg::Muts { ps }
@@ -11800,7 +11944,7 @@ impl<'a> Body<'a> {
         // Releasing an exclusive path writes its final snapshot back to
         // the parent, even on a link that fails before the first write.
         if exclusive && let Some(parent) = root(&place) {
-            self.seg.written.insert(parent.to_string());
+            self.wrote(parent.to_string());
         }
         let x = self.fresh(&HELD[1..]);
         self.push(Frame::Hold {

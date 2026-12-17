@@ -2294,6 +2294,55 @@ fn joins_keep_the_value_every_arrival_leaves() {
     );
 }
 
+/// A kept binding must hold only on the paths back to its loop's head
+/// (`logic.kept.loop`). A `break` after a write to a local its template
+/// reads leaves it about that local's earlier value, as a join does, and
+/// the other parts of its template still hold after the loop (M1-507).
+#[test]
+fn a_break_leaves_a_kept_binding_about_earlier_values() {
+    for source in [
+        "fn f(c: bool) -> u32 {
+             let mut x = 0u32;
+             let mut e: @(x === x) = _;
+             loop { x = 1u32; e = _; if c { x = 2u32; break; } }
+             x
+         }",
+        "fn f(c: bool) -> u32 {
+             let mut x = 1u32;
+             let mut y = 5u32;
+             let mut e: @(x === 1 && y === 5) = _;
+             loop { x = 1u32; e = _; if c { x = 2u32; break; } }
+             prove(y === 5);
+             x
+         }",
+    ] {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+    // After the loop the binding is not a proof about the current value.
+    expect_source_error(
+        "fn f(c: bool) -> u32 {
+             let mut x = 1u32;
+             let mut e: @(x === 1) = _;
+             loop { x = 1u32; e = _; if c { x = 2u32; break; } }
+             prove(x === 1) by e;
+             x
+         }",
+        "P0200",
+    );
+    // A path back to the head must still re-prove it.
+    expect_source_error(
+        "fn f(c: bool) -> u32 {
+             let mut x = 1u32;
+             let mut e: @(x === 1) = _;
+             loop { x = 1u32; e = _; if c { x = 2u32; continue; } else { break; } }
+             x
+         }",
+        "P0312",
+    );
+}
+
 /// A join keeps a field every arrival leaves one value, and a match that
 /// rebuilds its scrutinee in every arm keeps that its value is the
 /// scrutinee, read through each arm's own fact (`elab.join.common`,
