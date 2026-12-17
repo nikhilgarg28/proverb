@@ -3116,6 +3116,97 @@ theorem complete {c k x : Nat} (hcN : c < X.N) (hs : stAt X A scr val c = .RD k 
         · exact inp_wd m (collected G hs hm hmc hnot hf htk) ha
     · exact ha rfl
 
+
+omit G in
+/-- A collectable message carries pieces of its node only. -/
+theorem frag_only {x m : Nat} (hf : fragOf X A scr val x m)
+    (hmi : MI X A scr val rf m ((flow X A scr val rf).dep m)) :
+    ∀ b, b ≠ x → ∀ w r, (flow X A scr val rf).dep m b w r = U.none := by
+  intro b hb w r
+  unfold MI at hmi; simp only at hmi
+  rcases hf with ⟨hlt, hl⟩ | ⟨hN, k, ok, hs⟩
+  · rw [if_neg (by omega), hl] at hmi
+    exact hmi.2.2.2 b w r (fun h => hb h.1)
+  · rw [if_pos hN, hs] at hmi
+    exact hmi.2.2.2 b w r (fun h => hb h.1)
+
+theorem good_RD {c : Nat} (hcN : c < X.N) {k x : Nat} (hs : stAt X A scr val c = .RD k x)
+    (hg : ∀ e, X.hb e c → Good X A scr val rf e) : Good X A scr val rf c := by
+  obtain ⟨hpre, hsrc, hval⟩ := ready_of G hcN hg
+  have hp := hpre_st G hpre; rw [hs] at hp; simp only [HI] at hp
+  obtain ⟨hx1, hxA, honly, hown⟩ := hp
+  have hr : isRd (stAt X A scr val c) = true := by rw [hs]; rfl
+  obtain ⟨wL, hwL⟩ := rmw_src G hcN hr (by rw [hs]; rfl)
+  have hcell : cellAt X A scr val c = some (0, 1) := by unfold cellAt; rw [hs]; rfl
+  have hsm : srcMain X rf c = [mainM X wL] := by unfold srcMain; rw [hwL]
+  let coll := (List.range (X.N * B X)).filter
+    (fun m => decide (collects X A scr val rf c m ∧ m ∉ [mainM X wL]))
+  have hwd : wdOf X A scr val rf c = mainM X wL :: coll := by
+    unfold wdOf; rw [hs]; simp only; rw [hsm]; rfl
+  have hL := L_msg G hcN hr hcell hwL (hsrc _ (by rw [hwd]; exact List.mem_cons_self ..))
+  have hJ : inp X A scr val rf c = Charter.join (Flow.pre X (flow X A scr val rf) c)
+      (Charter.join ((flow X A scr val rf).dep (mainM X wL)) (big coll (flow X A scr val rf).dep)) := by
+    rw [inp_eq G hcN, hwd, big_cons]
+  have collx : ∀ b, b ≠ x → ∀ w r, big coll (flow X A scr val rf).dep b w r = U.none := by
+    intro b hb w r
+    rw [big_slot]
+    have : ∀ m ∈ coll, (flow X A scr val rf).dep m b w r = U.none := by
+      intro m hm
+      have hmc : collects X A scr val rf c m := by
+        simp only [coll, List.mem_filter, decide_eq_true_eq] at hm; exact hm.2.1
+      obtain ⟨k', x', hs', hf, _⟩ := hmc
+      rw [hs] at hs'; cases hs'
+      exact frag_only hf (hsrc m (by rw [hwd]; exact List.mem_cons_of_mem _ hm)) b hb w r
+    have gen : ∀ l : List Nat, (∀ m ∈ l, (flow X A scr val rf).dep m b w r = U.none) →
+        l.foldr (fun i acc => U.join ((flow X A scr val rf).dep i b w r) acc) U.none = U.none := by
+      intro l
+      induction l with
+      | nil => intro _; rfl
+      | cons m l ih =>
+        intro h'
+        simp only [List.foldr_cons]
+        rw [h' m (List.mem_cons_self ..), ih (fun m' hm' => h' m' (List.mem_cons_of_mem _ hm'))]; rfl
+    exact gen coll this
+  have inp_b : ∀ b, b ≠ x → ∀ w r, inp X A scr val rf c b w r = (flow X A scr val rf).dep (mainM X wL) b w r := by
+    intro b hb w r
+    rw [hJ, join_apply, join_apply, honly b w r hb, collx b hb w r]
+    cases (flow X A scr val rf).dep (mainM X wL) b w r <;> rfl
+  -- the node was allocated
+  have hbit : (val c).testBit x = true := by
+    apply Classical.byContradiction; intro hb
+    have hw := (hL x).1 ⟨hx1, hxA, by simpa using hb⟩ X.N 0
+    rw [hJ, ← Charter.assoc] at hval
+    exact disjoint (valid_part _ _ hval) hown hw
+  have hkeep : ∀ b w r, ¬ keep X A scr val rf c b w r := by
+    intro b w r; unfold keep; rw [hs]; exact id
+  have hl : ∀ b w r, ¬ lend X A scr val rf c b w r := by
+    intro b w r h'; have := h'.1; rw [hs] at this; cases this
+  refine ⟨good_of G hcN (by rw [hs]; rfl) ?_, ?_, fun j hj => ?_⟩
+  · apply perm_atomic G hcN; intro a ha; rw [hs] at ha; cases ha; simp [LA]
+  · unfold HInv; rw [ctl_next G hcN, hs, post_eq (by rw [hs]; rfl)]
+    simp only [next]
+    exact begin_emp (fun b w r => by rw [restrict_apply, if_neg (hkeep _ _ _)]) _
+  · by_cases hN : j = X.N
+    · subst hN; rw [MI_eq hj, if_pos rfl, hs]
+      simp only [wvOf]
+      have hd : ∀ b w r, (flow X A scr val rf).dep (c * B X + X.N) b w r = inp X A scr val rf c b w r := by
+        intro b w r; rw [dep_main, if_pos ⟨hkeep _ _ _, hl _ _ _⟩]
+      intro b
+      by_cases hbx : b = x
+      · subst hbx
+        refine ⟨fun _ w r => by rw [hd]; exact complete G hcN hs hg w r, fun hb => ?_⟩
+        exfalso; apply hb; refine ⟨hx1, hxA, ?_⟩
+        rw [testBit_flip, hbit]; simp
+      · have hbit' : (val c ^^^ 2 ^ x).testBit b = (val c).testBit b := by
+          rw [testBit_flip]; simp [Ne.symm hbx]
+        refine ⟨fun hb w r => ?_, fun hb w r => ?_⟩
+        · rw [hd, inp_b b hbx]; exact (hL b).1 ⟨hb.1, hb.2.1, by rw [← hbit']; exact hb.2.2⟩ w r
+        · rw [hd, inp_b b hbx]
+          exact (hL b).2 (fun h' => hb ⟨h'.1, h'.2.1, by rw [hbit']; exact h'.2.2⟩) w r
+    · have hj' : j < X.N := by unfold B at hj; omega
+      rw [MI_eq hj, if_neg hN, hs]; simp only [lendOf]
+      intro b w r; rw [dep_key hj', if_neg (fun h' => hl b w r h'.1)]
+
 end Free
 
 end Storage.TreiberHP
