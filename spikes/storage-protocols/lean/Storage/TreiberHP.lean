@@ -226,7 +226,8 @@ noncomputable def wdOf (e : Nat) : List Nat :=
   | .QX _ h _ => if val e = h then srcMain X rf e else []
   | .QV _ h => if val e = h then (match rf e with | some w => [keyM X w e] | none => []) else []
   | .RD _ _ => srcMain X rf e ++
-      (List.range (X.N * B X)).filter (fun m => decide (collects X A scr val rf e m))
+      (List.range (X.N * B X)).filter
+        (fun m => decide (collects X A scr val rf e m ∧ m ∉ srcMain X rf e))
   | _ => []
 
 /-- Thread 0 starts with every node, whole, recording nothing. -/
@@ -390,7 +391,7 @@ theorem wd_hb {e m : Nat} (he : e < X.N) (hm : m ∈ wdOf X A scr val rf e) : X.
     rcases List.mem_append.mp hm with hm | hm
     · exact srcMain_hb G he (by rw [hs]; rfl) hm
     · have := (List.mem_filter.mp hm).2
-      obtain ⟨_, _, _, _, hb, _⟩ := of_decide_eq_true this
+      obtain ⟨_, _, _, _, hb, _⟩ := (of_decide_eq_true this).1
       exact hb
   · simp at hm
 
@@ -631,5 +632,385 @@ theorem inv_PC {k a h : Nat} (hn : next A scr nt t s v = .PC k a h) : s = .PW k 
     (repeat' split at hn) <;> simp_all
 
 end Ctl
+
+/-! ### Initial stores and RMW chains -/
+
+section Chain
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+
+theorem ctl_I0 {t j : Nat} (h : ctl X A scr val t j = .I0) : t = 0 ∧ j = 0 := by
+  cases j with
+  | zero =>
+    simp only [ctl, start] at h
+    split at h
+    · rename_i ht; exact ⟨ht, rfl⟩
+    · rcases begin_cases (scr := scr) t 0 with h' | h' | h' <;> rw [h'] at h <;> cases h
+  | succ j => simp only [ctl] at h; exact absurd h next_ne_I0
+
+theorem ctl_IL {t j : Nat} (h : ctl X A scr val t j = .IL) : t = 0 ∧ j = 1 := by
+  cases j with
+  | zero =>
+    simp only [ctl, start] at h
+    split at h
+    · cases h
+    · rcases begin_cases (scr := scr) t 0 with h' | h' | h' <;> rw [h'] at h <;> cases h
+  | succ j =>
+    simp only [ctl] at h
+    have := ctl_I0 (inv_IL h)
+    exact ⟨this.1, by rw [this.2]⟩
+
+/-- The cell of each state. -/
+theorem cell_head {e : Nat} (h : stAt X A scr val e = .I0 ∨ (∃ k a h', stAt X A scr val e = .PC k a h') ∨
+    (∃ k h' n, stAt X A scr val e = .QX k h' n) ∨ (∃ k a, stAt X A scr val e = .PH k a) ∨
+    (∃ k, stAt X A scr val e = .QH k) ∨ (∃ k h', stAt X A scr val e = .QV k h')) :
+    cellAt X A scr val e = some (0, 0) := by
+  unfold cellAt
+  rcases h with h | ⟨_, _, _, h⟩ | ⟨_, _, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ <;> rw [h] <;> rfl
+
+theorem cell_L {e : Nat} (h : stAt X A scr val e = .IL ∨ (∃ k, stAt X A scr val e = .PA k) ∨
+    (∃ k h', stAt X A scr val e = .RD k h')) :
+    cellAt X A scr val e = some (0, 1) := by
+  unfold cellAt
+  rcases h with h | ⟨_, h⟩ | ⟨_, _, h⟩ <;> rw [h] <;> rfl
+
+theorem cell_hp {e : Nat} (h : (∃ k h', stAt X A scr val e = .QC k h') ∨
+    (∃ k h' ok, stAt X A scr val e = .QZ k h' ok)) :
+    cellAt X A scr val e = some (0, 2 + X.th e) := by
+  unfold cellAt
+  rcases h with ⟨_, _, h⟩ | ⟨_, _, _, h⟩ <;> rw [h] <;> rfl
+
+/-- A write of `head` or `L` is the initial store or an RMW. -/
+theorem write_kind {e : Nat} (hw : isWr (stAt X A scr val e) (val e) = true)
+    (hc : cellAt X A scr val e = some (0, 0) ∨ cellAt X A scr val e = some (0, 1)) :
+    stAt X A scr val e = .I0 ∨ stAt X A scr val e = .IL ∨ isRd (stAt X A scr val e) = true := by
+  unfold cellAt at hc
+  cases hs : stAt X A scr val e <;> rw [hs] at hw hc <;> simp_all [isWr, isRd, accOf, hpA] <;> omega
+
+variable (G : TG X A scr val rf mo sc pl)
+include G
+
+theorem init_eq {i i' : Nat} (hi : i < X.N) (hi' : i' < X.N)
+    (h : (stAt X A scr val i = .I0 ∧ stAt X A scr val i' = .I0) ∨
+      (stAt X A scr val i = .IL ∧ stAt X A scr val i' = .IL)) : i = i' := by
+  have hX := G.hX
+  have e1 := hX.id_th i hi; have e2 := hX.id_th i' hi'
+  rcases h with ⟨h1, h2⟩ | ⟨h1, h2⟩
+  · have a := ctl_I0 h1; have b := ctl_I0 h2
+    rw [← e1, ← e2, a.1, a.2, b.1, b.2]
+  · have a := ctl_IL h1; have b := ctl_IL h2
+    rw [← e1, ← e2, a.1, a.2, b.1, b.2]
+
+/-- Nothing comes before an initial store in modification order. -/
+theorem init_min : ∀ n a i, X.rank a = n → i < X.N →
+    (stAt X A scr val i = .I0 ∨ stAt X A scr val i = .IL) → ¬ mo a i := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+  intro a i hn hi hI hm
+  obtain ⟨⟨aN, aw⟩, _, hc⟩ := G.mo_dom a i hm
+  have ci : cellAt X A scr val i = some (0, 0) ∨ cellAt X A scr val i = some (0, 1) := by
+    rcases hI with h | h
+    · exact Or.inl (cell_head (Or.inl h))
+    · exact Or.inr (cell_L (Or.inl h))
+  rw [← hc] at ci
+  rcases write_kind aw ci with ha | ha | ha
+  · -- `a` is the initial store of `head`, so it is `i`
+    have : stAt X A scr val i = .I0 := by
+      rcases hI with h | h
+      · exact h
+      · have := cell_L (X := X) (A := A) (scr := scr) (val := val) (Or.inl h)
+        rw [← hc, cell_head (Or.inl ha)] at this; cases this
+    have := init_eq G aN hi (Or.inl ⟨ha, this⟩)
+    subst this; exact G.mo_asym _ _ hm hm
+  · have : stAt X A scr val i = .IL := by
+      rcases hI with h | h
+      · have := cell_head (X := X) (A := A) (scr := scr) (val := val) (Or.inl h)
+        rw [← hc, cell_L (Or.inl ha)] at this; cases this
+      · exact h
+    have := init_eq G aN hi (Or.inr ⟨ha, this⟩)
+    subst this; exact G.mo_asym _ _ hm hm
+  · obtain ⟨w, hw, hwa, _⟩ := G.rmw a aN ha aw
+    have wlt : X.rank w < X.rank a := G.hX.rank_sw _ _ (G.sw a w aN hw)
+    exact ih _ (by omega) w i rfl hi hI (G.mo_trans _ _ _ hwa hm)
+
+/-- An RMW of `head` or `L` happens after every write before it in
+    modification order (each RMW reads the one just before it). -/
+theorem rmw_hb : ∀ n b, X.rank b = n → b < X.N → isRd (stAt X A scr val b) = true →
+    isWr (stAt X A scr val b) (val b) = true → ∀ a, mo a b → X.hb a b := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+  intro b hn bN br bw a hab
+  obtain ⟨w, hw, hwb, himm⟩ := G.rmw b bN br bw
+  have hs : X.hb w b := src_hb G bN br hw
+  by_cases haw : a = w
+  · subst haw; exact hs
+  obtain ⟨⟨aN, aW⟩, _, hc1⟩ := G.mo_dom a b hab
+  obtain ⟨⟨wN, wW⟩, _, hc2⟩ := G.mo_dom w b hwb
+  rcases G.mo_total a w ⟨aN, aW⟩ ⟨wN, wW⟩ (hc1.trans hc2.symm) haw with h | h
+  · -- `w` is an RMW too, or the initial store (impossible: `a` is before it)
+    have cw : cellAt X A scr val w = some (0, 0) ∨ cellAt X A scr val w = some (0, 1) := by
+      have cb : cellAt X A scr val b = some (0, 0) ∨ cellAt X A scr val b = some (0, 1) := by
+        unfold cellAt
+        cases hsb : stAt X A scr val b <;> rw [hsb] at br bw <;>
+          simp_all [isWr, isRd, accOf, LA, headA]
+      rw [hc2]; exact cb
+    rcases write_kind wW cw with hi | hi | hi
+    · exact absurd h (init_min G _ a w rfl wN (Or.inl hi))
+    · exact absurd h (init_min G _ a w rfl wN (Or.inr hi))
+    · have wlt : X.rank w < X.rank b := rank_hb G.hX hs
+      exact Relation.TransGen.trans (ih _ (by omega) w rfl wN hi wW a h) hs
+  · exact absurd ⟨h, hab⟩ (himm a)
+
+end Chain
+
+/-! ### The flow is well-formed -/
+
+section WF
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+
+/-- How an event may withdraw a message: as the RMW reading its source's
+    main message, as the validating load taking its own keyed message, or
+    as the free collecting it. -/
+theorem wd_cases {e m : Nat} (hm : m ∈ wdOf X A scr val rf e) :
+    (isRd (stAt X A scr val e) = true ∧ isWr (stAt X A scr val e) (val e) = true ∧
+      (∃ k h', stAt X A scr val e = .PA k ∨ stAt X A scr val e = .RD k h' ∨
+        (∃ a, stAt X A scr val e = .PC k a h') ∨ (∃ n, stAt X A scr val e = .QX k h' n)) ∧
+      ∃ w, rf e = some w ∧ m = mainM X w) ∨
+    (qvOk X A scr val e ∧ ∃ w, rf e = some w ∧ m = keyM X w e) ∨
+    collects X A scr val rf e m := by
+  have sm : ∀ (P : Prop), P → m ∈ srcMain X rf e → P ∧ ∃ w, rf e = some w ∧ m = mainM X w := by
+    intro P hP h
+    unfold srcMain at h
+    split at h
+    · rename_i w hw; exact ⟨hP, w, hw, List.mem_singleton.mp h⟩
+    · simp at h
+  unfold wdOf at hm
+  split at hm
+  · rename_i k hs
+    left
+    obtain ⟨_, w, hw, hmw⟩ := sm True trivial hm
+    exact ⟨by rw [hs]; rfl, by rw [hs]; rfl, ⟨k, 0, Or.inl hs⟩, w, hw, hmw⟩
+  · rename_i k a h hs
+    split at hm
+    · rename_i hv
+      left
+      obtain ⟨_, w, hw, hmw⟩ := sm True trivial hm
+      exact ⟨by rw [hs]; rfl, by rw [hs]; simp [isWr, hv], ⟨k, h, Or.inr (Or.inr (Or.inl ⟨a, hs⟩))⟩,
+        w, hw, hmw⟩
+    · simp at hm
+  · rename_i k h n hs
+    split at hm
+    · rename_i hv
+      left
+      obtain ⟨_, w, hw, hmw⟩ := sm True trivial hm
+      exact ⟨by rw [hs]; rfl, by rw [hs]; simp [isWr, hv], ⟨k, h, Or.inr (Or.inr (Or.inr ⟨n, hs⟩))⟩,
+        w, hw, hmw⟩
+    · simp at hm
+  · rename_i k h hs
+    split at hm
+    · rename_i hv
+      split at hm
+      · rename_i w hw
+        right; left
+        exact ⟨⟨k, h, hs, hv⟩, w, hw, List.mem_singleton.mp hm⟩
+      · simp at hm
+    · simp at hm
+  · rename_i k h hs
+    rcases List.mem_append.mp hm with hm | hm
+    · left
+      obtain ⟨_, w, hw, hmw⟩ := sm True trivial hm
+      exact ⟨by rw [hs]; rfl, by rw [hs]; rfl, ⟨k, h, Or.inr (Or.inl hs)⟩, w, hw, hmw⟩
+    · right; right
+      exact (of_decide_eq_true (List.mem_filter.mp hm).2).1
+  · simp at hm
+
+theorem fragOf_unique {x x' m : Nat} (h : fragOf X A scr val x m) (h' : fragOf X A scr val x' m) :
+    x = x' := by
+  rcases h with ⟨h1, h2⟩ | ⟨h1, k, ok, h2⟩ <;> rcases h' with ⟨h1', h2'⟩ | ⟨h1', k', ok', h2'⟩
+  · rw [h2] at h2'; cases h2'; rfl
+  · omega
+  · omega
+  · rw [h2] at h2'; cases h2'; rfl
+
+variable (G : TG X A scr val rf mo sc pl)
+include G
+
+/-- Two frees of one address are ordered by happens-before. -/
+theorem coll_ordered {x c c' : Nat} (hc : c < X.N) (hc' : c' < X.N)
+    (h1 : isColl X A scr val x c) (h2 : isColl X A scr val x c') (hne : c ≠ c') :
+    X.hb c c' ∨ X.hb c' c := by
+  obtain ⟨k, hk⟩ := h1
+  obtain ⟨k', hk'⟩ := h2
+  have w1 : AW X A scr val c := ⟨hc, by rw [hk]; rfl⟩
+  have w2 : AW X A scr val c' := ⟨hc', by rw [hk']; rfl⟩
+  have cc : cellAt X A scr val c = cellAt X A scr val c' := by
+    rw [cell_L (Or.inr (Or.inr ⟨_, _, hk⟩)), cell_L (Or.inr (Or.inr ⟨_, _, hk'⟩))]
+  rcases G.mo_total c c' w1 w2 cc hne with h | h
+  · exact Or.inl (rmw_hb G _ c' rfl hc' (by rw [hk']; rfl) (by rw [hk']; rfl) c h)
+  · exact Or.inr (rmw_hb G _ c rfl hc (by rw [hk]; rfl) (by rw [hk]; rfl) c' h)
+
+/-- An RMW's source is a write of the same cell. -/
+theorem src_cell {e w : Nat} (he : e < X.N) (hr : isRd (stAt X A scr val e) = true)
+    (hw : rf e = some w) : w < X.N ∧ cellAt X A scr val w = cellAt X A scr val e ∧
+      isWr (stAt X A scr val w) (val w) = true ∧ val e = wvOf A (stAt X A scr val w) (val w) := by
+  rcases G.rd e he hr with ⟨h0, _⟩ | ⟨w', hw', w'N, ww, hc, hv⟩
+  · rw [hw] at h0; cases h0
+  · rw [hw] at hw'; cases hw'; exact ⟨w'N, hc, ww, hv⟩
+
+/-- Each message is withdrawn at most once. -/
+theorem wd_once {e e' m : Nat} (he : e < X.N) (he' : e' < X.N)
+    (h1 : m ∈ wdOf X A scr val rf e) (h2 : m ∈ wdOf X A scr val rf e') : e = e' := by
+  refine Classical.byContradiction fun hne => ?_
+  -- an RMW's source is `head` or `L`, never a hazard slot
+  have notQZ : ∀ e w k x ok, e < X.N → isRd (stAt X A scr val e) = true →
+      (∃ k h', stAt X A scr val e = .PA k ∨ stAt X A scr val e = .RD k h' ∨
+        (∃ a, stAt X A scr val e = .PC k a h') ∨ (∃ n, stAt X A scr val e = .QX k h' n)) →
+      rf e = some w → stAt X A scr val w ≠ .QZ k x ok := by
+    intro e w k x ok he hr hk hw hq
+    obtain ⟨_, hc, _⟩ := src_cell G he hr hw
+    rw [cell_hp (Or.inr ⟨_, _, _, hq⟩)] at hc
+    obtain ⟨k', h', hk⟩ := hk
+    rcases hk with hk | hk | ⟨_, hk⟩ | ⟨_, hk⟩
+    · rw [cell_L (Or.inr (Or.inl ⟨_, hk⟩))] at hc; simp at hc; omega
+    · rw [cell_L (Or.inr (Or.inr ⟨_, _, hk⟩))] at hc; simp at hc; omega
+    · rw [cell_head (Or.inr (Or.inl ⟨_, _, _, hk⟩))] at hc; simp at hc
+    · rw [cell_head (Or.inr (Or.inr (Or.inl ⟨_, _, _, hk⟩)))] at hc; simp at hc
+  -- a collected message is not an RMW's source main message
+  have notColl : ∀ e e' w, e < X.N → isRd (stAt X A scr val e) = true →
+      (∃ k h', stAt X A scr val e = .PA k ∨ stAt X A scr val e = .RD k h' ∨
+        (∃ a, stAt X A scr val e = .PC k a h') ∨ (∃ n, stAt X A scr val e = .QX k h' n)) →
+      rf e = some w → ¬ collects X A scr val rf e' (mainM X w) := by
+    intro e e' w he hr hk hw hc
+    obtain ⟨_, x, _, hf, _⟩ := hc
+    rcases hf with ⟨h1, _⟩ | ⟨_, k, ok, hq⟩
+    · rw [main_mod] at h1; omega
+    · rw [main_div] at hq; exact notQZ e w k x ok he hr hk hw hq
+  rcases wd_cases h1 with ⟨r1, w1, k1, s1, hs1, hm1⟩ | ⟨q1, s1, hs1, hm1⟩ | c1 <;>
+  rcases wd_cases h2 with ⟨r2, w2, k2, s2, hs2, hm2⟩ | ⟨q2, s2, hs2, hm2⟩ | c2
+  · -- two RMWs reading one write
+    rw [hm1] at hm2
+    have := main_div X s1; rw [hm2, main_div] at this; subst this
+    obtain ⟨_, c1, _⟩ := src_cell G he r1 hs1
+    obtain ⟨_, c2, _⟩ := src_cell G he' r2 hs2
+    obtain ⟨v1, hv1, mo1, imm1⟩ := G.rmw e he r1 w1
+    obtain ⟨v2, hv2, mo2, imm2⟩ := G.rmw e' he' r2 w2
+    rw [hs1] at hv1; cases hv1; rw [hs2] at hv2; cases hv2
+    rcases G.mo_total e e' ⟨he, w1⟩ ⟨he', w2⟩ (c1.symm.trans c2) hne with h | h
+    · exact imm2 e ⟨mo1, h⟩
+    · exact imm1 e' ⟨mo2, h⟩
+  · rw [hm1] at hm2
+    have := main_mod X s1; rw [hm2, key_mod _ he'] at this; omega
+  · rw [hm1] at c2; exact notColl e e' s1 he r1 k1 hs1 c2
+  · rw [hm1] at hm2
+    have := main_mod X s2; rw [← hm2, key_mod _ he] at this; omega
+  · rw [hm1] at hm2
+    have := key_mod (X := X) s1 he; rw [hm2, key_mod _ he'] at this; exact hne this.symm
+  · obtain ⟨_, _, _, _, _, nt, _⟩ := c2
+    apply nt
+    rw [hm1]
+    refine ⟨by rw [key_mod _ he]; exact he, by rw [key_mod _ he]; exact q1, ?_⟩
+    rw [key_mod _ he, key_div _ he]; exact hs1
+  · rw [hm2] at c1; exact notColl e' e s2 he' r2 k2 hs2 c1
+  · obtain ⟨_, _, _, _, _, nt, _⟩ := c1
+    apply nt
+    rw [hm2]
+    refine ⟨by rw [key_mod _ he']; exact he', by rw [key_mod _ he']; exact q2, ?_⟩
+    rw [key_mod _ he', key_div _ he']; exact hs2
+  · obtain ⟨k, x, hk, hf, hb, _, nx⟩ := c1
+    obtain ⟨k', x', hk', hf', hb', _, nx'⟩ := c2
+    have := fragOf_unique hf hf'; subst this
+    rcases coll_ordered G he he' ⟨k, hk⟩ ⟨k', hk'⟩ hne with h | h
+    · exact nx' ⟨e, ⟨k, hk⟩, h, hb⟩
+    · exact nx ⟨e', ⟨k', hk'⟩, h, hb'⟩
+
+end WF
+
+section WF2
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+
+theorem big_append' {α : Type} (l1 l2 : List α) (g : α → St) :
+    big (l1 ++ l2) g = join (big l1 g) (big l2 g) := by
+  induction l1 with
+  | nil => simp [big_nil, Charter.unit_left]
+  | cons a l ih => simp only [List.cons_append, big_cons, ih, Charter.assoc]
+
+theorem init_slot (n : Nat) (b w r : Nat) :
+    (big (List.range n) (initOf A)) b w r = if 0 < n ∧ 1 ≤ b ∧ b ≤ A then U.one none else U.none := by
+  induction n with
+  | zero => simp [big_slot]
+  | succ n ih =>
+    rw [List.range_succ, big_append', join_apply, ih]
+    simp only [big_cons, big_nil, Charter.unit, initOf]
+    by_cases hn : n = 0
+    · subst hn; simp
+    · have : 0 < n := by omega
+      simp [hn, this]
+
+theorem init_valid (n : Nat) : valid (big (List.range n) (initOf A)) := by
+  intro b
+  refine ⟨fun w r => ?_, fun w r w' r' v v' h1 h2 => ?_⟩
+  · rw [init_slot]; split <;> simp
+  · rw [init_slot] at h1 h2
+    split at h1
+    · rename_i hc
+      simp only [hc, and_self, ite_true, U.one.injEq] at h1 h2
+      rw [← h1, ← h2]
+    · cases h1
+
+theorem wd_nodup' (e : Nat) : (wdOf X A scr val rf e).Nodup := by
+  have s1 : (srcMain X rf e).Nodup := by
+    unfold srcMain; split <;> simp
+  unfold wdOf
+  split
+  · exact s1
+  · split
+    · exact s1
+    · simp
+  · split
+    · exact s1
+    · simp
+  · split
+    · split <;> simp
+    · simp
+  · refine List.nodup_append.mpr ⟨s1, (List.nodup_range).filter _, ?_⟩
+    intro a ha b hb hab
+    subst hab
+    exact (of_decide_eq_true (List.mem_filter.mp hb).2).2 ha
+  · simp
+
+variable (G : TG X A scr val rf mo sc pl)
+include G
+
+theorem wd_lt {e m : Nat} (he : e < X.N) (hm : m ∈ wdOf X A scr val rf e) : m < X.N * B X := by
+  rcases wd_cases hm with ⟨r1, _, _, w, hw, hm1⟩ | ⟨q, w, hw, hm1⟩ | c
+  · subst hm1; exact main_lt (src_cell G he r1 hw).1
+  · subst hm1
+    obtain ⟨k, h, hs, _⟩ := q
+    exact key_lt (src_cell G he (by rw [hs]; rfl) hw).1 he
+  · obtain ⟨k, _, hk, _⟩ := c
+    unfold wdOf at hm; rw [hk] at hm
+    rcases List.mem_append.mp hm with h | h
+    · unfold srcMain at h; split at h
+      · rename_i w hw
+        rw [List.mem_singleton.mp h]; exact main_lt (src_cell G he (by rw [hk]; rfl) hw).1
+      · simp at h
+    · exact List.mem_range.mp (List.mem_filter.mp h).1
+
+theorem flow_wf : (flow X A scr val rf).wf X where
+  wd_nodup e := wd_nodup' e
+  wd_lt e m he hm := wd_lt G he hm
+  wd_hb e m he hm := wd_hb G he hm
+  wd_once e e' m he he' h1 h2 := wd_once G he he' h1 h2
+  pers_idem a := Charter.unit _
+  pers_core a := Charter.unit_left _
+  cp_lt _ _ _ h := by simp [flow] at h
+  cp_hb _ _ _ h := by simp [flow] at h
+  init_valid := init_valid X.nt
+
+end WF2
 
 end Storage.TreiberHP
