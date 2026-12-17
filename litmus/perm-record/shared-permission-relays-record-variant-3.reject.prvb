@@ -48,25 +48,25 @@ struct PackedRight {
     key: Asset<Piece>,
     count: Nat,
     check: @(count === 42),
-    deed: Deed<Piece, key, {Piece::empty()}>,
+    e: Piece, et: @(e === Piece::empty()), deed: Deed<Piece, key, e>,
 }
 
 logic fn count_is_42() -> @(42 === 42) { _ }
 
-logic fn inspect(view: &PackedRight) -> @(view.count === 43) {
-    let valid = Deed<Piece>::validate(&view.deed); //~ error[P0230]: a permission step cannot be used as a logical term
+logic fn inspect(view: Snap<PackedRight>) -> @(view.count === 43) {
+    let valid = Deed::validate(&view.deed); //~ error[P0230]: a runtime function called from logical code
     view.check
 }
 
-logic fn relay(view: &PackedRight) -> @(view.count === 42) {
-    inspect(&view)
+logic fn relay(view: Snap<PackedRight>) -> @(view.count === 42) {
+    inspect(view)
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let right = PackedRight { key, count: 42, check: count_is_42(), deed };
+    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let right = PackedRight { e: Piece::empty(), et: _, key, count: 42, check: count_is_42(), deed };
     let witnessed = relay(&right);
-    let PackedRight { key, count, check, deed } = right;
-    let still_valid = Deed<Piece>::validate(&deed);
+    let PackedRight { e, et, key, count, check, deed } = right;
+    let still_valid = Deed::validate(&deed);
     42
 }
