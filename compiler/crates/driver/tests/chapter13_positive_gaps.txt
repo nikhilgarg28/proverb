@@ -36,7 +36,6 @@ gen-trait/typed-members-erased-permissions.accept.prvb P0100
 life-alive/alive-through-fields.accept.prvb P0100
 life-alive/alive-through-parameters.accept.prvb P0100
 life-alive/lifetime-arguments-binders.accept.prvb P0100
-life-alive/lifetime-opaque-type.accept.prvb P0300
 life-alive/steps-borrow-alive.accept.prvb P0100
 life-lend/mut-lend-excludes-owner.accept.prvb P0300
 life-lend/mutable-scopes-restore-referent.accept.prvb P0100
@@ -198,6 +197,15 @@ perm-record/shared-permission-tuples-erase.accept.prvb P0100
 perm-record/shared-permissions-in-bodies.accept.prvb P0100
 perm-record/shared-record-owned-fields.accept.prvb P0100
 perm-record/whole-record-transfers.accept.prvb P0100
+perm-struct/entry-fungible.accept.prvb P0100
+perm-struct/entry-runtime-fungible.accept.prvb P0100
+perm-struct/erase-ghost-split.accept.prvb P0100
+perm-struct/index-bound-with-proof.accept.prvb P0100
+perm-struct/logic-typed-receiver.accept.prvb P0200
+perm-struct/phantom-fields-phantom.accept.prvb P0100
+perm-struct/phantom-values-run.accept.prvb P0100
+perm-struct/remains-discardable.accept.prvb P0100
+perm-struct/transport-by-equality.accept.prvb P0100
 range-loops/within-kept.accept.prvb P0312
 static-class/static-literal-struct.accept.prvb P0100
 static-class/static-mut-pointer.accept.prvb P0300
