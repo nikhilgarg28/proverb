@@ -95,6 +95,7 @@ impl RVal {
                 ..
             } => terms(&f.indices, p) || args(a, p) || largs(ls, p) || terms(apart, p),
             RVal::CallPtr { o, args: a } => o.mentions(p) || args(a, p),
+            RVal::Transport { o, proofs, .. } => o.mentions(p) || terms(proofs, p),
             RVal::Struct {
                 fields, logical, ..
             } => fields.iter().any(|(_, o)| o.mentions(p)) || logical.iter().any(|(_, t)| p.tm(t)),

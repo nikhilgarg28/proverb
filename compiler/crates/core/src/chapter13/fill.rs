@@ -119,6 +119,11 @@ impl RVal {
                 o.map(m);
                 args(a, m);
             }
+            RVal::Transport { o, ty, proofs } => {
+                o.map(m);
+                m.ty(ty);
+                terms(proofs, m);
+            }
             RVal::Struct {
                 ty,
                 fields,
