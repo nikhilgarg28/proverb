@@ -2173,6 +2173,67 @@ def sameIn (P : Program) (L : List (String × KTy)) (a b : KTm) : Except String 
   let (names, types) := telescope P.inductives L
   sameTerm P types (← lower P.inductives L names [] a) (← lower P.inductives L names [] b)
 
+/-- A kernel term under the telescope `names` as a term of the logic: an
+index past the binders it is under names the telescope's variable. -/
+def embedUnder (names : List String) : KTerm → KTm :=
+  go 0
+where
+  go (depth : Nat) : KTerm → KTm
+    | .bound i =>
+      if i < depth then .bound i
+      else match names.reverse[i - depth]? with
+        | some x => .var x
+        | none => .bound i
+    | .sort u => .sort u
+    | .constant n us => .const n us
+    | .app f a => .app (go depth f) (go depth a)
+    | .lam d b => .lam (go depth d) (go (depth + 1) b)
+    | .pi d b => .pi (go depth d) (go (depth + 1) b)
+    | .letE A v b => .letE (go depth A) (go depth v) (go (depth + 1) b)
+    | .nat n => .nat n.toNat!
+
+/-- The type `A` of `a` under `L`, and the universe `A` is in
+(`a : A : Sort w`). -/
+def typeOfIn (P : Program) (L : List (String × KTy)) (a : KTm) : Except String (KTm × Nat) := do
+  let L := scopeContext P ++ L
+  let (names, types) := telescope P.inductives L
+  let A ← inferUnder P types (← lower P.inductives L names [] a)
+  let .sort w ← inferUnder P types A | throw "the type of a logical argument is not in a universe"
+  pure (embedUnder names A, w)
+
+/-- A name not among `taken`, from `base`. -/
+def freshAmong (taken : List String) (base : String) : String :=
+  let rec go (n : Nat) (fuel : Nat) : String :=
+    let x := s!"{base}{n}"
+    match fuel with
+    | 0 => x
+    | f + 1 => if taken.contains x then go (n + 1) f else x
+  go 0 (taken.length + 1)
+
+/-- `w`, a value of `motive a`, cast along `h : a = b` to `motive b`, under
+`L` (`logic.transport`): `Eq.rec.{u,w} A a (fun z hz => motive z) w b h`,
+where `A : Sort w` is the type of `a` and `motive z : Sort u`. -/
+def castIn (P : Program) (L : List (String × KTy)) (a b h : KTm) (motive : KTm → KTy) (w : KTm) :
+    Except String KTm := do
+  let (A, lw) ← typeOfIn P L a
+  let L0 := scopeContext P ++ L
+  let taken := L0.map Prod.fst
+  let z := freshAmong taken "%z"
+  let hz := freshAmong (z :: taken) "%hz"
+  let (names, _) := telescope P.inductives L0
+  -- the motive's body, lowered under `L`, then `z`, then `hz`: those two
+  -- are the binders it goes under
+  let L1 := L0 ++ [(z, .ty A), (hz, .ty (apps (c "Eq" [lw]) [A, a, .var z]))]
+  let (names1, types1) := telescope P.inductives L1
+  unless names1 == names ++ [z, hz] do throw "the motive's binders do not lower"
+  let body ← lowerTy P.inductives L1 names1 [] (motive (.var z))
+  let .sort u ← inferUnder P types1 body | throw "the motive is not a type"
+  let low := lower P.inductives L0 names []
+  let (A', a', b', h', w') := (← low A, ← low a, ← low b, ← low h, ← low w)
+  let eqz := kapps (kc "Eq" [lw]) [shiftFrom 1 0 A', shiftFrom 1 0 a', .bound 0]
+  let mot : KTerm := .lam A' (.lam eqz body)
+  pure (embedUnder names (kapps (kc "Eq.rec" [u, lw]) [A', a', mot, w', b', h']))
+
 /-- Two logical types are equal (`core.check.call`, `core.check.step`):
 permission types of one name whose indices the kernel converts pairwise,
 and other types where the kernel converts one to the other. An equality
@@ -2428,6 +2489,8 @@ def logic (P : Program) : Logic KTm KTy where
   primValue := primValue
   defined := .defined
   indexModel w t := apps (c "PSigma.fst" [1, 0]) [embed (intParts w false).1, embed (intParts w false).2, t]
+  eqAt L a b := (typeOfIn P L a).toOption.map fun (A, w) => .ty (apps (c "Eq" [w]) [A, a, b])
+  cast L a b h motive w := (castIn P L a b h motive w).toOption
   inBounds i n := .ty (natLt i n)
   rangeIn lo hi n := .ty (andProp (natLe lo hi) (natLe hi n))
   ne i j := .ty (notProp (eq (c "Nat") i j))
@@ -2817,6 +2880,7 @@ def decls (P : Program) : Decls KTm KTy where
   root A := isRoot P A = true
   sealedFrom T m := isSealedFrom P T m = true
   phantom T := isPhantom P T = true
+  norm := normTy P
 
 def oracle (P : Program) : Oracle KTm KTy where
   hasType L t A := accepted (check P L t A)
@@ -2836,6 +2900,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   root := isRoot P
   sealedFrom := isSealedFrom P
   phantom := isPhantom P
+  norm := normTy P
   holes := KTm.holes
   holesTy := KTy.holes
   fill σ t := t.fill σ
