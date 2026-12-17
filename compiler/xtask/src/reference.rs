@@ -518,6 +518,8 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         ),
         Kind::Lent(t, m) => format!("{}{}", if m { "&mut " } else { "&" }, ty_text(v, w, t)),
         Kind::Numeral(n) => n.to_string(),
+        Kind::ValueParam(i) => format!("param{i}"),
+        Kind::LocalTerm(_) => "_".to_string(),
     }
 }
 

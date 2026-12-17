@@ -180,6 +180,7 @@ pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::
     let mut e = Emit::new(resolved, sigs, body, &binders, f.file);
     e.owner = f.owner;
     e.equalities = &f.equalities;
+    e.value_params = f.params.iter().map(|p| p.decl).collect();
     let path = e.path(fn_path(resolved, sigs, id));
     if !f.logic || f.step() {
         e.returning = Some(decl);
@@ -423,6 +424,9 @@ struct Emit<'a> {
     body: &'a Body,
     /// the generic parameters in scope
     generics: &'a [crate::items::Generic],
+    /// the declarations of the function's parameters, for the
+    /// `ValueParam` indices of its signature (`types.param.index`)
+    value_params: Vec<u32>,
     file: FileId,
     text: &'a str,
     view: View<'a>,
@@ -550,6 +554,7 @@ impl<'a> Emit<'a> {
             sigs,
             body,
             generics,
+            value_params: Vec::new(),
             file,
             text: &resolved.world.file(file).text,
             view: View {
@@ -705,7 +710,12 @@ impl<'a> Emit<'a> {
             Kind::ScopedIndex(scope, _) => scope,
             // a logical local written as the index (`keep<k>(..)` with `k`
             // a `Lifetime` parameter of a logic fn)
-            Kind::LocalIndex(decl, _) => decl,
+            Kind::LocalIndex(decl, _) | Kind::LocalTerm(decl) => decl,
+            // a parameter of the function, in its signature
+            Kind::ValueParam(i) => *self
+                .value_params
+                .get(i as usize)
+                .ok_or_else(|| Unsupported::new(at.index(), "a parameter index out of place"))?,
             _ => return unsupported(at, "an index that is not a parameter in scope"),
         };
         let Some(&local) = self.local_index.get(&decl) else {
@@ -732,7 +742,9 @@ impl<'a> Emit<'a> {
                 Kind::Nat => t::Ty::Nat,
                 Kind::LogicInt => t::Ty::IntLogic,
                 Kind::Prop => t::Ty::Prop,
-                Kind::Numeral(_) => return unsupported(at, "a numeral where a type is expected"),
+                Kind::Numeral(_) | Kind::ValueParam(_) | Kind::LocalTerm(_) => {
+                    return unsupported(at, "a logical value where a type is expected");
+                }
                 Kind::Proof => {
                     return unsupported(
                         at,
