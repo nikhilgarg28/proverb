@@ -113,6 +113,10 @@ pub struct AdtSig {
     pub copy: bool,
     pub not_discard: bool,
     pub logical: bool,
+    /// declared `#[derive(Phantom)]`: no runtime representation
+    /// (`types.class.phantom`)
+    #[serde(default)]
+    pub phantom: bool,
     /// where the class is written, or the name if it is not
     pub class_span: Span,
 }
@@ -1506,7 +1510,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     .is_some_and(|d| {
                         matches!(d, Def::Item(id)
                         if self.reader.item(id).kind == ItemKind::Struct
-                            && declared_class(self.reader, id).2)
+                            && declared_class(self.reader, id).logical)
                     })
             })
         {
@@ -2115,7 +2119,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let Some(indices) = declaration.child(K::Params) else {
                 return self.unknown();
             };
-            if item.kind != ItemKind::Struct || !declared_class(self.reader, id).2 {
+            if item.kind != ItemKind::Struct || !declared_class(self.reader, id).logical {
                 return self.unknown();
             }
             let required = indices.children().filter(|p| p.kind() == K::Param).count();
@@ -2162,7 +2166,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                         let model = reader.std().lang_item("model");
                         return crate::snap_of(
                             &mut *self.interner,
-                            |id| declared_class(reader, id).2,
+                            |id| declared_class(reader, id).logical,
                             model,
                             self.generics,
                             arg,
@@ -2356,7 +2360,7 @@ fn logical_bound(reader: &Reader<'_>, mut def: Def) -> bool {
                     return false;
                 }
                 if it.kind != ItemKind::Type {
-                    return declared_class(reader, id).2;
+                    return declared_class(reader, id).logical;
                 }
                 let Some(target) = reader
                     .node(it.file, it.node)
@@ -2396,7 +2400,7 @@ fn opaque_index_type(reader: &Reader<'_>, mut def: Def) -> Option<ItemId> {
                 .any(|field| field.kind() == K::Field && field.child(K::Vis).is_none());
             return (item.kind == ItemKind::Struct
                 && private_field
-                && declared_class(reader, id).2)
+                && declared_class(reader, id).logical)
                 .then_some(id);
         }
     }
@@ -2642,8 +2646,18 @@ fn generics_of(reader: &Reader<'_>, id: ItemId) -> Vec<Generic> {
 }
 
 /// What the class of a struct, enum or union says: `Copy`, `!Discard`,
-/// `Logical`; and where the class is written.
-pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bool, Option<Span>) {
+/// `Logical`, `Phantom`; and where the class is written.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DeclaredClass {
+    pub copy: bool,
+    pub not_discard: bool,
+    pub logical: bool,
+    /// `#[derive(Phantom)]` (`types.class.phantom`)
+    pub phantom: bool,
+    pub span: Option<Span>,
+}
+
+pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> DeclaredClass {
     let item = reader.item(id);
     // An open struct of a spec has its classes where the spec writes them
     // (`mod.spec.fields`, RFC 0051).
@@ -2654,10 +2668,12 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bo
     };
     let decl = reader.node(file, node);
     // A permission record is logical without saying so.
-    let (mut copy, mut not_discard, mut logical) =
-        (false, false, proverb_resolve::package::is_perm_record(decl));
+    let mut class = DeclaredClass {
+        logical: proverb_resolve::package::is_perm_record(decl),
+        ..DeclaredClass::default()
+    };
     let Some(bounds) = decl.child(K::Bounds) else {
-        return (false, false, logical, None);
+        return class;
     };
     for bound in bounds.children().filter(|b| b.kind() == K::Bound) {
         let bang = bound.child(K::Bang).is_some();
@@ -2669,13 +2685,15 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bo
             .and_then(|d| std_name(Some(d)))
             .map(|(name, _, _)| name)
         {
-            Some("Copy") => copy = true,
-            Some("Discard") if bang => not_discard = true,
-            Some("Logical") => logical = true,
+            Some("Copy") => class.copy = true,
+            Some("Discard") if bang => class.not_discard = true,
+            Some("Logical") => class.logical = true,
+            Some("Phantom") => class.phantom = true,
             _ => {}
         }
     }
-    (copy, not_discard, logical, Some(bounds.span()))
+    class.span = Some(bounds.span());
+    class
 }
 
 /// The arguments of the derives of a declaration (`gen.derive.args`): a
@@ -2857,7 +2875,7 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
                     let item = reader.item(id);
                     match item.kind {
                         ItemKind::Perm | ItemKind::Prop => true,
-                        ItemKind::Struct | ItemKind::Enum => declared_class(reader, id).2,
+                        ItemKind::Struct | ItemKind::Enum => declared_class(reader, id).logical,
                         _ => false,
                     }
                 }
@@ -3425,7 +3443,13 @@ fn collect_file(
         let text = reader.text(file);
         let decl = tree.node(item.node);
         let generics = read_generics(&reader, file, decl, &[]);
-        let (copy, not_discard, logical, class_span) = declared_class(&reader, id);
+        let DeclaredClass {
+            copy,
+            not_discard,
+            logical,
+            phantom,
+            span: class_span,
+        } = declared_class(&reader, id);
         let (class_file, class_node) = world.attributed(id);
         derive_arguments(
             &reader,
@@ -3562,6 +3586,7 @@ fn collect_file(
                 copy,
                 not_discard,
                 logical,
+                phantom,
                 class_span: class_span.unwrap_or(item.name_span),
             },
         );
