@@ -1065,6 +1065,26 @@ impl Classes<'_> {
         self.scope.iter().any(|q| q.name == name && q.copy)
     }
 
+    /// *Phantom* (`types.class.phantom`): no runtime representation. The
+    /// unit, `!`, a logical type, a tuple or an array of Phantom types, a
+    /// type parameter bounded `Phantom`, or a struct or enum declared
+    /// `Phantom` whose fields or payloads, at its arguments, are Phantom.
+    pub fn phantom(&self, t: &Ty) -> bool {
+        phantom_fuel(self, 64, t)
+    }
+
+    fn param_phantom(&self, name: &str) -> bool {
+        self.scope.iter().any(|q| q.name == name && q.phantom)
+    }
+
+    /// Whether the struct or enum `name` is declared `Phantom`.
+    fn declared_phantom(&self, name: &str) -> bool {
+        match self.structs.iter().find(|d| d.name == name) {
+            Some(d) => d.phantom,
+            None => self.enums.iter().any(|d| d.name == name && d.phantom),
+        }
+    }
+
     /// The fields of a struct, or the payloads of an enum, at `args`,
     /// with whether it is declared plain and Copy.
     fn parts(&self, name: &str, args: &[Ty]) -> Option<(Vec<Ty>, bool, bool)> {
@@ -1129,6 +1149,26 @@ fn copy_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         Ty::Named { name, args, .. } => c
             .parts(&name, &args)
             .is_some_and(|(us, _, declared)| declared && us.iter().all(copy)),
+        _ => false,
+    }
+}
+
+fn phantom_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
+    let Some(n) = fuel.checked_sub(1) else {
+        return false;
+    };
+    let phantom = |u: &Ty| phantom_fuel(c, n, u);
+    match (c.norm)(t) {
+        Ty::Never | Ty::Logical { .. } => true,
+        Ty::Tuple { elems } => elems.iter().all(phantom),
+        Ty::Array { elem, .. } => phantom(&elem),
+        Ty::Param { name } => c.param_phantom(&name),
+        Ty::Any { .. } => t.is_logical(),
+        Ty::Named { name, args, .. } => {
+            c.declared_phantom(&name)
+                && c.parts(&name, &args)
+                    .is_some_and(|(us, _, _)| us.iter().all(phantom))
+        }
         _ => false,
     }
 }
@@ -4095,6 +4135,14 @@ impl<'p> Kernel<'p> {
         let st = RefCell::new(st);
         self.classes(&|t| self.norm_ty(&mut st.borrow_mut(), t))
             .copy(t)
+    }
+
+    /// `Classes::phantom` under the type parameters in scope.
+    pub fn phantom(&self, st: &mut Store, t: &Ty) -> bool {
+        // `Classes` reads types through a shared closure
+        let st = RefCell::new(st);
+        self.classes(&|t| self.norm_ty(&mut st.borrow_mut(), t))
+            .phantom(t)
     }
 
     /// `Classes::plain` under the type parameters in scope.
