@@ -47,6 +47,7 @@ pub enum Rule {
     CheckCase,
     #[serde(rename = "core.check.clear")]
     CheckClear,
+    CheckBind,
     #[serde(rename = "core.check.construct")]
     CheckConstruct,
     #[serde(rename = "core.check.copy")]
@@ -161,6 +162,7 @@ impl Rule {
             Rule::CheckAbsurd => "core.check.absurd",
             Rule::CheckCase => "core.check.case",
             Rule::CheckClear => "core.check.clear",
+            Rule::CheckBind => "core.check.bind",
             Rule::CheckConstruct => "core.check.construct",
             Rule::CheckCopy => "core.check.copy",
             Rule::CheckDestruct => "core.check.destruct",

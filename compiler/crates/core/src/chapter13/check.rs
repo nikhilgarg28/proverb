@@ -4801,6 +4801,34 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let s1 = self.writes(s, &rp, Content::Moved)?;
                 Ok(Some((s1, rest)))
             }
+            Stmt::Bind { x, p, rest } => {
+                need!(
+                    !s.has_name(x),
+                    Rule::SyntaxStatements,
+                    "the name {x} is not fresh"
+                );
+                let (rp, t, c) = self.place(&s, p)?;
+                need!(
+                    self.can_read(&s, &rp),
+                    Rule::CheckHold,
+                    "the place is held exclusively"
+                );
+                let a = match t {
+                    Ty::Logical { ty: a } if !k.is_perm(&a) => a,
+                    _ => fail!(Rule::CheckBind, "the place does not hold a logical value"),
+                };
+                let Content::Whole(value) = c else {
+                    fail!(Rule::CheckBind, "the place is moved-out or open")
+                };
+                // `core.ctx`: the entry keeps the place's value, which a
+                // logical value shares, so the place stays as it was
+                let ty = LogicalTy::Defined {
+                    r#type: std::sync::Arc::new(a),
+                    value,
+                };
+                let s = s.add_logic([(x.clone(), ty)]);
+                Ok(Some((s, rest)))
+            }
             Stmt::Hold {
                 x,
                 exclusive,
