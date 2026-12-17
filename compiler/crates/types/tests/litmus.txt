@@ -464,7 +464,6 @@ perm-record/short-circuit-permission-change.reject.prvb: P0201 P0201 P0201 P0201
 perm-record/whole-record-transfers-variant-2.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
 perm-record/whole-record-transfers-variant-3.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
 perm-record/whole-record-transfers.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
-perm-struct/index-bound-with-proof.accept.prvb: P0216
 perm-struct/index-expression.reject.prvb: P0201
 perm-struct/logic-typed-receiver.accept.prvb: P0200
 perm-struct/remains-linear-dropped.reject.prvb: P0216

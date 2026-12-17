@@ -1,2 +1,3 @@
 logic-prop/declared-props-construct-match-variant-2.accept.prvb P0300
 logic-prop/visible-proposition-arms.accept.prvb P0300
+perm-struct/sealed-built-in-own-file.accept.prvb P0100

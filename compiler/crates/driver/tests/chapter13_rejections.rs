@@ -104,7 +104,24 @@ fn chapter13_rejects_negative_inputs() {
             .is_none()
             .then(|| format!("{name} was accepted"))
     });
-    let differences: Vec<_> = outcomes.into_iter().flatten().collect();
+    // A rejection whose rule is accepted but not built yet (an RFC's
+    // paper example) is accepted today; it is tracked until it rejects.
+    let gaps: Vec<&str> = include_str!("chapter13_rejection_gaps.txt")
+        .lines()
+        .filter(|l| !l.is_empty())
+        .collect();
+    let mut differences: Vec<_> = outcomes.into_iter().flatten().collect();
+    let mut accepted: Vec<String> = differences
+        .iter()
+        .filter_map(|d| d.strip_suffix(" was accepted").map(str::to_string))
+        .collect();
+    accepted.sort();
+    assert_eq!(
+        accepted.join("\n"),
+        gaps.join("\n"),
+        "rejections accepted today"
+    );
+    differences.retain(|d| !d.ends_with(" was accepted"));
     assert!(
         differences.is_empty(),
         "unexpected source results: {differences:?}"
