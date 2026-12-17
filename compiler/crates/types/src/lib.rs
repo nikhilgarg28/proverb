@@ -1652,14 +1652,14 @@ fn erased_signatures(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnosti
                 Diagnostic::new(
                     codes::NOT_ERASABLE,
                     format!(
-                        "`{}` is marked erased, but `{name}` has a runtime type, `{shown}`",
+                        "calls of `{}` are removed from the program, but `{name}` has a runtime type, `{shown}`",
                         f.name
                     ),
                     span,
                     format!("`{name}` has a runtime type"),
                 )
-                .note("an erased function's calls are removed, so it can take only values with no runtime representation")
-                .help(format!("take `{name}` as a `Phantom` or logical value, or remove `#[attr(Erase)]`")),
+                .note("a function whose calls are removed can take only values with no runtime representation")
+                .help(format!("take `{name}` as a `Phantom` or logical value, or remove the attribute from `{}`", f.name)),
             ));
         }
         if runtime(f.ret) {
@@ -1669,14 +1669,14 @@ fn erased_signatures(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnosti
                 Diagnostic::new(
                     codes::NOT_ERASABLE,
                     format!(
-                        "`{}` is marked erased, but its result has a runtime type, `{shown}`",
+                        "calls of `{}` are removed from the program, but its result has a runtime type, `{shown}`",
                         f.name
                     ),
                     f.ret_span.unwrap_or(f.name_span),
                     "a runtime result",
                 )
-                .note("an erased function's calls are removed, so it can return only values with no runtime representation")
-                .help("return a `Phantom` or logical value, or remove `#[attr(Erase)]`"),
+                .note("a function whose calls are removed can return only values with no runtime representation")
+                .help(format!("return a `Phantom` or logical value, or remove the attribute from `{}`", f.name)),
             ));
         }
     }
