@@ -6,6 +6,6 @@
         use std::lifetime::{Alive, Lifetime};
         fn check<k: Lifetime>(own: Alive<k>) -> bool gives(Alive<k>) { true }
         fn run<k: Lifetime>(try_it: bool) -> bool needs(own: Alive<k>) gives(Alive<k>) {
-            try_it && check(own) //~ error[P0310]: a place used after its value is moved out
+            try_it && check(own) //~ error[P0322]: a permission is available on only one path
         }
     

@@ -48,24 +48,24 @@ use std::perm::{Fungible, Asset, Deed};
 struct Key { at: Asset<Piece> }
 
 #[derive(Phantom, !Discard)]
-struct Right<key: Key> { at: Asset<Piece>, tied: @(at === key.at), e: Piece, et: @(e === Piece::empty()), owned: Deed<Piece, at, e> }
+struct Right<key: Key> { owned: Deed<Piece, {key.at}, {Piece::empty()}> }
 
 impl<key: Key> Fungible for Right<key> {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
-#[attr(Erase)] fn issue() -> (key: Key, at: Asset<Piece>, tied: @(at === key.at), e: Piece, et: @(e === Piece::empty()), owned: Deed<Piece, at, e>) {
-    let (at, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+#[attr(Erase)] fn issue() -> (key: Key, owned: Deed<Piece, {key.at}, {Piece::empty()}>) {
+    let (at, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
     let key = Key { at };
     let projection = prove(key.at === at);
     prove(at === key.at) by sym(projection);
-    let retied = owned;
-    (key, at, _, Piece::empty(), _, retied)
+    let retied: Deed<Piece, {key.at}, {Piece::empty()}> = owned;
+    (key, retied)
 }
 
 #[attr(Erase)] fn inspect<key: Key>() -> @(Piece::valid(Piece::empty()))
     needs(held: &Right<key>) {
-    Deed::validate(&held.owned)
+    Deed<Piece>::validate(&held.owned)
 }
 
 #[attr(Erase)] fn relay<key: Key>() needs(held: Right<key>) gives(returned: Right<key>) {
@@ -73,11 +73,11 @@ impl<key: Key> Fungible for Right<key> {
 }
 
 fn main() -> u32 {
-    let (key, at, tied, e, et, owned) = issue();
-    let right: Right<key> = Right { at, tied, e, et, owned };
+    let (key, owned) = issue();
+    let right: Right<key> = Right { owned };
     let checked = inspect() # {held: &right};
     let _ # {returned: preserved} = relay() # {held: right};
-    let Right { at, tied, e, et, owned } = preserved;
-    let valid = Deed::validate(&owned);
+    let Right { owned } = preserved;
+    let valid = Deed<Piece>::validate(&owned);
     42
 }
