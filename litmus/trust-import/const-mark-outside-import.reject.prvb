@@ -1,0 +1,6 @@
+//~ question: Is `const` on a pointer type rejected outside a C import block?
+//~ spec: trust.import.types
+
+use std::ffi::c_char;
+
+fn length(s: const Ptr<c_char>) -> usize { 0usize } //~ error[P0131]: `const` marks a pointer type only in a C import block

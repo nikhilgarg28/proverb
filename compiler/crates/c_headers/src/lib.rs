@@ -159,6 +159,17 @@ pub fn probes(
     (probes, errors)
 }
 
+/// A pointer to `inner`, as written at `at`: `const Ptr<T>` points to a
+/// `const` `T` (`trust.import.types`), which C spells `T const *` for
+/// any `T`, a pointer type included.
+fn pointer_to(inner: String, at: Option<Node<'_>>) -> String {
+    if at.and_then(proverb_syntax::const_mark).is_some() {
+        format!("{inner} const *")
+    } else {
+        format!("{inner} *")
+    }
+}
+
 struct Writer<'a> {
     resolved: &'a Resolved,
     sigs: &'a proverb_types::Sigs,
@@ -213,16 +224,16 @@ impl Writer<'_> {
         match sigs.interner.global_kind(ty) {
             Kind::Std(Std::Ptr, args) => {
                 let inner = self.spelled(at.and_then(type_argument), pointee(args)?)?;
-                Some(format!("{inner} *"))
+                Some(pointer_to(inner, at))
             }
             Kind::Adt(id, args)
                 if Some(id) == self.resolved.world.lang_item("option")
                     && let Some(inner) = pointee(args)
                     && let Kind::Std(Std::Ptr, args) = sigs.interner.global_kind(inner) =>
             {
-                let written = at.and_then(type_argument).and_then(type_argument);
-                let inner = self.spelled(written, pointee(args)?)?;
-                Some(format!("{inner} *"))
+                let ptr = at.and_then(type_argument);
+                let inner = self.spelled(ptr.and_then(type_argument), pointee(args)?)?;
+                Some(pointer_to(inner, ptr))
             }
             _ => self.c_type(ty),
         }

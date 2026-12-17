@@ -409,6 +409,8 @@ perm-record/whole-record-transfers.accept.prvb: Phantom key e
 static-class/static-literal-struct.accept.prvb: Literal
 text-lit/from-static.accept.prvb: std::text Static
 text-lit/read-without-permission.accept.prvb: Static
+trust-import/const-mark-not-pointer.reject.prvb: P0131
+trust-import/const-mark-outside-import.reject.prvb: P0131
 types-class/class-after-colon.reject.prvb: P0017
 types-class/literal-generic-argument.reject.prvb: Literal
 types-class/literal-generic.accept.prvb: Literal
