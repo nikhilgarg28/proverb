@@ -921,3 +921,102 @@ fn moving_a_copy_byte_array_is_still_rejected() {
     }
     assert_eq!(count, 5);
 }
+
+// -- RFC 0080: transport (`logic.transport`) ---------------------------------
+
+fn nat_json() -> serde_json::Value {
+    serde_json::json!({"const": {"levels": [], "name": "Nat"}})
+}
+
+fn var_json(x: &str) -> serde_json::Value {
+    serde_json::json!({"var": {"x": x}})
+}
+
+/// `Eq.{1} A a b`.
+fn eq_json(
+    a_ty: serde_json::Value,
+    a: serde_json::Value,
+    b: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({"app": {"f": {"app": {"f": {"app": {
+        "f": {"const": {"levels": [1], "name": "Eq"}}, "a": a_ty}}, "a": a}}, "a": b}})
+}
+
+fn named_json(name: &str, index: &str) -> serde_json::Value {
+    serde_json::json!({"named": {"name": name, "args": [], "indices": [var_json(index)]}})
+}
+
+/// A program with `struct Tag<; i> { b: bool }`, `struct Dep<; i> { b:
+/// bool, f: i = i -> Nat }`, whose snapshot's type depends on its index,
+/// and `fn f<; a: Nat, b: Nat>(x: S<; from>; h: Eq Nat ha hb)
+/// -> S<; to> { r := move x by (proofs) as S<; to>; return move r }`.
+fn transport_program(
+    st: &mut Store,
+    s: &str,
+    (from, to): (&str, &str),
+    (ha, hb): (&str, &str),
+    proofs: Vec<serde_json::Value>,
+) -> Program {
+    let logical =
+        |t: serde_json::Value| serde_json::json!({"logical": {"ty": {"ty": {"type": t}}}});
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
+        "records": [], "trusted": [], "erasedFns": [],
+        "structs": [
+            {"name": "Tag", "typeParams": [], "indices": ["i"], "fields": [["b", "bool"]],
+             "plain": true},
+            {"name": "Dep", "typeParams": [], "indices": ["i"],
+             "fields": [["b", "bool"], ["f", logical(serde_json::json!({"pi": {
+                 "domain": eq_json(nat_json(), var_json("i"), var_json("i")),
+                 "body": nat_json()}}))]],
+             "plain": true},
+        ],
+        "fns": [["f", {
+            "typeParams": [],
+            "generic": [["a", {"ty": {"type": nat_json()}}], ["b", {"ty": {"type": nat_json()}}]],
+            "params": [["x", ["val", named_json(s, from)]]],
+            "needs": [{"name": "h", "mode": "val", "perm": false, "after": null,
+                       "ty": {"ty": {"type": eq_json(nat_json(), var_json(ha), var_json(hb))}}}],
+            "ret": {"owned": {"ty": named_json(s, to)}},
+            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": false,
+        }]],
+        "bodies": [["f", {"var": {"x": "r", "ty": named_json(s, to), "rest": {"assign": {
+            "p": {"loc": {"x": "r"}},
+            "r": {"transport": {"o": {"move": {"p": {"loc": {"x": "x"}}}},
+                                "ty": named_json(s, to), "proofs": proofs}},
+            "rest": {"ret": {"o": {"move": {"p": {"loc": {"x": "r"}}}}, "gives": []}},
+        }}}}]],
+    });
+    from_json::<Program>(st, json).after(super::prelude())
+}
+
+#[test]
+fn transport_moves_a_value_between_equal_indices() {
+    for s in ["Tag", "Dep"] {
+        let mut st = super::new_store();
+        let p = transport_program(&mut st, s, ("a", "b"), ("a", "b"), vec![var_json("h")]);
+        assert_eq!(super::check::check_program(&mut st, &p), Ok(()), "{s}");
+    }
+}
+
+#[test]
+fn transport_needs_a_proof_of_each_change() {
+    use super::error::Rule;
+    let cases = [
+        // no proof for the index that changes
+        (("a", "b"), ("a", "b"), vec![]),
+        // a proof of another equation
+        (("a", "b"), ("b", "a"), vec![var_json("h")]),
+        // a proof where nothing changes
+        (("a", "a"), ("a", "b"), vec![var_json("h")]),
+    ];
+    for s in ["Tag", "Dep"] {
+        for (types, eq, proofs) in cases.clone() {
+            let mut st = super::new_store();
+            let p = transport_program(&mut st, s, types, eq, proofs);
+            let e = super::check::check_program(&mut st, &p).unwrap_err();
+            assert_eq!(e.rule, Rule::LogicTransport, "{s} {types:?} {eq:?}: {e:?}");
+        }
+    }
+}
