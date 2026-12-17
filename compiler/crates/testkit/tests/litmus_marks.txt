@@ -243,6 +243,13 @@ life-alive/lifetime-arguments-binders-variant-4.reject.prvb:13 P0200: reported
 life-alive/lifetime-charter-same-asset.reject.prvb:4 P0100: reported
 life-alive/lifetime-contract-live-stake.reject.prvb:5 P0100: reported
 life-alive/lifetime-index-other-value.reject.prvb:10 P0312: reported
+life-alive/lifetime-opaque-type-variant-2.reject.prvb:4 P0200: reported
+life-alive/lifetime-opaque-type-variant-3.reject.prvb:4 P0200: reported
+life-alive/lifetime-opaque-type-variant-4.reject.prvb:4 P0300: reported
+life-alive/lifetime-opaque-type-variant-5.reject.prvb:4 P0204: reported
+life-alive/lifetime-opaque-type-variant-6.reject.prvb:5 P0200: reported
+life-alive/steps-borrow-alive-variant-2.reject.prvb:18 P0230: stopped: P0100 on line 7
+life-alive/steps-borrow-alive-variant-3.reject.prvb:13 P0321: stopped: P0100 on line 7
 life-lend/captured-model.reject.prvb:11 P0312: reported
 life-lend/mut-lend-excludes-owner-variant-2.reject.prvb:14 P0312: not yet: a `lend_mut` scope
 life-lend/mut-lend-excludes-owner-variant-3.reject.prvb:11 P0307: not yet: a `lend_mut` scope
@@ -751,6 +758,14 @@ perm-record/short-circuit-permission-change.reject.prvb:9 P0310: stopped: P0100 
 perm-record/struct-with-indices.reject.prvb:12 P0017: reported
 perm-record/whole-record-transfers-variant-2.reject.prvb:92 P0200: wrong: reported on line 78
 perm-record/whole-record-transfers-variant-3.reject.prvb:106 P0200: wrong: reported on line 78
+perm-struct/entry-runtime-type.reject.prvb:7 P0266: wrong: accepted
+perm-struct/erase-runtime-parameter.reject.prvb:6 P0265: wrong: accepted
+perm-struct/index-expression.reject.prvb:8 P0010: reported
+perm-struct/logic-reference-receiver.reject.prvb:8 P0269: wrong: accepted
+perm-struct/phantom-runtime-field.reject.prvb:6 P0264: stopped: P0100 on line 5
+perm-struct/remains-linear-dropped.reject.prvb:10 P0311: wrong: reports P0100
+perm-struct/sealed-built-elsewhere.reject.prvb:12 P0204: reported
+perm-struct/transport-not-equality.reject.prvb:9 P0267: wrong: reports P0323
 range-loops/for-range-bound-past.reject.prvb:9 P0312: reported
 range-loops/not-restated.reject.prvb:33 P0312: wrong: reported on line 25
 range-loops/range-ends-differ.reject.prvb:6 P0200: reported
@@ -769,6 +784,8 @@ trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: reported
 trust-assume/trust-marker-keeps-obligations-variant-2.reject.prvb:19 P0312: reported
 trust-assume/trust-marker-keeps-obligations-variant-3.reject.prvb:7 P0312: reported
 trust-conditional/conditional-result-perm-unmatched.reject.prvb:11 P0312: not yet: this type
+trust-import/const-mark-not-pointer.reject.prvb:7 P0131: reported
+trust-import/const-mark-outside-import.reject.prvb:6 P0131: reported
 trust-import/header-trust-no-binding.reject.prvb:5 P0908: reported
 trust-import/import-without-trusted.reject.prvb:5 P0231: wrong: reported on line 8
 type-numeric/accessor-dependent-parent.reject.prvb:7 P0313: reported
