@@ -56,11 +56,11 @@ fn forward<R: ?Discard + Charter>(
 }
 
 fn main() -> u32 {
-    let (at, original) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (at, original) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
     let (moved, result) = forward<Piece>(
         at, at, same_asset<Piece>(at), Piece::empty(), Piece::empty(),
         unique(Piece::empty(), Piece::empty()), original, 42
     );
-    let valid = Deed::validate(&moved);
+    let valid = Deed<Piece>::validate(&moved);
     result
 }

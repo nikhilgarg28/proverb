@@ -1,17 +1,17 @@
-trees: 2623
+trees: 2813
 47: this type
+11: a call the compiler could not resolve to a function
 10: a proposition with its ways to prove it
-9: a call the compiler could not resolve to a function
 4: an operator on a type that is not primitive
+3: this name as a value
 3: this static initializer
+2: a `lend_mut` scope
 2: a call whose implementations the compiler could not find
 2: a declaration with a logical or const parameter
 2: a proposition with type parameters
 2: an `extern fn` pointer type
-1: a `lend_mut` scope
 1: a permission field without checked indices
 1: a permission the compiler could not type
 1: a value whose model the compiler does not compute
 1: this expression (ClosureExpr)
-1: this name as a value
 1: this pattern for a proof

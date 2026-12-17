@@ -21,13 +21,13 @@ impl<R: ?Discard + Charter> Run for Worker<R> {
 fn invoke(&self) -> u32 {
 let value = self.value;
 
-    let (place, original) = Permission::create(R::empty(), R::valid_empty());
+    let (place, original) = Permission<R>::create(R::empty(), R::valid_empty());
     let saved = value;
-    let valid = Permission::validate(&original);
+    let valid = Permission<R>::validate(&original);
     let (carried_at, carried) = relay<R>(place, R::empty(), original);
     observe<R>(carried_at, R::empty(), &carried, valid);
-    let inspected = Permission::validate(&original); //~ error[P0224]: no available permission matches the required type and passing mode
-    let (fresh_at, fresh) = Permission::create(R::empty(), inspected);
+    let inspected = Permission<R>::validate(&original); //~ error[P0224]: no available permission matches the required type and passing mode
+    let (fresh_at, fresh) = Permission<R>::create(R::empty(), inspected);
     observe<R>(fresh_at, R::empty(), &fresh, inspected);
     saved
 }

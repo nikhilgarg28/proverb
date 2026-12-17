@@ -50,9 +50,9 @@ fn relay_deed(
 }
 
 fn main() -> u32 {
-    let (place, original) = Permission::create(Piece::empty(), Piece::valid_empty());
+    let (place, original) = Permission<Piece>::create(Piece::empty(), Piece::valid_empty());
     let (carried, answer) = relay_deed(42, place, Piece::empty(), original);
-    let valid = Permission::validate(&carried);
+    let valid = Permission<Piece>::validate(&carried);
     answer
 }
 

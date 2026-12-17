@@ -43,31 +43,31 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[attr(Erase)] fn carry<R: ?Discard + Charter, k: Asset<R>, e: R>(owned: Deed<R, k, e>)
-    -> Deed<R, k, e> needs(@(e === R::empty())) {
+#[attr(Erase)] fn carry<R: ?Discard + Charter, k: Asset<R>>(owned: Deed<R, k, {R::empty()}>)
+    -> Deed<R, k, {R::empty()}> {
     owned
 }
 
-#[attr(Erase)] fn forward<R: ?Discard + Charter, k: Asset<R>, e: R>(owned: Deed<R, k, e>)
-    -> Deed<R, k, e> needs(@(e === R::empty())) {
-    carry(owned)
+#[attr(Erase)] fn forward<R: ?Discard + Charter, k: Asset<R>>(owned: Deed<R, k, {R::empty()}>)
+    -> Deed<R, k, {R::empty()}> {
+    carry<R, k>(owned)
 }
 
-fn relay<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32, owned: Deed<R, k, e>)
-    -> (answer: u32, back: Deed<R, k, e>) needs(@(e === R::empty())) {
-    let carried = forward(owned);
+fn relay<R: ?Discard + Charter, k: Asset<R>>(data: u32, owned: Deed<R, k, {R::empty()}>)
+    -> (answer: u32, back: Deed<R, k, {R::empty()}>) {
+    let carried = forward<R, k>(owned);
     (data, carried)
 }
 
-fn observe<k: Asset<Piece>, e: Piece>(owned: Deed<Piece, k, e>) -> u32 needs(@(e === Piece::empty())) {
-    let valid = Deed::validate(&owned);
+fn observe<k: Asset<Piece>>(owned: Deed<Piece, k, {Piece::empty()}>) -> u32 {
+    let valid = Deed<Piece>::validate(&owned);
     42
 }
 
 fn main() -> u32 {
-    let (place, original) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let (answer, carried) = relay(42, original);
-    let observed = observe(carried);
+    let (place, original) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (answer, carried) = relay<Piece, place>(42, original);
+    let observed = observe<place>(carried);
     answer
 }
 

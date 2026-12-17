@@ -43,48 +43,48 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-fn relay<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
-    needs(@(e === R::empty()), held: Deed<R, k, e>)
-    gives(Deed<R, k, e>)
+fn relay<R: ?Discard + Charter, k: Asset<R>>(data: u32) -> u32
+    needs(held: Deed<R, k, {R::empty()}>)
+    gives(Deed<R, k, {R::empty()}>)
 {
-    let valid = Deed::validate(&held);
+    let valid = Deed<R>::validate(&held);
     data
 }
 
-fn observe<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
-    needs(@(e === R::empty()), held: &Deed<R, k, e>)
+fn observe<R: ?Discard + Charter, k: Asset<R>>(data: u32) -> u32
+    needs(held: &Deed<R, k, {R::empty()}>)
 {
-    let valid = Deed::validate(&held);
+    let valid = Deed<R>::validate(&held);
     data
 }
 
-fn observe_twice<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
-    needs(@(e === R::empty()), &Deed<R, k, e>)
+fn observe_twice<R: ?Discard + Charter, k: Asset<R>>(data: u32) -> u32
+    needs(&Deed<R, k, {R::empty()}>)
 {
-    let first = observe<R, k, e>(data);
-    let second = observe<R, k, e>(first);
+    let first = observe<R, k>(data);
+    let second = observe<R, k>(first);
     second
 }
 
-fn forward<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
-    needs(@(e === R::empty()), Deed<R, k, e>)
-    gives(Deed<R, k, e>)
+fn forward<R: ?Discard + Charter, k: Asset<R>>(data: u32) -> u32
+    needs(Deed<R, k, {R::empty()}>)
+    gives(Deed<R, k, {R::empty()}>)
 {
-    let value = relay<R, k, e>(data);
-    let seen = observe_twice<R, k, e>(value);
+    let value = relay<R, k>(data);
+    let seen = observe_twice<R, k>(value);
     seen
 }
 
 fn main() -> u32 {
-    let (other, distractor) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let (key, original) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let discarded = spend(0) # (_, original);
-    let data # back = forward(42) # (_, original); //~ error[P0310]: a place used after its value is moved out
-    let later # restored = relay(41) # (_, back);
-    let validity = Deed::validate(&restored);
-    let other_validity = Deed::validate(&distractor);
+    let (other, distractor) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (key, original) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let discarded = spend<key>(0);
+    let data = forward<Piece, key>(42); //~ error[P0224]: no available permission matches the required type and passing mode
+    let later # restored = relay<Piece, key>(41);
+    let validity = Deed<Piece>::validate(&restored);
+    let other_validity = Deed<Piece>::validate(&distractor);
     if later == 41 { data } else { 0 }
 }
 
 
-fn spend<k: Asset<Piece>, e: Piece>(value: u32) -> u32 needs(@(e === Piece::empty()), Deed<Piece, k, e>) { value }
+fn spend<k: Asset<Piece>>(value: u32) -> u32 needs(Deed<Piece, k, {Piece::empty()}>) { value }

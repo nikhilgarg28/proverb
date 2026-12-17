@@ -46,18 +46,18 @@ use std::perm::{Asset, Deed};
 struct Reader<R: ?Discard> { marker: bool }
 
 impl<R: ?Discard + Charter> Reader<R> {
-    #[attr(Erase)] pub fn inspect<key: Asset<R>, e: R>(held: &Deed<R, key, e>)
-        -> @(R::valid(R::empty())) needs(@(e === R::empty()))
+    #[attr(Erase)] pub fn inspect<key: Asset<R>>(held: &Deed<R, key, {R::empty()}>)
+        -> @(R::valid(R::empty()))
     {
-        Deed::validate(&held)
+        Deed<R>::validate(&held)
     }
 }
 
 fn main() -> u32 {
-    let (key, held) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (key, held) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
     let proven = Reader<Piece>::inspect(&held);
     prove(Piece::valid(Piece::empty())) by proven;
-    let written = Reader<Piece>::inspect(&held);
+    let written = Reader<Piece>::inspect<{key}>(&held);
     prove(Piece::valid(Piece::empty())) by written;
     42
 }

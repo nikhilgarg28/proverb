@@ -43,21 +43,21 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-fn inspect<key: Asset<Piece>, e: Piece>(data: u32, held: &mut Deed<Piece, key, e>) -> u32 needs(@(e === Piece::empty())) {
-    let validity = Deed::validate(&held);
+fn inspect<key: Asset<Piece>>(data: u32, held: &mut Deed<Piece, key, {Piece::empty()}>) -> u32 {
+    let validity = Deed<Piece>::validate(&held);
     data
 }
 
-fn forward<key: Asset<Piece>, e: Piece>(data: u32) -> u32
-    needs(@(e === Piece::empty()), held: &mut Deed<Piece, key, e>)
+fn forward<key: Asset<Piece>>(data: u32) -> u32
+    needs(held: &mut Deed<Piece, key, {Piece::empty()}>)
 {
-    inspect(data, &mut held)
+    inspect<key>(data, &mut held)
 }
 
 fn main() -> u32 {
-    let (key, mut deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let value = forward(42) # (_, &mut deed);
-    let validity = Deed::validate(&deed);
+    let (key, mut deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let value = forward<key>(42);
+    let validity = Deed<Piece>::validate(&deed);
     value
 }
 

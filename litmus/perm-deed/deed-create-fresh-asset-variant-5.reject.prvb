@@ -12,7 +12,7 @@ use std::perm::{Asset, Charter, Deed as Permission};
 #[attr(Erase)] fn created<R: ?Discard + Charter>(value: R, valid: @(R::valid(value)))
     -> (at: Asset<R>, deed: Permission<R, at, value>) {
     let (first, first_deed) = create_direct<R>(value, valid);
-    let (second, second_deed) = Permission::create(value, valid); //~ error[P0200]: expected `u32`, found `R`
+    let (second, second_deed) = Permission<u32>::create(value, valid); //~ error[P0200]: expected `u32`, found `R`
     observe<R>(first, value, &first_deed);
     (second, second_deed)
 }

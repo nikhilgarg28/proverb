@@ -45,22 +45,22 @@ use std::perm::{Asset, Deed};
 
 logic fn answer() -> @(42 === 42) { _ }
 
-#[attr(Erase)] fn confirm<k: Asset<Piece>, n: Nat, e: Piece>() -> @(n === 42)
-    needs(@(e === Piece::empty()), evidence: @(n === 42), held: &Deed<Piece, k, e>)
+#[attr(Erase)] fn confirm<k: Asset<Piece>, n: Nat>() -> @(n === 42)
+    needs(evidence: @(n === 42), held: &Deed<Piece, k, {Piece::empty()}>)
 {
     evidence
 }
 
-#[attr(Erase)] fn relay<k: Asset<Piece>, n: Nat, e: Piece>(
-    evidence: @(n === 42), held: &Deed<Piece, k, e>
-) -> @(n === 42) needs(@(e === Piece::empty())) {
-    confirm<k, n, e>() # {held: &held}
+#[attr(Erase)] fn relay<k: Asset<Piece>, n: Nat>(
+    evidence: @(n === 42), held: &Deed<Piece, k, {Piece::empty()}>
+) -> @(n === 42) {
+    confirm<k, n>() # {held: &held}
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let e1: Piece = Piece::empty(); let first = confirm<key, 42, e1>() # (_, answer(), &deed);
-    let e: Piece = Piece::empty(); let second = relay<key, 42, e>(first, &deed);
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let first = confirm<key, 42>() # (answer(), &deed);
+    let second = relay<key, 42>(first, &deed);
     42
 }
 

@@ -1,6 +1,5 @@
 //~ question: Does a mutable lending scope exclude the owner and forget the old value, and is it rejected when `x` is written as `prove(x === 5); x`?
 //~ spec: life.lend, life.lend.final
-//~ rfc: 0080
 
 
         fn main() -> u32 {

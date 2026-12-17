@@ -46,23 +46,23 @@ use std::perm::{Asset, Deed};
 #[derive(Logical, !Discard)]
 struct Right<Carrier: ?Discard> {
     key: Asset<Piece>,
-    e: Piece, et: @(e === Piece::empty()), deed: Deed<Piece, key, e>,
+    deed: Deed<Piece, key, {Piece::empty()}>,
 }
 
 trait Output { type Value; }
 impl Output for Right<bool> { type Value = u32; }
 impl Output for Right<u32> { type Value = bool; }
 
-logic fn inspect(value: Snap<Right<bool>>) -> @(Piece::valid(Piece::empty())) {
-    Deed::validate(&value.deed)
+logic fn inspect(value: &Right<bool>) -> @(Piece::valid(Piece::empty())) {
+    Deed<Piece>::validate(&value.deed)
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let right: Right<bool> = Right { e: Piece::empty(), et: _, key, deed };
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let right: Right<bool> = Right { key, deed };
     let valid = inspect(&right);
-    let (another, deed) = Deed::create(Piece::empty(), valid);
-    let Right { e, et, key, deed } = right;
+    let (another, deed) = Deed<Piece>::create(Piece::empty(), valid);
+    let Right { key, deed } = right;
     let selected: <Right<bool> as Output>::Value = 42;
     selected
 }

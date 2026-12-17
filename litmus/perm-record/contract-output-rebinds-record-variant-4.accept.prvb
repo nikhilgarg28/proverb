@@ -46,12 +46,12 @@ use std::perm::{Fungible as Agreement, Asset, Deed};
 #[derive(Phantom, !Discard)]
 struct CapturedRight<R: ?Discard + Charter, key: Asset<R>> {
     count: Nat,
-    e: R, et: @(e === R::empty()), owned: Deed<R, key, e>,
+    owned: Deed<R, key, {R::empty()}>,
     evidence: @(count === 42),
 }
 
 impl<R: ?Discard + Charter, key: Asset<R>> Agreement for CapturedRight<R, key> {
-    logic fn same(value: Snap<Self>, other: Snap<Self>) -> @(value === other) {
+    logic fn same(value: &Self, other: &Self) -> @(snap!(value) === snap!(other)) {
         rewrite value.count => 42 using value.evidence;
         rewrite other.count => 42 using other.evidence;
         _
@@ -69,19 +69,19 @@ impl Piece {
 logic fn count_is_42() -> @(42 === 42) { _ }
 
 fn main() -> u32 {
-    let (key, owned) = Deed::create(
+    let (key, owned) = Deed<Piece>::create(
         Piece::join(Piece::empty(), Piece::empty()), Piece::valid_split()
     );
-    let (owned, second) = Deed::split(Piece::empty(), Piece::empty(), owned, _);
-    let value: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned, evidence: count_is_42() };
-    let other: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned: second, evidence: count_is_42() };
-    let captured = <CapturedRight<Piece, key> as Agreement>::same(snap!(value), snap!(other));
-    let repeated = CapturedRight::same(snap!(value), snap!(value));
+    let (owned, second) = Deed<Piece>::split(Piece::empty(), Piece::empty(), owned);
+    let value: CapturedRight<Piece, key> = CapturedRight { count: 42, owned, evidence: count_is_42() };
+    let other: CapturedRight<Piece, key> = CapturedRight { count: 42, owned: second, evidence: count_is_42() };
+    let captured = <CapturedRight<Piece, key> as Agreement>::same(&value, &other);
+    let repeated = CapturedRight::same(&value, &value);
     let _ # {second: back} = relay_pair<Piece, key>() #{left: value, right: other};
     let answer # (again) = relay_right_with_data<Piece, key>(42);
-    let CapturedRight { e, et, count, owned: returned, evidence } = again;
-    let CapturedRight { e, et, count, owned, evidence } = back;
-    let valid = Deed::validate(&owned);
+    let CapturedRight { count, owned: returned, evidence } = again;
+    let CapturedRight { count, owned, evidence } = back;
+    let valid = Deed<Piece>::validate(&owned);
     answer
 }
 #[attr(Erase)] fn relay_right<R: ?Discard + Charter, key: Asset<R>>()

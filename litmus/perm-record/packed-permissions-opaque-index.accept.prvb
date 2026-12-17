@@ -47,25 +47,25 @@ use std::perm::{Fungible, Asset as Asset, Deed};
 struct Key { at: Asset<Piece> }
 
 #[derive(Phantom, !Discard)]
-struct Right<key: Key> { at: Asset<Piece>, tied: @(at === key.at), e: Piece, et: @(e === Piece::empty()), owned: Deed<Piece, at, e> }
+struct Right<key: Key> { owned: Deed<Piece, {key.at}, {Piece::empty()}> }
 
 impl<key: Key> Fungible for Right<key> {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
 #[attr(Erase)] fn issue() -> (key: Key, right: Right<key>) {
-    let (at, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (at, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
     let key = Key { at };
     let projection = prove(key.at === at);
     prove(at === key.at) by sym(projection);
-    let right: Right<key> = Right { at, tied: _, e: Piece::empty(), et: _, owned };
+    let right: Right<key> = Right { owned };
     (key, right)
 }
 
 fn main() -> u32 {
     let (key, right) = issue();
-    let equal = Right::same(snap!(right), snap!(right));
-    let Right { at, tied, e, et, owned } = right;
-    let valid = Deed::validate(&owned);
+    let equal = Right::same(&right, &right);
+    let Right { owned } = right;
+    let valid = Deed<Piece>::validate(&owned);
     42
 }

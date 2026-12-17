@@ -43,15 +43,15 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[attr(Erase)] fn observe<R: ?Discard + Charter, e: R>(
-    at: Asset<R>, deed: &Deed<R, at, e>, proof: @(R::valid(R::empty()))
-) needs(@(e === R::empty())) {}
+#[attr(Erase)] fn observe<R: ?Discard + Charter>(
+    at: Asset<R>, deed: &Deed<R, at, {R::empty()}>, proof: @(R::valid(R::empty()))
+) {}
 
 fn worker<R: ?Discard + Charter>() -> u32 {
-    let (at, deed) = Deed::create(R::empty(), R::valid_empty());
-    let valid = Deed::validate(&deed);
+    let (at, deed) = Deed<R>::create(R::empty(), R::valid_empty());
+    let valid = Deed<R>::validate(&deed);
     prove(R::valid(R::empty())) by valid;
-    observe(at, &deed, valid);
+    observe<R>(at, &deed, valid);
     42
 }
 

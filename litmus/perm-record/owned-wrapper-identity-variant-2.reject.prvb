@@ -46,18 +46,18 @@ use std::perm::{Asset, Deed};
 #[derive(Logical, !Discard)]
 struct Right {
     asset: Asset<Piece>,
-    e: Piece, et: @(e === Piece::empty()), owned: Deed<Piece, asset, e>,
+    owned: Deed<Piece, asset, {Piece::empty()}>,
 }
 
 fn establish() -> (data: u32, right: Right) {
-    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let right = Right { e: Piece::empty(), et: _, asset, owned };
+    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let right = Right { asset, owned };
     (42, right)
 }
 
 fn observe(right: Right) -> u32 {
-    let Right { e, et, asset, owned } = right;
-    let valid = Deed::validate(&owned);
+    let Right { asset, owned } = right;
+    let valid = Deed<Piece>::validate(&owned);
     42
 }
 

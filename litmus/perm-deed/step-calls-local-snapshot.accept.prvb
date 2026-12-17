@@ -12,7 +12,7 @@
             let mut current = entry;
             let frozen = snap!(current);
             current = replacement;
-            let (at, deed) = Deed::create(R::empty(), valid_at<R>(frozen, frozen, _));
+            let (at, deed) = Deed<R>::create(R::empty(), valid_at<R>(frozen, frozen, _));
             prove(frozen === snap!(entry));
             current
         }

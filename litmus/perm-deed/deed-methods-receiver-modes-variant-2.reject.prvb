@@ -54,15 +54,15 @@ impl ChangeRuntime for bool {
         &mut self, input: u32, value: R, deed: &Deed<R, key, value>
     ) -> (output: u32, proof: @(R::valid(value))) {
         self = false;
-        let valid = Deed::validate(&deed);
+        let valid = Deed<R>::validate(&deed);
         (input, valid)
     }
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
     let receiver = true;
     let (answer, proof) = receiver.change(42, Piece::empty(), &deed); //~ error[P0210]: `receiver` is not declared `mut`, so `receiver` cannot be borrowed by `&mut`
-    let (other, checked) = Deed::create(Piece::empty(), proof);
+    let (other, checked) = Deed<Piece>::create(Piece::empty(), proof);
     if receiver { 0 } else { answer }
 }

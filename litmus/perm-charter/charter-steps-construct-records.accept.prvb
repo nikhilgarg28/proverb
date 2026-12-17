@@ -45,20 +45,20 @@ use std::perm::{Asset, Deed};
 
 #[derive(Phantom, !Discard)]
 struct Right<R: ?Discard + Charter, key: Asset<R>> {
-    e: R, et: @(e === R::empty()), owned: Deed<R, key, e>,
+    owned: Deed<R, key, {R::empty()}>,
 }
 
 #[attr(Erase)] fn make<R: ?Discard + Charter>() -> (key: Asset<R>, right: Right<R, key>) {
-    let (key, owned) = Deed::create(R::empty(), R::valid_empty());
-    let right: Right<R, key> = Right { e: R::empty(), et: _, owned };
+    let (key, owned) = Deed<R>::create(R::empty(), R::valid_empty());
+    let right: Right<R, key> = Right { owned };
     (key, right)
 }
 
 #[attr(Erase)] fn consume<R: ?Discard + Charter, key: Asset<R>>(right: Right<R, key>)
     -> @(R::valid(R::empty()))
 {
-    let Right { e, et, owned } = right;
-    Deed::validate(&owned)
+    let Right { owned } = right;
+    Deed<R>::validate(&owned)
 }
 
 fn main() -> u32 {

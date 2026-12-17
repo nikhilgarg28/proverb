@@ -50,9 +50,9 @@ fn relay_deed(
 }
 
 fn main() -> u32 {
-    let (place, original) = Permission::create(Piece::empty(), Piece::valid_empty());
-    let (other, second) = Permission::create(Piece::empty(), Piece::valid_empty());
+    let (place, original) = Permission<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (other, second) = Permission<Piece>::create(Piece::empty(), Piece::valid_empty());
     let (carried, answer) = relay_deed(42, other, Piece::empty(), original); //~ error[P0224]: no available permission matches the required type and passing mode
-    let valid = Permission::validate(&carried);
+    let valid = Permission<Piece>::validate(&carried);
     answer
 }

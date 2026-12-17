@@ -46,14 +46,14 @@ use std::perm::{Asset, Deed};
 #[derive(!Discard)]
 struct Wrapped<R: ?Discard + Charter> {
     asset: Asset<R>,
-    e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
+    owned: Deed<R, asset, {R::empty()}>,
     value: u32,
 }
 
 fn unpack<R: ?Discard + Charter>(record: Wrapped<R>) -> u32 {
-    let Wrapped { e, et, asset, owned, value } = record;
-    let e1: R = R::empty(); let deed: Deed<R, asset, e1> = owned by _;
-    let valid = Deed::validate(&deed);
+    let Wrapped { asset, owned, value } = record;
+    let deed: Deed<R, asset, {R::empty()}> = owned;
+    let valid = Deed<R>::validate(&deed);
     value
 }
 
@@ -62,19 +62,19 @@ fn known<R: ?Discard + Charter>(record: &Wrapped<R>, value: u32) -> (r: u32)
     gives(@(r === 42))
 {
     let held = &record.owned;
-    let valid = Deed::validate(&held);
+    let valid = Deed<R>::validate(&held);
     value
 }
 
 logic fn zero_is_zero() -> @(0 === 0) { _ }
 
-fn forward<R: ?Discard + Charter, e: R>(
-    asset: Asset<R>, owned: Deed<R, asset, e>, n: u32
-) -> (r: u32, index: Nat, other: Nat, witness: @(index === 0), back: Deed<R, asset, e>)
-    needs(@(e === R::empty()), @(model!(n) === 42))
+fn forward<R: ?Discard + Charter>(
+    asset: Asset<R>, owned: Deed<R, asset, {R::empty()}>, n: u32
+) -> (r: u32, index: Nat, other: Nat, witness: @(index === 0), back: Deed<R, asset, {R::empty()}>)
+    needs(@(model!(n) === 42))
     gives(@(r === 42))
 {
-    let valid = Deed::validate(&owned);
+    let valid = Deed<R>::validate(&owned);
     let mut again = true;
     loop {
         if again { again = false; continue; }
@@ -83,10 +83,10 @@ fn forward<R: ?Discard + Charter, e: R>(
 }
 
 fn main() -> u32 {
-    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let (result, index, other, witness, back) = forward(asset, owned, 42);
+    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (result, index, other, witness, back) = forward<Piece>(asset, owned, 42);
     prove(other === 0) by witness; //~ error[P0200]: this logical expression does not have the required type
-    let wrapped = Wrapped { e: Piece::empty(), et: _, asset, owned: back, value: result };
+    let wrapped = Wrapped { asset, owned: back, value: result };
     let observed = known<Piece>(&wrapped, result);
     let consumed = unpack<Piece>(wrapped);
     observed
