@@ -80,12 +80,14 @@ pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
         // body never drops a `Self` value.
         maybe_linear: true,
         copy: false,
+        phantom: false,
     })
     .chain(t.params.iter().map(|p| TyParam {
         name: p.clone(),
         bounds: vec![],
         maybe_linear: false,
         copy: false,
+        phantom: false,
     }))
     .collect()
 }
@@ -2121,6 +2123,7 @@ impl<'p> Kernel<'p> {
             bounds,
             maybe_linear: false,
             copy: false,
+            phantom: false,
         }])
         .scope_context(st)
     }
@@ -4249,6 +4252,7 @@ fn erased_sig(
         intrinsic: None,
         closed: vec![],
         held: vec![],
+        module: None,
     }
 }
 

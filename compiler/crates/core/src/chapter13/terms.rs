@@ -991,6 +991,11 @@ pub fn omit_false(b: &bool) -> bool {
     !*b && !as_ids()
 }
 
+/// Whether a missing value may be left out when written, as [`omit_false`].
+pub fn omit_none<T>(v: &Option<T>) -> bool {
+    v.is_none() && !as_ids()
+}
+
 /// Whether an empty list may be left out when written, as [`omit_false`].
 pub fn omit_empty<T>(v: &[T]) -> bool {
     v.is_empty() && !as_ids()

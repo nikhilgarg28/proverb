@@ -773,6 +773,7 @@ fn held_needs_survive_partial_member_substitution() {
             bounds: vec![],
             maybe_linear: true,
             copy: false,
+            phantom: false,
         }],
         generic: vec![],
         params: vec![],
@@ -795,6 +796,7 @@ fn held_needs_survive_partial_member_substitution() {
             },
         ],
         held: vec![("x".into(), param("T"))],
+        module: None,
         ret: FnResult::Owned { ty: unit.clone() },
         result: "result".into(),
         gives: vec![],
@@ -877,6 +879,7 @@ fn moving_a_signature_preserves_associated_bindings_and_held_subjects() {
         }],
         maybe_linear: false,
         copy: false,
+        phantom: false,
     });
     sig.needs.push(NeedsParam {
         name: "entry".into(),

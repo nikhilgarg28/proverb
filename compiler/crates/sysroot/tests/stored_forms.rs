@@ -80,6 +80,7 @@ fn fields_left_out_of_json_read_back() {
         erased: false,
         intrinsic: None,
         closed,
+        module: None,
     };
     round_trip(st, &sig(vec![]));
     round_trip(
@@ -104,6 +105,8 @@ fn fields_left_out_of_json_read_back() {
                 drop: None,
                 model: None,
                 own: None,
+                phantom: false,
+                sealed: None,
             },
         );
     }

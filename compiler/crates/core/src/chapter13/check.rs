@@ -2797,6 +2797,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Ok((dest.clone(), value, s.clone()))
             }
             RVal::Use { o } => self.operand(s, o),
+            RVal::Transport { .. } => {
+                fail!(Rule::SyntaxStatements, "a transport is not checked yet")
+            }
             RVal::Call {
                 f,
                 args,

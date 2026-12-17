@@ -29,6 +29,7 @@ fn program(needs: Vec<c::NeedsParam>) -> Program {
         erased: false,
         intrinsic: None,
         closed: vec![],
+        module: None,
     };
     let body = c::Stmt::Ret {
         o: c::Operand::Const {

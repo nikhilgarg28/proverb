@@ -1153,7 +1153,9 @@ impl Fx<'_, '_> {
         Ok(match r {
             c::RVal::AnyMk { witnesses, o, .. } => return self.package(t, witnesses, o),
             c::RVal::Term { .. } => None,
-            c::RVal::Use { o } => self.operand(o)?.map(Value::Use),
+            // the type a transport changes differs only in logical
+            // indices, which erasure drops: the value is the same
+            c::RVal::Use { o } | c::RVal::Transport { o, .. } => self.operand(o)?.map(Value::Use),
             c::RVal::Call { f, args, .. } => match self.call(f, args)? {
                 Some(v) => Some(v),
                 None => self.zero(t)?,
