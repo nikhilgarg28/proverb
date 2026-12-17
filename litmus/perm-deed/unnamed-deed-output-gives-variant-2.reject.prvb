@@ -43,25 +43,25 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-fn relay<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
-    needs(@(e === R::empty()), held: Deed<R, k, e>)
-    gives(Deed<R, k, e>)
+fn relay<R: ?Discard + Charter, k: Asset<R>>(data: u32) -> u32
+    needs(held: Deed<R, k, {R::empty()}>)
+    gives(Deed<R, k, {R::empty()}>)
 {
-    let valid = Deed::validate(&held);
+    let valid = Deed<R>::validate(&held);
     data
 }
 
-fn forward<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
-    needs(@(e === R::empty()), held: Deed<R, k, e>)
-    gives(Deed<R, k, e>)
+fn forward<R: ?Discard + Charter, k: Asset<R>>(data: u32) -> u32
+    needs(held: Deed<R, k, {R::empty()}>)
+    gives(Deed<R, k, {R::empty()}>)
 {
-    let value = { let inner = relay(data) # (_, held); inner };
+    let value = { let inner = relay<R, k>(data) # (held); inner };
     value //~ error[P0224]: no available permission matches the required type and passing mode
 }
 
 fn main() -> u32 {
-    let (key, original) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let data # returned = forward(42) # (_, original);
-    let validity = Deed::validate(&returned);
+    let (key, original) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let data # returned = forward<Piece, key>(42) # (original);
+    let validity = Deed<Piece>::validate(&returned);
     data
 }

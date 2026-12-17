@@ -46,7 +46,7 @@ use std::perm::{Asset, Deed};
 #[derive(Phantom, !Discard)]
 struct Right<R: ?Discard + Charter, key: Nat> {
     asset: Asset<R>,
-    e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
+    owned: Deed<R, asset, {R::empty()}>,
 }
 
 fn forward<R: ?Discard + Charter, k: Nat>(right: Right<R, k>) -> Right<R, k> {
@@ -54,18 +54,18 @@ fn forward<R: ?Discard + Charter, k: Nat>(right: Right<R, k>) -> Right<R, k> {
 }
 
 fn observe<R: ?Discard + Charter, k: Nat>(right: Right<R, k>) -> u32 {
-    let Right { e, et, asset, owned } = right;
-    let validity = Deed::validate(&owned);
+    let Right { asset, owned } = right;
+    let validity = Deed<R>::validate(&owned);
     42
 }
 
 fn check_borrow<R: ?Discard + Charter, k: Nat>(right: &Right<R, k>) {
-    let valid = Deed::validate(&right.owned);
+    let valid = Deed<R>::validate(&right.owned);
 }
 
 fn main() -> u32 {
-    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let right: Right<Piece, 7> = Right { e: Piece::empty(), et: _, asset, owned };
+    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let right: Right<Piece, {7}> = Right { asset, owned };
     let right = forward<Piece, 7>(right);
     check_borrow<Piece, 7>(&right);
     observe<Piece, 7>(right)
