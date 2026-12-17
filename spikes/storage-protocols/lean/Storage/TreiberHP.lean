@@ -1555,4 +1555,119 @@ theorem good_QZ {e : Nat} (he : e < X.N) {k h : Nat} {ok : Bool} (hs : stAt X A 
 
 end Steps1
 
+/-! ### Steps that withdraw the allocator's message -/
+
+section Steps2
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+  (G : TG X A scr val rf mo sc pl)
+include G
+
+/-- A step withdrawing one message holds its own Stake joined with it. -/
+theorem inp_one {e m : Nat} (he : e < X.N) (h : wdOf X A scr val rf e = [m]) (b w r : Nat) :
+    inp X A scr val rf e b w r =
+      U.join (Flow.pre X (flow X A scr val rf) e b w r) ((flow X A scr val rf).dep m b w r) := by
+  rw [inp_eq G he, h, big_cons, big_nil, Charter.unit]; rfl
+
+/-- An RMW reads some write. -/
+theorem rmw_src {e : Nat} (he : e < X.N) (hr : isRd (stAt X A scr val e) = true)
+    (hw : isWr (stAt X A scr val e) (val e) = true) : ∃ w, rf e = some w := by
+  obtain ⟨w, hw, _⟩ := G.rmw e he hr hw; exact ⟨w, hw⟩
+
+/-- The writers of the allocator's mask `L`. -/
+theorem L_src {e w : Nat} (he : e < X.N) (hr : isRd (stAt X A scr val e) = true)
+    (hc : cellAt X A scr val e = some (0, 1)) (hw : rf e = some w) :
+    (stAt X A scr val w = .IL ∨ (∃ k, stAt X A scr val w = .PA k) ∨
+      ∃ k h, stAt X A scr val w = .RD k h) ∧
+    val e = wvOf A (stAt X A scr val w) (val w) := by
+  obtain ⟨_, hcw, hww, hv⟩ := src_cell G he hr hw
+  refine ⟨?_, hv⟩
+  rw [hc] at hcw
+  unfold cellAt at hcw
+  cases hs : stAt X A scr val w <;> rw [hs] at hcw hww <;>
+    simp_all [accOf, headA, LA, hpA, nextA, isWr] <;> omega
+
+/-- What the allocator's message carries, seen by a reader of it. -/
+theorem L_msg {e w : Nat} (he : e < X.N) (hr : isRd (stAt X A scr val e) = true)
+    (hc : cellAt X A scr val e = some (0, 1)) (hw : rf e = some w)
+    (hm : MI X A scr val rf (mainM X w) ((flow X A scr val rf).dep (mainM X w))) :
+    LOK A (val e) ((flow X A scr val rf).dep (mainM X w)) := by
+  obtain ⟨hk, hv⟩ := L_src G he hr hc hw
+  unfold mainM at hm
+  rw [MI_eq (NB X), if_pos rfl] at hm
+  rw [hv]
+  rcases hk with h | ⟨k, h⟩ | ⟨k, h', h⟩ <;> rw [h] at hm ⊢ <;> exact hm
+
+theorem good_PA {e : Nat} (he : e < X.N) {k : Nat} (hs : stAt X A scr val e = .PA k)
+    (hpre : HInv X A scr val rf (X.th e) (X.ix e) (Flow.pre X (flow X A scr val rf) e))
+    (hsrc : ∀ m ∈ wdOf X A scr val rf e,
+      MI X A scr val rf m ((flow X A scr val rf).dep m)) :
+    Good X A scr val rf e := by
+  have hp := hpre_st G hpre
+  rw [hs] at hp; simp only [HI] at hp
+  have hr : isRd (stAt X A scr val e) = true := by rw [hs]; rfl
+  obtain ⟨w, hw⟩ := rmw_src G he hr (by rw [hs]; rfl)
+  have hwd : wdOf X A scr val rf e = [mainM X w] := by
+    unfold wdOf; rw [hs]; unfold srcMain; rw [hw]
+  have hL : LOK A (val e) ((flow X A scr val rf).dep (mainM X w)) :=
+    L_msg G he hr (by unfold cellAt; rw [hs]; rfl) hw
+      (hsrc _ (by rw [hwd]; exact List.mem_singleton_self _))
+  have hinp : ∀ b w' r, inp X A scr val rf e b w' r = ((flow X A scr val rf).dep (mainM X w)) b w' r := by
+    intro b w' r; rw [inp_one G he hwd, hp b w' r]; cases ((flow X A scr val rf).dep (mainM X w) b w' r) <;> rfl
+  have hkeep : ∀ b w' r, keep X A scr val rf e b w' r ↔ alloc A (val e) = some b := by
+    intro b w' r; unfold keep; rw [hs]
+  have hl : ∀ b w' r, ¬ lend X A scr val rf e b w' r := by
+    intro b w' r h'; have := h'.1; rw [hs] at this; cases this
+  refine ⟨good_of G he (by rw [hs]; rfl) ?_, ?_, fun j hj => ?_⟩
+  · apply perm_atomic G he; intro a ha; rw [hs] at ha; cases ha; simp [LA]
+  · unfold HInv; rw [ctl_next G he, hs, post_eq (by rw [hs]; rfl)]
+    simp only [next]
+    cases ha : alloc A (val e) with
+    | none =>
+      simp only [HI]; intro b w' r
+      rw [restrict_apply, if_neg (by rw [hkeep, ha]; simp)]
+    | some a =>
+      obtain ⟨a1, a2, a3⟩ := alloc_spec ha
+      simp only [HI]
+      refine ⟨a1, a2, fun w' r => ?_, fun b w' r hb => ?_⟩
+      · rw [restrict_apply, if_pos (by rw [hkeep, ha]), hinp]
+        exact ((hL a).1 ⟨a1, a2, a3⟩) w' r
+      · rw [restrict_apply, if_neg (by rw [hkeep, ha]; simp; exact fun h => hb h.symm)]
+  · by_cases hN : j = X.N
+    · subst hN; rw [MI_eq hj, if_pos rfl, hs]
+      simp only [wvOf]
+      cases ha : alloc A (val e) with
+      | none =>
+        simp only
+        intro b
+        have hd : ∀ w' r, (flow X A scr val rf).dep (e * B X + X.N) b w' r = ((flow X A scr val rf).dep (mainM X w)) b w' r := by
+          intro w' r
+          rw [dep_main, if_pos ⟨by rw [hkeep, ha]; simp, hl _ _ _⟩, hinp]
+        refine ⟨fun hb w' r => ?_, fun hb w' r => ?_⟩
+        · rw [hd]; exact (hL b).1 hb w' r
+        · rw [hd]; exact (hL b).2 hb w' r
+      | some a =>
+        simp only
+        obtain ⟨a1, a2, a3⟩ := alloc_spec ha
+        intro b
+        by_cases hab : b = a
+        · subst hab
+          have hd : ∀ w' r, (flow X A scr val rf).dep (e * B X + X.N) b w' r = U.none := by
+            intro w' r; rw [dep_main, if_neg (fun h' => h'.1 (by rw [hkeep, ha]))]
+          refine ⟨fun hb => ?_, fun _ w' r => hd w' r⟩
+          exfalso; have := hb.2.2; rw [testBit_flip, a3] at this; simp at this
+        · have hd : ∀ w' r, (flow X A scr val rf).dep (e * B X + X.N) b w' r = ((flow X A scr val rf).dep (mainM X w)) b w' r := by
+            intro w' r
+            rw [dep_main, if_pos ⟨by rw [hkeep, ha]; simp; exact fun h => hab h.symm, hl _ _ _⟩, hinp]
+          have hbit : (val e ^^^ 2 ^ a).testBit b = (val e).testBit b := by
+            rw [testBit_flip]; simp [Ne.symm hab]
+          refine ⟨fun hb w' r => ?_, fun hb w' r => ?_⟩
+          · rw [hd]; exact (hL b).1 ⟨hb.1, hb.2.1, by rw [← hbit]; exact hb.2.2⟩ w' r
+          · rw [hd]; exact (hL b).2 (fun h' => hb ⟨h'.1, h'.2.1, by rw [hbit]; exact h'.2.2⟩) w' r
+    · have hj' : j < X.N := by unfold B at hj; omega
+      rw [MI_eq hj, if_neg hN, hs]; simp only [lendOf]
+      intro b w' r; rw [dep_key hj', if_neg (fun h' => hl b w' r h'.1)]
+
+end Steps2
+
 end Storage.TreiberHP
