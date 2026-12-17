@@ -80,12 +80,14 @@ pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
         // body never drops a `Self` value.
         maybe_linear: true,
         copy: false,
+        phantom: false,
     })
     .chain(t.params.iter().map(|p| TyParam {
         name: p.clone(),
         bounds: vec![],
         maybe_linear: false,
         copy: false,
+        phantom: false,
     }))
     .collect()
 }
@@ -1063,6 +1065,26 @@ impl Classes<'_> {
         self.scope.iter().any(|q| q.name == name && q.copy)
     }
 
+    /// *Phantom* (`types.class.phantom`): no runtime representation. The
+    /// unit, `!`, a logical type, a tuple or an array of Phantom types, a
+    /// type parameter bounded `Phantom`, or a struct or enum declared
+    /// `Phantom` whose fields or payloads, at its arguments, are Phantom.
+    pub fn phantom(&self, t: &Ty) -> bool {
+        phantom_fuel(self, 64, t)
+    }
+
+    fn param_phantom(&self, name: &str) -> bool {
+        self.scope.iter().any(|q| q.name == name && q.phantom)
+    }
+
+    /// Whether the struct or enum `name` is declared `Phantom`.
+    fn declared_phantom(&self, name: &str) -> bool {
+        match self.structs.iter().find(|d| d.name == name) {
+            Some(d) => d.phantom,
+            None => self.enums.iter().any(|d| d.name == name && d.phantom),
+        }
+    }
+
     /// The fields of a struct, or the payloads of an enum, at `args`,
     /// with whether it is declared plain and Copy.
     fn parts(&self, name: &str, args: &[Ty]) -> Option<(Vec<Ty>, bool, bool)> {
@@ -1127,6 +1149,26 @@ fn copy_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         Ty::Named { name, args, .. } => c
             .parts(&name, &args)
             .is_some_and(|(us, _, declared)| declared && us.iter().all(copy)),
+        _ => false,
+    }
+}
+
+fn phantom_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
+    let Some(n) = fuel.checked_sub(1) else {
+        return false;
+    };
+    let phantom = |u: &Ty| phantom_fuel(c, n, u);
+    match (c.norm)(t) {
+        Ty::Never | Ty::Logical { .. } => true,
+        Ty::Tuple { elems } => elems.iter().all(phantom),
+        Ty::Array { elem, .. } => phantom(&elem),
+        Ty::Param { name } => c.param_phantom(&name),
+        Ty::Any { .. } => t.is_logical(),
+        Ty::Named { name, args, .. } => {
+            c.declared_phantom(&name)
+                && c.parts(&name, &args)
+                    .is_some_and(|(us, _, _)| us.iter().all(phantom))
+        }
         _ => false,
     }
 }
@@ -2121,6 +2163,7 @@ impl<'p> Kernel<'p> {
             bounds,
             maybe_linear: false,
             copy: false,
+            phantom: false,
         }])
         .scope_context(st)
     }
@@ -3309,6 +3352,80 @@ impl<'p> Kernel<'p> {
         Some(embed_named(st, &w, &names))
     }
 
+    /// The type `A` of `t` under `l`, and the universe `A` is in
+    /// (`t : A : Sort w`); `None` when the kernel does not type `t`.
+    pub fn type_of(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<(Tm, u32)> {
+        let inds = &self.program.inductives;
+        let (a, w, names) = self
+            .under(st, l, |l, names, _, env| {
+                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
+                let (a, w) = env.infer_sort_here(&lowered)?;
+                Ok((a, w, names.to_vec()))
+            })
+            .ok()?;
+        Some((embed_named(st, &a, &names), w))
+    }
+
+    /// `w`, a value of the type `motive` states with `z := a`, cast along
+    /// `h : a = b` (at `A`, in the universe `w_univ`) to that type with
+    /// `z := b`: `Eq.rec A a (fun z _ => motive) w b h`
+    /// (`logic.transport`). `z` and `hz` are names fresh in `l`, which
+    /// `motive` may mention as the varying end and its equation. An error
+    /// when the kernel does not represent the parts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cast(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        (a_ty, w_univ): (Tm, u32),
+        (a, b, h): (Tm, Tm, Tm),
+        (z, hz): (&str, &str),
+        motive: &LogicalTy,
+        w: Tm,
+    ) -> Result<Tm, String> {
+        let inds = &self.program.inductives;
+        let zv = mk::var(st, z);
+        let at_z = {
+            let e = c(st, "Eq", &[w_univ]);
+            apps(st, e, [a_ty, a, zv])
+        };
+        // the motive's body, lowered under `l`, then `z`, then `hz`: its
+        // indices are those it has under the two binders it goes under
+        let mut inner = l.to_vec();
+        inner.push((z.to_string(), LogicalTy::Ty { r#type: a_ty }));
+        inner.push((hz.to_string(), LogicalTy::Ty { r#type: at_z }));
+        let (body, u) = self.under(st, &inner, |l, names, _, env| {
+            let body = lower_ty(env.store(), inds, l, names, &[], motive)?;
+            let u = env.sort_here(&body)?;
+            Ok((body, u))
+        })?;
+        let (term, names) = self.under(st, l, |l, names, _, env| {
+            let low = |t: Tm| lower(env.store(), inds, l, names, &[], t);
+            let (a_ty, a, b, h, w) = (low(a_ty)?, low(a)?, low(b)?, low(h)?, low(w)?);
+            let shifted = |t: &Term| runtime_model::shift(t, 1, 0);
+            let eq_z = Term::App {
+                r#fn: Box::new(Term::App {
+                    r#fn: Box::new(Term::App {
+                        r#fn: Box::new(kc("Eq", &[w_univ])),
+                        arg: Box::new(shifted(&a_ty)?),
+                    }),
+                    arg: Box::new(shifted(&a)?),
+                }),
+                arg: Box::new(Term::Bound { index: 0 }),
+            };
+            let motive = Term::Lam {
+                domain: Box::new(a_ty.clone()),
+                body: Box::new(Term::Lam {
+                    domain: Box::new(eq_z),
+                    body: Box::new(body),
+                }),
+            };
+            let term = kapps(kc("Eq.rec", &[u, w_univ]), [a_ty, a, motive, w, b, h]);
+            Ok((term, names.to_vec()))
+        })?;
+        Ok(embed_named(st, &term, &names))
+    }
+
     pub fn snap(&self, st: &mut Store, t: &Ty) -> LogicalTy {
         match self.shape_of_ty(st, t) {
             Some(s) => LogicalTy::Snap { s },
@@ -3993,7 +4110,14 @@ impl<'p> Kernel<'p> {
 
     /// A value of the type exists only in checking (`fn.erase.body`): a
     /// logical type, `()`, or a struct whose fields all are.
-    pub fn erasable(&self, t: &Ty) -> bool {
+    /// A type an erased function may take, give or hold (`fn.erase`):
+    /// `Phantom` (which covers logical types) or, until the permission
+    /// category goes (RFC 0080 slice 5), a struct of such fields.
+    pub fn erasable(&self, st: &mut Store, t: &Ty) -> bool {
+        self.phantom(st, t) || self.erasable_record(t)
+    }
+
+    fn erasable_record(&self, t: &Ty) -> bool {
         match t {
             Ty::Logical { .. } => true,
             Ty::Tuple { elems } => elems.is_empty(),
@@ -4002,7 +4126,7 @@ impl<'p> Kernel<'p> {
                 .structs
                 .iter()
                 .find(|d| &d.name == name)
-                .is_some_and(|d| d.fields.iter().all(|f| self.erasable(&f.1))),
+                .is_some_and(|d| d.fields.iter().all(|f| self.erasable_record(&f.1))),
             _ => false,
         }
     }
@@ -4018,6 +4142,14 @@ impl<'p> Kernel<'p> {
         let st = RefCell::new(st);
         self.classes(&|t| self.norm_ty(&mut st.borrow_mut(), t))
             .copy(t)
+    }
+
+    /// `Classes::phantom` under the type parameters in scope.
+    pub fn phantom(&self, st: &mut Store, t: &Ty) -> bool {
+        // `Classes` reads types through a shared closure
+        let st = RefCell::new(st);
+        self.classes(&|t| self.norm_ty(&mut st.borrow_mut(), t))
+            .phantom(t)
     }
 
     /// `Classes::plain` under the type parameters in scope.
@@ -4249,6 +4381,7 @@ fn erased_sig(
         intrinsic: None,
         closed: vec![],
         held: vec![],
+        module: None,
     }
 }
 

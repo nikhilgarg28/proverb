@@ -453,6 +453,7 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
                     .collect(),
                 maybe_linear: *maybe_linear,
                 copy: false,
+                phantom: false,
             }
         }))
         .collect()
@@ -987,6 +988,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                         bounds: bounds_at(st, &cs, &ts, &b.0),
                         maybe_linear: b.1,
                         copy: false,
+                        phantom: false,
                     }));
                 }
                 body

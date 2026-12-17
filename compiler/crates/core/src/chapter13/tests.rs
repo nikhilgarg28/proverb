@@ -773,6 +773,7 @@ fn held_needs_survive_partial_member_substitution() {
             bounds: vec![],
             maybe_linear: true,
             copy: false,
+            phantom: false,
         }],
         generic: vec![],
         params: vec![],
@@ -795,6 +796,7 @@ fn held_needs_survive_partial_member_substitution() {
             },
         ],
         held: vec![("x".into(), param("T"))],
+        module: None,
         ret: FnResult::Owned { ty: unit.clone() },
         result: "result".into(),
         gives: vec![],
@@ -877,6 +879,7 @@ fn moving_a_signature_preserves_associated_bindings_and_held_subjects() {
         }],
         maybe_linear: false,
         copy: false,
+        phantom: false,
     });
     sig.needs.push(NeedsParam {
         name: "entry".into(),
@@ -917,4 +920,269 @@ fn moving_a_copy_byte_array_is_still_rejected() {
         count += 1;
     }
     assert_eq!(count, 5);
+}
+
+// -- RFC 0080: transport (`logic.transport`) ---------------------------------
+
+fn nat_json() -> serde_json::Value {
+    serde_json::json!({"const": {"levels": [], "name": "Nat"}})
+}
+
+fn var_json(x: &str) -> serde_json::Value {
+    serde_json::json!({"var": {"x": x}})
+}
+
+/// `Eq.{1} A a b`.
+fn eq_json(
+    a_ty: serde_json::Value,
+    a: serde_json::Value,
+    b: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({"app": {"f": {"app": {"f": {"app": {
+        "f": {"const": {"levels": [1], "name": "Eq"}}, "a": a_ty}}, "a": a}}, "a": b}})
+}
+
+fn named_json(name: &str, index: &str) -> serde_json::Value {
+    serde_json::json!({"named": {"name": name, "args": [], "indices": [var_json(index)]}})
+}
+
+/// A program with `struct Tag<; i> { b: bool }`, `struct Dep<; i> { b:
+/// bool, f: i = i -> Nat }`, whose snapshot's type depends on its index,
+/// and `fn f<; a: Nat, b: Nat>(x: S<; from>; h: Eq Nat ha hb)
+/// -> S<; to> { r := move x by (proofs) as S<; to>; return move r }`.
+fn transport_program(
+    st: &mut Store,
+    s: &str,
+    (from, to): (&str, &str),
+    (ha, hb): (&str, &str),
+    proofs: Vec<serde_json::Value>,
+) -> Program {
+    let logical =
+        |t: serde_json::Value| serde_json::json!({"logical": {"ty": {"ty": {"type": t}}}});
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
+        "records": [], "trusted": [], "erasedFns": [],
+        "structs": [
+            {"name": "Tag", "typeParams": [], "indices": ["i"], "fields": [["b", "bool"]],
+             "plain": true},
+            {"name": "Dep", "typeParams": [], "indices": ["i"],
+             "fields": [["b", "bool"], ["f", logical(serde_json::json!({"pi": {
+                 "domain": eq_json(nat_json(), var_json("i"), var_json("i")),
+                 "body": nat_json()}}))]],
+             "plain": true},
+        ],
+        "fns": [["f", {
+            "typeParams": [],
+            "generic": [["a", {"ty": {"type": nat_json()}}], ["b", {"ty": {"type": nat_json()}}]],
+            "params": [["x", ["val", named_json(s, from)]]],
+            "needs": [{"name": "h", "mode": "val", "perm": false, "after": null,
+                       "ty": {"ty": {"type": eq_json(nat_json(), var_json(ha), var_json(hb))}}}],
+            "ret": {"owned": {"ty": named_json(s, to)}},
+            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": false,
+        }]],
+        "bodies": [["f", {"var": {"x": "r", "ty": named_json(s, to), "rest": {"assign": {
+            "p": {"loc": {"x": "r"}},
+            "r": {"transport": {"o": {"move": {"p": {"loc": {"x": "x"}}}},
+                                "ty": named_json(s, to), "proofs": proofs}},
+            "rest": {"ret": {"o": {"move": {"p": {"loc": {"x": "r"}}}}, "gives": []}},
+        }}}}]],
+    });
+    from_json::<Program>(st, json).after(super::prelude())
+}
+
+#[test]
+fn transport_moves_a_value_between_equal_indices() {
+    for s in ["Tag", "Dep"] {
+        let mut st = super::new_store();
+        let p = transport_program(&mut st, s, ("a", "b"), ("a", "b"), vec![var_json("h")]);
+        assert_eq!(super::check::check_program(&mut st, &p), Ok(()), "{s}");
+    }
+}
+
+#[test]
+fn transport_needs_a_proof_of_each_change() {
+    use super::error::Rule;
+    let cases = [
+        // no proof for the index that changes
+        (("a", "b"), ("a", "b"), vec![]),
+        // a proof of another equation
+        (("a", "b"), ("b", "a"), vec![var_json("h")]),
+        // a proof where nothing changes
+        (("a", "a"), ("a", "b"), vec![var_json("h")]),
+    ];
+    for s in ["Tag", "Dep"] {
+        for (types, eq, proofs) in cases.clone() {
+            let mut st = super::new_store();
+            let p = transport_program(&mut st, s, types, eq, proofs);
+            let e = super::check::check_program(&mut st, &p).unwrap_err();
+            assert_eq!(e.rule, Rule::LogicTransport, "{s} {types:?} {eq:?}: {e:?}");
+        }
+    }
+}
+
+// -- RFC 0080: Phantom declarations and sealing -------------------------------
+
+/// `struct S { _seal: () }` (declared as `decl` adds), and `fn make() -> S
+/// { r := S { _seal: () }; return move r }` in `module`.
+fn seal_program(st: &mut Store, decl: serde_json::Value, module: Option<&str>) -> Program {
+    seal_program_alone(st, decl, module).after(super::prelude())
+}
+
+/// [`seal_program`] without the prelude.
+fn seal_program_alone(st: &mut Store, decl: serde_json::Value, module: Option<&str>) -> Program {
+    let s = serde_json::json!({"named": {"name": "S", "args": [], "indices": []}});
+    let mut d = serde_json::json!({"name": "S", "typeParams": [], "indices": [],
+                                   "fields": [["_seal", {"tuple": {"elems": []}}]], "plain": true});
+    d.as_object_mut()
+        .unwrap()
+        .extend(decl.as_object().unwrap().clone());
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
+        "records": [], "trusted": [], "erasedFns": [],
+        "structs": [d],
+        "fns": [["make", {
+            "typeParams": [], "generic": [], "params": [], "needs": [],
+            "ret": {"owned": {"ty": s}},
+            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": false, "module": module,
+        }]],
+        "bodies": [["make", {"var": {"x": "r", "ty": s, "rest": {"assign": {
+            "p": {"loc": {"x": "r"}},
+            "r": {"struct": {"ty": s, "fields": [["_seal", {"const": {"c": "unit"}}]], "logical": []}},
+            "rest": {"ret": {"o": {"move": {"p": {"loc": {"x": "r"}}}}, "gives": []}},
+        }}}}]],
+    });
+    from_json::<Program>(st, json)
+}
+
+#[test]
+fn a_sealed_struct_is_built_only_under_its_module() {
+    use super::error::Rule;
+    let sealed = serde_json::json!({"sealed": "app::ticket"});
+    for (module, ok) in [
+        (Some("app::ticket"), true),
+        (Some("app::ticket::inner"), true),
+        (Some("app"), false),
+        (Some("app::tickets"), false),
+        (None, false),
+    ] {
+        let mut st = super::new_store();
+        let p = seal_program(&mut st, sealed.clone(), module);
+        let r = super::check::check_program(&mut st, &p);
+        match ok {
+            true => assert_eq!(r, Ok(()), "{module:?}"),
+            false => assert_eq!(r.unwrap_err().rule, Rule::PermStruct, "{module:?}"),
+        }
+    }
+    // with every field visible everywhere, any body builds it
+    let mut st = super::new_store();
+    let p = seal_program(&mut st, serde_json::json!({}), None);
+    assert_eq!(super::check::check_program(&mut st, &p), Ok(()));
+}
+
+#[test]
+fn a_phantom_declaration_has_only_phantom_parts() {
+    use super::error::Rule;
+    // `_seal: ()` alone
+    let mut st = super::new_store();
+    let p = seal_program(&mut st, serde_json::json!({"phantom": true}), None);
+    assert_eq!(super::check::check_program(&mut st, &p), Ok(()));
+    // a runtime field
+    let mut st = super::new_store();
+    let decl = serde_json::json!({"phantom": true, "fields": [
+        ["_seal", {"tuple": {"elems": []}}],
+        ["n", {"int": {"width": 8, "signed": false}}]]});
+    let mut p = seal_program(&mut st, decl, None);
+    p.bodies = Default::default();
+    p.fns = Default::default();
+    let e = super::check::check_program(&mut st, &p).unwrap_err();
+    assert_eq!(e.rule, Rule::TypesClassPhantom);
+    // enums: one variant of Phantom payloads, never two
+    for (variants, ok) in [
+        (
+            serde_json::json!([["Only", [{"tuple": {"elems": []}}]]]),
+            true,
+        ),
+        (serde_json::json!([["A", []], ["B", []]]), false),
+        (serde_json::json!([["Only", ["bool"]]]), false),
+    ] {
+        let mut st = super::new_store();
+        let mut p = seal_program_alone(&mut st, serde_json::json!({}), None);
+        p.enums = from_json(
+            &mut st,
+            serde_json::json!([{"name": "E", "typeParams": [], "variants": variants, "phantom": true}]),
+        );
+        let p = p.after(super::prelude());
+        let r = super::check::check_program(&mut st, &p);
+        match ok {
+            true => assert_eq!(r, Ok(()), "{variants}"),
+            false => assert_eq!(r.unwrap_err().rule, Rule::TypesClassPhantom, "{variants}"),
+        }
+    }
+}
+
+/// `#[attr(Erase)] fn ghost<T>(x: t) -> t { return move x }` beside
+/// [`seal_program`]'s `S`, where `T` is bounded `Phantom` when `phantom`.
+fn ghost_program(
+    st: &mut Store,
+    decl: serde_json::Value,
+    t: serde_json::Value,
+    phantom: bool,
+) -> Program {
+    let mut p = seal_program_alone(st, decl, None);
+    let json = serde_json::json!([["ghost", {
+        "typeParams": [{"name": "T", "bounds": [], "phantom": phantom}],
+        "generic": [], "params": [["x", ["val", t]]], "needs": [],
+        "ret": {"owned": {"ty": t}},
+        "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+        "cAbi": false, "dropDef": false, "erased": true,
+    }]]);
+    let body = serde_json::json!([["ghost",
+        {"ret": {"o": {"move": {"p": {"loc": {"x": "x"}}}}, "gives": []}}]]);
+    let fns: Vec<(String, super::FnSig)> = from_json(st, json);
+    let bodies: Vec<(String, super::Stmt)> = from_json(st, body);
+    p.fns.extend(fns);
+    p.bodies.extend(bodies);
+    p.after(super::prelude())
+}
+
+#[test]
+fn an_erased_function_takes_only_phantom_values() {
+    use super::error::Rule;
+    let s = serde_json::json!({"named": {"name": "S", "args": [], "indices": []}});
+    let t = serde_json::json!({"param": {"name": "T"}});
+    let runtime = serde_json::json!({"fields": [["n", {"int": {"width": 8, "signed": false}}]]});
+    let cases = [
+        // a declared Phantom struct, and a Phantom-bounded parameter
+        (serde_json::json!({"phantom": true}), s.clone(), false, None),
+        (serde_json::json!({}), t.clone(), true, None),
+        // a runtime field, and an unbounded parameter
+        (
+            runtime.clone(),
+            s.clone(),
+            false,
+            Some(Rule::FnEraseSignature),
+        ),
+        (
+            serde_json::json!({}),
+            t,
+            false,
+            Some(Rule::FnEraseSignature),
+        ),
+    ];
+    for (decl, ty, phantom, want) in cases {
+        let mut st = super::new_store();
+        let mut p = ghost_program(&mut st, decl.clone(), ty.clone(), phantom);
+        if decl == runtime {
+            // `make` builds `S` from a unit, which no longer fits
+            p.fns.retain(|f| f.0 != "make");
+            p.bodies.retain(|b| b.0 != "make");
+        }
+        let r = super::check::check_program(&mut st, &p);
+        match want {
+            None => assert_eq!(r, Ok(()), "{decl} {ty}"),
+            Some(rule) => assert_eq!(r.unwrap_err().rule, rule, "{decl} {ty}"),
+        }
+    }
 }

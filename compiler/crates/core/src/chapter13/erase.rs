@@ -59,10 +59,10 @@ fn no_static(b: bool) -> Chk<()> {
 }
 
 /// `ErasedSig`.
-pub fn erased_sig(k: &Kernel<'_>, fs: &FnSig) -> Chk<()> {
+pub fn erased_sig(k: &Kernel<'_>, st: &mut Store, fs: &FnSig) -> Chk<()> {
     for q in &fs.params {
         need!(
-            k.erasable(&q.1.1),
+            k.erasable(st, &q.1.1),
             Rule::FnEraseSignature,
             "the parameter {} has a runtime type",
             q.0
@@ -75,7 +75,7 @@ pub fn erased_sig(k: &Kernel<'_>, fs: &FnSig) -> Chk<()> {
         ));
     };
     need!(
-        k.erasable(ty),
+        k.erasable(st, ty),
         Rule::FnEraseSignature,
         "the result has a runtime type"
     );
@@ -107,7 +107,7 @@ pub fn erased_sig(k: &Kernel<'_>, fs: &FnSig) -> Chk<()> {
 fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
     match r {
         RVal::Term { .. } => Ok(()),
-        RVal::Use { o } => no_static(operand_ok(o)),
+        RVal::Use { o } | RVal::Transport { o, .. } => no_static(operand_ok(o)),
         RVal::Call { f, args, largs, .. } => {
             let Some(fs) = k.sig(st, &f.callee) else {
                 return Err(super::check::no_sig(&f.callee));
@@ -142,7 +142,7 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
     match s {
         Stmt::Var { x, ty, rest } => {
             need!(
-                k.erasable(ty),
+                k.erasable(st, ty),
                 Rule::FnEraseBody,
                 "the local {x} has a runtime type"
             );

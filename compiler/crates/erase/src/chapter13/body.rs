@@ -1153,7 +1153,9 @@ impl Fx<'_, '_> {
         Ok(match r {
             c::RVal::AnyMk { witnesses, o, .. } => return self.package(t, witnesses, o),
             c::RVal::Term { .. } => None,
-            c::RVal::Use { o } => self.operand(o)?.map(Value::Use),
+            // the type a transport changes differs only in logical
+            // indices, which erasure drops: the value is the same
+            c::RVal::Use { o } | c::RVal::Transport { o, .. } => self.operand(o)?.map(Value::Use),
             c::RVal::Call { f, args, .. } => match self.call(f, args)? {
                 Some(v) => Some(v),
                 None => self.zero(t)?,
@@ -1182,6 +1184,11 @@ impl Fx<'_, '_> {
             }
             c::RVal::Struct { ty, fields, .. } => {
                 let ty = self.close(ty);
+                let rt = self.rty(&ty)?;
+                if !rt.is_runtime() {
+                    // a Phantom value is built at no cost (`erase.phantom`)
+                    return Ok(None);
+                }
                 let decl = self.cx.struct_fields(&ty)?;
                 let mut ops = vec![];
                 for (name, ft) in &decl {
@@ -1192,11 +1199,13 @@ impl Fx<'_, '_> {
                         .ok_or_else(|| unsupported("a struct value missing a runtime field"))?;
                     ops.extend(self.operand(o)?);
                 }
-                let rt = self.rty(&ty)?;
                 Some(Value::Struct(self.type_id(rt).0, ops))
             }
             c::RVal::Variant { ty, v, fields, .. } => {
                 let ty = self.close(ty);
+                if !self.rty(&ty)?.is_runtime() {
+                    return Ok(None);
+                }
                 let variants = self.cx.enum_variants(&ty)?;
                 let vi = variants
                     .iter()
