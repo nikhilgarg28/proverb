@@ -135,7 +135,6 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
 | `logic.if` | `litmus/logic-decide/proposition-condition.reject.prvb`, `litmus/logic-decide/decided-condition.accept.prvb` |
 | `logic.rewrite.compare` | `litmus/logic-rewrite/evaluated-source.accept.prvb`, `litmus/logic-rewrite/different-value.reject.prvb` |
 | `syntax.type` | `litmus/trust-import/const-mark-outside-import.reject.prvb` |
-| `trust.import.types` | `litmus/trust-import/const-mark-not-pointer.reject.prvb`, `litmus/trust-import/const-mark-outside-import.reject.prvb` |
 | `core.check.trait` | `litmus/gen-assoc/copy-projection-used-twice.accept.prvb`, `litmus/gen-assoc/copy-item-not-copy.reject.prvb` |
 | `logic.decide` | `litmus/logic-decide/decided-condition.accept.prvb` |
 | `logic.fn.model` | `litmus/logic-fn-model/bare-runtime-parameter.reject.prvb`, `litmus/logic-fn-model/model-of-parameter.accept.prvb` |
@@ -143,7 +142,7 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
 | `logic.unreachable.logic` | Example rewritten with decide! (decision 1); `litmus/logic-unreachable/empty-arm.accept.prvb` |
 | `life.final` | `litmus/life-final/smaller-mut.accept.prvb` |
 | `trust.import.contract` | `litmus/trust-import/contract-assumed.accept.prvb` |
-| `trust.import.types` | `litmus/trust-import/c-type-name.accept.prvb`, `litmus/trust-import/fixed-width-for-c-name.reject.prvb` |
+| `trust.import.types` | `litmus/trust-import/c-type-name.accept.prvb`, `litmus/trust-import/fixed-width-for-c-name.reject.prvb`, `litmus/trust-import/const-mark-not-pointer.reject.prvb`, `litmus/trust-import/const-mark-outside-import.reject.prvb` |
 | `ops.pat.modes` | `litmus/ops-pat/borrowed-binding.accept.prvb`, `litmus/ops-pat/move-out-of-borrow.reject.prvb` |
 | `ops.pat.slice` | `litmus/ops-pat/slice-ends.accept.prvb`, `litmus/ops-pat/slice-unknown-index.reject.prvb` |
 | `gen.trait.contract.restate` | Example contract rewritten with decide! (decision 1); `litmus/range-loops/restated-concrete.accept.prvb` |
