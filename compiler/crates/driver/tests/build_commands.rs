@@ -4317,6 +4317,57 @@ pub fn value() -> u32 { if clock() == 0u32 { 0u32 } else { 42u32 } }
     );
 }
 
+/// `const Ptr<T>` in an import block is C's `const T *`, which the header
+/// check compares exactly; the mark adds no type (D126, M1-615).
+#[test]
+fn a_const_mark_spells_a_pointer_to_const() {
+    let w = Workspace::new();
+    let check = |source: &str| {
+        w.write("main.prvb", source);
+        w.run(&["check", "main.prvb"])
+    };
+    let import = |params: &str| {
+        format!(
+            "use std::ffi::{{c_char, c_int}};\n\
+             use \"string.h\" {{ trusted \"C standard\" fn strlen(s: {params}) -> usize; }}\n\
+             use \"unistd.h\" {{ trusted \"POSIX\" fn execv(path: const Ptr<c_char>, argv: const Ptr<Ptr<c_char>>) -> c_int; }}\n\
+             fn main() -> u32 {{ 42u32 }}\n"
+        )
+    };
+    // `size_t strlen(const char *s)`, `int execv(const char *, char *const [])`
+    success(check(&import("const Ptr<c_char>")));
+    // without the mark, `char *` is not `const char *`
+    let unmarked = check(&import("Ptr<c_char>"));
+    assert!(
+        !unmarked.status.success() && text(&unmarked).contains("P0909"),
+        "{}",
+        text(&unmarked)
+    );
+    // the mark on the inner pointer is `const char **`, not `char *const *`
+    let inner = check(
+        "use std::ffi::{c_char, c_int};\n\
+         use \"unistd.h\" { trusted \"POSIX\" fn execv(path: const Ptr<c_char>, argv: Ptr<const Ptr<c_char>>) -> c_int; }\n\
+         fn main() -> u32 { 42u32 }\n",
+    );
+    assert!(
+        !inner.status.success() && text(&inner).contains("P0909"),
+        "{}",
+        text(&inner)
+    );
+    // the mark outside an import block, and on a type that is not `Ptr`
+    for source in [
+        "use std::ffi::c_char;\nfn length(s: const Ptr<c_char>) -> usize { 0usize }\nfn main() -> u32 { 42u32 }\n",
+        "use std::ffi::c_int;\nuse \"stdlib.h\" { trusted \"C standard\" fn abs(n: const c_int) -> c_int; }\nfn main() -> u32 { 42u32 }\n",
+    ] {
+        let misused = check(source);
+        assert!(
+            !misused.status.success() && text(&misused).contains("P0131"),
+            "{}",
+            text(&misused)
+        );
+    }
+}
+
 #[test]
 fn a_source_file_is_a_single_file_package() {
     let w = Workspace::new();

@@ -1,0 +1,12 @@
+error[P0131]: `const` marks only a pointer type, `Ptr<T>`
+ --> app/main.prvb:5:36
+  |
+5 |     trusted "C standard" fn abs(n: const c_int) -> c_int;
+  |                                    ^^^^^ the type after it is not `Ptr`
+
+error[P0131]: `const` marks a pointer type only in a C import block
+ --> app/main.prvb:8:14
+  |
+8 | fn length(s: const Ptr<c_char>) -> usize { 0usize }
+  |              ^^^^^ outside a `use ".." { .. }` block
+
