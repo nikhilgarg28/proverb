@@ -3855,10 +3855,15 @@ impl Types<'_> {
                         if ty.any_var(&open) {
                             return unsupported(node, "the snapshot type of an indexed type");
                         }
+                        let ty = Box::new(ty.subst(&terms));
+                        // a proof field's snapshot is the proof
+                        // (`types.logical.snapshot`)
                         return Ok((
                             f.clone(),
-                            c::ShapeTree::Scalar {
-                                r#type: Box::new(ty.subst(&terms)),
+                            if d.proofs.contains(f) {
+                                c::ShapeTree::Proof { prop: ty }
+                            } else {
+                                c::ShapeTree::Scalar { r#type: ty }
                             },
                         ));
                     }
