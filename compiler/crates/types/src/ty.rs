@@ -224,6 +224,10 @@ pub enum Kind {
     /// In a body, a logical local written as a logical type argument, by
     /// its declaration (`types.param.index`).
     LocalTerm(u32),
+    /// In a struct's field type, its `i`th field written as a logical
+    /// type argument (`t: Token<k>`, `types.param.index`). A use of the
+    /// field replaces it by what that field is there.
+    FieldParam(u32),
     /// The logical natural numbers (`types.logical`).
     Nat,
     /// The logical integers; written `Int`.
@@ -600,6 +604,15 @@ pub trait Store {
 
     /// Replace each `ValueParam(i)` by `values[i]` (`types.param.index`).
     fn subst_values(&mut self, ty: Ty, values: &[Ty]) -> Ty {
+        self.subst_indices(ty, values, false)
+    }
+
+    /// Replace each `FieldParam(i)` by `values[i]` (`types.param.index`).
+    fn subst_fields(&mut self, ty: Ty, values: &[Ty]) -> Ty {
+        self.subst_indices(ty, values, true)
+    }
+
+    fn subst_indices(&mut self, ty: Ty, values: &[Ty], fields: bool) -> Ty {
         if values.is_empty() {
             return ty;
         }
@@ -607,27 +620,28 @@ pub trait Store {
             let parts: Vec<Ty> = (0..s.len(l))
                 .map(|i| {
                     let t = s.at(l, i);
-                    s.subst_values(t, values)
+                    s.subst_indices(t, values, fields)
                 })
                 .collect();
             s.mk_list(&parts)
         };
         match self.kind(ty) {
-            Kind::ValueParam(i) => values.get(i as usize).copied().unwrap_or(ty),
+            Kind::ValueParam(i) if !fields => values.get(i as usize).copied().unwrap_or(ty),
+            Kind::FieldParam(i) if fields => values.get(i as usize).copied().unwrap_or(ty),
             Kind::Tuple(l) => {
                 let l = each(self, l);
                 self.mk(Kind::Tuple(l))
             }
             Kind::Array(e, n) => {
-                let e = self.subst_values(e, values);
+                let e = self.subst_indices(e, values, fields);
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {
-                let e = self.subst_values(e, values);
+                let e = self.subst_indices(e, values, fields);
                 self.mk(Kind::Slice(e))
             }
             Kind::Lent(t, m) => {
-                let t = self.subst_values(t, values);
+                let t = self.subst_indices(t, values, fields);
                 self.mk(Kind::Lent(t, m))
             }
             Kind::Adt(id, l) => {

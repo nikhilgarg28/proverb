@@ -1821,6 +1821,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .get(&decl)
                 .map_or_else(|| "a logical value".into(), |local| local.name.clone()),
             Kind::ValueParam(_) => "a parameter".into(),
+            Kind::FieldParam(_) => "a field".into(),
             Kind::Never => "!".to_string(),
             Kind::Var(i) => match self.vars[i as usize].kind {
                 VarKind::Int => "{integer}".to_string(),
@@ -4878,6 +4879,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             scoped_indices: Some(&self.named_scope_keys),
             value_params: Vec::new(),
             body_locals: true,
+            field_params: Vec::new(),
             self_ty,
             trait_context: self
                 .f
@@ -7816,6 +7818,38 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.fresh(VarKind::Any)
     }
 
+    /// What each field of `adt` stands for where a field type writes it
+    /// as a logical type argument (`types.param.index`); empty when no
+    /// field type does.
+    fn field_values(
+        &mut self,
+        adt: &AdtSig,
+        mut value: impl FnMut(&crate::items::FieldSig, &mut Self) -> Ty,
+    ) -> Vec<Ty> {
+        if !adt
+            .fields
+            .iter()
+            .any(|f| Self::mentions_field_param(&self.tys, f.ty))
+        {
+            return Vec::new();
+        }
+        adt.fields.iter().map(|f| value(f, self)).collect()
+    }
+
+    fn mentions_field_param(tys: &Types<'r>, t: Ty) -> bool {
+        match tys.kind(t) {
+            Kind::FieldParam(_) => true,
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => tys
+                .list(l)
+                .iter()
+                .any(|&t| Self::mentions_field_param(tys, t)),
+            Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+                Self::mentions_field_param(tys, e)
+            }
+            _ => false,
+        }
+    }
+
     fn mentions_value_param(tys: &Types<'r>, t: Ty) -> bool {
         match tys.kind(t) {
             Kind::ValueParam(_) => true,
@@ -8877,6 +8911,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                         let args = self.tys.list(l).to_vec();
                         let ty = self.tys.subst(adt.fields[i].ty, &args);
+                        // another field written as its type argument is
+                        // that field of this value, left to inference
+                        let values = self.field_values(adt, |_, s| s.fresh(VarKind::Any));
+                        let ty = self.tys.subst_fields(ty, &values);
                         if let Some(view) = model {
                             return self.part_model(view, ty);
                         }
@@ -9267,6 +9305,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::LocalIndex(..)
             | Kind::Numeral(_)
             | Kind::ValueParam(_)
+            | Kind::FieldParam(_)
             | Kind::LocalTerm(_) => false,
             Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
             // function pointers are not compared (`fn.pointer.limits`)
@@ -9901,6 +9940,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     // Erasure does not remove a field's expected type. In particular,
                     // a literal in a permission record may need a logical number type.
                     let mut ty = self.tys.subst(adt.fields[i].ty, &args);
+                    let values = self.field_values(adt, |_, s| s.fresh(VarKind::Any));
+                    ty = self.tys.subst_fields(ty, &values);
                     if let Some(view) = model {
                         ty = self.part_model(view, ty);
                     }
@@ -11995,6 +12036,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let exp = Exp { ty, why: None };
         self.expect(p, made, Some(&exp));
+        // a field written as a later field's type argument is what the
+        // pattern binds it to (`types.param.index`)
+        let bound: Vec<(String, u32)> = fields
+            .iter()
+            .filter_map(|f| {
+                let name = f.child(K::Ident)?;
+                let binder = match f.children().find(|c| is_pattern(c.kind())) {
+                    None => name.index(),
+                    Some(sub) if sub.kind() == K::IdentPat => sub.child(K::Ident)?.index(),
+                    Some(_) => return None,
+                };
+                Some((name.text(self.text).to_string(), binder))
+            })
+            .collect();
+        let field_values = self.field_values(adt, |field, s| {
+            match bound.iter().find(|(n, _)| *n == field.name) {
+                Some(&(_, decl)) => s.mk(Kind::LocalTerm(decl)),
+                None => s.fresh(VarKind::Any),
+            }
+        });
         let mut named = Vec::new();
         for f in fields {
             let Some(name_tok) = f.child(K::Ident) else {
@@ -12011,6 +12072,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     // carrier. Its value indices are substituted later,
                     // when elaboration has all the sibling bindings.
                     let t = self.tys.subst(adt.fields[i].ty, &args);
+                    let t = self.tys.subst_fields(t, &field_values);
                     let t = if let Some(view) = model {
                         self.part_model(view, t)
                     } else {
