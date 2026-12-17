@@ -1318,53 +1318,6 @@ impl Solver<'_> {
     }
 }
 
-/// Recheck a logical law before erasing the bound at a pure logical
-/// application. A weaker relation dictionary alone cannot justify it.
-pub fn has_model_relation(
-    sigs: &Sigs,
-    store: &mut crate::ty::Types<'_>,
-    scope: &crate::items::FnSig,
-    ty: Ty,
-    interface: ItemId,
-) -> bool {
-    let mut solver = Solver {
-        sigs,
-        own: scope.owner,
-        assumed: Vec::new(),
-    };
-    solver.assume(store, &scope.bounds);
-    let logical = match store.kind(ty) {
-        Kind::Param(i) => scope.generics.get(i as usize).is_some_and(|g| g.logical),
-        Kind::Adt(id, _) => sigs.adts.get(&id).is_some_and(|a| a.logical),
-        k => k.logical(),
-    };
-    let receiver = if logical {
-        ty
-    } else {
-        let Some(model) = sigs.model_trait else {
-            return false;
-        };
-        let Some(member) = sigs
-            .traits
-            .get(&model)
-            .and_then(|d| d.associated.iter().find(|a| a.name == "M"))
-        else {
-            return false;
-        };
-        let args = store.mk_list(&[ty]);
-        store.mk(Kind::Associated(model, member.token, args))
-    };
-    solver.holds(
-        store,
-        &TraitApplication {
-            receiver,
-            interface,
-            arguments: vec![],
-        },
-        0,
-    )
-}
-
 /// Logical relations can have structural models as receivers. Resolve
 /// those by the same rules as the trait's model requirements.
 pub(crate) fn relation_evidence(
