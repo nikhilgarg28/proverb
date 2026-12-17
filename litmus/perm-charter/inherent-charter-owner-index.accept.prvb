@@ -45,27 +45,27 @@ use std::perm::{Asset, Deed};
 
 #[derive(Phantom, !Discard)]
 struct Packet<key: Asset<Piece>, tag: Asset<Piece>> {
-    deed: Deed<Piece, key, {Piece::empty()}>,
+    e: Piece, et: @(e === Piece::empty()), deed: Deed<Piece, key, e>,
 }
 
 impl<key: Asset<Piece>, tag: Asset<Piece>> Packet<key, tag> {
     #[attr(Erase)] fn inspect(record: &Self, other: &Self) -> @(Piece::valid(Piece::empty())) {
-        Deed<Piece>::validate(&record.deed)
+        Deed::validate(&record.deed)
     }
 
     #[attr(Erase)] fn agree(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let (tag, tag_deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let record: Packet<key, tag> = Packet { deed };
-    let (different, fresh) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let peer: Packet<different, tag> = Packet { deed: fresh };
+    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (tag, tag_deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let record: Packet<key, tag> = Packet { e: Piece::empty(), et: _, deed };
+    let (different, fresh) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let peer: Packet<different, tag> = Packet { e: Piece::empty(), et: _, deed: fresh };
     let proof = Packet::inspect(&record, &record);
     let same = Packet::agree(&record, &record);
-    let (other, checked) = Deed<Piece>::create(Piece::empty(), proof);
-    let Packet { deed } = record;
-    let Packet { deed } = peer;
+    let (other, checked) = Deed::create(Piece::empty(), proof);
+    let Packet { e, et, deed } = record;
+    let Packet { e, et, deed } = peer;
     42
 }

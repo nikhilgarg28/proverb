@@ -46,24 +46,24 @@ use std::perm::{Asset, Deed};
 #[derive(!Discard)]
 struct Wrapped {
     asset: Asset<Piece>,
-    owned: Deed<Piece, asset, {Piece::empty()}>,
+    e: Piece, et: @(e === Piece::empty()), owned: Deed<Piece, asset, e>,
     number: u32,
 }
 
 logic fn same_asset(at: Asset<Piece>) -> @(at === at) { _ }
 
-fn use_record(asset: Asset<Piece>, requested: Asset<Piece>, same: @(asset === requested),
-              owned: Deed<Piece, asset, {Piece::empty()}>, number: u32) -> u32 {
-    let wrapped = Wrapped { asset: requested, owned, number };
+fn use_record<e1: Piece>(asset: Asset<Piece>, requested: Asset<Piece>, same: @(asset === requested),
+              owned: Deed<Piece, asset, e1>, number: u32) -> u32 needs(@(e1 === Piece::empty())) {
+    let wrapped = Wrapped { e: Piece::empty(), et: _, asset: requested, owned, number };
     let forwarded = wrapped;
-    let Wrapped { asset: saved_asset, owned: saved, number } = forwarded;
-    let restored: Deed<Piece, saved_asset, {Piece::empty()}> = saved;
-    let valid = Deed<Piece>::validate(&restored);
+    let Wrapped { e, et, asset: saved_asset, owned: saved, number } = forwarded;
+    let restored: Deed<Piece, saved_asset, e1> = saved by _;
+    let valid = Deed::validate(&restored);
     number
 }
 
 fn main() -> u32 {
-    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
     let result = use_record(asset, asset, same_asset(asset), owned, 42);
     result
 }
