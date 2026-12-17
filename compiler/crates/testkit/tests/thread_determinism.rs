@@ -17,7 +17,7 @@ use proverb_resolve::{PackageSource, parse_all, resolve_beside};
 use proverb_syntax::render_text;
 use proverb_target::Target;
 use proverb_testkit::{litmus, test_options};
-use proverb_types::check_with_prefix;
+use proverb_types::{check_beside_prefix, check_with_prefix};
 
 const MANY: usize = 8;
 const RUNS: usize = 3;
@@ -43,14 +43,15 @@ fn programs() -> Vec<PathBuf> {
 
 /// What type checking and elaboration make of a program on `threads`
 /// threads: every diagnostic as rendered, each file's local types, and the
-/// elaborated core as JSON.
+/// elaborated core as JSON. The library's bodies are checked like the
+/// driver does, not again for each program: the test below covers them.
 fn front(text: &str, threads: usize) -> String {
     let target = Target::host();
     let prefix = proverb_sysroot::prefix(target);
     let sources = PackageSource::from_example(text);
     let parsed = parse_all(&sources, threads);
     let resolved = resolve_beside(&prefix.resolved, sources, parsed, threads);
-    let checked = check_with_prefix(&prefix.types, &resolved, threads, true, target);
+    let checked = check_beside_prefix(&prefix.types, &resolved, threads, true, target);
     let mut out = resolved.render();
     for (i, types) in checked.files.iter().enumerate() {
         let f = &resolved.world.files[i];
@@ -90,6 +91,46 @@ fn front(text: &str, threads: usize) -> String {
         Err(stop) => out.push_str(&format!("{stop:?}")),
     }
     out
+}
+
+/// Every diagnostic and local type of the standard library's own bodies.
+fn library_bodies(threads: usize) -> String {
+    let target = Target::host();
+    let prefix = proverb_sysroot::prefix(target);
+    let sources = PackageSource::from_example("fn main() {}\n");
+    let parsed = parse_all(&sources, threads);
+    let resolved = resolve_beside(&prefix.resolved, sources, parsed, threads);
+    let checked = check_with_prefix(&prefix.types, &resolved, threads, true, target);
+    let mut out = String::new();
+    for (i, types) in checked.files.iter().enumerate() {
+        let f = &resolved.world.files[i];
+        let source = f.source();
+        for d in &types.diags {
+            out.push_str(&render_text(&source, d));
+        }
+        for (span, name, ty) in &types.locals {
+            out.push_str(&format!(
+                "{}:{}..{} {name}: {ty}\n",
+                f.path, span.start, span.end
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_library_bodies_check_the_same_on_any_thread_count() {
+    let one = library_bodies(1);
+    assert!(
+        one.contains(": "),
+        "no local types of the library were recorded"
+    );
+    for _ in 0..RUNS {
+        assert!(
+            library_bodies(MANY) == one,
+            "the library's bodies differ on {MANY} threads"
+        );
+    }
 }
 
 #[test]
