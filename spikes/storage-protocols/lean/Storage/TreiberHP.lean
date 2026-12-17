@@ -2508,4 +2508,107 @@ theorem MI_slot {m : Nat} (hmN : m / B X < X.N) (hX : X.ok)
 
 end Kinds
 
+/-! ### Facts about the events below a free -/
+
+section Below
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+  (G : TG X A scr val rf mo sc pl)
+include G
+
+theorem HI_start (t : Nat) : HI X A rf (ctl X A scr val t 0) t 0 (initOf A t) := by
+  show HI X A rf (start scr t) t 0 (initOf A t)
+  unfold start; split
+  · rename_i ht0; subst ht0; simp only [HI]; intro b w r; unfold initOf; simp
+  · rename_i ht0
+    have : Emp (initOf A t) := fun b w r => by unfold initOf; simp [ht0]
+    rcases begin_cases (scr := scr) t 0 with h | h | h <;> rw [h] <;> exact this
+
+/-- At a cut whose events are justified, each thread's holding meets its
+    state's invariant. -/
+theorem hold_HI {cc : Nat → Nat} (hc : Closed X cc) (hg : ∀ e, inCut X cc e → Good X A scr val rf e)
+    {t : Nat} (ht : t < X.nt) :
+    HI X A rf (ctl X A scr val t (cc t)) t (cc t) (hold X (flow X A scr val rf) cc t) := by
+  have hX := G.hX
+  unfold hold
+  split
+  · rename_i h0; rw [h0]; exact HI_start G t
+  · rename_i h0
+    have hl : cc t - 1 < X.len t := by have := hc.le t; omega
+    have heN := hX.id_lt t _ ht hl
+    have hin : inCut X cc (X.id t (cc t - 1)) :=
+      ⟨heN, by rw [hX.th_id t _ ht hl, hX.ix_id t _ ht hl]; omega⟩
+    have := (hg _ hin).2.1
+    unfold HInv at this
+    rw [hX.th_id t _ ht hl, hX.ix_id t _ ht hl, show cc t - 1 + 1 = cc t by omega] at this
+    exact this
+
+theorem hb_prev {e : Nat} (he : e < X.N) (hi : X.ix e ≠ 0) : X.hb (prevE X e) e := by
+  have hX := G.hX
+  have ht := hX.th_lt e he
+  have hl : X.ix e - 1 < X.len (X.th e) := by have := hX.ix_lt e he; omega
+  apply Relation.TransGen.single
+  refine ⟨hX.id_lt _ _ ht hl, he, Or.inl ⟨hX.th_id _ _ ht hl, ?_⟩⟩
+  unfold prevE; rw [hX.ix_id _ _ ht hl]; omega
+
+/-- What an event needs from the events before it. -/
+theorem ready_of {e : Nat} (he : e < X.N) (hg : ∀ e', X.hb e' e → Good X A scr val rf e') :
+    HInv X A scr val rf (X.th e) (X.ix e) (Flow.pre X (flow X A scr val rf) e) ∧
+    (∀ m ∈ wdOf X A scr val rf e, MI X A scr val rf m ((flow X A scr val rf).dep m)) ∧
+    Charter.valid (inp X A scr val rf e) := by
+  have hX := G.hX
+  refine ⟨?_, fun m hm => ?_, ?_⟩
+  · unfold Flow.pre; split
+    · rename_i h0; unfold HInv; rw [h0]; exact HI_start G _
+    · rename_i h0
+      have := (hg _ (hb_prev G he h0)).2.1
+      unfold HInv at this ⊢
+      have ht := hX.th_lt e he
+      have hl : X.ix e - 1 < X.len (X.th e) := by have := hX.ix_lt e he; omega
+      unfold prevE at this
+      rw [hX.th_id _ _ ht hl, hX.ix_id _ _ ht hl, show X.ix e - 1 + 1 = X.ix e by omega] at this
+      exact this
+  · have hg' := (hg _ (wd_hb G he hm)).2.2 (m % B X) (Nat.mod_lt _ (by unfold B; omega))
+    rw [← msg_eq] at hg'; exact hg'
+  · rw [← inS_eq G he]
+    exact inS_valid G.hX (flow_wf G) he (fun x _ hx => (hg x hx).1.1)
+
+omit G in
+/-- A free withdraws every collectable message. -/
+theorem mem_wd_of_collects {c m : Nat} (hm : m < X.N * B X) (h : collects X A scr val rf c m) :
+    m ∈ wdOf X A scr val rf c := by
+  obtain ⟨k, x, hs, _⟩ := id h
+  unfold wdOf; rw [hs]
+  by_cases hsm : m ∈ srcMain X rf c
+  · exact List.mem_append_left _ hsm
+  · apply List.mem_append_right
+    simp only [List.mem_filter, List.mem_range, decide_eq_true_eq]
+    exact ⟨hm, h, hsm⟩
+
+/-- A returned or lent piece of `x`, sent before a free of `x` and not
+    taken, is collected by that free, unless an earlier free withdrew it. -/
+theorem collected {c x k : Nat} (hs : stAt X A scr val c = .RD k x) {m : Nat}
+    (hm : m < X.N * B X) (hmc : X.hb (m / B X) c)
+    (hnot : ∀ e, e < X.N → X.hb e c → m ∉ wdOf X A scr val rf e)
+    (hf : fragOf X A scr val x m) (hnt : ¬ taken X A scr val rf m) :
+    m ∈ wdOf X A scr val rf c := by
+  have hX := G.hX
+  let P : Nat → Prop := fun c' => isColl X A scr val x c' ∧ X.hb c' c ∧ X.hb (m / B X) c'
+  have none : ∀ n c', X.rank c' = n → P c' → False := by
+    intro n
+    induction n using Nat.strongRecOn with
+    | ind n ih =>
+    intro c' hr hP
+    by_cases h3 : ∃ c3, isColl X A scr val x c3 ∧ X.hb c3 c' ∧ X.hb (m / B X) c3
+    · obtain ⟨c3, i3, b3, a3⟩ := h3
+      exact ih _ (hr ▸ rank_hb hX b3) c3 rfl ⟨i3, Relation.TransGen.trans b3 hP.2.1, a3⟩
+    · obtain ⟨k', hk'⟩ := hP.1
+      have hcol : collects X A scr val rf c' m := ⟨k', x, hk', hf, hP.2.2, hnt, h3⟩
+      exact hnot c' (hb_dom hX hP.2.1).1 hP.2.1 (mem_wd_of_collects hm hcol)
+  have hcol : collects X A scr val rf c m :=
+    ⟨k, x, hs, hf, hmc, hnt, fun ⟨c', i', b', a'⟩ => none _ c' rfl ⟨i', b', a'⟩⟩
+  exact mem_wd_of_collects hm hcol
+
+end Below
+
 end Storage.TreiberHP
