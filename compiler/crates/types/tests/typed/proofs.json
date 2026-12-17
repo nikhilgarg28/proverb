@@ -4,6 +4,7 @@
     "proofs::small"
   ],
   "file": 34,
+  "module": "proofs",
   "node": 1,
   "tys": [
     {
@@ -454,6 +455,7 @@
     "proofs::flag"
   ],
   "file": 34,
+  "module": "proofs",
   "node": 83,
   "tys": [
     "bool",

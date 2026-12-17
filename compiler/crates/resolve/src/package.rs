@@ -1354,6 +1354,25 @@ fn collect(root: Node<'_>, text: &str, out: &mut Vec<(u32, ItemKind)>) {
 
 /// `#[attr(Lang { item: "name" })]` among a declaration's attributes: the
 /// language item it marks (RFC 0018), whatever file it is in.
+/// `#[attr(Erase)]` on a function: its calls are removed from the compiled
+/// program (`fn.erase`, RFC 0080).
+pub fn erase_attr(decl: proverb_syntax::Node<'_>, text: &str) -> bool {
+    use proverb_syntax::Kind as K;
+    decl.children().filter(|c| c.kind() == K::Attr).any(|attr| {
+        let toks: Vec<proverb_syntax::Node<'_>> = attr
+            .children()
+            .filter(|t| !matches!(t.kind(), K::Hash | K::LBracket | K::RBracket))
+            .collect();
+        toks.len() == 4
+            && toks[0].kind() == K::Ident
+            && toks[0].text(text) == "attr"
+            && toks[1].kind() == K::LParen
+            && toks[2].kind() == K::Ident
+            && toks[2].text(text) == "Erase"
+            && toks[3].kind() == K::RParen
+    })
+}
+
 pub fn lang_attr(decl: proverb_syntax::Node<'_>, text: &str) -> Option<String> {
     use proverb_syntax::Kind as K;
     decl.children()

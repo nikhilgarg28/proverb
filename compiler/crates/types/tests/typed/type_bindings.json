@@ -4,6 +4,7 @@
     "type_bindings::Words"
   ],
   "file": 34,
+  "module": "type_bindings",
   "node": 47,
   "tys": [],
   "terms": [],
@@ -28,6 +29,7 @@
     "type_bindings::Wrap"
   ],
   "file": 34,
+  "module": "type_bindings",
   "node": 222,
   "tys": [
     {
@@ -60,7 +62,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "type_bindings"
     }
   }
 }
@@ -71,6 +74,7 @@
     "type_bindings::Source::get"
   ],
   "file": 34,
+  "module": "type_bindings",
   "node": 1,
   "tys": [],
   "terms": [],
@@ -97,6 +101,7 @@
     "type_bindings::Source"
   ],
   "file": 34,
+  "module": "type_bindings",
   "node": 26,
   "tys": [
     {
@@ -130,6 +135,7 @@
     "type_bindings::Pack"
   ],
   "file": 34,
+  "module": "type_bindings",
   "node": 239,
   "tys": [],
   "terms": [],
@@ -151,6 +157,7 @@
     "type_bindings::impl#1a34c385a3116aacdc3a8073cc09267fa52cb8b942411d7039db0f744c149ebf::get"
   ],
   "file": 34,
+  "module": "type_bindings",
   "node": 53,
   "tys": [
     {
@@ -196,6 +203,7 @@
     "type_bindings::Words"
   ],
   "file": 34,
+  "module": "type_bindings",
   "node": 93,
   "tys": [
     {
@@ -229,6 +237,7 @@
     "type_bindings::Wrap"
   ],
   "file": 34,
+  "module": "type_bindings",
   "node": 245,
   "tys": [
     {
@@ -287,6 +296,7 @@
     "type_bindings::Source"
   ],
   "file": 34,
+  "module": "type_bindings",
   "node": 10,
   "tys": [
     {
@@ -356,6 +366,7 @@
     "type_bindings::Words"
   ],
   "file": 34,
+  "module": "type_bindings",
   "node": 72,
   "tys": [
     {
@@ -425,6 +436,7 @@
     "type_bindings::Source::get"
   ],
   "file": 34,
+  "module": "type_bindings",
   "node": 105,
   "tys": [
     {
@@ -627,6 +639,7 @@
     "type_bindings::impl#1a34c385a3116aacdc3a8073cc09267fa52cb8b942411d7039db0f744c149ebf"
   ],
   "file": 34,
+  "module": "type_bindings",
   "node": 180,
   "tys": [
     {
@@ -735,6 +748,7 @@
     "type_bindings::main"
   ],
   "file": 34,
+  "module": "type_bindings",
   "node": 283,
   "tys": [
     {

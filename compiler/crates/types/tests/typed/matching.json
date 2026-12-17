@@ -4,6 +4,7 @@
     "matching::Shape"
   ],
   "file": 34,
+  "module": "matching",
   "node": 1,
   "tys": [
     {
@@ -60,6 +61,7 @@
     "matching::Shape"
   ],
   "file": 34,
+  "module": "matching",
   "node": 32,
   "tys": [
     {
@@ -96,7 +98,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "matching"
     }
   }
 }
@@ -107,6 +110,7 @@
     "matching::Shape"
   ],
   "file": 34,
+  "module": "matching",
   "node": 52,
   "tys": [
     {
@@ -505,6 +509,7 @@
     "matching::classify"
   ],
   "file": 34,
+  "module": "matching",
   "node": 162,
   "tys": [
     {
@@ -726,6 +731,7 @@
     "matching::Shape"
   ],
   "file": 34,
+  "module": "matching",
   "node": 238,
   "tys": [
     {
@@ -1090,6 +1096,7 @@
     "matching::first"
   ],
   "file": 34,
+  "module": "matching",
   "node": 345,
   "tys": [
     {

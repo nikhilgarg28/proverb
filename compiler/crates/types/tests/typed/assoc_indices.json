@@ -4,6 +4,7 @@
     "assoc_indices::Proved"
   ],
   "file": 34,
+  "module": "assoc_indices",
   "node": 54,
   "tys": [],
   "terms": [],
@@ -29,6 +30,7 @@
     "std::perm::Fungible"
   ],
   "file": 34,
+  "module": "assoc_indices",
   "node": 9,
   "tys": [
     "prop"
@@ -85,6 +87,7 @@
     "assoc_indices::Twice::twice"
   ],
   "file": 34,
+  "module": "assoc_indices",
   "node": 103,
   "tys": [],
   "terms": [],
@@ -114,6 +117,7 @@
     "assoc_indices::Proved"
   ],
   "file": 34,
+  "module": "assoc_indices",
   "node": 62,
   "tys": [
     {
@@ -183,6 +187,7 @@
     "assoc_indices::Twice"
   ],
   "file": 34,
+  "module": "assoc_indices",
   "node": 110,
   "tys": [
     "nat",
@@ -244,6 +249,7 @@
     "assoc_indices::Twice::ok"
   ],
   "file": 34,
+  "module": "assoc_indices",
   "node": 129,
   "tys": [
     {
@@ -419,6 +425,7 @@
     "assoc_indices::Assurance"
   ],
   "file": 34,
+  "module": "assoc_indices",
   "node": 197,
   "tys": [
     {
