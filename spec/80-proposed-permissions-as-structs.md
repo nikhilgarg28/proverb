@@ -74,7 +74,7 @@ r[types.param.index]
 A runtime struct, enum or union may take a logical parameter of any
 logical type, not only of an opaque one; this replaces the opaque-type
 clause of `types.param.logical` when built. A logical type argument is
-still a variable or a named constant, never an expression. An index that
+still a variable, a named constant or a literal, never another expression. An index that
 would be an expression is bound as a logical parameter or field, with a
 proof that it equals the expression.
 
