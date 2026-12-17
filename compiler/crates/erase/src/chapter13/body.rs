@@ -1404,7 +1404,8 @@ impl Fx<'_, '_> {
                 | c::Stmt::Pack { rest, .. }
                 | c::Stmt::Select { rest, .. }
                 // `clear p` (RFC 0032) ends a plain value: no run-time effect.
-                | c::Stmt::Clear { rest, .. } => rest,
+                | c::Stmt::Clear { rest, .. }
+                | c::Stmt::Bind { rest, .. } => rest,
                 c::Stmt::Release { x, rest, .. } => {
                     self.names.remove(x);
                     rest

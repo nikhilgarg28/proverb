@@ -156,7 +156,7 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
         Stmt::LetE { rest, .. } | Stmt::EndE { rest, .. } | Stmt::Release { rest, .. } => {
             erased_body(k, st, rest)
         }
-        Stmt::Clear { p, rest } => {
+        Stmt::Clear { p, rest } | Stmt::Bind { p, rest, .. } => {
             no_static(place_ok(p))?;
             erased_body(k, st, rest)
         }
@@ -235,6 +235,7 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
                 | Stmt::SelectVal { rest, .. }
                 | Stmt::EndE { rest, .. }
                 | Stmt::Clear { rest, .. }
+                | Stmt::Bind { rest, .. }
                 | Stmt::Hold { rest, .. }
                 | Stmt::Release { rest, .. }
                 | Stmt::HoldCall { rest, .. }
