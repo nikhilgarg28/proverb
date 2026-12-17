@@ -49,7 +49,7 @@ impl CarrierModel for bool { }
 #[derive(Logical, !Discard)]
 struct BoundedRight<Carrier: ?Discard + CarrierModel> {
     key: Asset<Piece>,
-    e: Piece, et: @(e === Piece::empty()), deed: Deed<Piece, key, e>,
+    deed: Deed<Piece, key, {Piece::empty()}>,
 }
 
 trait Output { type Value; }

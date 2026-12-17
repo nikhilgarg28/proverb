@@ -15,4 +15,4 @@
             }
         }
     
-logic fn bad<k: Lifetime>() -> @(observe<k>() === ()) { _ } //~ error[P0230]: a runtime function called from logical code
+logic fn bad<k: Lifetime>() -> @(observe<k>() === ()) { _ } //~ error[P0230]: a permission step cannot be used as a logical term

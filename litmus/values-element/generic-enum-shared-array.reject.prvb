@@ -1,5 +1,6 @@
 //~ question: Does selecting a generic enum from a shared array check bounds and class?
 //~ spec: ops.split, types.class.copy
+//~ rfc: 0080
 
 use std::lifetime::{Alive, Lifetime, Ref};
 
@@ -7,7 +8,7 @@ enum Entry<T: ?Discard> { Missing, Occupied(T) }
 struct Table<T: ?Discard> { rows: [Entry<T>; 2] }
 
 fn lookup<k: Lifetime, T: Copy>(r: Ref<k, Table<T>>, i: usize, fallback: &T) -> T
-    needs(&Alive(k))
+    needs(&Alive<k>)
 {
     if true {
         match &r.deref().rows[i] { //~ error[P0312]: cannot prove that `r.deref().rows[i]` is in bounds
