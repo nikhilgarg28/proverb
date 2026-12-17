@@ -358,6 +358,8 @@ perm-fungible/opaque-permission-contract-variant-3.accept.prvb: P0201 P0201 P020
 perm-fungible/opaque-permission-contract-variant-4.reject.prvb: P0201 P0201 P0201 P0200
 perm-fungible/opaque-permission-contract-variant-5.reject.prvb: P0201 P0201 P0201 P0200
 perm-fungible/opaque-permission-contract.accept.prvb: P0201 P0201 P0201 P0200
+perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb: P0202
+perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb: P0202
 perm-fungible/record-requirement-fungible-variant-2.accept.prvb: P0201
 perm-fungible/record-requirement-fungible-variant-3.reject.prvb: P0201
 perm-fungible/record-requirement-fungible-variant-4.reject.prvb: P0201
@@ -365,6 +367,7 @@ perm-fungible/record-requirement-fungible-variant-5.reject.prvb: P0201
 perm-fungible/record-requirement-fungible.accept.prvb: P0201
 perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb: P0201
 perm-fungible/record-requirement-law-bounds.accept.prvb: P0201
+perm-fungible/unit-fungible-witness-variant-2.reject.prvb: P0202
 perm-record/calls-pass-owned-records-variant-2.reject.prvb: P0201 P0201 P0201
 perm-record/calls-pass-owned-records-variant-3.reject.prvb: P0201 P0201 P0201
 perm-record/calls-pass-owned-records.accept.prvb: P0201 P0201 P0201
