@@ -134,6 +134,7 @@ from a boolean choice. Rust rejects nothing as unreachable but warns
 |---|---|
 | `logic.if` | `litmus/logic-decide/proposition-condition.reject.prvb`, `litmus/logic-decide/decided-condition.accept.prvb` |
 | `logic.rewrite.compare` | `litmus/logic-rewrite/evaluated-source.accept.prvb`, `litmus/logic-rewrite/different-value.reject.prvb` |
+| `syntax.type`, `trust.import.types` | `litmus/trust-import/const-mark-not-pointer.reject.prvb`, `litmus/trust-import/const-mark-outside-import.reject.prvb` |
 | `core.check.trait` | `litmus/gen-assoc/copy-projection-used-twice.accept.prvb`, `litmus/gen-assoc/copy-item-not-copy.reject.prvb` |
 | `logic.decide` | `litmus/logic-decide/decided-condition.accept.prvb` |
 | `logic.fn.model` | `litmus/logic-fn-model/bare-runtime-parameter.reject.prvb`, `litmus/logic-fn-model/model-of-parameter.accept.prvb` |

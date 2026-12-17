@@ -1,5 +1,6 @@
 //~ question: Is `const` on a type other than `Ptr` rejected in a C import block?
 //~ spec: trust.import.types
+//~ rfc: 0079
 
 use std::ffi::c_int;
 
