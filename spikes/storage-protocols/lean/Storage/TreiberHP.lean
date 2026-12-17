@@ -2627,7 +2627,7 @@ theorem qx_list {e : Nat} (he : e < X.N) {k h n : Nat} (hs : stAt X A scr val e 
     (hsrc : ∀ m ∈ wdOf X A scr val rf e,
       MI X A scr val rf m ((flow X A scr val rf).dep m))
     (hval : Charter.valid (inp X A scr val rf e)) :
-    ∃ w, rf e = some w ∧ n ≠ h ∧
+    ∃ w, rf e = some w ∧ Vals ((flow X A scr val rf).dep (mainM X w)) h (some n) ∧ n ≠ h ∧
       (n ≠ 0 → (flow X A scr val rf).dep (mainM X w) n X.N 0 ≠ U.none) := by
   have hp := hpre_st G hpre
   rw [hs] at hp; simp only [HI] at hp
@@ -2665,7 +2665,7 @@ theorem qx_list {e : Nat} (he : e < X.N) {k h n : Nat} (hs : stAt X A scr val e 
     rw [xv _ _ _ hu] at this
     have := hvn _ _ _ hu0
     simp_all
-  refine ⟨w, hw, ?_, fun hn0 => ?_⟩
+  refine ⟨w, hw, hn ▸ xv, ?_, fun hn0 => ?_⟩
   · intro hnx
     cases l1 with
     | nil => simp at hn; omega
@@ -2739,7 +2739,7 @@ theorem no_rewrite {c k x ip n : Nat} (hcN : c < X.N) (hx1 : 1 ≤ x)
     · rw [pst] at hs'; cases hs'
     · rw [pst] at hs'; cases hs'
       obtain ⟨r1, r2, r3⟩ := ready_of G pN hgp
-      obtain ⟨_, _, hne, _⟩ := qx_list G pN pst hpv r1 r2 r3
+      obtain ⟨_, _, _, hne, _⟩ := qx_list G pN pst hpv r1 r2 r3
       exact hne hn'
   · -- a later head write of `x` happens after the pop
     have hrd : isRd (stAt X A scr val w0) = true := by
@@ -2782,7 +2782,7 @@ theorem no_rewrite {c k x ip n : Nat} (hcN : c < X.N) (hx1 : 1 ≤ x)
       have : hold X (flow X A scr val rf) C0 (X.th w0) a X.N 0 ≠ U.none := by
         rw [hold0]; exact hp.2.2.1 _ _
       exact sep_hold V hT (hX.th_lt w0 hw0N) (Ne.symm thne) own this
-    · obtain ⟨wq, hwq, _, hrow⟩ := qx_list G hw0N hs' hv' r1 r2 r3
+    · obtain ⟨wq, hwq, _, _, hrow⟩ := qx_list G hw0N hs' hv' r1 r2 r3
       have hm := hrow (by omega)
       have hwd : mainM X wq ∈ wdOf X A scr val rf w0 := by
         unfold wdOf; rw [hs']; simp only [hv', ite_true]; unfold srcMain; rw [hwq]
@@ -3304,5 +3304,65 @@ theorem all_good : ∀ n e, X.rank e = n → e < X.N → Good X A scr val rf e :
   | RD k h => exact good_RD G he hs hg
 
 end Main
+
+/-! ### The results -/
+
+section Results
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+  (G : TG X A scr val rf mo sc pl)
+include G
+
+/-- The Stake flow is valid: every event's exchange, record laws and
+    access permission hold. -/
+theorem treiberHP_ok : (flow X A scr val rf).ok X P :=
+  { flow_wf G with
+    exch e he := (all_good G _ e rfl he).1.1
+    permits e a he ha := (all_good G _ e rfl he).1.2.2 a ha }
+
+/-- No data race: in any execution of any number of threads running any
+    push/pop scripts (with node reuse), two conflicting accesses of
+    different threads are ordered by happens-before. In particular a
+    reader's plain read of `h.next` never races with the plain write of a
+    thread that reallocated `h` after a free. -/
+theorem treiberHP_drf {e1 e2 : Nat} (h1 : e1 < X.N) (h2 : e2 < X.N) (hth : X.th e1 ≠ X.th e2)
+    {a1 a2 : Access} (ha1 : X.acc e1 = some a1) (ha2 : X.acc e2 = some a2) (hc : conflict a1 a2) :
+    X.hb e1 e2 ∨ X.hb e2 e1 := by
+  apply Classical.byContradiction; intro h
+  exact drf X G.hX P (flow X A scr val rf) (treiberHP_ok G) e1 e2 h1 h2 hth a1 a2 ha1 ha2
+    (fun h' => h (Or.inl h')) (fun h' => h (Or.inr h')) hc
+
+/-- The head always holds a list: every successful head write `w` of `v`
+    sends the pools of a duplicate-free list of allocated nodes starting at
+    `v`, each recording the next node. -/
+theorem treiberHP_list {w : Nat} (hw : w < X.N) :
+    (stAt X A scr val w = .I0 → HeadOK X A 0 ((flow X A scr val rf).dep (mainM X w)) w) ∧
+    (∀ k a h, stAt X A scr val w = .PC k a h → val w = h →
+      HeadOK X A a ((flow X A scr val rf).dep (mainM X w)) w) ∧
+    (∀ k h n, stAt X A scr val w = .QX k h n → val w = h →
+      HeadOK X A n ((flow X A scr val rf).dep (mainM X w)) w) := by
+  have hm := (all_good G _ w rfl hw).2.2 X.N (NB X)
+  rw [MI_eq (NB X), if_pos rfl] at hm
+  refine ⟨fun hs => by rw [hs] at hm; exact hm, fun k a h hs hv => ?_, fun k h n hs hv => ?_⟩
+  · rw [hs] at hm; simp only [hv, ite_true] at hm; exact hm
+  · rw [hs] at hm; simp only [hv, ite_true] at hm; exact hm
+
+/-- No ABA: a successful pop CAS of `h` installs exactly the `next` that
+    the list it read records for `h` (and that is not `h`), even when `h`
+    was freed and reallocated since the pop's validating load. -/
+theorem treiberHP_pop {e : Nat} (he : e < X.N) {k h n : Nat} (hs : stAt X A scr val e = .QX k h n)
+    (hv : val e = h) :
+    ∃ w, rf e = some w ∧ Vals ((flow X A scr val rf).dep (mainM X w)) h (some n) ∧ n ≠ h := by
+  have hX := G.hX
+  obtain ⟨r1, r2, r3⟩ := ready_of G he (fun e' h' => all_good G _ e' rfl (hb_dom hX h').1)
+  obtain ⟨w, hw, hvals, hne, _⟩ := qx_list G he hs hv r1 r2 r3
+  exact ⟨w, hw, hvals, hne⟩
+
+/-- A free holds every piece of the node: no reader still holds one. -/
+theorem treiberHP_free {c : Nat} (hc : c < X.N) {k x : Nat} (hs : stAt X A scr val c = .RD k x) :
+    Whole (inp X A scr val rf c) x :=
+  fun w r => complete G hc hs (fun e' h' => all_good G _ e' rfl (hb_dom G.hX h').1) w r
+
+end Results
 
 end Storage.TreiberHP

@@ -36,6 +36,8 @@ any number of Corps at once, and weak memory with no "no thin air" axiom.
 | `Many.lean` | Epoch-based reclamation where one pin protects many nodes: `K` nodes, each with its own `head[i]` and data cell. A reader pins once, fences, then validates and reads every node, and one unpin returns the pieces of every load that validated, in one message. The reclaimer publishes all nodes, unlinks all, advances the epoch once, fences, scans, and frees all. Plus a concrete execution with two nodes where the one unpin returns both pieces. |
 | `Reuse.lean` | Hazard pointers with address reuse: one address reused by any number of successive allocations (generations), each publishing, unlinking, fencing, scanning and freeing; readers validate, read and re-check `head` (a pop's CAS) before resetting their hazard. Adds the allocator's contract (a free happens before the next allocation of the same memory) and RC11 read coherence. Plus a concrete execution with two generations and a reader that reads and re-checks in both. |
 | `Treiber.lean` | A Treiber stack: any number of threads, any mix of pushes and pops, push retries that rewrite `next`, pop's CAS using the value of a plain read. Plus a concrete two-thread execution meeting every assumption. |
+| `Lend.lean` | Lending, for the per-thread framework: a write's deposit split into keyed pieces (key = the load that may take it, plus an owner key never lent), a charter for them, and a conservation law over cuts (every piece is in exactly one place: a thread, a message in transit, or a pool). |
+| `TreiberHP.lean` | A Treiber stack with hazard pointers, freeing and reuse: any number of threads, any push/pop scripts. Allocation is a CAS on a bitmask cell; a pop protects, fences, validates, reads `next`, CASes, resets, retires, scans and frees. Proved per thread on top of `Lend.lean`: race freedom, no ABA, the head is always a list, and a free gets the whole node back. Adds RC11 read coherence. No concrete execution yet. |
 | `Layout.lean` | Transmute: `encode`/`decode` for scalars and `repr(C)` structs; no pointer or provenance forging. |
 
 ## The questions raised, and where each is answered
@@ -65,6 +67,7 @@ any number of Corps at once, and weak memory with no "no thin air" axiom.
 | Does hazard protection survive address reuse, and does it rule out ABA? | Yes, and Shares need no generation counter beyond the address. Which generation a load saw is a fact about the execution (which store it read), not the value. The only new assumptions are the allocator's contract (free happens before the next allocation of the same memory) and RC11 read coherence. A validated read happens before its own generation's free and after its initialization, and a re-check of `head` that returns the node (the pop's CAS) read the same generation's publish: a later generation can only start after the hazard is reset, and an earlier one's publish is overwritten in happens-before. | `Reuse.hp_drf`, `hp_read_before_free`, `reads_own_generation`, `aba_same_generation`, `cX_graph` |
 | Does epoch-based reclamation work under weak memory? | Yes, for one node, as `Hazard`'s proof plus one lemma: a round that validates pinned in the old epoch. A round pinned in the new epoch read the advance, which comes after the unlink, so by coherence its load of `head` cannot see the node. That is what lets the free ignore readers pinned in the new epoch. No new kind of Stake; the only new graph assumption is RC11 read coherence. | `Epoch.pin_epoch0`, `Epoch.hp_drf`, `Epoch.hp_read_before_free`, `eX_graph` |
 | Does one epoch pin protect many nodes at once? | Yes, with nothing new: the same pieces, keyed by the load that takes them, and one unpin message that carries the join of all its section's pieces. Each node's publish deposits the pieces of the loads of its own cell; the step before the first free withdraws every returned piece and every piece no load took. The data permission stays coarse (one Stake for all nodes' data). | `Many.hp_drf`, `Many.hp_read_before_free`, `Many.own_iff`, `mX_graph` |
+| Can a Treiber stack with hazard pointers free and reuse nodes, for any threads and any push/pop scripts? | Yes, as a per-thread proof. The framework gains *lending* (`Lend.lean`): a write's deposit is split into keyed pieces, a validating hazard load takes the piece keyed by its own event, the next RMW takes only the rest, and a free collects every untaken and returned piece. Completeness of the free (it gets the whole node back) comes from conservation of pieces plus two local arguments: a reader still holding a piece would contradict the fence rule (`dekker`), and when the reader is the freeing thread itself, RC11 read coherence. Nodes are allocated from a bitmask cell by CAS (checked, no trusted contract) and reused. A pop installs the `next` recorded when the node was pushed (no ABA), and the head always publishes a duplicate-free list. No generation counter. One new graph assumption: RC11 read coherence (`coh`). | `treiberHP_drf`, `treiberHP_pop`, `treiberHP_list`, `treiberHP_free` |
 | Can the fence argument be a local rule instead of a global proof? | Yes, without any new kind of Stake. Fences never carry Stakes; they only tell a proof which store a later load sees. The one cross-thread step is the generic `dekker` lemma (from fence totality and the fence rule). The rest is one thread at a time: the reader's side (a validating load cannot see the unlink) and the reader's certificate for its own hazard cell (a scan that sees this round's hazard store but reads something else read a later reset, so the reset happens before the scan). Ghost claims at fences were not needed: who takes each piece is decided by the load's own result. | `FenceLog.dekker`, `reader_side`, `hazard_cert`, `fence_lemma` |
 | Are the graph assumptions satisfiable, or vacuous? | Satisfiable: a concrete two-thread lock execution meets them, and so does a two-thread Treiber execution in which the pop reads the pusher's plain write. | `lockX_graph`, `tX_graph`, `tX_plain` |
 | Transmute: can bytes forge a pointer, or a pointer's bytes launder into an int? | No: a pointer decodes only from its own eight fragments in order; pointer fragments never decode as an integer; uninit never decodes; `bool` only from 0/1; integers decode from any data bytes (`FromBytes`); a padded struct isn't `IntoBytes`. Shares can't be forged since `Value` has no Share. | `decode_encode`, `decode_ptr`, `no_ptr_from_data`, `no_int_from_ptr`, `no_decode_uninit`, `int_from_bytes`, `S_not_into_bytes` |
@@ -83,31 +86,15 @@ These are honest limits of this spike, not assumptions in the theorems above.
 2. **Logically atomic specs and prophecy.** Needed to state what an
    `AtomicUsize::fetch_add` does for a caller, and for helping algorithms.
    Expressible as Corps. Not written.
-3. **Safe memory reclamation, beyond one address.** `Hazard.lean` proves
-   the hazard-pointer protocol for one node and any number of readers;
-   `Reuse.lean` adds address reuse across any number of generations and
-   the ABA re-check; `Epoch.lean` proves epoch-based reclamation for one
-   node, and `Many.lean` for one pin protecting many nodes (one unpin
-   returns the pieces of every node in one message, as expected). Not yet
-   done: a multi-node list combining these with `Treiber.lean`, and nodes
-   retired across several epoch advances (`Many.lean` retires its nodes as
-   one batch).
-
-   Why the general Treiber stack with hazard pointers is not a copy of the
-   files above: `Treiber.lean` is a per-thread proof (`Protocol.lean`:
-   thread-local obligations for every value read, Stakes moving only in
-   messages a write deposits and the next RMW or an acquire copy takes),
-   while the reclamation files build their Stake flow globally. Two things
-   the per-thread framework lacks: (a) a plain acquire load that takes a
-   *keyed piece* of a write's deposit (a validating hazard load) while the
-   next RMW takes only the rest, and (b) a collector step (the free) whose
-   inbox is every piece no load took plus every piece returned, justified
-   by the fence argument (`dekker`) rather than by the value it reads.
-   With both, any number of threads could run any push/pop scripts; the
-   free's obligation becomes "returned + untaken = full", stated locally.
-   Not built; it is the one framework question left for reclamation. The fence argument is now `dekker` plus per-thread lemmas; a
-   protocol whose fences decide ownership with no later load to learn it
-   from (if one exists) would need ghost claims at fences, not built.
+3. **Safe memory reclamation.** Hazard pointers (one node, `Hazard.lean`;
+   reuse and ABA, `Reuse.lean`; a full Treiber stack with freeing and
+   reuse for any threads and scripts, `TreiberHP.lean`) and epochs (one
+   node, `Epoch.lean`; one pin over many nodes, `Many.lean`) are done.
+   Not yet done: a concrete execution showing `TreiberHP`'s graph
+   assumptions are satisfiable (the earlier files each have one), epoch
+   reclamation inside the Treiber stack, and nodes retired across several
+   epoch advances. A protocol whose fences decide ownership with no later
+   load to learn it from (if one exists) would need ghost claims at fences.
 4. **Release/acquire fences** are modeled only through `sw` edges (seq_cst
    fences have their own rule, used by `Hazard.lean`). A fence-based
    message-passing example would only change which `sw` edges the memory

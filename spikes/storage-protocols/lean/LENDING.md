@@ -1,5 +1,14 @@
 # Lending: hazard pointers in the per-thread proof framework
 
+**Status (12-17): built.** `Storage/Lend.lean` (framework) and
+`Storage/TreiberHP.lean` (the stack) compile with no `sorry`, and the main
+theorems use only Lean's standard axioms. Differences from the design below:
+completeness of the free is proved from conservation of pieces (`located`)
+plus the fence argument, and when the reader holding a piece is the freeing
+thread itself, from RC11 read coherence (`self_sees`). The one new graph
+assumption is that coherence axiom (`coh`). Not done yet: a concrete
+execution showing the assumptions are satisfiable.
+
 Design for the general Treiber stack with hazard pointers (any threads, any
 push/pop scripts, addresses reused). It extends `Protocol.lean`, where each
 thread is a state machine and every proof obligation is about one step of
