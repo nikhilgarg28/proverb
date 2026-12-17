@@ -1,0 +1,8 @@
+exit: 1
+error[P0302]: an immutable local may already have been assigned
+  --> app/main.prvb:18:5
+   |
+18 |     x = 2u32;
+   |     ^ here
+help: Assign it once on each path, or declare it with `let mut`.
+
