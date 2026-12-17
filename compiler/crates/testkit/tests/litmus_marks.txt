@@ -217,6 +217,7 @@ gen-trait/supertrait-bounds-generic-callers.reject.prvb:4 P0225: reported
 gen-trait/unused-false-law.reject.prvb:4 P0312: reported
 life-alive/lifetime-charter-same-asset.reject.prvb:4 P0100: reported
 life-alive/lifetime-contract-live-stake.reject.prvb:5 P0100: reported
+life-alive/lifetime-index-other-value.reject.prvb:10 P0312: reported
 life-lend/captured-model.reject.prvb:11 P0312: reported
 life-lend/shared-scope-key-variant-2.reject.prvb:4 P0234: reported
 life-lend/shared-scope-key-variant-3.reject.prvb:4 P0234: reported
