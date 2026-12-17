@@ -1121,3 +1121,68 @@ fn a_phantom_declaration_has_only_phantom_parts() {
         }
     }
 }
+
+/// `#[attr(Erase)] fn ghost<T>(x: t) -> t { return move x }` beside
+/// [`seal_program`]'s `S`, where `T` is bounded `Phantom` when `phantom`.
+fn ghost_program(
+    st: &mut Store,
+    decl: serde_json::Value,
+    t: serde_json::Value,
+    phantom: bool,
+) -> Program {
+    let mut p = seal_program_alone(st, decl, None);
+    let json = serde_json::json!([["ghost", {
+        "typeParams": [{"name": "T", "bounds": [], "phantom": phantom}],
+        "generic": [], "params": [["x", ["val", t]]], "needs": [],
+        "ret": {"owned": {"ty": t}},
+        "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+        "cAbi": false, "dropDef": false, "erased": true,
+    }]]);
+    let body = serde_json::json!([["ghost",
+        {"ret": {"o": {"move": {"p": {"loc": {"x": "x"}}}}, "gives": []}}]]);
+    let fns: Vec<(String, super::FnSig)> = from_json(st, json);
+    let bodies: Vec<(String, super::Stmt)> = from_json(st, body);
+    p.fns.extend(fns);
+    p.bodies.extend(bodies);
+    p.after(super::prelude())
+}
+
+#[test]
+fn an_erased_function_takes_only_phantom_values() {
+    use super::error::Rule;
+    let s = serde_json::json!({"named": {"name": "S", "args": [], "indices": []}});
+    let t = serde_json::json!({"param": {"name": "T"}});
+    let runtime = serde_json::json!({"fields": [["n", {"int": {"width": 8, "signed": false}}]]});
+    let cases = [
+        // a declared Phantom struct, and a Phantom-bounded parameter
+        (serde_json::json!({"phantom": true}), s.clone(), false, None),
+        (serde_json::json!({}), t.clone(), true, None),
+        // a runtime field, and an unbounded parameter
+        (
+            runtime.clone(),
+            s.clone(),
+            false,
+            Some(Rule::FnEraseSignature),
+        ),
+        (
+            serde_json::json!({}),
+            t,
+            false,
+            Some(Rule::FnEraseSignature),
+        ),
+    ];
+    for (decl, ty, phantom, want) in cases {
+        let mut st = super::new_store();
+        let mut p = ghost_program(&mut st, decl.clone(), ty.clone(), phantom);
+        if decl == runtime {
+            // `make` builds `S` from a unit, which no longer fits
+            p.fns.retain(|f| f.0 != "make");
+            p.bodies.retain(|b| b.0 != "make");
+        }
+        let r = super::check::check_program(&mut st, &p);
+        match want {
+            None => assert_eq!(r, Ok(()), "{decl} {ty}"),
+            Some(rule) => assert_eq!(r.unwrap_err().rule, rule, "{decl} {ty}"),
+        }
+    }
+}

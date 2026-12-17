@@ -4110,7 +4110,14 @@ impl<'p> Kernel<'p> {
 
     /// A value of the type exists only in checking (`fn.erase.body`): a
     /// logical type, `()`, or a struct whose fields all are.
-    pub fn erasable(&self, t: &Ty) -> bool {
+    /// A type an erased function may take, give or hold (`fn.erase`):
+    /// `Phantom` (which covers logical types) or, until the permission
+    /// category goes (RFC 0080 slice 5), a struct of such fields.
+    pub fn erasable(&self, st: &mut Store, t: &Ty) -> bool {
+        self.phantom(st, t) || self.erasable_record(t)
+    }
+
+    fn erasable_record(&self, t: &Ty) -> bool {
         match t {
             Ty::Logical { .. } => true,
             Ty::Tuple { elems } => elems.is_empty(),
@@ -4119,7 +4126,7 @@ impl<'p> Kernel<'p> {
                 .structs
                 .iter()
                 .find(|d| &d.name == name)
-                .is_some_and(|d| d.fields.iter().all(|f| self.erasable(&f.1))),
+                .is_some_and(|d| d.fields.iter().all(|f| self.erasable_record(&f.1))),
             _ => false,
         }
     }
