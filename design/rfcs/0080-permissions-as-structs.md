@@ -140,13 +140,14 @@ accepted with the RFC as a whole.
 | D18 | The marker trait is `Phantom`; since the D3 revision it is independent of `Fungible` |
 | D19 | The defining modules are trusted for now; forging filed for later |
 | D20 | Type indices stay variables (`types.param.logical`): an index that would be an expression is bound as a logical parameter or field with an equality proof; only that rule's "opaque type only" clause is lifted, so `Deed<C, asset, stake: C>` is allowed (Nikhil 2026-12-17 17:01Z) |
+| D22 | Logic fn signatures take logical types only; receivers are typed (`self` = `ModelOf<Self>`, `self: Snap<Self>`; `&self` rejected); `Fungible` drops `Logical` and its law is `same(a: Snap<Self>, b: Snap<Self>) -> @(a === b)`, over every value; D10 needs no rule of its own. Reverses M1-304's `&R` logic parameters (Nikhil 2026-12-17 17:08Z-17:15Z) |
 | D21 | No partial type-argument lists: the deed functions are called as `Deed::create(..)`, `Deed::split(d, ..)`, all arguments inferred as for `Vec::new()`; where inference cannot fix them, all are written (Nikhil 2026-12-17 17:02Z) |
 
 ## Rules
 
 The new rules are in the proposed chapter
 [spec/80-proposed-permissions-as-structs.md](../../spec/80-proposed-permissions-as-structs.md),
-with planned diagnostics P0264-P0267. `erase.phantom` has only an accepting
+with planned diagnostics P0264-P0267 and P0269. `erase.phantom` has only an accepting
 example: erasure changes no result a program can compute, so no program is
 rejected by it alone.
 
@@ -160,6 +161,7 @@ rejected by it alone.
 | `fn.erase` | `litmus/perm-struct/erase-ghost-split.accept.prvb`, `litmus/perm-struct/erase-runtime-parameter.reject.prvb` |
 | `types.remains` | `litmus/perm-struct/remains-discardable.accept.prvb`, `litmus/perm-struct/remains-linear-dropped.reject.prvb` |
 | `types.param.index` | `litmus/perm-struct/index-bound-with-proof.accept.prvb`, `litmus/perm-struct/index-expression.reject.prvb` |
+| `logic.fn.signature` | `litmus/perm-struct/logic-typed-receiver.accept.prvb`, `litmus/perm-struct/logic-reference-receiver.reject.prvb` |
 | `elab.join` | `litmus/perm-record/match-arms-outer-permissions-variant-2.reject.prvb`, `litmus/perm-record/match-arms-outer-permissions.accept.prvb`, `litmus/perm-record/owned-permissions-loop-backedges-variant-2.reject.prvb`, `litmus/perm-record/owned-permissions-loop-backedges-variant-3.reject.prvb`, `litmus/perm-record/owned-permissions-loop-backedges.accept.prvb`, `litmus/perm-record/owned-permissions-reaching-arms-variant-2.reject.prvb`, `litmus/perm-record/owned-permissions-reaching-arms.accept.prvb`, `litmus/perm-record/short-circuit-permission-change.reject.prvb` |
 | `fn.accessor` | `litmus/fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb`, `litmus/fn-accessor/shared-accessors-generic-records.accept.prvb` |
 | `fn.accessor.yield` | `litmus/fn-accessor/generic-accessor-projections-variant-2.accept.prvb`, `litmus/fn-accessor/generic-accessor-projections-variant-3.accept.prvb`, `litmus/fn-accessor/generic-accessor-projections-variant-4.accept.prvb`, `litmus/fn-accessor/generic-accessor-projections.accept.prvb` |

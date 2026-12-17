@@ -390,3 +390,4 @@ Nikhil revised D3: `Fungible` means only that coexisting values are equal and no
 
 ### 2026-12-17, amendments from the M1 corpus conversion
 D20 (indices stay variables, bound with equality proofs; `types.param.logical` loses only its opaque-type clause) and D21 (no partial type-argument lists; `Deed::create(..)` fully inferred), decided by Nikhil 17:01Z and 17:02Z.
+D22 (logic fn signatures logical-only, typed receivers, `Fungible` drops `Logical`, `same` over snapshots of every value), decided by Nikhil 17:08Z-17:15Z.
