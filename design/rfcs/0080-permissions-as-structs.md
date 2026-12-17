@@ -141,6 +141,7 @@ accepted with the RFC as a whole.
 | D19 | The defining modules are trusted for now; forging filed for later |
 | D20 | Type indices stay variables (`types.param.logical`): an index that would be an expression is bound as a logical parameter or field with an equality proof; only that rule's "opaque type only" clause is lifted, so `Deed<C, asset, stake: C>` is allowed (Nikhil 2026-12-17 17:01Z) |
 | D22 | Logic fn signatures take logical types only; receivers are typed (`self` = `ModelOf<Self>`, `self: Snap<Self>`; `&self` rejected); `Fungible` drops `Logical` and its law is `same(a: Snap<Self>, b: Snap<Self>) -> @(a === b)`, over every value; D10 needs no rule of its own. Reverses M1-304's `&R` logic parameters (Nikhil 2026-12-17 17:08Z-17:15Z) |
+| D23 | P0230 is reworded "a runtime function called from logical code" (erased functions included) and enforces `logic.fn`; P0322's programs become P0310 (a place used after its value is moved out); P0322 retires with the build (Nikhil 2026-12-17 17:58Z) |
 | D21 | No partial type-argument lists: the deed functions are called as `Deed::create(..)`, `Deed::split(d, ..)`, all arguments inferred as for `Vec::new()`; where inference cannot fix them, all are written (Nikhil 2026-12-17 17:02Z) |
 
 ## Rules
