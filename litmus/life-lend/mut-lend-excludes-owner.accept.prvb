@@ -1,5 +1,6 @@
 //~ question: Does a mutable lending scope exclude the owner and forget the old value?
 //~ spec: life.lend, life.lend.final
+//~ rfc: 0080
 
 
         fn main() -> u32 {
