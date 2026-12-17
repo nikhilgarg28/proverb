@@ -2774,6 +2774,104 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
+    /// `o by (t..)` at `ty` (`logic.transport`): `o`'s type and `ty` are
+    /// one type but for their logical indices; each index that differs,
+    /// in order, is equal by the next proof, which may be a hole. The
+    /// value is `o`'s, cast along the proofs where its snapshot's type
+    /// changes with them.
+    fn transport(
+        &mut self,
+        s: &State,
+        o: &Operand,
+        ty: &Ty,
+        proofs: &[Tm],
+    ) -> Chk<(Ty, Tm, State)> {
+        let k = self.k;
+        let (t, w, s1) = self.operand(s, o)?;
+        let (from, to) = (k.norm_ty(self.st, &t), k.norm_ty(self.st, ty));
+        let (src, dst) = (indices_of(&from), indices_of(&to));
+        need!(
+            src.len() == dst.len() && with_indices(&from, &dst) == to,
+            Rule::LogicTransport,
+            "the types differ in more than their logical arguments"
+        );
+        let changed: Vec<usize> = (0..src.len()).filter(|&i| src[i] != dst[i]).collect();
+        need!(
+            changed.len() == proofs.len(),
+            Rule::LogicTransport,
+            "{} logical arguments change, and {} proofs are given",
+            changed.len(),
+            proofs.len()
+        );
+        let mut now = src;
+        let mut value = w;
+        let mut s2 = s1;
+        let snap_from = k.snap(self.st, &from);
+        let snap_to = k.snap(self.st, &to);
+        let same = k.conv(self.st, &s2.logic, &snap_from, &snap_to);
+        for (&i, proof) in changed.iter().zip(proofs) {
+            let (a, b) = (now[i], dst[i]);
+            let Some((a_ty, univ)) = k.type_of(self.st, &s2.logic, &a) else {
+                fail!(Rule::LogicTransport, "a logical argument does not check")
+            };
+            let want = {
+                let e = super::kernel::c(self.st, "Eq", &[univ]);
+                LogicalTy::Ty {
+                    r#type: super::kernel::apps(self.st, e, [a_ty, a, b]),
+                }
+            };
+            let h = self.term_here(&s2, proof, &want)?;
+            need!(
+                k.has_type(self.st, &s2.logic, &h, &want),
+                Rule::LogicTransport,
+                Cause::BindingType,
+                "a proof does not prove its logical arguments equal"
+            );
+            if !same {
+                let names = self.fresh_names(&s2, 3)?;
+                let (z, hz, x) = (&names[0], &names[1], &names[2]);
+                let zv = var(self.st, z);
+                let mut at = now.clone();
+                at[i] = zv;
+                let motive = k.snap(self.st, &with_indices(&from, &at));
+                let cast = match k.cast(
+                    self.st,
+                    &s2.logic,
+                    (a_ty, univ),
+                    (a, b, h),
+                    (z, hz),
+                    &motive,
+                    value,
+                ) {
+                    Ok(cast) => cast,
+                    Err(e) => fail!(
+                        Rule::LogicTransport,
+                        "the value is not cast along the proof: {e}"
+                    ),
+                };
+                let mut next = now.clone();
+                next[i] = b;
+                let at_b = k.snap(self.st, &with_indices(&from, &next));
+                if let Err(e) = k.check(self.st, &s2.logic, &cast, &at_b) {
+                    fail!(
+                        Rule::LogicTransport,
+                        "the value cast along the proof does not check: {e}"
+                    )
+                }
+                s2 = s2.add_logic([(
+                    x.clone(),
+                    LogicalTy::Defined {
+                        r#type: std::sync::Arc::new(at_b),
+                        value: cast,
+                    },
+                )]);
+                value = var(self.st, x);
+            }
+            now[i] = b;
+        }
+        Ok((ty.clone(), value, s2))
+    }
+
     /// `RValOk`.
     fn rval(&mut self, s: &State, dest: &Ty, r: &RVal) -> Chk<(Ty, Tm, State)> {
         let k = self.k;
@@ -2797,9 +2895,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Ok((dest.clone(), value, s.clone()))
             }
             RVal::Use { o } => self.operand(s, o),
-            RVal::Transport { .. } => {
-                fail!(Rule::SyntaxStatements, "a transport is not checked yet")
-            }
+            RVal::Transport { o, ty, proofs } => self.transport(s, o, ty, proofs),
             RVal::Call {
                 f,
                 args,
@@ -8071,4 +8167,101 @@ fn check_local(
         }
     }
     Ok(out)
+}
+
+/// The logical indices of a type, at any depth, in order: those of each
+/// named and associated type, after those of its arguments
+/// (`logic.transport`).
+fn indices_of(t: &Ty) -> Vec<Tm> {
+    let mut out = vec![];
+    collect_indices(t, &mut out);
+    out
+}
+
+fn collect_indices(t: &Ty, out: &mut Vec<Tm>) {
+    match t {
+        Ty::Ptr { target: e } | Ty::Array { elem: e, .. } | Ty::Slice { elem: e } => {
+            collect_indices(e, out)
+        }
+        Ty::Tuple { elems } => elems.iter().for_each(|e| collect_indices(e, out)),
+        Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
+            args.iter().for_each(|e| collect_indices(e, out));
+            out.extend(indices.iter().copied());
+        }
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            params.iter().for_each(|e| collect_indices(e, out));
+            collect_indices(ret, out);
+        }
+        _ => {}
+    }
+}
+
+/// `t` with its logical indices, in the order of [`indices_of`], replaced
+/// by `vs`; the indices past the end of `vs` are kept.
+fn with_indices(t: &Ty, vs: &[Tm]) -> Ty {
+    let mut it = vs.iter().copied();
+    put_indices(t, &mut it)
+}
+
+fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
+    let each = |ts: &[Ty], vs: &mut dyn Iterator<Item = Tm>| -> Vec<Ty> {
+        ts.iter().map(|e| put_indices(e, vs)).collect()
+    };
+    match t {
+        Ty::Ptr { target } => Ty::Ptr {
+            target: Box::new(put_indices(target, vs)),
+        },
+        Ty::Array { elem, len } => Ty::Array {
+            elem: Box::new(put_indices(elem, vs)),
+            len: len.clone(),
+        },
+        Ty::Slice { elem } => Ty::Slice {
+            elem: Box::new(put_indices(elem, vs)),
+        },
+        Ty::Tuple { elems } => Ty::Tuple {
+            elems: each(elems, vs),
+        },
+        Ty::Named {
+            name,
+            args,
+            indices,
+        } => {
+            let args = each(args, vs);
+            Ty::Named {
+                name: name.clone(),
+                args,
+                indices: indices.iter().map(|i| vs.next().unwrap_or(*i)).collect(),
+            }
+        }
+        Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            indices,
+        } => {
+            let args = each(args, vs);
+            Ty::Assoc {
+                r#trait: r#trait.clone(),
+                name: name.clone(),
+                args,
+                indices: indices.iter().map(|i| vs.next().unwrap_or(*i)).collect(),
+            }
+        }
+        Ty::FnPtr { modes, params, ret } => {
+            let params = each(params, vs);
+            Ty::FnPtr {
+                modes: modes.clone(),
+                params,
+                ret: Box::new(put_indices(ret, vs)),
+            }
+        }
+        Ty::ExternFn { params, ret } => {
+            let params = each(params, vs);
+            Ty::ExternFn {
+                params,
+                ret: Box::new(put_indices(ret, vs)),
+            }
+        }
+        _ => t.clone(),
+    }
 }
