@@ -44,19 +44,19 @@ logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>()
 use std::perm::{Asset, Deed};
 
 trait ObserveRuntime {
-    fn read<R: ?Discard + Charter, key: Asset<R>>(
-        &self, input: u32, deed: &Deed<R, key, {R::empty()}>
-    ) -> (output: u32, proof: @(R::valid(R::empty()))) needs(@(model!(input) === 42)) {
-        let valid = Deed<R>::validate(&deed);
+    fn read<R: ?Discard + Charter, key: Asset<R>, e: R>(
+        &self, input: u32, deed: &Deed<R, key, e>
+    ) -> (output: u32, proof: @(R::valid(R::empty()))) needs(@(e === R::empty()), @(model!(input) === 42)) {
+        let valid = Deed::validate(&deed);
         (input, valid)
     }
 }
 
 impl ObserveRuntime for bool {
-    fn read<R: ?Discard + Charter, key: Asset<R>>(
-        &self, input: u32, deed: &Deed<R, key, {R::empty()}>
-    ) -> (output: u32, proof: @(R::valid(R::empty()))) needs(@(model!(input) === 42)) {
-        let valid = Deed<R>::validate(&deed);
+    fn read<R: ?Discard + Charter, key: Asset<R>, e: R>(
+        &self, input: u32, deed: &Deed<R, key, e>
+    ) -> (output: u32, proof: @(R::valid(R::empty()))) needs(@(e === R::empty()), @(model!(input) === 42)) {
+        let valid = Deed::validate(&deed);
         let output = if self { input } else { 0 };
         (output, valid)
     }
@@ -65,10 +65,10 @@ impl ObserveRuntime for bool {
 impl ObserveRuntime for u32 {}
 
 fn main() -> u32 {
-    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
     let receiver = true;
     let (answer, proof) = receiver.read(42, &deed);
-    let (other, checked) = Deed<Piece>::create(Piece::empty(), proof);
+    let (other, checked) = Deed::create(Piece::empty(), proof);
     answer
 }
 
