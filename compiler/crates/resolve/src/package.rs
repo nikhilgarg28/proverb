@@ -336,7 +336,11 @@ impl PackageSource {
     /// `// file: pkg/dir/name.prvb` starts a file of the package `pkg`; a
     /// line `// file: name.prvb` starts a file of the package `example`,
     /// in its top module. What follows a `,` on the line is a comment.
-    /// Text before the first such line is a file of `example` too.
+    /// Text before the first such line is the file `example/main.prvb`,
+    /// unless it is only comments and blank lines and such a line follows:
+    /// then it is a header, and no file, so that a later `// file:` line
+    /// may name `main.prvb` without a package holding two files of one
+    /// path.
     pub fn from_example(text: &str) -> Vec<PackageSource> {
         let mut files: Vec<(String, String)> = Vec::new();
         for line in text.lines() {
@@ -359,6 +363,13 @@ impl PackageSource {
                     body.push('\n');
                 }
             }
+        }
+        let header = |body: &str| {
+            body.lines()
+                .all(|l| l.trim().is_empty() || l.trim_start().starts_with("//"))
+        };
+        if files.len() > 1 && !text.starts_with("// file: ") && header(&files[0].1) {
+            files.remove(0);
         }
         let mut packages: Vec<PackageSource> = Vec::new();
         for (path, body) in files {
