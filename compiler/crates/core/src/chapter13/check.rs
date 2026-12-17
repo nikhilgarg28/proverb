@@ -5087,7 +5087,7 @@ fn check_recorded<'k>(
     search: Option<&'k dyn Search>,
 ) -> Chk<BodyResult> {
     if sig.erased {
-        erase::erased_sig(k, sig)?;
+        erase::erased_sig(k, st, sig)?;
         erase::erased_body(k, st, body)?;
     }
     let entry = entry_state(k, st, sig);
