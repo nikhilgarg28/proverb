@@ -6,7 +6,7 @@
 struct Flag { on: bool }
 
 impl Flag {
-    logic fn same_as(self: Snap<Flag>, other: Snap<Flag>) -> bool { self.on == other.on }
+    logic fn same_as(self: Snap<Flag>, other: Snap<Flag>) -> Prop { self.on == other.on }
 }
 
 fn check(a: Flag, b: Flag) -> bool needs(@(a.same_as(b))) { a.on == b.on }
