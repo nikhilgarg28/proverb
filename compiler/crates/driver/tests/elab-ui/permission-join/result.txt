@@ -1,0 +1,8 @@
+exit: 1
+error[P0322]: a permission is available on only one path
+ --> app/main.prvb:9:9
+  |
+9 |         saved = Envelope { permission: own };
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Keep the same permissions on every path that continues.
+

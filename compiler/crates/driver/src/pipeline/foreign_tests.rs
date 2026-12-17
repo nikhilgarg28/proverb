@@ -291,7 +291,7 @@ fn public_names_are_validated_before_insertion_in_c() {
 
 #[test]
 fn source_qualifications_survive_elaboration_to_the_separate_c_interface() {
-    let source = include_str!("../../../elab/tests/ui/extern/app/main.prvb");
+    let source = include_str!("../../tests/elab-ui/extern/app/main.prvb");
     checked::with_program(source, Target::host(), |checked, _| {
         let ordinary = checked
             .program()

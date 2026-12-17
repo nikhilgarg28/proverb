@@ -1,0 +1,8 @@
+exit: 1
+error[P0311]: a linear value would be discarded here
+  --> app/main.prvb:13:5
+   |
+13 |     redeem(t)
+   |     ^^^^^^^^^ here
+help: Move the value into a consuming call or explicitly take it apart before leaving this scope.
+
