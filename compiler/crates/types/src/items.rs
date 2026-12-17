@@ -2665,7 +2665,9 @@ pub(crate) fn numeral_argument(text: &str, arg: Node<'_>) -> Option<u64> {
     let tok = if arg.kind() == K::Int {
         arg
     } else {
-        let inner = arg.children().find(|c| !c.is_token() || c.kind() == K::Int)?;
+        let inner = arg
+            .children()
+            .find(|c| !c.is_token() || c.kind() == K::Int)?;
         if inner.kind() == K::Int {
             inner
         } else if inner.kind() == K::Lit {
