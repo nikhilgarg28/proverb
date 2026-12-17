@@ -135,14 +135,22 @@ impl Report {
 
 /// Stop after name and type checking for frontend-only examples.
 pub fn front_end(text: &str) -> Vec<Error> {
-    collect(text, true).front_end
+    collect(text, true, false).front_end
 }
 
 pub fn report(text: &str) -> Report {
-    collect(text, false)
+    collect(text, false, false)
 }
 
-fn collect(text: &str, front_only: bool) -> Report {
+/// `report`, and a program the core accepts is also erased as `proverb
+/// check` erases it in a dev build, every shareable generic instance
+/// through its shared body. A construct erasure cannot lower yet is
+/// reported as the driver reports it.
+pub fn erased(text: &str) -> Report {
+    collect(text, false, true)
+}
+
+fn collect(text: &str, front_only: bool, erase: bool) -> Report {
     let starts = file_starts(text);
     let target = proverb_target::Target::host();
     let prefix = proverb_sysroot::prefix(target);
@@ -176,7 +184,7 @@ fn collect(text: &str, front_only: bool) -> Report {
                 .map(|d| error(i, d)),
         );
     }
-    let checked = proverb_types::check_with_prefix(&prefix.types, &resolved, 1, true, target);
+    let checked = proverb_types::check_beside_prefix(&prefix.types, &resolved, 1, true, target);
     for (i, types) in checked.files.iter().enumerate() {
         out.front_end.extend(
             types
@@ -229,8 +237,24 @@ fn collect(text: &str, front_only: bool) -> Report {
             message: failure.message,
         },
     };
-    match verify(&resolved, checked, target, 1, |_| ()) {
-        Ok(()) => {}
+    let erasure = |checked: proverb_erase::chapter13::Checked13<'_>| {
+        use proverb_erase::chapter13::{Erasure, Specialization};
+        let e = Erasure::new(&checked, target, Specialization::AlwaysShare)
+            .and_then(|e| e.collect(1))
+            .err()?;
+        Some(Error {
+            code: proverb_elab::codes::NOT_YET.to_string(),
+            line: None,
+            prose: format!("{}\n{}", e.message, proverb_elab::codes::NOT_YET_HELP),
+            rendered: format!("{}\nhelp: {}", e.message, proverb_elab::codes::NOT_YET_HELP),
+            message: e.message,
+        })
+    };
+    match verify(&resolved, checked, target, 1, |checked| {
+        erase.then(|| erasure(checked)).flatten()
+    }) {
+        Ok(None) => {}
+        Ok(Some(error)) => out.elaboration.push(error),
         Err(Rejection::Growth(d)) => out.elaboration.push(reported(*d)),
         Err(Rejection::Elaboration(stop)) => {
             out.elaboration

@@ -25,7 +25,7 @@ pub fn with_source<I, R>(
     if resolved.errors() != 0 {
         return Err(resolved.render());
     }
-    let typed = proverb_types::check_with_prefix(&prefix.types, &resolved, workers, true, target);
+    let typed = proverb_types::check_beside_prefix(&prefix.types, &resolved, workers, true, target);
     if typed.errors() != 0 {
         return Err(typed.render(&resolved));
     }

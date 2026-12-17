@@ -8,8 +8,6 @@ fn-closure/closure-consumes-once.accept.prvb P0300
 fn-closure/for-filter-captures-ref.accept.prvb P0300
 fn-closure/move-closure-stored.accept.prvb P0300
 gen-assoc/associated-outputs-use-selected-impl.accept.prvb P0300
-gen-assoc/short-associated-paths-run.accept.prvb P0103
-gen-impl/impl-defaults-witness-variant-2.accept.prvb P0103
 gen-instance/two-keys-one-instance.accept.prvb P0300
 life-lend/using-lend-mut.accept.prvb P0300
 logic-facts/helper-identity-statement-proofs-variant-3.accept.prvb P0300

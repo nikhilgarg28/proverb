@@ -15,8 +15,8 @@ fn check(path: &Path, flags: &[&str]) -> Output {
 
 /// At these sites a general rejection, or even the right code on a
 /// different statement, is a regression. Use the same marks as testkit.
-fn check_marks(name: &str, text: &str, output: &[u8]) -> Option<String> {
-    if !matches!(
+fn marked(name: &str) -> bool {
+    matches!(
         name,
         "core-case-consume/linear-payload-not-dropped.reject.prvb"
             | "core-semantics/linear-double-move.reject.prvb"
@@ -35,9 +35,11 @@ fn check_marks(name: &str, text: &str, output: &[u8]) -> Option<String> {
             | "values-alias/alias-left-moved-out.reject.prvb"
             | "values-alias/alias-shared-moved-out.reject.prvb"
             | "values-local/read-before-assigned.reject.prvb"
-    ) {
-        return None;
-    }
+    )
+}
+
+/// The `--json` diagnostics of `proverb check` carry each mark.
+fn check_marks(name: &str, text: &str, output: &[u8]) -> Option<String> {
     let output = String::from_utf8_lossy(output);
     let diagnostics: Vec<serde_json::Value> = output
         .lines()
@@ -64,39 +66,43 @@ fn check_marks(name: &str, text: &str, output: &[u8]) -> Option<String> {
     None
 }
 
+/// Every rejection is rejected. Checked in process, where the library is
+/// loaded once; the marked sites and the case below also go through
+/// `proverb check`, its exit status and its JSON diagnostics.
 #[test]
 fn chapter13_rejects_negative_inputs() {
     let paths = litmus::rejected();
     assert!(paths.len() >= 100, "missing rejection corpus");
-    let outcomes = proverb_resolve::in_parallel(paths.len(), 2, |i| {
+    let outcomes = proverb_resolve::in_parallel(paths.len(), 0, |i| {
         let path = &paths[i];
         let text = std::fs::read_to_string(path).unwrap();
         let name = litmus::name(path);
-        if litmus::file_starts(&text).len() > 1 {
-            // Checked in process: --loose would collapse the file and
-            // visibility boundaries. Like a single file, the program must
-            // be rejected; litmus_marks records where each mark stands.
-            return litmus::report(&text)
-                .all()
-                .next()
-                .is_none()
-                .then(|| format!("{name} was accepted"));
-        }
-        let new = check(path, &["--json"]);
         // The later match decision consumes the scrutinee in every
         // arm. See issues/chapter13-migration-expectations.md and the
         // negative control for using it afterwards.
         if name == "core-case-consume/generic-enum-matched.reject.prvb" {
+            let new = check(path, &["--json"]);
             return (!new.status.success()).then(|| format!("{name} should consume every arm"));
         }
-        if new.status.code() == Some(1) {
-            return check_marks(&name, &text, &new.stdout);
+        if marked(&name) {
+            let new = check(path, &["--json"]);
+            if new.status.code() == Some(1) {
+                return check_marks(&name, &text, &new.stdout);
+            }
+            return Some(format!(
+                "{name} exited with {}: {}",
+                new.status,
+                String::from_utf8_lossy(&new.stderr)
+            ));
         }
-        Some(format!(
-            "{name} exited with {}: {}",
-            new.status,
-            String::from_utf8_lossy(&new.stderr)
-        ))
+        // In process a program keeps its file and visibility boundaries,
+        // which --loose would collapse, and its package name `example`;
+        // litmus_marks records where each mark stands.
+        litmus::erased(&text)
+            .all()
+            .next()
+            .is_none()
+            .then(|| format!("{name} was accepted"))
     });
     let differences: Vec<_> = outcomes.into_iter().flatten().collect();
     assert!(
@@ -138,7 +144,9 @@ fn chapter13_accepts_explicit_unfolding() {
 
 /// Every single-file positive must compile or match its tracked gap.
 /// Require removal of resolved entries, so another failure cannot replace
-/// an improvement undetected. Keep multi-file packages out of loose mode.
+/// an improvement undetected. Keep multi-file packages out of this list.
+/// Checked in process like the rejections; the unfolding controls above
+/// go through `proverb check`.
 #[test]
 fn chapter13_single_file_acceptances() {
     let paths: Vec<_> = litmus::accepted()
@@ -146,21 +154,12 @@ fn chapter13_single_file_acceptances() {
         .filter(|path| litmus::file_starts(&std::fs::read_to_string(path).unwrap()).len() == 1)
         .collect();
     assert!(paths.len() >= 231, "missing single-file positives");
-    let results = proverb_resolve::in_parallel(paths.len(), 2, |i| {
+    let results = proverb_resolve::in_parallel(paths.len(), 0, |i| {
         let path = &paths[i];
-        let out = check(path, &[]);
-        if out.status.success() {
-            return None;
-        }
-        let name = litmus::name(path);
-        let message = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(1), "{name}: {message}");
-        let code = message
-            .lines()
-            .find_map(|l| l.strip_prefix("error[")?.split_once(']'))
-            .unwrap_or_else(|| panic!("{name}: {message}"))
-            .0;
-        Some(format!("{name} {code}"))
+        let text = std::fs::read_to_string(path).unwrap();
+        let report = litmus::erased(&text);
+        let error = report.all().next()?;
+        Some(format!("{} {}", litmus::name(path), error.code))
     });
     let mut gaps: Vec<_> = results.into_iter().flatten().collect();
     gaps.sort();
@@ -186,7 +185,7 @@ fn chapter13_multi_file_acceptances() {
         }
         count += 1;
         let name = litmus::name(&path);
-        let report = litmus::report(&text);
+        let report = litmus::erased(&text);
         if let Some(error) = report.all().next() {
             gaps.push(format!("{name} {}", error.code));
             failures.push(format!("{name}: {}", error.rendered));
