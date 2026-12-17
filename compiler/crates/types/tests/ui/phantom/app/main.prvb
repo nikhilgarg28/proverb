@@ -1,0 +1,22 @@
+// `types.class.phantom` (RFC 0080): a type derives `Phantom` only when no
+// part of it has a runtime representation.
+
+#[derive(Phantom)]
+struct Mark { _seal: () }
+
+#[derive(Phantom)]
+struct Pair<n: Nat> { a: Mark, b: (Mark, ()), small: @(n < 10), count: Nat }
+
+#[derive(Phantom)]
+struct Ticket { count: u32 }
+
+#[derive(Phantom)]
+struct Nested { mark: Mark, ticket: Ticket, items: [Mark; 2] }
+
+#[derive(Phantom)]
+enum One { Only(Mark) }
+
+#[derive(Phantom)]
+enum Two { A, B }
+
+fn main() -> u32 { 1 }
