@@ -35,7 +35,21 @@ pub const NO_DECIDER: Code = Code(325);
 /// that depends on itself through other definitions
 pub const LOGICAL_CYCLE: Code = Code(326);
 
-/// Every code elaboration reports.
+/// RFC 0080 `logic.transport`: `o by h` where a proof `h` is not of an
+/// equality
+pub const NOT_AN_EQUALITY: Code = Code(267);
+
+/// Only the Chapter 13 path emits these. Its diagnostic examples run
+/// in xtask and the CLI suite, outside the default pipeline UI tests.
+pub const CHAPTER13_ONLY: &[Code] = &[
+    GROWING_RECURSION,
+    UNCONSUMED_LINEAR,
+    NO_DECIDER,
+    LOGICAL_CYCLE,
+    NOT_AN_EQUALITY,
+];
+
+/// Every code emitted by this stage of the default pipeline.
 pub const ALL: &[Code] = &[
     PERMISSION_NOT_IN_SCOPE,
     CHARTER_STEP_TERM,

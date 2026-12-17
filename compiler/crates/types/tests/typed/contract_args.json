@@ -4,6 +4,7 @@
     "contract_args::pos"
   ],
   "file": 34,
+  "module": "contract_args",
   "node": 1,
   "tys": [
     {
@@ -130,6 +131,7 @@
     "contract_args::pos"
   ],
   "file": 34,
+  "module": "contract_args",
   "node": 41,
   "tys": [
     {
@@ -212,6 +214,7 @@
     "contract_args::pos"
   ],
   "file": 34,
+  "module": "contract_args",
   "node": 68,
   "tys": [
     {
@@ -360,6 +363,7 @@
     "contract_args::pos"
   ],
   "file": 34,
+  "module": "contract_args",
   "node": 119,
   "tys": [
     {
@@ -563,6 +567,7 @@
     "contract_args::d"
   ],
   "file": 34,
+  "module": "contract_args",
   "node": 173,
   "tys": [
     {
@@ -688,6 +693,7 @@
     "contract_args::d"
   ],
   "file": 34,
+  "module": "contract_args",
   "node": 214,
   "tys": [
     {
