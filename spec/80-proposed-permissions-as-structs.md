@@ -43,8 +43,9 @@ reference stored in a runtime place is an ordinary pointer.
 
 r[fn.contract.entries]
 An entry of `needs` or `gives` is a proof or a value, or a reference to a
-value, whose type implements `Fungible`: any two values of the type that
-exist at once are equal. `Fungible` is derived when each field's type is
+value, whose type implements `Fungible`: any two values of the type are
+equal, as its law `same(a: Snap<Self>, b: Snap<Self>) -> @(a === b)`
+proves. `Fungible` is derived when each field's type is
 `Fungible` or the field is fixed by a proof field over the type's logical
 arguments, and may be implemented by hand with a proof of that law; it does
 not require `Phantom`. A call finds a `needs` entry by its type among the
@@ -76,3 +77,13 @@ clause of `types.param.logical` when built. A logical type argument is
 still a variable or a named constant, never an expression. An index that
 would be an expression is bound as a logical parameter or field, with a
 proof that it equals the expression.
+
+r[logic.fn.signature]
+A logic fn's parameters and results have logical types only. Its receiver
+is typed: bare `self` stands for `self: ModelOf<Self>`, and `self:
+Snap<Self>` asks for the snapshot; `&self`, `&mut self` and any other
+reference parameter are rejected. A call in logical code captures a runtime
+receiver or argument as its parameter's type asks (`logic.capture`), so
+`x.len()` reads the model of `x` and `T::same(snap!(x), snap!(y))` compares
+snapshots. A permission, being a runtime value, reaches logic only as a
+snapshot.
