@@ -27,6 +27,15 @@ impl P<'_> {
         self.at_any(&[
             Ident, SelfUpper, Bang, Amp, At, LBracket, LParen, Fn, Extern, Pipe, Lt,
         ]) || self.anchored_type()
+            || self.at_const_mark()
+    }
+
+    /// `const` before a pointer type in a C import block
+    /// (`trust.import.types`): a mark on the path type that follows.
+    fn at_const_mark(&self) -> bool {
+        self.at(Const)
+            && (matches!(self.nth(1), Ident | SelfUpper)
+                || (self.explicit_modules && self.nth(1) == ColonColon))
     }
 
     pub(crate) fn at_type_element(&self) -> bool {
@@ -165,6 +174,13 @@ impl P<'_> {
                 PathType
             }
             Ident | SelfUpper => {
+                self.path_type_here(true);
+                PathType
+            }
+            // `const Ptr<T>`: the mark is the path type's first token;
+            // name resolution says where it may stand
+            Const if self.at_const_mark() => {
+                self.bump();
                 self.path_type_here(true);
                 PathType
             }
