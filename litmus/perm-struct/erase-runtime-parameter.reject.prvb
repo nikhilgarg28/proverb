@@ -1,0 +1,7 @@
+//~ question: Is a function marked erased rejected when it takes a runtime value?
+//~ spec: fn.erase
+//~ rfc: 0080
+
+#[attr(Erase)]
+fn spin(n: u32) { } //~ error[P0265]: `n` has a runtime type
+//~ if-run: the call is removed, though its argument was computed for it

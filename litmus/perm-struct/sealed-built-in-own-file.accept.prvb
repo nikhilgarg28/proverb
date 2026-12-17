@@ -1,0 +1,19 @@
+//~ question: May the file that declares a sealed permission build one, and other files use it through that file's functions?
+//~ spec: perm.struct
+//~ rfc: 0080
+
+// file: ticket.prvb
+#[derive(Phantom, !Discard)]
+pub struct Ticket { _seal: () }
+
+pub fn issue() -> Ticket { Ticket { _seal: () } }
+pub fn redeem(t: Ticket) { let Ticket { _seal } = t; }
+
+// file: main.prvb, same module
+fn main() -> u32 {
+    let t = issue();
+    redeem(t);
+    7
+}
+
+//~ run: main() => 7

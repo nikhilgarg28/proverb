@@ -1,0 +1,30 @@
+//~ question: May a function that only rearranges `Phantom` values be marked erased?
+//~ spec: fn.erase
+//~ rfc: 0080
+
+#[derive(Phantom, !Discard)]
+struct Half { _seal: () }
+
+#[derive(Phantom, !Discard)]
+struct Whole { _seal: () }
+
+#[attr(Erase)]
+fn split(w: Whole) -> (Half, Half) {
+    let Whole { _seal } = w;
+    (Half { _seal: () }, Half { _seal: () })
+}
+
+#[attr(Erase)]
+fn join(a: Half, b: Half) -> Whole {
+    let Half { _seal } = a;
+    let Half { _seal } = b;
+    Whole { _seal: () }
+}
+
+fn main() -> u32 {
+    let (a, b) = split(Whole { _seal: () });
+    let Whole { _seal } = join(a, b);
+    2
+}
+
+//~ run: main() => 2
