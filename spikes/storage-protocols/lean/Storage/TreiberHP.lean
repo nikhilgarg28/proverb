@@ -2800,6 +2800,127 @@ theorem no_rewrite {c k x ip n : Nat} (hcN : c < X.N) (hx1 : 1 ≤ x)
           rcases ((cin e he.1).mp he).2 with h | h <;> exact hb_irrefl hX e h
       exact sep_active V hT (main_lt wqN) own (by rw [hact]; exact hm)
 
+
+omit G in
+/-- Only thread `u` writes hazard slot `u`, by `QC` or `QZ`. -/
+theorem hp_writer {w u : Nat} (hw : isWr (stAt X A scr val w) (val w) = true)
+    (hc : cellAt X A scr val w = some (0, 2 + u)) :
+    X.th w = u ∧ ((∃ k h, stAt X A scr val w = .QC k h) ∨ ∃ k h ok, stAt X A scr val w = .QZ k h ok) := by
+  unfold cellAt at hc
+  cases hs : stAt X A scr val w <;> rw [hs] at hw hc <;>
+    simp_all [accOf, headA, LA, hpA, nextA, isWr] <;> omega
+
+omit G in
+/-- The validating load's fence and hazard store, two and one steps back. -/
+theorem qv_back {t i k h : Nat} (hc : ctl X A scr val t i = .QV k h) :
+    2 ≤ i ∧ ctl X A scr val t (i - 1) = .QF k h ∧ ctl X A scr val t (i - 2) = .QC k h := by
+  obtain ⟨j, rfl, h1⟩ := ctl_pred hc (by
+    rcases start_cases (scr := scr) t with h' | h' | h' | h' <;> rw [h'] <;> simp)
+  have a := inv_QV h1
+  obtain ⟨j', rfl, h2⟩ := ctl_pred a (by
+    rcases start_cases (scr := scr) t with h' | h' | h' | h' <;> rw [h'] <;> simp)
+  have b := (inv_QF h2)
+  exact ⟨by omega, by simpa using a, by simpa using b⟩
+
+/-- The two places a reader's piece and a free meet: either the free's scan
+    saw the reader's hazard (then the reader returned its piece before the
+    free), or the reader's validating load saw the pop, or a later head write. -/
+theorem reader_sees {c k x ip n : Nat} (hcN : c < X.N) (hs : stAt X A scr val c = .RD k x)
+    (hnt : 1 ≤ X.nt) (hip : ip + X.nt + 1 < X.ix c)
+    (hqx : ctl X A scr val (X.th c) ip = .QX k x n) (hpv : val (X.id (X.th c) ip) = x)
+    {r1 w0 k' : Nat} (hr1N : r1 < X.N) (hrs : stAt X A scr val r1 = .QV k' x) (hrv : val r1 = x)
+    (hrf : rf r1 = some w0) (hth : X.th r1 ≠ X.th c)
+    (hafter : ∀ e, e < X.N → X.th e = X.th r1 → X.ix r1 + 3 ≤ X.ix e → ¬ X.hb e c) :
+    w0 = X.id (X.th c) ip ∨ mo (X.id (X.th c) ip) w0 := by
+  have hX := G.hX
+  set_option linter.unusedVariables false in
+  have hT := hX.th_lt c hcN
+  have hJ := hX.ix_lt c hcN
+  have ev : ∀ t j, t < X.nt → j < X.len t → X.id t j < X.N ∧ X.th (X.id t j) = t ∧ X.ix (X.id t j) = j :=
+    fun t j ht hj => ⟨hX.id_lt t j ht hj, hX.th_id t j ht hj, hX.ix_id t j ht hj⟩
+  have stEv : ∀ t j, t < X.nt → j < X.len t → stAt X A scr val (X.id t j) = ctl X A scr val t j := by
+    intro t j ht hj; unfold stAt; rw [hX.th_id t j ht hj, hX.ix_id t j ht hj]
+  -- the collector's side
+  have hcRD : ctl X A scr val (X.th c) (X.ix c) = .RD k x := hs
+  obtain ⟨_, hfc, hscan⟩ := scan_of_RD hcRD hnt
+  have tr := hX.th_lt r1 hr1N
+  obtain ⟨pN, pth, pix⟩ := ev (X.th c) ip hT (by omega)
+  obtain ⟨fN, fth, fix⟩ := ev (X.th c) (X.ix c - X.nt - 1) hT (by omega)
+  obtain ⟨sN, sth, six⟩ := ev (X.th c) (X.ix c - X.nt + X.th r1) hT (by omega)
+  obtain ⟨sst, sv⟩ := hscan (X.th r1) tr
+  -- the reader's side
+  have hrc : ctl X A scr val (X.th r1) (X.ix r1) = .QV k' x := hrs
+  obtain ⟨i2, hqf, hqc⟩ := qv_back hrc
+  have hri := hX.ix_lt r1 hr1N
+  obtain ⟨clN, clth, clix⟩ := ev (X.th r1) (X.ix r1 - 2) tr (by omega)
+  obtain ⟨gN, gth, gix⟩ := ev (X.th r1) (X.ix r1 - 1) tr (by omega)
+  have acc_cl : X.acc (X.id (X.th r1) (X.ix r1 - 2)) = some (hpA (X.th r1) true) := by
+    rw [G.acc _ clN, stEv _ _ tr (by omega), clth, hqc]; rfl
+  have acc_s : X.acc (X.id (X.th c) (X.ix c - X.nt + X.th r1)) = some (hpA (X.th r1) false) := by
+    rw [G.acc _ sN, stEv _ _ hT (by omega), sth, sst]; rfl
+  have acc_p : X.acc (X.id (X.th c) ip) = some (headA true) := by
+    rw [G.acc _ pN, stEv _ _ hT (by omega), pth, hqx]; rfl
+  have acc_r : X.acc r1 = some (headA false) := by rw [G.acc _ hr1N, hrs]; rfl
+  have po : ∀ t a b, t < X.nt → a < b → b < X.len t → X.po (X.id t a) (X.id t b) := by
+    intro t a b ht hab hb
+    exact ⟨by rw [hX.th_id t a ht (by omega), hX.th_id t b ht hb],
+      by rw [hX.ix_id t a ht (by omega), hX.ix_id t b ht hb]; exact hab⟩
+  have rr : X.id (X.th r1) (X.ix r1) = r1 := hX.id_th r1 hr1N
+  have d := dekker G.fences clN gN hr1N pN fN sN
+    (by show isFence (stAt X A scr val _) = true; rw [stEv _ _ tr (by omega), hqf]; rfl)
+    (by show isFence (stAt X A scr val _) = true; rw [stEv _ _ hT (by omega), hfc]; rfl)
+    (fun h' => hth (by rw [← gth, h', fth]))
+    (po _ _ _ tr (by omega) (by omega))
+    (by have := po (X.th r1) (X.ix r1 - 1) (X.ix r1) tr (by omega) hri; rwa [rr] at this)
+    (po _ _ _ hT (by omega) (by omega))
+    (po _ _ _ hT (by omega) (by omega))
+    ⟨_, _, acc_cl, rfl, rfl, acc_s, rfl, rfl, rfl, rfl⟩
+    ⟨_, _, acc_p, rfl, rfl, acc_r, rfl, rfl, rfl, rfl⟩
+  rcases d with ⟨w', hw', hcw⟩ | ⟨w', hw', hpw⟩
+  · -- the scan saw the hazard store or a later one
+    exfalso
+    have hrdS : isRd (stAt X A scr val (X.id (X.th c) (X.ix c - X.nt + X.th r1))) = true := by
+      rw [stEv _ _ hT (by omega), sst]; rfl
+    obtain ⟨w'N, wcell, wwr, wval⟩ := src_cell G sN hrdS hw'
+    rcases hcw with rfl | hmo
+    · apply sv
+      rw [wval, stEv _ _ tr (by omega), hqc]; rfl
+    · have cellS : cellAt X A scr val (X.id (X.th c) (X.ix c - X.nt + X.th r1)) = some (0, 2 + X.th r1) := by
+        unfold cellAt; rw [sth, stEv _ _ hT (by omega), sst]; rfl
+      obtain ⟨wth, wkind⟩ := hp_writer wwr (wcell.trans cellS)
+      -- `w'` is a later store of the reader's thread
+      have hne : w' ≠ X.id (X.th r1) (X.ix r1 - 2) := fun h' => G.mo_asym _ _ hmo (h' ▸ hmo)
+      have hlt : X.ix r1 - 2 < X.ix w' := by
+        rcases Nat.lt_trichotomy (X.ix w') (X.ix r1 - 2) with h' | h' | h'
+        · exfalso
+          have ⟨a1, a2, _⟩ := G.mo_dom _ _ hmo
+          have := G.mo_po _ _ a2 a1 (G.mo_dom _ _ hmo).2.2.symm ⟨by rw [wth, clth], by rw [clix]; exact h'⟩
+          exact G.mo_asym _ _ hmo this
+        · exfalso; apply hne; rw [← hX.id_th w' w'N, wth, h']
+        · exact h'
+      have hge : X.ix r1 + 3 ≤ X.ix w' := by
+        have wst : stAt X A scr val w' = ctl X A scr val (X.th r1) (X.ix w') := by unfold stAt; rw [wth]
+        have c1 : ctl X A scr val (X.th r1) (X.ix r1 + 1) = .QN k' x := by
+          rw [ctl_succ, rr, hrc]; simp [next, hrv]
+        have c2 : ∃ n', ctl X A scr val (X.th r1) (X.ix r1 + 2) = .QX k' x n' := by
+          rw [show X.ix r1 + 2 = (X.ix r1 + 1) + 1 by omega, ctl_succ, c1]; exact ⟨_, rfl⟩
+        apply Nat.le_of_not_lt; intro hlt'
+        have bad : ∀ s : Ctl,
+            ((∃ k h, s = .QC k h) ∨ ∃ k h ok, s = .QZ k h ok) → s = .QF k' x ∨ s = .QV k' x ∨
+              s = .QN k' x ∨ (∃ n', s = .QX k' x n') → False := by
+          rintro s (⟨k1, h1, rfl⟩ | ⟨k1, h1, o1, rfl⟩) (h2 | h2 | h2 | ⟨n2, h2⟩) <;> cases h2
+        rw [wst] at wkind
+        rcases (show X.ix w' = X.ix r1 - 1 ∨ X.ix w' = X.ix r1 ∨ X.ix w' = X.ix r1 + 1 ∨
+            X.ix w' = X.ix r1 + 2 by omega) with h | h | h | h <;> rw [h] at wkind
+        · exact bad _ wkind (Or.inl hqf)
+        · exact bad _ wkind (Or.inr (Or.inl hrc))
+        · exact bad _ wkind (Or.inr (Or.inr (Or.inl c1)))
+        · obtain ⟨n', c2⟩ := c2; exact bad _ wkind (Or.inr (Or.inr (Or.inr ⟨n', c2⟩)))
+      exact hafter w' w'N wth hge (Relation.TransGen.trans (src_hb G sN hrdS hw')
+        (Relation.TransGen.single ⟨sN, hcN, Or.inl ⟨sth, by rw [six]; omega⟩⟩))
+  · rw [hrf] at hw'; cases hw'
+    exact hpw
+
 end Free
 
 end Storage.TreiberHP
