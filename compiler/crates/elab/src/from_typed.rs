@@ -1844,6 +1844,12 @@ fn elaborate_with_reads(
                 linear: s.linear,
                 copy: s.copy,
                 fields,
+                proofs: s
+                    .fields
+                    .iter()
+                    .filter(|f| matches!(tys.d.ty(f.ty), t::Ty::Proof(_)))
+                    .map(|f| f.name.clone())
+                    .collect(),
                 drop: s.drop.map(|f| d.path_of(f).to_string()),
                 phantom: s.phantom,
                 sealed: s.sealed.clone(),
@@ -13820,6 +13826,9 @@ fn map_now(t: &c::TmTree, f: &mut dyn FnMut(u32, &str) -> Option<c::TmTree>) -> 
         match s {
             c::ShapeTree::Scalar { r#type } => c::ShapeTree::Scalar {
                 r#type: Box::new(map_now(r#type, f)),
+            },
+            c::ShapeTree::Proof { prop } => c::ShapeTree::Proof {
+                prop: Box::new(map_now(prop, f)),
             },
             c::ShapeTree::Record { name, fields } => c::ShapeTree::Record {
                 name: name.clone(),

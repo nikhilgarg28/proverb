@@ -79,6 +79,7 @@ def internTms : KTms → SM (Array UInt32)
     pure (#[t] ++ (← internTms rest))
 def internShape : Shape → SM UInt32
   | .scalar ty => do mk { tag := tagShapeScalar, a := ← internTm ty }
+  | .proof ty => do mk { tag := tagShapeProof, a := ← internTm ty }
   | .record name fields => do
     let n ← sym name
     let l ← list (← internFields fields)
@@ -151,6 +152,8 @@ def unfoldShapeF (s : Store) : Nat → Nat → Option Shape
       pure (Fields.ofList ps)
     if n.tag == tagShapeScalar then
       if n.a.toNat < i then pure (.scalar (← unfoldTmF s fuel n.a.toNat)) else none
+    else if n.tag == tagShapeProof then
+      if n.a.toNat < i then pure (.proof (← unfoldTmF s fuel n.a.toNat)) else none
     else if n.tag == tagShapeRecord then pure (.record (← s.names[n.a.toNat]?) (← parts n.b))
     else if n.tag == tagShapeEnum then pure (.enum (← s.names[n.a.toNat]?) (← parts n.b))
     else none

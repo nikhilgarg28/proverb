@@ -92,6 +92,7 @@ pub fn key(st: &Store, t: Tm) -> String {
 fn shape_key(st: &Store, s: Shape) -> String {
     match st.shape_view(s) {
         ShapeView::Scalar { r#type } => format!("(scalar {})", key(st, r#type)),
+        ShapeView::Proof { prop } => format!("(proof {})", key(st, prop)),
         ShapeView::Record { name, fields } => format!(
             "(record {}{})",
             key_name(st.name(name)),
@@ -194,25 +195,35 @@ fn abstr_all(
 }
 
 fn abstr_shape(st: &mut Store, s: Shape, p: &dyn Fn(&str) -> bool, holes: &mut Vec<Tm>) -> Shape {
-    let mut all = |st: &mut Store, fs: super::terms::Parts| {
-        let items: Vec<(Sym, Shape)> = st
-            .parts_items(fs)
-            .into_iter()
-            .map(|(f, s)| (f, abstr_shape(st, s, p, holes)))
-            .collect();
+    // A part that names an earlier field of its record (`in_record`) is
+    // kept, as one that names a variable satisfying `p` is: taken out, it
+    // would lose the field.
+    let mut all = |st: &mut Store, fs: super::terms::Parts, in_record: bool| {
+        let mut before: Vec<String> = vec![];
+        let mut items: Vec<(Sym, Shape)> = vec![];
+        for (f, s) in st.parts_items(fs) {
+            let q = |x: &str| p(x) || before.iter().any(|g| g == x);
+            items.push((f, abstr_shape(st, s, &q, holes)));
+            if in_record {
+                before.push(st.name(f).to_string());
+            }
+        }
         st.parts(&items)
     };
     let v = match st.shape_view(s) {
         ShapeView::Scalar { r#type } => ShapeView::Scalar {
             r#type: abstr(st, r#type, p, holes),
         },
+        ShapeView::Proof { prop } => ShapeView::Proof {
+            prop: abstr(st, prop, p, holes),
+        },
         ShapeView::Record { name, fields } => ShapeView::Record {
             name,
-            fields: all(st, fields),
+            fields: all(st, fields, true),
         },
         ShapeView::Enum { name, variants } => ShapeView::Enum {
             name,
-            variants: all(st, variants),
+            variants: all(st, variants, false),
         },
     };
     st.shape(v)

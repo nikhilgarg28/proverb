@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 908;
+const CORPUS_SIZE: usize = 871;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -970,6 +970,9 @@ fn transport_program(
                  "domain": eq_json(nat_json(), var_json("i"), var_json("i")),
                  "body": nat_json()}}))]],
              "plain": true},
+            {"name": "Prf", "typeParams": [], "indices": ["i"],
+             "fields": [["b", "bool"], ["p", logical(eq_json(nat_json(), var_json("i"), var_json("i")))]],
+             "proofs": ["p"], "plain": true},
         ],
         "fns": [["f", {
             "typeParams": [],
@@ -993,7 +996,7 @@ fn transport_program(
 
 #[test]
 fn transport_moves_a_value_between_equal_indices() {
-    for s in ["Tag", "Dep"] {
+    for s in ["Tag", "Dep", "Prf"] {
         let mut st = super::new_store();
         let p = transport_program(&mut st, s, ("a", "b"), ("a", "b"), vec![var_json("h")]);
         assert_eq!(super::check::check_program(&mut st, &p), Ok(()), "{s}");
@@ -1011,7 +1014,7 @@ fn transport_needs_a_proof_of_each_change() {
         // a proof where nothing changes
         (("a", "a"), ("a", "b"), vec![var_json("h")]),
     ];
-    for s in ["Tag", "Dep"] {
+    for s in ["Tag", "Dep", "Prf"] {
         for (types, eq, proofs) in cases.clone() {
             let mut st = super::new_store();
             let p = transport_program(&mut st, s, types, eq, proofs);

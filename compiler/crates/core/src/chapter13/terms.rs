@@ -129,6 +129,7 @@ pub enum View {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShapeView {
     Scalar { r#type: TmId },
+    Proof { prop: TmId },
     Record { name: Sym, fields: Parts },
     Enum { name: Sym, variants: Parts },
 }
@@ -275,6 +276,7 @@ impl Terms for Store {
     fn shape(&mut self, v: ShapeView) -> ShapeId {
         let n = match v {
             ShapeView::Scalar { r#type } => node(tag::SHAPE_SCALAR, [r#type.0.0, 0, 0]),
+            ShapeView::Proof { prop } => node(tag::SHAPE_PROOF, [prop.0.0, 0, 0]),
             ShapeView::Record { name, fields } => node(tag::SHAPE_RECORD, [name.0, fields.0.0, 0]),
             ShapeView::Enum { name, variants } => node(tag::SHAPE_ENUM, [name.0, variants.0.0, 0]),
         };
@@ -288,6 +290,7 @@ impl Terms for Store {
             tag::SHAPE_SCALAR => ShapeView::Scalar {
                 r#type: TmId(Id(a)),
             },
+            tag::SHAPE_PROOF => ShapeView::Proof { prop: TmId(Id(a)) },
             tag::SHAPE_RECORD => ShapeView::Record {
                 name: Sym(a),
                 fields: Parts(List(b)),
@@ -591,6 +594,10 @@ pub fn intern_shape(s: &mut Store, sh: &Shape) -> Result<ShapeId, String> {
             let r#type = intern(s, r#type)?;
             s.shape(ShapeView::Scalar { r#type })
         }
+        Shape::Proof { prop } => {
+            let prop = intern(s, prop)?;
+            s.shape(ShapeView::Proof { prop })
+        }
         Shape::Record { name, fields } => {
             let name = s.sym(name);
             let fields = intern_parts(s, fields)?;
@@ -688,6 +695,9 @@ pub fn unfold_shape(s: &Store, sh: ShapeId) -> Shape {
     match s.shape_view(sh) {
         ShapeView::Scalar { r#type } => Shape::Scalar {
             r#type: Box::new(unfold(s, r#type)),
+        },
+        ShapeView::Proof { prop } => Shape::Proof {
+            prop: Box::new(unfold(s, prop)),
         },
         ShapeView::Record { name, fields } => Shape::Record {
             name: s.name(name).to_owned(),
@@ -943,6 +953,112 @@ pub fn instantiate(st: &mut Store, t: TmId, v: TmId) -> TmId {
         0 => shift(st, v, d),
         j => mk::bound(st, j - 1 + d),
     })
+}
+
+/// `t`, `d` binders in, with each variable that `names` lists replaced by
+/// the bound variable that many binders out: a record's field read as the
+/// bound variable of a field before it (`types.logical.snapshot`).
+pub fn bind_names(st: &mut Store, t: TmId, names: &[(Sym, u32)], d: u32) -> TmId {
+    if names.is_empty() || !st.info(t.0).has_var() {
+        return t;
+    }
+    match st.tm_view(t) {
+        View::Var { x } => match names.iter().find(|(y, _)| *y == x) {
+            Some((_, k)) => mk::bound(st, k + d),
+            None => t,
+        },
+        View::ShapeTy { s } => {
+            let s = bind_names_shape(st, s, names, d);
+            st.tm(View::ShapeTy { s })
+        }
+        _ => {
+            let r: Result<TmId, std::convert::Infallible> =
+                map_children(st, t, &mut |st, c, under| {
+                    Ok(bind_names(st, c, names, d + u32::from(under)))
+                });
+            match r {
+                Ok(t) => t,
+            }
+        }
+    }
+}
+
+/// [`bind_names`] in a shape: a record's field is under a binder for each
+/// field before it.
+pub fn bind_names_shape(st: &mut Store, s: ShapeId, names: &[(Sym, u32)], d: u32) -> ShapeId {
+    if names.is_empty() || !st.info(s.0).has_var() {
+        return s;
+    }
+    match st.shape_view(s) {
+        ShapeView::Scalar { r#type } => {
+            let r#type = bind_names(st, r#type, names, d);
+            st.shape(ShapeView::Scalar { r#type })
+        }
+        ShapeView::Proof { prop } => {
+            let prop = bind_names(st, prop, names, d);
+            st.shape(ShapeView::Proof { prop })
+        }
+        ShapeView::Record { name, fields } => {
+            let parts = st.parts_items(fields);
+            let items: Vec<_> = parts
+                .into_iter()
+                .enumerate()
+                .map(|(j, (f, x))| (f, bind_names_shape(st, x, names, d + j as u32)))
+                .collect();
+            let fields = st.parts(&items);
+            st.shape(ShapeView::Record { name, fields })
+        }
+        ShapeView::Enum { name, variants } => {
+            let parts = st.parts_items(variants);
+            let items: Vec<_> = parts
+                .into_iter()
+                .map(|(v, x)| (v, bind_names_shape(st, x, names, d)))
+                .collect();
+            let variants = st.parts(&items);
+            st.shape(ShapeView::Enum { name, variants })
+        }
+    }
+}
+
+/// Whether `t`, `d` binders in, mentions one of the `n` bound variables
+/// nearest outside it.
+pub fn bound_below(st: &Store, t: TmId, n: u32, d: u32) -> bool {
+    bound_below_in(st, t.0, n, d)
+}
+
+/// [`bound_below`] in a shape: a record's field is under a binder for each
+/// field before it.
+pub fn shape_bound_below(st: &Store, s: ShapeId, n: u32, d: u32) -> bool {
+    bound_below_in(st, s.0, n, d)
+}
+
+fn bound_below_in(st: &Store, id: Id, n: u32, d: u32) -> bool {
+    if n == 0 || st.info(id).loose() <= d {
+        return false;
+    }
+    let node = st.node(id);
+    let [a, b, c] = node.ops;
+    match node.tag {
+        tag::BOUND => d <= a && a < d + n,
+        tag::LAM | tag::PI => {
+            bound_below_in(st, Id(a), n, d) || bound_below_in(st, Id(b), n, d + 1)
+        }
+        tag::LET_E => {
+            bound_below_in(st, Id(a), n, d)
+                || bound_below_in(st, Id(b), n, d)
+                || bound_below_in(st, Id(c), n, d + 1)
+        }
+        tag::SHAPE_RECORD => st
+            .items(List(b))
+            .into_iter()
+            .enumerate()
+            .any(|(j, x)| bound_below_in(st, Id(x), n, d + j as u32)),
+        _ => {
+            let mut found = false;
+            st.children(id, &mut |x| found = found || bound_below_in(st, x, n, d));
+            found
+        }
+    }
 }
 
 /// The names of the constants `t` mentions.

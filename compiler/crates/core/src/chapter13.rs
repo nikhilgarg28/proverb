@@ -146,6 +146,10 @@ pub enum ShapeTree {
     Scalar {
         r#type: Box<TmTree>,
     },
+    /// A proof field's snapshot: the proof of the proposition, in `Prop`.
+    Proof {
+        prop: Box<TmTree>,
+    },
     Record {
         name: String,
         fields: Vec<(String, ShapeTree)>,
@@ -1290,6 +1294,11 @@ pub struct StructDecl {
     pub type_params: Vec<TyParam>,
     pub indices: Vec<String>,
     pub fields: Vec<(String, Ty)>,
+    /// The fields whose types are propositions, which elaboration knows
+    /// from the source: a proof field's snapshot is the proof
+    /// (`types.logical.snapshot`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub proofs: Vec<String>,
     /// Declared with no cleanup: not `!Discard` and no `Drop`. The struct is
     /// plain when this holds and every field is plain.
     pub plain: bool,

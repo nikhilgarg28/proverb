@@ -430,6 +430,71 @@ impl Tm {
         }
     }
 
+    /// `self`, `d` binders in, with each variable `names` lists replaced by
+    /// the bound variable that many binders out (`terms::bind_names`).
+    pub fn bind_names(&self, names: &[(String, u32)], d: u32) -> Tm {
+        let b = |t: &Tm, d: u32| Box::new(t.bind_names(names, d));
+        match self {
+            Tm::Var { x } => match names.iter().find(|(y, _)| y == x) {
+                Some((_, k)) => bound(k + d),
+                None => self.clone(),
+            },
+            Tm::App { f, a } => Tm::App {
+                f: b(f, d),
+                a: b(a, d),
+            },
+            Tm::Lam { domain, body } => Tm::Lam {
+                domain: b(domain, d),
+                body: b(body, d + 1),
+            },
+            Tm::Pi { domain, body } => Tm::Pi {
+                domain: b(domain, d),
+                body: b(body, d + 1),
+            },
+            Tm::LetE { ty, value, body } => Tm::LetE {
+                ty: b(ty, d),
+                value: b(value, d),
+                body: b(body, d + 1),
+            },
+            Tm::Field { t, f } => Tm::Field {
+                t: b(t, d),
+                f: f.clone(),
+            },
+            Tm::SetField { t, f, v } => Tm::SetField {
+                t: b(t, d),
+                f: f.clone(),
+                v: b(v, d),
+            },
+            Tm::Record { s, values } => Tm::Record {
+                s: s.bind_names(names, d),
+                values: values.iter().map(|v| v.bind_names(names, d)).collect(),
+            },
+            Tm::Variant { s, v, values } => Tm::Variant {
+                s: s.bind_names(names, d),
+                v: v.clone(),
+                values: values.iter().map(|x| x.bind_names(names, d)).collect(),
+            },
+            Tm::IsBool { t, value } => Tm::IsBool {
+                t: b(t, d),
+                value: *value,
+            },
+            Tm::ShapeTy { s } => Tm::ShapeTy {
+                s: s.bind_names(names, d),
+            },
+            Tm::Cases { s, t, r, arms } => Tm::Cases {
+                s: s.bind_names(names, d),
+                t: b(t, d),
+                r: b(r, d),
+                arms: arms.iter().map(|a| a.bind_names(names, d)).collect(),
+            },
+            Tm::Model { t, r } => Tm::Model {
+                t: b(t, d),
+                r: b(r, d),
+            },
+            _ => self.clone(),
+        }
+    }
+
     pub fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
         match self {
             Tm::Var { x } => p(x),
@@ -563,6 +628,9 @@ impl Shape {
             Shape::Scalar { r#type } => Shape::Scalar {
                 r#type: Box::new(r#type.fill(fs)),
             },
+            Shape::Proof { prop } => Shape::Proof {
+                prop: Box::new(prop.fill(fs)),
+            },
             Shape::Record { name, fields } => Shape::Record {
                 name: name.clone(),
                 fields: fields
@@ -582,7 +650,7 @@ impl Shape {
 
     fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
         match self {
-            Shape::Scalar { r#type } => r#type.holes_into(out),
+            Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.holes_into(out),
             Shape::Record { fields, .. }
             | Shape::Enum {
                 variants: fields, ..
@@ -596,6 +664,9 @@ impl Shape {
         match self {
             Shape::Scalar { r#type } => Shape::Scalar {
                 r#type: Box::new(r#type.subst(s)),
+            },
+            Shape::Proof { prop } => Shape::Proof {
+                prop: Box::new(prop.subst(s)),
             },
             Shape::Record { name, fields } => Shape::Record {
                 name: name.clone(),
@@ -614,9 +685,37 @@ impl Shape {
         }
     }
 
+    /// [`Tm::bind_names`] in a shape: a record's field is under a binder
+    /// for each field before it.
+    pub fn bind_names(&self, names: &[(String, u32)], d: u32) -> Shape {
+        match self {
+            Shape::Scalar { r#type } => Shape::Scalar {
+                r#type: Box::new(r#type.bind_names(names, d)),
+            },
+            Shape::Proof { prop } => Shape::Proof {
+                prop: Box::new(prop.bind_names(names, d)),
+            },
+            Shape::Record { name, fields } => Shape::Record {
+                name: name.clone(),
+                fields: fields
+                    .iter()
+                    .enumerate()
+                    .map(|(j, (f, x))| (f.clone(), x.bind_names(names, d + j as u32)))
+                    .collect(),
+            },
+            Shape::Enum { name, variants } => Shape::Enum {
+                name: name.clone(),
+                variants: variants
+                    .iter()
+                    .map(|(v, x)| (v.clone(), x.bind_names(names, d)))
+                    .collect(),
+            },
+        }
+    }
+
     pub fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
         match self {
-            Shape::Scalar { r#type } => r#type.any_var(p),
+            Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_var(p),
             Shape::Record { fields, .. }
             | Shape::Enum {
                 variants: fields, ..
