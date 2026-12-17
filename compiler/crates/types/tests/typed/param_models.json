@@ -4,6 +4,7 @@
     "param_models::Span2"
   ],
   "file": 34,
+  "module": "param_models",
   "node": 444,
   "tys": [
     {
@@ -33,7 +34,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "param_models"
     }
   }
 }
@@ -45,6 +47,7 @@
     "param_models::Addable::add"
   ],
   "file": 34,
+  "module": "param_models",
   "node": 9,
   "tys": [],
   "terms": [],
@@ -74,6 +77,7 @@
     "std::logical::Model"
   ],
   "file": 34,
+  "module": "param_models",
   "node": 14,
   "tys": [
     {
@@ -157,6 +161,7 @@
     "std::logical::Model"
   ],
   "file": 34,
+  "module": "param_models",
   "node": 52,
   "tys": [
     {
@@ -313,6 +318,7 @@
     "param_models::same"
   ],
   "file": 34,
+  "module": "param_models",
   "node": 101,
   "tys": [
     {
@@ -414,6 +420,7 @@
     "std::logical::Model"
   ],
   "file": 34,
+  "module": "param_models",
   "node": 154,
   "tys": [
     {
@@ -570,6 +577,7 @@
     "param_models::le_refl"
   ],
   "file": 34,
+  "module": "param_models",
   "node": 219,
   "tys": [
     "nat",
@@ -667,6 +675,7 @@
     "param_models::le_refl"
   ],
   "file": 34,
+  "module": "param_models",
   "node": 254,
   "tys": [
     {
@@ -805,6 +814,7 @@
     "param_models::weaken"
   ],
   "file": 34,
+  "module": "param_models",
   "node": 294,
   "tys": [
     "prop",
@@ -959,6 +969,7 @@
     "param_models::weaken"
   ],
   "file": 34,
+  "module": "param_models",
   "node": 359,
   "tys": [
     {
@@ -1338,6 +1349,7 @@
     "std::logical::Model"
   ],
   "file": 34,
+  "module": "param_models",
   "node": 463,
   "tys": [
     {

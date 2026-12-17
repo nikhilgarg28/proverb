@@ -4,6 +4,7 @@
     "operand_names::inverse"
   ],
   "file": 34,
+  "module": "operand_names",
   "node": 1,
   "tys": [
     {
@@ -162,6 +163,7 @@
     "operand_names::and"
   ],
   "file": 34,
+  "module": "operand_names",
   "node": 51,
   "tys": [
     {
@@ -424,6 +426,7 @@
     "operand_names::inverse"
   ],
   "file": 34,
+  "module": "operand_names",
   "node": 107,
   "tys": [
     {
@@ -741,6 +744,7 @@
     "operand_names::ratio"
   ],
   "file": 34,
+  "module": "operand_names",
   "node": 183,
   "tys": [
     "nat",
@@ -877,6 +881,7 @@
     "operand_names::ratio"
   ],
   "file": 34,
+  "module": "operand_names",
   "node": 237,
   "tys": [
     "nat",
@@ -1103,6 +1108,7 @@
     "operand_names::ratio"
   ],
   "file": 34,
+  "module": "operand_names",
   "node": 313,
   "tys": [
     "nat",
@@ -1323,6 +1329,7 @@
     "operand_names::ratio"
   ],
   "file": 34,
+  "module": "operand_names",
   "node": 383,
   "tys": [
     "nat",
@@ -1554,6 +1561,7 @@
     "operand_names::get"
   ],
   "file": 34,
+  "module": "operand_names",
   "node": 453,
   "tys": [
     {
@@ -1689,6 +1697,7 @@
     "operand_names::pair"
   ],
   "file": 34,
+  "module": "operand_names",
   "node": 501,
   "tys": [
     {
@@ -1875,6 +1884,7 @@
     "operand_names::get"
   ],
   "file": 34,
+  "module": "operand_names",
   "node": 559,
   "tys": [
     {
@@ -2235,6 +2245,7 @@
     "operand_names::get"
   ],
   "file": 34,
+  "module": "operand_names",
   "node": 665,
   "tys": [
     {
@@ -2601,6 +2612,7 @@ no tree: node 815: a named branch whose condition reads a value that is not a pl
     "operand_names::slot"
   ],
   "file": 34,
+  "module": "operand_names",
   "node": 873,
   "tys": [
     {
@@ -2866,6 +2878,7 @@ no tree: node 815: a named branch whose condition reads a value that is not a pl
     "operand_names::mid"
   ],
   "file": 34,
+  "module": "operand_names",
   "node": 943,
   "tys": [
     {
@@ -3051,6 +3064,7 @@ no tree: node 815: a named branch whose condition reads a value that is not a pl
     "operand_names::mid"
   ],
   "file": 34,
+  "module": "operand_names",
   "node": 1001,
   "tys": [
     {

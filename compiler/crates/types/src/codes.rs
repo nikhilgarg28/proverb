@@ -75,6 +75,9 @@ pub const UNREACHABLE_STATEMENT: Code = Code(255);
 /// RFC 0080 `types.class.phantom`: `Phantom` derived for a type with a
 /// runtime part
 pub const PHANTOM_FIELD: Code = Code(264);
+/// RFC 0080 `fn.erase`: a function marked erased that the compiled program
+/// would need
+pub const NOT_ERASABLE: Code = Code(265);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -142,4 +145,5 @@ pub const ALL: &[Code] = &[
     TRAIT_VALUE_TYPE,
     UNREACHABLE_STATEMENT,
     PHANTOM_FIELD,
+    NOT_ERASABLE,
 ];
