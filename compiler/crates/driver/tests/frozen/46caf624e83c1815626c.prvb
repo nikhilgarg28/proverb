@@ -1,0 +1,23 @@
+#[derive(Copy)] struct Pair { a:u32, b:u32 }
+#[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }
+enum Split<T:?Discard> { Left(T), Right(T) }
+struct Payload { n:u32 }
+fn identity<T:?Discard>(x:T)->(r:T) gives(@(x === r)) { x }
+fn pair(x:Pair)->(r:Pair) gives(@((x) === (r))) {
+    Pair { a:x.a, b:x.b }
+}
+fn restore<T:Copy>(x:Maybe<T>)->(r:Maybe<T>) gives(@(x === r)) {
+    match x { Maybe::Nothing => Maybe::Nothing, Maybe::Value(n) => Maybe::Value(n) }
+}
+fn linear<T:?Discard>(x:Split<T>)->(r:Split<T>) gives(@(x === r)) {
+    loop { return match x { Split::Left(n) => Split::Left(n), Split::Right(n) => Split::Right(n) }; }
+}
+impl Pair {
+    fn identical(&self)->(r:u32) gives(@(self === self), @(r === self.a)) { self.a }
+}
+fn main()->u32 {
+    let p=identity<Payload>(Payload { n:42 });
+    let p=match linear<Payload>(Split::Right(p)) { Split::Left(p)=>p, Split::Right(p)=>p };
+    let q=pair(Pair { a:p.n,b:17 });
+    match restore<Pair>(Maybe::Value(q)) { Maybe::Nothing=>0, Maybe::Value(q)=>q.identical() }
+}
