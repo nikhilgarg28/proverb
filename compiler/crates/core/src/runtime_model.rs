@@ -208,6 +208,197 @@ pub fn project_at(fields: &[Term], families: &[Term], value: Term, index: usize)
     ))
 }
 
+/// `term` with each free variable mapped by `f(index, depth)`, `depth` the
+/// binders entered inside `term`.
+pub(crate) fn map_bound(
+    term: &Term,
+    depth: u32,
+    f: &dyn Fn(u32, u32) -> Result<Term>,
+) -> Result<Term> {
+    Ok(match term {
+        Term::Bound { index } if *index >= depth => f(*index, depth)?,
+        Term::App { r#fn, arg } => app(map_bound(r#fn, depth, f)?, map_bound(arg, depth, f)?),
+        Term::Lam { domain, body } => {
+            lam(map_bound(domain, depth, f)?, map_bound(body, depth + 1, f)?)
+        }
+        Term::Pi { domain, body } => {
+            pi(map_bound(domain, depth, f)?, map_bound(body, depth + 1, f)?)
+        }
+        Term::LetE {
+            r#type,
+            value,
+            body,
+        } => Term::LetE {
+            r#type: Box::new(map_bound(r#type, depth, f)?),
+            value: Box::new(map_bound(value, depth, f)?),
+            body: Box::new(map_bound(body, depth + 1, f)?),
+        },
+        _ => term.clone(),
+    })
+}
+
+/// `term` with the variable `j` binders out replaced by `value`, written
+/// outside the term, and the variables beyond it moved one binder in.
+fn instantiate_at(j: u32, value: &Term, term: &Term) -> Result<Term> {
+    map_bound(term, 0, &|i, d| {
+        Ok(match (i - d).cmp(&j) {
+            std::cmp::Ordering::Less => Term::Bound { index: i },
+            std::cmp::Ordering::Equal => shift(value, d + j, 0)?,
+            std::cmp::Ordering::Greater => Term::Bound { index: i - 1 },
+        })
+    })
+}
+
+// A record's snapshot type is a dependent product: each field's type is
+// written under the binders of the fields before it, and is in `Sort u`,
+// `u` being 0 for a proof field and 1 otherwise. A product whose types
+// mention no earlier field and are all in `Type` is the one
+// `product_type` builds.
+
+/// The fields after the first, with the first's binder replaced by
+/// `value`: the `j`th of them is under `j + 1` binders.
+fn telescope_rest(rest: &[(Term, u32)], value: &Term) -> Result<Vec<(Term, u32)>> {
+    rest.iter()
+        .enumerate()
+        .map(|(j, (t, u))| Ok((instantiate_at(j as u32, value, t)?, *u)))
+        .collect()
+}
+
+pub fn telescope_type(fields: &[(Term, u32)], tail: &Term) -> Result<Term> {
+    let Some(((first, u), rest)) = fields.split_first() else {
+        return Ok(tail.clone());
+    };
+    Ok(apps(
+        c("PSigma", &[*u, 1]),
+        [
+            first.clone(),
+            lam(first.clone(), telescope_type(rest, &shift(tail, 1, 0)?)?),
+        ],
+    ))
+}
+
+pub fn telescope_value(
+    fields: &[(Term, u32)],
+    tail_type: &Term,
+    values: &[Term],
+    tail: Term,
+) -> Result<Term> {
+    match (fields.split_first(), values.split_first()) {
+        (None, None) => Ok(tail),
+        (Some(((first, u), rest)), Some((value, values))) => {
+            let family = lam(
+                first.clone(),
+                telescope_type(rest, &shift(tail_type, 1, 0)?)?,
+            );
+            let more = telescope_value(&telescope_rest(rest, value)?, tail_type, values, tail)?;
+            Ok(apps(
+                c("PSigma.mk", &[*u, 1]),
+                [first.clone(), family, value.clone(), more],
+            ))
+        }
+        _ => Err("runtime model: wrong constructor field arity".into()),
+    }
+}
+
+pub fn telescope_project(
+    fields: &[(Term, u32)],
+    tail: &Term,
+    value: Term,
+    index: usize,
+) -> Result<Term> {
+    let Some(((first, u), rest)) = fields.split_first() else {
+        return Err("runtime model: unknown field".into());
+    };
+    let family = lam(first.clone(), telescope_type(rest, &shift(tail, 1, 0)?)?);
+    let args = |v: Term| [first.clone(), family.clone(), v];
+    let fst = apps(c("PSigma.fst", &[*u, 1]), args(value.clone()));
+    if index == 0 {
+        return Ok(fst);
+    }
+    let snd = apps(c("PSigma.snd", &[*u, 1]), args(value));
+    telescope_project(&telescope_rest(rest, &fst)?, tail, snd, index - 1)
+}
+
+pub struct StructShape {
+    pub origin: ModelOrigin,
+    pub fields: Vec<(String, Ty)>,
+    snapshot_complete: bool,
+}
+pub struct EnumShape {
+    pub origin: ModelOrigin,
+    pub variants: Vec<(String, Vec<Ty>)>,
+    snapshot_complete: bool,
+}
+fn enum_shape(program: &Program, ty: &Ty) -> Result<(EnumShape, Vec<Ty>)> {
+    match ty {
+        Ty::Named(name) => {
+            let declaration = program
+                .enums
+                .iter()
+                .find(|d| &d.name == name)
+                .ok_or("runtime model: unknown enum")?;
+            Ok((
+                EnumShape {
+                    origin: declaration
+                        .model_origin
+                        .clone()
+                        .unwrap_or_else(|| ModelOrigin {
+                            name: name.clone(),
+                            arguments: vec![],
+                        }),
+                    variants: declaration.variants.clone(),
+                    snapshot_complete: declaration.model_origin.is_none(),
+                },
+                vec![],
+            ))
+        }
+        Ty::Apply(name, arguments, indices) if indices.is_empty() => {
+            let declaration = program
+                .generics
+                .enums
+                .iter()
+                .find(|d| &d.definition.name == name)
+                .ok_or("runtime model: this enum is not represented")?;
+            if !declaration.indices.is_empty()
+                || declaration.parameters.len() != arguments.len()
+                || declaration.definition.model_origin.is_some()
+            {
+                return Err("runtime model: indexed or malformed enum application".into());
+            }
+            let substitution = Substitution {
+                types: declaration
+                    .parameters
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .zip(arguments.iter().cloned())
+                    .collect(),
+                ..Default::default()
+            };
+            Ok((
+                EnumShape {
+                    origin: ModelOrigin {
+                        name: name.clone(),
+                        arguments: vec![],
+                    },
+                    variants: declaration
+                        .definition
+                        .variants
+                        .iter()
+                        .map(|(name, fields)| {
+                            (
+                                name.clone(),
+                                fields.iter().map(|t| substitution.ty(t)).collect(),
+                            )
+                        })
+                        .collect(),
+                    snapshot_complete: true,
+                },
+                arguments.clone(),
+            ))
+        }
+        _ => Err("runtime model: this enum type is not represented".into()),
+    }
+}
 fn enum_family(first: &Term, rest: &Term) -> Result<Term> {
     Ok(lam(
         c("Bool", &[]),

@@ -2212,6 +2212,16 @@ def dependentWrite (name f : String) (expect : String) : TraitCase :=
       (.call { callee := .fn "flip" } [.mut (.field (loc "h") f)] [] [] [])
       (.ret (.const (.bool true)) [])), expect }
 
+/-- `struct Holder { x: bool, check: <prop of x> }` with `check` a proof
+field, so its snapshot is a dependent product: `fn read(h: Holder) -> (bool;
+pf: <claim>) { return true [h.check] }` reads the proof through the snapshot. -/
+def proofFieldRead (name : String) (prop claim : KTm) (expect : String) : TraitCase :=
+  let holder : Ty := .named "Holder" [] []
+  { name, structs := [{name := "Holder", fields := [("x", .bool),
+      ("check", .logical (.ty prop))], plain := true, proofs := ["check"]}],
+    sig := { params := [("h", .val, holder)], ret := .owned .bool, gives := [("pf", .ty claim)] },
+    body := .ret (.const (.bool true)) [.term (.field (v "h") "check")], expect }
+
 /-- The declared stake reduces to true. Packing should agree with putting
 the deed into a permission local, including rejection of a different stake. -/
 def packDeed (name : String) (stake : KTm) (expect : String) : TraitCase :=
@@ -2260,6 +2270,12 @@ def clearCases : List TraitCase :=
     dependentInit "proof of another sibling value" true false false "core.check.construct",
     dependentInit "proof before its sibling is initialized" false true false "core.check.construct",
     dependentInit "sibling changed after its proof" true true true "core.check.pack",
+    proofFieldRead "a proof field read through the snapshot"
+      (eq boolTy (v "x") (v "x")) (eq boolTy (.field (v "h") "x") (.field (v "h") "x")) "ok",
+    proofFieldRead "a proof field naming an earlier field"
+      (eq boolTy (v "x") (c "Bool.true")) (eq boolTy (.field (v "h") "x") (c "Bool.true")) "ok",
+    proofFieldRead "a proof field claimed at another proposition"
+      (eq boolTy (v "x") (c "Bool.true")) (eq boolTy (.field (v "h") "x") (c "Bool.false")) "core.check.join",
     dependentWrite "a call writes a field no sibling mentions" "y" "ok",
     dependentWrite "a call writes a field a sibling's type mentions" "x" "core.check.call.part",
     logicalInit "construct a logical field" (.logical (.ty boolTy)) (c "Bool.true") "ok",
