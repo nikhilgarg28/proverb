@@ -216,6 +216,14 @@ pub enum Kind {
     /// `Right<7>`. Two are the same argument when they are the same
     /// number.
     Numeral(u64),
+    /// In a function's signature, its `i`th parameter written as a
+    /// logical type argument (`types.param.index`): `deed: &Deed<C, at,
+    /// value>` after `at: Asset<C>, value: C`. A call replaces it by its
+    /// argument, a body by the parameter's local.
+    ValueParam(u32),
+    /// In a body, a logical local written as a logical type argument, by
+    /// its declaration (`types.param.index`).
+    LocalTerm(u32),
     /// The logical natural numbers (`types.logical`).
     Nat,
     /// The logical integers; written `Int`.
@@ -588,6 +596,50 @@ pub trait Store {
     fn unit(&mut self) -> Ty {
         let l = self.mk_list(&[]);
         self.mk(Kind::Tuple(l))
+    }
+
+    /// Replace each `ValueParam(i)` by `values[i]` (`types.param.index`).
+    fn subst_values(&mut self, ty: Ty, values: &[Ty]) -> Ty {
+        if values.is_empty() {
+            return ty;
+        }
+        let each = |s: &mut Self, l: List| {
+            let parts: Vec<Ty> = (0..s.len(l))
+                .map(|i| {
+                    let t = s.at(l, i);
+                    s.subst_values(t, values)
+                })
+                .collect();
+            s.mk_list(&parts)
+        };
+        match self.kind(ty) {
+            Kind::ValueParam(i) => values.get(i as usize).copied().unwrap_or(ty),
+            Kind::Tuple(l) => {
+                let l = each(self, l);
+                self.mk(Kind::Tuple(l))
+            }
+            Kind::Array(e, n) => {
+                let e = self.subst_values(e, values);
+                self.mk(Kind::Array(e, n))
+            }
+            Kind::Slice(e) => {
+                let e = self.subst_values(e, values);
+                self.mk(Kind::Slice(e))
+            }
+            Kind::Lent(t, m) => {
+                let t = self.subst_values(t, values);
+                self.mk(Kind::Lent(t, m))
+            }
+            Kind::Adt(id, l) => {
+                let l = each(self, l);
+                self.mk(Kind::Adt(id, l))
+            }
+            Kind::Std(st, l) => {
+                let l = each(self, l);
+                self.mk(Kind::Std(st, l))
+            }
+            _ => ty,
+        }
     }
 
     /// Replace `Param(i)` by `args[i]`.
