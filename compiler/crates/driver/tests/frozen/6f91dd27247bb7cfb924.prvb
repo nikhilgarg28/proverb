@@ -1,0 +1,22 @@
+logic fn key(n: Nat) -> Nat { n }
+
+fn replace(n: &mut u32) -> (r: u32) gives(@(key(final(n)) === key(42))) {
+    match &mut n { slot => { slot = 42u32; } };
+    n
+}
+
+fn read(n: &u32) -> (r: u32) gives(@(key(r) === key(n))) { match &n { slot => slot } }
+
+fn through_break(mut n: u32) -> u32 {
+    loop { match &mut n { slot => { slot = 42u32; break; } } }
+    n
+}
+fn through_return(mut n: u32) -> u32 {
+    match &mut n { slot => { slot = 42u32; return slot; } }
+}
+
+fn main() -> u32 {
+    let mut n = 7u32;
+    replace(&mut n);
+    if through_break(0) == 42u32 && through_return(0) == 42u32 { read(&n) } else { 0u32 }
+}

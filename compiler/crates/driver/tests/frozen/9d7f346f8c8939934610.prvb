@@ -1,0 +1,15 @@
+enum Slot<T> { Empty, Full(T) }
+fn put<T>(p: &mut Slot<T>, next: T) -> (out: &mut T)
+    gives(@(out === next), @(final(p) === Slot<T>::Full(final(out)))) {
+    p = Slot::Full(next);
+    match &mut p { Slot::Full(v) => v, Slot::Empty => unreachable(_) }
+}
+fn main() -> u32 {
+    let mut p: Slot<u32> = Slot::Empty;
+    {
+        let v = &mut put(&mut p, 7u32);
+        prove(v === 7);
+        v = 42u32;
+    }
+    match { p } { Slot::Full(x) => x, Slot::Empty => 0 }
+}

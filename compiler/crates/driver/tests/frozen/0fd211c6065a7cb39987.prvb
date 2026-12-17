@@ -1,0 +1,54 @@
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+enum Admission<T: ?Discard> { Single(T), Other(T) }
+enum Batch<T: ?Discard> { Item(Admission<T>) }
+
+fn inspect(t: &Ticket) -> u32 { t.seat }
+
+fn view(b: &Batch<Ticket>, expected: u32) -> u32 {
+    match &b {
+        Batch::Item(Admission::Single(t)) if inspect(&t) == expected => t.seat,
+        Batch::Item(Admission::Single(next)) => inspect(&next),
+        Batch::Item(Admission::Other(t)) => t.seat,
+    }
+}
+
+trait ReadSeat { fn read(&self) -> u32; }
+impl ReadSeat for Ticket { fn read(&self) -> u32 { self.seat } }
+impl ReadSeat for u32 { fn read(&self) -> u32 { self } }
+
+struct Wide { padding: u64, seat: u32 }
+impl ReadSeat for Wide { fn read(&self) -> u32 { self.seat } }
+struct Pass {}
+impl ReadSeat for Pass { fn read(&self) -> u32 { 3 } }
+
+fn read_batch<T: ?Discard + ReadSeat>(b: &Batch<T>) -> u32 {
+    match &b {
+        Batch::Item(Admission::Single(t)) => t.read(),
+        Batch::Item(Admission::Other(t)) => t.read(),
+    }
+}
+
+fn redeem(b: Batch<Ticket>) -> u32 {
+    match { b } {
+        Batch::Item(Admission::Single(t)) => {
+            let Ticket { seat } = t;
+            seat
+        },
+        Batch::Item(Admission::Other(t)) => { let Ticket { seat } = t; seat },
+    }
+}
+
+fn main() -> u32 {
+    let b = Batch::Item(Admission::Single(Ticket { seat: 42 }));
+    let a = view(&b, 7);
+    let c = view(&b, 42);
+    let generic = read_batch(&b);
+    let numbers = Batch::Item(Admission::Other(7u32));
+    let alternate = read_batch(&numbers);
+    let wide = Batch::Item(Admission::Single(Wide { padding: 900u64, seat: 17 }));
+    let empty = Batch::Item(Admission::Other(Pass {}));
+    let distinct = read_batch(&wide) == 17 && read_batch(&empty) == 3;
+    let d = redeem(b);
+    if a == 42 && c == 42 && generic == 42 && alternate == 7 && distinct && d == 42 { d } else { 0 }
+}

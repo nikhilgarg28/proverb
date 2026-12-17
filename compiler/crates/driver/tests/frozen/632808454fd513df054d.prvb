@@ -1,0 +1,27 @@
+enum Packet<T> { Empty, Read(T), Write(T) }
+
+logic fn is_write(packet: Snap<Packet<u8>>) -> bool {
+    match packet {
+        Packet::Write(_) => true,
+        _ => false,
+    }
+}
+
+fn snapshot(packet: &Packet<u8>) needs(@(match packet {
+    Packet::Empty => true === true,
+    Packet::Read(byte) => byte <= 255,
+    Packet::Write(byte) => byte <= 255,
+})) {
+    let saved = snap!(packet);
+    prove(is_write(saved) === is_write(saved));
+}
+
+fn main() -> (r: u32) gives(@(r === 42)) {
+    let read = Packet::Read(255u8);
+    let write = Packet::Write(42u8);
+    let empty: Packet<u8> = Packet::Empty;
+    snapshot(&read);
+    snapshot(&write);
+    snapshot(&empty);
+    42
+}
