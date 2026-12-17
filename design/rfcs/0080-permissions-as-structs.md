@@ -51,10 +51,20 @@ pub struct Alive<k: Lifetime> { _seal: () }           // private field: only std
 pub struct Deed<C: Charter, asset: Asset<C>, stake: C> { _seal: () }
 
 #[derive(Phantom, !Discard)]
-pub struct PointsTo<T, p: Ptr<T>, frac: Frac> { value: Snap<T>, deed: Deed<Heap, cell_asset(p), cell(p, frac, value)> }
+pub struct PointsTo<T, p: Ptr<T>, frac: Frac> {
+    value: Snap<T>,
+    a: Asset<Heap>, at: @(a === cell_asset(p)),
+    s: Heap,        st: @(s === cell(p, frac, value)),
+    deed: Deed<Heap, a, s>,
+}
 
 #[derive(Phantom)]
-pub struct Budget<pool: PoolId> { left: Nat, deed: Deed<Credits, pool.asset, share(left)> }
+pub struct Budget<pool: PoolId> {
+    left: Nat,
+    a: Asset<Credits>, at: @(a === pool.asset),
+    s: Credits,        st: @(s === share(left)),
+    deed: Deed<Credits, a, s>,
+}
 
 fn get(self) -> (x: T) needs(&Alive<k>) gives(@(x === self))                 // unchanged
 fn spend(pool: &Pool, k: u32, b: &mut Budget<pool.id>) needs(@(b.left >= k))  // Budget is not Fungible
@@ -129,6 +139,8 @@ accepted with the RFC as a whole.
 | D17 | Erased functions keep the attribute `#[attr(Erase)]`, opt-in and verified |
 | D18 | The marker trait is `Phantom`; since the D3 revision it is independent of `Fungible` |
 | D19 | The defining modules are trusted for now; forging filed for later |
+| D20 | Type indices stay variables (`types.param.logical`): an index that would be an expression is bound as a logical parameter or field with an equality proof; only that rule's "opaque type only" clause is lifted, so `Deed<C, asset, stake: C>` is allowed (Nikhil 2026-12-17 17:01Z) |
+| D21 | No partial type-argument lists: the deed functions are called as `Deed::create(..)`, `Deed::split(d, ..)`, all arguments inferred as for `Vec::new()`; where inference cannot fix them, all are written (Nikhil 2026-12-17 17:02Z) |
 
 ## Rules
 
@@ -147,6 +159,7 @@ rejected by it alone.
 | `fn.contract.entries` | `litmus/perm-struct/entry-fungible.accept.prvb`, `litmus/perm-struct/entry-runtime-fungible.accept.prvb`, `litmus/perm-struct/entry-runtime-type.reject.prvb` |
 | `fn.erase` | `litmus/perm-struct/erase-ghost-split.accept.prvb`, `litmus/perm-struct/erase-runtime-parameter.reject.prvb` |
 | `types.remains` | `litmus/perm-struct/remains-discardable.accept.prvb`, `litmus/perm-struct/remains-linear-dropped.reject.prvb` |
+| `types.param.index` | `litmus/perm-struct/index-bound-with-proof.accept.prvb`, `litmus/perm-struct/index-expression.reject.prvb` |
 | `elab.join` | `litmus/perm-record/match-arms-outer-permissions-variant-2.reject.prvb`, `litmus/perm-record/match-arms-outer-permissions.accept.prvb`, `litmus/perm-record/owned-permissions-loop-backedges-variant-2.reject.prvb`, `litmus/perm-record/owned-permissions-loop-backedges-variant-3.reject.prvb`, `litmus/perm-record/owned-permissions-loop-backedges.accept.prvb`, `litmus/perm-record/owned-permissions-reaching-arms-variant-2.reject.prvb`, `litmus/perm-record/owned-permissions-reaching-arms.accept.prvb`, `litmus/perm-record/short-circuit-permission-change.reject.prvb` |
 | `fn.accessor` | `litmus/fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb`, `litmus/fn-accessor/shared-accessors-generic-records.accept.prvb` |
 | `fn.accessor.yield` | `litmus/fn-accessor/generic-accessor-projections-variant-2.accept.prvb`, `litmus/fn-accessor/generic-accessor-projections-variant-3.accept.prvb`, `litmus/fn-accessor/generic-accessor-projections-variant-4.accept.prvb`, `litmus/fn-accessor/generic-accessor-projections.accept.prvb` |

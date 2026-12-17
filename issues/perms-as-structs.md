@@ -51,7 +51,9 @@ pub struct Deed<C: Charter, asset: Asset<C>, stake: C> { _seal: () }
 #[derive(Phantom, !Discard)]
 pub struct PointsTo<T, p: Ptr<T>, frac: Frac> {   // fields private
     value: Snap<T>,                              // logical field: the state
-    deed: Deed<Heap, cell_asset(p), cell(p, frac, value)>,
+    a: Asset<Heap>, at: @(a === cell_asset(p)),
+    s: Heap,        st: @(s === cell(p, frac, value)),
+    deed: Deed<Heap, a, s>,
 }
 
 #[derive(Phantom)]
@@ -385,3 +387,6 @@ Nikhil accepted the design as RFC 0080 (`design/rfcs/0080-permissions-as-structs
 
 ### 2026-12-16 16:21Z, D3 revised
 Nikhil revised D3: `Fungible` means only that coexisting values are equal and no longer implies `Phantom`; `needs`/`gives` entries are appended to the parameter and result lists as ordinary ones and erased by type.
+
+### 2026-12-17, amendments from the M1 corpus conversion
+D20 (indices stay variables, bound with equality proofs; `types.param.logical` loses only its opaque-type clause) and D21 (no partial type-argument lists; `Deed::create(..)` fully inferred), decided by Nikhil 17:01Z and 17:02Z.
