@@ -221,6 +221,30 @@ impl This {
             .filter(|&j| self.locals[j] != p)
             .collect()
     }
+
+    /// Whether the type of one of the binders `g`, or the result's,
+    /// mentions binder `p`.
+    fn depends_on(&self, p: t::LocalId, g: &[usize]) -> bool {
+        let Some(at) = self.locals.iter().position(|x| *x == p) else {
+            return true;
+        };
+        g.iter()
+            .filter(|&&j| j > at)
+            .any(|&j| mentions(&self.domains[j], (j - 1 - at) as u32))
+            || mentions(&self.ret, (self.locals.len() - 1 - at) as u32)
+    }
+}
+
+/// Whether de Bruijn index `i` occurs free in `t`.
+fn mentions(t: &c::TmTree, i: u32) -> bool {
+    let hit = std::cell::Cell::new(false);
+    super::holes::map_free(t, 0, &|j, d| {
+        if j == i {
+            hit.set(true);
+        }
+        c::TmTree::Bound { i: j + d }
+    });
+    hit.get()
 }
 
 /// `t`, a term over the first `n` binders of a [`This`], with binder `j`
@@ -939,6 +963,9 @@ impl Types<'_> {
         let whole = t_::apps(t_::c(path, &[]), args.clone());
         // A `match` that proves: its proposition is the one due where it
         // stands, at each arm's constructor (`logic.match.refine`).
+        // A `match` with no arms is typed `!`: its value is the one due
+        // where it stands (`ops.match.exhaustive`).
+        let never = matches!(self.d.ty(e.ty), t::Ty::Never);
         let result = match (proves, goal) {
             (true, Some(g)) => g,
             (true, None) => {
@@ -947,6 +974,7 @@ impl Types<'_> {
                     "a proof by `match` whose proposition is not known here",
                 );
             }
+            (false, Some(g)) if never => g,
             (false, _) => self.logical_type(e.node, e.ty)?,
         };
         // A match on a parameter of the fn being defined, at its result
@@ -957,10 +985,18 @@ impl Types<'_> {
         };
         // Its motive takes the other parameters and the `needs` proofs
         // when there are any, so a recursive call may pass other arguments.
+        // Only a recursive type, or a binder or result whose type mentions
+        // the parameter, needs the generalized motive; otherwise it is
+        // plain, so the fn unfolds to the match as written.
+        let recursive = adt
+            .ctors
+            .iter()
+            .any(|(_, fields)| fields.iter().any(|(_, ty)| *ty == whole_decl));
         let general = match (on_param, &s.this) {
             (Some(p), Some(this)) => {
                 let g = this.generalized(this.params[p]);
-                (!g.is_empty()).then_some((p, g))
+                (!g.is_empty() && (recursive || this.depends_on(this.params[p], &g)))
+                    .then_some((p, g))
             }
             _ => None,
         };
@@ -1288,8 +1324,13 @@ impl Types<'_> {
                 }
             }
         }
-        // a proof's motive is into `Prop`
-        let level = if proves { 0 } else { 1 };
+        // a proof's motive is into `Prop`, as is that of a `match` with no
+        // arms where a proof is due
+        let level = if proves || (never && !s.goal_is_type) {
+            0
+        } else {
+            1
+        };
         Ok(t_::apps(
             t_::c(&format!("{path}.rec"), &[level]),
             args.into_iter()
