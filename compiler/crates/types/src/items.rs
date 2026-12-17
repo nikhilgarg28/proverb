@@ -269,9 +269,8 @@ pub struct FnSig {
     pub logic: bool,
     pub permission_step: bool,
     /// A permission step only because it borrows a record holding a
-    /// permission. The chapter 13 path reads a borrowed record as its
-    /// snapshot, which lends no permission, so there it is a logic fn
-    /// (`fn.erase`). The legacy path still lowers it as a step.
+    /// permission. Elaboration reads a borrowed record as its snapshot,
+    /// which lends no permission, so it is a logic fn (`fn.erase`).
     pub snapshot_step: bool,
     pub owner: Option<ImplId>,
     pub self_ty: Option<Ty>,

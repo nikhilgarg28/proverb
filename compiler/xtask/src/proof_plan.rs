@@ -255,44 +255,10 @@ pub fn compare(root: &Path, count: usize) -> bool {
         );
         let mut input = child.0.stdin.take().unwrap();
         let mut output = BufReader::new(child.0.stdout.take().unwrap());
-        let mut requests = (0..count).map(generated).collect::<Vec<_>>();
-        let mut expectations = (0..count)
+        let requests = (0..count).map(generated).collect::<Vec<_>>();
+        let expectations = (0..count)
             .map(|i| !i.is_multiple_of(11))
             .collect::<Vec<_>>();
-        for source in [
-            include_str!("../../crates/elab/tests/generic-proof-sequence.prvb"),
-            include_str!("../../crates/elab/tests/generic-unfold-equations.prvb"),
-            include_str!("../../crates/elab/tests/generic-struct-models.prvb"),
-            include_str!("../../crates/elab/tests/generic-record-edit.prvb"),
-            include_str!("../../crates/elab/tests/exclusive-field-model.prvb"),
-            include_str!("../../crates/elab/tests/shared-permission-tuples.prvb"),
-            include_str!("../../crates/elab/tests/shared-match-field.prvb"),
-            include_str!("../../crates/elab/tests/generic-enum-models.prvb"),
-        ] {
-            let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-            let checked = proverb_types::check_with_locals(&resolved, 1);
-            let elab = proverb_elab::elaborate(&resolved, &checked, 1);
-            if resolved.errors() != 0 || checked.errors() != 0 || !elab.diags.is_empty() {
-                return Err("source plan fixture did not elaborate".into());
-            }
-            for g in &elab.program.generics.functions {
-                let f = &g.definition;
-                let Some(Stmt::Block(code)) = &f.body else {
-                    continue;
-                };
-                if f.typed_postcondition.is_none() {
-                    continue;
-                }
-                requests.push(json!({"program":elab.program,"function":f,"parameters":g.parameters,"bounds":g.bounds,"boundaries":(0..code.len()).collect::<Vec<_>>()}));
-                expectations.push(!code.iter().any(|s| {
-                    matches!(
-                        s,
-                        Stmt::Block(_) | Stmt::Ite(..) | Stmt::CaseE(..) | Stmt::Loop(..)
-                    )
-                }));
-            }
-        }
         let mut accepted = 0;
         for (i, request) in requests.iter().enumerate() {
             writeln!(input, "{request}").map_err(|e| e.to_string())?;

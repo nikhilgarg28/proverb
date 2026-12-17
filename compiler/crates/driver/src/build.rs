@@ -238,7 +238,7 @@ pub(crate) fn finish_chapter13_check(
 }
 
 /// Build from a chapter 13 program: the chapter 13 checker, erasure, then
-/// the same backends as the old path.
+/// a backend.
 fn build(
     input: &mut Chapter13,
     loaded: &Metadata,
