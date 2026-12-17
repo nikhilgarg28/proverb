@@ -2681,4 +2681,125 @@ theorem qx_list {e : Nat} (he : e < X.N) {k h n : Nat} (hs : stAt X A scr val e 
 
 end QXFacts
 
+/-! ### The free: nobody writes the freed node to the head after its pop -/
+
+section Free
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+  (G : TG X A scr val rf mo sc pl)
+include G
+
+omit G in
+theorem recl_owns {s : Ctl} {t j k x : Nat} {y : St} (hh : HI X A rf s t j y) (hr : Recl k x s) :
+    y x X.N 0 ≠ U.none := by
+  rcases hr with rfl | rfl | ⟨u, rfl⟩ | rfl
+  · simp only [HI, ite_true] at hh; exact hh.2.2.2.2
+  · exact hh.2.2.2
+  · exact hh.2.2.2
+  · exact hh.2.2.2
+
+omit G in
+theorem recl_not_PC {k x k' a h : Nat} (hr : Recl k x (.PC k' a h)) : False := by
+  rcases hr with h1 | h1 | ⟨u, h1⟩ | h1 <;> cases h1
+
+omit G in
+theorem recl_not_QX {k x k' h n : Nat} (hr : Recl k x (.QX k' h n)) : False := by
+  rcases hr with h1 | h1 | ⟨u, h1⟩ | h1 <;> cases h1
+
+/-- A head write of `x` that is at or after (in modification order) the
+    pop of `x` that a free follows cannot happen before the free: the
+    freeing thread owned `x` from that pop to the free, and the write
+    needed `x` too. -/
+theorem no_rewrite {c k x ip n : Nat} (hcN : c < X.N) (hx1 : 1 ≤ x)
+    (hg : ∀ e, X.hb e c → Good X A scr val rf e)
+    (hip : ip < X.ix c) (hqx : ctl X A scr val (X.th c) ip = .QX k x n)
+    (hpv : val (X.id (X.th c) ip) = x)
+    (hrec : ∀ i', ip < i' → i' ≤ X.ix c → Recl k x (ctl X A scr val (X.th c) i'))
+    {w0 : Nat} (hw0N : w0 < X.N) (hw0c : X.hb w0 c)
+    (hwr : (∃ k' a h', stAt X A scr val w0 = .PC k' a h' ∧ val w0 = h' ∧ a = x) ∨
+      (∃ k' h' n', stAt X A scr val w0 = .QX k' h' n' ∧ val w0 = h' ∧ n' = x))
+    (hpw : w0 = X.id (X.th c) ip ∨ mo (X.id (X.th c) ip) w0) : False := by
+  have hX := G.hX
+  have hT := hX.th_lt c hcN
+  have hl : ip < X.len (X.th c) := by have := hX.ix_lt c hcN; omega
+  have pN := hX.id_lt _ _ hT hl
+  have pth := hX.th_id _ _ hT hl
+  have pix := hX.ix_id _ _ hT hl
+  have pst : stAt X A scr val (X.id (X.th c) ip) = .QX k x n := by
+    unfold stAt; rw [pth, pix]; exact hqx
+  have hpc : X.hb (X.id (X.th c) ip) c :=
+    Relation.TransGen.single ⟨pN, hcN, Or.inl ⟨pth, by rw [pix]; exact hip⟩⟩
+  have hgp : ∀ e', X.hb e' (X.id (X.th c) ip) → Good X A scr val rf e' :=
+    fun e' h' => hg e' (Relation.TransGen.trans h' hpc)
+  have hgw : ∀ e', X.hb e' w0 → Good X A scr val rf e' :=
+    fun e' h' => hg e' (Relation.TransGen.trans h' hw0c)
+  rcases hpw with rfl | hmo
+  · -- the pop itself wrote `x`: its next node would be itself
+    rcases hwr with ⟨k', a, h', hs', _, _⟩ | ⟨k', h', n', hs', hv', hn'⟩
+    · rw [pst] at hs'; cases hs'
+    · rw [pst] at hs'; cases hs'
+      obtain ⟨r1, r2, r3⟩ := ready_of G pN hgp
+      obtain ⟨_, _, hne, _⟩ := qx_list G pN pst hpv r1 r2 r3
+      exact hne hn'
+  · -- a later head write of `x` happens after the pop
+    have hrd : isRd (stAt X A scr val w0) = true := by
+      rcases hwr with ⟨k', a, h', hs', _⟩ | ⟨k', h', n', hs', _⟩ <;> rw [hs'] <;> rfl
+    have hwr' : isWr (stAt X A scr val w0) (val w0) = true := by
+      rcases hwr with ⟨k', a, h', hs', hv', _⟩ | ⟨k', h', n', hs', hv', _⟩ <;> rw [hs'] <;> simp [isWr, hv']
+    have hpw0 := rmw_hb G _ w0 rfl hw0N hrd hwr' _ hmo
+    obtain ⟨C0, hC, cin, fr, _⟩ := below_cut X hX w0 w0 hw0N hw0N
+    have fe := fr (hb_irrefl hX w0)
+    have hgC : ∀ e, inCut X C0 e → Good X A scr val rf e := fun e he =>
+      hgw e (by rcases ((cin e he.1).mp he).2 with h | h <;> exact h)
+    have V := cut_valid hX (flow_wf G) _ C0 rfl hC (fun e he => (hgC e he).1.1)
+    -- the freeing thread is between its pop and its free
+    have pin : X.ix (X.id (X.th c) ip) < C0 (X.th c) := by
+      have := ((cin _ pN).mpr ⟨pN, Or.inl hpw0⟩).2; rw [pth] at this; exact this
+    rw [pix] at pin
+    have cout : C0 (X.th c) ≤ X.ix c := by
+      apply Nat.le_of_not_lt; intro h'
+      have : inCut X C0 c := ⟨hcN, h'⟩
+      rcases ((cin c hcN).mp this).2 with h | h <;>
+        exact hb_irrefl hX c (Relation.TransGen.trans h hw0c)
+    have hrT := hrec _ pin cout
+    have own := recl_owns (hold_HI G hC hgC hT) hrT
+    have thne : X.th w0 ≠ X.th c := by
+      intro h'
+      have : stAt X A scr val w0 = ctl X A scr val (X.th c) (C0 (X.th c)) := by
+        unfold stAt; rw [h']; rw [h'] at fe; rw [fe]
+      rw [this] at hrd
+      rcases hwr with ⟨k', a, h'', hs', _⟩ | ⟨k', h'', n', hs', _⟩
+      · rw [show stAt X A scr val w0 = ctl X A scr val (X.th c) (C0 (X.th c)) from this] at hs'
+        rw [hs'] at hrT; exact recl_not_PC hrT
+      · rw [show stAt X A scr val w0 = ctl X A scr val (X.th c) (C0 (X.th c)) from this] at hs'
+        rw [hs'] at hrT; exact recl_not_QX hrT
+    have hold0 : hold X (flow X A scr val rf) C0 (X.th w0) = Flow.pre X (flow X A scr val rf) w0 := by
+      simp only [hold, Flow.pre, fe]
+    obtain ⟨r1, r2, r3⟩ := ready_of G hw0N hgw
+    rcases hwr with ⟨k', a, h', hs', hv', rfl⟩ | ⟨k', h', n', hs', hv', rfl⟩
+    · have hp := hpre_st G r1
+      rw [hs'] at hp; simp only [HI] at hp
+      have : hold X (flow X A scr val rf) C0 (X.th w0) a X.N 0 ≠ U.none := by
+        rw [hold0]; exact hp.2.2.1 _ _
+      exact sep_hold V hT (hX.th_lt w0 hw0N) (Ne.symm thne) own this
+    · obtain ⟨wq, hwq, _, hrow⟩ := qx_list G hw0N hs' hv' r1 r2 r3
+      have hm := hrow (by omega)
+      have hwd : mainM X wq ∈ wdOf X A scr val rf w0 := by
+        unfold wdOf; rw [hs']; simp only [hv', ite_true]; unfold srcMain; rw [hwq]
+        exact List.mem_singleton_self _
+      have wqN : wq < X.N := G.rf_lt _ _ hwq
+      have hact : active X (flow X A scr val rf) C0 (mainM X wq) = (flow X A scr val rf).dep (mainM X wq) := by
+        unfold active
+        rw [if_pos]
+        refine ⟨?_, fun ⟨e, he, hm'⟩ => ?_⟩
+        · show inCut X C0 (mainM X wq / B X)
+          rw [main_div]
+          exact (cin wq wqN).mpr ⟨wqN, Or.inl (src_hb G hw0N hrd hwq)⟩
+        · have := wd_once G he.1 hw0N hm' hwd
+          subst this
+          rcases ((cin e he.1).mp he).2 with h | h <;> exact hb_irrefl hX e h
+      exact sep_active V hT (main_lt wqN) own (by rw [hact]; exact hm)
+
+end Free
+
 end Storage.TreiberHP
