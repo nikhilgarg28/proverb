@@ -2211,6 +2211,8 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
   match r with
   | .term _ => return none
   | .use o => return (← operand P o).map IValue.use
+  -- `logic.transport` changes only logical indices: the value is `o`'s
+  | .transport o _ _ => return (← operand P o).map IValue.use
   | .call f as _ _ _ => do
     match ← call P f as with
     | some v => pure (some v)
@@ -2303,7 +2305,7 @@ def writePart (l : Nat) (off : IOperand) (t : Kernel.Ty) (o : Operand KTm KTy) :
 
 /-- `p := r` where `p` is dynamic, its address in `l`. -/
 def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
-  | .use o => do
+  | .use o | .transport o _ _ => do
     let src ← dynSource P o
     let (size, _) ← liftM (witness P t)
     emit (.copyBytes (.read ⟨l, []⟩) (.read ⟨src, []⟩) size)
