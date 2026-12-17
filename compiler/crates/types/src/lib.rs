@@ -1292,6 +1292,94 @@ fn copy(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
     }
 }
 
+/// Whether a type has no runtime representation (`types.class.phantom`):
+/// `()`, a logical type, a proof, a snapshot, `!`, a tuple or array of
+/// such types, a logical declaration or one that derives `Phantom`.
+/// `None`: not known here.
+fn phantom(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
+    let i = &sigs.interner;
+    match i.global_kind(t) {
+        k if k.logical() => Some(true),
+        Kind::Never => Some(true),
+        Kind::Tuple(l) => i
+            .global_list(l)
+            .iter()
+            .map(|t| phantom(sigs, generics, *t))
+            .try_fold(true, |all, c| c.map(|c| all && c)),
+        Kind::Array(e, _) => phantom(sigs, generics, e),
+        Kind::Associated(tr, ..) if Some(tr) == sigs.model_trait => Some(true),
+        Kind::Adt(id, _) => sigs.adts.get(&id).map(|a| a.logical || a.phantom),
+        Kind::Param(p) => generics
+            .get(p as usize)
+            .map(|g| g.logical || g.kind == items::GenericKind::Logical),
+        Kind::Unknown | Kind::Error | Kind::Var(_) => None,
+        _ => Some(false),
+    }
+}
+
+/// `#[derive(Phantom)]` on a struct, enum or union whose parts are not all
+/// `Phantom` (`types.class.phantom`, P0264). An enum of two or more
+/// variants keeps its tag at run time, so it is not `Phantom` either.
+fn phantom_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    if !adt.phantom || adt.logical {
+        return out;
+    }
+    let declared = |d: Diagnostic| {
+        d.also(adt.class_span, "declared `Phantom` here").note(
+            "a `Phantom` type has no runtime representation, so every part of it must have none",
+        )
+    };
+    if adt.kind == AdtKind::Enum && adt.variants.len() > 1 {
+        out.push((
+            adt.file,
+            declared(Diagnostic::new(
+                codes::PHANTOM_FIELD,
+                format!(
+                    "`{}` is declared `Phantom`, but it has {} variants, so its values carry a tag at run time",
+                    adt.name,
+                    adt.variants.len()
+                ),
+                adt.variants[1].span,
+                "a second variant",
+            ))
+            .help("give the type one variant, or do not derive `Phantom`"),
+        ));
+    }
+    let parts = adt
+        .fields
+        .iter()
+        .map(|f| (f.name.as_str(), f.span, f.ty, f.logical, "field"))
+        .chain(adt.variants.iter().flat_map(|v| {
+            v.payload
+                .iter()
+                .map(move |t| (v.name.as_str(), v.span, *t, false, "variant"))
+        }));
+    for (name, span, ty, logical, what) in parts {
+        if logical || phantom(sigs, &adt.generics, ty) != Some(false) {
+            continue;
+        }
+        let shown = show(reader, sigs, &adt.generics, ty);
+        out.push((
+            adt.file,
+            declared(Diagnostic::new(
+                codes::PHANTOM_FIELD,
+                format!(
+                    "`{}` is declared `Phantom`, and its {what} `{name}` has a runtime type, `{shown}`",
+                    adt.name
+                ),
+                span,
+                format!("`{name}` has a runtime type"),
+            ))
+            .help(format!(
+                "keep runtime data out of `{}`, or do not derive `Phantom`",
+                adt.name
+            )),
+        ));
+    }
+    out
+}
+
 /// Whether values of a type must be used exactly once
 /// (`types.class.discard`). `None`: not known here.
 fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
@@ -1386,6 +1474,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut adts: Vec<&AdtSig> = sigs.adts.values().collect();
     adts.sort_by_key(|a| a.item.0);
     for adt in adts {
+        out.extend(phantom_parts(reader, sigs, adt));
         if adt.logical || adt.kind == AdtKind::Union {
             continue;
         }
