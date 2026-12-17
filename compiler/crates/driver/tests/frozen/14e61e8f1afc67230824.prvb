@@ -1,0 +1,36 @@
+enum Slot<T: ?Discard> { Full(T), Empty }
+enum Outcome<T: ?Discard, E: ?Discard> { Value(T), Error(E) }
+
+fn filled<T: ?Discard>(x: &Slot<T>) -> (r: bool)
+    gives(@(r <==> match x { Slot::Full(_) => true, Slot::Empty => false })) {
+    match &x { Slot::Full(_) => true, Slot::Empty => false }
+}
+
+fn fallback<T>(x: Slot<T>, d: T) -> (r: T)
+    gives(@(match x { Slot::Full(v) => r === v, Slot::Empty => r === d })) {
+    match x { Slot::Full(v) => v, Slot::Empty => d }
+}
+
+fn flatten<T: ?Discard>(x: Slot<Slot<T>>) -> (r: Slot<T>)
+    gives(@(match x { Slot::Full(v) => r === v, Slot::Empty => r === Slot<T>::Empty })) {
+    match x { Slot::Full(v) => v, Slot::Empty => Slot::Empty }
+}
+
+fn ok_or<T: ?Discard, E>(x: Slot<T>, e: E) -> (r: Outcome<T,E>)
+    gives(@(match x {
+        Slot::Full(v) => r === Outcome<T,E>::Value(v),
+        Slot::Empty => r === Outcome<T,E>::Error(e)
+    })) {
+    match x { Slot::Full(v) => Outcome::Value(v), Slot::Empty => Outcome::Error(e) }
+}
+
+fn extract<T: ?Discard>(x: Slot<T>) -> (r: T)
+    needs(@(match x { Slot::Full(_) => true, Slot::Empty => false }))
+    gives(@(x === Slot<T>::Full(r))) {
+    match x { Slot::Full(v) => v, Slot::Empty => unreachable(_) }
+}
+
+fn main() -> u32 {
+    let one: Slot<u32> = Slot::Full(42);
+    extract(one)
+}

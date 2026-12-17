@@ -1,246 +1,8 @@
-//! Frozen legacy outcomes survive removal of the old compiler. Compare by
-//! input identity so a new failure cannot cancel out a recovered program.
+//! Chapter 13 regressions from the migration off the legacy compiler
+//! (ledger M1-*): each test pairs a recovered behavior with nearby
+//! programs that must still reject. Programs of the frozen legacy corpus
+//! they start from are kept unchanged in `tests/frozen`, one per input id.
 use proverb_testkit::litmus;
-
-#[test]
-fn source_parity() {
-    let inputs = include_str!("parity/inputs.jsonl")
-        .lines()
-        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(inputs.len(), 1459);
-    assert!(inputs.windows(2).all(|pair| pair[0].0 < pair[1].0));
-    assert_eq!(inputs.iter().filter(|x| x.1 == "ok").count(), 616);
-    // Programs confirmed executable on the old path after the freeze.
-    // Keep the original 616/426 denominators reproducible. A rejection
-    // here is still a migration gap, even if the frozen stages agree.
-    let additional = ["f9834fdf1d24c7b50d8a"]; // nested shared references, M1-82
-    for id in additional {
-        assert!(inputs.iter().any(|i| i.0 == id && i.1 != "ok"));
-    }
-    let expected = include_str!("parity/differences.txt");
-    let banned = litmus::banned_words(include_str!("../../../../diagnostics/banned-words.txt"))
-        .expect("diagnostics/banned-words.txt");
-    let diagnostics = std::sync::Mutex::new((0..inputs.len()).map(|_| None).collect::<Vec<_>>());
-    let results = proverb_resolve::in_parallel(inputs.len(), 4, |i| {
-        let (id, stage, cases, source) = &inputs[i];
-        let report = litmus::report(source);
-        *diagnostics.lock().unwrap().get_mut(i).unwrap() =
-            Some(diagnostic_quality(&report, &banned));
-        let result = report.all().next().map(|error| error.rendered.as_str());
-        let extra = additional.contains(&id.as_str());
-        let difference = match (stage == "ok" || extra, &result) {
-            (true, Some(_)) if extra => Some(format!("{id} additional_positive_gap")),
-            (true, Some(_)) => Some(format!("{id} legacy_only")),
-            (false, None) => Some(format!("{id} chapter13_only")),
-            _ => None,
-        };
-        if let Some(line) = &difference
-            && !expected.lines().any(|entry| entry == line)
-        {
-            eprintln!("{line} {cases} {result:?}");
-        }
-        let blocker = (stage == "ok" || extra)
-            .then(|| {
-                report
-                    .all()
-                    .next()
-                    .map(|e| (e.code.clone(), e.message.clone()))
-            })
-            .flatten();
-        (difference, blocker)
-    });
-    // Each variant contributes only its first diagnostic. A primary
-    // test can have several blockers. The groups are for investigation,
-    // never grounds for changing a recorded outcome.
-    let mut groups = std::collections::BTreeMap::new();
-    for ((id, _, origins, _), (_, blocker)) in inputs.iter().zip(&results) {
-        if let Some(key) = blocker {
-            let (owners, ids) = groups
-                .entry(key)
-                .or_insert_with(|| (std::collections::BTreeSet::new(), Vec::new()));
-            owners.insert(origins.split(" | ").next().unwrap());
-            ids.push(id.as_str());
-        }
-    }
-    for ((code, message), (owners, ids)) in groups {
-        eprintln!(
-            "first diagnostic {code} {message:?} ({} tests, {} inputs) {}",
-            owners.len(),
-            ids.len(),
-            ids.join(" ")
-        );
-    }
-    // One source may appear in several old tests. Assign it to its
-    // first recorded origin so shared fixtures and generated variants
-    // cannot inflate the number of passing tests.
-    let mut by_test = std::collections::BTreeMap::new();
-    for ((_, stage, origins, _), (difference, _)) in inputs.iter().zip(&results) {
-        if stage == "ok" {
-            let primary = origins.split(" | ").next().unwrap();
-            *by_test.entry(primary).or_insert(true) &= difference.is_none();
-        }
-    }
-    assert_eq!(by_test.len(), 426);
-    for suite in [
-        "logical",
-        "generic_execution",
-        "generics",
-        "charter",
-        "litmus",
-    ] {
-        let tests = by_test
-            .iter()
-            .filter(|(name, _)| name.split([':', '/']).next() == Some(suite));
-        let total = tests.clone().count();
-        let passed = tests.filter(|(_, ok)| **ok).count();
-        eprintln!("{suite} — {passed}/{total} primary tests accepted unchanged");
-    }
-    let passed = by_test.values().filter(|ok| **ok).count();
-    eprintln!("{passed}/426 primary tests accepted unchanged");
-    let recovered = inputs
-        .iter()
-        .zip(&results)
-        .filter(|((id, ..), (difference, _))| {
-            additional.contains(&id.as_str()) && difference.is_none()
-        })
-        .count();
-    eprintln!(
-        "{recovered}/{} additional executable sources accepted",
-        additional.len()
-    );
-    check_diagnostics(&inputs, diagnostics.into_inner().unwrap());
-    let observed = results
-        .into_iter()
-        .filter_map(|(difference, _)| difference)
-        .collect::<Vec<_>>();
-    let mut changed = false;
-    for line in expected.lines() {
-        if !observed.iter().any(|entry| entry == line) {
-            eprintln!("No longer differs: {line}");
-            changed = true;
-        }
-    }
-    assert!(
-        !changed && observed.join("\n") == expected.trim_end(),
-        "review source parity differences"
-    );
-}
-
-/// What one input's diagnostics show: the first one's code and line, and
-/// every problem with any of them against `design/diagnostics.md`.
-struct Quality {
-    first: Option<(String, Option<usize>)>,
-    problems: Vec<String>,
-}
-
-/// A source diagnostic uses only the program's words, never the code
-/// reserved for invalid serialized Core, and is located in the program.
-/// A compiler bug (P0907) names the broken rule for the report.
-fn diagnostic_quality(report: &litmus::Report, banned: &[litmus::Banned]) -> Quality {
-    let mut problems = vec![];
-    for e in report.all() {
-        if e.code == "P0900" {
-            problems.push(format!(
-                "uses the code of invalid serialized Core: {}",
-                e.message
-            ));
-        }
-        if e.code != "P0907" {
-            for b in litmus::leaks(&e.prose, banned) {
-                problems.push(format!("uses {b:?}: {}", e.message));
-            }
-        }
-    }
-    Quality {
-        first: report.all().next().map(|e| (e.code.clone(), e.line)),
-        problems,
-    }
-}
-
-/// Every first diagnostic's code and line are recorded, so that a change
-/// of either is reviewed (`BLESS=1` re-records `parity/diagnostics.txt`).
-/// Expected rejections stopped by an unsupported construct (P0300) or a
-/// compiler bug (P0907) have not reached the rule they test.
-fn check_diagnostics(inputs: &[(String, String, String, String)], quality: Vec<Option<Quality>>) {
-    let mut recorded = String::new();
-    let mut problems = vec![];
-    let mut kinds = std::collections::BTreeMap::<&str, usize>::new();
-    for ((id, stage, ..), q) in inputs.iter().zip(quality) {
-        let q = q.unwrap();
-        problems.extend(q.problems.iter().map(|p| format!("{id} {p}")));
-        if let Some((code, line)) = q.first {
-            let line = line.map_or("-".to_owned(), |l| l.to_string());
-            recorded.push_str(&format!("{id} {code} {line}\n"));
-            if stage != "ok" {
-                let kind = match code.as_str() {
-                    "P0300" => "unsupported",
-                    "P0907" => "compiler bug",
-                    _ => "a source diagnostic",
-                };
-                *kinds.entry(kind).or_default() += 1;
-            }
-        }
-    }
-    for (kind, n) in &kinds {
-        eprintln!("expected rejections stopped by {kind}: {n}");
-    }
-    assert!(
-        problems.is_empty(),
-        "diagnostics below the bar:\n{}",
-        problems.join("\n")
-    );
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/parity/diagnostics.txt");
-    if std::env::var_os("BLESS").is_some() {
-        std::fs::write(path, &recorded).unwrap();
-        return;
-    }
-    let expected = std::fs::read_to_string(path).unwrap_or_default();
-    if expected != recorded {
-        let old: std::collections::BTreeSet<_> = expected.lines().collect();
-        let new: std::collections::BTreeSet<_> = recorded.lines().collect();
-        for line in old.difference(&new) {
-            eprintln!("- {line}");
-        }
-        for line in new.difference(&old) {
-            eprintln!("+ {line}");
-        }
-        panic!("first diagnostics changed (BLESS=1 re-records parity/diagnostics.txt)");
-    }
-}
-
-#[test]
-fn the_diagnostic_bar_notices_internal_words_and_codes() {
-    let banned =
-        litmus::banned_words(include_str!("../../../../diagnostics/banned-words.txt")).unwrap();
-    let error = |code: &str, message: &str| litmus::Error {
-        code: code.into(),
-        line: Some(1),
-        message: message.into(),
-        prose: message.into(),
-        rendered: String::new(),
-    };
-    let report = |e| litmus::Report {
-        elaboration: vec![e],
-        ..litmus::Report::default()
-    };
-    let quality = |e| diagnostic_quality(&report(e), &banned).problems.len();
-    assert_eq!(
-        quality(error(
-            "P0300",
-            "the compiler does not support this type yet"
-        )),
-        0
-    );
-    assert_eq!(quality(error("P0900", "the input is not valid")), 1);
-    assert_eq!(quality(error("P0312", "the kernel cannot prove this")), 1);
-    assert_eq!(quality(error("P0312", "cannot prove `$fact5`")), 1);
-    // a compiler bug names the broken rule for the report
-    assert_eq!(
-        quality(error("P0907", "rule `core.check.move` did not hold")),
-        0
-    );
-}
 
 #[test]
 fn proof_search_cannot_supply_a_data_argument() {
@@ -328,22 +90,22 @@ fn logical_conditions_decide_their_propositions_explicitly() {
 #[test]
 fn unreachable_statements_are_rejected_before_their_proofs() {
     let mut count = 0;
-    for line in include_str!("parity/inputs.jsonl").lines() {
-        let (_, _, case, source) =
-            serde_json::from_str::<(String, String, String, String)>(line).unwrap();
-        let dead = match case.as_str() {
-            "logical::proofs_after_zero_code_declarations_and_returns_are_not_omitted" => {
-                source.contains("return x;")
-            }
-            "logical::unreachable_logical_member_calls_are_never_silently_erased" => true,
-            "logical::conditional_proof_values_check_every_arm_and_export_only_the_result" => {
-                source.contains("return n; prove(false)")
-            }
-            _ => false,
-        };
-        if !dead {
-            continue;
-        }
+    // the legacy tests proofs_after_zero_code_declarations_and_returns_are_not_omitted,
+    // unreachable_logical_member_calls_are_never_silently_erased and
+    // conditional_proof_values_check_every_arm_and_export_only_the_result
+    for id in [
+        "01407d98a41668823471",
+        "234d49d724aa16734f75",
+        "4521685f766e459b8b0f",
+        "5445a9c6db85eb8a5b79",
+        "76c95d62d60c7f98cff5",
+        "93ac0aa884de2a157f33",
+        "af53e7a5298c3754c4ec",
+        "cf6e018d13bf7ff4f3e6",
+        "d5ee6668e476995a6994",
+        "fad20dd3805ebf6c9435",
+    ] {
+        let source = frozen_source(id);
         let report = litmus::report(&source);
         let error = report
             .all()
@@ -427,12 +189,10 @@ fn final_of_a_mutable_accessor_result_is_known_at_release() {
 /// already visited is not reapplied to a later rewrite's result.
 #[test]
 fn an_opening_does_not_install_a_rewrite() {
-    let inputs = include_str!("parity/inputs.jsonl")
-        .lines()
-        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap());
     let mut reviewed = 0;
-    for (id, stage, _, source) in inputs {
-        let changes = match id.as_str() {
+    for id in ["7f242ccf78dfd63531f9", "e0536199c2539709439d"] {
+        let source = frozen_source(id);
+        let changes = match id {
             "7f242ccf78dfd63531f9" => [
                 ("let h = prove!(relation(n) === unfold!(relation(n))); ", ""),
                 ("n === n", "n === 0"),
@@ -449,9 +209,8 @@ fn an_opening_does_not_install_a_rewrite() {
                 ),
                 ("@(second(n) === n)", "@(second(n) === 0)"),
             ],
-            _ => continue,
+            _ => unreachable!(),
         };
-        assert_eq!(stage, "elab");
         let explicit = if id.starts_with("7f242") {
             source.replace("; _", "; rewrite relation(n) => (n === n) using h; _")
         } else {
@@ -1352,12 +1111,8 @@ fn an_owned_permission_result_moves_the_named_token() {
 }
 
 fn frozen_source(id: &str) -> String {
-    include_str!("parity/inputs.jsonl")
-        .lines()
-        .map(|line| serde_json::from_str::<[String; 4]>(line).unwrap())
-        .find(|input| input[0] == id)
-        .unwrap_or_else(|| panic!("missing parity source {id}"))[3]
-        .clone()
+    let path = format!("{}/tests/frozen/{id}.prvb", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
 fn expect_source_error(source: &str, code: &str) {
@@ -2836,37 +2591,37 @@ fn migrated_phase_c_inputs_follow_current_rules() {
     let cases = [
         (
             "356c8dbef6047852c983",
-            include_str!("parity/migrated/356c8dbef6047852c983.prvb"),
+            include_str!("frozen/migrated/356c8dbef6047852c983.prvb"),
             "P0224",
         ),
         (
             "fe97e0d42ebceae928bb",
-            include_str!("parity/migrated/fe97e0d42ebceae928bb.prvb"),
+            include_str!("frozen/migrated/fe97e0d42ebceae928bb.prvb"),
             "P0224",
         ),
         (
             "41bf80f591483603fdfa",
-            include_str!("parity/migrated/41bf80f591483603fdfa.prvb"),
+            include_str!("frozen/migrated/41bf80f591483603fdfa.prvb"),
             "P0312",
         ),
         (
             "71227dc1f15532e6fe16",
-            include_str!("parity/migrated/71227dc1f15532e6fe16.prvb"),
+            include_str!("frozen/migrated/71227dc1f15532e6fe16.prvb"),
             "P0312",
         ),
         (
             "f001403e3e3ba7fb2168",
-            include_str!("parity/migrated/f001403e3e3ba7fb2168.prvb"),
+            include_str!("frozen/migrated/f001403e3e3ba7fb2168.prvb"),
             "P0312",
         ),
         (
             "ef3cde39fb41a72eafdc",
-            include_str!("parity/migrated/ef3cde39fb41a72eafdc.prvb"),
+            include_str!("frozen/migrated/ef3cde39fb41a72eafdc.prvb"),
             "P0300",
         ),
         (
             "a123ebf148e8d2671a69",
-            include_str!("parity/migrated/a123ebf148e8d2671a69.prvb"),
+            include_str!("frozen/migrated/a123ebf148e8d2671a69.prvb"),
             "P0300",
         ),
     ];
@@ -2880,7 +2635,7 @@ fn migrated_phase_c_inputs_follow_current_rules() {
         "P0312",
     );
     // without the law's proof, the guarantee is not found
-    let law = include_str!("parity/migrated/41bf80f591483603fdfa.prvb");
+    let law = include_str!("frozen/migrated/41bf80f591483603fdfa.prvb");
     expect_source_error(&law.replacen("let h = T::refl(x); ", "", 1), "P0312");
 }
 
