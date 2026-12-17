@@ -332,7 +332,8 @@ def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
           | .stat _ => true
         opened := base.opened
         openParams := base.openParams
-        closedVars := base.closedVars }
+        closedVars := base.closedVars
+        module := base.module }
 
 /-! ## Trait values (chapter 25) -/
 
@@ -437,7 +438,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   /-- A struct value. Its logical fields are pure terms: a struct that holds
   a permission is built in an open place (`core.check.construct`). -/
   | struct {S S1 ty fs rf lf Ts ts σ} :
-      D.fieldsOf ty = some fs →
+      D.fieldsOf ty = some fs → ¬ D.sealedFrom ty S.module →
       (fs.filter fun e => !e.2.isLogical).map Prod.fst = rf.map Prod.fst →
       (fs.filter fun e => e.2.isLogical).map Prod.fst = lf.map Prod.fst →
       OperandsOk K D S (rf.map Prod.snd) Ts ts S1 →
@@ -913,7 +914,8 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   type has each sibling replaced by the sibling's value at the opening. The
   enclosing `!Discard` obligation, if the type is declared so, stays. -/
   | unpack {J S S1 p rp T t fs s} :
-      PlaceOk K D S p rp T (.whole t) → D.fieldsOf T = some fs → S.canWrite K rp →
+      PlaceOk K D S p rp T (.whole t) → D.fieldsOf T = some fs → ¬ D.sealedFrom T S.module →
+      S.canWrite K rp →
       Writes K D S rp
         (.opened (fs.map fun e =>
           (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) (D.linear T)) S1 →
@@ -923,14 +925,16 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   destination is opened with every field moved-out. It has no enclosing
   value to consume. -/
   | unpackNew {J S S1 p rp T fs s} :
-      PlaceOk K D S p rp T .moved → D.fieldsOf T = some fs → S.canWrite K rp →
+      PlaceOk K D S p rp T .moved → D.fieldsOf T = some fs → ¬ D.sealedFrom T S.module →
+      S.canWrite K rp →
       Writes K D S rp (.opened (fs.map fun e => (e.1, e.2, .moved)) false) S1 →
       Checks J S1 s →
       Checks J S (.unpack p s)
   /-- `core.check.destruct`: a whole owned struct is opened and its
   enclosing obligation consumed. -/
   | destruct {J S S1 p rp T t fs s} :
-      PlaceOk K D S p rp T (.whole t) → D.fieldsOf T = some fs → D.destructible T →
+      PlaceOk K D S p rp T (.whole t) → D.fieldsOf T = some fs → ¬ D.sealedFrom T S.module →
+      D.destructible T →
       S.owned rp → S.canWrite K rp →
       Writes K D S rp
         (.opened (fs.map fun e =>
@@ -1197,6 +1201,7 @@ def FnChecks (body : Stmt Tm LT) : Prop :=
       openParams := (sig.typeParams.map TyParam.name ++ sig.generic.map Prod.fst).filter
         (· ∉ sig.closed)
       closedVars := sig.closed
+      module := sig.module
       perms := sig.needs.filterMap fun q =>
         if q.perm then
           some (q.name, { ty := q.ty, snap := K.var q.name
