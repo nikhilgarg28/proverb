@@ -6,10 +6,7 @@
 struct Flag { on: bool }
 
 impl Flag {
-    logic fn same_as(self: Snap<Flag>, other: Snap<Flag>) -> Prop { self.on == other.on }
-    logic fn same_as_on(self: Snap<Flag>, other: Snap<Flag>) -> @(self.same_as(other) === (self.on == other.on)) {
-        prove!(self.same_as(other) === unfold!(self.same_as(other)))
-    }
+    logic fn same_as(self: Snap<Flag>, other: Snap<Flag>) -> bool { self.on == other.on }
 }
 
 fn check(a: Flag, b: Flag) -> bool needs(@(a.same_as(b))) { a.on == b.on }
@@ -17,7 +14,6 @@ fn check(a: Flag, b: Flag) -> bool needs(@(a.same_as(b))) { a.on == b.on }
 fn main() -> u32 {
     let a = Flag { on: true };
     let b = Flag { on: true };
-    rewrite a.same_as(b) => (snap!(a).on == snap!(b).on) using Flag::same_as_on(snap!(a), snap!(b));
     if check(a, b) { 1 } else { 0 }
 }
 
