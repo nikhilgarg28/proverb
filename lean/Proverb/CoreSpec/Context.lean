@@ -164,6 +164,74 @@ termination_by structural bs => bs
 end
 
 mutual
+/-- The logical indices of a type, at any depth, in order: those of each
+named and associated type, after those of its arguments
+(`logic.transport`). A trait value type's are not read. -/
+def CTy.indicesOf : CTy Tm LT → List Tm
+  | .ptr t | .array t _ | .slice t => indicesOf t
+  | .tuple ts => indicesOfAll ts
+  | .named _ ts is | .assoc _ _ ts is => indicesOfAll ts ++ is
+  | .fnPtr _ ps r | .externFn ps r => indicesOfAll ps ++ indicesOf r
+  | _ => []
+termination_by structural t => t
+def CTy.indicesOfAll : List (CTy Tm LT) → List Tm
+  | [] => []
+  | t :: ts => indicesOf t ++ indicesOfAll ts
+termination_by structural ts => ts
+end
+
+/-- `is` with its first terms replaced by `vs`, as far as `vs` goes, and
+the rest of `vs`. -/
+def replaceFront : List Tm → List Tm → List Tm × List Tm
+  | [], vs => ([], vs)
+  | is, [] => (is, [])
+  | _ :: is, v :: vs => let (is, rest) := replaceFront is vs; (v :: is, rest)
+
+mutual
+/-- The type with its logical indices, in the order of `CTy.indicesOf`,
+replaced by `vs` as far as it goes, and what is left of `vs`. -/
+def CTy.putIndices : CTy Tm LT → List Tm → CTy Tm LT × List Tm
+  | .ptr t, vs => let (t, vs) := putIndices t vs; (.ptr t, vs)
+  | .array t n, vs => let (t, vs) := putIndices t vs; (.array t n, vs)
+  | .slice t, vs => let (t, vs) := putIndices t vs; (.slice t, vs)
+  | .tuple ts, vs => let (ts, vs) := putIndicesAll ts vs; (.tuple ts, vs)
+  | .named n ts is, vs =>
+    let (ts, vs) := putIndicesAll ts vs
+    let (is, vs) := replaceFront is vs
+    (.named n ts is, vs)
+  | .assoc i n ts is, vs =>
+    let (ts, vs) := putIndicesAll ts vs
+    let (is, vs) := replaceFront is vs
+    (.assoc i n ts is, vs)
+  | .fnPtr ms ps r, vs =>
+    let (ps, vs) := putIndicesAll ps vs
+    let (r, vs) := putIndices r vs
+    (.fnPtr ms ps r, vs)
+  | .externFn ps r, vs =>
+    let (ps, vs) := putIndicesAll ps vs
+    let (r, vs) := putIndices r vs
+    (.externFn ps r, vs)
+  | t, vs => (t, vs)
+termination_by structural t => t
+def CTy.putIndicesAll : List (CTy Tm LT) → List Tm → List (CTy Tm LT) × List Tm
+  | [], vs => ([], vs)
+  | t :: ts, vs =>
+    let (t, vs) := putIndices t vs
+    let (ts, vs) := putIndicesAll ts vs
+    (t :: ts, vs)
+termination_by structural ts => ts
+end
+
+/-- The positions at which two lists of indices differ
+(`logic.transport`). -/
+def changedIndices [DecidableEq Tm] (src dst : List Tm) : List Nat :=
+  (List.range src.length).filter fun i => src[i]? != dst[i]?
+
+/-- The type with its logical indices replaced by `vs`, in order
+(`logic.transport`). -/
+def CTy.withIndices (t : CTy Tm LT) (vs : List Tm) : CTy Tm LT := (t.putIndices vs).1
+
+mutual
 /-- The type parameter or opened name `a` occurs in the type, or the
 logical variable `a` occurs in a term or logical type in it, as `tm` and
 `lt` decide (`core.any.witness`, `core.any.exit`). -/
@@ -326,6 +394,15 @@ structure Logic (Tm LT : Type) where
   /-- Two terms the kernel converts to each other, given `L`
   (`core.check.join`). -/
   same : List (String × LT) → Tm → Tm → Prop := fun _ t u => t = u
+  /-- `@(a === b)`, at the type of `a`, under `L` (`logic.transport`):
+  none when `a` does not check. -/
+  eqAt : List (String × LT) → Tm → Tm → Option LT := fun _ _ _ => none
+  /-- `w`, a value of `motive a`, cast along `h : @(a === b)` to a value
+  of `motive b`, under `L` (`logic.transport`): `Eq.rec` with the motive
+  `fun z _ => motive z`. None when the logic does not represent the
+  parts. -/
+  cast : List (String × LT) → Tm → Tm → Tm → (Tm → LT) → Tm → Option Tm :=
+    fun _ _ _ _ _ _ => none
   /-- `@(i < len)` (`core.check.element`). -/
   inBounds : Tm → Tm → LT
   /-- `@(lo <= hi && hi <= len)` -/
@@ -437,6 +514,9 @@ structure Decls (Tm LT : Type) where
   /-- A Phantom type (`types.class.phantom`): its
   values have no runtime representation (`erase.phantom`). -/
   phantom : CTy Tm LT → Prop := fun _ => False
+  /-- A runtime type with its associated types replaced where they are
+  known (`core.check.trait`): what `logic.transport` reads indices from. -/
+  norm : CTy Tm LT → CTy Tm LT := id
 
 /-- The fields of a struct type, or the components of a tuple by position. -/
 def Decls.fieldsOf (D : Decls Tm LT) : CTy Tm LT → Option (List (String × CTy Tm LT))

@@ -224,6 +224,10 @@ inductive RVal (Tm LT : Type) where
   /-- `Any<|..| T>[C..; t..](o)`: a trait value of type `ty` with its type
   witnesses `C..` and logical witnesses `t..` (`core.any.construct`). -/
   | anyMk (ty : CTy Tm LT) (witnesses : List (CTy Tm LT)) (logical : List Tm) (o : Operand Tm LT)
+  /-- `o by (t..)` at `ty` (`logic.transport`): `o`, moved, at a type that is
+  `o`'s but for its logical indices; each index that differs is equal by
+  one of the proofs, in order. -/
+  | transport (o : Operand Tm LT) (ty : CTy Tm LT) (proofs : List Tm)
 
 /-- `s` of `core.syntax.statements`. -/
 inductive Stmt (Tm LT : Type) where
