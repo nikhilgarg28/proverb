@@ -406,6 +406,20 @@ perm-record/struct-with-indices.reject.prvb: P0017
 perm-record/whole-record-transfers-variant-2.reject.prvb: Phantom key e
 perm-record/whole-record-transfers-variant-3.reject.prvb: Phantom key e
 perm-record/whole-record-transfers.accept.prvb: Phantom key e
+perm-struct/entry-fungible.accept.prvb: Phantom Fungible
+perm-struct/entry-runtime-fungible.accept.prvb: Fungible
+perm-struct/erase-ghost-split.accept.prvb: Phantom
+perm-struct/index-bound-with-proof.accept.prvb: Phantom
+perm-struct/index-expression.reject.prvb: Phantom P0010
+perm-struct/phantom-fields-phantom.accept.prvb: Phantom
+perm-struct/phantom-runtime-field.reject.prvb: Phantom
+perm-struct/phantom-values-run.accept.prvb: Phantom
+perm-struct/remains-discardable.accept.prvb: Remains
+perm-struct/remains-linear-dropped.reject.prvb: Phantom Remains
+perm-struct/sealed-built-elsewhere.reject.prvb: Phantom
+perm-struct/sealed-built-in-own-file.accept.prvb: Phantom
+perm-struct/transport-by-equality.accept.prvb: Phantom
+perm-struct/transport-not-equality.reject.prvb: Phantom
 static-class/static-literal-struct.accept.prvb: Literal
 text-lit/from-static.accept.prvb: std::text Static
 text-lit/read-without-permission.accept.prvb: Static
