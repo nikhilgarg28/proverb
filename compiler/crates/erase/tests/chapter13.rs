@@ -1174,3 +1174,90 @@ fn direct_publication_leaves_the_linker_as_sole_owner_until_a_reader_pins_it() {
     // Even a byte-identical revert cannot bridge an unobserved patch.
     assert_eq!(skipped.publish(&revert, 1).unwrap().0.retained_checks, 0);
 }
+
+/// `erase.phantom`: a struct declared `Phantom` has no runtime
+/// representation, so building, returning and passing one costs nothing.
+#[test]
+fn phantom_values_erase_to_nothing() {
+    use proverb_erase::chapter13::{Specialization, erase_with};
+    let p = serde_json::json!({"named": {"name": "P", "args": [], "indices": []}});
+    let u32_ty = serde_json::json!({"int": {"width": 32, "signed": false}});
+    let sig = |params: serde_json::Value, ret: &serde_json::Value| {
+        serde_json::json!({
+            "typeParams": [], "generic": [], "params": params, "needs": [],
+            "ret": {"owned": {"ty": ret}}, "result": "result", "gives": [],
+            "scopeEnter": false, "scopeExit": false, "cAbi": false, "dropDef": false,
+            "erased": false,
+        })
+    };
+    let call = |f: &str, args: serde_json::Value| {
+        serde_json::json!({"call": {"f": {"callee": {"fn": {"g": f}}, "types": [], "indices": []},
+                           "args": args, "largs": [], "binds": [], "apart": []}})
+    };
+    let ret = |x: &str| serde_json::json!({"ret": {"o": {"move": {"p": {"loc": {"x": x}}}}, "gives": []}});
+    let assign =
+        |x: &str, ty: &serde_json::Value, r: serde_json::Value, rest: serde_json::Value| {
+            serde_json::json!({"var": {"x": x, "ty": ty, "rest": {"assign": {
+            "p": {"loc": {"x": x}}, "r": r, "rest": rest}}}})
+        };
+    let moved_q = serde_json::json!([{"val": {"o": {"move": {"p": {"loc": {"x": "q"}}}}}}]);
+    let unit = serde_json::json!([["_seal", {"const": {"c": "unit"}}]]);
+    let make = assign(
+        "r",
+        &p,
+        serde_json::json!({"struct": {"ty": p, "fields": unit, "logical": []}}),
+        ret("r"),
+    );
+    let main = assign(
+        "q",
+        &p,
+        call("make", serde_json::json!([])),
+        assign(
+            "n",
+            &u32_ty,
+            call("take", moved_q),
+            serde_json::json!({"ret": {"o": {"copy": {"p": {"loc": {"x": "n"}}}}, "gives": []}}),
+        ),
+    );
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
+        "records": [], "trusted": [], "erasedFns": [],
+        "structs": [{"name": "P", "typeParams": [], "indices": [],
+                     "fields": [["_seal", {"tuple": {"elems": []}}]], "plain": true,
+                     "phantom": true}],
+        "fns": [
+            ["make", sig(serde_json::json!([]), &p)],
+            ["take", sig(serde_json::json!([["x", ["val", p]]]), &u32_ty)],
+            ["main", sig(serde_json::json!([]), &u32_ty)],
+        ],
+        "bodies": [
+            ["make", make],
+            ["take", {"ret": {"o": {"const": {"c": {"int": {"value": "7", "width": 32, "signed": false}}}}, "gives": []}}],
+            ["main", main],
+        ],
+    });
+    let mut st = c::new_store();
+    let program: Program = c::terms::with_store(&mut st, || serde_json::from_value(json)).unwrap();
+    let program = program.after(c::prelude());
+    let checked = Checked13::new(&mut st, &program).unwrap();
+    for policy in [
+        Specialization::AlwaysSpecialize,
+        Specialization::AlwaysShare,
+    ] {
+        let ir = erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1).unwrap();
+        proverb_codegen::verify(&ir, 1).unwrap();
+        let f = |name: &str| ir.functions.iter().find(|f| f.name == name).unwrap();
+        assert!(
+            f("make").params.is_empty() && f("make").locals.is_empty(),
+            "{policy:?}"
+        );
+        assert!(f("take").params.is_empty(), "{policy:?}");
+        assert!(
+            f("make")
+                .statements
+                .iter()
+                .any(|s| matches!(s, proverb_erase::Stmt::Return(proverb_erase::Operand::Unit))),
+            "{policy:?}"
+        );
+    }
+}

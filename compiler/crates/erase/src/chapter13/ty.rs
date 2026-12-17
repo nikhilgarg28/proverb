@@ -2,8 +2,8 @@
 //!
 //! A [`RTy`] is a closed, normalized core type with everything erasure
 //! ignores taken out: logical indices are dropped, an associated type is
-//! replaced by the type its implementation gives, and a logical type is
-//! [`RTy::Erased`]. Two core types with one `RTy` have one runtime
+//! replaced by the type its implementation gives, and a logical type or a
+//! type declared `Phantom` is [`RTy::Erased`]. Two core types with one `RTy` have one runtime
 //! representation, so `RTy` is the key under which types, struct and enum
 //! instances and function instances are interned. Distinct keys may share a
 //! layout. Target-sized integers retain their identity until dispatch is fixed.
@@ -358,10 +358,21 @@ impl Cx<'_> {
             Ty::Str => RTy::Str,
             Ty::Tuple { elems } => RTy::Tuple(all(elems)?),
             Ty::Named { name, args, .. } => {
-                if !self.structs.contains_key(name.as_str())
-                    && !self.enums.contains_key(name.as_str())
-                {
-                    return Err(unsupported("a named type that is not a struct or an enum"));
+                let phantom = match (
+                    self.structs.get(name.as_str()),
+                    self.enums.get(name.as_str()),
+                ) {
+                    (Some(d), _) => d.phantom,
+                    (None, Some(d)) => d.phantom,
+                    (None, None) => {
+                        return Err(unsupported("a named type that is not a struct or an enum"));
+                    }
+                };
+                // `erase.phantom`: a type declared Phantom, which the
+                // checker verified holds only Phantom parts, has no
+                // runtime representation
+                if phantom {
+                    return Ok(RTy::Erased);
                 }
                 RTy::Named {
                     name: name.clone(),
