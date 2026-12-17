@@ -3668,7 +3668,10 @@ impl Types<'_> {
         }
         // a field of a model is the model's field: a logic fn's parameter
         // of a run-time struct type is that struct's model
+        // A snapshot's field is a snapshot (`types.logical.snapshot`), not
+        // a field of a model: the general path below takes its model.
         if let t::ExprKind::Field { base, field } = &place.kind
+            && !matches!(self.d.ty(base.ty), t::Ty::Snap(_))
             && self.rooted_in_binder(base, s)
         {
             // a tuple's model is the positional record of its components'
@@ -4248,6 +4251,14 @@ impl Types<'_> {
                 .find(|(p, _)| p == x)
                 .map(|(_, t)| t.clone())
                 .expect("a part")),
+            // a bound snapshot, as a logic fn's `x: Snap<T>` parameter or
+            // typed receiver, is its own snapshot (`logic.fn.signature`)
+            K::Local(x)
+                if matches!(self.d.ty(e.ty), t::Ty::Snap(_))
+                    && let Some(v) = s.local_at(*x) =>
+            {
+                Ok(v)
+            }
             // a logical local, as a permission step's logical generic of a
             // type parameter (`old: C`), is its own snapshot
             K::Local(x) if s.modeled.contains(x) || s.logical.contains(x) => Ok(c::TmTree::Var {
