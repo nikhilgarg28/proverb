@@ -1013,4 +1013,204 @@ theorem flow_wf : (flow X A scr val rf).wf X where
 
 end WF2
 
+/-! ### Permissions, records, and the invariants -/
+
+/-- What a Stake permits: an atomic word of block 0 always; a plain write
+    of node `a`'s cell needs every key of `a`, a plain read one key. -/
+def tperm (x : St) (a : Access) : Prop :=
+  (a.atomic = true ∧ a.blk = 0 ∧ a.size = 1) ∨
+  (a.atomic = false ∧ 1 ≤ a.blk ∧ a.size = 1 ∧ a.off = 0 ∧
+    (a.write = true → Whole x a.blk) ∧ (a.write = false → ∃ w r, x a.blk w r ≠ U.none))
+
+theorem tperm_sep (x y : St) (a b : Access) (h : valid (join x y)) (pa : tperm x a) (pb : tperm y b) :
+    ¬ conflict a b := by
+  rintro ⟨⟨hblk, k, k1, k2, k3, k4⟩, hw, hna⟩
+  rcases pa with ⟨a1, a2, a3⟩ | ⟨a1, a2, a3, a4, a5, a6⟩ <;>
+  rcases pb with ⟨b1, b2, b3⟩ | ⟨b1, b2, b3, b4, b5, b6⟩
+  · exact hna ⟨a1, b1, hblk, by omega, by omega⟩
+  · omega
+  · omega
+  · have ux : ∃ w r, x a.blk w r ≠ U.none := by
+      by_cases haw : a.write = true
+      · exact ⟨0, 0, a5 haw 0 0⟩
+      · exact a6 (by simpa using haw)
+    have uy : ∃ w r, y b.blk w r ≠ U.none := by
+      by_cases hbw : b.write = true
+      · exact ⟨0, 0, b5 hbw 0 0⟩
+      · exact b6 (by simpa using hbw)
+    rcases hw with hw | hw
+    · obtain ⟨w, r, hu⟩ := uy
+      exact whole_excl h (a5 hw) (w := w) (r := r) (by rw [hblk]; exact hu)
+    · obtain ⟨w, r, hu⟩ := ux
+      rw [Charter.comm] at h
+      exact whole_excl h (b5 hw) (w := w) (r := r) (by rw [← hblk]; exact hu)
+
+def P : Perm St := ⟨tperm, tperm_sep⟩
+
+section Inv
+variable (X : Exec) (A : Nat) (scr : Nat → Nat → Option Bool) (val : Nat → Nat)
+  (rf : Nat → Option Nat)
+
+def Emp (x : St) : Prop := ∀ b w r, x b w r = U.none
+def Only (x : St) (a : Nat) : Prop := ∀ b w r, b ≠ a → x b w r = U.none
+/-- Exactly one unit, at `(a, w0, r0)`, recording some value. -/
+def Unit1 (x : St) (a w0 r0 : Nat) : Prop :=
+  (∃ v, x a w0 r0 = U.one (some v)) ∧ ∀ b w r, ¬ (b = a ∧ w = w0 ∧ r = r0) → x b w r = U.none
+def Vals (x : St) (a : Nat) (v : Option Nat) : Prop := ∀ w r u, x a w r = U.one u → u = v
+/-- `x` holds the never-lent key of `a`: it owns the node. -/
+def Owns (x : St) (a : Nat) : Prop := x a X.N 0 ≠ U.none
+
+/-- The head message of a write `w` of value `v`: the pools of a duplicate-
+    free list of nodes starting at `v`, each recording the next one, each
+    holding every key not lent by a write before `w` (nor by `w` itself, for
+    the top node). -/
+def HeadOK (v : Nat) (d : St) (w : Nat) : Prop :=
+  ∃ l : List Nat, l.Nodup ∧ l.getD 0 0 = v ∧ (∀ b, b ∉ l → ∀ w' r, d b w' r = U.none) ∧
+    ∀ i (hi : i < l.length), 1 ≤ l[i] ∧ l[i] ≤ A ∧ Vals d l[i] (some (l.getD (i + 1) 0)) ∧
+      ∀ w' r, ¬ X.hb w' w → ¬ (w' = w ∧ i = 0 ∧ r < X.N) → d l[i] w' r ≠ U.none
+
+/-- The allocator's message for mask `m`: every free node, whole. -/
+def LOK (m : Nat) (d : St) : Prop :=
+  ∀ b, (1 ≤ b ∧ b ≤ A ∧ m.testBit b = false → Whole d b) ∧
+    (¬ (1 ≤ b ∧ b ≤ A ∧ m.testBit b = false) → ∀ w r, d b w r = U.none)
+
+/-- What a thread holds in each state, at position `j` of thread `t`. -/
+def HI (s : Ctl) (t j : Nat) (x : St) : Prop :=
+  match s with
+  | .I0 | .IL => ∀ b w r, x b w r = if 1 ≤ b ∧ b ≤ A then U.one none else U.none
+  | .done | .PA _ | .QH _ | .QC _ _ | .QF _ _ | .QV _ _ => Emp x
+  | .PH _ a | .PW _ a _ => 1 ≤ a ∧ a ≤ A ∧ Whole x a ∧ Only x a
+  | .PC _ a h => 1 ≤ a ∧ a ≤ A ∧ Whole x a ∧ Only x a ∧ Vals x a (some h)
+  | .QN _ h => 1 ≤ h ∧ h ≤ A ∧ Unit1 x h (src rf (X.id t (j - 1))) (X.id t (j - 1))
+  | .QX _ h n => 1 ≤ h ∧ h ≤ A ∧ Unit1 x h (src rf (X.id t (j - 2))) (X.id t (j - 2)) ∧
+      Vals x h (some n)
+  | .QZ _ h ok => 1 ≤ h ∧ h ≤ A ∧
+      (∃ v, x h (src rf (X.id t (j - 3))) (X.id t (j - 3)) = U.one (some v)) ∧
+      (if ok then Only x h ∧ Owns X x h else Unit1 x h (src rf (X.id t (j - 3))) (X.id t (j - 3)))
+  | .RF _ h | .RS _ h _ | .RD _ h => 1 ≤ h ∧ h ≤ A ∧ Only x h ∧ Owns X x h
+
+def HInv (t j : Nat) (x : St) : Prop := HI X A rf (ctl X A scr val t j) t j x
+
+/-- What each message carries. -/
+def MI (m : Nat) (d : St) : Prop :=
+  let w := m / B X
+  let s := stAt X A scr val w
+  if m % B X = X.N then
+    match s with
+    | .I0 => HeadOK X A 0 d w
+    | .PC _ a h => if val w = h then HeadOK X A a d w else Emp d
+    | .QX _ h n => if val w = h then HeadOK X A n d w else Emp d
+    | .IL | .PA _ | .RD _ _ => LOK A (wvOf A s (val w)) d
+    | .QZ _ h _ => 1 ≤ h ∧ h ≤ A ∧ Unit1 d h (src rf (qvOf X w)) (qvOf X w)
+    | _ => Emp d
+  else
+    match lendOf s (val w) with
+    | some x => 1 ≤ x ∧ x ≤ A ∧ Unit1 d x w (m % B X)
+    | none => Emp d
+
+end Inv
+
+/-! ### Generic step facts -/
+
+section Generic
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+
+/-- The value each event's plain write stores. -/
+def wvP (X : Exec) (A : Nat) (scr : Nat → Nat → Option Bool) (val : Nat → Nat) (e : Nat) : Nat :=
+  pwOf (stAt X A scr val e)
+
+/-- An event is good: justified, and what it leaves behind satisfies the
+    invariants. -/
+def Good (X : Exec) (A : Nat) (scr : Nat → Nat → Option Bool) (val : Nat → Nat)
+    (rf : Nat → Option Nat) (e : Nat) : Prop :=
+  Flow.good X P (flow X A scr val rf) rec (wvP X A scr val) e ∧
+  HInv X A scr val rf (X.th e) (X.ix e + 1) ((flow X A scr val rf).post e) ∧
+  ∀ j, j < B X → MI X A scr val rf (e * B X + j) ((flow X A scr val rf).dep (e * B X + j))
+
+theorem post_eq {e : Nat} (hs : isPW (stAt X A scr val e) = false) :
+    (flow X A scr val rf).post e = restrict (inp X A scr val rf e) (keep X A scr val rf e) := by
+  show postOf X A scr val rf e _ = _
+  unfold postOf
+  split
+  · rename_i h; rw [h] at hs; cases hs
+  all_goals rfl
+
+theorem dep_eq (m : Nat) :
+    (flow X A scr val rf).dep m = restrict (inp X A scr val rf (m / B X)) (depSet X A scr val rf m) := rfl
+
+theorem plain_isPW {e : Nat} {k : Nat × Nat} (G : TG X A scr val rf mo sc pl) (he : e < X.N)
+    (h : plainWrite X e k) : ∃ kk a hh, stAt X A scr val e = .PW kk a hh ∧ k = (a, 0) := by
+  obtain ⟨ac, hac, hw, hat, hk⟩ := h
+  rw [G.acc e he] at hac
+  cases hs : stAt X A scr val e <;> rw [hs] at hac <;> simp [accOf, headA, LA, hpA, nextA] at hac <;>
+    subst hac <;> simp_all [cellOf] <;> exact ⟨_, _, ⟨rfl, rfl⟩, hk.symm⟩
+
+/-- An event that is not a plain write is justified as soon as its Stake
+    permits its access. -/
+theorem good_of {e : Nat} (G : TG X A scr val rf mo sc pl) (he : e < X.N)
+    (hs : isPW (stAt X A scr val e) = false)
+    (hperm : ∀ a, X.acc e = some a → tperm (Flow.pre X (flow X A scr val rf) e) a) :
+    Flow.good X P (flow X A scr val rf) rec (wvP X A scr val) e := by
+  have eq : Flow.outS (flow X A scr val rf) e = Flow.inS X (flow X A scr val rf) e := by
+    rw [outS_eq he hs, inS_eq G he]
+  refine ⟨fun f hf => ?_, ⟨fun k hk => ?_, fun k _ f u _ hr => ?_⟩, hperm⟩
+  · show valid (join (Flow.outS _ e) f); rw [eq]; exact hf
+  · obtain ⟨_, _, _, h1, _⟩ := plain_isPW G he hk
+    rw [h1] at hs; cases hs
+  · rw [eq] at hr; exact hr
+
+/-- A plain write of a node held whole is justified. -/
+theorem good_PW {e : Nat} (G : TG X A scr val rf mo sc pl) (he : e < X.N) {k a h : Nat}
+    (hs : stAt X A scr val e = .PW k a h) (ha : 1 ≤ a)
+    (hw : Whole (Flow.pre X (flow X A scr val rf) e) a) :
+    Flow.good X P (flow X A scr val rf) rec (wvP X A scr val) e := by
+  have hwd : wdOf X A scr val rf e = [] := by unfold wdOf; rw [hs]
+  have hin : Flow.inS X (flow X A scr val rf) e = Flow.pre X (flow X A scr val rf) e := by
+    rw [inS_eq G he, inp_eq G he, hwd, big_nil, Charter.unit]
+  have hout : Flow.outS (flow X A scr val rf) e =
+      setval (Flow.pre X (flow X A scr val rf) e) a (some h) := by
+    rw [outS_PW he hs, ← inS_eq G he, hin]
+  refine ⟨fun f hf => ?_, ⟨fun k' hk f u hv hr => ?_, fun k' hk f u hv hr => ?_⟩, ?_⟩
+  · have : Flow.inS X (flow X A scr val rf) e = _ := hin
+    unfold Flow.inS at this; rw [this] at hf
+    have := setval_valid hw (some h) hf
+    unfold Flow.outS at hout; rw [hout]; exact this
+  · obtain ⟨_, a', _, h1, hk'⟩ := plain_isPW G he hk
+    rw [hs] at h1; cases h1
+    subst hk'
+    rw [hout] at hv hr
+    unfold Lend.rec at hr; simp only [ite_true] at hr
+    obtain ⟨w, r, hu⟩ := recv_some hr
+    have fa : f a w r = U.none := Classical.byContradiction fun hne =>
+      disjoint hv (by simp only [setval, ite_true]; have := hw w r
+                      cases hp : (Flow.pre X (flow X A scr val rf) e) a w r <;> simp_all) hne
+    simp only [join_apply, fa, U.join_none, setval, ite_true] at hu
+    cases hp : (Flow.pre X (flow X A scr val rf) e) a w r <;> rw [hp] at hu <;> simp at hu
+    · cases hu; simp [wvP, hs, pwOf]
+  · rw [hout] at hr; rw [hin]
+    have hne : k'.1 ≠ a ∨ k'.2 ≠ 0 := by
+      by_cases h1 : k'.1 = a
+      · by_cases h2 : k'.2 = 0
+        · exact absurd ⟨nextA a true, by rw [G.acc e he, hs]; rfl, rfl, rfl, by
+            simp only [cellOf, nextA]; exact Prod.ext h1.symm h2.symm⟩ hk
+        · exact Or.inr h2
+      · exact Or.inl h1
+    unfold Lend.rec at hr ⊢
+    split at hr
+    · rename_i h0
+      have : k'.1 ≠ a := by rcases hne with h | h; exact h; exact absurd h0 h
+      simp only [h0, ite_true]
+      have eq : (join (setval (Flow.pre X (flow X A scr val rf) e) a (some h)) f) k'.1 =
+          (join (Flow.pre X (flow X A scr val rf) e) f) k'.1 := by
+        funext w r; simp [setval, this]
+      rw [eq] at hr; exact hr
+    · cases hr
+  · intro ac hac
+    rw [G.acc e he, hs] at hac; cases hac
+    right
+    exact ⟨rfl, ha, rfl, rfl, fun _ => hw, fun h' => by cases h'⟩
+
+end Generic
+
 end Storage.TreiberHP
