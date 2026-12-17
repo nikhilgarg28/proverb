@@ -2337,4 +2337,175 @@ theorem sep_msgs {c : Nat → Nat} (hv : Charter.valid (total X (flow X A scr va
 
 end Locate
 
+/-! ### What a holder of a piece of a node can be -/
+
+section Kinds
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+
+/-- Reader states are reached only by a step. -/
+theorem ctl_pred {t j : Nat} {s : Ctl} (hj : ctl X A scr val t j = s) (hns : start scr t ≠ s) :
+    ∃ j', j = j' + 1 ∧ next A scr X.nt t (ctl X A scr val t j') (val (X.id t j')) = s := by
+  cases j with
+  | zero => exact absurd hj hns
+  | succ j => exact ⟨j, rfl, hj⟩
+
+theorem start_ne_QN {t k h : Nat} : start scr t ≠ .QN k h := by
+  rcases start_cases (scr := scr) t with h' | h' | h' | h' <;> rw [h'] <;> simp
+theorem start_ne_QX {t k h n : Nat} : start scr t ≠ .QX k h n := by
+  rcases start_cases (scr := scr) t with h' | h' | h' | h' <;> rw [h'] <;> simp
+theorem start_ne_QZ {t k h : Nat} {ok : Bool} : start scr t ≠ .QZ k h ok := by
+  rcases start_cases (scr := scr) t with h' | h' | h' | h' <;> rw [h'] <;> simp
+
+/-- The validating load behind a reader state. -/
+theorem reader_QN {t j k h : Nat} (hj : ctl X A scr val t j = .QN k h) :
+    1 ≤ j ∧ ctl X A scr val t (j - 1) = .QV k h ∧ val (X.id t (j - 1)) = h := by
+  obtain ⟨j', rfl, h1⟩ := ctl_pred hj start_ne_QN
+  obtain ⟨a, b⟩ := inv_QN h1
+  exact ⟨by omega, by simpa using a, by simpa using b⟩
+
+theorem reader_QX {t j k h n : Nat} (hj : ctl X A scr val t j = .QX k h n) :
+    2 ≤ j ∧ ctl X A scr val t (j - 2) = .QV k h ∧ val (X.id t (j - 2)) = h := by
+  obtain ⟨j', rfl, h1⟩ := ctl_pred hj start_ne_QX
+  obtain ⟨a, _⟩ := inv_QX h1
+  obtain ⟨b1, b2, b3⟩ := reader_QN a
+  exact ⟨by omega, by rw [show j' + 1 - 2 = j' - 1 by omega]; exact b2,
+    by rw [show j' + 1 - 2 = j' - 1 by omega]; exact b3⟩
+
+theorem reader_QZ {t j k h : Nat} {ok : Bool} (hj : ctl X A scr val t j = .QZ k h ok) :
+    3 ≤ j ∧ ctl X A scr val t (j - 3) = .QV k h ∧ val (X.id t (j - 3)) = h := by
+  obtain ⟨j', rfl, h1⟩ := ctl_pred hj start_ne_QZ
+  obtain ⟨n, a, _⟩ := inv_QZ h1
+  obtain ⟨b1, b2, b3⟩ := reader_QX a
+  exact ⟨by omega, by rw [show j' + 1 - 3 = j' - 2 by omega]; exact b2,
+    by rw [show j' + 1 - 3 = j' - 2 by omega]; exact b3⟩
+
+/-- What a thread's holding can contain of node `x`: the never-lent key
+    (it owns or holds the node whole), or one reader's piece, taken by a
+    validating load fewer than three steps back. -/
+theorem HI_slot {t j : Nat} {y : St} (hh : HI X A rf (ctl X A scr val t j) t j y)
+    {x w0 r0 : Nat} (hx1 : 1 ≤ x) (hxA : x ≤ A) (hy : y x w0 r0 ≠ U.none) :
+    y x X.N 0 ≠ U.none ∨ ∃ i k, i < j ∧ j ≤ i + 3 ∧ ctl X A scr val t i = .QV k x ∧
+      val (X.id t i) = x ∧ w0 = src rf (X.id t i) ∧ r0 = X.id t i := by
+  generalize hs : ctl X A scr val t j = s at hh
+  cases s with
+  | I0 | IL => left; simp only [HI] at hh; rw [hh]; simp [hx1, hxA]
+  | done | PA | QH | QC | QF | QV => exfalso; exact hy (hh x w0 r0)
+  | PH k a | PW k a h =>
+    obtain ⟨_, _, hw, ho⟩ := hh
+    by_cases hxa : x = a
+    · subst hxa; exact Or.inl (hw _ _)
+    · exact absurd (ho x w0 r0 hxa) hy
+  | PC k a h =>
+    obtain ⟨_, _, hw, ho, _⟩ := hh
+    by_cases hxa : x = a
+    · subst hxa; exact Or.inl (hw _ _)
+    · exact absurd (ho x w0 r0 hxa) hy
+  | QN k h =>
+    obtain ⟨_, _, _, hu⟩ := hh
+    by_cases hc : x = h ∧ w0 = src rf (X.id t (j - 1)) ∧ r0 = X.id t (j - 1)
+    · obtain ⟨rfl, h2, h3⟩ := hc
+      obtain ⟨b1, b2, b3⟩ := reader_QN hs
+      exact Or.inr ⟨j - 1, k, by omega, by omega, b2, b3, h2, h3⟩
+    · exact absurd (hu x w0 r0 hc) hy
+  | QX k h n =>
+    obtain ⟨_, _, ⟨_, hu⟩, _⟩ := hh
+    by_cases hc : x = h ∧ w0 = src rf (X.id t (j - 2)) ∧ r0 = X.id t (j - 2)
+    · obtain ⟨rfl, h2, h3⟩ := hc
+      obtain ⟨b1, b2, b3⟩ := reader_QX hs
+      exact Or.inr ⟨j - 2, k, by omega, by omega, b2, b3, h2, h3⟩
+    · exact absurd (hu x w0 r0 hc) hy
+  | QZ k h ok =>
+    obtain ⟨_, _, _, hr⟩ := hh
+    cases ok
+    · simp only [Bool.false_eq_true, ite_false] at hr
+      by_cases hc : x = h ∧ w0 = src rf (X.id t (j - 3)) ∧ r0 = X.id t (j - 3)
+      · obtain ⟨rfl, h2, h3⟩ := hc
+        obtain ⟨b1, b2, b3⟩ := reader_QZ hs
+        exact Or.inr ⟨j - 3, k, by omega, by omega, b2, b3, h2, h3⟩
+      · exact absurd (hr.2 x w0 r0 hc) hy
+    · simp only [ite_true] at hr
+      by_cases hxa : x = h
+      · subst hxa; exact Or.inl hr.2
+      · exact absurd (hr.1 x w0 r0 hxa) hy
+  | RF k h | RS k h u | RD k h =>
+    obtain ⟨_, _, ho, hw⟩ := hh
+    by_cases hxa : x = h
+    · subst hxa; exact Or.inl hw
+    · exact absurd (ho x w0 r0 hxa) hy
+
+/-- A head message holds a node's never-lent key with any other key. -/
+theorem headOK_slot {v w : Nat} {d : St} (hd : HeadOK X A v d w) (hw : w < X.N) (hX : X.ok)
+    {x w0 r0 : Nat} (hy : d x w0 r0 ≠ U.none) : d x X.N 0 ≠ U.none := by
+  obtain ⟨l, _, _, hout, rows⟩ := hd
+  by_cases hx : x ∈ l
+  · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+    exact (rows i hi).2.2.2 X.N 0 (fun h' => Nat.lt_irrefl _ (hb_dom hX h').1)
+      (fun h' => Nat.lt_irrefl _ (h'.1 ▸ hw))
+  · exact absurd (hout x hx w0 r0) hy
+
+/-- What a message can carry of node `x`: the never-lent key, or a piece
+    the free collects (a returned piece, or a lent piece). -/
+theorem MI_slot {m : Nat} (hmN : m / B X < X.N) (hX : X.ok)
+    (hmi : MI X A scr val rf m ((flow X A scr val rf).dep m))
+    {x w0 r0 : Nat} (hy : (flow X A scr val rf).dep m x w0 r0 ≠ U.none) :
+    (flow X A scr val rf).dep m x X.N 0 ≠ U.none ∨
+    (fragOf X A scr val x m ∧
+      ((m % B X = X.N ∧ w0 = src rf (qvOf X (m / B X)) ∧ r0 = qvOf X (m / B X)) ∨
+       (m % B X < X.N ∧ w0 = m / B X ∧ r0 = m % B X))) := by
+  unfold MI at hmi
+  simp only at hmi
+  split at hmi
+  · rename_i hN
+    cases hs : stAt X A scr val (m / B X) with
+    | I0 => rw [hs] at hmi; exact Or.inl (headOK_slot hmi hmN hX hy)
+    | PC k a h =>
+      rw [hs] at hmi; simp only at hmi
+      split at hmi
+      · exact Or.inl (headOK_slot hmi hmN hX hy)
+      · exact absurd (hmi x w0 r0) hy
+    | QX k h n =>
+      rw [hs] at hmi; simp only at hmi
+      split at hmi
+      · exact Or.inl (headOK_slot hmi hmN hX hy)
+      · exact absurd (hmi x w0 r0) hy
+    | IL =>
+      rw [hs] at hmi; simp only at hmi
+      by_cases hf : 1 ≤ x ∧ x ≤ A ∧ (wvOf A .IL (val (m / B X))).testBit x = false
+      · exact Or.inl ((hmi x).1 hf _ _)
+      · exact absurd ((hmi x).2 hf w0 r0) hy
+    | PA k =>
+      rw [hs] at hmi; simp only at hmi
+      by_cases hf : 1 ≤ x ∧ x ≤ A ∧ (wvOf A (.PA k) (val (m / B X))).testBit x = false
+      · exact Or.inl ((hmi x).1 hf _ _)
+      · exact absurd ((hmi x).2 hf w0 r0) hy
+    | RD k h =>
+      rw [hs] at hmi; simp only at hmi
+      by_cases hf : 1 ≤ x ∧ x ≤ A ∧ (wvOf A (.RD k h) (val (m / B X))).testBit x = false
+      · exact Or.inl ((hmi x).1 hf _ _)
+      · exact absurd ((hmi x).2 hf w0 r0) hy
+    | QZ k h ok =>
+      rw [hs] at hmi; simp only at hmi
+      obtain ⟨_, _, _, hu⟩ := hmi
+      by_cases hc : x = h ∧ w0 = src rf (qvOf X (m / B X)) ∧ r0 = qvOf X (m / B X)
+      · obtain ⟨rfl, h2, h3⟩ := hc
+        exact Or.inr ⟨Or.inr ⟨hN, k, ok, hs⟩, Or.inl ⟨hN, h2, h3⟩⟩
+      · exact absurd (hu x w0 r0 hc) hy
+    | _ => rw [hs] at hmi; simp only at hmi; exact absurd (hmi x w0 r0) hy
+  · rename_i hN
+    have hlt : m % B X < X.N := by
+      have h1 := Nat.mod_lt m (show 0 < B X by unfold B; omega)
+      have h2 : B X = X.N + 1 := rfl
+      omega
+    split at hmi
+    · rename_i x' hl
+      obtain ⟨_, _, _, hu⟩ := hmi
+      by_cases hc : x = x' ∧ w0 = m / B X ∧ r0 = m % B X
+      · obtain ⟨rfl, h2, h3⟩ := hc
+        exact Or.inr ⟨Or.inl ⟨hlt, hl⟩, Or.inr ⟨hlt, h2, h3⟩⟩
+      · exact absurd (hu x w0 r0 hc) hy
+    · exact absurd (hmi x w0 r0) hy
+
+end Kinds
+
 end Storage.TreiberHP
