@@ -1,0 +1,1 @@
+use std::logical::False; trait L { logic fn impossible(p: @False) -> @False; } impl L for u32 { logic fn impossible(p: @False) -> @False { p } } fn f<T: L>(x:u32)->u32 { return x; { T::impossible(_); }; }
