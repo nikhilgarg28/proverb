@@ -238,7 +238,8 @@ impl Stmt {
                 | Stmt::Put { p, rest, .. }
                 | Stmt::Unpack { p, rest }
                 | Stmt::Destruct { p, rest }
-                | Stmt::Clear { p, rest } => {
+                | Stmt::Clear { p, rest }
+                | Stmt::Bind { p, rest, .. } => {
                     p.map(m);
                     rest
                 }
@@ -367,6 +368,7 @@ impl Stmt {
             | Stmt::SelectVal { rest, .. }
             | Stmt::EndE { rest, .. }
             | Stmt::Clear { rest, .. }
+            | Stmt::Bind { rest, .. }
             | Stmt::Hold { rest, .. }
             | Stmt::HoldCall { rest, .. }
             | Stmt::Release { rest, .. }

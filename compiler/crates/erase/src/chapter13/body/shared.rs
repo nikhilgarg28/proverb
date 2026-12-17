@@ -2474,6 +2474,7 @@ fn body_targets<'s>(st: &'s c::Stmt, out: &mut Vec<&'s c::Target>) {
         | S::SelectVal { rest, .. }
         | S::EndE { rest, .. }
         | S::Clear { rest, .. }
+        | S::Bind { rest, .. }
         | S::Hold { rest, .. }
         | S::Release { rest, .. }
         | S::OpenAny { body: rest, .. }

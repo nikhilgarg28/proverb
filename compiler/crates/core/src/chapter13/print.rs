@@ -844,6 +844,7 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
             }
             Stmt::EndE { x, rest } => (format!("end {x};"), rest),
             Stmt::Clear { p, rest } => (format!("clear {};", place(st, p)), rest),
+            Stmt::Bind { x, p, rest } => (format!("bind {x} := {};", place(st, p)), rest),
             Stmt::Hold {
                 x,
                 exclusive,

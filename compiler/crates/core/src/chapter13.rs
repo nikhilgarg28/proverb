@@ -769,6 +769,14 @@ pub enum Stmt {
         p: Place,
         rest: Box<Stmt>,
     },
+    /// `bind x := p; s`: the logical value in the place `p`, at the type
+    /// the place has there, becomes the defined variable `x`; the place
+    /// keeps it (`core.check.bind`).
+    Bind {
+        x: String,
+        p: Place,
+        rest: Box<Stmt>,
+    },
     Hold {
         x: String,
         exclusive: bool,

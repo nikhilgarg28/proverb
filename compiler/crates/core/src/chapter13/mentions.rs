@@ -183,6 +183,12 @@ impl Stmt {
                     }
                     rest
                 }
+                Stmt::Bind { x, p: q, rest } => {
+                    if p.var(x) || q.mentions(p) {
+                        return true;
+                    }
+                    rest
+                }
                 Stmt::Unpack { p: q, rest }
                 | Stmt::Destruct { p: q, rest }
                 | Stmt::Clear { p: q, rest } => {
