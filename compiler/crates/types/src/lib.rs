@@ -1308,6 +1308,9 @@ fn phantom(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
             .try_fold(true, |all, c| c.map(|c| all && c)),
         Kind::Array(e, _) => phantom(sigs, generics, e),
         Kind::Associated(tr, ..) if Some(tr) == sigs.model_trait => Some(true),
+        // a deed is a sealed zero-sized permission: a `Phantom` struct of
+        // std once the library is switched over (RFC 0080 slice 4)
+        Kind::Std(Std::Deed, _) => Some(true),
         Kind::Adt(id, _) => sigs.adts.get(&id).map(|a| a.logical || a.phantom),
         Kind::Param(p) => generics
             .get(p as usize)
