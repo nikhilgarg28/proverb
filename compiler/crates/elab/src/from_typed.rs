@@ -441,6 +441,7 @@ pub fn drop_sig() -> c::FnSig {
             bounds: vec![],
             maybe_linear: false,
             copy: false,
+            phantom: false,
         }],
         generic: vec![],
         params: vec![(
@@ -462,6 +463,7 @@ pub fn drop_sig() -> c::FnSig {
         intrinsic: Some(c::Intrinsic::Drop),
         closed: vec![],
         held: vec![],
+        module: None,
     }
 }
 
@@ -1850,6 +1852,8 @@ fn elaborate_with_reads(
                 copy: s.copy,
                 fields,
                 drop: s.drop.map(|f| d.path_of(f).to_string()),
+                phantom: false,
+                sealed: None,
             }))
         }
         t::DeclKind::Enum(e) => {
@@ -1875,6 +1879,7 @@ fn elaborate_with_reads(
                 copy: e.copy,
                 drop: e.drop.map(|f| d.path_of(f).to_string()),
                 union: e.union,
+                phantom: false,
             }))
         }
         t::DeclKind::Trait(tr) => {
@@ -3346,6 +3351,7 @@ fn intrinsic_sig(
         intrinsic: Some(i),
         closed: vec![],
         held: vec![],
+        module: None,
     };
     c::check::intrinsic_ok(i, &sig).then_some((name, sig))
 }
@@ -3944,6 +3950,7 @@ impl Types<'_> {
                     bounds,
                     maybe_linear: p.maybe_linear,
                     copy: p.copy,
+                    phantom: false,
                 })
             })
             .collect()
@@ -4401,6 +4408,7 @@ impl Types<'_> {
                 intrinsic: None,
                 closed: vec![],
                 held: vec![],
+                module: None,
             },
         })
     }
@@ -4630,6 +4638,7 @@ impl Types<'_> {
             intrinsic,
             closed: vec![],
             held,
+            module: None,
         };
         // A runtime call assigns its owned slot to a place. Logical
         // results must instead be bound by the call (core.syntax.functions).

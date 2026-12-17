@@ -540,6 +540,15 @@ pub enum RVal {
         p: Place,
         o: Operand,
     },
+    /// `o by (t..)` (`logic.transport`, `core.check.transport`): `o`,
+    /// moved, at the type `ty`, which equals the type of `o` except at
+    /// term positions, where each pair that differs is equal by one of the
+    /// proofs `t..`. It costs nothing at run time.
+    Transport {
+        o: Operand,
+        ty: Ty,
+        proofs: Vec<Tm>,
+    },
     /// `Any<..>[C..; t..](o)`, a trait value built from the payload `o`
     /// with the witnesses given (`core.any.construct`).
     AnyMk {
@@ -1002,6 +1011,10 @@ pub struct TyParam {
     /// (`core.check.generic`).
     #[serde(default)]
     pub copy: bool,
+    /// Bounded `Phantom` (`types.class.phantom`): its values have no
+    /// runtime representation.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub phantom: bool,
 }
 
 /// An owned result, or the places an accessor yields with their modes
@@ -1087,6 +1100,11 @@ pub struct FnSig {
     /// known (`core.entry.held`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub held: Vec<(String, Ty)>,
+    /// The module of the function's body (`core.check.sealed`), a path
+    /// such as `std::perm`; none for a function the checker places in no
+    /// module.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub module: Option<String>,
 }
 
 /// A binary arithmetic or bitwise operation.
@@ -1246,6 +1264,11 @@ pub struct EnumDecl {
     /// (`core.check.select`) and holds no tag at run time.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub union: bool,
+    /// Declared `Phantom` (`types.class.phantom`): no runtime
+    /// representation. It has at most one variant, and every payload is
+    /// Phantom (`core.check.phantom`).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub phantom: bool,
 }
 
 /// A struct; a field's type may mention the type parameters and indices.
@@ -1283,6 +1306,16 @@ pub struct StructDecl {
     /// (`types.logical.model.replace`).
     #[serde(default)]
     pub own: Option<OwnModel>,
+    /// Declared `Phantom` (`types.class.phantom`): no runtime
+    /// representation. Every field is Phantom (`core.check.phantom`).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub phantom: bool,
+    /// The module whose code sees every field (`mod.vis.default`), when
+    /// some field is not visible everywhere: only a body of that module or
+    /// of one of its descendants builds, unpacks or destructs the struct
+    /// (`core.check.sealed`).
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub sealed: Option<String>,
 }
 
 /// A struct's own model: its model type, a term over the logical
