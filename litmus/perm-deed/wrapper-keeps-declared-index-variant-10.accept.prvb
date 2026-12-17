@@ -70,7 +70,7 @@ fn main() -> u32 {
 logic fn same_key(k: Asset<Piece>) -> @(k === k) { _ }
 
 fn reindex<k: Asset<Piece>, j: Asset<Piece>>(right: Right<k>, same: @(k === j)) -> Right<j> {
-    let moved: Right<j> = right;
+    let moved: Right<j> = right by same;
     moved
 }
 

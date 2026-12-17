@@ -1,4 +1,4 @@
-//~ question: Does a terminal erased conditional check both charter arms?
+//~ question: Does a terminal conditional check both charter arms?
 //~ spec: perm.charter, elab.join
 //~ rfc: 0080
 
@@ -43,7 +43,7 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[attr(Erase)] fn choose<R: ?Discard + Charter, key: Asset<R>, e: R>(
+fn choose<R: ?Discard + Charter, key: Asset<R>, e: R>(
     flag: bool,
     held: &Deed<R, key, e>
 ) -> (chosen: bool) needs(@(e === R::empty())) gives(@(flag === chosen)) {
@@ -56,7 +56,7 @@ use std::perm::{Asset, Deed};
     }
 }
 
-#[attr(Erase)] fn confirm<R: ?Discard + Charter, key: Asset<R>, e: R>(
+fn confirm<R: ?Discard + Charter, key: Asset<R>, e: R>(
     expected: bool, chosen: bool, held: &Deed<R, key, e>
 ) needs(@(e === R::empty()), @(expected === chosen)) {
     let valid = Deed::validate(&held);
