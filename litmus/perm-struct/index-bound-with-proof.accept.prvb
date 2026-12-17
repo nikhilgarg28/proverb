@@ -5,7 +5,6 @@
 #[derive(Phantom, !Discard)]
 struct Token<n: Nat> { _seal: () }
 
-#[derive(!Discard)]
 struct Pair<m: Nat> {
     k: Nat, kt: @(k === m + 1),
     t: Token<k>,

@@ -1,0 +1,13 @@
+//~ question: Is a sealed permission built outside the file that declares it rejected?
+//~ spec: perm.struct
+//~ rfc: 0080
+
+// file: ticket.prvb
+#[derive(Phantom, !Discard)]
+pub struct Ticket { _seal: () }
+
+pub fn redeem(t: Ticket) { let Ticket { _seal } = t; }
+
+// file: forge.prvb, same module
+fn forge() { redeem(Ticket { _seal: () }); } //~ error[P0204]: _seal is visible only in ticket.prvb
+//~ if-run: a permission nobody issued is spent
