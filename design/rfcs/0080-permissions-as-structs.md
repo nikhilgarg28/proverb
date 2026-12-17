@@ -154,7 +154,7 @@ rejected by it alone.
 
 | Rule | Examples |
 |---|---|
-| `perm.struct` | `litmus/perm-struct/sealed-built-in-own-file.accept.prvb`, `litmus/perm-struct/sealed-built-elsewhere.reject.prvb` |
+| `perm.struct` | `litmus-packages/perm-struct/sealed-built-in-own-module.accept.json`, `litmus-packages/perm-struct/sealed-built-elsewhere.reject.json` |
 | `logic.transport` | `litmus/perm-struct/transport-by-equality.accept.prvb`, `litmus/perm-struct/transport-not-equality.reject.prvb` |
 | `types.class.phantom` | `litmus/perm-struct/phantom-fields-phantom.accept.prvb`, `litmus/perm-struct/phantom-runtime-field.reject.prvb` |
 | `erase.phantom` | `litmus/perm-struct/phantom-values-run.accept.prvb` |
