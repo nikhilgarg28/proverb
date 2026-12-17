@@ -1,0 +1,7 @@
+//~ question: Is death evidence a sealed indexed proposition, and is it rejected when `evidence: @Dead(k)` removed?
+//~ spec: life.rules, logic.prop
+
+
+        use std::lifetime::{Dead, Lifetime};
+        logic fn forward<k: Lifetime>() -> @Dead(k) { _ } //~ error[P0312]: no fact in scope proves what this needs
+    
