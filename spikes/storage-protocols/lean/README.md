@@ -91,7 +91,21 @@ These are honest limits of this spike, not assumptions in the theorems above.
    returns the pieces of every node in one message, as expected). Not yet
    done: a multi-node list combining these with `Treiber.lean`, and nodes
    retired across several epoch advances (`Many.lean` retires its nodes as
-   one batch). The fence argument is now `dekker` plus per-thread lemmas; a
+   one batch).
+
+   Why the general Treiber stack with hazard pointers is not a copy of the
+   files above: `Treiber.lean` is a per-thread proof (`Protocol.lean`:
+   thread-local obligations for every value read, Stakes moving only in
+   messages a write deposits and the next RMW or an acquire copy takes),
+   while the reclamation files build their Stake flow globally. Two things
+   the per-thread framework lacks: (a) a plain acquire load that takes a
+   *keyed piece* of a write's deposit (a validating hazard load) while the
+   next RMW takes only the rest, and (b) a collector step (the free) whose
+   inbox is every piece no load took plus every piece returned, justified
+   by the fence argument (`dekker`) rather than by the value it reads.
+   With both, any number of threads could run any push/pop scripts; the
+   free's obligation becomes "returned + untaken = full", stated locally.
+   Not built; it is the one framework question left for reclamation. The fence argument is now `dekker` plus per-thread lemmas; a
    protocol whose fences decide ownership with no later load to learn it
    from (if one exists) would need ghost claims at fences, not built.
 4. **Release/acquire fences** are modeled only through `sw` edges (seq_cst
