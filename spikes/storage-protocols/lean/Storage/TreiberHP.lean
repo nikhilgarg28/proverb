@@ -293,6 +293,7 @@ structure TG (mo sc : Nat → Nat → Prop) (pl : Nat → Nat) : Prop where
     ∃ w, rf e = some w ∧ mo w e ∧ ∀ w', ¬ (mo w w' ∧ mo w' e)
   /-- Every atomic is release/acquire: reading from a write synchronizes. -/
   sw : ∀ e w, e < X.N → rf e = some w → X.sw w e
+  rf_lt : ∀ e w, rf e = some w → w < X.N
   mo_asym : ∀ a b, mo a b → ¬ mo b a
   mo_trans : ∀ a b c, mo a b → mo b c → mo a c
   mo_dom : ∀ a b, mo a b → AW X A scr val a ∧ AW X A scr val b ∧
@@ -1212,5 +1213,346 @@ theorem good_PW {e : Nat} (G : TG X A scr val rf mo sc pl) (he : e < X.N) {k a h
     exact ⟨rfl, ha, rfl, rfl, fun _ => hw, fun h' => by cases h'⟩
 
 end Generic
+
+/-! ### Steps that keep everything -/
+
+section Keep
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+
+theorem ctl_next (G : TG X A scr val rf mo sc pl) {e : Nat} (he : e < X.N) :
+    ctl X A scr val (X.th e) (X.ix e + 1) =
+      next A scr X.nt (X.th e) (stAt X A scr val e) (val e) := by
+  simp only [ctl, stAt, G.hX.id_th e he]
+
+theorem inp_nowd (G : TG X A scr val rf mo sc pl) {e : Nat} (he : e < X.N)
+    (h : wdOf X A scr val rf e = []) :
+    inp X A scr val rf e = Flow.pre X (flow X A scr val rf) e := by
+  rw [inp_eq G he, h, big_nil, Charter.unit]
+
+theorem MI_eq {e j : Nat} (hj : j < B X) (d : St) :
+    MI X A scr val rf (e * B X + j) d =
+      if j = X.N then
+        (match stAt X A scr val e with
+        | .I0 => HeadOK X A 0 d e
+        | .PC _ a h => if val e = h then HeadOK X A a d e else Emp d
+        | .QX _ h n => if val e = h then HeadOK X A n d e else Emp d
+        | .IL | .PA _ | .RD _ _ => LOK A (wvOf A (stAt X A scr val e) (val e)) d
+        | .QZ _ h _ => 1 ≤ h ∧ h ≤ A ∧ Unit1 d h (src rf (qvOf X e)) (qvOf X e)
+        | _ => Emp d)
+      else
+        (match lendOf (stAt X A scr val e) (val e) with
+        | some x => 1 ≤ x ∧ x ≤ A ∧ Unit1 d x e j
+        | none => Emp d) := by
+  simp only [MI, div_B hj, mod_B hj]
+
+theorem dep_slot {e j : Nat} (hj : j < B X) (b w r : Nat) :
+    (flow X A scr val rf).dep (e * B X + j) b w r =
+      if (if j = X.N then ¬ keep X A scr val rf e b w r ∧ ¬ lend X A scr val rf e b w r
+          else lend X A scr val rf e b w r ∧ r = j)
+      then inp X A scr val rf e b w r else U.none := by
+  rw [dep_eq, restrict_apply, div_B hj]
+  simp only [depSet, div_B hj, mod_B hj]
+  split <;> rfl
+
+theorem dep_main {e : Nat} (b w r : Nat) :
+    (flow X A scr val rf).dep (e * B X + X.N) b w r =
+      if ¬ keep X A scr val rf e b w r ∧ ¬ lend X A scr val rf e b w r
+      then inp X A scr val rf e b w r else U.none := by
+  rw [dep_slot (Nat.lt_succ_self _)]; simp only [ite_true]
+
+theorem dep_key {e j : Nat} (hj : j < X.N) (b w r : Nat) :
+    (flow X A scr val rf).dep (e * B X + j) b w r =
+      if lend X A scr val rf e b w r ∧ r = j
+      then inp X A scr val rf e b w r else U.none := by
+  rw [dep_slot (Nat.lt_succ_of_lt hj)]; simp only [Nat.ne_of_lt hj, ite_false]
+
+/-- A step that keeps everything deposits nothing. -/
+theorem dep_keepall {e : Nat} (hk : ∀ b w r, keep X A scr val rf e b w r) {j : Nat} (hj : j < B X) :
+    Emp ((flow X A scr val rf).dep (e * B X + j)) := by
+  intro b w r
+  rw [dep_slot hj]
+  have hl : ¬ lend X A scr val rf e b w r := fun h => h.2.2.2 (hk b w r)
+  by_cases hN : j = X.N
+  · simp [hN, hk b w r]
+  · simp [hN, hl]
+
+theorem post_keepall {e : Nat} (hs : isPW (stAt X A scr val e) = false)
+    (hk : ∀ b w r, keep X A scr val rf e b w r) :
+    (flow X A scr val rf).post e = inp X A scr val rf e := by
+  rw [post_eq hs]; funext b w r; simp [hk b w r]
+
+theorem emp_headOK (e : Nat) {d : St} (h : Emp d) : HeadOK X A 0 d e :=
+  ⟨[], List.nodup_nil, rfl, fun b _ w r => h b w r, fun i hi => absurd hi (Nat.not_lt_zero _)⟩
+
+/-- The atomic accesses are always permitted. -/
+theorem perm_atomic (G : TG X A scr val rf mo sc pl) {e : Nat} (he : e < X.N) (x : St)
+    (hs : ∀ a, accOf (X.th e) (stAt X A scr val e) = some a → a.atomic = true ∧ a.blk = 0 ∧ a.size = 1) :
+    ∀ a, X.acc e = some a → tperm x a := by
+  intro a ha; rw [G.acc e he] at ha; exact Or.inl (hs a ha)
+
+/-- A step that keeps everything, deposits nothing, and lends nothing. -/
+theorem good_keepall (G : TG X A scr val rf mo sc pl) {e : Nat} (he : e < X.N)
+    (hs : isPW (stAt X A scr val e) = false) (hk : ∀ b w r, keep X A scr val rf e b w r)
+    (hl : lendOf (stAt X A scr val e) (val e) = none)
+    (hmain : ∀ d, Emp d → MI X A scr val rf (e * B X + X.N) d)
+    (hperm : ∀ a, X.acc e = some a → tperm (Flow.pre X (flow X A scr val rf) e) a)
+    (hnext : HI X A rf (next A scr X.nt (X.th e) (stAt X A scr val e) (val e)) (X.th e) (X.ix e + 1)
+      (inp X A scr val rf e)) :
+    Good X A scr val rf e := by
+  refine ⟨good_of G he hs hperm, ?_, fun j hj => ?_⟩
+  · unfold HInv; rw [ctl_next G he, post_keepall hs hk]; exact hnext
+  · by_cases hN : j = X.N
+    · subst hN; exact hmain _ (dep_keepall hk hj)
+    · rw [MI_eq hj, ite_cond_eq_false _ _ (eq_false hN), hl]; exact dep_keepall hk hj
+
+end Keep
+
+theorem NB (X : Exec) : X.N < B X := by unfold B; omega
+
+/-! ### The simple steps -/
+
+section Simple
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+  (G : TG X A scr val rf mo sc pl)
+include G
+
+/-- The simple steps: they keep everything and withdraw nothing. -/
+theorem good_simple {e : Nat} (he : e < X.N)
+    (hs : stAt X A scr val e = .I0 ∨ stAt X A scr val e = .done ∨
+      (∃ k a, stAt X A scr val e = .PH k a) ∨ (∃ k, stAt X A scr val e = .QH k) ∨
+      (∃ k h, stAt X A scr val e = .QC k h) ∨ (∃ k h, stAt X A scr val e = .QF k h) ∨
+      (∃ k h, stAt X A scr val e = .RF k h) ∨ (∃ k h u, stAt X A scr val e = .RS k h u) ∨
+      (∃ k a h, stAt X A scr val e = .PC k a h ∧ val e ≠ h) ∨
+      (∃ k h n, stAt X A scr val e = .QX k h n ∧ val e ≠ h) ∨
+      (∃ k h, stAt X A scr val e = .QV k h ∧ val e ≠ h))
+    (hpre : HInv X A scr val rf (X.th e) (X.ix e) (Flow.pre X (flow X A scr val rf) e)) :
+    Good X A scr val rf e := by
+  unfold HInv at hpre
+  have hst : ctl X A scr val (X.th e) (X.ix e) = stAt X A scr val e := rfl
+  rw [hst] at hpre
+  have hwd : wdOf X A scr val rf e = [] := by
+    unfold wdOf
+    rcases hs with h | h | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, h⟩ |
+      ⟨_, _, _, h, hv⟩ | ⟨_, _, _, h, hv⟩ | ⟨_, _, h, hv⟩ <;> rw [h] <;> simp [*]
+  have hinp := inp_nowd G he hwd
+  have hk : ∀ b w r, keep X A scr val rf e b w r := by
+    intro b w r; unfold keep
+    rcases hs with h | h | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, h⟩ |
+      ⟨_, _, _, h, hv⟩ | ⟨_, _, _, h, hv⟩ | ⟨_, _, h, hv⟩ <;> rw [h] <;> simp [*]
+  have hpw : isPW (stAt X A scr val e) = false := by
+    rcases hs with h | h | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, h⟩ |
+      ⟨_, _, _, h, hv⟩ | ⟨_, _, _, h, hv⟩ | ⟨_, _, h, hv⟩ <;> rw [h] <;> rfl
+  have hl : lendOf (stAt X A scr val e) (val e) = none := by
+    rcases hs with h | h | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, h⟩ |
+      ⟨_, _, _, h, hv⟩ | ⟨_, _, _, h, hv⟩ | ⟨_, _, h, hv⟩ <;> rw [h] <;> simp [lendOf, *]
+  have hperm : ∀ a, X.acc e = some a → tperm (Flow.pre X (flow X A scr val rf) e) a := by
+    apply perm_atomic G he
+    intro a ha
+    rcases hs with h | h | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, h⟩ |
+      ⟨_, _, _, h, hv⟩ | ⟨_, _, _, h, hv⟩ | ⟨_, _, h, hv⟩ <;> rw [h] at ha <;>
+      simp [accOf, headA, hpA] at ha <;> subst ha <;> simp
+  refine good_keepall G he hpw hk hl ?_ hperm ?_
+  · intro d hd
+    rw [MI_eq (NB X), if_pos rfl]
+    rcases hs with h | h | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, h⟩ |
+      ⟨_, _, _, h, hv⟩ | ⟨_, _, _, h, hv⟩ | ⟨_, _, h, hv⟩ <;> rw [h]
+    · exact emp_headOK e hd
+    all_goals simp only [*, ite_false]
+  · rw [hinp]
+    rcases hs with h | h | ⟨k, a, h⟩ | ⟨k, h⟩ | ⟨k, hh, h⟩ | ⟨k, hh, h⟩ | ⟨k, hh, h⟩ | ⟨k, hh, u, h⟩ |
+      ⟨k, a, hh, h, hv⟩ | ⟨k, hh, n, h, hv⟩ | ⟨k, hh, h, hv⟩ <;> rw [h] at hpre ⊢
+    · simp only [next, HI] at hpre ⊢; exact hpre
+    · simp only [next, HI] at hpre ⊢; exact hpre
+    · simp only [next, HI] at hpre ⊢; exact hpre
+    · simp only [HI] at hpre
+      simp only [next]
+      split
+      · rcases begin_cases (scr := scr) (X.th e) (k + 1) with h' | h' | h' <;> rw [h'] <;>
+          simp only [HI] <;> exact hpre
+      · simp only [HI]; exact hpre
+    · simp only [next, HI] at hpre ⊢; exact hpre
+    · simp only [next, HI] at hpre ⊢; exact hpre
+    · simp only [next, HI] at hpre ⊢; exact hpre
+    · simp only [HI] at hpre
+      simp only [next]
+      split
+      · simp only [HI]; exact hpre
+      · split <;> simp only [HI] <;> exact hpre
+    · simp only [HI] at hpre
+      simp only [next, if_neg hv, HI]; exact ⟨hpre.1, hpre.2.1, hpre.2.2.1, hpre.2.2.2.1⟩
+    · simp only [HI] at hpre
+      simp only [next, hv, decide_false, HI]
+      obtain ⟨h1, h2, ⟨⟨v, hu⟩, hun⟩, _⟩ := hpre
+      have ix3 : X.ix e + 1 - 3 = X.ix e - 2 := by omega
+      rw [ix3]
+      exact ⟨h1, h2, ⟨v, hu⟩, ⟨v, hu⟩, hun⟩
+    · simp only [HI] at hpre
+      simp only [next, if_neg hv, HI]; exact hpre
+
+end Simple
+
+/-! ### Steps with no messages in: plain write, plain read, init, reset -/
+
+theorem alloc_spec {A m a : Nat} (h : alloc A m = some a) : 1 ≤ a ∧ a ≤ A ∧ m.testBit a = false := by
+  have h1 := List.find?_some h
+  have h2 := List.mem_of_find?_eq_some h
+  simp only [List.mem_map, List.mem_range] at h2
+  obtain ⟨i, hi, rfl⟩ := h2
+  simp only [Bool.not_eq_eq_eq_not, Bool.not_true] at h1
+  exact ⟨by omega, by omega, h1⟩
+
+theorem testBit_flip (m a b : Nat) : (m ^^^ 2 ^ a).testBit b = (m.testBit b ^^ decide (a = b)) := by
+  rw [Nat.testBit_xor]
+  by_cases h : a = b
+  · subst h; rw [Nat.testBit_two_pow_self]; simp
+  · rw [Nat.testBit_two_pow_of_ne h]; simp [h]
+
+section Steps1
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+  (G : TG X A scr val rf mo sc pl)
+include G
+
+theorem hpre_st {e : Nat} (hpre : HInv X A scr val rf (X.th e) (X.ix e) (Flow.pre X (flow X A scr val rf) e)) :
+    HI X A rf (stAt X A scr val e) (X.th e) (X.ix e) (Flow.pre X (flow X A scr val rf) e) := hpre
+
+theorem good_PWs {e : Nat} (he : e < X.N) {k a h : Nat} (hs : stAt X A scr val e = .PW k a h)
+    (hpre : HInv X A scr val rf (X.th e) (X.ix e) (Flow.pre X (flow X A scr val rf) e)) :
+    Good X A scr val rf e := by
+  have hp := hpre_st G hpre
+  rw [hs] at hp; simp only [HI] at hp
+  obtain ⟨a1, a2, hw, ho⟩ := hp
+  have hwd : wdOf X A scr val rf e = [] := by unfold wdOf; rw [hs]
+  have hinp := inp_nowd G he hwd
+  refine ⟨good_PW G he hs a1 hw, ?_, fun j hj => ?_⟩
+  · unfold HInv; rw [ctl_next G he, hs]; simp only [next, HI]
+    have hpost : (flow X A scr val rf).post e =
+        setval (Flow.pre X (flow X A scr val rf) e) a (some h) := by
+      show postOf X A scr val rf e _ = _; unfold postOf; rw [hs, hinp]
+    rw [hpost]
+    refine ⟨a1, a2, fun w r => ?_, fun b w r hb => ?_, fun w r u hu => ?_⟩
+    · have := hw w r
+      simp only [setval, ite_true]
+      cases hc : (Flow.pre X (flow X A scr val rf) e) a w r <;> simp_all
+    · simp only [setval, hb, ite_false]; exact ho b w r hb
+    · simp only [setval, ite_true] at hu
+      cases hc : (Flow.pre X (flow X A scr val rf) e) a w r <;> rw [hc] at hu <;> simp at hu
+      · cases hu; rfl
+  · have hk : ∀ b w r, keep X A scr val rf e b w r := keep_PW hs
+    by_cases hN : j = X.N
+    · subst hN; rw [MI_eq hj, if_pos rfl, hs]; exact dep_keepall hk hj
+    · rw [MI_eq hj, ite_cond_eq_false _ _ (eq_false hN), hs]; exact dep_keepall hk hj
+
+theorem good_QN {e : Nat} (he : e < X.N) {k h : Nat} (hs : stAt X A scr val e = .QN k h)
+    (hpre : HInv X A scr val rf (X.th e) (X.ix e) (Flow.pre X (flow X A scr val rf) e))
+    (hval : ∀ w r v, (Flow.pre X (flow X A scr val rf) e) h w r = U.one (some v) → val e = v) :
+    Good X A scr val rf e := by
+  have hp := hpre_st G hpre
+  rw [hs] at hp; simp only [HI] at hp
+  obtain ⟨a1, a2, ⟨v, hu⟩, hun⟩ := hp
+  have hwd : wdOf X A scr val rf e = [] := by unfold wdOf; rw [hs]
+  have hinp := inp_nowd G he hwd
+  have hk : ∀ b w r, keep X A scr val rf e b w r := by intro b w r; unfold keep; rw [hs]; trivial
+  refine good_keepall G he (by rw [hs]; rfl) hk (by rw [hs]; rfl) ?_ ?_ ?_
+  · intro d hd; rw [MI_eq (NB X), if_pos rfl, hs]; exact hd
+  · intro ac hac; rw [G.acc e he, hs] at hac; cases hac
+    right
+    refine ⟨rfl, a1, rfl, rfl, fun h' => absurd h' (by simp [nextA]), fun _ => ?_⟩
+    refine ⟨src rf (X.id (X.th e) (X.ix e - 1)), X.id (X.th e) (X.ix e - 1), ?_⟩
+    show Flow.pre X (flow X A scr val rf) e h _ _ ≠ U.none
+    rw [hu]; simp
+  · rw [hs, hinp]; simp only [next, HI]
+    have ix2 : X.ix e + 1 - 2 = X.ix e - 1 := by omega
+    rw [ix2]
+    refine ⟨a1, a2, ⟨⟨v, hu⟩, hun⟩, fun w r u hw => ?_⟩
+    by_cases hk' : h = h ∧ w = src rf (X.id (X.th e) (X.ix e - 1)) ∧ r = X.id (X.th e) (X.ix e - 1)
+    · obtain ⟨_, rfl, rfl⟩ := hk'
+      rw [hu] at hw; cases hw
+      rw [hval _ _ v hu]
+    · rw [hun h w r hk'] at hw; cases hw
+
+theorem good_IL {e : Nat} (he : e < X.N) (hs : stAt X A scr val e = .IL)
+    (hpre : HInv X A scr val rf (X.th e) (X.ix e) (Flow.pre X (flow X A scr val rf) e)) :
+    Good X A scr val rf e := by
+  have hp := hpre_st G hpre
+  rw [hs] at hp; simp only [HI] at hp
+  have hwd : wdOf X A scr val rf e = [] := by unfold wdOf; rw [hs]
+  have hinp := inp_nowd G he hwd
+  have hk : ∀ b w r, ¬ keep X A scr val rf e b w r := by intro b w r; unfold keep; rw [hs]; simp
+  have hl : ∀ b w r, ¬ lend X A scr val rf e b w r := by
+    intro b w r h; have := h.1; rw [hs] at this; cases this
+  refine ⟨good_of G he (by rw [hs]; rfl) ?_, ?_, fun j hj => ?_⟩
+  · apply perm_atomic G he; intro a ha; rw [hs] at ha; cases ha; simp [LA]
+  · unfold HInv; rw [ctl_next G he, hs]; simp only [next, HI]
+    rw [post_eq (by rw [hs]; rfl)]
+    intro b w r; simp [hk b w r]
+  · rw [MI_eq hj]
+    by_cases hN : j = X.N
+    · subst hN; rw [if_pos rfl, hs]
+      simp only [wvOf]
+      intro b
+      refine ⟨fun hb w r => ?_, fun hb w r => ?_⟩
+      · rw [dep_main, if_pos ⟨hk b w r, hl b w r⟩, hinp, hp, if_pos ⟨hb.1, hb.2.1⟩]; simp
+      · rw [dep_main, if_pos ⟨hk b w r, hl b w r⟩, hinp, hp]
+        have : ¬ (1 ≤ b ∧ b ≤ A) := fun h' => hb ⟨h'.1, h'.2, Nat.zero_testBit b⟩
+        rw [if_neg this]
+    · rw [if_neg hN, hs]; simp only [lendOf]
+      have hj' : j < X.N := by unfold B at hj; omega
+      intro b w r; rw [dep_key hj', if_neg (fun h' => hl b w r h'.1)]
+
+theorem good_QZ {e : Nat} (he : e < X.N) {k h : Nat} {ok : Bool} (hs : stAt X A scr val e = .QZ k h ok)
+    (hpre : HInv X A scr val rf (X.th e) (X.ix e) (Flow.pre X (flow X A scr val rf) e)) :
+    Good X A scr val rf e := by
+  have hp := hpre_st G hpre
+  rw [hs] at hp; simp only [HI] at hp
+  obtain ⟨a1, a2, ⟨v, hu⟩, hrest⟩ := hp
+  have hwd : wdOf X A scr val rf e = [] := by unfold wdOf; rw [hs]
+  have hinp := inp_nowd G he hwd
+  let r0 := X.id (X.th e) (X.ix e - 3)
+  have hq : qvOf X e = r0 := rfl
+  have hkeep : ∀ b w r, keep X A scr val rf e b w r ↔ ¬ (b = h ∧ w = src rf r0 ∧ r = r0) := by
+    intro b w r; unfold keep; rw [hs]; exact Iff.rfl
+  have hl : ∀ b w r, ¬ lend X A scr val rf e b w r := by
+    intro b w r h'; have := h'.1; rw [hs] at this; cases this
+  have src_ne : src rf r0 ≠ X.N := by
+    unfold src; cases hr : rf r0 with
+    | none => simp; omega
+    | some w => simp; exact Nat.ne_of_lt (G.rf_lt _ _ hr)
+  refine ⟨good_of G he (by rw [hs]; rfl) ?_, ?_, fun j hj => ?_⟩
+  · apply perm_atomic G he; intro a ha; rw [hs] at ha; cases ha; simp [hpA]
+  · unfold HInv; rw [ctl_next G he, hs]
+    rw [post_eq (by rw [hs]; rfl), hinp]
+    cases ok
+    · simp only [next, HI, ite_false, Bool.false_eq_true] at hrest ⊢
+      intro b w r
+      simp only [restrict_apply, hkeep]
+      by_cases hc : b = h ∧ w = src rf r0 ∧ r = r0
+      · simp [hc]
+      · simp only [hc, not_false_eq_true, ite_true]; exact hrest.2 b w r hc
+    · simp only [next, HI, ite_true] at hrest ⊢
+      refine ⟨a1, a2, fun b w r hb => ?_, ?_⟩
+      · simp only [restrict_apply]; split
+        · exact hrest.1 b w r hb
+        · rfl
+      · unfold Owns at hrest ⊢
+        have : ¬ (h = h ∧ X.N = src rf r0 ∧ 0 = r0) := fun h' => src_ne h'.2.1.symm
+        simp only [restrict_apply]; rw [if_pos ((hkeep _ _ _).2 this)]; exact hrest.2
+  · rw [MI_eq hj]
+    by_cases hN : j = X.N
+    · subst hN; rw [if_pos rfl, hs]
+      refine ⟨a1, a2, ⟨v, ?_⟩, fun b w r hb => ?_⟩
+      · rw [dep_main, hinp, hq]
+        have : ¬ keep X A scr val rf e h (src rf r0) r0 := by rw [hkeep]; simp
+        rw [if_pos ⟨this, hl _ _ _⟩]; exact hu
+      · rw [dep_main]
+        have : keep X A scr val rf e b w r := by rw [hkeep]; rw [hq] at hb; exact hb
+        rw [if_neg (fun h' => h'.1 this)]
+    · rw [if_neg hN, hs]; simp only [lendOf]
+      have hj' : j < X.N := by unfold B at hj; omega
+      intro b w r; rw [dep_key hj', if_neg (fun h' => hl b w r h'.1)]
+
+end Steps1
 
 end Storage.TreiberHP
