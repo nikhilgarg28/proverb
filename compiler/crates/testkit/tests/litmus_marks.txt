@@ -380,7 +380,7 @@ logic-match-refine/enum-matches-evidence-variant-5.reject.prvb:4 P0312: reported
 logic-match-refine/enum-matches-evidence-variant-6.reject.prvb:4 P0312: reported
 logic-match-refine/enum-matches-evidence-variant-7.reject.prvb:4 P0312: reported
 logic-match-refine/enum-matches-evidence-variant-8.reject.prvb:4 P0200: reported
-logic-match-refine/enum-matches-evidence-variant-9.reject.prvb:20 P0312: not yet: a logical value of this type
+logic-match-refine/enum-matches-evidence-variant-9.reject.prvb:20 P0312: wrong: reported on line 22
 logic-match-refine/enum-matches-evidence.reject.prvb:4 P0312: reported
 logic-prop/biconditional-both-directions-variant-2.reject.prvb:4 P0312: reported
 logic-prop/biconditional-both-directions-variant-3.reject.prvb:4 P0312: reported
