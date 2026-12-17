@@ -16,3 +16,4 @@ import Storage.FenceLog
 import Storage.Hazard
 import Storage.Reuse
 import Storage.Epoch
+import Storage.Many
