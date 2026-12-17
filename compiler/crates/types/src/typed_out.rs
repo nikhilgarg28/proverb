@@ -690,6 +690,9 @@ impl<'a> Emit<'a> {
                     .decl
             }
             Kind::ScopedIndex(scope, _) => scope,
+            // a logical local written as the index (`keep<k>(..)` with `k`
+            // a `Lifetime` parameter of a logic fn)
+            Kind::LocalIndex(decl, _) => decl,
             _ => return unsupported(at, "an index that is not a parameter in scope"),
         };
         let Some(&local) = self.local_index.get(&decl) else {

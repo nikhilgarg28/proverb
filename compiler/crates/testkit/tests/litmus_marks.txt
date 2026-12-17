@@ -242,13 +242,7 @@ life-alive/lifetime-arguments-binders-variant-3.reject.prvb:13 P0200: reported
 life-alive/lifetime-arguments-binders-variant-4.reject.prvb:13 P0200: reported
 life-alive/lifetime-charter-same-asset.reject.prvb:4 P0100: reported
 life-alive/lifetime-contract-live-stake.reject.prvb:5 P0100: reported
-life-alive/lifetime-opaque-type-variant-2.reject.prvb:4 P0200: reported
-life-alive/lifetime-opaque-type-variant-3.reject.prvb:4 P0200: reported
-life-alive/lifetime-opaque-type-variant-4.reject.prvb:4 P0300: reported
-life-alive/lifetime-opaque-type-variant-5.reject.prvb:4 P0204: reported
-life-alive/lifetime-opaque-type-variant-6.reject.prvb:5 P0200: reported
-life-alive/steps-borrow-alive-variant-2.reject.prvb:18 P0230: stopped: P0100 on line 7
-life-alive/steps-borrow-alive-variant-3.reject.prvb:13 P0321: stopped: P0100 on line 7
+life-alive/lifetime-index-other-value.reject.prvb:10 P0312: reported
 life-lend/captured-model.reject.prvb:11 P0312: reported
 life-lend/mut-lend-excludes-owner-variant-2.reject.prvb:14 P0312: not yet: a `lend_mut` scope
 life-lend/mut-lend-excludes-owner-variant-3.reject.prvb:11 P0307: not yet: a `lend_mut` scope
