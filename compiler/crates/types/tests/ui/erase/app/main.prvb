@@ -1,0 +1,17 @@
+#[derive(Phantom, !Discard)]
+struct Half { _seal: () }
+
+#[attr(Erase)]
+fn split(h: Half) -> (Half, Half) {
+    let Half { _seal } = h;
+    (Half { _seal: () }, Half { _seal: () })
+}
+
+#[attr(Erase)]
+fn peek(h: &Half, n: Nat) { }
+
+#[attr(Erase)]
+fn spin(n: u32) { }
+
+#[attr(Erase)]
+fn count(h: &Half) -> u32 { 0 }
