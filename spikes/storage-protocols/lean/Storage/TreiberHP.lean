@@ -2203,4 +2203,138 @@ theorem scan_of_RD {t k x j : Nat} (hj : ctl X A scr val t j = .RD k x) (hnt : 1
 
 end Chain
 
+/-! ### Where a piece is, at a cut -/
+
+section Locate
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+  {rf : Nat → Option Nat} {mo sc : Nat → Nat → Prop} {pl : Nat → Nat}
+
+theorem foldr_ne {α : Type} (l : List α) (g : α → U) (h : l.foldr (fun i acc => U.join (g i) acc) U.none ≠ U.none) :
+    ∃ i ∈ l, g i ≠ U.none := by
+  induction l with
+  | nil => exact absurd rfl h
+  | cons i l ih =>
+    by_cases hi : g i = U.none
+    · simp only [List.foldr_cons, hi] at h
+      obtain ⟨j, hj, hg⟩ := ih (by intro h'; apply h; rw [h']; rfl)
+      exact ⟨j, List.mem_cons_of_mem _ hj, hg⟩
+    · exact ⟨i, List.mem_cons_self .., hi⟩
+
+theorem big_ne {α : Type} (l : List α) (g : α → St) {a w r : Nat} (h : big l g a w r ≠ U.none) :
+    ∃ i ∈ l, g i a w r ≠ U.none := by
+  rw [big_slot] at h; exact foldr_ne l (fun i => g i a w r) h
+
+theorem join_ne {x y : St} {a w r : Nat} (h : Charter.join x y a w r ≠ U.none) :
+    x a w r ≠ U.none ∨ y a w r ≠ U.none := by
+  rw [join_apply] at h
+  cases hx : x a w r <;> cases hy : y a w r <;> simp_all [U.join]
+
+variable (G : TG X A scr val rf mo sc pl)
+include G
+
+/-- A piece of a node is somewhere in every cut: a thread holds it, or a
+    message sent and not yet withdrawn carries it. -/
+theorem located {c : Nat → Nat} (hc : Closed X c)
+    (hex : ∀ e, inCut X c e → (flow X A scr val rf).exchAt X e)
+    {a w r : Nat} (ha1 : 1 ≤ a) (ha2 : a ≤ A) (hnt : 1 ≤ X.nt) :
+    (∃ t, t < X.nt ∧ hold X (flow X A scr val rf) c t a w r ≠ U.none) ∨
+    (∃ m, m < X.N * B X ∧ active X (flow X A scr val rf) c m a w r ≠ U.none) := by
+  have hX := G.hX
+  have hwf : (flow X A scr val rf).wf X := flow_wf G
+  let κ : St → Nat := fun y => U.cnt (y a w r)
+  have hj : ∀ y z : St, Charter.valid (Charter.join y z) → κ (Charter.join y z) = κ y + κ z := by
+    intro y z hv; show U.cnt _ = _; rw [join_apply]; exact U.cnt_join (by
+      have := valid_slot hv a w r; rwa [join_apply] at this)
+  have hev : ∀ e, inCut X c e → Charter.valid (Flow.inS X (flow X A scr val rf) e) →
+      κ (Flow.inS X (flow X A scr val rf) e) = κ (Flow.outS (flow X A scr val rf) e) := by
+    intro e he _
+    by_cases hs : isPW (stAt X A scr val e) = true
+    · obtain ⟨k, a', h', hpw⟩ : ∃ k a' h', stAt X A scr val e = .PW k a' h' := by
+        cases h : stAt X A scr val e <;> rw [h] at hs <;> simp [isPW] at hs; exact ⟨_, _, _, rfl⟩
+      rw [outS_PW he.1 hpw, inS_eq G he.1]
+      show U.cnt _ = U.cnt _
+      unfold setval; split
+      · cases inp X A scr val rf e a w r <;> rfl
+      · rfl
+    · rw [outS_eq he.1 (by simpa using hs), inS_eq G he.1]
+  have hk := conserve hX hwf κ hj _ c rfl hc hex hev
+  have hinit : κ (big (List.range X.nt) (flow X A scr val rf).init) = 1 := by
+    show U.cnt _ = 1
+    rw [big_slot_one (List.range X.nt) List.nodup_range _ a w r 0 (fun i _ hi => by
+      show initOf A i a w r = U.none; unfold initOf; simp [hi])]
+    rw [if_pos (List.mem_range.2 hnt)]
+    show U.cnt (initOf A 0 a w r) = 1
+    unfold initOf; simp [ha1, ha2, U.cnt]
+  rw [hinit] at hk
+  have ht : total X (flow X A scr val rf) c a w r ≠ U.none := by
+    intro h'; have : κ (total X (flow X A scr val rf) c) = 0 := by show U.cnt _ = 0; rw [h']; rfl
+    omega
+  unfold total at ht
+  rcases join_ne ht with h1 | h1
+  · rcases join_ne h1 with h2 | h2
+    · obtain ⟨t, htl, hh⟩ := big_ne _ _ h2
+      exact Or.inl ⟨t, List.mem_range.1 htl, hh⟩
+    · obtain ⟨m, hml, hm⟩ := big_ne _ _ h2
+      exact Or.inr ⟨m, List.mem_range.1 hml, hm⟩
+  · exfalso
+    obtain ⟨m, _, hm⟩ := big_ne _ _ h1
+    apply hm; unfold sent; split <;> rfl
+
+omit G in
+/-- Two threads' holdings at a valid cut share no piece. -/
+theorem sep_hold {c : Nat → Nat} (hv : Charter.valid (total X (flow X A scr val rf) c))
+    {t1 t2 : Nat} (h1 : t1 < X.nt) (h2 : t2 < X.nt) (hne : t1 ≠ t2) {a w r : Nat}
+    (p1 : hold X (flow X A scr val rf) c t1 a w r ≠ U.none)
+    (p2 : hold X (flow X A scr val rf) c t2 a w r ≠ U.none) : False := by
+  unfold total at hv
+  have VT := valid_part _ _ (valid_part _ _ hv)
+  have m1 : t1 ∈ List.range X.nt := List.mem_range.mpr h1
+  have m2 : t2 ∈ (List.range X.nt).erase t1 :=
+    (List.mem_erase_of_ne hne.symm).mpr (List.mem_range.mpr h2)
+  rw [big_erase _ _ _ m1 List.nodup_range, big_erase _ _ _ m2 (List.nodup_range.erase _), ← assoc] at VT
+  have V2 := valid_part _ _ VT
+  exact disjoint V2 p1 p2
+
+omit G in
+/-- A thread's holding and a message in transit share no piece. -/
+theorem sep_active {c : Nat → Nat} (hv : Charter.valid (total X (flow X A scr val rf) c))
+    {t m : Nat} (h1 : t < X.nt) (h2 : m < X.N * B X) {a w r : Nat}
+    (p1 : hold X (flow X A scr val rf) c t a w r ≠ U.none)
+    (p2 : active X (flow X A scr val rf) c m a w r ≠ U.none) : False := by
+  unfold total at hv
+  have VT := valid_part _ _ hv
+  have m1 : t ∈ List.range X.nt := List.mem_range.mpr h1
+  have m2 : m ∈ List.range (flow X A scr val rf).M := List.mem_range.mpr h2
+  rw [big_erase _ _ _ m1 List.nodup_range, big_erase _ _ _ m2 List.nodup_range] at VT
+  have : Charter.valid (Charter.join (hold X (flow X A scr val rf) c t)
+      (active X (flow X A scr val rf) c m)) := by
+    have e : Charter.join (Charter.join (hold X (flow X A scr val rf) c t)
+        (big ((List.range X.nt).erase t) (hold X (flow X A scr val rf) c)))
+        (Charter.join (active X (flow X A scr val rf) c m)
+          (big ((List.range (flow X A scr val rf).M).erase m) (active X (flow X A scr val rf) c))) =
+        Charter.join (Charter.join (hold X (flow X A scr val rf) c t) (active X (flow X A scr val rf) c m))
+          (Charter.join (big ((List.range X.nt).erase t) (hold X (flow X A scr val rf) c))
+            (big ((List.range (flow X A scr val rf).M).erase m) (active X (flow X A scr val rf) c))) := by
+      simp only [assoc]; congr 1; rw [← assoc, ← assoc, comm (big _ _) (active _ _ _ m)]
+    rw [e] at VT; exact valid_part _ _ VT
+  exact disjoint this p1 p2
+
+omit G in
+/-- Two messages in transit share no piece. -/
+theorem sep_msgs {c : Nat → Nat} (hv : Charter.valid (total X (flow X A scr val rf) c))
+    {m1 m2 : Nat} (h1 : m1 < X.N * B X) (h2 : m2 < X.N * B X) (hne : m1 ≠ m2) {a w r : Nat}
+    (p1 : active X (flow X A scr val rf) c m1 a w r ≠ U.none)
+    (p2 : active X (flow X A scr val rf) c m2 a w r ≠ U.none) : False := by
+  unfold total at hv
+  have VT := valid_part _ _ hv
+  rw [comm] at VT
+  have VA := valid_part _ _ VT
+  have i1 : m1 ∈ List.range (flow X A scr val rf).M := List.mem_range.mpr h1
+  have i2 : m2 ∈ (List.range (flow X A scr val rf).M).erase m1 :=
+    (List.mem_erase_of_ne hne.symm).mpr (List.mem_range.mpr h2)
+  rw [big_erase _ _ _ i1 List.nodup_range, big_erase _ _ _ i2 (List.nodup_range.erase _), ← assoc] at VA
+  exact disjoint (valid_part _ _ VA) p1 p2
+
+end Locate
+
 end Storage.TreiberHP
