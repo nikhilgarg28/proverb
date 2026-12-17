@@ -149,16 +149,14 @@ fn a_single_file_runs_a_range_loop() {
 }
 
 /// These archived inputs predate the built-in spelling (logic.forms).
-/// Leave their original bytes in the parity gate and exercise only the
+/// Keep their original bytes in `tests/frozen` and exercise only the
 /// reviewed substitutions here. In particular, preserve every contract.
 #[test]
 fn mutable_final_spelling_migrations() {
     let scratch = &Workspace::new().0;
     let mut count = 0;
     let mut failures = Vec::new();
-    for line in include_str!("../../testkit/tests/parity/inputs.jsonl").lines() {
-        let (id, stage, _, source) =
-            serde_json::from_str::<(String, String, String, String)>(line).unwrap();
+    for (id, source) in frozen_sources() {
         let name = match id.as_str() {
             "258ea276931f1ec7efc5" => "loop-final",
             "2e18da66d86e0d90e3b9" => "linear-exchange",
@@ -168,7 +166,6 @@ fn mutable_final_spelling_migrations() {
             "ef3cde39fb41a72eafdc" => "final-snapshots",
             _ => continue,
         };
-        assert_eq!(stage, "ok");
         let current = source.replace("final(", "final!(");
         assert_ne!(source, current);
         failures.extend(run_source(name, &current, 42, scratch));
@@ -181,15 +178,13 @@ fn mutable_final_spelling_migrations() {
 /// More archived programs in the superseded spelling `final(x)`, each a
 /// write through an enum payload lent out by a `&mut` match, which states
 /// `final!(p)` as a case on `p` (M1-202). Only `final(` is replaced, as for
-/// M1-21; the originals stay in the frozen denominator.
+/// M1-21; the originals stay unchanged in `tests/frozen`.
 #[test]
 fn payload_final_spelling_migrations() {
     let scratch = &Workspace::new().0;
     let mut count = 0;
     let mut failures = Vec::new();
-    for line in include_str!("../../testkit/tests/parity/inputs.jsonl").lines() {
-        let (id, stage, _, source) =
-            serde_json::from_str::<(String, String, String, String)>(line).unwrap();
+    for (id, source) in frozen_sources() {
         let name = match id.as_str() {
             "011a8eec926d4df6637e" => "accessor-yield-fact",
             "53714a597f02c5f9f36e" => "payload-binding-edit",
@@ -198,7 +193,6 @@ fn payload_final_spelling_migrations() {
             "ff32200f7db8b32b83d5" => "replace-linear-ticket",
             _ => continue,
         };
-        assert_eq!(stage, "ok");
         let current = source.replace("final(", "final!(");
         assert_ne!(source, current);
         failures.extend(run_source(name, &current, 42, scratch));
@@ -210,16 +204,13 @@ fn payload_final_spelling_migrations() {
 
 /// The rest of the archived programs in the superseded spelling `final(x)`
 /// whose current spelling runs unchanged otherwise (M1-611, as M1-21).
-/// The originals stay in the frozen denominator, rejected as a call the
-/// compiler cannot resolve.
+/// The originals stay unchanged in `tests/frozen`.
 #[test]
 fn remaining_final_spelling_migrations() {
     let scratch = &Workspace::new().0;
     let mut count = 0;
     let mut failures = Vec::new();
-    for line in include_str!("../../testkit/tests/parity/inputs.jsonl").lines() {
-        let (id, stage, _, source) =
-            serde_json::from_str::<(String, String, String, String)>(line).unwrap();
+    for (id, source) in frozen_sources() {
         let name = match id.as_str() {
             "6f91dd27247bb7cfb924" => "scalar-match-capture",
             "6fe75e24b72b852ec1e9" => "loop-mutable-finals",
@@ -228,7 +219,6 @@ fn remaining_final_spelling_migrations() {
             "b5c3f0b2e745edd54af5" => "proof-argument-before-write",
             _ => continue,
         };
-        assert_eq!(stage, "ok");
         let current = source.replace("final(", "final!(");
         assert_ne!(source, current);
         failures.extend(run_source(name, &current, 42, scratch));
@@ -340,13 +330,10 @@ fn recovered_generic_execution_inputs_return_42() {
     ];
     let scratch = &Workspace::new().0;
     let mut failures = Vec::new();
-    for line in include_str!("../../testkit/tests/parity/inputs.jsonl").lines() {
-        let (id, stage, _, source) =
-            serde_json::from_str::<(String, String, String, String)>(line).unwrap();
+    for (id, source) in frozen_sources() {
         if !recovered.contains(&id.as_str()) {
             continue;
         }
-        assert_eq!(stage, "ok");
         failures.extend(run_source(&id, &source, 42, scratch));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
@@ -359,13 +346,9 @@ fn recovered_generic_execution_inputs_return_42() {
 #[test]
 fn a_failed_guard_passes_a_nested_linear_payload_on() {
     let scratch = &Workspace::new().0;
-    let (id, stage, _, source) = include_str!("../../testkit/tests/parity/inputs.jsonl")
-        .lines()
-        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
-        .find(|(id, ..)| id == "c8811d249eb2f6e26112")
-        .unwrap();
-    assert_eq!(stage, "elab");
-    let failures = run_source(&id, &source, 42, scratch);
+    let id = "c8811d249eb2f6e26112";
+    let source = frozen_source(id);
+    let failures = run_source(id, &source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
@@ -382,13 +365,7 @@ fn failed_guards_preserve_the_linear_enum_and_outer_effects() {
 /// checked when the program is checked, and its executable code is the C
 /// function of that name, found when linking (owner decision 5).
 fn sensor_source() -> String {
-    let (_, stage, _, text) = include_str!("../../testkit/tests/parity/inputs.jsonl")
-        .lines()
-        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
-        .find(|(id, ..)| id == "ded4b4e64d580d2e78a9")
-        .unwrap();
-    assert_eq!(stage, "elab");
-    text
+    frozen_source("ded4b4e64d580d2e78a9")
 }
 
 #[test]
@@ -557,12 +534,7 @@ fn a_header_function_the_c_library_defines_runs() {
 #[test]
 fn a_returned_deed_needs_evidence_for_its_updated_stake() {
     let scratch = &Workspace::new().0;
-    let (_, stage, _, source) = include_str!("../../testkit/tests/parity/inputs.jsonl")
-        .lines()
-        .map(|line| serde_json::from_str::<(String, String, String, String)>(line).unwrap())
-        .find(|(id, ..)| id == "ac78a35ce8db834639b8")
-        .unwrap();
-    assert_eq!(stage, "ok");
+    let source = frozen_source("ac78a35ce8db834639b8");
     let failures = run_source("updated-stake", &source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 
@@ -624,15 +596,26 @@ fn dependent_permission_results_erase_after_checking() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// Run exactly the bytes measured by source_parity, including inputs
-/// later confirmed executable despite their frozen rejection stage.
+/// The frozen legacy corpus programs these tests run, unchanged, one file
+/// per input id in `tests/frozen` (their litmus copies may be migrated).
 fn frozen_source(id: &str) -> String {
-    include_str!("../../testkit/tests/parity/inputs.jsonl")
-        .lines()
-        .map(|line| serde_json::from_str::<[String; 4]>(line).unwrap())
-        .find(|input| input[0] == id)
-        .unwrap_or_else(|| panic!("missing parity source {id}"))[3]
-        .clone()
+    let path = format!("{}/tests/frozen/{id}.prvb", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// Every frozen program in `tests/frozen`, with its id.
+fn frozen_sources() -> impl Iterator<Item = (String, String)> {
+    let dir = format!("{}/tests/frozen", env!("CARGO_MANIFEST_DIR"));
+    let mut ids: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("{dir}: {e}"))
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter_map(|name| name.strip_suffix(".prvb").map(str::to_owned))
+        .collect();
+    ids.sort();
+    ids.into_iter().map(|id| {
+        let source = frozen_source(&id);
+        (id, source)
+    })
 }
 
 #[test]
