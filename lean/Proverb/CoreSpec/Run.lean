@@ -439,7 +439,7 @@ partial def call (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) (args : 
 
 partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List Cell)
   | .term _ => pure []
-  | .use o => operand P fr o
+  | .use o | .transport o _ _ => operand P fr o
   | .call f args _ _ _ => do
     match ← call P fr f args with
     | none => pure []
