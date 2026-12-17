@@ -1,0 +1,30 @@
+//~ question: Can a runtime contract project a field of an indexed record, and is it rejected when `data` is written as `41u32`?
+//~ spec: perm.record, perm.fields
+
+
+        use std::lifetime::Lifetime;
+
+        #[derive(!Discard)]
+        struct Indexed<key: Lifetime, T: ?Discard> { data: T }
+
+        fn take<key: Lifetime, T: ?Discard>(value: Indexed<key, T>) -> (out: T)
+            gives(@(model!(out) === model!(value).data))
+        { let Indexed { data } = value; data }
+
+        fn checked_take<key: Lifetime>(value: Indexed<key, u32>) -> (out: u32)
+            needs(@(model!(value).data === 42))
+            gives(@(model!(out) === 42))
+        { let Indexed { data } = value; 41u32 } //~ error[P0312]: no fact in scope proves what this needs
+
+        fn forward<key: Lifetime>(value: Indexed<key, u32>) -> u32
+            needs(@(model!(value).data === 42))
+        { checked_take(value) }
+
+        fn main() -> u32 {
+            let n = 42u32;
+            using<key> n.lend() as reference {
+                let wrapped: Indexed<key, u32> = Indexed {data: n};
+                take(wrapped)
+            }
+        }
+    

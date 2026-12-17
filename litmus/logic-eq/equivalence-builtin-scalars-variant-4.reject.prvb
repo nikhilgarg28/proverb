@@ -1,0 +1,4 @@
+//~ question: Is logical equivalence built in only for its scalar carriers (a program with `bad`) (variant 4)?
+//~ spec: logic.eq.equiv, logic.eq
+
+use std::lifetime::Lifetime; logic fn bad(x:Lifetime,y:Lifetime)->Prop { x == y } //~ error[P0206]: `==` is not defined for `Lifetime`
