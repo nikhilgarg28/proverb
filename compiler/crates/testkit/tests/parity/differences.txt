@@ -140,7 +140,6 @@ e55e947a23c404f8f71c legacy_only
 e65267bac2e310e9d461 legacy_only
 e8214e95b99612eeb442 legacy_only
 ed7609c65e3e1ccf3650 legacy_only
-edc8534cbd84a2180151 legacy_only
 ef3cde39fb41a72eafdc legacy_only
 ef450977e735f082ee5b chapter13_only
 f001403e3e3ba7fb2168 legacy_only
