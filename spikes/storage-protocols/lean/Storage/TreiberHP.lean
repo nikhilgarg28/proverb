@@ -303,6 +303,10 @@ structure TG (mo sc : Nat → Nat → Prop) (pl : Nat → Nat) : Prop where
   mo_po : ∀ a b, AW X A scr val a → AW X A scr val b →
     cellAt X A scr val a = cellAt X A scr val b → X.po a b → mo a b
   fences : SCFences X rf mo sc (fun f => isFence (stAt X A scr val f) = true)
+  /-- Read coherence (RC11's `hb ; fr` irreflexive): a load does not read a
+      store that is overwritten, in modification order, by a store that
+      happens before the load. -/
+  coh : ∀ r w w', r < X.N → rf r = some w → mo w w' → X.hb w' r → False
   /-- A plain read of `h.next` reads a plain write of it: earlier in rank
       (no load buffering), and with no write of the cell in between. -/
   plain : ∀ e, e < X.N → ∀ k h, stAt X A scr val e = .QN k h →
@@ -2077,5 +2081,126 @@ theorem good_QXok {e : Nat} (he : e < X.N) {k h n : Nat} (hs : stAt X A scr val 
         rw [hdk, if_neg (fun h' => hn0 h'.1)]
 
 end Steps4
+
+/-! ### The reclaim chain: what a free's thread did before it -/
+
+section Chain
+variable {X : Exec} {A : Nat} {scr : Nat → Nat → Option Bool} {val : Nat → Nat}
+
+/-- The states between a successful pop and its free. -/
+def Recl (k x : Nat) (s : Ctl) : Prop :=
+  s = .QZ k x true ∨ s = .RF k x ∨ (∃ u, s = .RS k x u) ∨ s = .RD k x
+
+theorem ctl_succ (t j : Nat) :
+    ctl X A scr val t (j + 1) = next A scr X.nt t (ctl X A scr val t j) (val (X.id t j)) := rfl
+
+theorem start_not_recl {t k x : Nat} : ¬ Recl k x (start scr t) := by
+  rcases start_cases (scr := scr) t with h | h | h | h <;> rw [h] <;>
+    rintro (h' | h' | ⟨u, h'⟩ | h') <;> cases h'
+
+/-- Walking back from a reclaim state reaches the successful pop. -/
+theorem recl_back {t k x : Nat} : ∀ j, Recl k x (ctl X A scr val t j) →
+    ∃ i n, i < j ∧ ctl X A scr val t i = .QX k x n ∧ val (X.id t i) = x ∧
+      ∀ i', i < i' → i' ≤ j → Recl k x (ctl X A scr val t i') := by
+  intro j
+  induction j using Nat.strongRecOn with
+  | ind j ih =>
+  intro hr
+  cases j with
+  | zero => exact absurd hr start_not_recl
+  | succ j =>
+  have ext : (∃ i n, i < j ∧ ctl X A scr val t i = .QX k x n ∧ val (X.id t i) = x ∧
+      ∀ i', i < i' → i' ≤ j → Recl k x (ctl X A scr val t i')) →
+      ∃ i n, i < j + 1 ∧ ctl X A scr val t i = .QX k x n ∧ val (X.id t i) = x ∧
+      ∀ i', i < i' → i' ≤ j + 1 → Recl k x (ctl X A scr val t i') := by
+    rintro ⟨i, n, hi, hq, hv, hall⟩
+    refine ⟨i, n, by omega, hq, hv, fun i' h1 h2 => ?_⟩
+    rcases Nat.lt_or_ge i' (j + 1) with h3 | h3
+    · exact hall i' h1 (by omega)
+    · rw [show i' = j + 1 by omega]; exact hr
+  rw [ctl_succ] at hr
+  rcases hr with h | h | ⟨u, h⟩ | h
+  · obtain ⟨n, hq, hok⟩ := inv_QZ h
+    refine ⟨j, n, by omega, hq, by simpa using hok.symm, fun i' h1 h2 => ?_⟩
+    rw [show i' = j + 1 by omega, ctl_succ, h]; exact Or.inl rfl
+  · rcases inv_RF h with h' | ⟨u, h', _⟩
+    · exact ext (ih j (by omega) (Or.inl h'))
+    · exact ext (ih j (by omega) (Or.inr (Or.inr (Or.inl ⟨u, h'⟩))))
+  · rcases inv_RS h with ⟨_, h'⟩ | ⟨_, _, h', _⟩
+    · exact ext (ih j (by omega) (Or.inr (Or.inl h')))
+    · exact ext (ih j (by omega) (Or.inr (Or.inr (Or.inl ⟨u - 1, h'⟩))))
+  · obtain ⟨u, h', _, _⟩ := inv_RD h
+    exact ext (ih j (by omega) (Or.inr (Or.inr (Or.inl ⟨u, h'⟩))))
+
+/-- A scan state `RS u` follows `u` earlier scans that read other values,
+    and the fence `RF` before them. -/
+theorem scan_back {t k x : Nat} : ∀ u j, ctl X A scr val t j = .RS k x u →
+    u + 1 ≤ j ∧ ctl X A scr val t (j - u - 1) = .RF k x ∧ (u ≥ 1 → u < X.nt) ∧
+      ∀ u', u' ≤ u → ctl X A scr val t (j - u + u') = .RS k x u' ∧
+        (u' < u → val (X.id t (j - u + u')) ≠ x) := by
+  intro u
+  induction u with
+  | zero =>
+    intro j hj
+    cases j with
+    | zero => exact absurd (Or.inr (Or.inr (Or.inl ⟨0, hj⟩))) start_not_recl
+    | succ j =>
+      rw [ctl_succ] at hj
+      rcases inv_RS hj with ⟨_, h'⟩ | ⟨h1, _⟩
+      · refine ⟨by omega, by simpa using h', fun h => absurd h (by omega), fun u' hu' => ?_⟩
+        have : u' = 0 := by omega
+        subst this; refine ⟨by rw [show j + 1 - 0 + 0 = j + 1 by omega, ctl_succ]; exact hj,
+          fun h => absurd h (by omega)⟩
+      · omega
+  | succ u ih =>
+    intro j hj
+    cases j with
+    | zero => exact absurd (Or.inr (Or.inr (Or.inl ⟨u + 1, hj⟩))) start_not_recl
+    | succ j =>
+      have hj' := hj
+      rw [ctl_succ] at hj
+      rcases inv_RS hj with ⟨h1, _⟩ | ⟨_, hlt, h', hv⟩
+      · omega
+      · simp only [Nat.add_sub_cancel] at h'
+        obtain ⟨a1, a2, _, a4⟩ := ih j h'
+        refine ⟨by omega, by rw [show j + 1 - (u + 1) - 1 = j - u - 1 by omega]; exact a2,
+          fun _ => hlt, fun u' hu' => ?_⟩
+        rcases Nat.lt_or_ge u' (u + 1) with h3 | h3
+        · rw [show j + 1 - (u + 1) + u' = j - u + u' by omega]
+          refine ⟨(a4 u' (by omega)).1, fun h4 => ?_⟩
+          rcases Nat.lt_or_ge u' u with h5 | h5
+          · exact (a4 u' (by omega)).2 h5
+          · rw [show j - u + u' = j by omega]; exact hv
+        · have : u' = u + 1 := by omega
+          subst this
+          rw [show j + 1 - (u + 1) + (u + 1) = j + 1 by omega]
+          exact ⟨hj', fun h => absurd h (by omega)⟩
+
+/-- The free's scan: the fence `RF` at `j - nt - 1`, then one scan of each
+    hazard slot, each reading another value. -/
+theorem scan_of_RD {t k x j : Nat} (hj : ctl X A scr val t j = .RD k x) (hnt : 1 ≤ X.nt) :
+    X.nt + 1 ≤ j ∧ ctl X A scr val t (j - X.nt - 1) = .RF k x ∧
+      ∀ u, u < X.nt → ctl X A scr val t (j - X.nt + u) = .RS k x u ∧
+        val (X.id t (j - X.nt + u)) ≠ x := by
+  cases j with
+  | zero => exact absurd (Or.inr (Or.inr (Or.inr hj))) start_not_recl
+  | succ j =>
+  rw [ctl_succ] at hj
+  obtain ⟨u, hu, hv, hnu⟩ := inv_RD hj
+  obtain ⟨b1, b2, b3, b4⟩ := scan_back u j hu
+  have hu' : u = X.nt - 1 := by
+    rcases Nat.lt_or_ge u 1 with h | h
+    · omega
+    · have := b3 h; omega
+  subst hu'
+  refine ⟨by omega, by rw [show j + 1 - X.nt - 1 = j - (X.nt - 1) - 1 by omega]; exact b2,
+    fun u' hu' => ?_⟩
+  rw [show j + 1 - X.nt + u' = j - (X.nt - 1) + u' by omega]
+  refine ⟨(b4 u' (by omega)).1, ?_⟩
+  rcases Nat.lt_or_ge u' (X.nt - 1) with h | h
+  · exact (b4 u' (by omega)).2 h
+  · rw [show j - (X.nt - 1) + u' = j by omega]; exact hv
+
+end Chain
 
 end Storage.TreiberHP
