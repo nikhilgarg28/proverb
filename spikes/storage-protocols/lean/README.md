@@ -37,7 +37,8 @@ any number of Corps at once, and weak memory with no "no thin air" axiom.
 | `Reuse.lean` | Hazard pointers with address reuse: one address reused by any number of successive allocations (generations), each publishing, unlinking, fencing, scanning and freeing; readers validate, read and re-check `head` (a pop's CAS) before resetting their hazard. Adds the allocator's contract (a free happens before the next allocation of the same memory) and RC11 read coherence. Plus a concrete execution with two generations and a reader that reads and re-checks in both. |
 | `Treiber.lean` | A Treiber stack: any number of threads, any mix of pushes and pops, push retries that rewrite `next`, pop's CAS using the value of a plain read. Plus a concrete two-thread execution meeting every assumption. |
 | `Lend.lean` | Lending, for the per-thread framework: a write's deposit split into keyed pieces (key = the load that may take it, plus an owner key never lent), a charter for them, and a conservation law over cuts (every piece is in exactly one place: a thread, a message in transit, or a pool). |
-| `TreiberHP.lean` | A Treiber stack with hazard pointers, freeing and reuse: any number of threads, any push/pop scripts. Allocation is a CAS on a bitmask cell; a pop protects, fences, validates, reads `next`, CASes, resets, retires, scans and frees. Proved per thread on top of `Lend.lean`: race freedom, no ABA, the head is always a list, and a free gets the whole node back. Adds RC11 read coherence. No concrete execution yet. |
+| `TreiberHP.lean` | A Treiber stack with hazard pointers, freeing and reuse: any number of threads, any push/pop scripts. Allocation is a CAS on a bitmask cell; a pop protects, fences, validates, reads `next`, CASes, resets, retires, scans and frees. Proved per thread on top of `Lend.lean`: race freedom, no ABA, the head is always a list, and a free gets the whole node back. Adds RC11 read coherence. |
+| `TreiberHPX.lean` | A concrete execution meeting every `TreiberHP` graph assumption: one thread pushes node 1, pops it, scans both hazard slots, frees it, and pushes it again (reuse). The free and no-ABA theorems are applied to it. |
 | `Layout.lean` | Transmute: `encode`/`decode` for scalars and `repr(C)` structs; no pointer or provenance forging. |
 
 ## The questions raised, and where each is answered
@@ -90,9 +91,8 @@ These are honest limits of this spike, not assumptions in the theorems above.
    reuse and ABA, `Reuse.lean`; a full Treiber stack with freeing and
    reuse for any threads and scripts, `TreiberHP.lean`) and epochs (one
    node, `Epoch.lean`; one pin over many nodes, `Many.lean`) are done.
-   Not yet done: a concrete execution showing `TreiberHP`'s graph
-   assumptions are satisfiable (the earlier files each have one), epoch
-   reclamation inside the Treiber stack, and nodes retired across several
+   `TreiberHPX.lean` shows `TreiberHP`'s assumptions are satisfiable.
+   Not yet done: epoch reclamation inside the Treiber stack, and nodes retired across several
    epoch advances. A protocol whose fences decide ownership with no later
    load to learn it from (if one exists) would need ghost claims at fences.
 4. **Release/acquire fences** are modeled only through `sw` edges (seq_cst

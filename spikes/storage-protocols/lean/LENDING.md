@@ -6,8 +6,9 @@ theorems use only Lean's standard axioms. Differences from the design below:
 completeness of the free is proved from conservation of pieces (`located`)
 plus the fence argument, and when the reader holding a piece is the freeing
 thread itself, from RC11 read coherence (`self_sees`). The one new graph
-assumption is that coherence axiom (`coh`). Not done yet: a concrete
-execution showing the assumptions are satisfiable.
+assumption is that coherence axiom (`coh`). `Storage/TreiberHPX.lean` is a
+concrete execution (push, pop with free, push reusing the node) that meets
+every assumption.
 
 Design for the general Treiber stack with hazard pointers (any threads, any
 push/pop scripts, addresses reused). It extends `Protocol.lean`, where each

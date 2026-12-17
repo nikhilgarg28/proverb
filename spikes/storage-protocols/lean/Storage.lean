@@ -19,3 +19,4 @@ import Storage.Epoch
 import Storage.Many
 import Storage.Lend
 import Storage.TreiberHP
+import Storage.TreiberHPX
