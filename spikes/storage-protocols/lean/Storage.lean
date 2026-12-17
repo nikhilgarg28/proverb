@@ -17,3 +17,4 @@ import Storage.Hazard
 import Storage.Reuse
 import Storage.Epoch
 import Storage.Many
+import Storage.Lend
