@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: no fact in scope proves what this needs
+ --> app/main.prvb:4:40
+  |
+4 |     gives(@(same<ModelOf<T>>(r, a))) { b }
+  |                                        ^ here
+help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
+

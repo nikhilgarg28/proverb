@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: this logical default depends on its own witness
+ --> app/main.prvb:2:5
+  |
+2 |     logic fn first(n: Nat) -> @(n === n) { Self::second(n) }
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Establish the law independently of the default being defined.
+
