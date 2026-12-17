@@ -49,6 +49,12 @@ fn-pointer/fn-pointer-result-fact.reject.prvb:7 P0300 [word: elaboration] the co
 gen-recursion/growing-argument.reject.prvb:1 P0301 [word: core] the core checker rejects this program: recursive instantiation can grow an ordinary type parameter
 gen-recursion/interface-argument-grows.reject.prvb:1 P0301 [word: core] the core checker rejects this program: recursive instantiation can grow an ordinary type parameter
 gen-recursion/member-argument-grows.reject.prvb:1 P0301 [word: core] the core checker rejects this program: recursive instantiation can grow an ordinary type parameter
+life-alive/lifetime-opaque-type-variant-4.reject.prvb:4 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+life-alive/lifetime-opaque-type-variant-4.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb:4 P0300 [word: core] the compiler cannot translate the declared equivalence of this logical type to the core yet
+logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate the declared equivalence of this logical type to the core yet
+logic-eq/equivalence-builtin-scalars-variant-4.reject.prvb:4 P0300 [word: core] the compiler cannot translate the declared equivalence of this logical type to the core yet
+logic-eq/equivalence-builtin-scalars-variant-4.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate the declared equivalence of this logical type to the core yet
 logic-facts/negated-condition-after-break.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 logic-facts/negated-condition-after-break.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 logic-hole-length/index-past-length.reject.prvb:6 P0300 [word: core] the compiler cannot translate this runtime snapshot type to the core yet

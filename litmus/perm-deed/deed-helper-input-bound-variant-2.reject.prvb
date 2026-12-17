@@ -1,0 +1,86 @@
+//~ question: Does a deed helper check the bound at its typed input's index (a program with `Piece`, `unique`, `join`)?
+//~ spec: perm.deed, types.param.perm
+//~ rfc: 0080
+
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        rewrite Self::valid(Self::join(a, b)) => (0 === 0) using prove!(Self::valid(Self::join(a, b)) === unfold!(Self::valid(Self::join(a, b))));
+        rewrite Self::valid(a) => (0 === 0) using prove!(Self::valid(a) === unfold!(Self::valid(a)));
+        v
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        rewrite Self::valid(Self::empty()) => (0 === 0) using prove!(Self::valid(Self::empty()) === unfold!(Self::valid(Self::empty())));
+        _
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Asset, Deed};
+
+trait InspectAt<key: Asset<Piece>> {
+    #[attr(Erase)] fn observe(deed: &Deed<Piece, key, {Piece::empty()}>)
+        -> @(Piece::valid(Piece::empty()));
+
+    #[attr(Erase)] fn relay(deed: &Deed<Piece, key, {Piece::empty()}>)
+        -> @(Piece::valid(Piece::empty())) {
+        <Self as InspectAt<key>>::observe(&deed)
+    }
+}
+
+impl<asset: Asset<Piece>> InspectAt<asset> for bool {
+    logic fn observe(deed: &Deed<Piece, asset, {Piece::empty()}>)
+        -> @(Piece::valid(Piece::empty())) {
+        Deed<Piece>::validate(&deed)
+    }
+}
+
+impl<asset: Asset<Piece>> InspectAt<asset> for u32 {
+    logic fn observe(deed: &Deed<Piece, asset, {Piece::empty()}>)
+        -> @(Piece::valid(Piece::empty())) {
+        Deed<Piece>::validate(&deed)
+    }
+}
+
+#[attr(Erase)] fn inspect_through<key: Asset<Piece>, T: ?Discard + InspectAt<key>>(
+    deed: &Deed<Piece, key, {Piece::empty()}>
+) -> @(Piece::valid(Piece::empty())) {
+    <T as InspectAt<key>>::observe(&deed)
+}
+
+fn main() -> u32 { //~ error[P0200]: this function cannot satisfy a deed call
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (other, peer) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let proof = <bool as InspectAt<key>>::observe(&deed);
+    let (fresh_key, fresh) = Deed<Piece>::create(Piece::empty(), proof);
+    let relayed = <bool as InspectAt<fresh_key>>::relay(&fresh);
+    let (last_key, last) = Deed<Piece>::create(Piece::empty(), relayed);
+    let checked = inspect_through<{other}, bool>(&last);
+    let (done_key, done) = Deed<Piece>::create(Piece::empty(), checked);
+    42
+}

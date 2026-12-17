@@ -1,0 +1,5 @@
+//~ question: Is the standard lifetime an opaque logical value type (a program with `Key`, `wrong`)?
+//~ spec: life.types, types.logical.opaque
+
+#[derive(Logical, Copy)] struct Key { n: Nat }
+          logic fn wrong(k: Lifetime) -> Key { k } //~ error[P0200]: expected `Key`, found `Lifetime`
