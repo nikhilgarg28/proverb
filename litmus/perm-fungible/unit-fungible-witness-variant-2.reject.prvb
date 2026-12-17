@@ -4,10 +4,10 @@
 
 use std::perm::Fungible;
 
-logic fn compare<T: Logical + Copy + Fungible>(a: Snap<T>, b: Snap<T>)
-    -> @(a === b)
+logic fn compare<T: Logical + Copy + Fungible>(a: &T, b: &T)
+    -> @(snap!(a) === snap!(b))
 {
-    T::same(a, b)
+    T::same(&a, &b)
 }
 
 logic fn witness() -> @(() === ()) {
