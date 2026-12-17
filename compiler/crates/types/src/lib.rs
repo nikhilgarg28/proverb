@@ -1295,6 +1295,97 @@ fn copy(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
     }
 }
 
+/// Whether a type has no runtime representation (`types.class.phantom`):
+/// `()`, a logical type, a proof, a snapshot, `!`, a tuple or array of
+/// such types, a logical declaration or one that derives `Phantom`.
+/// `None`: not known here.
+fn phantom(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
+    let i = &sigs.interner;
+    match i.global_kind(t) {
+        k if k.logical() => Some(true),
+        Kind::Never => Some(true),
+        Kind::Tuple(l) => i
+            .global_list(l)
+            .iter()
+            .map(|t| phantom(sigs, generics, *t))
+            .try_fold(true, |all, c| c.map(|c| all && c)),
+        Kind::Array(e, _) => phantom(sigs, generics, e),
+        Kind::Associated(tr, ..) if Some(tr) == sigs.model_trait => Some(true),
+        // a deed is a sealed zero-sized permission: a `Phantom` struct of
+        // std once the library is switched over (RFC 0080 slice 4)
+        Kind::Std(Std::Deed, _) => Some(true),
+        Kind::Adt(id, _) => sigs.adts.get(&id).map(|a| a.logical || a.phantom),
+        Kind::Param(p) => generics
+            .get(p as usize)
+            .map(|g| g.logical || g.kind == items::GenericKind::Logical),
+        Kind::Unknown | Kind::Error | Kind::Var(_) => None,
+        _ => Some(false),
+    }
+}
+
+/// `#[derive(Phantom)]` on a struct, enum or union whose parts are not all
+/// `Phantom` (`types.class.phantom`, P0264). An enum of two or more
+/// variants keeps its tag at run time, so it is not `Phantom` either.
+fn phantom_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    if !adt.phantom || adt.logical {
+        return out;
+    }
+    let declared = |d: Diagnostic| {
+        d.also(adt.class_span, "declared `Phantom` here").note(
+            "a `Phantom` type has no runtime representation, so every part of it must have none",
+        )
+    };
+    if adt.kind == AdtKind::Enum && adt.variants.len() > 1 {
+        out.push((
+            adt.file,
+            declared(Diagnostic::new(
+                codes::PHANTOM_FIELD,
+                format!(
+                    "`{}` is declared `Phantom`, but it has {} variants, so its values carry a tag at run time",
+                    adt.name,
+                    adt.variants.len()
+                ),
+                adt.variants[1].span,
+                "a second variant",
+            ))
+            .help("give the type one variant, or do not derive `Phantom`"),
+        ));
+    }
+    let parts = adt
+        .fields
+        .iter()
+        .map(|f| (f.name.as_str(), f.span, f.ty, f.logical, "field"))
+        .chain(adt.variants.iter().flat_map(|v| {
+            v.payload
+                .iter()
+                .map(move |t| (v.name.as_str(), v.span, *t, false, "variant"))
+        }));
+    for (name, span, ty, logical, what) in parts {
+        if logical || phantom(sigs, &adt.generics, ty) != Some(false) {
+            continue;
+        }
+        let shown = show(reader, sigs, &adt.generics, ty);
+        out.push((
+            adt.file,
+            declared(Diagnostic::new(
+                codes::PHANTOM_FIELD,
+                format!(
+                    "`{}` is declared `Phantom`, and its {what} `{name}` has a runtime type, `{shown}`",
+                    adt.name
+                ),
+                span,
+                format!("`{name}` has a runtime type"),
+            ))
+            .help(format!(
+                "keep runtime data out of `{}`, or do not derive `Phantom`",
+                adt.name
+            )),
+        ));
+    }
+    out
+}
+
 /// Whether values of a type must be used exactly once
 /// (`types.class.discard`). `None`: not known here.
 fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
@@ -1389,6 +1480,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut adts: Vec<&AdtSig> = sigs.adts.values().collect();
     adts.sort_by_key(|a| a.item.0);
     for adt in adts {
+        out.extend(phantom_parts(reader, sigs, adt));
         if adt.logical || adt.kind == AdtKind::Union {
             continue;
         }
@@ -1537,6 +1629,60 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         }
     }
     out.extend(associated_classes(reader, sigs));
+    out.extend(erased_signatures(reader, sigs));
+    out
+}
+
+/// A function marked `#[attr(Erase)]` whose receiver, parameters or result
+/// have a runtime type (`fn.erase`, P0265): its calls could not be removed.
+/// A reference to a `Phantom` value erases with it (`erase.phantom`).
+fn erased_signatures(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    for f in sigs.fns.iter().filter(|f| f.erase) {
+        let runtime = |t: Ty| phantom(sigs, &f.generics, t) == Some(false);
+        let mut parts: Vec<(String, Span, Ty)> = Vec::new();
+        if let (Some(_), Some(t)) = (f.receiver, f.written_receiver.or(f.self_ty)) {
+            parts.push(("self".to_owned(), f.name_span, t));
+        }
+        parts.extend(f.params.iter().map(|p| (p.name.clone(), p.span, p.ty)));
+        for (name, span, ty) in parts {
+            if !runtime(ty) {
+                continue;
+            }
+            let shown = show(reader, sigs, &f.generics, ty);
+            out.push((
+                f.file,
+                Diagnostic::new(
+                    codes::NOT_ERASABLE,
+                    format!(
+                        "calls of `{}` are removed from the program, but `{name}` has a runtime type, `{shown}`",
+                        f.name
+                    ),
+                    span,
+                    format!("`{name}` has a runtime type"),
+                )
+                .note("a function whose calls are removed can take only values with no runtime representation")
+                .help(format!("take `{name}` as a `Phantom` or logical value, or remove the attribute from `{}`", f.name)),
+            ));
+        }
+        if runtime(f.ret) {
+            let shown = show(reader, sigs, &f.generics, f.ret);
+            out.push((
+                f.file,
+                Diagnostic::new(
+                    codes::NOT_ERASABLE,
+                    format!(
+                        "calls of `{}` are removed from the program, but its result has a runtime type, `{shown}`",
+                        f.name
+                    ),
+                    f.ret_span.unwrap_or(f.name_span),
+                    "a runtime result",
+                )
+                .note("a function whose calls are removed can return only values with no runtime representation")
+                .help(format!("return a `Phantom` or logical value, or remove the attribute from `{}`", f.name)),
+            ));
+        }
+    }
     out
 }
 

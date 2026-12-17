@@ -4,6 +4,7 @@
     "plain_functions::P"
   ],
   "file": 34,
+  "module": "plain_functions",
   "node": 1,
   "tys": [
     {
@@ -33,7 +34,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "plain_functions"
     }
   }
 }
@@ -45,6 +47,7 @@
     "plain_functions::g"
   ],
   "file": 34,
+  "module": "plain_functions",
   "node": 20,
   "tys": [
     {
@@ -467,6 +470,7 @@
     "plain_functions::g"
   ],
   "file": 34,
+  "module": "plain_functions",
   "node": 142,
   "tys": [
     {

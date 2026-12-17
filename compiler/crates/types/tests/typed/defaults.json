@@ -4,6 +4,7 @@
     "defaults::Pair"
   ],
   "file": 34,
+  "module": "defaults",
   "node": 40,
   "tys": [
     {
@@ -51,7 +52,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "defaults"
     }
   }
 }
@@ -62,6 +64,7 @@
     "defaults::Mix::mix"
   ],
   "file": 34,
+  "module": "defaults",
   "node": 1,
   "tys": [
     {
@@ -99,6 +102,7 @@
     "defaults::impl#bd8d5ef27886ead8cba677b1ba49855c281ee1429e4dcb9954e4b6149c705953::mix"
   ],
   "file": 34,
+  "module": "defaults",
   "node": 72,
   "tys": [
     {
@@ -133,6 +137,7 @@
     "defaults::Mix"
   ],
   "file": 34,
+  "module": "defaults",
   "node": 15,
   "tys": [
     {
@@ -218,6 +223,7 @@
     "defaults::impl#bd8d5ef27886ead8cba677b1ba49855c281ee1429e4dcb9954e4b6149c705953::mix"
   ],
   "file": 34,
+  "module": "defaults",
   "node": 83,
   "tys": [
     {
@@ -328,6 +334,7 @@
     "std::option::Option"
   ],
   "file": 34,
+  "module": "defaults",
   "node": 119,
   "tys": [
     {
@@ -399,6 +406,7 @@
     "defaults::impl#bd8d5ef27886ead8cba677b1ba49855c281ee1429e4dcb9954e4b6149c705953"
   ],
   "file": 34,
+  "module": "defaults",
   "node": 152,
   "tys": [
     {
@@ -545,6 +553,7 @@
     "defaults::none"
   ],
   "file": 34,
+  "module": "defaults",
   "node": 199,
   "tys": [
     {

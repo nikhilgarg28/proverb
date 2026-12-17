@@ -4,6 +4,7 @@
     "proof_apply::small"
   ],
   "file": 34,
+  "module": "proof_apply",
   "node": 1,
   "tys": [
     "nat",
@@ -84,6 +85,7 @@
     "proof_apply::small"
   ],
   "file": 34,
+  "module": "proof_apply",
   "node": 32,
   "tys": [
     {
@@ -254,6 +256,7 @@
     "proof_apply::small"
   ],
   "file": 34,
+  "module": "proof_apply",
   "node": 96,
   "tys": [
     "nat",
@@ -426,6 +429,7 @@
     "proof_apply::literal"
   ],
   "file": 34,
+  "module": "proof_apply",
   "node": 173,
   "tys": [
     "nat",
@@ -652,6 +656,7 @@
     "proof_apply::twice"
   ],
   "file": 34,
+  "module": "proof_apply",
   "node": 251,
   "tys": [
     "nat",
