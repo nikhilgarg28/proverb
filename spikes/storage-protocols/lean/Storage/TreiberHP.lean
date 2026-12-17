@@ -1916,6 +1916,166 @@ theorem good_PCok {e : Nat} (he : e < X.N) {k a h : Nat} (hs : stAt X A scr val 
         exact ⟨h, by rw [hdk, if_pos ⟨rfl, rfl, rfl⟩, inp_a, hu]⟩
       · rw [hdk, if_neg hb]
 
+theorem good_QXok {e : Nat} (he : e < X.N) {k h n : Nat} (hs : stAt X A scr val e = .QX k h n)
+    (hv : val e = h)
+    (hpre : HInv X A scr val rf (X.th e) (X.ix e) (Flow.pre X (flow X A scr val rf) e))
+    (hsrc : ∀ m ∈ wdOf X A scr val rf e,
+      MI X A scr val rf m ((flow X A scr val rf).dep m))
+    (hval : Charter.valid (inp X A scr val rf e)) :
+    Good X A scr val rf e := by
+  have hp := hpre_st G hpre
+  rw [hs] at hp; simp only [HI] at hp
+  obtain ⟨a1, a2, ⟨⟨v0, hu0⟩, hun⟩, hvn⟩ := hp
+  have hr : isRd (stAt X A scr val e) = true := by rw [hs]; rfl
+  obtain ⟨w, hw⟩ := rmw_src G he hr (by rw [hs]; simp [isWr, hv])
+  have hwN : w < X.N := G.rf_lt _ _ hw
+  have hwe : X.hb w e := src_hb G he hr hw
+  have hX := G.hX
+  have hew : ¬ X.hb e w := fun h' => hb_irrefl hX e (Relation.TransGen.trans h' hwe)
+  have hwne : w ≠ e := fun h' => hb_irrefl hX e (h' ▸ hwe)
+  have hwd : wdOf X A scr val rf e = [mainM X w] := by
+    unfold wdOf; rw [hs]; simp only [hv, ite_true]; unfold srcMain; rw [hw]
+  have hc : cellAt X A scr val e = some (0, 0) := by unfold cellAt; rw [hs]; rfl
+  have hH := head_msg G he hr hc hw (hsrc _ (by rw [hwd]; exact List.mem_singleton_self _))
+  rw [hv] at hH
+  have hJ : inp X A scr val rf e =
+      Charter.join (Flow.pre X (flow X A scr val rf) e) ((flow X A scr val rf).dep (mainM X w)) := by
+    rw [inp_eq G he, hwd, big_cons, big_nil, Charter.unit]
+  have hval' := hval
+  rw [hJ] at hval'
+  obtain ⟨l, nd, h0, hout, rows⟩ := hH
+  -- the list starts at `h`
+  cases l with
+  | nil => simp at h0; omega
+  | cons x l1 =>
+  simp only [List.getD_cons_zero] at h0
+  subst h0
+  have hxl : x ∉ l1 := (List.nodup_cons.1 nd).1
+  have nd1 : l1.Nodup := (List.nodup_cons.1 nd).2
+  obtain ⟨_, _, xv, xk⟩ := rows 0 (by simp)
+  simp only [List.getElem_cons_zero, List.getD_cons_succ] at xv xk
+  set_option linter.unusedVariables false in
+  have xN : (flow X A scr val rf).dep (mainM X w) x X.N 0 ≠ U.none :=
+    xk X.N 0 (fun h' => Nat.lt_irrefl _ (hb_dom hX h').1) (fun h' => Nat.lt_irrefl _ (h'.1 ▸ hwN))
+  -- the value read from the node is the list's next address
+  have hn : n = l1.getD 0 0 := by
+    obtain ⟨u, hu⟩ := U_one_of xN (fun h' => valid_slot hval' x X.N 0 (by
+      rw [join_apply, h']; cases Flow.pre X (flow X A scr val rf) e x X.N 0 <;> rfl))
+    have e1 := join_one_left hval' hu0
+    have e2 := join_one_right hval' hu
+    have := valid_agree hval' e1 e2
+    rw [xv _ _ _ hu] at this
+    have := hvn _ _ _ hu0
+    simp_all
+  have inp_b : ∀ b, b ≠ x → ∀ w' r, inp X A scr val rf e b w' r =
+      (flow X A scr val rf).dep (mainM X w) b w' r := by
+    intro b hb w' r; rw [hJ, join_apply, hun b w' r (fun h' => hb h'.1)]; rfl
+  have hkeep : ∀ b w' r, keep X A scr val rf e b w' r ↔ b = x := by
+    intro b w' r; unfold keep; rw [hs]; simp [hv]
+  have hlend : ∀ b w' r, lend X A scr val rf e b w' r ↔ (n ≠ 0 ∧ b = n ∧ w' = e ∧ r < X.N) := by
+    intro b w' r; unfold lend; rw [hs]
+    simp only [lendOf, hv, true_and]
+    constructor
+    · rintro ⟨h1, h2, h3, _⟩
+      split at h1
+      · rename_i hn0; simp at h1; exact ⟨hn0, h1.symm, h2, h3⟩
+      · cases h1
+    · rintro ⟨hn0, h1, h2, h3⟩
+      refine ⟨by rw [if_pos hn0, h1], h2, h3, ?_⟩
+      rw [hkeep]; intro hbx; subst hbx h1
+      cases l1 with
+      | nil => simp at hn; exact hn0 hn
+      | cons y l2 => simp at hn; exact hxl (hn ▸ List.mem_cons_self ..)
+  have hdm : ∀ b w' r, (flow X A scr val rf).dep (e * B X + X.N) b w' r =
+      if b ≠ x ∧ ¬ (n ≠ 0 ∧ b = n ∧ w' = e ∧ r < X.N) then inp X A scr val rf e b w' r else U.none := by
+    intro b w' r; rw [dep_main]; simp only [hkeep, hlend]
+  refine ⟨good_of G he (by rw [hs]; rfl) ?_, ?_, fun j hj => ?_⟩
+  · apply perm_atomic G he; intro ac hac; rw [hs] at hac; cases hac; simp [headA]
+  · unfold HInv; rw [ctl_next G he, hs, post_eq (by rw [hs]; rfl)]
+    simp only [next, hv, decide_true, HI, ite_true]
+    have hj3 : X.ix e + 1 - 3 = X.ix e - 2 := by omega
+    rw [hj3]
+    refine ⟨a1, a2, ⟨v0, ?_⟩, fun b w' r hb => ?_, ?_⟩
+    · rw [restrict_apply, if_pos ((hkeep _ _ _).2 rfl), hJ]; exact join_one_left hval' hu0
+    · rw [restrict_apply, if_neg (fun h' => hb ((hkeep _ _ _).1 h'))]
+    · unfold Owns
+      rw [restrict_apply, if_pos ((hkeep _ _ _).2 rfl), hJ, join_apply]
+      intro h'; apply xN
+      cases hq : Flow.pre X (flow X A scr val rf) e x X.N 0 <;>
+        cases hd : (flow X A scr val rf).dep (mainM X w) x X.N 0 <;> simp_all [U.join]
+  · by_cases hN : j = X.N
+    · subst hN; rw [MI_eq hj, if_pos rfl, hs]
+      simp only [hv, ite_true]
+      refine ⟨l1, nd1, hn.symm, fun b hb w' r => ?_, fun i hi => ?_⟩
+      · rw [hdm]
+        by_cases hbx : b = x
+        · rw [if_neg (fun h' => h'.1 hbx)]
+        · have hnl : ¬ (n ≠ 0 ∧ b = n ∧ w' = e ∧ r < X.N) := by
+            rintro ⟨hn0, rfl, _, _⟩
+            cases l1 with
+            | nil => simp_all
+            | cons y l2 => simp at hn; exact hb (hn ▸ List.mem_cons_self ..)
+          rw [if_pos ⟨hbx, hnl⟩, inp_b b hbx]
+          exact hout b (fun h'' => by
+            rcases List.mem_cons.1 h'' with h3 | h3
+            · exact hbx h3
+            · exact hb h3) w' r
+      · obtain ⟨b1, b2, bv, bk⟩ := rows (i + 1) (by simp; omega)
+        simp only [List.getElem_cons_succ, List.getD_cons_succ] at b1 b2 bv bk
+        have hne : l1[i] ≠ x := fun h' => hxl (h' ▸ List.getElem_mem hi)
+        have nl : ∀ w' r, ¬ (i = 0 ∧ w' = e ∧ r < X.N) →
+            ¬ (n ≠ 0 ∧ l1[i] = n ∧ w' = e ∧ r < X.N) := by
+          rintro w' r hc ⟨_, h1, h2, h3⟩
+          apply hc; refine ⟨?_, h2, h3⟩
+          cases i with
+          | zero => rfl
+          | succ i =>
+            exfalso
+            cases l1 with
+            | nil => simp at hi
+            | cons y l2 =>
+              simp at hn h1
+              have h4 := h1.trans hn
+              exact (List.nodup_cons.1 nd1).1 (h4 ▸ List.getElem_mem (by simp at hi; omega))
+        refine ⟨b1, b2, fun w' r u hu => ?_, fun w' r hnb hnl => ?_⟩
+        · rw [hdm] at hu; split at hu
+          · rw [inp_b _ hne] at hu; exact bv w' r u hu
+          · cases hu
+        · rw [hdm, if_pos ⟨hne, nl w' r (fun h' => hnl ⟨h'.2.1, h'.1, h'.2.2⟩)⟩, inp_b _ hne]
+          refine bk w' r (fun h' => hnb (Relation.TransGen.trans h' hwe)) ?_
+          rintro ⟨rfl, h', _⟩; omega
+    · have hj' : j < X.N := by unfold B at hj; omega
+      rw [MI_eq hj, if_neg hN, hs]
+      simp only [lendOf, hv, true_and]
+      have hdk : ∀ b w' r, (flow X A scr val rf).dep (e * B X + j) b w' r =
+          if n ≠ 0 ∧ b = n ∧ w' = e ∧ r = j then inp X A scr val rf e b w' r else U.none := by
+        intro b w' r; rw [dep_key hj']
+        by_cases hc : n ≠ 0 ∧ b = n ∧ w' = e ∧ r = j
+        · rw [if_pos ⟨(hlend b w' r).2 ⟨hc.1, hc.2.1, hc.2.2.1, hc.2.2.2 ▸ hj'⟩, hc.2.2.2⟩, if_pos hc]
+        · rw [if_neg (fun h' => hc (by
+            obtain ⟨h1, h2, h3, _⟩ := (hlend b w' r).1 h'.1; exact ⟨h1, h2, h3, h'.2⟩)), if_neg hc]
+      by_cases hn0 : n ≠ 0
+      · rw [if_pos hn0]; dsimp only
+        cases l1 with
+        | nil => simp at hn; exact absurd hn hn0
+        | cons y l2 =>
+        simp only [List.getD_cons_zero] at hn
+        subst n
+        obtain ⟨c1, c2, cv, ck⟩ := rows 1 (by simp)
+        simp only [List.getElem_cons_succ, List.getElem_cons_zero, List.getD_cons_succ] at c1 c2 cv ck
+        have hyx : y ≠ x := fun h' => hxl (h' ▸ List.mem_cons_self ..)
+        refine ⟨c1, c2, ?_, fun b w' r hb => ?_⟩
+        · have hk := ck e j hew (fun h' => hwne h'.1.symm)
+          obtain ⟨u, hu⟩ := U_one_of hk (fun h' => by
+            have := valid_slot hval y e j; rw [inp_b y hyx, h'] at this; exact this rfl)
+          have hu' := hu
+          rw [cv _ _ _ hu] at hu'
+          exact ⟨_, by rw [hdk, if_pos ⟨hn0, rfl, rfl, rfl⟩, inp_b y hyx]; exact hu'⟩
+        · rw [hdk, if_neg (fun h' => hb ⟨h'.2.1, h'.2.2.1, h'.2.2.2⟩)]
+      · rw [if_neg hn0]; dsimp only
+        intro b w' r
+        rw [hdk, if_neg (fun h' => hn0 h'.1)]
+
 end Steps4
 
 end Storage.TreiberHP
