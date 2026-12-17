@@ -192,6 +192,9 @@ impl<'a> Emit<'a> {
             let path = self.lang_path("deed");
             return self.indexed_ty(syntax, path, vec![charter], vec![]);
         }
+        if let Some(id) = self.written_logical_args(syntax, ty)? {
+            return Ok(id);
+        }
         let id = self.ty(syntax, ty)?;
         if let Kind::Adt(item, _) = self.view.kind(ty)
             && self
@@ -225,6 +228,80 @@ impl<'a> Emit<'a> {
             return self.indexed_ty(syntax, path, args, indices);
         }
         self.with_indices(syntax, id)
+    }
+
+    /// A struct or enum type whose logical argument the signature could
+    /// not read, `t: Token<k>` with `k` a field before it
+    /// (`types.param.index`): each such argument as the term written,
+    /// read in the scope of the locals declared so far. `None` when every
+    /// argument is known.
+    fn written_logical_args(&mut self, syntax: Node<'a>, ty: crate::ty::Ty) -> R<Option<t::TyId>> {
+        let Kind::Adt(item, l) = self.view.kind(ty) else {
+            return Ok(None);
+        };
+        let parts = self.view.list(l).to_vec();
+        let Some(adt) = self.sigs.adts.get(&item) else {
+            return Ok(None);
+        };
+        let logical: Vec<bool> = adt
+            .generics
+            .iter()
+            .map(|g| g.kind == crate::items::GenericKind::Logical)
+            .collect();
+        if logical.len() != parts.len()
+            || !parts
+                .iter()
+                .zip(&logical)
+                .any(|(&p, &lg)| lg && matches!(self.view.kind(p), Kind::Unknown))
+        {
+            return Ok(None);
+        }
+        let Some(written) = crate::items::last_args(syntax) else {
+            return Ok(None);
+        };
+        let written: Vec<Node<'a>> = written
+            .children()
+            .filter(|c| !c.is_token() && c.kind() != K::TypeBinding)
+            .collect();
+        if written.len() != parts.len() {
+            return Ok(None);
+        }
+        let (mut types, mut indices) = (Vec::new(), Vec::new());
+        for ((&part, &lg), &w) in parts.iter().zip(&logical).zip(&written) {
+            if !lg {
+                types.push(self.written_ty(w, part)?);
+            } else if matches!(self.view.kind(part), Kind::Unknown) {
+                // a variable or a literal (`types.param.index`)
+                let reader = crate::items::Reader::new(self.resolved);
+                let term = match crate::items::index_binding(&reader, self.file, w) {
+                    Some(decl) => match self.local_index.get(&decl) {
+                        Some(&local) => t::Expr {
+                            node: t::NodeId(w.index()),
+                            ty: self.locals[local.0 as usize].ty,
+                            role: t::Role::Term,
+                            kind: t::ExprKind::Local(local),
+                        },
+                        None => return unsupported(w, "an index that is not a parameter in scope"),
+                    },
+                    None => {
+                        let was = std::mem::replace(&mut self.logic, true);
+                        let term = self.term(w);
+                        self.logic = was;
+                        term?
+                    }
+                };
+                indices.push(t::TermId(self.terms.len() as u32));
+                self.terms.push(term);
+            } else {
+                indices.push(self.index_arg(w, part)?);
+            }
+        }
+        let path = self.path(super::item_path(self.resolved, item));
+        Ok(Some(self.intern(t::Ty::Adt {
+            path,
+            args: types,
+            indices,
+        })))
     }
 
     /// Keep checked index expressions in the local term table, distinct
