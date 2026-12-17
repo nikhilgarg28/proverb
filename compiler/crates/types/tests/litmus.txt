@@ -23,9 +23,9 @@ fn-accessor/shared-accessors-generic-records.accept.prvb: P0201 P0201
 fn-contract/borrowed-permission-and-proof-variant-2.reject.prvb: P0201
 fn-contract/borrowed-permission-and-proof-variant-3.reject.prvb: P0201 P0201
 fn-contract/borrowed-permission-and-proof.accept.prvb: P0201 P0201
-fn-contract/contract-lookup-order-variant-2.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
-fn-contract/contract-lookup-order-variant-3.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
-fn-contract/contract-lookup-order.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
+fn-contract/contract-lookup-order-variant-2.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
+fn-contract/contract-lookup-order-variant-3.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
+fn-contract/contract-lookup-order.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
 fn-contract/data-and-permissions-order-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201
 fn-contract/data-and-permissions-order.accept.prvb: P0201 P0201 P0201 P0201 P0201
 fn-contract/logical-context-own-candidates.reject.prvb: P0219
@@ -38,9 +38,9 @@ fn-contract/mutable-primitive-requirements-variant-5.reject.prvb: P0201 P0201
 fn-contract/mutable-primitive-requirements-variant-6.accept.prvb: P0201 P0201
 fn-contract/mutable-primitive-requirements-variant-7.accept.prvb: P0201 P0201
 fn-contract/mutable-primitive-requirements.accept.prvb: P0201 P0201
-fn-contract/proof-requirement-shared-record-variant-2.reject.prvb: P0201
-fn-contract/proof-requirement-shared-record-variant-3.reject.prvb: P0201
-fn-contract/proof-requirement-shared-record.accept.prvb: P0201
+fn-contract/proof-requirement-shared-record-variant-2.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+fn-contract/proof-requirement-shared-record-variant-3.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+fn-contract/proof-requirement-shared-record.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200
 fn-contract/return-entries-count.reject.prvb: P0201
 fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
 fn-contract/sparse-named-inputs-outputs-variant-3.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
@@ -56,7 +56,7 @@ gen-assoc/linear-item-undeclared.reject.prvb: P0225
 gen-assoc/logical-assoc-outputs-variant-2.reject.prvb: P0200
 gen-assoc/logical-assoc-outputs-variant-3.reject.prvb: P0200
 gen-assoc/logical-assoc-outputs-variant-4.reject.prvb: P0200 P0200
-gen-assoc/permission-head-associated-type.reject.prvb: P0201 P0200
+gen-assoc/permission-head-associated-type.reject.prvb: P0201 P0202 P0200
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0225
 gen-impl/identity-differs.reject.prvb: P0225
@@ -175,9 +175,9 @@ perm-charter/charter-calls-before-erasure-variant-2.reject.prvb: P0201 P0201 P02
 perm-charter/charter-calls-before-erasure-variant-3.reject.prvb: P0201 P0201 P0201
 perm-charter/charter-calls-before-erasure-variant-4.reject.prvb: P0201 P0201 P0201 P0200
 perm-charter/charter-calls-before-erasure.accept.prvb: P0201 P0201 P0201
-perm-charter/charter-member-trait-index.reject.prvb: P0201 P0201 P0201 P0201 P0201
-perm-charter/charter-member.accept.prvb: P0201 P0200 P0201
-perm-charter/charter-relay.accept.prvb: P0201 P0200 P0201 P0201
+perm-charter/charter-member-trait-index.reject.prvb: P0201 P0201 P0201 P0202 P0201 P0202 P0201
+perm-charter/charter-member.accept.prvb: P0201 P0200 P0201 P0202
+perm-charter/charter-relay.accept.prvb: P0201 P0200 P0201 P0202 P0201
 perm-charter/charter-result-tuples-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
 perm-charter/charter-result-tuples-variant-3.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201
 perm-charter/charter-result-tuples-variant-4.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201
@@ -189,17 +189,17 @@ perm-charter/charter-results-scope-variant-5.reject.prvb: P0201 P0201 P0201 P020
 perm-charter/charter-results-scope-variant-6.reject.prvb: P0201 P0201 P0201 P0201
 perm-charter/charter-results-scope-variant-7.accept.prvb: P0201 P0201 P0201 P0201
 perm-charter/charter-results-scope.accept.prvb: P0201 P0201 P0201 P0201
-perm-charter/charter-steps-borrow-records-variant-2.accept.prvb: P0201
-perm-charter/charter-steps-borrow-records-variant-3.reject.prvb: P0201
+perm-charter/charter-steps-borrow-records-variant-2.accept.prvb: P0201 P0202
+perm-charter/charter-steps-borrow-records-variant-3.reject.prvb: P0201 P0202
 perm-charter/charter-steps-borrow-records-variant-4.reject.prvb: P0201 P0202
-perm-charter/charter-steps-borrow-records-variant-5.reject.prvb: P0201
+perm-charter/charter-steps-borrow-records-variant-5.reject.prvb: P0201 P0202 P0200
 perm-charter/charter-steps-borrow-records.accept.prvb: P0201
 perm-charter/charter-steps-construct-records-variant-2.reject.prvb: P0201
 perm-charter/charter-steps-construct-records.accept.prvb: P0201
 perm-charter/charter-steps-proof-requirements-variant-2.reject.prvb: P0201 P0201
 perm-charter/charter-steps-proof-requirements-variant-3.reject.prvb: P0201 P0201
 perm-charter/charter-steps-proof-requirements-variant-4.accept.prvb: P0201 P0201
-perm-charter/charter-steps-proof-requirements.accept.prvb: P0201 P0201
+perm-charter/charter-steps-proof-requirements.accept.prvb: P0201 P0201 P0201
 perm-charter/charter-steps-proof-results-variant-2.reject.prvb: P0201 P0201 P0201 P0201
 perm-charter/charter-steps-proof-results-variant-3.accept.prvb: P0201 P0201 P0201 P0201
 perm-charter/charter-steps-proof-results-variant-4.reject.prvb: P0201 P0201 P0201 P0201 P0201
@@ -216,16 +216,16 @@ perm-charter/charter-steps-transfer-records-variant-2.reject.prvb: P0201
 perm-charter/charter-steps-transfer-records-variant-3.reject.prvb: P0201
 perm-charter/charter-steps-transfer-records-variant-4.accept.prvb: P0201
 perm-charter/charter-steps-transfer-records.accept.prvb: P0201
-perm-charter/erased-charter-snapshots-variant-2.reject.prvb: P0201
+perm-charter/erased-charter-snapshots-variant-2.reject.prvb: P0201 P0202 P0200 P0202 P0200
 perm-charter/erased-charter-snapshots.accept.prvb: P0201
-perm-charter/generic-charter-records-variant-2.reject.prvb: P0201 P0201
-perm-charter/generic-charter-records.accept.prvb: P0201 P0201
+perm-charter/generic-charter-records-variant-2.reject.prvb: P0201 P0201 P0323
+perm-charter/generic-charter-records.accept.prvb: P0201 P0201 P0323
 perm-charter/inherent-charter-contract-variant-2.reject.prvb: P0201 P0201
 perm-charter/inherent-charter-contract-variant-3.reject.prvb: P0201
 perm-charter/inherent-charter-contract-variant-4.reject.prvb: P0201
 perm-charter/inherent-charter-contract.accept.prvb: P0201
 perm-charter/inherent-charter-owner-index-variant-2.accept.prvb: P0201
-perm-charter/inherent-charter-owner-index-variant-3.reject.prvb: P0201
+perm-charter/inherent-charter-owner-index-variant-3.reject.prvb: P0201 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
 perm-charter/inherent-charter-owner-index.accept.prvb: P0201
 perm-charter/methods-charter-impl-bound-variant-2.reject.prvb: P0201 P0201 P0201
 perm-charter/methods-charter-impl-bound-variant-3.reject.prvb: P0201 P0201 P0201
@@ -238,8 +238,8 @@ perm-charter/opaque-keys-asset.accept.prvb: P0201
 perm-charter/snapshots-with-charter-actions-variant-2.reject.prvb: P0201 P0201 P0201
 perm-charter/snapshots-with-charter-actions-variant-3.reject.prvb: P0201 P0201 P0201
 perm-charter/snapshots-with-charter-actions.accept.prvb: P0201 P0201 P0201
-perm-charter/terminal-conditional-charter-arms-variant-2.reject.prvb: P0201 P0200 P0201
-perm-charter/terminal-conditional-charter-arms.accept.prvb: P0201 P0201
+perm-charter/terminal-conditional-charter-arms-variant-2.reject.prvb: P0201 P0200 P0201 P0201 P0201
+perm-charter/terminal-conditional-charter-arms.accept.prvb: P0201 P0201 P0201 P0201
 perm-deed/contract-indices-written-deeds-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
 perm-deed/contract-indices-written-deeds-variant-3.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
 perm-deed/contract-indices-written-deeds.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
@@ -250,12 +250,12 @@ perm-deed/deed-alongside-data.accept.prvb: P0201 P0201
 perm-deed/deed-bindings-equal-indices-variant-2.reject.prvb: P0201 P0201 P0201
 perm-deed/deed-bindings-equal-indices-variant-3.reject.prvb: P0201 P0201 P0201
 perm-deed/deed-bindings-equal-indices.accept.prvb: P0201 P0201 P0201
-perm-deed/deed-call-named-proof-argument-variant-2.reject.prvb: P0201 P0201 P0201 P0201
-perm-deed/deed-call-named-proof-argument.accept.prvb: P0201 P0201 P0201 P0201
-perm-deed/deed-call-returns-named-evidence-variant-2.reject.prvb: P0201 P0201 P0201 P0201
-perm-deed/deed-call-returns-named-evidence.accept.prvb: P0201 P0201 P0201 P0201
-perm-deed/deed-call-shares-logical-value-variant-2.reject.prvb: P0201 P0201 P0201 P0201
-perm-deed/deed-call-shares-logical-value.accept.prvb: P0201 P0201 P0201 P0201
+perm-deed/deed-call-named-proof-argument-variant-2.reject.prvb: P0201 P0201 P0323 P0201 P0201
+perm-deed/deed-call-named-proof-argument.accept.prvb: P0201 P0201 P0323 P0201 P0201
+perm-deed/deed-call-returns-named-evidence-variant-2.reject.prvb: P0201 P0201 P0323 P0201 P0201
+perm-deed/deed-call-returns-named-evidence.accept.prvb: P0201 P0201 P0323 P0201 P0201
+perm-deed/deed-call-shares-logical-value-variant-2.reject.prvb: P0201 P0201 P0323 P0201 P0201
+perm-deed/deed-call-shares-logical-value.accept.prvb: P0201 P0201 P0323 P0201 P0201
 perm-deed/deed-call-with-data-variant-2.reject.prvb: P0201 P0201
 perm-deed/deed-call-with-data.accept.prvb: P0201 P0201
 perm-deed/deed-calls-data-effects-variant-2.reject.prvb: P0201 P0201
@@ -270,23 +270,23 @@ perm-deed/deed-calls-logical-results.accept.prvb: P0201 P0201 P0201 P0201 P0201 
 perm-deed/deed-contract-implicit-inputs-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201
 perm-deed/deed-contract-implicit-inputs-variant-3.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201
 perm-deed/deed-contract-implicit-inputs.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201
-perm-deed/deed-contract-returns-owned-variant-2.reject.prvb: P0201 P0201
-perm-deed/deed-contract-returns-owned-variant-3.reject.prvb: P0201 P0201
-perm-deed/deed-contract-returns-owned-variant-4.reject.prvb: P0201 P0201
-perm-deed/deed-contract-returns-owned-variant-5.accept.prvb: P0201 P0201
-perm-deed/deed-contract-returns-owned.accept.prvb: P0201 P0201 P0201 P0201 P0201
-perm-deed/deed-contracts-loops-variant-2.reject.prvb: P0201 P0201
-perm-deed/deed-contracts-loops-variant-3.reject.prvb: P0201 P0201
-perm-deed/deed-contracts-loops.accept.prvb: P0201 P0201
+perm-deed/deed-contract-returns-owned-variant-2.reject.prvb: P0201 P0201 P0201 P0201
+perm-deed/deed-contract-returns-owned-variant-3.reject.prvb: P0201 P0201 P0201 P0201
+perm-deed/deed-contract-returns-owned-variant-4.reject.prvb: P0201 P0201 P0201 P0201
+perm-deed/deed-contract-returns-owned-variant-5.accept.prvb: P0201 P0201 P0201 P0201
+perm-deed/deed-contract-returns-owned.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201
+perm-deed/deed-contracts-loops-variant-2.reject.prvb: P0201 P0201 P0201 P0201
+perm-deed/deed-contracts-loops-variant-3.reject.prvb: P0201 P0201 P0201 P0201
+perm-deed/deed-contracts-loops.accept.prvb: P0201 P0201 P0201 P0201
 perm-deed/deed-create-fresh-asset-variant-2.reject.prvb: P0201 P0201 P0201
 perm-deed/deed-create-fresh-asset-variant-3.accept.prvb: P0201 P0201 P0201 P0201
 perm-deed/deed-create-fresh-asset-variant-4.reject.prvb: P0201 P0201 P0201
-perm-deed/deed-create-fresh-asset-variant-5.reject.prvb: P0201 P0201 P0200 P0200 P0200 P0201
+perm-deed/deed-create-fresh-asset-variant-5.reject.prvb: P0201 P0201 P0201
 perm-deed/deed-create-fresh-asset.accept.prvb: P0201 P0201 P0201
-perm-deed/deed-function-own-proof-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201
-perm-deed/deed-function-own-proof.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201
-perm-deed/deed-helper-input-bound-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201
-perm-deed/deed-helper-input-bound.accept.prvb: P0201 P0201 P0201 P0201 P0201
+perm-deed/deed-function-own-proof-variant-2.reject.prvb: P0201 P0201 P0323 P0201 P0201 P0201 P0201
+perm-deed/deed-function-own-proof.accept.prvb: P0201 P0201 P0323 P0201 P0201 P0201 P0201
+perm-deed/deed-helper-input-bound-variant-2.reject.prvb: P0201 P0201 P0201 P0202 P0201 P0202 P0201
+perm-deed/deed-helper-input-bound.accept.prvb: P0201 P0201 P0201 P0202 P0201 P0202 P0201 P0201
 perm-deed/deed-helper-logical-index-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201
 perm-deed/deed-helper-logical-index.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201
 perm-deed/deed-helpers-borrow-forward-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201
@@ -295,24 +295,24 @@ perm-deed/deed-helpers-borrow-forward-variant-4.reject.prvb: P0201 P0201 P0201 P
 perm-deed/deed-helpers-borrow-forward-variant-5.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
 perm-deed/deed-helpers-borrow-forward-variant-6.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201
 perm-deed/deed-helpers-borrow-forward.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201
-perm-deed/deed-helpers-data-variant-2.reject.prvb: P0201 P0201 P0201 P0201
-perm-deed/deed-helpers-data-variant-3.reject.prvb: P0201 P0201 P0201 P0201
-perm-deed/deed-helpers-data.accept.prvb: P0201 P0201 P0201 P0201
+perm-deed/deed-helpers-data-variant-2.reject.prvb: P0201 P0201 P0323 P0201 P0201
+perm-deed/deed-helpers-data-variant-3.reject.prvb: P0201 P0201 P0323 P0201 P0201
+perm-deed/deed-helpers-data.accept.prvb: P0201 P0201 P0323 P0201 P0201
 perm-deed/deed-methods-receiver-modes-variant-2.reject.prvb: P0201 P0201 P0210
 perm-deed/deed-methods-receiver-modes-variant-3.reject.prvb: P0201 P0201
 perm-deed/deed-methods-receiver-modes-variant-4.accept.prvb: P0201 P0201
 perm-deed/deed-methods-receiver-modes.accept.prvb: P0201 P0201
 perm-deed/deed-operands-scalar-snapshots-variant-2.reject.prvb: P0201 P0201 P0201
 perm-deed/deed-operands-scalar-snapshots.accept.prvb: P0201 P0201 P0201
-perm-deed/deed-primitives-stake-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
-perm-deed/deed-primitives-stake-variant-3.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201
-perm-deed/deed-primitives-stake-variant-4.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
-perm-deed/deed-primitives-stake-variant-5.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201
-perm-deed/deed-primitives-stake-variant-6.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201
-perm-deed/deed-primitives-stake-variant-7.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201
-perm-deed/deed-primitives-stake-variant-8.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
-perm-deed/deed-primitives-stake-variant-9.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201
-perm-deed/deed-primitives-stake.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201
+perm-deed/deed-primitives-stake-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0323 P0201 P0201 P0201 P0201
+perm-deed/deed-primitives-stake-variant-3.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0323 P0201
+perm-deed/deed-primitives-stake-variant-4.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0323 P0201 P0201 P0201 P0201
+perm-deed/deed-primitives-stake-variant-5.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0323 P0201
+perm-deed/deed-primitives-stake-variant-6.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0323 P0201
+perm-deed/deed-primitives-stake-variant-7.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0323 P0201
+perm-deed/deed-primitives-stake-variant-8.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0323 P0201 P0201 P0201
+perm-deed/deed-primitives-stake-variant-9.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0323 P0201
+perm-deed/deed-primitives-stake.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0323 P0201
 perm-deed/deed-snapshot-indices-variant-2.reject.prvb: P0201 P0201 P0201 P0201
 perm-deed/deed-snapshot-indices-variant-3.reject.prvb: P0201 P0201 P0201 P0201
 perm-deed/deed-snapshot-indices.accept.prvb: P0201 P0201 P0201 P0201
@@ -322,7 +322,7 @@ perm-deed/erased-deed-helpers-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P02
 perm-deed/erased-deed-helpers-variant-3.accept.prvb: P0201 P0201 P0201 P0201 P0201
 perm-deed/erased-deed-helpers.accept.prvb: P0201 P0201 P0201 P0201 P0201
 perm-deed/erased-helper-deed-snapshots-variant-2.reject.prvb: P0201 P0201 P0201 P0201
-perm-deed/erased-helper-deed-snapshots-variant-3.reject.prvb: P0201 P0201 P0201 P0201 P0201
+perm-deed/erased-helper-deed-snapshots-variant-3.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201
 perm-deed/erased-helper-deed-snapshots.accept.prvb: P0201 P0201 P0201 P0201
 perm-deed/erased-steps-generic-arguments.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201
 perm-deed/exclusive-deed-reborrow-variant-2.reject.prvb: P0201 P0201 P0201 P0201
@@ -331,10 +331,10 @@ perm-deed/exclusive-deed-reborrow.accept.prvb: P0201 P0201
 perm-deed/trait-members-deed-proofs-variant-2.reject.prvb: P0201 P0201
 perm-deed/trait-members-deed-proofs-variant-3.reject.prvb: P0201 P0201
 perm-deed/trait-members-deed-proofs.accept.prvb: P0201 P0201
-perm-deed/unnamed-deed-output-gives-variant-2.reject.prvb: P0201 P0201 P0201 P0201
-perm-deed/unnamed-deed-output-gives-variant-3.accept.prvb: P0201 P0201 P0201 P0201
-perm-deed/unnamed-deed-output-gives.accept.prvb: P0201 P0201 P0201 P0201
-perm-deed/wrapper-index-apart-from-asset-variant-2.reject.prvb: P0201
+perm-deed/unnamed-deed-output-gives-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201
+perm-deed/unnamed-deed-output-gives-variant-3.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201
+perm-deed/unnamed-deed-output-gives.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201
+perm-deed/wrapper-index-apart-from-asset-variant-2.reject.prvb: P0201 P0323
 perm-deed/wrapper-index-apart-from-asset-variant-3.reject.prvb: P0201
 perm-deed/wrapper-index-apart-from-asset-variant-4.reject.prvb: P0201
 perm-deed/wrapper-index-apart-from-asset-variant-5.reject.prvb: P0201
@@ -350,116 +350,120 @@ perm-deed/wrapper-keeps-declared-index-variant-7.reject.prvb: P0201
 perm-deed/wrapper-keeps-declared-index-variant-8.reject.prvb: P0201
 perm-deed/wrapper-keeps-declared-index-variant-9.reject.prvb: P0201
 perm-deed/wrapper-keeps-declared-index.accept.prvb: P0201
-perm-fungible/charter-fungible.accept.prvb: P0201
-perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb: P0201
-perm-fungible/concrete-fungible-law-records.reject.prvb: P0201
-perm-fungible/opaque-permission-contract-variant-2.reject.prvb: P0201 P0201 P0201 P0200
-perm-fungible/opaque-permission-contract-variant-3.accept.prvb: P0201 P0201 P0201 P0200
-perm-fungible/opaque-permission-contract-variant-4.reject.prvb: P0201 P0201 P0201 P0200
-perm-fungible/opaque-permission-contract-variant-5.reject.prvb: P0201 P0201 P0201 P0200
-perm-fungible/opaque-permission-contract.accept.prvb: P0201 P0201 P0201 P0200
-perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb: P0202
-perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb: P0202
-perm-fungible/record-requirement-fungible-variant-2.accept.prvb: P0201
+perm-fungible/charter-fungible.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-fungible/concrete-fungible-law-records.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-fungible/opaque-permission-contract-variant-2.reject.prvb: P0201 P0201 P0200
+perm-fungible/opaque-permission-contract-variant-3.accept.prvb: P0201 P0202 P0201 P0200
+perm-fungible/opaque-permission-contract-variant-4.reject.prvb: P0201 P0202 P0201 P0200
+perm-fungible/opaque-permission-contract-variant-5.reject.prvb: P0201 P0202 P0201 P0200
+perm-fungible/opaque-permission-contract.accept.prvb: P0201 P0202 P0201 P0200
+perm-fungible/pure-fungible-snapshot-equality-variant-2.reject.prvb: P0202 P0202 P0202 P0202 P0202 P0202 P0202
+perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb: P0202 P0202 P0202 P0202 P0202 P0202 P0202
+perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb: P0202 P0202 P0202 P0202 P0202 P0202
+perm-fungible/pure-fungible-snapshot-equality-variant-5.accept.prvb: P0202 P0202 P0202 P0202 P0202 P0202 P0202
+perm-fungible/pure-fungible-snapshot-equality.accept.prvb: P0202 P0202 P0202 P0202 P0202 P0202 P0202
+perm-fungible/record-requirement-fungible-variant-2.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200
 perm-fungible/record-requirement-fungible-variant-3.reject.prvb: P0201
-perm-fungible/record-requirement-fungible-variant-4.reject.prvb: P0201
-perm-fungible/record-requirement-fungible-variant-5.reject.prvb: P0201
-perm-fungible/record-requirement-fungible.accept.prvb: P0201
-perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb: P0201
-perm-fungible/record-requirement-law-bounds.accept.prvb: P0201
-perm-fungible/unit-fungible-witness-variant-2.reject.prvb: P0202
+perm-fungible/record-requirement-fungible-variant-4.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-fungible/record-requirement-fungible-variant-5.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-fungible/record-requirement-fungible.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-fungible/record-requirement-law-bounds.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-fungible/unit-fungible-witness-variant-2.reject.prvb: P0202 P0202 P0202 P0202 P0202
+perm-fungible/unit-fungible-witness.accept.prvb: P0202 P0202 P0202 P0200 P0202 P0200 P0202 P0202
 perm-record/calls-pass-owned-records-variant-2.reject.prvb: P0201 P0201 P0201
 perm-record/calls-pass-owned-records-variant-3.reject.prvb: P0201 P0201 P0201
 perm-record/calls-pass-owned-records.accept.prvb: P0201 P0201 P0201
-perm-record/calls-shared-permission-requirements-variant-2.reject.prvb: P0201
-perm-record/calls-shared-permission-requirements-variant-3.reject.prvb: P0201
-perm-record/calls-shared-permission-requirements.accept.prvb: P0201
+perm-record/calls-shared-permission-requirements-variant-2.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-record/calls-shared-permission-requirements-variant-3.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-record/calls-shared-permission-requirements.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200
 perm-record/charter-bounded-permission.accept.prvb: P0201 P0200 P0200
-perm-record/charter-generic-permission.accept.prvb: P0201
+perm-record/charter-generic-permission.accept.prvb: P0201 P0202
 perm-record/charter-indexed-owner.accept.prvb: P0201
-perm-record/charter-indexed-trait.accept.prvb: P0201 P0201 P0201 P0201 P0201
-perm-record/charter-nominal-permission.accept.prvb: P0201
+perm-record/charter-indexed-trait.accept.prvb: P0201 P0201 P0201 P0202 P0201 P0202 P0201
+perm-record/charter-nominal-permission.accept.prvb: P0201 P0202
 perm-record/charter-packed-permission.accept.prvb: P0201
-perm-record/charter-record-needs.accept.prvb: P0201
-perm-record/charter-record-proof-needs.accept.prvb: P0201
-perm-record/charter-runtime-record-needs.accept.prvb: P0201
-perm-record/charter-shared-permission.accept.prvb: P0201
+perm-record/charter-record-needs.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-record/charter-record-proof-needs.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-record/charter-runtime-record-needs.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-record/charter-shared-permission.accept.prvb: P0201 P0202
 perm-record/constructed-nominal-permission.reject.prvb: P0201
-perm-record/contract-output-rebinds-record-variant-2.reject.prvb: P0201
-perm-record/contract-output-rebinds-record-variant-3.accept.prvb: P0201
-perm-record/contract-output-rebinds-record-variant-4.accept.prvb: P0201
-perm-record/contract-output-rebinds-record.accept.prvb: P0201
-perm-record/contract-record-output-key-variant-2.accept.prvb: P0201
-perm-record/contract-record-output-key-variant-3.reject.prvb: P0201
-perm-record/contract-record-output-key.accept.prvb: P0201
+perm-record/contract-output-rebinds-record-variant-2.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/contract-output-rebinds-record-variant-3.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/contract-output-rebinds-record-variant-4.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/contract-output-rebinds-record.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/contract-record-output-key-variant-2.accept.prvb: P0201 P0202
+perm-record/contract-record-output-key-variant-3.reject.prvb: P0201 P0202
+perm-record/contract-record-output-key.accept.prvb: P0201 P0202
 perm-record/erased-record-snapshot-fields-variant-2.reject.prvb: P0201
 perm-record/erased-record-snapshot-fields-variant-3.reject.prvb: P0201
 perm-record/erased-record-snapshot-fields.accept.prvb: P0201
 perm-record/exclusive-record-field-access-variant-2.reject.prvb: P0201 P0201
 perm-record/exclusive-record-field-access-variant-3.reject.prvb: P0201 P0201 P0210
 perm-record/exclusive-record-field-access.accept.prvb: P0201 P0201
-perm-record/exclusive-record-reborrow-variant-2.reject.prvb: P0201 P0201
-perm-record/exclusive-record-reborrow.accept.prvb: P0201 P0201
+perm-record/exclusive-record-reborrow-variant-2.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0201
+perm-record/exclusive-record-reborrow.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0201
 perm-record/generic-payload-records-variant-2.reject.prvb: P0201 P0201
 perm-record/generic-payload-records-variant-3.reject.prvb: P0201 P0201
 perm-record/generic-payload-records.accept.prvb: P0201 P0201
-perm-record/indexed-permission-live-key.reject.prvb: P0201
-perm-record/local-records-pack-indices-variant-2.reject.prvb: P0201 P0201 P0201
-perm-record/local-records-pack-indices-variant-3.reject.prvb: P0201 P0201 P0201
-perm-record/local-records-pack-indices.accept.prvb: P0201 P0201 P0201
+perm-record/indexed-permission-live-key.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/local-records-pack-indices-variant-2.reject.prvb: P0201 P0201 P0201 P0323
+perm-record/local-records-pack-indices-variant-3.reject.prvb: P0201 P0201 P0201 P0323
+perm-record/local-records-pack-indices.accept.prvb: P0201 P0201 P0201 P0323
 perm-record/match-arms-outer-permissions-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
 perm-record/match-arms-outer-permissions.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
-perm-record/mixed-results-transfer-variant-2.reject.prvb: P0201 P0201 P0201 P0201
-perm-record/mixed-results-transfer.accept.prvb: P0201 P0201 P0201 P0201
+perm-record/mixed-results-transfer-variant-2.reject.prvb: P0201 P0201 P0323 P0201 P0201
+perm-record/mixed-results-transfer.accept.prvb: P0201 P0201 P0323 P0201 P0201
 perm-record/nominal-permission-carrier-bound.reject.prvb: P0201 P0200
-perm-record/omitted-record-requirements-variant-2.reject.prvb: P0201 P0201
-perm-record/omitted-record-requirements-variant-3.reject.prvb: P0201 P0201
-perm-record/omitted-record-requirements.accept.prvb: P0201 P0201
+perm-record/omitted-record-requirements-variant-2.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0201
+perm-record/omitted-record-requirements-variant-3.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0201
+perm-record/omitted-record-requirements.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0201
 perm-record/owned-permissions-loop-backedges-variant-2.reject.prvb: P0201 P0201 P0201 P0201
 perm-record/owned-permissions-loop-backedges-variant-3.reject.prvb: P0201 P0201 P0201
 perm-record/owned-permissions-loop-backedges.accept.prvb: P0201 P0201 P0201
 perm-record/owned-permissions-reaching-arms-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
 perm-record/owned-permissions-reaching-arms.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
-perm-record/owned-record-storage-variant-2.reject.prvb: P0201 P0201 P0201 P0201
-perm-record/owned-record-storage.accept.prvb: P0201 P0201 P0201 P0201
-perm-record/owned-record-transfer-variant-2.accept.prvb: P0201 P0201 P0201 P0201
-perm-record/owned-record-transfer-variant-3.accept.prvb: P0201 P0201 P0201 P0201
-perm-record/owned-record-transfer-variant-4.accept.prvb: P0201 P0201 P0201 P0201
-perm-record/owned-record-transfer-variant-5.reject.prvb: P0201 P0201 P0201 P0201
-perm-record/owned-record-transfer.accept.prvb: P0201 P0201 P0201 P0201
-perm-record/owned-records-move-fields-variant-2.reject.prvb: P0201 P0201 P0201
-perm-record/owned-records-move-fields.accept.prvb: P0201 P0201 P0201
+perm-record/owned-record-storage-variant-2.reject.prvb: P0201 P0201 P0323 P0201 P0201
+perm-record/owned-record-storage.accept.prvb: P0201 P0201 P0323 P0201 P0201
+perm-record/owned-record-transfer-variant-2.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0201 P0201 P0201
+perm-record/owned-record-transfer-variant-3.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0201 P0201 P0201
+perm-record/owned-record-transfer-variant-4.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0201 P0201 P0201
+perm-record/owned-record-transfer-variant-5.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0201 P0201 P0201
+perm-record/owned-record-transfer.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0201 P0201 P0201
+perm-record/owned-records-move-fields-variant-2.reject.prvb: P0201 P0201 P0201 P0323
+perm-record/owned-records-move-fields.accept.prvb: P0201 P0201 P0201 P0323
 perm-record/owned-wrapper-identity-variant-2.reject.prvb: P0201
 perm-record/owned-wrapper-identity-variant-3.reject.prvb: P0201
 perm-record/owned-wrapper-identity-variant-4.reject.prvb: P0201 P0201 P0200
 perm-record/owned-wrapper-identity.accept.prvb: P0201
-perm-record/packed-permissions-opaque-index-variant-2.reject.prvb: P0201 P0200 P0200
-perm-record/packed-permissions-opaque-index-variant-3.reject.prvb: P0201 P0200 P0200
-perm-record/packed-permissions-opaque-index.accept.prvb: P0201 P0200 P0200
+perm-record/packed-permissions-opaque-index-variant-2.reject.prvb: P0201 P0202 P0200 P0200 P0202 P0200 P0202 P0200
+perm-record/packed-permissions-opaque-index-variant-3.reject.prvb: P0201 P0202 P0200 P0200 P0202 P0200 P0202 P0200
+perm-record/packed-permissions-opaque-index.accept.prvb: P0201 P0202 P0200 P0200 P0202 P0200 P0202 P0200
 perm-record/permission-transfer-erases.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
-perm-record/requirements-shared-permission-values-variant-2.accept.prvb: P0201
-perm-record/requirements-shared-permission-values-variant-3.reject.prvb: P0201
-perm-record/requirements-shared-permission-values-variant-4.reject.prvb: P0201
-perm-record/requirements-shared-permission-values-variant-5.reject.prvb: P0201
-perm-record/requirements-shared-permission-values.accept.prvb: P0201
+perm-record/requirements-shared-permission-values-variant-2.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-record/requirements-shared-permission-values-variant-3.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-record/requirements-shared-permission-values-variant-4.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-record/requirements-shared-permission-values-variant-5.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-record/requirements-shared-permission-values.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200
 perm-record/shared-permission-relays-record-variant-2.reject.prvb: P0201 P0202
-perm-record/shared-permission-relays-record-variant-3.reject.prvb: P0201
-perm-record/shared-permission-relays-record.accept.prvb: P0201
+perm-record/shared-permission-relays-record-variant-3.reject.prvb: P0201 P0202
+perm-record/shared-permission-relays-record.accept.prvb: P0201 P0202
 perm-record/shared-permission-tuples-erase.accept.prvb: P0201 P0201 P0201 P0201
 perm-record/shared-permission-tuples-variant-2.reject.prvb: P0201 P0201 P0201
 perm-record/shared-permission-tuples-variant-3.reject.prvb: P0201 P0201 P0201 P0201
 perm-record/shared-permission-tuples-variant-4.reject.prvb: P0201 P0201 P0201 P0201
 perm-record/shared-permission-tuples.reject.prvb: P0201 P0201 P0201 P0201 P0201
-perm-record/shared-permissions-in-bodies-variant-2.reject.prvb: P0201
-perm-record/shared-permissions-in-bodies.accept.prvb: P0201
-perm-record/shared-record-owned-fields-variant-2.reject.prvb: P0201 P0201
-perm-record/shared-record-owned-fields-variant-3.reject.prvb: P0201 P0201
-perm-record/shared-record-owned-fields-variant-4.reject.prvb: P0201 P0201
-perm-record/shared-record-owned-fields.accept.prvb: P0201 P0201
+perm-record/shared-permissions-in-bodies-variant-2.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-record/shared-permissions-in-bodies.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200
+perm-record/shared-record-owned-fields-variant-2.reject.prvb: P0201 P0201 P0323
+perm-record/shared-record-owned-fields-variant-3.reject.prvb: P0201 P0201 P0323
+perm-record/shared-record-owned-fields-variant-4.reject.prvb: P0201 P0201 P0323
+perm-record/shared-record-owned-fields.accept.prvb: P0201 P0201 P0323
 perm-record/short-circuit-permission-change.reject.prvb: P0201 P0201 P0201 P0201
-perm-record/whole-record-transfers-variant-2.reject.prvb: P0201
-perm-record/whole-record-transfers-variant-3.reject.prvb: P0201
-perm-record/whole-record-transfers.accept.prvb: P0201
+perm-record/whole-record-transfers-variant-2.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/whole-record-transfers-variant-3.reject.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/whole-record-transfers.accept.prvb: P0201 P0202 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
 range-loops/range-ends-differ.reject.prvb: P0200
 text-lit/from-static.accept.prvb: P0200
 text-lit/literal-without-from-static.reject.prvb: P0200

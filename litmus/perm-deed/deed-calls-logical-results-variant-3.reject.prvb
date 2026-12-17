@@ -68,14 +68,14 @@ logic fn seven() -> @(7 === 7) { _ }
     asset: Asset<R>, value: R, deed: &Permission<R, asset, value>, valid: @(R::valid(value))
 ) -> @(R::valid(value)) { valid }
 
-#[attr(Erase)] fn concrete_proof(asset: Asset<Piece>, deed: &Permission<Piece, asset, {Piece::empty()}>)
-    -> @(Piece::valid(Piece::empty())) {
+#[attr(Erase)] fn concrete_proof<e: Piece>(asset: Asset<Piece>, deed: &Permission<Piece, asset, e>)
+    -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
     let proof = relay<Piece>(asset, Piece::empty(), &deed, concrete());
     proof
 }
 
-#[attr(Erase)] fn plain_proof(asset: Asset<Piece>, deed: &Permission<Piece, asset, {Piece::empty()}>)
-    -> @(Piece::valid(Piece::empty())) {
+#[attr(Erase)] fn plain_proof<e: Piece>(asset: Asset<Piece>, deed: &Permission<Piece, asset, e>)
+    -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
     let proof = concrete_proof(asset, &deed);
     proof
 }

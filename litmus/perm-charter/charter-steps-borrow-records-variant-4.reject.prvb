@@ -46,21 +46,21 @@ use std::perm::{Asset, Deed};
 #[derive(Logical, !Discard)]
 struct Right<R: ?Discard + Charter> {
     asset: Asset<R>,
-    owned: Deed<R, asset, {R::empty()}>,
+    e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
 }
 
-logic fn certify<R: ?Discard + Charter>(right: &Right<R>) -> @(R::valid(R::empty())) {
-    Deed<R>::validate(&right.owned)
+logic fn certify<R: ?Discard + Charter>(right: Snap<Right<R>>) -> @(R::valid(R::empty())) {
+    Deed::validate(&right.owned)
 }
 
-logic fn relay<R: ?Discard + Charter>(right: &Right<R>)
+logic fn relay<R: ?Discard + Charter>(right: Snap<Right<R>>)
     -> @(R::valid(R::empty())) { certify<R>(right) } //~ error[P0202]: `certify` takes `right` by `&`, and the argument is passed by value
 
 fn main() -> u32 {
-    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let right = Right { asset, owned };
+    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let right = Right { e: Piece::empty(), et: _, asset, owned };
     let checked = relay<Piece>(&right);
-    let Right { asset, owned } = right;
-    let verified = Deed<Piece>::validate(&owned);
+    let Right { e, et, asset, owned } = right;
+    let verified = Deed::validate(&owned);
     42
 }

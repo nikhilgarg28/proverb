@@ -148,12 +148,12 @@ perm-deed/wrapper-keeps-declared-index.accept.prvb P0100
 perm-fungible/charter-fungible.accept.prvb P0100
 perm-fungible/opaque-permission-contract-variant-3.accept.prvb P0100
 perm-fungible/opaque-permission-contract.accept.prvb P0100
-perm-fungible/pure-fungible-snapshot-equality-variant-5.accept.prvb P0300
-perm-fungible/pure-fungible-snapshot-equality.accept.prvb P0300
+perm-fungible/pure-fungible-snapshot-equality-variant-5.accept.prvb P0202
+perm-fungible/pure-fungible-snapshot-equality.accept.prvb P0202
 perm-fungible/record-requirement-fungible-variant-2.accept.prvb P0100
 perm-fungible/record-requirement-fungible.accept.prvb P0100
 perm-fungible/record-requirement-law-bounds.accept.prvb P0100
-perm-fungible/unit-fungible-witness.accept.prvb P0300
+perm-fungible/unit-fungible-witness.accept.prvb P0202
 perm-record/calls-pass-owned-records.accept.prvb P0100
 perm-record/calls-shared-permission-requirements.accept.prvb P0100
 perm-record/charter-bounded-permission.accept.prvb P0100
