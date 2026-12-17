@@ -166,6 +166,15 @@ pub fn embedded_manifest(text: &str) -> Option<&str> {
     Some(&whole[body_start..body_end.max(body_start)])
 }
 
+/// The `const` mark of a path type, `const Ptr<T>` in a C import block
+/// (`trust.import.types`): its first token.
+pub fn const_mark(path: Node<'_>) -> Option<Node<'_>> {
+    if path.kind() != Kind::PathType {
+        return None;
+    }
+    path.children().next().filter(|t| t.kind() == Kind::Const)
+}
+
 /// The measure of `#[decreases(e)]` (`logic.fn.total`): the one attribute
 /// whose argument parses as an expression, so the only `Attr` with a node
 /// among its children; the others hold tokens alone.

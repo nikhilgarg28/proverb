@@ -1,0 +1,8 @@
+//~ question: Is `const` on a type other than `Ptr` rejected in a C import block?
+//~ spec: trust.import.types
+
+use std::ffi::c_int;
+
+use "stdlib.h" {
+    trusted "C standard" fn abs(n: const c_int) -> c_int; //~ error[P0131]: `const` marks only a pointer type, `Ptr<T>`
+}

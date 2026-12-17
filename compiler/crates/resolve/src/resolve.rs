@@ -130,7 +130,7 @@ fn is_name(kind: Kind) -> bool {
 
 fn absolute_path(path: Node<'_>) -> bool {
     path.children()
-        .next()
+        .find(|node| node.kind() != Kind::Const)
         .is_some_and(|node| node.kind() == Kind::ColonColon)
 }
 
@@ -3182,6 +3182,26 @@ impl<'w> R<'w> {
     }
 
     /// A path type, and what its last name refers to.
+    /// `const` on a pointer type is C's `const` on what it points to,
+    /// and is written only in a C import block (`trust.import.types`).
+    fn const_mark(&mut self, mark: Node<'w>, def: Def) {
+        if !self.in_header {
+            self.error(Diagnostic::new(
+                codes::CONST_MARK,
+                "`const` marks a pointer type only in a C import block",
+                mark.span(),
+                "outside a `use \"..\" { .. }` block",
+            ));
+        } else if !matches!(def, Def::Builtin(i) if crate::names::BUILTIN[i as usize].0 == "Ptr") {
+            self.error(Diagnostic::new(
+                codes::CONST_MARK,
+                "`const` marks only a pointer type, `Ptr<T>`",
+                mark.span(),
+                "the type after it is not `Ptr`",
+            ));
+        }
+    }
+
     fn path_type(&mut self, n: Node<'w>) -> Def {
         let mut segments = n
             .children()
@@ -3786,8 +3806,11 @@ impl<'w> R<'w> {
             Kind::PathExpr | Kind::PathType => {
                 let old = self.type_namespace;
                 self.type_namespace = n.kind() != Kind::PathExpr;
-                self.path_type(n);
+                let def = self.path_type(n);
                 self.type_namespace = old;
+                if let Some(mark) = proverb_syntax::const_mark(n) {
+                    self.const_mark(mark, def);
+                }
             }
             Kind::CallExpr => {
                 for c in n.children() {
