@@ -89,15 +89,15 @@ logic fn asset_preserved(at: Asset<Piece>) -> @((Key { at }).at === at) { _ }
 use std::perm::Deed;
 #[attr(Erase)] fn issue() ->
     (at: Asset<Piece>, key: Key, exact: @(key.at === at),
-    owned: Deed<Piece, at, {Piece::empty()}>) {
-    let (at, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let (other, other_owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    e: Piece, et: @(e === Piece::empty()), owned: Deed<Piece, at, e>) {
+    let (at, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (other, other_owned) = Deed::create(Piece::empty(), Piece::valid_empty());
     let key = Key { at: other };
     let exact = prove(key.at === at); //~ error[P0312]: cannot prove `(key.at === at)`
-    (at, key, exact, owned)
+    (at, key, exact, Piece::empty(), _, owned)
 }
 fn main() -> u32 {
-    let (at, key, exact, owned) = issue();
-    let valid = Deed<Piece>::validate(&owned);
+    let (at, key, exact, e, et, owned) = issue();
+    let valid = Deed::validate(&owned);
     42
 }

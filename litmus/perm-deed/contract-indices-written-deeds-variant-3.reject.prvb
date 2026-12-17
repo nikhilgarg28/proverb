@@ -43,31 +43,31 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-fn retain<k: Asset<Piece>>(data: u32) -> u32
-    needs(read: &Deed<Piece, k, {Piece::empty()}>, take: Deed<Piece, k, {Piece::empty()}>)
-    gives(out: Deed<Piece, k, {Piece::empty()}>)
+fn retain<k: Asset<Piece>, e: Piece>(data: u32) -> u32
+    needs(@(e === Piece::empty()), read: &Deed<Piece, k, e>, take: Deed<Piece, k, e>)
+    gives(out: Deed<Piece, k, e>)
 {
-    let proof = Deed<Piece>::validate(&read);
+    let proof = Deed::validate(&read);
     data
 }
 
-fn relay<k: Asset<Piece>>(data: u32) -> u32
-    needs(older: &Deed<Piece, k, {Piece::empty()}>, newer: Deed<Piece, k, {Piece::empty()}>)
-    gives(Deed<Piece, k, {Piece::empty()}>)
+fn relay<k: Asset<Piece>, e: Piece>(data: u32) -> u32
+    needs(@(e === Piece::empty()), older: &Deed<Piece, k, e>, newer: Deed<Piece, k, e>)
+    gives(Deed<Piece, k, e>)
 {
     let value # {out: returned} = retain(data) # {take: newer};
-    let a = Deed<Piece>::validate(&returned);
-    let b = Deed<Piece>::validate(&older);
+    let a = Deed::validate(&returned);
+    let b = Deed::validate(&older);
     value
 }
 
-fn pair<k: Asset<Piece>>(data: u32) -> u32
-    needs(left: Deed<Piece, k, {Piece::empty()}>, right: Deed<Piece, k, {Piece::empty()}>)
-    gives(first: Deed<Piece, k, {Piece::empty()}>, second: Deed<Piece, k, {Piece::empty()}>)
+fn pair<k: Asset<Piece>, e: Piece>(data: u32) -> u32
+    needs(@(e === Piece::empty()), left: Deed<Piece, k, e>, right: Deed<Piece, k, e>)
+    gives(first: Deed<Piece, k, e>, second: Deed<Piece, k, e>)
 { data }
 
-fn consume<k: Asset<Piece>>(data: u32) -> u32
-    needs(Deed<Piece, k, {Piece::empty()}>)
+fn consume<k: Asset<Piece>, e: Piece>(data: u32) -> u32
+    needs(@(e === Piece::empty()), Deed<Piece, k, e>)
 { data }
 
 impl Piece {
@@ -79,18 +79,18 @@ impl Piece {
 
 
 #[attr(Erase)] fn inspect<k: Asset<Piece>, v: Piece>(t: &Deed<Piece, k, v>)
-    -> @(Piece::valid(v)) { Deed<Piece>::validate(&t) }
+    -> @(Piece::valid(v)) { Deed::validate(&t) }
 
 fn main() -> u32 {
-    let (key, deed) = Deed<Piece>::create(
+    let (key, deed) = Deed::create(
         Piece::join(Piece::empty(), Piece::empty()),
         Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
     );
-    let (older, newer) = Deed<Piece>::split(Piece::empty(), Piece::empty(), deed);
-    let value # returned = relay<key>(42) # {newer: newer, older: &older};
-    let (other_key, other) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (older, newer) = Deed::split(Piece::empty(), Piece::empty(), deed);
+    let value # returned = relay(42) # {newer: newer, older: &older};
+    let (other_key, other) = Deed::create(Piece::empty(), Piece::valid_empty());
     let result # {second: kept} = pair(value) # {right: other, left: returned}; //~ error[P0224]: no available permission matches the required type and passing mode
-    let answer = consume<key>(result);
+    let answer = consume(result);
     let proof = inspect(&kept);
     answer
 }

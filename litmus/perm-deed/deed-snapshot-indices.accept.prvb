@@ -43,23 +43,23 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[attr(Erase)] fn snapshot_value<R: ?Discard + Charter, k: Asset<R>>(a: &Deed<R, k, {R::empty()}>)
-    -> (view: Snap<Deed<R, k, {R::empty()}>>, certified: @(view === ()))
+#[attr(Erase)] fn snapshot_value<R: ?Discard + Charter, k: Asset<R>, e: R>(a: &Deed<R, k, e>)
+    -> (view: Snap<Deed<R, k, e>>, certified: @(view === ())) needs(@(e === R::empty()))
 {
     (snap!(a), _)
 }
 
-#[attr(Erase)] fn snapshot_unique<R: ?Discard + Charter, k: Asset<R>>(
-    a: &Deed<R, k, {R::empty()}>, view: Snap<Deed<R, k, {R::empty()}>>,
+#[attr(Erase)] fn snapshot_unique<R: ?Discard + Charter, k: Asset<R>, e: R>(
+    a: &Deed<R, k, e>, view: Snap<Deed<R, k, e>>,
     proof: @(view === ())
-) -> @(view === snap!(a)) {
+) -> @(view === snap!(a)) needs(@(e === R::empty())) {
     proof
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let (view, certified) = snapshot_value<Piece, key>(&deed);
-    let equal_view = snapshot_unique<Piece, key>(&deed, view, certified);
-    let valid = Deed<Piece>::validate(&deed);
+    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let (view, certified) = snapshot_value(&deed);
+    let equal_view = snapshot_unique(&deed, view, certified);
+    let valid = Deed::validate(&deed);
     42
 }

@@ -45,21 +45,21 @@ use std::perm::{Asset, Deed};
 
 #[derive(Phantom, !Discard)]
 struct Right<R: ?Discard + Charter, key: Asset<R>> {
-    owned: Deed<R, key, {R::empty()}>,
+    e: R, et: @(e === R::empty()), owned: Deed<R, key, e>,
 }
 
 #[attr(Erase)] fn make<R: ?Discard + Charter>() -> (key: Asset<R>, right: Right<R, key>) { //~ error[P0200]: the permission does not have the required type
-    let (key, owned) = Deed<R>::create(R::empty(), R::valid_empty());
-    let (other, borrowed) = Deed<R>::create(R::empty(), R::valid_empty());
-    let right: Right<R, key> = Right { owned: borrowed };
+    let (key, owned) = Deed::create(R::empty(), R::valid_empty());
+    let (other, borrowed) = Deed::create(R::empty(), R::valid_empty());
+    let right: Right<R, key> = Right { e: R::empty(), et: _, owned: borrowed };
     (key, right)
 }
 
 #[attr(Erase)] fn consume<R: ?Discard + Charter, key: Asset<R>>(right: Right<R, key>)
     -> @(R::valid(R::empty()))
 {
-    let Right { owned } = right;
-    Deed<R>::validate(&owned)
+    let Right { e, et, owned } = right;
+    Deed::validate(&owned)
 }
 
 fn main() -> u32 {

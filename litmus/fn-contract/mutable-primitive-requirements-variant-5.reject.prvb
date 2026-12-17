@@ -43,11 +43,11 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-#[attr(Erase)] fn inspect<key: Asset<Piece>>()
-    needs(read: &Deed<Piece, key, {Piece::empty()}>, write: &mut Deed<Piece, key, {Piece::empty()}>)
+#[attr(Erase)] fn inspect<key: Asset<Piece>, e: Piece>()
+    needs(@(e === Piece::empty()), read: &Deed<Piece, key, e>, write: &mut Deed<Piece, key, e>)
 {
-    let first = Deed<Piece>::validate(&read);
-    let second = Deed<Piece>::validate(&write);
+    let first = Deed::validate(&read);
+    let second = Deed::validate(&write);
 }
 
 impl Piece {
@@ -58,13 +58,13 @@ impl Piece {
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed<Piece>::create(
+    let (key, deed) = Deed::create(
         Piece::join(Piece::empty(), Piece::empty()),
         Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
     );
-    let (older, mut later) = Deed<Piece>::split(Piece::empty(), Piece::empty(), deed);
-    inspect<key>(); //~ error[P0224]: the permission is not declared `mut`, so it cannot be lent by `&mut`
-    let first = Deed<Piece>::validate(&older);
-    let second = Deed<Piece>::validate(&later);
+    let (older, mut later) = Deed::split(Piece::empty(), Piece::empty(), deed);
+    inspect(); //~ error[P0224]: the permission is not declared `mut`, so it cannot be lent by `&mut`
+    let first = Deed::validate(&older);
+    let second = Deed::validate(&later);
     42
 }

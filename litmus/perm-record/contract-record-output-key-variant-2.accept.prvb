@@ -46,12 +46,12 @@ use std::perm::{Fungible as Agreement, Asset, Deed};
 #[derive(Phantom, !Discard)]
 struct CapturedRight<R: ?Discard + Charter, key: Asset<R>> {
     count: Nat,
-    owned: Deed<R, key, {R::empty()}>,
+    e: R, et: @(e === R::empty()), owned: Deed<R, key, e>,
     evidence: @(count === 42),
 }
 
 impl<R: ?Discard + Charter, key: Asset<R>> Agreement for CapturedRight<R, key> {
-    logic fn same(value: &Self, other: &Self) -> @(snap!(value) === snap!(other)) {
+    logic fn same(value: Snap<Self>, other: Snap<Self>) -> @(value === other) {
         rewrite value.count => 42 using value.evidence;
         rewrite other.count => 42 using other.evidence;
         _
@@ -71,8 +71,8 @@ logic fn count_is_42() -> @(42 === 42) { _ }
 #[attr(Erase)] fn make_right<R: ?Discard + Charter>() -> (key: Asset<R>)
     gives(returned: CapturedRight<R, key>)
 {
-    let (asset, deed) = Deed<R>::create(R::empty(), R::valid_empty());
-    let right: CapturedRight<R, asset> = CapturedRight {
+    let (asset, deed) = Deed::create(R::empty(), R::valid_empty());
+    let right: CapturedRight<R, asset> = CapturedRight { e: R::empty(), et: _,
         count: 42, owned: deed, evidence: count_is_42(),
     };
     asset
@@ -80,12 +80,12 @@ logic fn count_is_42() -> @(42 === 42) { _ }
 #[attr(Erase)] fn checked_count<R: ?Discard + Charter, key: Asset<R>>() -> @(R::valid(R::empty()))
     needs(value: &CapturedRight<R, key>)
 {
-    Deed<R>::validate(&value.owned)
+    Deed::validate(&value.owned)
 }
 
 fn main() -> u32 {
     let key # {returned: right} = make_right<Piece>();
     let valid = checked_count<Piece, key>() #{value: &right};
-    let CapturedRight { count, owned, evidence } = right;
+    let CapturedRight { e, et, count, owned, evidence } = right;
     42
 }

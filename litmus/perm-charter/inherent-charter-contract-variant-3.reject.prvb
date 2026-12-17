@@ -46,19 +46,19 @@ use std::perm::{Asset, Deed};
 struct Reader<R: ?Discard> { marker: bool }
 
 impl<R: ?Discard + Charter> Reader<R> {
-    #[attr(Erase)] pub fn inspect<key: Asset<R>>(held: &Deed<R, key, {R::empty()}>)
-        -> @(R::valid(R::empty()))
+    #[attr(Erase)] pub fn inspect<key: Asset<R>, e: R>(held: &Deed<R, key, e>)
+        -> @(R::valid(R::empty())) needs(@(e === R::empty()))
     {
-        Deed<R>::validate(&held)
+        Deed::validate(&held)
     }
 }
 
 fn main() -> u32 {
-    let (key, held) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (key, held) = Deed::create(Piece::empty(), Piece::valid_empty());
     let proven = Reader<Piece>::inspect(&held);
     prove(Piece::valid(Piece::empty())) by proven;
-    let (different, spare) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let written = Reader<Piece>::inspect<{different}>(&held); //~ error[P0200]: the permission does not have the required type
+    let (different, spare) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let written = Reader<Piece>::inspect(&held); //~ error[P0200]: the permission does not have the required type
     prove(Piece::valid(Piece::empty())) by written;
     42
 }

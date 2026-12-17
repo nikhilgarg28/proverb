@@ -46,28 +46,28 @@ use std::perm::{Asset, Deed};
 #[derive(Phantom, !Discard)]
 struct CapturedRight<R: ?Discard + Charter, key: Asset<R>> {
     count: Nat,
-    owned: Deed<R, key, {R::empty()}>,
+    e: R, et: @(e === R::empty()), owned: Deed<R, key, e>,
     evidence: @(count === 42),
 }
 
 logic fn count_is_42() -> @(42 === 42) { _ }
 
 logic fn inspect<R: ?Discard + Charter, key: Asset<R>>(
-    value: &CapturedRight<R, key>, other: &CapturedRight<R, key>
-) -> @(snap!(value) === snap!(value))
+    value: Snap<CapturedRight<R, key>>, other: Snap<CapturedRight<R, key>>
+) -> @(value === value)
 {
-    let saved = snap!(value);
-    let valid = Deed<R>::validate(&value.owned); //~ error[P0230]: a permission step cannot be used as a logical term
+    let saved = value;
+    let valid = Deed::validate(&value.owned); //~ error[P0230]: a runtime function called from logical code
     let unused = prove(false);
-    let checked = prove(saved === snap!(value));
+    let checked = prove(saved === value);
     checked
 }
 
 fn main() -> u32 {
-    let (key, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let value: CapturedRight<Piece, key> = CapturedRight { count: 42, owned, evidence: count_is_42() };
+    let (key, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let value: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned, evidence: count_is_42() };
     let captured = inspect<Piece, key>(&value, &value);
-    let CapturedRight { count, owned, evidence } = value;
-    let valid = Deed<Piece>::validate(&owned);
+    let CapturedRight { e, et, count, owned, evidence } = value;
+    let valid = Deed::validate(&owned);
     42
 }

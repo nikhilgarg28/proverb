@@ -55,7 +55,7 @@ struct Wrapped<T: ?Discard> {
 struct Payload { answer: u32 }
 
 fn make_wrapped<T: ?Discard>(value: T) -> Wrapped<T> {
-    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
     let wrapped = Wrapped { stake: Piece::empty(), asset, owned, value };
     wrapped
 }
@@ -67,7 +67,7 @@ fn relay<T: ?Discard>(record: Wrapped<T>) -> Wrapped<T> { record }
 fn get_payload<T: ?Discard>(record: Wrapped<T>) -> T {
     let Wrapped { stake, asset, owned, value } = record;
     let restored: Deed<Piece, asset, stake> = owned;
-    let valid = Deed<Piece>::validate(&restored);
+    let valid = Deed::validate(&restored);
     value
 }
 

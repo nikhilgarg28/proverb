@@ -4,16 +4,16 @@
 
 use std::perm::Fungible;
 
-logic fn compare<T: Logical + Copy + Fungible>(a: &T, b: &T)
-    -> @(snap!(a) === snap!(b))
+logic fn compare<T: Logical + Copy + Fungible>(a: Snap<T>, b: Snap<T>)
+    -> @(a === b)
 {
-    T::same(&a, &b)
+    T::same(a, b)
 }
 
 logic fn witness() -> @(() === ()) {
     let left = ();
     let right = ();
-    let same = <() as Fungible>::same(&left, &right);
+    let same = <() as Fungible>::same(snap!(left), snap!(right));
     compare<()>(&left, &right)
 }
 

@@ -42,17 +42,17 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
     -> @(R::valid(a)) { R::valid_part(a, b, v) }
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
-#[attr(Erase)] fn from_contract<R: ?Discard + Charter, key: Asset<R>>() -> @(R::valid(R::empty()))
-    needs(deed: &mut Deed<R, key, {R::empty()}>) {
-    Deed<R>::validate(&deed)
+#[attr(Erase)] fn from_contract<R: ?Discard + Charter, key: Asset<R>, e: R>() -> @(R::valid(R::empty()))
+    needs(@(e === R::empty()), deed: &mut Deed<R, key, e>) {
+    Deed::validate(&deed)
 }
-#[attr(Erase)] fn pass_through<R: ?Discard + Charter, key: Asset<R>>() -> @(R::valid(R::empty()))
-    needs(&mut Deed<R, key, {R::empty()}>) {
-    from_contract<R, key>()
+#[attr(Erase)] fn pass_through<R: ?Discard + Charter, key: Asset<R>, e: R>() -> @(R::valid(R::empty()))
+    needs(@(e === R::empty()), &mut Deed<R, key, e>) {
+    from_contract()
 }
 fn main() -> u32 {
-    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let validity = pass_through<Piece, key>(); //~ error[P0224]: the permission is not declared `mut`, so it cannot be lent by `&mut`
-    let afterwards = Deed<Piece>::validate(&deed);
+    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let validity = pass_through(); //~ error[P0224]: the permission is not declared `mut`, so it cannot be lent by `&mut`
+    let afterwards = Deed::validate(&deed);
     42
 }

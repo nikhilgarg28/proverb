@@ -47,12 +47,12 @@ use std::perm::{Asset, Deed};
 struct Right<R: ?Discard + Charter, key: Asset<R>> {
     count: Nat,
     evidence: @(count === 42),
-    owned: Deed<R, key, {R::empty()}>,
+    e: R, et: @(e === R::empty()), owned: Deed<R, key, e>,
 }
 
 #[attr(Erase)] fn make<R: ?Discard + Charter>(count: Nat, evidence: @(count === 42)) -> (key: Asset<R>, right: Right<R, key>) {
-    let (key, owned) = Deed<R>::create(R::empty(), R::valid_empty());
-    let right: Right<R, key> = Right { count, evidence, owned };
+    let (key, owned) = Deed::create(R::empty(), R::valid_empty());
+    let right: Right<R, key> = Right { e: R::empty(), et: _, count, evidence, owned };
     (key, right)
 }
 
@@ -62,10 +62,10 @@ struct Right<R: ?Discard + Charter, key: Asset<R>> {
     right.count
 }
 
-#[attr(Erase)] fn replay<R: ?Discard + Charter, key: Asset<R>>(
-    value: Nat, count: Nat, held: &Deed<R, key, {R::empty()}>
-) needs(@(value === count)) {
-    let valid = Deed<R>::validate(&held);
+#[attr(Erase)] fn replay<R: ?Discard + Charter, key: Asset<R>, e: R>(
+    value: Nat, count: Nat, held: &Deed<R, key, e>
+) needs(@(e === R::empty()), @(value === count)) {
+    let valid = Deed::validate(&held);
 }
 
 logic fn answer() -> @(42 === 42) { _ }
@@ -77,7 +77,7 @@ fn main() -> u32 {
     let (key, right) = make<Piece>(42, answer());
     let checked = certify<Piece, key>(&right);
     let observed = read<Piece, key>(&right);
-    let Right { count, evidence, owned } = right;
-    replay<Piece, key>(observed, count, &owned);
+    let Right { e, et, count, evidence, owned } = right;
+    replay(observed, count, &owned);
     42
 }

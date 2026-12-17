@@ -46,21 +46,21 @@ use std::perm::{Asset, Deed};
 #[derive(Logical, !Discard)]
 struct Right<R: ?Discard + Charter> {
     asset: Asset<R>,
-    owned: Deed<R, asset, {R::empty()}>,
+    e: R, et: @(e === R::empty()), owned: Deed<R, asset, e>,
 }
 
-logic fn certify<R: ?Discard + Charter>(right: &Right<R>) -> @(R::valid(R::empty())) {
-    Deed<R>::validate(&right.owned) //~ error[P0230]: a permission step cannot be used as a logical term
+logic fn certify<R: ?Discard + Charter>(right: Snap<Right<R>>) -> @(R::valid(R::empty())) {
+    Deed::validate(&right.owned) //~ error[P0230]: a runtime function called from logical code
 }
 
-logic fn relay<R: ?Discard + Charter>(right: &Right<R>)
-    -> @(certify<R>(&right) === certify<R>(&right)) { _ }
+logic fn relay<R: ?Discard + Charter>(right: Snap<Right<R>>)
+    -> @(certify<R>(right) === certify<R>(right)) { _ }
 
 fn main() -> u32 {
-    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let right = Right { asset, owned };
+    let (asset, owned) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let right = Right { e: Piece::empty(), et: _, asset, owned };
     let checked = relay<Piece>(&right);
-    let Right { asset, owned } = right;
-    let verified = Deed<Piece>::validate(&owned);
+    let Right { e, et, asset, owned } = right;
+    let verified = Deed::validate(&owned);
     42
 }

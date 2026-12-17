@@ -46,12 +46,12 @@ use std::perm::{Fungible as Agreement, Asset, Deed};
 #[derive(Phantom, !Discard)]
 struct CapturedRight<R: ?Discard + Charter, key: Asset<R>> {
     count: Nat,
-    owned: Deed<R, key, {R::empty()}>,
+    e: R, et: @(e === R::empty()), owned: Deed<R, key, e>,
     evidence: @(count === 42),
 }
 
 impl<R: ?Discard + Charter, key: Asset<R>> Agreement for CapturedRight<R, key> {
-    logic fn same(value: &Self, other: &Self) -> @(snap!(value) === snap!(other)) {
+    logic fn same(value: Snap<Self>, other: Snap<Self>) -> @(value === other) {
         rewrite value.count => 42 using value.evidence;
         rewrite other.count => 42 using other.evidence;
         _
@@ -69,20 +69,20 @@ impl Piece {
 logic fn count_is_42() -> @(42 === 42) { _ }
 
 fn main() -> u32 {
-    let (key, owned) = Deed<Piece>::create(
+    let (key, owned) = Deed::create(
         Piece::join(Piece::empty(), Piece::empty()), Piece::valid_split()
     );
-    let (owned, second) = Deed<Piece>::split(Piece::empty(), Piece::empty(), owned);
-    let value: CapturedRight<Piece, key> = CapturedRight { count: 42, owned, evidence: count_is_42() };
-    let other: CapturedRight<Piece, key> = CapturedRight { count: 42, owned: second, evidence: count_is_42() };
-    let captured = <CapturedRight<Piece, key> as Agreement>::same(&value, &other);
+    let (owned, second) = Deed::split(Piece::empty(), Piece::empty(), owned);
+    let value: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned, evidence: count_is_42() };
+    let other: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned: second, evidence: count_is_42() };
+    let captured = <CapturedRight<Piece, key> as Agreement>::same(snap!(value), snap!(other));
     let supplied = proof_checked<key>(42, 41) #{exact: count_is_42()}; //~ error[P0200]: this logical expression does not have the required type
     let observed = proof_checked<key>(supplied, 42);
     prove(supplied === 42);
     prove(observed === supplied);
-    let CapturedRight { count, owned: returned, evidence } = other;
-    let CapturedRight { count, owned, evidence } = value;
-    let valid = Deed<Piece>::validate(&owned);
+    let CapturedRight { e, et, count, owned: returned, evidence } = other;
+    let CapturedRight { e, et, count, owned, evidence } = value;
+    let valid = Deed::validate(&owned);
     observed
 }
 

@@ -46,12 +46,12 @@ use std::perm::{Fungible as Agreement, Asset, Deed};
 #[derive(Phantom, !Discard)]
 struct CapturedRight<R: ?Discard + Charter, key: Asset<R>> {
     count: Nat,
-    owned: Deed<R, key, {R::empty()}>,
+    e: R, et: @(e === R::empty()), owned: Deed<R, key, e>,
     evidence: @(count === 42),
 }
 
 impl<R: ?Discard + Charter, key: Asset<R>> Agreement for CapturedRight<R, key> {
-    logic fn same(value: &Self, other: &Self) -> @(snap!(value) === snap!(other)) {
+    logic fn same(value: Snap<Self>, other: Snap<Self>) -> @(value === other) {
         rewrite value.count => 42 using value.evidence;
         rewrite other.count => 42 using other.evidence;
         _
@@ -69,34 +69,34 @@ impl Piece {
 logic fn count_is_42() -> @(42 === 42) { _ }
 
 fn main() -> u32 {
-    let (key, owned) = Deed<Piece>::create(
+    let (key, owned) = Deed::create(
         Piece::join(Piece::empty(), Piece::empty()), Piece::valid_split()
     );
-    let (owned, second) = Deed<Piece>::split(Piece::empty(), Piece::empty(), owned);
-    let value: CapturedRight<Piece, key> = CapturedRight { count: 42, owned, evidence: count_is_42() };
-    let mut other: CapturedRight<Piece, key> = CapturedRight { count: 42, owned: second, evidence: count_is_42() };
-    let captured = <CapturedRight<Piece, key> as Agreement>::same(&value, &other);
-    let repeated = CapturedRight::same(&value, &value);
-    let reserved = checked_with_deed<Piece, key>() #{deed: &mut other.owned};
+    let (owned, second) = Deed::split(Piece::empty(), Piece::empty(), owned);
+    let value: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned, evidence: count_is_42() };
+    let mut other: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned: second, evidence: count_is_42() };
+    let captured = <CapturedRight<Piece, key> as Agreement>::same(snap!(value), snap!(other));
+    let repeated = CapturedRight::same(snap!(value), snap!(value));
+    let reserved = checked_with_deed() #{deed: &mut other.owned};
     let moved = other;
     let newest = checked_count<Piece, key>();
-    let CapturedRight { count, owned: returned, evidence } = moved;
+    let CapturedRight { e, et, count, owned: returned, evidence } = moved;
     let surviving = checked_count<Piece, key>();
     let relayed = relay_count<Piece, key>();
-    let CapturedRight { count, owned, evidence } = value;
+    let CapturedRight { e, et, count, owned, evidence } = value;
     let unavailable = checked_count<Piece, key>(); //~ error[P0224]: no live record matches this call's required permission
     42
 }
 #[attr(Erase)] fn checked_count<R: ?Discard + Charter, key: Asset<R>>() -> @(R::valid(R::empty()))
     needs(value: &CapturedRight<R, key>)
 {
-    Deed<R>::validate(&value.owned)
+    Deed::validate(&value.owned)
 }
 
-#[attr(Erase)] fn checked_with_deed<R: ?Discard + Charter, key: Asset<R>>() -> @(R::valid(R::empty()))
-    needs(value: &CapturedRight<R, key>, deed: &mut Deed<R, key, {R::empty()}>)
+#[attr(Erase)] fn checked_with_deed<R: ?Discard + Charter, key: Asset<R>, e: R>() -> @(R::valid(R::empty()))
+    needs(@(e === R::empty()), value: &CapturedRight<R, key>, deed: &mut Deed<R, key, e>)
 {
-    Deed<R>::validate(&value.owned)
+    Deed::validate(&value.owned)
 }
 
 #[attr(Erase)] fn relay_count<R: ?Discard + Charter, key: Asset<R>>() -> @(R::valid(R::empty()))

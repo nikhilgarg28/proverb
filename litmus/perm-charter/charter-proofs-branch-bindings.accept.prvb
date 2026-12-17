@@ -57,7 +57,7 @@ fn worker<R: ?Discard + Charter>(entry: u32, replacement: u32, choose: bool) -> 
         prove(R::valid(stake<R>(frozen))) by valid_at<R>(frozen)
     };
     current = replacement;
-    let (at, deed) = Deed<R>::create(stake<R>(frozen), established);
+    let (at, deed) = Deed::create(stake<R>(frozen), established);
     current
 }
 
