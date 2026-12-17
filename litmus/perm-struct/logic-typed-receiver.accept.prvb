@@ -14,6 +14,7 @@ fn check(a: Flag, b: Flag) -> bool needs(@(a.same_as(b))) { a.on == b.on }
 fn main() -> u32 {
     let a = Flag { on: true };
     let b = Flag { on: true };
+    rewrite a.same_as(b) => (snap!(a).on == snap!(b).on) using prove!(a.same_as(b) === unfold!(a.same_as(b)));
     if check(a, b) { 1 } else { 0 }
 }
 
