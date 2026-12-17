@@ -1,0 +1,4 @@
+//~ question: Is the standard lifetime an opaque logical value type (a program with `bad`)?
+//~ spec: life.types, types.logical.opaque
+
+fn bad(k: Lifetime) -> Lifetime { k } //~ error[P0300]: the compiler cannot translate a value of a type other than `u32`, `bool`, `()`

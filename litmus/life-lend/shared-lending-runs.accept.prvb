@@ -1,0 +1,65 @@
+//~ question: Does shared lending run?
+//~ spec: life.lend
+//~ rfc: 0080
+
+
+        use std::lifetime::{Alive, Lifetime, Ref};
+        struct Slot<T> { value: T }
+        fn identity<T>(x: T) -> T { x }
+
+        fn peek<k: Lifetime>(r: Ref<k, u32>) -> u32
+            needs(&Alive<k>)
+        {
+            let stored = Slot { value: identity(r) };
+            stored.value.get()
+        }
+
+        fn scoped(n: u32, early: bool) -> u32 {
+            using n.lend() as r {
+                let copy = r;
+                if early { return peek(copy); }
+                let next = using n.lend() as nested { peek(nested) };
+                if next == peek(r) { next } else { 0 }
+            }
+        }
+
+        fn generic_lend<T: Copy>(place: &T) -> T {
+            using<key> place.lend() as reference {
+                identity<Ref<key, T>>(reference).get()
+            }
+        }
+
+        fn repeat_scope<T>(_marker: &T, n: &u32) -> u32 {
+            using n.lend() as reference {
+                reference.get()
+            }
+        }
+
+        fn through_loop(n: &u32) -> u32 {
+            let mut another = true;
+            let mut answer = 0u32;
+            loop {
+                using n.lend() as reference {
+                    if another {
+                        another = false;
+                        continue;
+                    }
+                    answer = reference.get();
+                    break;
+                }
+            }
+            answer
+        }
+
+        fn main() -> u32 {
+            let n = scoped(42, false);
+            let shared = generic_lend(&n);
+            let yes = true;
+            let a = repeat_scope(&yes, &shared);
+            let b = repeat_scope(&a, &shared);
+            let result = scoped(b, true);
+            through_loop(&result)
+        }
+    
+
+//~ run: main() => 42

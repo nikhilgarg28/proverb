@@ -1,0 +1,7 @@
+//~ question: Is death evidence a sealed indexed proposition (`_` written as `evidence`)?
+//~ spec: life.rules, logic.prop
+
+
+        use std::lifetime::{Dead, Lifetime};
+        logic fn forward<k: Lifetime>(evidence: @Dead(k)) -> @Dead(k) { evidence }
+    
