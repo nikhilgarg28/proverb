@@ -230,6 +230,22 @@ the build PR that replaces it, and their examples migrated:
 | C interoperability | None |
 | Earlier RFCs | RFC 0071 withdrawn; RFC 0003, 0017 and 0023 (E6) revised as above; M1-302 (`Deed::cast`) and M1-303 (record flattening) become temporary |
 
+A user function whose later result names an earlier one in its type, such
+as `-> (at: Asset<R>, deed: Deed<R, at, value>)`, returns a dependent pair,
+which is RFC 0081's (dependent tuples), not this RFC's. `std`'s trusted
+`Deed::create` keeps today's binding of a trusted function's logical
+results. These examples of the converted corpus use such user functions and
+are gaps until RFC 0081 is built, each with its variants: in `perm-charter`,
+`charter-calls-before-erasure`, `charter-result-tuples`,
+`charter-results-scope`, `charter-steps-construct-records`,
+`charter-steps-shared-state`, `methods-charter-impl-bound`,
+`opaque-keys-asset` and `snapshots-with-charter-actions`; in `perm-deed`,
+`deed-calls-dependent-results`, `deed-create-fresh-asset`,
+`deed-operands-scalar-snapshots` and `deed-primitives-stake`; in
+`perm-fungible`, `opaque-permission-contract`; in `perm-record`,
+`mixed-results-transfer`, `owned-record-transfer` and
+`packed-permissions-opaque-index`.
+
 ## Alternatives
 
 - **Keep the permission category** and fix its seams one by one (CORE-2,
