@@ -1020,3 +1020,104 @@ fn transport_needs_a_proof_of_each_change() {
         }
     }
 }
+
+// -- RFC 0080: Phantom declarations and sealing -------------------------------
+
+/// `struct S { _seal: () }` (declared as `decl` adds), and `fn make() -> S
+/// { r := S { _seal: () }; return move r }` in `module`.
+fn seal_program(st: &mut Store, decl: serde_json::Value, module: Option<&str>) -> Program {
+    seal_program_alone(st, decl, module).after(super::prelude())
+}
+
+/// [`seal_program`] without the prelude.
+fn seal_program_alone(st: &mut Store, decl: serde_json::Value, module: Option<&str>) -> Program {
+    let s = serde_json::json!({"named": {"name": "S", "args": [], "indices": []}});
+    let mut d = serde_json::json!({"name": "S", "typeParams": [], "indices": [],
+                                   "fields": [["_seal", {"tuple": {"elems": []}}]], "plain": true});
+    d.as_object_mut()
+        .unwrap()
+        .extend(decl.as_object().unwrap().clone());
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
+        "records": [], "trusted": [], "erasedFns": [],
+        "structs": [d],
+        "fns": [["make", {
+            "typeParams": [], "generic": [], "params": [], "needs": [],
+            "ret": {"owned": {"ty": s}},
+            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": false, "module": module,
+        }]],
+        "bodies": [["make", {"var": {"x": "r", "ty": s, "rest": {"assign": {
+            "p": {"loc": {"x": "r"}},
+            "r": {"struct": {"ty": s, "fields": [["_seal", {"const": {"c": "unit"}}]], "logical": []}},
+            "rest": {"ret": {"o": {"move": {"p": {"loc": {"x": "r"}}}}, "gives": []}},
+        }}}}]],
+    });
+    from_json::<Program>(st, json)
+}
+
+#[test]
+fn a_sealed_struct_is_built_only_under_its_module() {
+    use super::error::Rule;
+    let sealed = serde_json::json!({"sealed": "app::ticket"});
+    for (module, ok) in [
+        (Some("app::ticket"), true),
+        (Some("app::ticket::inner"), true),
+        (Some("app"), false),
+        (Some("app::tickets"), false),
+        (None, false),
+    ] {
+        let mut st = super::new_store();
+        let p = seal_program(&mut st, sealed.clone(), module);
+        let r = super::check::check_program(&mut st, &p);
+        match ok {
+            true => assert_eq!(r, Ok(()), "{module:?}"),
+            false => assert_eq!(r.unwrap_err().rule, Rule::PermStruct, "{module:?}"),
+        }
+    }
+    // with every field visible everywhere, any body builds it
+    let mut st = super::new_store();
+    let p = seal_program(&mut st, serde_json::json!({}), None);
+    assert_eq!(super::check::check_program(&mut st, &p), Ok(()));
+}
+
+#[test]
+fn a_phantom_declaration_has_only_phantom_parts() {
+    use super::error::Rule;
+    // `_seal: ()` alone
+    let mut st = super::new_store();
+    let p = seal_program(&mut st, serde_json::json!({"phantom": true}), None);
+    assert_eq!(super::check::check_program(&mut st, &p), Ok(()));
+    // a runtime field
+    let mut st = super::new_store();
+    let decl = serde_json::json!({"phantom": true, "fields": [
+        ["_seal", {"tuple": {"elems": []}}],
+        ["n", {"int": {"width": 8, "signed": false}}]]});
+    let mut p = seal_program(&mut st, decl, None);
+    p.bodies = Default::default();
+    p.fns = Default::default();
+    let e = super::check::check_program(&mut st, &p).unwrap_err();
+    assert_eq!(e.rule, Rule::TypesClassPhantom);
+    // enums: one variant of Phantom payloads, never two
+    for (variants, ok) in [
+        (
+            serde_json::json!([["Only", [{"tuple": {"elems": []}}]]]),
+            true,
+        ),
+        (serde_json::json!([["A", []], ["B", []]]), false),
+        (serde_json::json!([["Only", ["bool"]]]), false),
+    ] {
+        let mut st = super::new_store();
+        let mut p = seal_program_alone(&mut st, serde_json::json!({}), None);
+        p.enums = from_json(
+            &mut st,
+            serde_json::json!([{"name": "E", "typeParams": [], "variants": variants, "phantom": true}]),
+        );
+        let p = p.after(super::prelude());
+        let r = super::check::check_program(&mut st, &p);
+        match ok {
+            true => assert_eq!(r, Ok(()), "{variants}"),
+            false => assert_eq!(r.unwrap_err().rule, Rule::TypesClassPhantom, "{variants}"),
+        }
+    }
+}
