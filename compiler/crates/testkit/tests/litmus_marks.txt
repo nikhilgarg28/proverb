@@ -106,7 +106,7 @@ fn-contract/mutual-contracts-across-files-variant-4.reject.prvb:12 P0312: report
 fn-contract/perm-ambiguous.reject.prvb:15 P0224: not yet: a permission the compiler could not type
 fn-contract/proof-inputs-checked-erased-variant-2.reject.prvb:14 P0312: reported
 fn-contract/proof-inputs-checked-erased-variant-3.reject.prvb:10 P0200: reported
-fn-contract/proof-requirement-shared-record-variant-2.reject.prvb:80 P0312: stopped: P0100 on line 46
+fn-contract/proof-requirement-shared-record-variant-2.reject.prvb:80 P0312: stopped: P0100 on line 49
 fn-contract/proof-requirement-shared-record-variant-3.reject.prvb:79 P0200: wrong: reported on line 78
 fn-contract/proof-requirements-propagate-variant-2.reject.prvb:5 P0312: reported
 fn-contract/proof-requirements-propagate-variant-3.reject.prvb:10 P0312: reported
@@ -454,8 +454,8 @@ logic-rewrite/equation-wrong-rewrite-variant-2.reject.prvb:4 P0312: reported
 logic-rewrite/equation-wrong-rewrite-variant-3.reject.prvb:4 P0200: wrong: reports P0312
 logic-rewrite/equation-wrong-rewrite-variant-4.reject.prvb:4 P0312: reported
 logic-rewrite/equation-wrong-rewrite-variant-5.reject.prvb:4 P0312: reported
-logic-rewrite/equation-wrong-rewrite.reject.prvb:4 P0200: wrong: reports P0312
-logic-rewrite/snapshot-rewrite-dependent-fields-variant-2.reject.prvb:61 P0312: stopped: P0100 on line 46
+logic-rewrite/equation-wrong-rewrite.reject.prvb:4 P0200: not yet: this type
+logic-rewrite/snapshot-rewrite-dependent-fields-variant-2.reject.prvb:61 P0312: stopped: P0100 on line 49
 logic-unreachable/diverging-initializers-variant-2.reject.prvb:4 P0200: reported
 logic-unreachable/diverging-initializers-variant-3.reject.prvb:4 P0200: reported
 logic-unreachable/diverging-initializers.reject.prvb:4 P0255: reported
@@ -597,26 +597,26 @@ perm-charter/charter-results-scope-variant-5.reject.prvb:36 P0312: stopped: P010
 perm-charter/charter-results-scope-variant-6.reject.prvb:30 P0312: stopped: P0100 on line 9
 perm-charter/charter-steps-borrow-records-variant-3.reject.prvb:53 P0230: stopped: P0100 on line 49
 perm-charter/charter-steps-borrow-records-variant-4.reject.prvb:57 P0202: wrong: reported on line 62
-perm-charter/charter-steps-borrow-records-variant-5.reject.prvb:62 P0230: stopped: P0100 on line 46
-perm-charter/charter-steps-construct-records-variant-2.reject.prvb:51 P0200: stopped: P0100 on line 46
+perm-charter/charter-steps-borrow-records-variant-5.reject.prvb:62 P0230: stopped: P0100 on line 48
+perm-charter/charter-steps-construct-records-variant-2.reject.prvb:51 P0200: stopped: P0100 on line 48
 perm-charter/charter-steps-proof-requirements-variant-2.reject.prvb:62 P0312: stopped: P0100 on line 49
 perm-charter/charter-steps-proof-requirements-variant-3.reject.prvb:62 P0200: stopped: P0100 on line 49
 perm-charter/charter-steps-proof-results-variant-2.reject.prvb:46 P0312: stopped: P0100 on line 47
 perm-charter/charter-steps-proof-results-variant-4.reject.prvb:75 P0312: stopped: P0100 on line 47
-perm-charter/charter-steps-shared-state-variant-2.reject.prvb:61 P0312: stopped: P0100 on line 46
-perm-charter/charter-steps-shared-state-variant-4.reject.prvb:73 P0312: stopped: P0100 on line 46
+perm-charter/charter-steps-shared-state-variant-2.reject.prvb:61 P0312: stopped: P0100 on line 49
+perm-charter/charter-steps-shared-state-variant-4.reject.prvb:73 P0312: stopped: P0100 on line 49
 perm-charter/charter-steps-transfer-records-variant-2.reject.prvb:75 P0310: stopped: P0100 on line 49
-perm-charter/charter-steps-transfer-records-variant-3.reject.prvb:51 P0200: stopped: P0100 on line 46
-perm-charter/charter-update-validation-variant-2.reject.prvb:123 P0200: not yet: this name as a value
-perm-charter/charter-update-validation-variant-3.reject.prvb:119 P0200: reported
+perm-charter/charter-steps-transfer-records-variant-3.reject.prvb:52 P0200: reported
+perm-charter/charter-update-validation-variant-2.reject.prvb:123 P0200: not yet: a call the compiler could not resolve to a function
+perm-charter/charter-update-validation-variant-3.reject.prvb:119 P0200: not yet: a call the compiler could not resolve to a function
 perm-charter/charter-validation-snapshot-variant-2.reject.prvb:57 P0200: reported
-perm-charter/combined-validation-proof-variant-2.reject.prvb:118 P0200: not yet: this name as a value
-perm-charter/erased-charter-snapshots-variant-2.reject.prvb:60 P0230: stopped: P0100 on line 46
+perm-charter/combined-validation-proof-variant-2.reject.prvb:118 P0200: not yet: a call the compiler could not resolve to a function
+perm-charter/erased-charter-snapshots-variant-2.reject.prvb:60 P0230: stopped: P0100 on line 49
 perm-charter/generic-charter-records-variant-2.reject.prvb:89 P0312: stopped: P0100 on line 82
 perm-charter/inherent-charter-contract-variant-2.reject.prvb:67 P0312: stopped: P0100 on line 49
 perm-charter/inherent-charter-contract-variant-3.reject.prvb:61 P0200: stopped: P0100 on line 49
 perm-charter/inherent-charter-contract-variant-4.reject.prvb:58 P0200: stopped: P0100 on line 49
-perm-charter/inherent-charter-owner-index-variant-3.reject.prvb:53 P0230: stopped: P0100 on line 46
+perm-charter/inherent-charter-owner-index-variant-3.reject.prvb:53 P0230: stopped: P0100 on line 48
 perm-charter/methods-charter-impl-bound-variant-2.reject.prvb:29 P0224: stopped: P0100 on line 8
 perm-charter/methods-charter-impl-bound-variant-3.reject.prvb:28 P0224: stopped: P0100 on line 8
 perm-charter/opaque-keys-asset-variant-2.reject.prvb:96 P0312: stopped: P0100 on line 92
@@ -683,74 +683,74 @@ perm-deed/step-calls-local-snapshot-variant-2.reject.prvb:15 P0312: not yet: a r
 perm-deed/trait-members-deed-proofs-variant-2.reject.prvb:69 P0224: stopped: P0100 on line 48
 perm-deed/trait-members-deed-proofs-variant-3.reject.prvb:68 P0312: stopped: P0100 on line 48
 perm-deed/unnamed-deed-output-gives-variant-2.reject.prvb:59 P0224: stopped: P0100 on line 47
-perm-deed/wrapper-index-apart-from-asset-variant-2.reject.prvb:53 P0312: wrong: reports P0323
-perm-deed/wrapper-index-apart-from-asset-variant-3.reject.prvb:69 P0200: stopped: P0100 on line 46
-perm-deed/wrapper-index-apart-from-asset-variant-4.reject.prvb:71 P0200: stopped: P0100 on line 46
-perm-deed/wrapper-index-apart-from-asset-variant-5.reject.prvb:70 P0200: stopped: P0100 on line 46
-perm-deed/wrapper-keeps-declared-index-variant-3.reject.prvb:65 P0200: stopped: P0100 on line 46
-perm-deed/wrapper-keeps-declared-index-variant-4.reject.prvb:52 P0200: stopped: P0100 on line 46
-perm-deed/wrapper-keeps-declared-index-variant-6.reject.prvb:65 P0200: stopped: P0100 on line 46
-perm-deed/wrapper-keeps-declared-index-variant-7.reject.prvb:64 P0312: stopped: P0100 on line 46
-perm-deed/wrapper-keeps-declared-index-variant-8.reject.prvb:65 P0312: stopped: P0100 on line 46
-perm-deed/wrapper-keeps-declared-index-variant-9.reject.prvb:73 P0312: stopped: P0100 on line 46
+perm-deed/wrapper-index-apart-from-asset-variant-2.reject.prvb:53 P0312: stopped: P0100 on line 49
+perm-deed/wrapper-index-apart-from-asset-variant-3.reject.prvb:69 P0200: stopped: P0100 on line 49
+perm-deed/wrapper-index-apart-from-asset-variant-4.reject.prvb:71 P0200: stopped: P0100 on line 49
+perm-deed/wrapper-index-apart-from-asset-variant-5.reject.prvb:70 P0200: stopped: P0100 on line 49
+perm-deed/wrapper-keeps-declared-index-variant-3.reject.prvb:65 P0200: stopped: P0100 on line 48
+perm-deed/wrapper-keeps-declared-index-variant-4.reject.prvb:52 P0200: reported
+perm-deed/wrapper-keeps-declared-index-variant-6.reject.prvb:65 P0200: stopped: P0100 on line 48
+perm-deed/wrapper-keeps-declared-index-variant-7.reject.prvb:64 P0312: stopped: P0100 on line 48
+perm-deed/wrapper-keeps-declared-index-variant-8.reject.prvb:65 P0312: stopped: P0100 on line 48
+perm-deed/wrapper-keeps-declared-index-variant-9.reject.prvb:73 P0312: stopped: P0100 on line 48
 perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb:54 P0200: wrong: reported on line 78
 perm-fungible/concrete-fungible-law-records.reject.prvb:71 P0200: wrong: reported on line 79
 perm-fungible/opaque-permission-contract-variant-2.reject.prvb:65 P0200: wrong: reported on line 75
 perm-fungible/opaque-permission-contract-variant-4.reject.prvb:75 P0200: wrong: reported on line 77
-perm-fungible/opaque-permission-contract-variant-5.reject.prvb:78 P0224: stopped: P0100 on line 50
+perm-fungible/opaque-permission-contract-variant-5.reject.prvb:78 P0224: stopped: P0100 on line 51
 perm-fungible/pure-fungible-snapshot-equality-variant-2.reject.prvb:12 P0312: stopped: P0202 on line 11
 perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb:11 P0202: reported
 perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb:23 P0202: reported
-perm-fungible/record-requirement-fungible-variant-3.reject.prvb:78 P0200: stopped: P0100 on line 46
+perm-fungible/record-requirement-fungible-variant-3.reject.prvb:78 P0200: stopped: P0100 on line 49
 perm-fungible/record-requirement-fungible-variant-4.reject.prvb:71 P0200: wrong: reported on line 78
-perm-fungible/record-requirement-fungible-variant-5.reject.prvb:79 P0224: stopped: P0100 on line 46
+perm-fungible/record-requirement-fungible-variant-5.reject.prvb:79 P0224: stopped: P0100 on line 49
 perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb:87 P0200: wrong: reported on line 78
 perm-fungible/unit-fungible-witness-variant-2.reject.prvb:16 P0202: reported
 perm-record/calls-pass-owned-records-variant-2.reject.prvb:58 P0312: stopped: P0100 on line 50
 perm-record/calls-pass-owned-records-variant-3.reject.prvb:62 P0311: stopped: P0100 on line 50
-perm-record/calls-shared-permission-requirements-variant-2.reject.prvb:80 P0224: stopped: P0100 on line 46
+perm-record/calls-shared-permission-requirements-variant-2.reject.prvb:80 P0224: stopped: P0100 on line 49
 perm-record/calls-shared-permission-requirements-variant-3.reject.prvb:90 P0202: wrong: reported on line 54
 perm-record/constructed-nominal-permission.reject.prvb:59 P0312: stopped: P0100 on line 51
-perm-record/contract-output-rebinds-record-variant-2.reject.prvb:102 P0224: stopped: P0100 on line 46
+perm-record/contract-output-rebinds-record-variant-2.reject.prvb:102 P0224: stopped: P0100 on line 49
 perm-record/contract-projects-indexed-field-variant-2.reject.prvb:21 P0312: reported
 perm-record/contract-projects-indexed-field-variant-3.reject.prvb:17 P0312: reported
-perm-record/contract-record-output-key-variant-3.reject.prvb:79 P0224: stopped: P0100 on line 46
-perm-record/erased-record-snapshot-fields-variant-2.reject.prvb:59 P0312: stopped: P0100 on line 46
-perm-record/erased-record-snapshot-fields-variant-3.reject.prvb:59 P0312: stopped: P0100 on line 46
-perm-record/exclusive-record-field-access-variant-2.reject.prvb:53 P0230: stopped: P0100 on line 46
+perm-record/contract-record-output-key-variant-3.reject.prvb:79 P0224: stopped: P0100 on line 49
+perm-record/erased-record-snapshot-fields-variant-2.reject.prvb:59 P0312: stopped: P0100 on line 49
+perm-record/erased-record-snapshot-fields-variant-3.reject.prvb:59 P0312: stopped: P0100 on line 49
+perm-record/exclusive-record-field-access-variant-2.reject.prvb:53 P0230: stopped: P0100 on line 48
 perm-record/exclusive-record-field-access-variant-3.reject.prvb:65 P0210: reported
-perm-record/exclusive-record-reborrow-variant-2.reject.prvb:80 P0224: stopped: P0100 on line 46
+perm-record/exclusive-record-reborrow-variant-2.reject.prvb:80 P0224: stopped: P0100 on line 49
 perm-record/generic-payload-records-variant-2.reject.prvb:85 P0311: stopped: P0100 on line 50
 perm-record/generic-payload-records-variant-3.reject.prvb:60 P0312: stopped: P0100 on line 50
-perm-record/indexed-permission-live-key.reject.prvb:77 P0312: stopped: P0100 on line 46
+perm-record/indexed-permission-live-key.reject.prvb:77 P0312: stopped: P0100 on line 49
 perm-record/local-records-pack-indices-variant-2.reject.prvb:57 P0312: stopped: P0100 on line 49
 perm-record/local-records-pack-indices-variant-3.reject.prvb:58 P0224: stopped: P0100 on line 49
 perm-record/match-arms-outer-permissions-variant-2.reject.prvb:10 P0224: wrong: reports P0201
 perm-record/mixed-results-transfer-variant-2.reject.prvb:76 P0200: stopped: P0100 on line 49
 perm-record/nominal-permission-carrier-bound.reject.prvb:59 P0200: reported
-perm-record/omitted-record-requirements-variant-2.reject.prvb:83 P0224: stopped: P0100 on line 46
-perm-record/omitted-record-requirements-variant-3.reject.prvb:87 P0224: stopped: P0100 on line 46
+perm-record/omitted-record-requirements-variant-2.reject.prvb:83 P0224: stopped: P0100 on line 49
+perm-record/omitted-record-requirements-variant-3.reject.prvb:87 P0224: stopped: P0100 on line 49
 perm-record/owned-permissions-loop-backedges-variant-2.reject.prvb:11 P0310: stopped: P0100 on line 7
 perm-record/owned-permissions-loop-backedges-variant-3.reject.prvb:7 P0224: wrong: reports P0100, P0201
 perm-record/owned-permissions-reaching-arms-variant-2.reject.prvb:15 P0310: stopped: P0100 on line 8
 perm-record/owned-record-storage-variant-2.reject.prvb:66 P0312: stopped: P0100 on line 49
-perm-record/owned-record-transfer-variant-5.reject.prvb:82 P0224: stopped: P0100 on line 46
+perm-record/owned-record-transfer-variant-5.reject.prvb:82 P0224: stopped: P0100 on line 49
 perm-record/owned-records-move-fields-variant-2.reject.prvb:63 P0311: stopped: P0100 on line 49
 perm-record/owned-wrapper-identity-variant-2.reject.prvb:65 P0311: stopped: P0100 on line 49
 perm-record/owned-wrapper-identity-variant-3.reject.prvb:66 P0311: stopped: P0100 on line 49
 perm-record/owned-wrapper-identity-variant-4.reject.prvb:72 P0200: reported
-perm-record/packed-permissions-opaque-index-variant-2.reject.prvb:60 P0312: stopped: P0100 on line 49
+perm-record/packed-permissions-opaque-index-variant-2.reject.prvb:60 P0312: stopped: P0100 on line 50
 perm-record/packed-permissions-opaque-index-variant-3.reject.prvb:68 P0224: wrong: reports P0200, P0202
 perm-record/requirements-shared-permission-values-variant-3.reject.prvb:79 P0200: wrong: reported on line 78
-perm-record/requirements-shared-permission-values-variant-4.reject.prvb:79 P0312: stopped: P0100 on line 46
-perm-record/requirements-shared-permission-values-variant-5.reject.prvb:80 P0312: stopped: P0100 on line 46
+perm-record/requirements-shared-permission-values-variant-4.reject.prvb:79 P0312: stopped: P0100 on line 49
+perm-record/requirements-shared-permission-values-variant-5.reject.prvb:80 P0312: stopped: P0100 on line 49
 perm-record/shared-permission-relays-record-variant-2.reject.prvb:68 P0202: reported
 perm-record/shared-permission-relays-record-variant-3.reject.prvb:57 P0230: stopped: P0100 on line 51
 perm-record/shared-permission-tuples-variant-2.reject.prvb:10 P0224: stopped: P0100 on line 7
 perm-record/shared-permission-tuples-variant-3.reject.prvb:10 P0224: wrong: reports P0201
 perm-record/shared-permission-tuples-variant-4.reject.prvb:10 P0224: wrong: reports P0201
 perm-record/shared-permission-tuples.reject.prvb:10 P0224: wrong: reports P0201
-perm-record/shared-permissions-in-bodies-variant-2.reject.prvb:80 P0312: stopped: P0100 on line 46
+perm-record/shared-permissions-in-bodies-variant-2.reject.prvb:80 P0312: stopped: P0100 on line 49
 perm-record/shared-record-owned-fields-variant-2.reject.prvb:87 P0224: stopped: P0100 on line 49
 perm-record/shared-record-owned-fields-variant-3.reject.prvb:87 P0224: stopped: P0100 on line 49
 perm-record/shared-record-owned-fields-variant-4.reject.prvb:85 P0224: stopped: P0100 on line 49
@@ -759,13 +759,13 @@ perm-record/struct-with-indices.reject.prvb:12 P0017: reported
 perm-record/whole-record-transfers-variant-2.reject.prvb:92 P0200: wrong: reported on line 78
 perm-record/whole-record-transfers-variant-3.reject.prvb:106 P0200: wrong: reported on line 78
 perm-struct/entry-runtime-type.reject.prvb:7 P0266: wrong: accepted
-perm-struct/erase-runtime-parameter.reject.prvb:6 P0265: wrong: accepted
+perm-struct/erase-runtime-parameter.reject.prvb:6 P0265: reported
 perm-struct/index-expression.reject.prvb:8 P0010: reported
 perm-struct/logic-reference-receiver.reject.prvb:8 P0269: wrong: accepted
-perm-struct/phantom-runtime-field.reject.prvb:6 P0264: stopped: P0100 on line 5
+perm-struct/phantom-runtime-field.reject.prvb:6 P0264: reported
 perm-struct/remains-linear-dropped.reject.prvb:10 P0311: wrong: reports P0100
 perm-struct/sealed-built-elsewhere.reject.prvb:12 P0204: reported
-perm-struct/transport-not-equality.reject.prvb:9 P0267: wrong: reports P0323
+perm-struct/transport-not-equality.reject.prvb:9 P0267: reported
 range-loops/for-range-bound-past.reject.prvb:9 P0312: reported
 range-loops/not-restated.reject.prvb:33 P0312: wrong: reported on line 25
 range-loops/range-ends-differ.reject.prvb:6 P0200: reported
