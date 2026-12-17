@@ -99,6 +99,7 @@ fn fields_left_out_of_json_read_back() {
                 type_params: vec![],
                 indices: vec![],
                 fields: vec![("x".into(), u32_ty())],
+                proofs: vec![],
                 plain: true,
                 linear: false,
                 copy: true,
