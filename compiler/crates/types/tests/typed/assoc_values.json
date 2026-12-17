@@ -4,6 +4,7 @@
     "assoc_values::Proved"
   ],
   "file": 34,
+  "module": "assoc_values",
   "node": 45,
   "tys": [],
   "terms": [],
@@ -28,6 +29,7 @@
     "assoc_values::Tested"
   ],
   "file": 34,
+  "module": "assoc_values",
   "node": 102,
   "tys": [],
   "terms": [],
@@ -52,6 +54,7 @@
     "assoc_values::Assurance"
   ],
   "file": 34,
+  "module": "assoc_values",
   "node": 1,
   "tys": [
     "prop"
@@ -106,6 +109,7 @@
     "assoc_values::Proved"
   ],
   "file": 34,
+  "module": "assoc_values",
   "node": 53,
   "tys": [
     {
@@ -183,6 +187,7 @@
     "assoc_values::Tested"
   ],
   "file": 34,
+  "module": "assoc_values",
   "node": 110,
   "tys": [
     {

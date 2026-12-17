@@ -245,6 +245,7 @@ impl B {
             path: me,
             paths: b.paths,
             file: 0,
+            module: String::new(),
             node: NodeId(0),
             tys: b.tys,
             terms: b.terms,
@@ -664,6 +665,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         path: point,
         paths: b.paths.clone(),
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys.clone(),
         terms: vec![],
@@ -679,6 +681,8 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
             linear: false,
             drops: false,
             drop: None,
+            phantom: false,
+            sealed: None,
         }),
     };
     let mut b = B::default();
@@ -691,6 +695,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         path: shape,
         paths: b.paths,
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys,
         terms: vec![],
@@ -713,6 +718,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
             drops: false,
             drop: None,
             union: false,
+            phantom: false,
         }),
     };
     vec![p, e]
@@ -1175,6 +1181,7 @@ fn generic_opt() -> t::TypedDecl {
         path: opt,
         paths: b.paths.clone(),
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys.clone(),
         terms: vec![],
@@ -1204,6 +1211,7 @@ fn generic_opt() -> t::TypedDecl {
             drops: false,
             drop: None,
             union: false,
+            phantom: false,
         }),
     }
 }
@@ -1275,6 +1283,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         path: slot,
         paths: b.paths.clone(),
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys.clone(),
         terms: vec![],
@@ -1301,6 +1310,8 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
             linear: false,
             drops: false,
             drop: None,
+            phantom: false,
+            sealed: None,
         }),
     };
     let mut b = B::default();
@@ -1482,6 +1493,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         path: two,
         paths: b.paths.clone(),
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys.clone(),
         terms: vec![],
@@ -1503,6 +1515,8 @@ fn moving_a_struct_field_out_drops_the_others() {
             linear: false,
             drops: false,
             drop: None,
+            phantom: false,
+            sealed: None,
         }),
     };
     let mut b = B::default();
@@ -1548,6 +1562,7 @@ fn generic_choice() -> t::TypedDecl {
         path,
         paths: b.paths.clone(),
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys.clone(),
         terms: vec![],
@@ -1567,6 +1582,7 @@ fn generic_choice() -> t::TypedDecl {
             drops: false,
             drop: None,
             union: false,
+            phantom: false,
         }),
     }
 }
@@ -1820,6 +1836,7 @@ fn a_trait_and_its_implementation_reach_core() {
         path: me,
         paths: b.paths,
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys,
         terms: vec![],
@@ -1848,6 +1865,7 @@ fn a_trait_and_its_implementation_reach_core() {
         path: me,
         paths: b.paths,
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys,
         terms: vec![],
@@ -1900,6 +1918,7 @@ fn a_trait_and_its_implementation_reach_core() {
         path: me,
         paths: b.paths,
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys,
         terms: vec![],
@@ -2442,6 +2461,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         path: me,
         paths: b.paths,
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys,
         terms: vec![],
@@ -2472,6 +2492,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         path: me,
         paths: b.paths,
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys,
         terms: vec![],
@@ -3143,6 +3164,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
                 drops: false,
                 drop: None,
                 union: false,
+                phantom: false,
             }),
         )
     } else {
@@ -3166,6 +3188,8 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
                 linear: false,
                 drops: false,
                 drop: None,
+                phantom: false,
+                sealed: None,
             }),
         )
     };
@@ -3176,6 +3200,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
         path,
         paths: b.paths,
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys,
         terms: vec![],
@@ -3440,6 +3465,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         path,
         paths: b.paths.clone(),
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys.clone(),
         terms: vec![],
@@ -3455,6 +3481,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
             drops: false,
             drop: None,
             union: false,
+            phantom: false,
         }),
     };
     let l = b.local("l", nats);
@@ -3526,6 +3553,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         path,
         paths: b.paths.clone(),
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys.clone(),
         terms: vec![],
@@ -3552,6 +3580,8 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
             linear: false,
             drops: false,
             drop: None,
+            phantom: false,
+            sealed: None,
         }),
     };
     let mut b = B::default();
@@ -3608,6 +3638,7 @@ fn nats_decl() -> t::TypedDecl {
         path,
         paths: b.paths,
         file: 0,
+        module: String::new(),
         node: NodeId(0),
         tys: b.tys,
         terms: vec![],
@@ -3623,6 +3654,7 @@ fn nats_decl() -> t::TypedDecl {
             drops: false,
             drop: None,
             union: false,
+            phantom: false,
         }),
     }
 }
