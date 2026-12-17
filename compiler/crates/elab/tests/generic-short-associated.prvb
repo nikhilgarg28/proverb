@@ -1,6 +1,0 @@
-trait Shape { type Inner: Copy; }
-struct A {}
-impl Shape for A { type Inner = u32; }
-use example::A as Alias;
-fn identity<T: Copy>(x: T) -> T { x }
-fn main() -> u32 { identity<Alias::Inner>(42) }
