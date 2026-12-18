@@ -6041,12 +6041,29 @@ fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
 }
 
 pub type Export = (u32, Result<t::TypedDecl, Unsupported>);
+pub type SharedExport = (u32, Result<std::sync::Arc<t::TypedDecl>, Unsupported>);
+
+/// Transfer the worker output without deep-copying a retained tree.
+pub fn into_shared(resolved: &Resolved, mut checked: crate::Checked) -> Vec<SharedExport> {
+    checked.exported.take().unwrap_or_else(|| {
+        emit_all(resolved, &checked)
+            .into_iter()
+            .map(|(file, tree)| (file, tree.map(std::sync::Arc::new)))
+            .collect()
+    })
+}
 
 /// Take the ordered trees without visiting the declarations again.
 pub fn into_trees(resolved: &Resolved, mut checked: crate::Checked) -> Vec<Export> {
     checked
         .exported
         .take()
+        .map(|trees| {
+            trees
+                .into_iter()
+                .map(|(f, t)| (f, t.map(std::sync::Arc::unwrap_or_clone)))
+                .collect()
+        })
         .unwrap_or_else(|| emit_all(resolved, &checked))
 }
 
@@ -6056,7 +6073,10 @@ pub fn into_trees(resolved: &Resolved, mut checked: crate::Checked) -> Vec<Expor
 /// or why there is none.
 pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t::TypedDecl>)> {
     if let Some(trees) = &checked.exported {
-        return trees.clone();
+        return trees
+            .iter()
+            .map(|(f, t)| (*f, t.as_deref().cloned().map_err(Clone::clone)))
+            .collect();
     }
     emit_where(resolved, checked, |file| !resolved.world.beside_std(file))
         .into_iter()

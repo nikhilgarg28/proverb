@@ -159,7 +159,7 @@ impl Replay<'_> {
         &mut self,
         st: &mut Store,
         base: &Env,
-        decls: &[t::TypedDecl],
+        decls: &[impl std::borrow::Borrow<t::TypedDecl> + Sync],
     ) -> Arc<Env> {
         let (prefix, env) = if let Some(old) = &mut self.cache.previous
             && let Some(stage) = &self.staged
@@ -174,7 +174,7 @@ impl Replay<'_> {
         } else {
             (
                 Box::new(base.clone()),
-                Arc::new(base.clone().source(decls).with(st, decls)),
+                Arc::new(base.clone().source(decls).with_inputs(st, decls)),
             )
         };
         self.client = Some((prefix, env.clone()));
@@ -419,14 +419,14 @@ impl Snapshot {
 pub(super) fn deliver(
     st: &mut Store,
     env: &Env,
-    decls: &[t::TypedDecl],
+    decls: &[impl std::borrow::Borrow<t::TypedDecl> + Sync],
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&Identities>,
     replay: Option<Replay<'_>>,
     mut publish: impl FnMut(usize, Elaborated) -> R<()>,
 ) -> R<()> {
     let resolve = |i: usize| {
-        let d = &decls[i];
+        let d = decls[i].borrow();
         ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0))
             .unwrap_or_else(|| *blake3::hash(d.path_of(d.path).as_bytes()).as_bytes())
     };
@@ -458,6 +458,7 @@ pub(super) fn deliver(
     if let Some(old) = &mut previous {
         let same_snapshot = slots.as_ref().is_some_and(|s| s.matches(old));
         for (i, d) in decls.iter().enumerate() {
+            let d = d.borrow();
             // The key only locates a candidate. Equality includes all
             // types, paths, evidence, syntax node IDs and file identity.
             let identity = resolve(i);
@@ -531,7 +532,7 @@ pub(super) fn deliver(
                             cursor,
                             output.map_or_else(|| entry.output.clone(), |item| item.1),
                         )
-                        .map_err(|e| e.in_file(decls[cursor].file))?;
+                        .map_err(|e| e.in_file(decls[cursor].borrow().file))?;
                         entry.position = cursor;
                         next.insert(key(cursor), entry);
                         cursor += 1;
@@ -545,13 +546,13 @@ pub(super) fn deliver(
                     key(cursor),
                     Box::new(Entry {
                         position: cursor,
-                        input: decls[cursor].clone(),
+                        input: decls[cursor].borrow().clone(),
                         output: item.clone(),
                         dependencies,
                     }),
                 );
             }
-            publish(cursor, item).map_err(|e| e.in_file(decls[cursor].file))?;
+            publish(cursor, item).map_err(|e| e.in_file(decls[cursor].borrow().file))?;
             cursor += 1;
         }
         Ok(())
@@ -578,7 +579,7 @@ pub(super) fn deliver(
                     Some(Prepared::Fresh(cell)) => cell.lock().unwrap().take(),
                     _ => None,
                 };
-                lower(&shared, env, &decls[index(j)], bindings, tracking)
+                lower(&shared, env, decls[index(j)].borrow(), bindings, tracking)
             },
             |j, result| {
                 let end = if j + 1 < count {

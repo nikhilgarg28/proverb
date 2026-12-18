@@ -43,8 +43,84 @@ pub trait SourceCache: Sync {
 #[derive(Default)]
 pub struct ResidentBodies {
     pub(crate) entries: FastMap<Identity, std::sync::Arc<Candidate>>,
+    // Separate from the portable entries. These use current node and call
+    // numbers and can only be consumed after validating the entire index.
+    pub(crate) namespace: Option<Revision>,
+    pub(crate) exports: FastMap<Identity, std::sync::Arc<Export>>,
     pub hits: usize,
     pub bytes: usize,
+}
+
+/// An exported runtime function and the observations that still have to
+/// participate in target-wide diagnostics. Warnings use ordinary replay.
+pub(crate) struct Export {
+    pub tree: std::sync::Arc<proverb_typed::TypedDecl>,
+    pub end: crate::typed_out::SignatureEnd,
+    locals: Vec<(Span, String, String)>,
+    callees: Vec<(u32, FnId)>,
+    exposure: Vec<crate::exposure::Use>,
+}
+
+impl Export {
+    pub fn capture(
+        result: &FnResult,
+        tree: &std::sync::Arc<proverb_typed::TypedDecl>,
+        end: crate::typed_out::SignatureEnd,
+    ) -> Self {
+        Self {
+            tree: tree.clone(),
+            end,
+            locals: result.locals.clone(),
+            callees: result.callees.clone(),
+            exposure: result.exposure.clone(),
+        }
+    }
+
+    pub fn summary(&self) -> FnResult {
+        FnResult {
+            locals: self.locals.clone(),
+            callees: self.callees.clone(),
+            exposure: self.exposure.clone(),
+            diags: vec![],
+            logical: None,
+            body: None,
+        }
+    }
+
+    pub fn agrees(&self, fresh: &FnResult) -> bool {
+        fresh.diags.is_empty()
+            && self.locals == fresh.locals
+            && same_calls(&self.callees, &fresh.callees)
+            && self.exposure == fresh.exposure
+    }
+}
+
+// Checking traverses the syntax, while portable replay iterates a map.
+// Neither the import check nor foreign-call diagnostics observe this
+// order. Preserve site, target and multiplicity when comparing them.
+fn same_calls(a: &[(u32, FnId)], b: &[(u32, FnId)]) -> bool {
+    if a == b {
+        return true;
+    }
+    if a.len() != b.len() {
+        return false;
+    }
+    let ordered = |calls: &[(u32, FnId)]| {
+        let mut calls = calls.to_vec();
+        calls.sort_unstable_by_key(|&(site, f)| (site, f.0));
+        calls
+    };
+    ordered(a) == ordered(b)
+}
+
+#[test]
+fn export_validation_checks_call_sites_independently_of_map_order() {
+    let a = (1, FnId(2));
+    let b = (3, FnId(2));
+    assert!(same_calls(&[a, b], &[b, a]));
+    assert!(!same_calls(&[a, b], &[a, a]));
+    assert!(!same_calls(&[a, b], &[a, (3, FnId(4))]));
+    assert!(!same_calls(&[a, b], &[a]));
 }
 
 /// Downstream queries and the next revision share the same read set.
@@ -123,6 +199,7 @@ impl Reuse {
 }
 
 pub struct Revisions {
+    signature_files: Vec<std::sync::OnceLock<Revision>>,
     bodies: Revision,
     standard: Vec<bool>,
     pub(crate) identities: std::sync::Arc<Identities>,
@@ -694,6 +771,7 @@ impl Revisions {
             }
         }
         Self {
+            signature_files: world.files.iter().map(|_| Default::default()).collect(),
             bodies: finish(environment),
             standard,
             identities,
@@ -736,11 +814,45 @@ impl Revisions {
         self.finish_content(resolved, file_id, decl, hash)
     }
 
+    /// The exporter can read more than the body checker. Preserve all
+    /// numbered signatures, syntax positions, resolutions and module layout
+    /// across the target. Body spelling is separately validated per hit.
+    pub(crate) fn export_namespace(&self, resolved: &Resolved, sigs: &Sigs) -> Revision {
+        let mut hash = Hasher::new();
+        hash.update(&self.environment());
+        for (i, file) in resolved.world.files.iter().enumerate() {
+            let id = FileId(i as u32);
+            hash.update(&self.identities.file(id));
+            if !self.is_std(id) {
+                hash.update(&self.signature_content(resolved, id));
+                write(&mut hash, &file.expanded_derives);
+            }
+        }
+        for item in &resolved.world.items {
+            hash.update(&item.node.to_le_bytes());
+        }
+        for f in sigs.fns.iter() {
+            hash.update(&f.file.0.to_le_bytes());
+            hash.update(&f.node.to_le_bytes());
+        }
+        hash.update(&(sigs.fns.len() as u64).to_le_bytes());
+        for d in sigs.impls.iter() {
+            hash.update(&d.file.0.to_le_bytes());
+            hash.update(&d.node.to_le_bytes());
+        }
+        finish(hash)
+    }
+
     /// File signatures store absolute positions and syntax indices. Keep
     /// those, the entire selected tree shape and all name resolutions.
     /// Only the spelling inside ordinary top-level blocks is irrelevant to
     /// collect_file. A local function contributes its own signature there.
     pub(crate) fn signature_content(&self, resolved: &Resolved, file_id: FileId) -> Revision {
+        *self.signature_files[file_id.0 as usize]
+            .get_or_init(|| self.hash_signatures(resolved, file_id))
+    }
+
+    fn hash_signatures(&self, resolved: &Resolved, file_id: FileId) -> Revision {
         let file = resolved.world.file(file_id);
         let root = file.parsed.tree.root();
         let full = || self.content(resolved, file_id, root);

@@ -173,7 +173,7 @@ fn own_trees(
     collect_trees(typed_out::emit_all(resolved, checked))
 }
 
-fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
+fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Result<Vec<T>, Stop> {
     let mut own = Vec::with_capacity(trees.len());
     for (file, tree) in trees {
         own.push(tree.map_err(|why| {
@@ -334,7 +334,7 @@ pub fn chapter13_program_parallel(
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let (checked, cache) = checked.into().consume(cache);
     let identities = checked.sigs.identities.clone();
-    let own = collect_trees(typed_out::into_trees(resolved, checked))?;
+    let own = collect_trees(typed_out::into_shared(resolved, checked))?;
     elaborate_client(
         st,
         own,
@@ -348,7 +348,7 @@ pub fn chapter13_program_parallel(
 
 fn elaborate_client(
     st: &mut Store,
-    own: Vec<proverb_typed::TypedDecl>,
+    own: Vec<impl std::borrow::Borrow<proverb_typed::TypedDecl> + Sync>,
     identities: Option<&proverb_types::identity::Identities>,
     std_env: &Env,
     library: &c::Program,
@@ -360,7 +360,7 @@ fn elaborate_client(
         return after_with_workers(st, &env, &own, library, schedule, identities, Some(replay))
             .map_err(elaboration_stop);
     }
-    let env = std_env.clone().source(&own).with(st, &own);
+    let env = std_env.clone().source(&own).with_inputs(st, &own);
     after_with_workers(st, &env, &own, library, schedule, identities, cache)
         .map_err(elaboration_stop)
 }

@@ -430,6 +430,18 @@ that request before launch. The extra timings are `verify-elaboration`,
 paths share the term interner. The guest runs only once.
 
 With `--timings`, the completion event includes the ordered stage records.
+`typed-export` reports function trees retained and rebuilt. A live target
+can retain a warning-free runtime export together with its local summaries,
+call sites and visibility edges. The portable body must still match its
+source and all recorded reads. Reuse also requires the same ordered
+declarations, signature text, syntax positions, resolutions, module layout
+and target. A header change anywhere can invalidate all these trees.
+A position change can leave a portable body reusable through remapping
+while forcing fresh export. The live tree never goes to disk.
+`--verify-incremental` also decodes and exports each hit for comparison.
+The retained byte count in `resident-bodies` covers portable payloads
+only. The additional live trees cost memory proportional to their size.
+
 `finite-instantiation` counts successful generic growth checks reused
 across edits. This check runs before reaching any execution roots. A
 monomorphic body cannot contribute a source parameter to the graph.

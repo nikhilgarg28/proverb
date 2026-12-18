@@ -64,8 +64,9 @@ pub struct Checked {
     /// Client declaration trees already exported by the workers. Retain
     /// their order and defer reporting any export failure until after all
     /// type and declaration diagnostics.
-    exported: Option<Vec<typed_out::Export>>,
+    exported: Option<Vec<typed_out::SharedExport>>,
     exported_functions: usize,
+    reused_exports: usize,
     /// Export workers drop their type maps. Keep the same call sites used
     /// for trait-import warnings for the later foreign declaration check.
     exported_calls: Option<Vec<Vec<(u32, FnId)>>>,
@@ -105,6 +106,11 @@ impl Checked {
     /// Function trees handed off by the checking workers for this revision.
     pub fn exported_functions(&self) -> usize {
         self.exported_functions
+    }
+
+    /// Subset of exported functions restored from this live session.
+    pub fn reused_exports(&self) -> usize {
+        self.reused_exports
     }
 
     /// The current revisions of recorded dependencies, for a later stage
@@ -543,7 +549,9 @@ fn run(
             .unwrap_or_else(|| identities.file(file))
     };
     let notify = |index,
-                  tree: &Option<Result<proverb_typed::TypedDecl, typed_out::Unsupported>>,
+                  tree: &Option<
+        Result<std::sync::Arc<proverb_typed::TypedDecl>, typed_out::Unsupported>,
+    >,
                   signature,
                   used: Option<&replay::BodyKeys>| {
         if let (Some(stream), Some(Ok(tree))) = (stream, tree) {
@@ -582,6 +590,11 @@ fn run(
         |files: &[FileTypes]| files.iter().flat_map(|f| &f.diags).any(|d| !d.is_warning());
     let emit = export && !has_errors(&files);
     let prior = cache.and_then(|c| c.resident());
+    let namespace = prior
+        .filter(|_| emit)
+        .and_then(|_| table.as_ref())
+        .map(|table| table.export_namespace(resolved, &sigs));
+    let previous = prior.filter(|p| namespace.is_some() && p.namespace == namespace);
     let work = |index: usize| {
         let i = match jobs[index] {
             Job::Header(header) => {
@@ -598,12 +611,15 @@ fn run(
                     }
                     _ => {}
                 }
-                let tree = (emit && result.diags.iter().all(|(_, d)| d.is_warning()))
-                    .then(|| header.emit(resolved, &sigs, result.logical.as_ref(), &associated));
+                let tree = (emit && result.diags.iter().all(|(_, d)| d.is_warning())).then(|| {
+                    header
+                        .emit(resolved, &sigs, result.logical.as_ref(), &associated)
+                        .map(std::sync::Arc::new)
+                });
                 result.logical = None;
                 drop(associated);
                 notify(index, &tree, None, None);
-                return (result, None, None, None, tree);
+                return (result, None, None, None, tree, None);
             }
             Job::Function(i) => i,
             Job::Associated(i, k) => {
@@ -613,12 +629,14 @@ fn run(
                     None,
                     None,
                     None,
+                    None,
                 );
             }
-            Job::Struct(id) => return (check::check_struct(&cx, id), None, None, None, None),
+            Job::Struct(id) => return (check::check_struct(&cx, id), None, None, None, None, None),
         };
         // the keys of the stored entry this body was reused from or added
         // as, for the stages after it (RFC 0056)
+        let mut retained = None;
         let mut used = None;
         let mut text: Option<replay::Revision> = None;
         let mut body = || {
@@ -685,12 +703,18 @@ fn run(
                 }
             };
             // Try the last validated read set before consulting the directory
-            // of all historical read sets. Both paths remap every reference.
+            // of historical read sets. Only a matching live export can skip
+            // remapping, under the complete numbered namespace.
             let mut lists: Vec<Vec<keys::Key>> = Vec::new();
             let hit = prior
                 .and_then(|p| p.lookup(archive, slot, content, current))
                 .and_then(|entry| {
-                    let body = decode(&entry.wire)?;
+                    let candidate = previous.and_then(|p| p.exports.get(&slot));
+                    let body = match candidate {
+                        Some(old) if !verify => old.summary(),
+                        _ => decode(&entry.wire)?,
+                    };
+                    retained = candidate;
                     Some((body, BodyKeys::Resident(entry.clone(), true)))
                 })
                 .or_else(|| {
@@ -739,7 +763,8 @@ fn run(
                     }
                 }
                 used = Some(list);
-                let status = body.body.is_some().then_some((key, Outcome::Reused));
+                let status =
+                    (retained.is_some() || body.body.is_some()).then_some((key, Outcome::Reused));
                 return (body, status);
             }
             // what the check consults, by identity, is stored with the result
@@ -780,25 +805,53 @@ fn run(
             }
             (body, counted.then_some((key, Outcome::Computed)))
         };
-        let (mut result, status) = body();
+        let (mut result, mut status) = body();
         // Keep export outside the recorded read set of type checking.
         // A typed result can be reused across a change to its consumer.
         let mut signature = None;
-        let tree = (emit
-            && sigs.fns[i].restated_by.is_none()
-            && result.diags.iter().all(|(_, d)| d.is_warning()))
-        .then(|| {
-            typed_out::function(
-                resolved,
-                &sigs,
-                FnId(i as u32),
-                result.body.as_ref().or(result.logical.as_ref()),
-            )
-            .map(|(tree, end)| {
-                signature = Some(end);
-                tree
+        let tree = if let Some(old) = retained
+            && !verify
+        {
+            signature = Some(old.end);
+            Some(Ok(old.tree.clone()))
+        } else {
+            (emit
+                && sigs.fns[i].restated_by.is_none()
+                && result.diags.iter().all(|(_, d)| d.is_warning()))
+            .then(|| {
+                typed_out::function(
+                    resolved,
+                    &sigs,
+                    FnId(i as u32),
+                    result.body.as_ref().or(result.logical.as_ref()),
+                )
+                .map(|(tree, end)| {
+                    signature = Some(end);
+                    std::sync::Arc::new(tree)
+                })
             })
-        });
+        };
+        let output = if let Some(old) = retained {
+            if verify
+                && (!old.agrees(&result)
+                    || signature != Some(old.end)
+                    || tree.as_ref().and_then(|r| r.as_ref().ok()) != Some(&old.tree))
+            {
+                status = text.map(|key| (key, Outcome::Differs));
+            }
+            Some((old.clone(), true))
+        } else if let (Some(BodyKeys::Resident(..)), Some(Ok(tree)), Some(end)) =
+            (&used, &tree, signature)
+            && result.body.is_some()
+            && result.diags.is_empty()
+        {
+            Some((
+                std::sync::Arc::new(replay::Export::capture(&result, tree, end)),
+                false,
+            ))
+        } else {
+            None
+        };
         if export {
             // Keep the call summary and diagnostics. No expression table
             // needs to cross the worker boundary alongside the tree.
@@ -806,7 +859,7 @@ fn run(
             result.logical = None;
         }
         notify(index, &tree, signature, used.as_ref());
-        (result, status, used, text, tree)
+        (result, status, used, text, tree, output)
     };
     let count = sigs.fns.len();
     let slots = if export { 0 } else { count };
@@ -818,6 +871,8 @@ fn run(
     let mut resident = prior.map(|old| {
         let mut next = replay::ResidentBodies::default();
         next.entries.reserve(old.entries.len().min(count));
+        next.namespace = namespace;
+        next.exports.reserve(old.exports.len().min(count));
         next
     });
     let mut revisions = if incremental.is_some() {
@@ -839,6 +894,7 @@ fn run(
     let mut structs = FastMap::default();
     let mut exported = export.then(|| Vec::with_capacity(jobs.len()));
     let mut exported_functions = 0;
+    let mut reused_exports = 0;
     let schedule = proverb_work::Schedule {
         threads,
         requests: stream.and_then(|s| s.priorities),
@@ -872,11 +928,15 @@ fn run(
                 None
             },
             work,
-            |index, (r, status, used, text, tree)| {
+            |index, (r, status, used, text, tree, output)| {
                 if let (Some(memo), Some(BodyKeys::Resident(entry, hit))) = (&mut resident, &used) {
                     memo.hits += usize::from(*hit);
                     memo.bytes += entry.wire.len();
                     memo.entries.insert(entry.slot, entry.clone());
+                    if let Some((tree, reused)) = output {
+                        memo.exports.insert(entry.slot, tree);
+                        reused_exports += usize::from(reused);
+                    }
                 }
                 for (file, d) in r.diags {
                     files[file.0 as usize].diags.push(d);
@@ -943,6 +1003,7 @@ fn run(
     {
         trees.clear();
         exported_functions = 0;
+        reused_exports = 0;
     }
     let impl_equalities = cx.impl_equalities;
     drop(current);
@@ -955,6 +1016,7 @@ fn run(
             bodies,
             exported,
             exported_functions,
+            reused_exports,
             exported_calls: export.then_some(callees),
             logical,
             associated,

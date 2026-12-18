@@ -593,3 +593,33 @@ and 42.69 ms Jitter. For 20 edits at 1,000 functions, the medians were
 targets grew from 4.22 to 27.37 ms across the two workloads. This
 includes typed export and worker elaboration. The cold small Core
 benchmark measured 655,820,330 instructions, previously 655,991,868.
+
+### M4-08 · Live typed exports
+
+The first version cloned each retained tree into the next revision. At
+1,000 functions and 20 edits the first report medians went from 74.06
+to 78.45 ms AOT and 71.39 to 81.08 ms Jitter. Repeating the prototype
+for 60 edits gave 79.23 and 76.13 ms. Share immutable trees between
+the resident table and elaboration instead.
+
+Run `perf/session.py --edit-caller` in baseline, candidate,
+candidate, baseline order with two jobs, warm standard libraries and
+separate KV stores per process. The baseline binary is 6cf43972f, so
+the comparison also includes M4-07. All 456 reports matched including
+16 initial launches. Each warm candidate edit rebuilt one export per
+target. The baseline exported every function. Times are pooled medians
+in milliseconds, first report for each runner and combined typecheck
+time across targets for both runners. Memory is maximum driver VmHWM.
+
+| Workload per process | Build | AOT | Jitter | Typecheck | Peak KiB |
+|---|---|---:|---:|---:|---:|
+| --functions 1000 --samples 35 | baseline | 78.54 | 81.60 | 28.35 | 180668 |
+| same | shared | 80.90 | 82.10 | 28.94 | 182560 |
+| --functions 300 --samples 20 --call-depth 12 | baseline | 68.55 | 64.72 | 18.15 | 195872 |
+| same | shared | 63.06 | 60.23 | 13.49 | 198376 |
+
+Tiny functions regressed by 3.0% AOT and 0.6% Jitter with substantial
+run variation. Nested calls reduced typecheck time by 25.7% and first
+report latency by 8.0% and 6.9%. The namespace comparison and tree
+retention have costs even for trivial bodies. The cold small Core count
+was 655,999,259 instructions versus 655,820,330 before this change.

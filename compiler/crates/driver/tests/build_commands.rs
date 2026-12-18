@@ -6426,6 +6426,69 @@ fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_live_exports_require_current_positions_and_headers() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"exports\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        args.push("report");
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        for (code, arg, pad, retain) in [
+            (11, "x", "", false),
+            (12, "x", "", true),
+            (13, "y", "", false),
+            (14, "y", "", true),
+            (15, "y", "  ", false),
+            (16, "y", "  ", true),
+        ] {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "{pad}fn edit() -> u32 {{ {code}u32 }}
+                 fn relay({arg}: u32) -> u32 {{ {arg} }}
+                 fn caller() -> u32 {{ relay(relay(relay(relay(edit())))) }}
+                 #[test] fn report() -> Result<(),u32> {{ Err(caller()) }}"
+                ),
+            );
+            let (events, done) = request();
+            let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            assert_eq!(reports.len(), 1, "{events:?}");
+            assert_eq!(reports[0]["code"], code);
+            let stages = done["stages"].as_array().unwrap();
+            let counts = revision_counts(stages, "typed-export");
+            assert_eq!(counts.len(), 2);
+            for (hits, misses) in counts {
+                if retain {
+                    assert!(
+                        hits >= 2 && misses == 1,
+                        "edit {code}: {hits} hits, {misses} misses"
+                    );
+                } else {
+                    assert_eq!(hits, 0, "edit {code}");
+                }
+            }
+            if code == 15 {
+                // Body replay can remap a declaration even if its tree moved.
+                assert!(
+                    revision_counts(stages, "typed-body")
+                        .iter()
+                        .all(|&(hits, _)| hits >= 2)
+                );
+            }
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_live_worker_checks_edited_callers_against_current_contracts() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

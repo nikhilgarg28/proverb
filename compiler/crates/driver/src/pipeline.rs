@@ -745,7 +745,8 @@ pub fn load_in(
         })
     };
     if checked.exported_functions() != 0 {
-        timings.reuse("typed-export", 0, checked.exported_functions());
+        let hits = checked.reused_exports();
+        timings.reuse("typed-export", hits, checked.exported_functions() - hits);
     }
     if options.types {
         print!("{}", checked.dump(&resolved));

@@ -552,8 +552,9 @@ impl Env {
 
     /// Mark the client declarations, separately from the checked library
     /// whose definitions also implement the compiler's primitive reductions.
-    pub(crate) fn source(mut self, decls: &[t::TypedDecl]) -> Self {
+    pub(crate) fn source(mut self, decls: &[impl std::borrow::Borrow<t::TypedDecl>]) -> Self {
         for d in decls {
+            let d = d.borrow();
             // A derived structural relation is the model's field-wise
             // definition (gen.derive.model.relations). A handwritten
             // implementation with the same name remains opaque.
@@ -566,6 +567,7 @@ impl Env {
         }
         let members: BTreeSet<_> = decls
             .iter()
+            .map(|d| d.borrow())
             .filter_map(|d| match &d.kind {
                 t::DeclKind::Impl(i) if i.r#trait.is_some() => {
                     Some(i.members.iter().map(|(_, f)| d.path_of(*f)))
@@ -575,6 +577,7 @@ impl Env {
             .flatten()
             .collect();
         for d in decls {
+            let d = d.borrow();
             let name = d.path_of(d.path);
             if members.contains(name) && restate::has_open_contract(d) {
                 self.restated.insert(name.to_string());
@@ -583,6 +586,7 @@ impl Env {
         // An implementation witness selects the member, but does not
         // authorize reduction of its body (logic.fn.opaque).
         for d in decls {
+            let d = d.borrow();
             for &path in &d.opened_bodies {
                 if let Some(requested) = self.source_logic.get_mut(d.path_of(path)) {
                     *requested = true;
@@ -647,6 +651,14 @@ impl Env {
     /// The Core terms the view holds (signatures, declarations) are in
     /// `st`, the store of the programs elaborated with it.
     pub fn with(self, st: &mut Store, decls: &[t::TypedDecl]) -> Env {
+        self.with_inputs(st, decls)
+    }
+
+    pub(crate) fn with_inputs(
+        self,
+        st: &mut Store,
+        decls: &[impl std::borrow::Borrow<t::TypedDecl>],
+    ) -> Env {
         let mut env = self;
         let mut inputs = DeclarationIndex::default();
         // Preserve declaration order within each dependent pass. Ordinary
@@ -658,6 +670,7 @@ impl Env {
         let mut steps = Vec::new();
         let mut contracts = Vec::new();
         for d in decls {
+            let d = d.borrow();
             let path = d.path_of(d.path);
             if let Some(core) = d.lang.as_deref().and_then(bound_name) {
                 env.bound.insert(path.to_string(), core);
@@ -2376,7 +2389,7 @@ pub fn elaborate_program_after(
 pub(crate) fn after_with_workers(
     st: &mut Store,
     env: &Env,
-    decls: &[t::TypedDecl],
+    decls: &[impl std::borrow::Borrow<t::TypedDecl> + Sync],
     library: &c::Program,
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&proverb_types::identity::Identities>,
@@ -2389,7 +2402,7 @@ pub(crate) fn after_with_workers(
 fn elaborate_program_over(
     st: &mut Store,
     env: &Env,
-    decls: &[t::TypedDecl],
+    decls: &[impl std::borrow::Borrow<t::TypedDecl> + Sync],
     base: &c::Program,
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&proverb_types::identity::Identities>,
@@ -2414,7 +2427,7 @@ fn elaborate_program_over(
     // they are admitted together.
     let mut sites: BTreeMap<String, (u32, t::NodeId)> = BTreeMap::new();
     live::deliver(st, env, decls, schedule, ids, cache, |i, elaborated| {
-        let d = &decls[i];
+        let d = decls[i].borrow();
         let path = d.path_of(d.path).to_string();
         if let Some(m) = env.members.get(&path)
             && !env.logic_decls.contains(&path)

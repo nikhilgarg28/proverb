@@ -57,7 +57,8 @@ def edits(args):
             yield source + "#[test] fn report() -> Result<(),u32> { Err(73u32) }\n", 73, pos
         return
     extras = args.functions - 3 - int(bool(args.untaken))
-    prefix = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
+    before, after = "identity(" * args.call_depth, ")" * args.call_depth
+    prefix = "".join(f"fn unused_{i}() -> u32 {{ {before}{i}u32{after} }}\n"
                      for i in range(extras))
     if args.edit_caller:
         for i in range(args.samples + 1):
@@ -96,6 +97,7 @@ def measure(args, root, jitter):
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
             if args.edit_caller:
                 row["edit_caller"] = True
+                row["call_depth"] = args.call_depth
             if pos is not None:
                 row["predicate_index"] = pos
             status = Path(f"/proc/{process.pid}/status")
@@ -128,11 +130,15 @@ def main():
                           help="edit the argument passed to a separate function")
     workload.add_argument("--untaken", type=int, default=0,
                           help="call this many functions behind an untaken branch")
+    parser.add_argument("--call-depth", type=int, default=0,
+                        help="nest calls in each unchanged function with --edit-caller")
     parser.add_argument("--fresh", action="store_true")
     args = parser.parse_args()
     args.compiler = args.compiler.resolve(strict=True)
     if args.functions < 3 or args.samples < 1 or args.jobs < 1:
         parser.error("need at least three functions, one sample and one job")
+    if args.call_depth < 0 or (args.call_depth and not args.edit_caller):
+        parser.error("--call-depth requires --edit-caller and a nonnegative depth")
     if args.untaken < 0 or (args.untaken and args.untaken + 4 > args.functions):
         parser.error("the untaken calls plus four functions must fit in --functions")
     for jitter in [False, True]:
