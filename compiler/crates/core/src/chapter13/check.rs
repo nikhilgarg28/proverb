@@ -5788,6 +5788,15 @@ fn same_scalar(a: &Ty, b: &Ty) -> bool {
 pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     use super::{ArithOp as A, BitsOp as B, BytesOp, Intrinsic as I, Len, OpMode};
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
+    if i == I::Abort {
+        return sig.type_params.is_empty()
+            && sig.generic.is_empty()
+            && matches!(sig.params.as_slice(), [(_, (Mode::Shr, _))])
+            && sig.needs.is_empty()
+            && sig.gives.is_empty()
+            && !sig.erased
+            && matches!(&sig.ret, FnResult::Owned { ty: Ty::Never });
+    }
     let ins: Vec<&Ty> = sig.params.iter().map(|q| &q.1.1).collect();
     // A proved operation's proof is a `needs` entry, after the parameters
     // its proposition mentions.
