@@ -5,6 +5,7 @@
 //! never renumbers another.
 
 use crate::{Kind, Node, Tree};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// The declarations that carry an identity.
@@ -30,11 +31,11 @@ pub fn is_declaration(kind: Kind) -> bool {
 /// The head of a declaration: its name, or for one with no name (an
 /// implementation, a foreign block) the tokens written before its items,
 /// one space apart. Declarations with a name are told apart by it alone.
-pub fn head(node: Node<'_>, text: &str) -> String {
+pub fn head<'a>(node: Node<'a>, text: &'a str) -> Cow<'a, str> {
     if !matches!(node.kind(), Kind::ImplItem | Kind::ForeignBlock)
         && let Some(name) = node.child(Kind::Ident)
     {
-        return name.text(text).to_owned();
+        return Cow::Borrowed(name.text(text));
     }
     fn tokens(node: Node<'_>, text: &str, out: &mut String) {
         for child in node.children() {
@@ -61,7 +62,7 @@ pub fn head(node: Node<'_>, text: &str) -> String {
             _ => tokens(child, text, &mut out),
         }
     }
-    out
+    Cow::Owned(out)
 }
 
 /// The ordinal of every declaration whose ordinal is not 0, by the start
@@ -120,7 +121,12 @@ mod tests {
             .tree
             .all()
             .filter(|n| is_declaration(n.kind()))
-            .map(|n| (head(n, source), ordinal(&ordinals, n.span().start)))
+            .map(|n| {
+                (
+                    head(n, source).into_owned(),
+                    ordinal(&ordinals, n.span().start),
+                )
+            })
             .collect()
     }
 

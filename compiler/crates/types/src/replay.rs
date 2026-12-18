@@ -565,15 +565,11 @@ impl Revisions {
             write(&mut layout, &(module.package, &module.path, &module.files));
         }
         let mut function_headers = vec![None; world.items.len()];
-        let mut items = vec![FastMap::default(); world.files.len()];
-        for (i, item) in world.items.iter().enumerate() {
+        for item in &world.items {
             write(
                 &mut layout,
                 &(&item.name, item.kind, item.vis, item.module, item.file),
             );
-            if item.kind == ItemKind::Fn {
-                items[item.file.0 as usize].insert(item.node, i);
-            }
         }
         let mut shared_headers = Vec::new();
         let mut standard = Vec::with_capacity(world.files.len());
@@ -637,9 +633,10 @@ impl Revisions {
                 let key = finish(header);
                 if decl.kind() == Kind::FnItem
                     && decl.child(Kind::Logic).is_none()
-                    && let Some(id) = items[index].get(&decl.index())
+                    && let Some(id) = identities.item_at(FileId(index as u32), decl.index())
+                    && world.item(id).kind == ItemKind::Fn
                 {
-                    function_headers[*id] = Some(key);
+                    function_headers[id.0 as usize] = Some(key);
                 } else if decl.kind() != Kind::UseItem {
                     environment.update(&key);
                     shared_headers.extend(dependencies.iter().copied());

@@ -916,3 +916,23 @@ version per size, including adjacency construction. Both report no cycle.
 This synthetic chain exercises a worst case. Other builds were active on
 the host. The cold small Core check executed 655,409,055 instructions
 versus 655,826,727, down 0.06%. No whole-program latency claim.
+
+### M3-11 · Reuse the declaration index in revision tracking
+
+Compared 3dddfde43 with this change. On the resident AOT workload in
+perf/session.py, 1,000 functions, one worker, enable Callgrind immediately
+before the second request (leaf 10001 to 10002) and dump after completion.
+Both runs reported the new literal.
+
+| Instructions | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Identities::extend | 9,578,862 | 5,808,312 | −39.4% |
+| Revisions::new | 15,790,715 | 15,468,026 | −2.0% |
+| proverb_types::run | 88,259,918 | 84,286,722 | −4.5% |
+| Driver dump | 231,944,056 | 227,258,287 | −2.0% |
+
+These inclusive counts overlap. One dump per binary. The cold litmus
+typing measurement with one worker moved from 2,621,640,424 to
+2,592,560,745 instructions, down 1.1%. Valgrind reported brk growth
+warnings on both versions. The small Core check executed 655,405,092
+instructions versus 655,409,055.
