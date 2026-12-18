@@ -100,6 +100,8 @@ pub struct Chapter13Source {
     pub origins: Vec<proverb_elab::from_typed::FnOrigins>,
     /// The name of the root package's `main`, when it has one.
     pub main: Option<String>,
+    /// The name of std's `start`, which grants the roots to an entry.
+    pub start: Option<String>,
 }
 pub struct Loaded {
     pub core: Chapter13,
@@ -903,15 +905,19 @@ pub fn load_in(
     // When `main` takes roots, the host calls an entry that has `start`
     // grant them (RFC 0080 D7)
     let main = match (&main, &start) {
-        (Some(m), Some(s)) => match proverb_elab::entry::host_entry(&program, m, s) {
-            Some((sig, body)) => {
-                let entry = proverb_elab::entry::HOST_ENTRY.to_string();
-                program.fns.push((entry.clone(), sig));
-                program.bodies.push((entry.clone(), body));
-                Some(entry)
+        (Some(m), Some(s)) => {
+            match proverb_elab::entry::host_entry(&program, m, s).map_err(|roots| {
+                Failure::new(904, roots.message("`main`"), crate::testing::ROOTS_HELP)
+            })? {
+                Some((sig, body)) => {
+                    let entry = proverb_elab::entry::HOST_ENTRY.to_string();
+                    program.fns.push((entry.clone(), sig));
+                    program.bodies.push((entry.clone(), body));
+                    Some(entry)
+                }
+                None => main,
             }
-            None => main,
-        },
+        }
         _ => main,
     };
     if let (Some(cache), Some(_)) = (replay, &library) {
@@ -966,6 +972,7 @@ pub fn load_in(
                 library_kernel: library.and_then(|l| l.kernel.clone()),
                 origins,
                 main,
+                start,
             },
         },
         metadata: Metadata {
