@@ -10079,6 +10079,12 @@ impl<'a> Body<'a> {
             } if self.tys.env.accessors.contains(&self.tys.path(callee.item)) => {
                 self.hold_call(e, callee, args, needs)
             }
+            // A logical binding has no runtime storage. Even when the
+            // snapshot and runtime types coincide (e.g. bool), a read of
+            // this binding is a term and cannot produce a Core place.
+            K::Local(l) if self.contract.contains(l) => {
+                unsupported(e.node, "using a logical binding as a runtime place")
+            }
             K::Local(l) => Ok(match self.aliases.get(l).cloned() {
                 // each use of an alias of an element proves its bound anew
                 Some(p) => self.fresh_bounds(p),

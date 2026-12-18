@@ -156,7 +156,20 @@ pub fn rejection<'a>(
         return Ok((f.file, d));
     }
     let node = f.origins.node_at(&e.path).unwrap_or(f.decl);
-    Ok((f.file, failure.at(tree.node(node.0), text)))
+    let at = tree.node(node.0);
+    // Other absurd statements can be generated, for example at the exit
+    // of a loop without breaks. Only blame a written empty proof match.
+    if e.rule == Rule::CheckAbsurd
+        && at.kind() == proverb_syntax::Kind::MatchExpr
+        && at.child(proverb_syntax::Kind::MatchArm).is_none()
+    {
+        failure = Failure::new(
+            proverb_types::codes::MISMATCH.0,
+            "a match with no arms on a proof requires a proof of `False`",
+            "Match the proof of `False` itself, or give an arm for each way the proposition is proved.",
+        );
+    }
+    Ok((f.file, failure.at(at, text)))
 }
 
 /// Source diagnostics for failed premises of the checked program. A

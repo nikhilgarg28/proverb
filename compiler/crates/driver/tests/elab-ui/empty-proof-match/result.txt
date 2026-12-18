@@ -1,0 +1,8 @@
+exit: 1
+error[P0200]: a match with no arms on a proof requires a proof of `False`
+ --> example/main.prvb:4:5
+  |
+4 |     match p {}
+  |     ^^^^^^^^^^ here
+help: Match the proof of `False` itself, or give an arm for each way the proposition is proved.
+

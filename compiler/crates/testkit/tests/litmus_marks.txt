@@ -467,7 +467,7 @@ logic-unreachable/empty-match-needs-false-variant-2.reject.prvb:4 P0214: reporte
 logic-unreachable/empty-match-needs-false-variant-3.reject.prvb:4 P0214: reported
 logic-unreachable/reachable-arm.reject.prvb:13 P0312: reported
 logic-unreachable/runtime-empty-match-variant-2.reject.prvb:8 P0312: reported
-logic-unreachable/runtime-empty-match-variant-3.reject.prvb:6 P0200: core rejects
+logic-unreachable/runtime-empty-match-variant-3.reject.prvb:6 P0200: reported
 logic-unreachable/unreachable-member-calls-variant-2.reject.prvb:4 P0255: reported
 logic-unreachable/unreachable-member-calls.reject.prvb:4 P0255: reported
 mem-alloc/free-interior.reject.prvb:9 P0224: not yet: a permission the compiler could not type
@@ -914,7 +914,7 @@ types-logical/signed-models-variant-3.reject.prvb:4 P0200: reported
 types-logical/size-declared-by-source.reject.prvb:9 P0219: reported
 types-logical/snapshot-annotations.reject.prvb:5 P0225: reported
 types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: not yet: a permission the compiler could not type
-types-logical/snapshot-not-runtime-result.reject.prvb:4 P0300: core rejects
+types-logical/snapshot-not-runtime-result.reject.prvb:4 P0300: reported
 types-logical/snapshot-numeral-generic.reject.prvb:5 P0200: reported
 types-logical/snapshot-numeral-range.reject.prvb:5 P0207: reported
 types-logical/snapshot-numeral-sum.reject.prvb:6 P0200: reported

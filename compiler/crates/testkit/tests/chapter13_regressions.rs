@@ -2502,6 +2502,15 @@ fn a_rewrite_reads_a_named_weakening_not_a_derived_one() {
 /// proposition it leaves that proposition's proofs unmatched (M1-609).
 #[test]
 fn an_empty_match_needs_a_proof_of_false() {
+    // Another proof in scope must never discharge the written scrutinee.
+    let runtime = |subject: &str| {
+        format!(
+            "use std::logical::False; fn f(p: @(1 === 1), q: @False) -> ! {{ match {subject} {{}} }}"
+        )
+    };
+    expect_accepted(&runtime("q"));
+    expect_source_error(&runtime("p"), "P0200");
+    expect_source_error("fn f(p: @(1 === 1)) -> ! { match p {} }", "P0200");
     let accepted = "use std::logical::False;\n\
         logic fn absurd_value(p: @False) -> Nat { match p {} }\n\
         logic fn absurd_proof(p: @False) -> @(1 === 2) { match p {} }\n\
@@ -2915,4 +2924,14 @@ fn logic_receivers_cannot_borrow_even_without_a_method_body() {
             panic!("{source}: {}", error.rendered);
         }
     }
+}
+
+#[test]
+fn snapshot_bindings_stay_logical_through_copies() {
+    let make = |tail: &str| {
+        format!("fn f(x: bool) -> bool {{ let before = snap!(x); let saved = before; {tail} }}")
+    };
+    expect_accepted(&make("prove(saved === before); x"));
+    expect_source_error(&make("saved"), "P0300");
+    expect_source_error(&make("if saved { true } else { false }"), "P0300");
 }

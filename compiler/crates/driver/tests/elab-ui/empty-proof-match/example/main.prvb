@@ -1,0 +1,5 @@
+use std::logical::False;
+
+fn bad(p: @(1 === 1), q: @False) -> ! {
+    match p {}
+}
