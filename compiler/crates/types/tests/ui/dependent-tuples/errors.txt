@@ -33,3 +33,26 @@ error[P0200]: expected `Token<k>`, found `Token<other>`
 36 |     (k, make(other))
    |         ^^^^^^^^^^^ this is `Token<other>`
 
+warning[W0003]: `r` is never used
+  --> app/main.prvb:40:9
+   |
+40 |     let r = Some((0, _));
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+40 |     let _r = Some((0, _));
+
+error[P0270]: nothing says which proof this `_` stands for
+  --> app/main.prvb:40:22
+   |
+40 |     let r = Some((0, _));
+   |                      ^ no stated type
+help: state the type of the value it is part of, such as `let r: Option<(x: u32, @(x < 10))> = Some((0, _));`
+
+error[P0200]: a hole can only stand for a proof
+  --> app/main.prvb:41:18
+   |
+41 |     let x: u32 = _;
+   |                  ^ a `u32` is expected here
+help: write the value
+
