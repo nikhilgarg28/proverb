@@ -1038,6 +1038,7 @@ fn intrinsic(i: Intrinsic) -> String {
         Intrinsic::Neg { mode: m } => format!("neg {}", op_mode(m)),
         Intrinsic::Convert { mode: m } => format!("convert {}", op_mode(m)),
         Intrinsic::Drop => "drop".into(),
+        Intrinsic::Abort => "abort".into(),
         Intrinsic::Bits { op } => match op {
             BitsOp::CountOnes => "count_ones",
             BitsOp::CountZeros => "count_zeros",
