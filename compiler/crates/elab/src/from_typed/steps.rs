@@ -431,7 +431,7 @@ impl StepBody<'_, '_> {
                 },
                 Frame::Call { tmp, call } => c::Stmt::Var {
                     x: tmp.clone(),
-                    ty: c::Ty::Tuple { elems: vec![] },
+                    ty: c::Ty::unit(),
                     rest: Box::new(c::Stmt::Assign {
                         p: c::Place::Loc { x: tmp },
                         r: call,
@@ -1338,7 +1338,7 @@ impl super::Body<'_> {
     ) -> R<Vec<c::LArg>> {
         let mut records = vec![];
         let (r, outputs) = self.step_rval_with(e, binds, &mut records)?;
-        let x = self.temp(c::Ty::Tuple { elems: vec![] });
+        let x = self.temp(c::Ty::unit());
         self.write_at(e.node, c::Place::Loc { x }, r);
         for bundle in records {
             self.pack_record(e.node, bundle)?;

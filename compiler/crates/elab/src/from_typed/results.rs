@@ -27,7 +27,7 @@ impl Split {
     ) -> R<c::Ty> {
         match self.data {
             Some((_, ty)) => tys.ty(st, node, ty),
-            None => Ok(c::Ty::Tuple { elems: vec![] }),
+            None => Ok(c::Ty::unit()),
         }
     }
 
@@ -92,7 +92,7 @@ impl Body<'_> {
     fn split_type(&mut self, layout: Split, node: t::NodeId) -> R<c::Ty> {
         match layout.data {
             Some((_, ty)) => self.body_ty(node, ty),
-            None => Ok(c::Ty::Tuple { elems: vec![] }),
+            None => Ok(c::Ty::tuple(vec![])),
         }
     }
 
@@ -132,7 +132,7 @@ impl Body<'_> {
             if self.ended() {
                 return Ok(());
             }
-            let x = self.temp(c::Ty::Tuple { elems: vec![] });
+            let x = self.temp(c::Ty::tuple(vec![]));
             self.write_at(checked.node, c::Place::Loc { x }, r);
             c::LArg::Term {
                 t: self.id(&c::TmTree::Var { x: name }),
@@ -267,7 +267,7 @@ impl Body<'_> {
     pub(super) fn bind_output(&mut self, local: t::LocalId, e: &t::Expr) -> R<()> {
         let r = self.rval_with_result(e, Some(Output::Local(local)))?;
         if !self.ended() {
-            let x = self.temp(c::Ty::Tuple { elems: vec![] });
+            let x = self.temp(c::Ty::unit());
             self.write_at(e.node, c::Place::Loc { x }, r);
             self.check_proof_binding(local)?;
         }

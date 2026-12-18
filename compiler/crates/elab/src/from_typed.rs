@@ -452,9 +452,7 @@ pub fn drop_sig() -> c::FnSig {
             (c::Mode::Val, c::Ty::Param { name: "T".into() }),
         )],
         needs: vec![],
-        ret: c::FnResult::Owned {
-            ty: c::Ty::Tuple { elems: vec![] },
-        },
+        ret: c::FnResult::Owned { ty: c::Ty::unit() },
         result: "result".into(),
         gives: vec![],
         results: 0,
@@ -3377,7 +3375,8 @@ fn bind_ty(st: &mut Store, ty: c::Ty, names: &[(proverb_store::terms::Sym, u32)]
             args: args.into_iter().map(|a| bind_ty(st, a, names, d)).collect(),
             indices: indices.into_iter().map(|t| tm(st, t)).collect(),
         },
-        c::Ty::Tuple { elems } => c::Ty::Tuple {
+        c::Ty::Tuple { elems, proofs } => c::Ty::Tuple {
+            proofs,
             elems: elems
                 .into_iter()
                 .enumerate()
@@ -3857,9 +3856,7 @@ impl Types<'_> {
             t::Ty::Float { width } => c::Ty::Float { width: *width },
             t::Ty::Str => c::Ty::Str,
             t::Ty::Never => c::Ty::Never,
-            t::Ty::Tuple(es) => c::Ty::Tuple {
-                elems: self.tys_in(st, node, es, s)?,
-            },
+            t::Ty::Tuple(es) => c::Ty::tuple(self.tys_in(st, node, es, s)?),
             t::Ty::Dependent { parts, names } => match s {
                 Some(s) => self.dependent(st, node, parts, names, s)?,
                 None => {
@@ -4013,12 +4010,16 @@ impl Types<'_> {
         s: &mut logic::Scope,
     ) -> R<c::Ty> {
         let mut elems = Vec::with_capacity(parts.len());
+        let mut proofs = vec![];
         let outer = s.binder_count();
         for (i, &part) in parts.iter().enumerate() {
             let ty = match self.d.ty(part) {
-                t::Ty::Proof(_) => c::Ty::Logical {
-                    ty: self.entry_type(node, part, s)?.0.core(st),
-                },
+                t::Ty::Proof(_) => {
+                    proofs.push(i);
+                    c::Ty::Logical {
+                        ty: self.entry_type(node, part, s)?.0.core(st),
+                    }
+                }
                 _ => {
                     let ty = self.ty_in(st, node, part, Some(s))?;
                     let named: Vec<(proverb_store::terms::Sym, u32)> = names[..i]
@@ -4034,7 +4035,7 @@ impl Types<'_> {
             s.components(&names[i..=i]);
         }
         s.leave_components(outer);
-        Ok(c::Ty::Tuple { elems })
+        Ok(c::Ty::Tuple { elems, proofs })
     }
 
     fn int(&self, i: t::IntTy) -> (u32, bool) {
@@ -4528,9 +4529,7 @@ impl Types<'_> {
                 generic: kept,
                 params: vec![],
                 needs,
-                ret: c::FnResult::Owned {
-                    ty: c::Ty::Tuple { elems: vec![] },
-                },
+                ret: c::FnResult::Owned { ty: c::Ty::unit() },
                 result: "result".into(),
                 gives,
                 results: 0,
@@ -4772,7 +4771,7 @@ impl Types<'_> {
                         elems.push(self.ty(st, node, g.ty)?);
                     }
                     c::FnResult::Owned {
-                        ty: c::Ty::Tuple { elems },
+                        ty: c::Ty::tuple(elems),
                     }
                 }
                 t::Mode::Val => c::FnResult::Owned {
@@ -7377,7 +7376,7 @@ impl<'a> Body<'a> {
     /// `drop<T>(move p)` (`core.ctx.drop`): the drop of a type parameter's
     /// class, or of a type's `Drop` implementation.
     fn drop_call(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
-        let u = self.temp(c::Ty::Tuple { elems: vec![] });
+        let u = self.temp(c::Ty::unit());
         let call = c::RVal::Call {
             f: c::Target {
                 callee: c::Callee::Fn { g: DROP.into() },
@@ -7491,7 +7490,7 @@ impl<'a> Body<'a> {
     /// The fields of a struct or tuple type, with their types.
     fn fields_of(&mut self, ty: &c::Ty) -> R<Vec<(String, c::Ty)>> {
         match ty {
-            c::Ty::Tuple { elems } => Ok(elems
+            c::Ty::Tuple { elems, .. } => Ok(elems
                 .iter()
                 .enumerate()
                 .map(|(i, u)| (i.to_string(), u.clone()))
@@ -8397,7 +8396,7 @@ impl<'a> Body<'a> {
     }
 
     fn exit_scope(&mut self, x: &str, exit: ScopeExit) {
-        let result = self.temp(c::Ty::Tuple { elems: vec![] });
+        let result = self.temp(c::Ty::unit());
         let dead = self.fresh("dead");
         self.write(
             c::Place::Loc { x: result },
@@ -11155,7 +11154,7 @@ impl<'a> Body<'a> {
             elems.push(self.body_ty(e.node, g.ty)?);
         }
         let tys = elems.clone();
-        let whole = self.temp(c::Ty::Tuple { elems });
+        let whole = self.temp(c::Ty::tuple(elems));
         let at = c::Place::Loc { x: whole.clone() };
         self.write(at.clone(), call);
         for (i, g) in values.iter().enumerate() {
@@ -11202,7 +11201,7 @@ impl<'a> Body<'a> {
         }
         let written = self.giving.clone().unwrap_or_default();
         let mut elems = vec![o];
-        let mut tys = vec![ty.unwrap_or(c::Ty::Tuple { elems: vec![] })];
+        let mut tys = vec![ty.unwrap_or(c::Ty::tuple(vec![]))];
         for (i, give) in slots {
             let entry = match written.get(i) {
                 Some(e @ t::Entry::Perm { .. }) => e.clone(),
@@ -11219,7 +11218,7 @@ impl<'a> Body<'a> {
             elems.push(o.clone());
             tys.push(self.body_ty(self.at, give)?);
         }
-        let x = self.temp(c::Ty::Tuple { elems: tys });
+        let x = self.temp(c::Ty::tuple(tys));
         self.write(c::Place::Loc { x: x.clone() }, c::RVal::Tuple {
                 elems,
                 ty: None,
@@ -11378,7 +11377,7 @@ impl<'a> Body<'a> {
     /// operands in order, and the logical ones' terms, `_` a hole that
     /// search fills at the component's type with the earlier values.
     fn dependent_tuple(&mut self, node: t::NodeId, es: &[t::Expr], ty: c::Ty) -> R<c::RVal> {
-        let c::Ty::Tuple { elems: tys } = &ty else {
+        let c::Ty::Tuple { elems: tys, .. } = &ty else {
             return unsupported(node, "a tuple at another type");
         };
         if tys.len() != es.len() {
@@ -13374,7 +13373,7 @@ impl<'a> Body<'a> {
                 c::Ty::Ptr { target: e }
                 | c::Ty::Array { elem: e, .. }
                 | c::Ty::Slice { elem: e } => indices(e, out),
-                c::Ty::Tuple { elems } => elems.iter().for_each(|e| indices(e, out)),
+                c::Ty::Tuple { elems, .. } => elems.iter().for_each(|e| indices(e, out)),
                 c::Ty::Named {
                     args, indices: is, ..
                 }

@@ -305,8 +305,8 @@ pub fn ty(st: &Store, t: &Ty) -> String {
         } => format!("[{}; {name}]", ty(st, elem)),
         Ty::Slice { elem } => format!("[{}]", ty(st, elem)),
         Ty::Str => "str".into(),
-        Ty::Tuple { elems } if elems.len() == 1 => format!("({},)", ty(st, &elems[0])),
-        Ty::Tuple { elems } => format!("({})", commas(elems.iter().map(|x| ty(st, x)))),
+        Ty::Tuple { elems, .. } if elems.len() == 1 => format!("({},)", ty(st, &elems[0])),
+        Ty::Tuple { elems, .. } => format!("({})", commas(elems.iter().map(|x| ty(st, x)))),
         Ty::Named {
             name,
             args,
