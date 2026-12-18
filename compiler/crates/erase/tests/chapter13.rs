@@ -983,6 +983,8 @@ fn live_static_edits_recheck_readers_and_refresh_linked_data() {
         .unwrap();
     // No other reader owns this revision. Refresh the data without
     // rebuilding the arena, but break weak publication cache references.
+    let mut publication = proverb_codegen::DirectPublication::default();
+    publication.publish(&before, 1).unwrap();
     let previous = Arc::downgrade(before.ir());
     let functions = before.ir().functions.as_ptr();
     drop(before);
@@ -993,6 +995,14 @@ fn live_static_edits_recheck_readers_and_refresh_linked_data() {
         .unwrap();
     assert!(previous.upgrade().is_none());
     assert_eq!(functions, changed.ir().functions.as_ptr());
+    let (verified, unchanged) = publication.publish(&changed, 2).unwrap();
+    assert!(!unchanged);
+    assert_eq!(verified.retained_checks, changed.ir().functions.len());
+    assert_eq!(
+        verified.verified.interface().program(),
+        changed.ir().as_ref()
+    );
+    proverb_codegen::verify(changed.ir(), 1).unwrap();
     assert_eq!(changed.retained_checks, checks - 1);
     assert_eq!(changed.lowered_instances, 0);
     assert_eq!(

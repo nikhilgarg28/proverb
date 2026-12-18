@@ -212,6 +212,14 @@ fn verify_program(
             ));
         }
     }
+    // A table can take the address of any function. Only an exact
+    // linker patch with unchanged signatures preserves both the table
+    // checks and the body checks. Validate new parameter slots first.
+    let local = patch.filter(|change| {
+        change
+            .replaced()
+            .all(|(i, old)| same_signature(old, &p.functions[i]))
+    });
     // Static initializers are closed constants in the represented fragment.
     let empty = Function {
         name: String::new(),
@@ -227,7 +235,9 @@ fn verify_program(
         f: &empty,
         types: &types,
     };
-    for s in &p.statics {
+    let data = local.map(|change| change.statics.as_slice());
+    for job in 0..data.map_or(p.statics.len(), <[usize]>::len) {
+        let s = &p.statics[data.map_or(job, |ids| ids[job])];
         valid_ty(s.ty)?;
         // Only a unit bound to a verified recipe may import image data.
         if imports {
@@ -245,29 +255,17 @@ fn verify_program(
                 s.name
             ));
         }
-        let parts: Vec<TypeId> = match p.types[s.ty.0] {
-            Type::Array(t, n) => vec![t; n as usize],
-            Type::Struct(i) => p.structs[i].fields.iter().map(|f| f.ty).collect(),
-            _ => vec![s.ty],
-        };
-        if s.init.len() != parts.len() {
-            return Err(format!(
-                "{}: static initializer length differs from its type",
-                s.name
-            ));
-        }
-        for (o, t) in s.init.iter().zip(parts) {
-            constants.expect(constants.operand(o)?, t)?;
+        match p.types[s.ty.0] {
+            Type::Array(t, n) => constants.initializer(s, std::iter::repeat_n(t, n as usize))?,
+            Type::Struct(i) => {
+                constants.initializer(s, p.structs[i].fields.iter().map(|f| f.ty))?
+            }
+            _ => constants.initializer(s, std::iter::once(s.ty))?,
         }
     }
     // Keep the original diagnostic order. The cold path needs no index list.
-    let dirty = if let Some(change) = patch {
-        // The exact predecessor passed verification. A change to any
-        // relocated signature still requires checking all callers.
-        change
-            .replaced()
-            .all(|(i, old)| same_signature(old, &p.functions[i]))
-            .then_some(std::borrow::Cow::Borrowed(change.functions.as_slice()))
+    let dirty = if patch.is_some() {
+        local.map(|change| std::borrow::Cow::Borrowed(change.functions.as_slice()))
     } else {
         previous
             .map(|v| &*v.program)
@@ -444,6 +442,15 @@ impl Verify<'_> {
                 self.p.types[actual.0], self.p.types[expected.0]
             ))
         }
+    }
+    fn initializer(&self, s: &Static, parts: impl ExactSizeIterator<Item = TypeId>) -> Result<()> {
+        if s.init.len() != parts.len() {
+            return Err(format!(
+                "{}: static initializer length differs from its type",
+                s.name
+            ));
+        }
+        self.operands(&s.init, parts)
     }
     fn operands(&self, values: &[Operand], types: impl IntoIterator<Item = TypeId>) -> Result<()> {
         let mut types = types.into_iter();

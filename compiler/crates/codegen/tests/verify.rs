@@ -376,6 +376,14 @@ fn revised_rejection(change: impl FnOnce(&mut Program), expected: &str) {
     );
 }
 #[test]
+fn static_length_is_checked_without_expanding_the_array_type() {
+    revised_rejection(
+        |p| p.types[6] = Type::Array(TypeId(0), u64::from(u32::MAX)),
+        "initializer length",
+    );
+}
+
+#[test]
 fn diagnoses_revised_runtime_representation_and_constants() {
     revised_rejection(
         |p| {

@@ -26,7 +26,10 @@ forward. Integer constants retain their signedness, width and checked range.
 Static initializers are closed scalar constants (or arrays of them), and direct
 static writes and mutable arguments are rejected. Array/range shapes and indirect
 call signatures are checked. The current runtime length representation is u32;
-arrays longer than that representation are unsupported. By-value aggregate cycles
+arrays longer than that representation are unsupported. The verifier checks
+initializer lengths before expanding any element checks. A verified local
+patch preserves unchanged initializers only when function signatures match,
+since a table may hold any function address. By-value aggregate cycles
 have no finite layout.
 Statement children precede parents in each function's arena. Empty blocks may
 be shared; other statements form a tree rooted at the body. Nonempty orphan

@@ -407,3 +407,14 @@ places a record at slot 9,999. The focused layout table now contains four
 entries for the record, array, element and flag, down from 10,000 initialized
 slots. The test compares each layout with the complete AOT pass. The count
 measures table entries, excluding hash table capacity and metadata.
+
+### M5-05 · Runtime initializer verification
+
+The maximum-array-length regression checks two supplied elements against
+4,294,967,295 declared elements. The verifier now compares lengths in
+constant space. The previous temporary would have needed 4,294,967,295
+TypeId slots. We did not allocate it to time the old path. On exact
+signature-preserving link patches the verifier checks only the written
+data slots. The live scalar regression compares a two-static patch with
+a clean check and retains every function check. The negative test changes
+one of three statics and compares the diagnostic with a full check.

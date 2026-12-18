@@ -1355,6 +1355,18 @@ mod tests {
     }
 
     #[test]
+    fn changed_static_is_checked_even_when_all_functions_are_retained() {
+        let (request, _) = data_plan(true, 22);
+        let mut p = (*request.source).clone();
+        let mut patch = chapter13::LinkedPatch::default();
+        patch.statics.push(2);
+        p.statics[2].init = vec![Operand::Bool(true)];
+        let incremental = crate::verify::verify_after(&p, None, Some(&patch), 1).unwrap_err();
+        assert!(incremental.contains("type mismatch"));
+        assert_eq!(incremental, crate::verify(&p, 2).unwrap_err());
+    }
+
+    #[test]
     fn selection_depends_on_referenced_data_only() {
         let (request, _) = data_plan(true, 22);
         let index = &request.plans.index;
