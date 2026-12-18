@@ -865,3 +865,29 @@ selections in the generic growth pass. The cold small Core check took
 655,859,480 instructions, down 0.02% from 656,009,842. The new regression
 checks unused functions in both profiles so it exercises admission
 independently of runtime reachability.
+
+### M1-926 and M3-09 · Discover calls and function addresses once per walk
+
+The same traversal now drives generic growth checking, the retained
+request list and shared ABI constraints. A generic address depending
+on a parameter needs a concrete adapter. Development and release
+Cranelift both return 42 on the callback example. The session test
+changes only the address to introduce a growing cycle and checks
+recovery with fresh verification in both runners.
+
+Ran perf/session.py with --edit-generic-body --functions 128 --samples 15
+twice per binary in baseline, candidate, candidate, baseline order.
+Medians over 30 warm edits per runner per version, milliseconds.
+Growth sums both targets. Every edit returned the updated literal.
+
+| Runner | First result at f554fe295 | First result now | Growth before | Growth now |
+| --- | ---: | ---: | ---: | ---: |
+| AOT | 56.70 | 47.46 | 6.655 | 0.129 |
+| Jitter | 60.29 | 55.61 | 6.849 | 0.142 |
+
+The baseline rebuilt the graph for production and reused it for tests.
+Both targets reused it on every warm candidate edit. First result
+timings had outliers above 200 ms in both versions. This workload
+isolates literal edits in generic bodies. It does not measure changing
+calls or types. The cold small Core check executed 655,826,727
+instructions versus 655,859,480.

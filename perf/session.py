@@ -56,6 +56,16 @@ def edits(args):
                              for k, n in enumerate(bounds))
             yield source + "#[test] fn report() -> Result<(),u32> { Err(73u32) }\n", 73, pos
         return
+    if args.edit_generic_body:
+        prefix = ("fn identity<T>(x: T) -> T { x }\n"
+                  + "".join(f"fn unused_{i}<T>(x: T) -> T {{ identity(x) }}\n"
+                            for i in range(args.functions - 3)))
+        for i in range(args.samples + 1):
+            value = 10000 + i
+            source = (prefix + f"fn leaf<T>(_x: T) -> u32 {{ identity({value}u32) }}\n"
+                      "#[test] fn report() -> Result<(),u32> { Err(leaf(true)) }\n")
+            yield source, value, None
+        return
     if args.call_chain:
         callers = "".join(f"fn hop_{k}() -> u32 {{ hop_{k-1}() }}\n"
                           for k in range(1, args.functions - 1))
@@ -128,6 +138,8 @@ def measure(args, root, jitter):
                 row["call_chain"] = True
             if args.edit_static:
                 row["edit_static"] = True
+            if args.edit_generic_body:
+                row["edit_generic_body"] = True
             if args.edit_generic_edge:
                 row["edit_generic_edge"] = True
             if args.edit_caller:
@@ -165,6 +177,8 @@ def main():
                           help="execute a chain of unchanged callers above an edited leaf")
     workload.add_argument("--edit-static", action="store_true",
                           help="change a static initializer read through an unchanged caller")
+    workload.add_argument("--edit-generic-body", action="store_true",
+                          help="change only a literal inside a generic caller")
     workload.add_argument("--edit-generic-edge", action="store_true",
                           help="add and remove a call to an already requested specialization")
     workload.add_argument("--edit-caller", action="store_true",

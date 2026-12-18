@@ -2443,61 +2443,6 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     ))
 }
 
-/// The call targets of a body, in order.
-fn body_targets<'s>(st: &'s c::Stmt, out: &mut Vec<&'s c::Target>) {
-    use c::Stmt as S;
-    match st {
-        S::Assign {
-            r: c::RVal::Call { f, .. },
-            rest,
-            ..
-        }
-        | S::HoldCall { f, rest, .. }
-        | S::Enter { f, rest, .. } => {
-            out.push(f);
-            body_targets(rest, out);
-        }
-        S::Var { rest, .. }
-        | S::Assign { rest, .. }
-        | S::LetE { rest, .. }
-        | S::Take { rest, .. }
-        | S::Put { rest, .. }
-        | S::Unpack { rest, .. }
-        | S::Destruct { rest, .. }
-        | S::Pack { rest, .. }
-        | S::Select { rest, .. }
-        | S::SelectVal { rest, .. }
-        | S::EndE { rest, .. }
-        | S::Clear { rest, .. }
-        | S::Bind { rest, .. }
-        | S::Hold { rest, .. }
-        | S::Release { rest, .. }
-        | S::OpenAny { body: rest, .. }
-        | S::AnyHold { rest, .. } => body_targets(rest, out),
-        S::Case { arms, .. } => {
-            for (_, (_, b)) in arms {
-                body_targets(b, out);
-            }
-        }
-        S::CasePlace { arms, .. } => {
-            for (_, b) in arms {
-                body_targets(b, out);
-            }
-        }
-        S::Join { body, rest, .. } | S::Loop { body, rest, .. } => {
-            body_targets(body, out);
-            body_targets(rest, out);
-        }
-        S::Jump { .. }
-        | S::Continue { .. }
-        | S::Break { .. }
-        | S::Ret { .. }
-        | S::RetPlaces { .. }
-        | S::Abort { .. }
-        | S::Absurd { .. } => {}
-    }
-}
-
 /// What a call target calls, for [`requirement`].
 struct Called<'p> {
     /// The function; none for a member called through its receiver's table.
@@ -2589,8 +2534,18 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         // An external declaration has no body to share.
         return Some(Requirement::Concrete);
     };
+    use proverb_core::generics::chapter13::{InstanceUse, instance_uses};
     let mut targets = vec![];
-    body_targets(body, &mut targets);
+    let mut concrete = false;
+    instance_uses(body, |request, _| match request {
+        InstanceUse::Call(target) => targets.push(target),
+        // A function pointer carries no type records. Its address must
+        // name the adapter for the actual type arguments at this site.
+        InstanceUse::Address(_, types) => concrete |= types.iter().any(mentions_param),
+    });
+    if concrete {
+        return Some(Requirement::Concrete);
+    }
     let mut calls = vec![];
     for target in targets {
         // A shared body has tables for its type parameters' bounds only, not

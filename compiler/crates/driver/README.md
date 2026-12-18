@@ -471,9 +471,12 @@ A live target tries its own previous inputs before trying the preceding
 target's inputs. Each target retains its own last successful snapshot.
 This check runs before reaching any execution roots. A
 monomorphic body cannot contribute a source parameter to the graph.
-Retain the result when generic signatures and bodies, traits and
-implementations match, including the frozen library layers. Changing
-even an unreachable generic body requires checking the graph again.
+Retain the result when generic signatures, traits, implementations and
+the frozen library layers match and each generic body still requests the
+same calls and function addresses in order. A changed type argument in
+an unreachable body can invalidate this check. Editing a literal without
+changing those requests leaves it valid. Body checking still runs for
+the edit. Only successful checks are retained.
 With `--verify-incremental`, `verify-growth` rebuilds it on each hit.
 
 `admitted-logic` counts whole environments. `admitted-definition` counts

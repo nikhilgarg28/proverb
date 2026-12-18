@@ -6786,6 +6786,64 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
 }
 
 #[test]
+fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
+    for jitter in [false, true]
+        .into_iter()
+        .filter(|j| !j || cfg!(feature = "jitter"))
+    {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"callbacks\"\n");
+        let mut args = vec!["test", "--session", "--verify-incremental", "--timings"];
+        if jitter {
+            args.push("--jitter");
+        }
+        args.push("report");
+        let command = w.command(&args);
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        // Keep the accessor and its type arguments fixed across the
+        // bad edit. Only the callback introduces the growing cycle.
+        for (ty, callback, code, expected) in [
+            ("T", "deep", 41, Some((0, 1))),
+            ("T", "deep", 42, Some((1, 0))),
+            ("Wrap<T>", "other", 43, Some((0, 1))),
+            ("Wrap<T>", "deep", 43, None),
+            ("Wrap<T>", "other", 44, Some((1, 0))),
+        ] {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "struct Wrap<T> {{ v: T }}
+                     fn pick<U>(x: &u32, _f: fn(U) -> u32) -> &u32 {{ x }}
+                     fn other<T>(_value: T) -> u32 {{ 0u32 }}
+                     fn deep<T>(_value: T) -> u32 {{
+                         let n = {code}u32;
+                         let held = &pick<{ty}>(&n, {callback});
+                         held
+                     }}
+                     #[test] fn report() -> Result<(),u32> {{ Err(deep(true)) }}"
+                ),
+            );
+            let (events, done) = request();
+            let stages = done["stages"].as_array().unwrap();
+            let counts = revision_counts(stages, "finite-instantiation");
+            let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            if let Some(pair) = expected {
+                assert_eq!(reports.len(), 1, "{events:?}");
+                assert_eq!(reports[0]["code"], code);
+                assert_eq!(counts, [pair, (1, 0)]);
+            } else {
+                assert!(reports.is_empty(), "{events:?}");
+                assert!(events.iter().any(|e| e["code"] == "P0237"), "{events:?}");
+                assert_eq!(counts, [(0, 1)]);
+            }
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
+#[test]
 fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

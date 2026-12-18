@@ -3,7 +3,7 @@
 //! Each edge retains the call site that introduced it.
 use super::flow::{Query, growing_edge, variable};
 use crate::chapter13::{Arg, Callee, FnSig, Operand, Program, RVal, Stmt, Ty, TyParam, erase};
-use crate::chapter13::{Impl, TraitDecl};
+use crate::chapter13::{Impl, Target, TraitDecl};
 use crate::intern::FxSet;
 use crate::layered::LayeredVec;
 use proverb_unify::Pattern;
@@ -72,7 +72,8 @@ struct Member<'a> {
 /// Successful finite-instantiation check for one target or batch.
 /// The graph below reads only generic signatures and their bodies, plus
 /// the member candidate tables. Even unreachable generic bodies matter.
-/// Keep complete rows, including address-taking, and their source order.
+/// A successful graph needs the requests made by each generic function.
+/// Diagnostic paths matter only on failure, which is never retained.
 /// No store is consulted by this check.
 #[derive(Default)]
 pub struct GrowthSession(Option<Arc<Finite>>);
@@ -80,9 +81,51 @@ pub struct GrowthSession(Option<Arc<Finite>>);
 struct Finite {
     names: FxSet<String>,
     functions: LayeredVec<(String, FnSig)>,
-    bodies: LayeredVec<(String, Stmt)>,
+    library: Arc<Vec<(String, Stmt)>>,
+    bodies: Vec<(String, Vec<SavedUse>)>,
     traits: LayeredVec<TraitDecl>,
     impls: LayeredVec<Impl>,
+}
+
+enum SavedUse {
+    Call(Target),
+    Address(String, Vec<Ty>),
+}
+
+impl Finite {
+    fn matches_bodies(&self, p: &Program) -> bool {
+        let (library, clients) = p.bodies.layers();
+        if !Arc::ptr_eq(&self.library, library) {
+            return false;
+        }
+        let mut saved = self.bodies.iter();
+        for (name, body) in clients {
+            if !self.names.contains(name) {
+                continue;
+            }
+            let Some((old, calls)) = saved.next() else {
+                return false;
+            };
+            if name != old {
+                return false;
+            }
+            let mut expected = calls.iter();
+            let mut same = true;
+            instance_uses(body, |request, _| {
+                same &= match (expected.next(), request) {
+                    (Some(SavedUse::Call(a)), InstanceUse::Call(b)) => a == b,
+                    (Some(SavedUse::Address(a, ts)), InstanceUse::Address(b, us)) => {
+                        a == b && ts == us
+                    }
+                    _ => false,
+                };
+            });
+            if !same || expected.next().is_some() {
+                return false;
+            }
+        }
+        saved.next().is_none()
+    }
 }
 
 impl GrowthSession {
@@ -105,9 +148,7 @@ impl GrowthSession {
             old.functions.matches_clients(&p.fns, generic)
                 && old.traits == p.traits
                 && old.impls == p.impls
-                && old
-                    .bodies
-                    .matches_clients(&p.bodies, |(name, _)| old.names.contains(name))
+                && old.matches_bodies(p)
         };
         let prior = self
             .0
@@ -127,9 +168,26 @@ impl GrowthSession {
                 .filter(|row| generic(row))
                 .map(|(n, _)| n.clone())
                 .collect();
+            let (library, clients) = p.bodies.layers();
+            let mut bodies = Vec::new();
+            for (name, body) in clients {
+                if names.contains(name) {
+                    let mut calls = vec![];
+                    instance_uses(body, |request, _| {
+                        calls.push(match request {
+                            InstanceUse::Call(t) => SavedUse::Call(t.clone()),
+                            InstanceUse::Address(g, types) => {
+                                SavedUse::Address(g.to_owned(), types.to_vec())
+                            }
+                        })
+                    });
+                    bodies.push((name.clone(), calls));
+                }
+            }
             Arc::new(Finite {
                 functions: p.fns.select_clients(generic),
-                bodies: p.bodies.select_clients(|(name, _)| names.contains(name)),
+                library: library.clone(),
+                bodies,
                 names,
                 traits: p.traits.clone(),
                 impls: p.impls.clone(),
@@ -140,6 +198,59 @@ impl GrowthSession {
         }
         (None, reused)
     }
+}
+
+/// A direct or dispatched call, or a function address that asks for
+/// an instance even if the resulting pointer is never invoked.
+pub enum InstanceUse<'a> {
+    Call(&'a Target),
+    Address(&'a str, &'a [Ty]),
+}
+
+/// The common inputs to finite-instantiation analysis and ABI selection.
+/// Keep the original path for diagnostics. Indices do not affect which
+/// runtime instance is needed for an address.
+pub fn instance_uses<'a>(body: &'a Stmt, mut visit: impl FnMut(InstanceUse<'a>, &[u32])) {
+    erase::statements(body, |s, path| {
+        if let Some(target) = erase::target(s) {
+            visit(InstanceUse::Call(target), path);
+        }
+        let mut address = |o: &'a Operand| {
+            if let Operand::FnAddr { g, types, .. } = o {
+                visit(InstanceUse::Address(g, types), path);
+            }
+        };
+        fn arguments<'b>(args: &'b [Arg], mut address: impl FnMut(&'b Operand)) {
+            for arg in args {
+                if let Arg::Val { o } = arg {
+                    address(o);
+                }
+            }
+        }
+        match s {
+            Stmt::Ret { o, .. } | Stmt::Case { o, .. } | Stmt::SelectVal { o, .. } => address(o),
+            Stmt::HoldCall { args, .. } => arguments(args, &mut address),
+            Stmt::Assign { r, .. } => match r {
+                RVal::Use { o }
+                | RVal::Repeated { o, .. }
+                | RVal::Replace { o, .. }
+                | RVal::Transport { o, .. }
+                | RVal::AnyMk { o, .. } => address(o),
+                RVal::Call { args, .. } | RVal::CallPtr { args, .. } => {
+                    if let RVal::CallPtr { o, .. } = r {
+                        address(o);
+                    }
+                    arguments(args, &mut address);
+                }
+                RVal::Struct { fields, .. } => fields.iter().for_each(|(_, o)| address(o)),
+                RVal::Tuple { elems, .. }
+                | RVal::Array { elems, .. }
+                | RVal::Variant { fields: elems, .. } => elems.iter().for_each(address),
+                RVal::Term { .. } | RVal::Len { .. } => {}
+            },
+            _ => {}
+        }
+    });
 }
 
 /// The two sides of a call have disjoint variables. Match member heads
@@ -185,7 +296,7 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
         let Some(src) = functions.get(name.as_str()) else {
             continue;
         };
-        erase::statements(body, |s, path| {
+        instance_uses(body, |request, path| {
             let mut edge = |dst: Function<'_>,
                             head: Option<&crate::chapter13::Impl>,
                             args: &[Ty],
@@ -241,8 +352,8 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
                     }));
                 }
             };
-            if let Some(target) = erase::target(s) {
-                match &target.callee {
+            match request {
+                InstanceUse::Call(target) => match &target.callee {
                     Callee::Fn { g } => {
                         if let Some(&dst) = functions.get(g.as_str()) {
                             edge(dst, None, &[], &target.types);
@@ -255,47 +366,12 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
                             edge(candidate.function, candidate.head, args, &target.types);
                         }
                     }
-                }
-            }
-            // Taking an address also asks for an instance.
-            let mut address = |o: &Operand| {
-                if let Operand::FnAddr { g, types, .. } = o
-                    && let Some(&dst) = functions.get(g.as_str())
-                {
-                    edge(dst, None, &[], types);
-                }
-            };
-            fn arguments(args: &[Arg], mut address: impl FnMut(&Operand)) {
-                for arg in args {
-                    if let Arg::Val { o } = arg {
-                        address(o);
-                    }
-                }
-            }
-            match s {
-                Stmt::Ret { o, .. } | Stmt::Case { o, .. } | Stmt::SelectVal { o, .. } => {
-                    address(o)
-                }
-                Stmt::HoldCall { args, .. } => arguments(args, &mut address),
-                Stmt::Assign { r, .. } => match r {
-                    RVal::Use { o }
-                    | RVal::Repeated { o, .. }
-                    | RVal::Replace { o, .. }
-                    | RVal::Transport { o, .. }
-                    | RVal::AnyMk { o, .. } => address(o),
-                    RVal::Call { args, .. } | RVal::CallPtr { args, .. } => {
-                        if let RVal::CallPtr { o, .. } = r {
-                            address(o);
-                        }
-                        arguments(args, &mut address);
-                    }
-                    RVal::Struct { fields, .. } => fields.iter().for_each(|(_, o)| address(o)),
-                    RVal::Tuple { elems, .. }
-                    | RVal::Array { elems, .. }
-                    | RVal::Variant { fields: elems, .. } => elems.iter().for_each(address),
-                    RVal::Term { .. } | RVal::Len { .. } => {}
                 },
-                _ => {}
+                InstanceUse::Address(g, types) => {
+                    if let Some(&dst) = functions.get(g) {
+                        edge(dst, None, &[], types);
+                    }
+                }
             }
         });
     }

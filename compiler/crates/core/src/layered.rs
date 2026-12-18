@@ -412,6 +412,12 @@ impl<T: Clone> LayeredVec<T> {
         }
     }
 
+    /// A consumer retaining a projection of the suffix can compare the
+    /// frozen prefix by identity, without visiting the library again.
+    pub(crate) fn layers(&self) -> (&Arc<Vec<T>>, &[T]) {
+        (&self.base, &self.own)
+    }
+
     /// Hold the frozen layer by identity and copy only selected client
     /// rows. A different frozen layer conservatively misses even if equal.
     pub(crate) fn select_clients(&self, select: impl Fn(&T) -> bool) -> Self {
