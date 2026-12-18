@@ -8108,24 +8108,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
             found.push(method);
         }
         let a = &sigs.adts[&adt];
-        if organized {
-            let inherent = |(id, owner): &(FnId, Option<ImplId>)| {
-                owner.is_none()
-                    && sigs.fns[id.0 as usize]
-                        .owner
-                        .is_some_and(|id| sigs.impls[id.0 as usize].interface.is_none())
-            };
-            let visible_inherent = |candidate: &(FnId, Option<ImplId>)| {
-                let sig = &sigs.fns[candidate.0.0 as usize];
-                inherent(candidate)
-                    && self.visible(sig.vis, sig.visibility_file)
-                    && (associated || sig.receiver.is_some())
-            };
-            if found.iter().any(visible_inherent) {
-                found.retain(visible_inherent);
-            } else if found.iter().any(|candidate| !inherent(candidate)) {
-                found.retain(|candidate| !inherent(candidate));
-            }
+        // an accessible inherent method takes precedence over trait
+        // methods (`mod.method.clash`), in every program
+        let inherent = |(id, owner): &(FnId, Option<ImplId>)| {
+            owner.is_none()
+                && sigs.fns[id.0 as usize]
+                    .owner
+                    .is_some_and(|id| sigs.impls[id.0 as usize].interface.is_none())
+        };
+        let visible_inherent = |candidate: &(FnId, Option<ImplId>)| {
+            let sig = &sigs.fns[candidate.0.0 as usize];
+            inherent(candidate)
+                && self.visible(sig.vis, sig.visibility_file)
+                && (associated || sig.receiver.is_some())
+        };
+        if found.iter().any(visible_inherent) {
+            found.retain(visible_inherent);
+        } else if found.iter().any(|candidate| !inherent(candidate)) {
+            found.retain(|candidate| !inherent(candidate));
         }
         match found.as_slice() {
             [] if associated && self.model_member(name).is_some() => Method::Unknown,
