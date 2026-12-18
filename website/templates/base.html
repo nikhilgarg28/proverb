@@ -5,8 +5,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{title}} · Proverb</title>
+<meta name="description" content="{% if template=='home' %}A systems language with proofs. Explore checked contracts, ownership through permissions and native code in Proverb.{% else %}{{title}} · {{tab}} · Proverb, a systems language with proofs.{% endif %}">
 <link rel="icon" href="{{root}}assets/tape-mark.svg">
 <link rel="stylesheet" href="{{root}}assets/site.css">
+<script defer src="{{root}}assets/proverbSearch.js"></script>
+{% if template == "performance" %}<script defer src="{{root}}assets/proverbHistory.js"></script>{% endif %}
 <script defer src="{{root}}assets/site.js"></script>
 </head>
 <body data-root="{{root}}" data-page="{{template}}" data-rev="{{rev}}">
@@ -29,7 +32,7 @@
 </nav></header>
 {% block content %}{% endblock %}
 <footer><div class="wrap spread"><div class="row">{{brand()}} <small>Developer preview</small></div><div class="links">
-<a href="{{root}}install/">Install</a><a href="{{root}}reference/">Reference</a>
+<a href="{{root}}install/">Install</a><a href="{{blob}}LICENSE">MIT license</a><a href="{{root}}reference/">Reference</a>
 <a href="{{repo}}/commit/{{rev}}">{{rev[:8]}} ↗</a></div></div></footer>
 <dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
 <div id="toast" role="status"></div>

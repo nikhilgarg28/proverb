@@ -20,6 +20,27 @@ RUNTIME = "perf/runtime/log.jsonl"
 NAV = ["Tour", "Reference", "Trust", "Performance", "Essays", "Roadmap"]
 
 
+def portable_link(url):
+    """Use actual files for local links so directory indexes need no server."""
+    path, anchor, fragment = url.partition("#")
+    if path.endswith("/") and not urlsplit(path).scheme and not path.startswith("/"):
+        return path + "index.html" + anchor + fragment
+    return url
+
+
+def write_data(out, key, value):
+    # Local documents cannot fetch adjacent JSON in a default browser profile.
+    # Only generated JSON literals go into these external, same-site scripts.
+    script = (
+        "window."
+        + key
+        + " = "
+        + json.dumps(value, separators=(",", ":"), allow_nan=False)
+        + ";\n"
+    )
+    (out / "assets" / (key + ".js")).write_text(script, encoding="utf-8")
+
+
 class Renderer(mistune.HTMLRenderer):
     """Keep links in the reader where possible. Otherwise cite the source revision."""
 
@@ -97,7 +118,7 @@ def build(out, rev, runtime=RUNTIME, history_rev=None):
         if url in pages:
             raise ValueError(f"Duplicate page {url}")
         pages[url] = dict(title=title, tab=tab, template=template, **data)
-        search.append([title, tab, url])
+        search.append([title, tab, portable_link(url or "./")])
 
     def article(path, url, tab):
         doc = document(path)
@@ -109,13 +130,33 @@ def build(out, rev, runtime=RUNTIME, history_rev=None):
     add("tour/", "A promise in the signature", "Tour", "tour")
     add("playground/", "Test a contract", "Playground", "play")
     article("design/TRUST.md", "trust/", "Trust")
-    article("compiler/crates/driver/README.md", "install/cli/", "Reference")
+    guides = [
+        article(path, url, "Reference")
+        for path, url in [
+            ("compiler/crates/driver/README.md", "install/cli/"),
+            ("std/README.md", "reference/std/"),
+            ("jitter/README.md", "reference/jitter/"),
+            ("compiler/crates/package/README.md", "reference/packages/"),
+            ("compiler/crates/erase/README.md", "reference/erasure/"),
+            ("compiler/crates/codegen/README.md", "reference/codegen/"),
+            ("compiler/crates/backend_c/README.md", "reference/c/"),
+            ("compiler/crates/backend_cranelift/README.md", "reference/cranelift/"),
+            ("compiler/crates/backend_llvm/README.md", "reference/llvm/"),
+        ]
+    ]
     add("install/", "Install Proverb", "Reference", "install")
     diagnostics = [
         article(path, f"diagnostics/{Path(path).stem}/", "Reference")
-        for path in files("diagnostics/P*.md")
+        for path in files("diagnostics/[PW][0-9]*.md")
     ]
-    add("reference/", "Reference", "Reference", "reference", diagnostics=diagnostics)
+    add(
+        "reference/",
+        "Reference",
+        "Reference",
+        "reference",
+        diagnostics=diagnostics,
+        guides=guides,
+    )
     for doc in issues + rfcs:
         url = ("issues/" if doc in issues else "rfcs/") + doc["slug"] + "/"
         routes[doc["path"]] = url
@@ -134,7 +175,7 @@ def build(out, rev, runtime=RUNTIME, history_rev=None):
     for ch in chapters_list:
         add(ch["url"], ch["title"], "Reference", "spec", chapter=ch)
     for r in rules.values():
-        search.append([r["num"] + "  " + r["title"], r["id"], r["url"]])
+        search.append([r["num"] + "  " + r["title"], r["id"], portable_link(r["url"])])
 
     runs, compile_runs = measurements(runtime)
     history_url = (
@@ -175,16 +216,26 @@ def build(out, rev, runtime=RUNTIME, history_rev=None):
         rule=rule,
     )
     shutil.copytree(SITE / "assets", out / "assets", dirs_exist_ok=True)
-    (out / "assets/search.json").write_text(json.dumps(search, ensure_ascii=False))
-    (out / "assets/history.json").write_text(
-        json.dumps({"runtime": runs, "compile": compile_runs})
-    )
+    first = ["Home", *NAV, "Playground", "Install"]
+    rank = {
+        portable_link("./" if key == "Home" else key.lower() + "/"): i
+        for i, key in enumerate(first)
+    }
+    search.sort(key=lambda row: rank.get(row[2], len(first)))
+    write_data(out, "proverbSearch", search)
+    write_data(out, "proverbHistory", {"runtime": runs, "compile": compile_runs})
     for url, page in pages.items():
         root = "../" * url.count("/") or "./"
         env.globals["root"] = root
         target = out / url / "index.html"
         target.parent.mkdir(exist_ok=True, parents=True)
-        target.write_text(env.get_template(page["template"] + ".html").render(**page))
+        html = env.get_template(page["template"] + ".html").render(**page)
+        html = re.sub(
+            r'(<a\b[^>]*?\bhref=")([^"]*)"',
+            lambda m: m[1] + portable_link(m[2]) + '"',
+            html,
+        )
+        target.write_text(html, encoding="utf-8")
     (out / ".nojekyll").touch()
     print(
         f"{len(pages)} pages, {len(chapters_list)} chapters, {len(rules)} rules, {len(issues)} issues, "

@@ -13,6 +13,11 @@ from model import SITE, chapters, files, read, sections
 OUT = SITE / "dist"
 
 
+def index(name):
+    data = (OUT / "assets" / f"{name}.js").read_text(encoding="utf-8")
+    return json.loads(data.removeprefix(f"window.{name} = ").removesuffix(";\n"))
+
+
 class Page(HTMLParser):
     def __init__(self, html):
         super().__init__()
@@ -50,9 +55,12 @@ class Website(unittest.TestCase):
             "essays",
             "roadmap",
             "playground",
+            "reference/jitter",
+            "reference/std",
+            "diagnostics/W0001",
         ]:
             self.assertIn(item, pages)
-        for _, _, url in json.loads((OUT / "assets/search.json").read_text()):
+        for _, _, url in index("proverbSearch"):
             pages["."].links.add(url)
         for folder, page in pages.items():
             for url in page.links:
@@ -61,8 +69,12 @@ class Website(unittest.TestCase):
                     self.assertIn(parts.scheme, ("https", "http", "mailto"))
                     continue
                 self.assertFalse(url.startswith("/"), url)
+                self.assertFalse(parts.path.endswith("/"), (folder, url))
                 dest = posixpath.normpath(posixpath.join(folder, parts.path))
                 self.assertFalse(dest.startswith(".."))
+                if posixpath.basename(dest) == "index.html":
+                    dest = posixpath.dirname(dest) or "."
+                    self.assertIn(dest, pages, (folder, url))
                 if dest not in pages:
                     self.assertTrue((OUT / dest).is_file(), (folder, url))
                 elif parts.fragment:
@@ -74,6 +86,21 @@ class Website(unittest.TestCase):
         }
         self.assertTrue(expected)
         self.assertEqual(set.union(*(p.rules for p in pages.values())), expected)
+
+    def test_local_navigation(self):
+        for title, section, url in index("proverbSearch"):
+            path = urlsplit(url).path
+            self.assertTrue(path.endswith("index.html"), (title, url))
+        mobile = {url for _, _, url in index("proverbSearch")[:9]}
+        self.assertIn("performance/index.html", mobile)
+        self.assertIn("roadmap/index.html", mobile)
+        self.assertIn("reference/index.html", mobile)
+        self.assertIn("./index.html", mobile)
+        self.assertIn(
+            'src="../assets/proverbHistory.js"',
+            (OUT / "performance/index.html").read_text(),
+        )
+        self.assertNotIn("fetch(", (OUT / "assets/site.js").read_text())
 
     def test_rule_in_fence(self):
         text = "# Test\n## One\n```\nr[fake.id]\n## fake\n```\nr[real.id]\nA rule."
@@ -90,7 +117,7 @@ class Website(unittest.TestCase):
             chapters([], [], {})
 
     def test_history(self):
-        history = json.loads((OUT / "assets/history.json").read_text())
+        history = index("proverbHistory")
         self.assertTrue(history["runtime"][0]["rows"])
         self.assertTrue(history["compile"][0]["rows"])
         self.assertTrue(
