@@ -522,3 +522,15 @@ Here the edited function passes the changing literal through an identity
 function. The test must return the new value. Watch for a warm revision
 where `elaborated-decl` loses all hits even though the callee and test
 remain unchanged.
+
+To change an immutable scalar without editing its reader, run
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-static --functions 12 --samples 10
+```
+
+Every report must return the new initializer. In a live process inspect
+`erased-instance` for reader reuse across data edits. Add `--fresh` to
+measure the first production and test builds in separate sessions. The
+second target can reuse frozen library roots even with client storage.
+Both images must still link the current initializer.

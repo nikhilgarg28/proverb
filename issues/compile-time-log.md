@@ -693,3 +693,31 @@ predicates. The peak driver high-water mark rose from 160,548 to
 body payload. The small cold Core check used 656,014,867 instructions
 versus 655,823,297. The proof regression requires a typed hit followed
 by rejection after an equation changes.
+
+### M5-11 · Client statics and shared library roots
+
+Compared 5061eef84 using `perf/session.py --edit-static --fresh
+--functions 12 --samples 10` in old, new, new, old order. All 88 reports
+returned the current initializer. Per test target, 559 library roots
+were reused and 18 instances lowered, versus 577 lowered before. First
+report medians rose from 225.00 to 245.02 ms for AOT and from 220.35 to
+246.33 ms for Jitter. Several unrelated stages also slowed down,
+including loading the standard prefix and generic growth checking.
+
+Repeated with the same session harness, alternating binaries on every
+initializer and reversing their order on alternate edits. Each binary
+and mode kept its own KV directory across restarts. All 204 reports
+matched. Excluding the four initial runs gave 50 pairs per mode.
+
+| Paired series medians | Before | After |
+|---|---:|---:|
+| AOT erasure and link, both targets, ms | 9.405 | 9.096 |
+| Jitter erasure and link, both targets, ms | 9.099 | 8.901 |
+| First AOT report, ms | 228.53 | 223.58 |
+| First Jitter report, ms | 225.40 | 217.08 |
+
+The timings disagree on direction. The repeatable result is the saved
+lowering work. In the separate resident run all 20 warm edits returned
+the new value with zero instances lowered. Peak driver memory in the
+paired run was 152,724 and 152,476 KiB. The small cold Core check used
+655,995,663 instructions versus 656,014,867.

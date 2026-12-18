@@ -145,7 +145,10 @@ Independent filling sessions may pass a common `LibraryInstances` to
 local bodies for monomorphic roots of the admitted library. A sibling
 can reuse a body only in the same store lineage, with an unchanged library
 prefix, target, specialization policy, runtime type and implementation
-tables and static storage. Extending the library with function declarations
+tables and library static storage. A target may append its own statics.
+Every named data import of a shared root must resolve within the frozen
+prefix, including strings whose lengths are embedded in the local IR.
+Extending the library with function declarations
 is safe only for bodies whose signature reads all resolved inside the
 library and when no extension defines a bodyless library function.
 Imports, relocation and verification still belong to each linked program.

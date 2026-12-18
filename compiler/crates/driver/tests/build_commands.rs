@@ -7284,6 +7284,14 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert!(events.iter().any(|e| e["code"] == expected), "{events:?}");
         }
         if i == 0 {
+            // The client static is new to both targets. Neither target
+            // should lower unrelated frozen library roots again.
+            let both = counts(stages, "erased-instance");
+            assert_eq!(both.len(), 2);
+            assert!(
+                both.iter().all(|&(hits, work)| hits > 0 && work > 0),
+                "{both:?}"
+            );
             continue;
         }
         assert_eq!(counts(stages, "checked-body"), [(1, 1), (3, 1)]);

@@ -1727,6 +1727,13 @@ fn share_only_frozen_roots_between_sibling_targets() {
     let mut extra = base.statics[0].clone();
     extra.name = "additional".into();
     client.statics.push(extra);
+    assert_eq!(
+        run(&sealed, client.clone(), target, AlwaysSpecialize),
+        (roots, 1)
+    );
+    client.statics[0].init = c::Const::Str {
+        value: "longer string".into(),
+    };
     assert_eq!(run(&sealed, client, target, AlwaysSpecialize).0, 0);
     let (other, independent) = fixture();
     assert_eq!(
@@ -1763,4 +1770,49 @@ fn share_only_frozen_roots_between_sibling_targets() {
     );
     assert_eq!(run(&sealed, p, target, AlwaysSpecialize).0, 0);
     assert_eq!(run(&sealed, base, target, AlwaysSpecialize), (roots, 0));
+}
+
+#[test]
+fn a_client_supplied_string_length_never_enters_shared_library_ir() {
+    use proverb_erase::chapter13::{
+        LibraryInstances, LiveSession, Specialization::AlwaysSpecialize, erase_with,
+    };
+    use proverb_target::Target;
+    use std::sync::Arc;
+    let mut st = c::new_store();
+    let fixture: Fixture = read(
+        &mut st,
+        &corpus().join("statics-a-string-literal-s-static-held-shared.accept.json"),
+    );
+    let mut program = fixture.whole(&mut st, c::prelude());
+    program.freeze();
+    Checked13::new(&mut st, &program).unwrap();
+    // Manufacture a partial prefix to exercise the publication guard.
+    // LibraryKernel admits logic only. Both complete clients below must
+    // independently pass Core, without using the prefix for proof checking.
+    let mut prefix = program.clone();
+    prefix.statics = Default::default();
+    let kernel = Arc::new(c::kernel::LibraryKernel::admit(&mut st, &prefix).unwrap());
+    let sealed = Arc::new(st);
+    let target = Target::LITTLE_64;
+    let cache = LibraryInstances::new(kernel, target, AlwaysSpecialize);
+    for (i, text) in ["short", "a much longer string"].into_iter().enumerate() {
+        let mut st = Store::over_sealed(sealed.clone());
+        let mut p = program.clone();
+        p.statics[0].init = c::Const::Str { value: text.into() };
+        let mut session = LiveSession::with_search(NoFacts, None);
+        let rev = session
+            .check_and_fill(&mut st, &mut p, 2)
+            .unwrap()
+            .erase_with_library(target, AlwaysSpecialize, 2, Some(&cache))
+            .unwrap();
+        assert_eq!(
+            **rev.ir(),
+            erase_with(rev.checked(), target, AlwaysSpecialize, 1).unwrap()
+        );
+        if i == 1 {
+            assert!(rev.retained_instances > 0);
+            assert_eq!(rev.lowered_instances, 1);
+        }
+    }
 }

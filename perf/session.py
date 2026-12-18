@@ -60,6 +60,15 @@ def edits(args):
     before, after = "identity(" * args.call_depth, ")" * args.call_depth
     prefix = "".join(f"fn unused_{i}() -> u32 {{ {before}{i}u32{after} }}\n"
                      for i in range(extras))
+    if args.edit_static:
+        for i in range(args.samples + 1):
+            value = 10000 + i
+            source = (prefix + f"static DATA: u32 = {value}u32;\n"
+                      "fn leaf() -> u32 { DATA }\n"
+                      "fn caller() -> u32 { leaf() }\n"
+                      "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
+            yield source, value, None
+        return
     if args.edit_generic_edge:
         # A previous root already requested this exact specialization.
         prefix += ("fn identity<T>(x:T) -> T { x }\n"
@@ -105,6 +114,8 @@ def measure(args, root, jitter):
             row = request(process, 1 if args.fresh else i+1, start, value, jitter)
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
+            if args.edit_static:
+                row["edit_static"] = True
             if args.edit_generic_edge:
                 row["edit_generic_edge"] = True
             if args.edit_caller:
@@ -138,6 +149,8 @@ def main():
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--edit-predicates", action="store_true",
                           help="alternate first and last predicate edits with a fixed test")
+    workload.add_argument("--edit-static", action="store_true",
+                          help="change a static initializer read through an unchanged caller")
     workload.add_argument("--edit-generic-edge", action="store_true",
                           help="add and remove a call to an already requested specialization")
     workload.add_argument("--edit-caller", action="store_true",

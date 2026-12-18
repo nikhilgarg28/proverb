@@ -45,8 +45,9 @@ impl LibraryInstances {
 
     /// Lookup, normalization, classes and dispatch may depend on the
     /// complete set of runtime types and implementations. For now allow
-    /// only extensions that preserve these tables and all static storage.
-    fn prefix(&self, cx: &Cx<'_>, policy: Specialization) -> Option<usize> {
+    /// only extensions that preserve these tables. Static names are local
+    /// imports and can be checked individually at publication.
+    fn prefix(&self, cx: &Cx<'_>, policy: Specialization) -> Option<&c::Program> {
         if cx.target != self.target || policy != self.policy {
             return None;
         }
@@ -57,14 +58,20 @@ impl LibraryInstances {
             && p.enums.len() == base.enums.len()
             && p.traits.len() == base.traits.len()
             && p.impls.len() == base.impls.len()
-            && p.statics.len() == base.statics.len()
             // No new definition of a previously bodyless library function.
             && p.bodies.iter().skip(base.bodies.len()).all(|(n,_)| cx.fn_ids[n.as_str()] >= count))
-        .then_some(count)
+        .then_some(base)
     }
 
-    fn publish(&self, cx: &Cx<'_>, count: usize, slots: &[Slot]) {
+    fn publish(&self, cx: &Cx<'_>, base: &c::Program, slots: &[Slot]) {
         self.roots.get_or_init(|| {
+            let count = base.fns.len();
+            // Every successful static read registers a named relocation,
+            // including string slices that embed the initializer length.
+            let local_data = |data: &super::body::Data| match data {
+                super::body::Data::Static(name) => base.statics.iter().any(|d| d.name == *name),
+                super::body::Data::Table(_) => true,
+            };
             slots
                 .iter()
                 .filter_map(|slot| {
@@ -78,6 +85,7 @@ impl LibraryInstances {
                             .reads
                             .iter()
                             .any(|id| id.is_none_or(|id| id >= count))
+                        || !e.body.slots.data.iter().all(local_data)
                         || Instance::root(name, &cx.p.fns[i].1)? != e.input
                     {
                         return None;
@@ -592,8 +600,8 @@ impl<'p> PendingRevision<'_, 'p> {
                 slots.push(Slot { entry, relocations });
             },
         )?;
-        if let Some((cache, count)) = shared {
-            cache.publish(cx, count, &slots);
+        if let Some((cache, base)) = shared {
+            cache.publish(cx, base, &slots);
         }
         let ir = Arc::new(ir);
         let linked_instances = slots.len();
