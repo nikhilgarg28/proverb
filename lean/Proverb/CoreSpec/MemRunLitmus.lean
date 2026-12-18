@@ -46,11 +46,12 @@ def memSig (op : MemOp) : Sg :=
     { typeParams := [{ name := "T" }, { name := "P" }]
       params := [("p", .val, ptr), ("c", .mut, .param "P")], ret := .places [(true, T)]
       intrinsic := some (.mem .viaMut) }
+  | .sizeOf | .alignOf => one [] (.owned usize)
 
 def memFns : List (String × Sg) :=
   [("load", memSig .load), ("take", memSig .take), ("store", memSig .store), ("copy", memSig .copy),
    ("move", memSig .move), ("write_bytes", memSig .writeBytes), ("via", memSig .via),
-   ("via_mut", memSig .viaMut)]
+   ("via_mut", memSig .viaMut), ("size_of", memSig .sizeOf), ("align_of", memSig .alignOf)]
 
 /-- `aligned_alloc(align: usize, size: usize) -> Ptr<E>` and
 `free(p: Ptr<E>)` from the C library, at the element type `E` the program
@@ -88,19 +89,34 @@ def peekBody : S :=
   .var "r" T <| .assign (loc "r") (.use (.copy (loc "h"))) <|
   .release "h" [] <| .ret (.copy (loc "r")) []
 
+/-- `fn layout<T>() -> usize { size_of::<T>() + 100 * align_of::<T>() }`:
+the layout queries at a type parameter. -/
+def layoutSig : Sg :=
+  { typeParams := [{ name := "T", maybeLinear := true }], params := [], ret := .owned usize }
+def layoutBody : S :=
+  .var "s" usize <| .assign (loc "s") (call "size_of" [T] []) <|
+  .var "a" usize <| .assign (loc "a") (call "align_of" [T] []) <|
+  .var "h" usize <| .assign (loc "h") (call "mulSize" [] [.val (.copy (loc "a")), .val (un 100)]) <|
+  .var "r" usize <| .assign (loc "r") (call "addSize" [] [.val (.copy (loc "s")), .val (.copy (loc "h"))]) <|
+  .ret (.copy (loc "r")) []
+
+def sizeOp (op : ArithOp) : Sg :=
+  { params := [("a0", .val, usize), ("a1", .val, usize)], ret := .owned usize, intrinsic := some (.arith op .wrapping) }
+
 def add64Sig : Sg :=
   { params := [("a0", .val, .int 64 false false), ("a1", .val, .int 64 false false)]
     ret := .owned (.int 64 false false), intrinsic := some (.arith .add .wrapping) }
 
 def genericFns : List (String × Sg × S) :=
-  [("swap_in", swapInSig, swapInBody), ("dup", dupSig, dupBody), ("peek", peekSig, peekBody)]
+  [("swap_in", swapInSig, swapInBody), ("dup", dupSig, dupBody), ("peek", peekSig, peekBody),
+   ("layout", layoutSig, layoutBody)]
 
 /-- A program over blocks of `E` whose `main` returns `R` and runs `body`. -/
 def program (P : Program) (E R : Ty) (body : S) : Program :=
   let P := GenericRunLitmus.withGenerics P
   { P with
     fns := P.fns.filter (fun (n, _) => !(memFns.any (·.1 == n)) && n != "aligned_alloc" && n != "free")
-      ++ memFns ++ envFns E ++ [("add64", add64Sig)] ++ genericFns.map (fun (n, g, _) => (n, g))
+      ++ memFns ++ envFns E ++ [("add64", add64Sig), ("addSize", sizeOp .add), ("mulSize", sizeOp .mul)] ++ genericFns.map (fun (n, g, _) => (n, g))
       ++ [("main", { params := [], ret := .owned R })]
     bodies := P.bodies ++ genericFns.map (fun (n, _, b) => (n, b)) ++ [("main", body)] }
 
@@ -124,7 +140,38 @@ def p_ (x : String) : Arg KTm KTy := .val (.copy (loc x))
 /-- `struct GPair<u64>` holds two `u64`s: 16 bytes, aligned to 8. -/
 def pairU64 : Ty := gpair u64
 
+/-- `size_of::<t>() + 100 * align_of::<t>()` for each of `ts`, at the
+concrete type (`concrete`) or through the generic `layout`, summed with
+weights `1, 1000, 1000000, ...` so each type's part reads apart. -/
+def layouts (concrete : Bool) (ts : List Ty) : S :=
+  let one (i : Nat) (t : Ty) (rest : S) : S :=
+    let x := s!"l{i}"
+    if concrete then
+      .var s!"s{i}" usize <| .assign (loc s!"s{i}") (call "size_of" [t] []) <|
+      .var s!"a{i}" usize <| .assign (loc s!"a{i}") (call "align_of" [t] []) <|
+      .var s!"h{i}" usize <| .assign (loc s!"h{i}") (call "mulSize" [] [.val (.copy (loc s!"a{i}")), .val (un 100)]) <|
+      .var x usize <| .assign (loc x) (call "addSize" [] [.val (.copy (loc s!"s{i}")), .val (.copy (loc s!"h{i}"))]) rest
+    else
+      .var x usize <| .assign (loc x) (call "layout" [t] []) rest
+  let rec go (i : Nat) : List Ty → S
+    | [] =>
+      let sum := (List.range ts.length).foldr (fun j (acc : S → S) => fun k =>
+        .var s!"w{j}" usize <| .assign (loc s!"w{j}") (call "mulSize" [] [.val (.copy (loc s!"l{j}")), .val (un (1000 ^ j))]) <|
+        .var s!"t{j}" usize <| .assign (loc s!"t{j}")
+          (call "addSize" [] [.val (.copy (loc s!"w{j}")), .val (if j == 0 then un 0 else .copy (loc s!"t{j-1}"))]) <|
+        acc k) id
+      sum (.ret (.copy (loc s!"t{ts.length - 1}")) [])
+    | t :: rest => one i t (go (i + 1) rest)
+  go 0 ts
+
+def scalars : List Ty := [u8, u64, .bool]
+def composites : List Ty := [unit, pairU64, gopt u32]
+
 def cases : List (String × Ty × Ty × S) := [
+  ("the layouts of scalars", u32, usize, layouts true scalars),
+  ("the layouts of composite types", u32, usize, layouts true composites),
+  ("the layouts of scalars at a type parameter", u32, usize, layouts false scalars),
+  ("the layouts of composite types at a type parameter", u32, usize, layouts false composites),
   ("a value stored and loaded back", u32, u32,
     alloc "p" u32 4 4 <|
     op "s" "store" u32 [p_ "p", .val (int 7 32 false)] <|

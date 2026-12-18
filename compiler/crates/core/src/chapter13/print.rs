@@ -1018,6 +1018,8 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::WriteBytes => "write_bytes",
             MemOp::Via => "via",
             MemOp::ViaMut => "via_mut",
+            MemOp::SizeOf => "size_of",
+            MemOp::AlignOf => "align_of",
         }
         .into(),
     }

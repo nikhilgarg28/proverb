@@ -672,7 +672,18 @@ impl Fx<'_, '_> {
         let [t] = types else {
             return Err(unsupported("a memory operation without its type"));
         };
-        let (size, _) = self.witness(t)?;
+        let (size, align) = self.witness(t)?;
+        // A layout query's result is a concrete `usize`, read from the record.
+        if matches!(op, c::MemOp::SizeOf | c::MemOp::AlignOf) {
+            if dest.is_some() {
+                return Err(unsupported("a layout query into a generic place"));
+            }
+            return Ok(Value::Use(if op == c::MemOp::SizeOf {
+                size
+            } else {
+                align
+            }));
+        }
         let usize = Ty::Int {
             width: self.cx.target.pointer_width.bits(),
             signed: false,
