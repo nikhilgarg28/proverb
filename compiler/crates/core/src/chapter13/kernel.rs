@@ -1134,9 +1134,12 @@ fn extend_definitions(
     admitted.map(|()| env)
 }
 
-#[derive(Default)]
+/// Positions follow Program.sigs. Only the initial ordinary segment
+/// accepts separate bodies and participates in signature read tracking.
+pub(super) type Callables<'p> = crate::intern::FxMap<&'p str, (usize, &'p super::FnSig)>;
+
 struct Declarations<'p> {
-    functions: crate::intern::FxMap<&'p str, (usize, &'p super::FnSig)>,
+    functions: Callables<'p>,
     immutable: crate::intern::FxMap<&'p str, usize>,
 }
 
@@ -2302,32 +2305,39 @@ impl<'p> Kernel<'p> {
         program: &'p Program,
         library: Option<&LibraryKernel>,
         retained: Option<(&CheckedLogicEnv, usize)>,
+        functions: Callables<'p>,
     ) -> Kernel<'p> {
-        if let Some((logic, count)) = retained {
-            return Self::from_admission(
-                program,
-                extend_definitions(st, program, logic.fork_prefix(count), count),
-            );
-        }
-        let env = match library {
-            Some(l) => l.extended(st, program),
-            None => admit(st, program),
+        let env = match (retained, library) {
+            (Some((logic, count)), _) => {
+                extend_definitions(st, program, logic.fork_prefix(count), count)
+            }
+            (None, Some(l)) => l.extended(st, program),
+            (None, None) => admit(st, program),
         };
-        Self::from_admission(program, env)
+        Self::with_functions(program, env, functions)
     }
 
     fn from_admission(
         program: &'p Program,
         env: Result<CheckedLogicEnv, Unadmitted>,
     ) -> Kernel<'p> {
-        let mut declarations = Declarations::default();
+        let mut functions = Callables::default();
         for (index, (name, sig)) in program.fns.iter().chain(&program.trusted).enumerate() {
             // Preserve first-match behavior during provisional search.
-            declarations
-                .functions
-                .entry(name.as_str())
-                .or_insert((index, sig));
+            functions.entry(name.as_str()).or_insert((index, sig));
         }
+        Self::with_functions(program, env, functions)
+    }
+
+    fn with_functions(
+        program: &'p Program,
+        env: Result<CheckedLogicEnv, Unadmitted>,
+        functions: Callables<'p>,
+    ) -> Kernel<'p> {
+        let mut declarations = Declarations {
+            functions,
+            immutable: Default::default(),
+        };
         for (i, item) in program.statics.iter().enumerate() {
             if !item.mutable {
                 declarations.immutable.entry(&item.name).or_insert(i);

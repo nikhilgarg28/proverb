@@ -7495,9 +7495,7 @@ struct Body<'a> {
 
 struct BodyIndex<'a> {
     jobs: Vec<Body<'a>>,
-    /// The same generated signatures participate in the callable namespace,
-    /// held-row validation and trait-value admission.
-    records: Vec<(String, FnSig)>,
+    functions: super::kernel::Callables<'a>,
     /// One bit per ordinary signature, in declaration order.
     defined: Vec<bool>,
 }
@@ -7506,30 +7504,23 @@ fn function_bodies<'a>(
     st: &mut Store,
     p: &'a Program,
     base: Option<&Program>,
+    records: &'a [(String, FnSig)],
 ) -> Chk<BodyIndex<'a>> {
-    need!(
-        matches!(p.pointer_width, None | Some(32 | 64)),
-        Rule::SyntaxDecls,
-        "unsupported pointer width"
-    );
-    let records: Vec<_> = p
-        .records
-        .iter()
-        .flat_map(|r| super::kernel::record_fns(st, r))
-        .collect();
     // Only ordinary declarations admit a separately supplied body.
     // All four sources share one namespace. Preserve diagnostic order
     // even for programs with both duplicates and malformed signatures.
-    let mut names = crate::intern::FxMap::default();
-    for (name, slot) in p
+    let mut functions = super::kernel::Callables::default();
+    functions.reserve(p.fns.len() + p.trusted.len() + records.len() + p.erased_fns.len());
+    for (index, (name, sig)) in p
         .fns
         .iter()
+        .chain(&p.trusted)
+        .chain(records)
+        .map(|(name, sig)| (name, sig))
+        .chain(p.erased_fns.iter().map(|(name, (sig, _))| (name, sig)))
         .enumerate()
-        .map(|(i, (name, _))| (name, Some(i)))
-        .chain(p.trusted.iter().chain(&records).map(|e| (&e.0, None)))
-        .chain(p.erased_fns.iter().map(|e| (&e.0, None)))
     {
-        if names.insert(name, slot).is_some() {
+        if functions.insert(name.as_str(), (index, sig)).is_some() {
             return Err(
                 CoreError::new(Rule::SyntaxFunctions, "duplicate function signature").in_decl(name),
             );
@@ -7539,7 +7530,7 @@ fn function_bodies<'a>(
         .fns
         .iter()
         .chain(&p.trusted)
-        .chain(&records)
+        .chain(records)
         .chain(p.traits.iter().flat_map(|t| &t.members))
         .map(|(n, sig)| (n, sig))
         .chain(p.erased_fns.iter().map(|(n, (sig, _))| (n, sig)))
@@ -7579,7 +7570,10 @@ fn function_bodies<'a>(
         });
     }
     for (i, (name, body)) in p.bodies.iter().enumerate() {
-        let Some(&Some(slot)) = names.get(name) else {
+        let Some(&(slot, sig)) = functions
+            .get(name.as_str())
+            .filter(|(i, _)| *i < p.fns.len())
+        else {
             return Err(
                 CoreError::new(Rule::SyntaxFunctions, "a body with no signature").in_decl(name),
             );
@@ -7589,7 +7583,6 @@ fn function_bodies<'a>(
                 CoreError::new(Rule::SyntaxFunctions, "duplicate function body").in_decl(name),
             );
         }
-        let sig = &p.fns[slot].1;
         bodies.push(Body {
             signature: Some(slot),
             slot: Slot::Ordinary(i),
@@ -7601,7 +7594,7 @@ fn function_bodies<'a>(
     }
     Ok(BodyIndex {
         jobs: bodies,
-        records,
+        functions,
         defined,
     })
 }
@@ -8151,15 +8144,26 @@ fn check_program_bodies(
             )
         })?),
     };
+    need!(
+        matches!(p.pointer_width, None | Some(32 | 64)),
+        Rule::SyntaxDecls,
+        "unsupported pointer width"
+    );
+    let records: Vec<_> = p
+        .records
+        .iter()
+        .flat_map(|r| super::kernel::record_fns(st, r))
+        .collect();
     let BodyIndex {
         jobs: mut bodies,
-        records,
+        functions,
         defined,
-    } = function_bodies(st, p, base)?;
+    } = function_bodies(st, p, base, &records)?;
     // Check tuple proof positions and introduce trait value constants
     // before attempting to reuse an admission.
     let p = &*super::any::prepare_types(st, p, &records)?;
-    drop(records);
+    // prepare_types may extend logic and permissions. It preserves all
+    // callable signatures, including the borrowed generated record rows.
     // Match only after generating the trait-value declarations: a
     // body edit can change that set without changing a written signature.
     let old = session
@@ -8181,7 +8185,7 @@ fn check_program_bodies(
     let retained = old
         .filter(|_| admission_reused || definition_prefix > pinned)
         .map(|old| (&old.admission, definition_prefix));
-    let k = Kernel::new_over(st, p, library, retained);
+    let k = Kernel::new_over(st, p, library, retained, functions);
     if let Some(e) = k.admission_error() {
         let mut error = CoreError::new(Rule::SyntaxDecls, e.why).in_decl(&e.decl);
         if let Some(binding) = e.binding {

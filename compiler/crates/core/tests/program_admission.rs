@@ -46,6 +46,26 @@ fn declaration_order_cannot_choose_the_signature_or_body() {
 }
 
 #[test]
+fn only_ordinary_signatures_accept_separately_supplied_bodies() {
+    let mut p = cycle();
+    p["trusted"] = json!([p["fns"][0]]);
+    rejected(p.clone(), "duplicate function signature");
+    p["fns"].as_array_mut().unwrap().remove(0);
+    rejected(p, "a body with no signature");
+
+    let mut p = cycle();
+    p["records"] = json!([{"name":"R","linear":true,"indices":[],"values":[],"fields":[]}]);
+    p["bodies"][0][0] = json!("R::open");
+    rejected(p.clone(), "a body with no signature");
+    p["fns"][0][0] = json!("R::new");
+    rejected(p, "duplicate function signature");
+
+    let mut p = cycle();
+    p["bodies"][0][0] = p["erasedFns"][0][0].clone();
+    rejected(p, "a body with no signature");
+}
+
+#[test]
 fn erased_cycles_do_not_depend_on_body_storage() {
     let mut p = cycle();
     rejected(p.clone(), "fn.erase.body");

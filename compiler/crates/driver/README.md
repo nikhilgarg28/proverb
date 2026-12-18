@@ -523,6 +523,14 @@ ordered reducer. They count as elaboration misses. Live targets stream
 exports even without launch requests. Only launch requests activate
 priority scheduling.
 
+Core indexes callable signatures once per check. It rejects duplicate
+names across ordinary, trusted, generated record and erased functions
+before matching bodies. The kernel workers share that index. Ordinary
+signature reads use declaration positions within the current namespace.
+Every other source must still match in full for body reuse. Provisional
+lookup during elaboration precedes namespace validation and keeps its
+first-match behavior.
+
 For test targets, `runtime-bridge-index` reports reuse of the slots of
 generated report functions. A local patch must preserve all linked names
 and the ordered test mapping. An unrelated rename could introduce a second
