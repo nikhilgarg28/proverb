@@ -143,7 +143,13 @@ impl RVal {
                 fields.iter_mut().for_each(|o| o.map(m));
                 terms(logical, m);
             }
-            RVal::Tuple { elems } => elems.iter_mut().for_each(|o| o.map(m)),
+            RVal::Tuple { elems, ty, logical } => {
+                elems.iter_mut().for_each(|o| o.map(m));
+                if let Some(t) = ty {
+                    m.ty(t);
+                }
+                terms(logical, m);
+            }
             RVal::Array { elem, elems } => {
                 m.ty(elem);
                 elems.iter_mut().for_each(|o| o.map(m))

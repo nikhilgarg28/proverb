@@ -585,8 +585,8 @@ pub fn rval(st: &Store, r: &RVal) -> String {
                 logical.iter().map(|x| term(st, x)).collect()
             )
         ),
-        RVal::Tuple { elems } if elems.len() == 1 => format!("({},)", operand(st, &elems[0])),
-        RVal::Tuple { elems } => format!("({})", commas(elems.iter().map(|x| operand(st, x)))),
+        RVal::Tuple { elems, .. } if elems.len() == 1 => format!("({},)", operand(st, &elems[0])),
+        RVal::Tuple { elems, .. } => format!("({})", commas(elems.iter().map(|x| operand(st, x)))),
         RVal::Array { elem, elems } => {
             format!(
                 "array<{}>[{}]",

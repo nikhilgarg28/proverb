@@ -125,7 +125,7 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
         )),
         RVal::Struct { fields, .. } => no_static(fields.iter().all(|e| operand_ok(&e.1))),
         RVal::Variant { fields: os, .. }
-        | RVal::Tuple { elems: os }
+        | RVal::Tuple { elems: os, .. }
         | RVal::Array { elems: os, .. } => no_static(os.iter().all(operand_ok)),
         RVal::Repeated { o, .. } => no_static(operand_ok(o)),
         RVal::Len { p } => no_static(place_ok(p)),

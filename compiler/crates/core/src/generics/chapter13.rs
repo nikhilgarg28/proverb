@@ -206,7 +206,7 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
                         }
                     }
                     RVal::Struct { fields, .. } => fields.iter().for_each(|(_, o)| address(o)),
-                    RVal::Tuple { elems }
+                    RVal::Tuple { elems, .. }
                     | RVal::Array { elems, .. }
                     | RVal::Variant { fields: elems, .. } => elems.iter().for_each(address),
                     RVal::Term { .. } | RVal::Len { .. } => {}

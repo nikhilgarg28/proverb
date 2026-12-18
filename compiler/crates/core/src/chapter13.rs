@@ -524,8 +524,15 @@ pub enum RVal {
         fields: Vec<Operand>,
         logical: Vec<Tm>,
     },
+    /// A tuple literal. A dependent tuple (RFC 0081) gives its type, whose
+    /// element i may name elements 0..i positionally, and the terms of its
+    /// logical elements in order; `elems` are then its runtime elements.
     Tuple {
         elems: Vec<Operand>,
+        #[serde(default, skip_serializing_if = "terms::omit_none")]
+        ty: Option<Ty>,
+        #[serde(default, skip_serializing_if = "terms::omit_empty")]
+        logical: Vec<Tm>,
     },
     Array {
         elem: Ty,
