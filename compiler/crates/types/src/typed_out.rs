@@ -430,6 +430,9 @@ struct Emit<'a> {
     /// the declarations of a struct's fields, for the `FieldParam`
     /// indices of its field types
     field_params: Vec<u32>,
+    /// the declarations of a function's named results, for the
+    /// `ResultParam` indices of its result type
+    result_params: Vec<u32>,
     file: FileId,
     text: &'a str,
     view: View<'a>,
@@ -559,6 +562,7 @@ impl<'a> Emit<'a> {
             generics,
             value_params: Vec::new(),
             field_params: Vec::new(),
+            result_params: Vec::new(),
             file,
             text: &resolved.world.file(file).text,
             view: View {
@@ -720,6 +724,11 @@ impl<'a> Emit<'a> {
                 .field_params
                 .get(i as usize)
                 .ok_or_else(|| Unsupported::new(at.index(), "a field index out of place"))?,
+            // a named result before this one, in the function's result
+            Kind::ResultParam(i) => *self
+                .result_params
+                .get(i as usize)
+                .ok_or_else(|| Unsupported::new(at.index(), "a result index out of place"))?,
             // a parameter of the function, in its signature
             Kind::ValueParam(i) => *self
                 .value_params
@@ -739,6 +748,35 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// The index of another part of the same call's result
+    /// (`types.tuple.dependent`): not a term here, so a hole of the index's
+    /// type, read with the type's earlier arguments `full`.
+    fn result_part_hole(
+        &mut self,
+        at: Node<'_>,
+        item: ItemId,
+        i: usize,
+        full: &[t::TyId],
+    ) -> R<t::TermId> {
+        let lty = self
+            .sigs
+            .adts
+            .get(&item)
+            .and_then(|a| a.logical_tys.get(i).copied().flatten());
+        let Some(lty) = lty else {
+            return unsupported(at, "a result part of an index without a type");
+        };
+        let ty = self.ty_in(at, lty, Some(full))?;
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(t::Expr {
+            node: t::NodeId(at.index()),
+            ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Hole,
+        });
+        Ok(id)
+    }
+
     fn ty_in(&mut self, at: Node<'_>, ty: Ty, args: Option<&[t::TyId]>) -> R<t::TyId> {
         let out = match self.view.kind(ty) {
             Kind::Int(i) => t::Ty::Int(int_ty(i)),
@@ -751,6 +789,9 @@ impl<'a> Emit<'a> {
             Kind::LogicInt => t::Ty::IntLogic,
             Kind::Prop => t::Ty::Prop,
             Kind::Numeral(_) | Kind::ValueParam(_) | Kind::FieldParam(_) | Kind::LocalTerm(_) => {
+                return unsupported(at, "a logical value where a type is expected");
+            }
+            Kind::ResultParam(_) => {
                 return unsupported(at, "a logical value where a type is expected");
             }
             Kind::Proof => {
@@ -812,15 +853,32 @@ impl<'a> Emit<'a> {
                     _ => vec![false; parts.len()],
                 };
                 let (mut types, mut indices) = (Vec::new(), Vec::new());
-                for (part, opaque) in parts.into_iter().zip(opaque) {
+                let mut full = Vec::with_capacity(parts.len());
+                for (&part, &opaque) in parts.iter().zip(&opaque) {
                     if opaque {
-                        if args.is_some() {
-                            return unsupported(at, "an index argument of a signature's type");
-                        }
-                        indices.push(self.index_arg(at, part)?);
+                        full.push(self.intern(t::Ty::Tuple(Vec::new())));
                     } else {
-                        types.push(self.ty_in(at, part, args)?);
+                        let ty = self.ty_in(at, part, args)?;
+                        types.push(ty);
+                        full.push(ty);
                     }
+                }
+                for (i, (part, opaque)) in parts.into_iter().zip(opaque).enumerate() {
+                    if !opaque {
+                        continue;
+                    }
+                    if args.is_some() {
+                        return unsupported(at, "an index argument of a signature's type");
+                    }
+                    // another part of the same call's result
+                    // (`types.tuple.dependent`): not a term here
+                    if let Kind::ResultParam(r) = self.view.kind(part)
+                        && self.result_params.get(r as usize).is_none()
+                    {
+                        indices.push(self.result_part_hole(at, item, i, &full)?);
+                        continue;
+                    }
+                    indices.push(self.index_arg(at, part)?);
                 }
                 t::Ty::Adt {
                     path: self.path(item_path(self.resolved, item)),
@@ -1102,7 +1160,11 @@ impl<'a> Emit<'a> {
         // the logical parameters, `<p: Prop>`, `<k: Lifetime>`: locals at
         // their types, which the signature's types and terms name
         let mut generic = Vec::new();
-        for (g, lt) in f.generics.iter().zip(&f.logical_tys) {
+        let free = self.free_generics(f);
+        for (i, (g, lt)) in f.generics.iter().zip(&f.logical_tys).enumerate() {
+            if free.contains(&i) {
+                continue;
+            }
             // A length is universally quantified in the contract. Keep
             // its binder separate from type parameters and runtime locals.
             if g.kind == GenericKind::Const {
@@ -1394,6 +1456,7 @@ impl<'a> Emit<'a> {
         // a binder of the result's types, not a part of the result
         let mut logical = Vec::new();
         params.retain(|(name, _)| !f.logical_results.iter().any(|g| g.decl == name.index()));
+        self.result_params = params.iter().map(|(name, _)| name.index()).collect();
         for g in &f.logical_results {
             let Some(item) = g.opaque_index else {
                 return unsupported(decl, "a logical result that is not an index");
@@ -1409,6 +1472,7 @@ impl<'a> Emit<'a> {
         if let [(name, w)] = params[..] {
             let ty = part(self, decl, w, ret)?;
             let local = self.declare(name, name.text(self.text), ty, false);
+            self.result_params.clear();
             return Ok(Results {
                 logical,
                 ret: ty,
@@ -1424,12 +1488,45 @@ impl<'a> Emit<'a> {
                 return unsupported(named, "a result with names for parts it does not have");
             }
         };
+        // the parts a later part names as a logical type argument come
+        // first, and are logical results, bound before the rest
+        // (`types.tuple.dependent`, `core.check.logical-results`)
+        let named = |view: &View<'_>, r: usize| {
+            parts[r + 1..]
+                .iter()
+                .any(|&t| mentions_result(view, t, r as u32))
+        };
+        let leading = (0..parts.len())
+            .take_while(|&r| named(&self.view, r))
+            .count();
+        if let Some(r) = (leading..parts.len()).find(|&r| named(&self.view, r)) {
+            return unsupported(
+                params[r].0,
+                "a result part a later one names, after a part it does not",
+            );
+        }
         let mut tys = Vec::new();
         let mut locals = Vec::new();
-        for ((name, w), ty) in params.into_iter().zip(parts) {
+        for (r, ((name, w), ty)) in params.into_iter().zip(parts).enumerate() {
             let ty = part(self, decl, w, ty)?;
+            let local = self.declare(name, name.text(self.text), ty, false);
+            // a logical result's type is logical, which elaboration checks
+            if r < leading {
+                logical.push(local);
+                continue;
+            }
             tys.push(ty);
-            locals.push(self.declare(name, name.text(self.text), ty, false));
+            locals.push(local);
+        }
+        // in the body, a `ResultParam` is a part of a call's result
+        self.result_params.clear();
+        if leading > 0 && locals.len() == 1 {
+            return Ok(Results {
+                logical,
+                ret: tys[0],
+                result: Some(locals[0]),
+                parts: Vec::new(),
+            });
         }
         Ok(Results {
             logical,
@@ -1769,8 +1866,9 @@ impl<'a> Emit<'a> {
             }
         }
         let mut logical = Vec::new();
+        let free = self.free_generics(sig);
         for (i, g) in sig.generics.iter().enumerate() {
-            if g.kind != GenericKind::Logical {
+            if g.kind != GenericKind::Logical || free.contains(&i) {
                 continue;
             }
             // an opaque index: the parameter in scope the call's types fix
@@ -2796,6 +2894,49 @@ impl<'a> Emit<'a> {
     }
 
     /// What resolution found the name at this token to be.
+    /// The logical generics of `f`'s `impl` that its signature never
+    /// names, as `prior` and `old` for `Deed::create` in `impl<C, prior,
+    /// old> Deed<C, prior, old>`: no parameter of `f`, since no call could
+    /// give them (`types.param.index`).
+    fn free_generics(&self, f: &FnSig) -> Vec<usize> {
+        let inherited = &f.generics[..f.inherited_generics.min(f.generics.len())];
+        if !inherited.iter().any(|g| g.kind == GenericKind::Logical) {
+            return Vec::new();
+        }
+        let file = self.resolved.world.file(f.file);
+        let decl = file.parsed.tree.node(f.node);
+        let uses = &self.resolved.files[f.file.0 as usize].uses;
+        // every name the signature uses, the body left out
+        let body = decl.child(K::Block);
+        let in_signature = |at: u32| {
+            at >= decl.index()
+                && at < decl.end_index()
+                && body.is_none_or(|b| at < b.index() || at >= b.end_index())
+        };
+        // `Self` or a receiver names every generic of the `impl`'s type
+        if f.receiver.is_some()
+            || (decl.index()..decl.end_index())
+                .filter(|&at| in_signature(at))
+                .any(|at| file.parsed.tree.node(at).kind() == K::SelfUpper)
+        {
+            return Vec::new();
+        }
+        let named: Vec<u32> = uses
+            .iter()
+            .filter(|u| in_signature(u.at))
+            .filter_map(|u| match u.def {
+                Def::Local(l) => Some(l.decl),
+                _ => None,
+            })
+            .collect();
+        inherited
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.kind == GenericKind::Logical && !named.contains(&g.decl))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
     fn def_at(&self, tok: Node<'_>) -> Option<Def> {
         let uses = &self.resolved.files[self.file.0 as usize].uses;
         uses.binary_search_by_key(&tok.index(), |u| u.at)
@@ -6194,6 +6335,18 @@ fn returned(n: Node<'_>, places: bool, out: &mut HashSet<u32>) {
 /// A function's results as typed trees declare them: its logical results
 /// (`-> (key: Lifetime, ..)`), the run-time result type, and the named
 /// result or its named parts.
+/// Whether `t` names the named result `r` as a logical type argument.
+fn mentions_result(view: &View<'_>, t: Ty, r: u32) -> bool {
+    match view.kind(t) {
+        Kind::ResultParam(i) => i == r,
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+            view.list(l).iter().any(|&t| mentions_result(view, t, r))
+        }
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => mentions_result(view, e, r),
+        _ => false,
+    }
+}
+
 struct Results {
     logical: Vec<t::LocalId>,
     ret: t::TyId,
