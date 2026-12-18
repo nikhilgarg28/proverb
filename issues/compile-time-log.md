@@ -293,3 +293,28 @@ one new body, retained 140, reused eight native plans and objects, and
 made one of each. AOT and Jitter returned the four current leaf values.
 Closure selection, data, bindings and ABI checks still run. The counts do
 not measure timing or eliminated upstream erasure.
+
+### One leaf edit at three program sizes
+
+At fe17c2a84, run `perf/session.py` with `--functions` set to 100,
+1000 and 10000 in turn. Each mode starts with a new package and store.
+Exclude the first request and measure 20 leaf edits with two jobs. All
+120 measured requests reported the current value on the requested path.
+Times are milliseconds. Type checking sums production and test stages per
+edit before taking the median. Hits count both targets together.
+
+| Functions | Mode | First report median | First report p95 | Type checking median | Resident hits per edit |
+|---:|---|---:|---:|---:|---:|
+| 100 | AOT | 56.76 | 110.29 | 6.3 | 198 |
+| 100 | Jitter | 61.87 | 92.13 | 6.8 | 198 |
+| 1000 | AOT | 96.37 | 179.50 | 29.2 | 1998 |
+| 1000 | Jitter | 103.93 | 285.29 | 32.3 | 1998 |
+| 10000 | AOT | 484.18 | 828.71 | 257.6 | 19998 |
+| 10000 | Jitter | 583.49 | 956.76 | 310.2 | 19998 |
+
+Every unchanged typed body hit the resident cache. At 10000 functions the
+type checking stage still accounted for over half the median first report
+time in each mode. It includes validating read sets, decoding, remapping
+and typed export. This experiment does not isolate their individual costs.
+The edit changes no ABI and does not measure the new signature invalidation
+path. Sequential runs on a shared host cannot establish a backend speedup.
