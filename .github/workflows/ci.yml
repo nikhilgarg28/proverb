@@ -197,7 +197,7 @@ jobs:
           cd compiler
           cargo xtask lean-compare erase
           cargo xtask diff-run
-      - name: Random chapter 13 programs, run by the model and by every backend
+      - name: Random chapter 13 programs, run by the model and by every backend, and planted checker mistakes
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
           (cd lean && lake build export core-run)

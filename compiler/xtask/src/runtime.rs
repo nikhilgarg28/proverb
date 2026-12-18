@@ -20,8 +20,10 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
 
 /// Compare, as `compare_core` does, `count` random programs from seeds
 /// `seed..seed + count`, written by the Lean generator
-/// (`CoreSpec.Kernel.Fuzz`). The generator means every one to be accepted,
-/// and a program the checker rejects fails this run.
+/// (`CoreSpec.Kernel.Fuzz`), and checks their mutants: the model's checker
+/// must accept each program and reject each mutant under the rule its
+/// planted mistake breaks, and the compiler's checker must give each mutant
+/// the model's error.
 pub fn fuzz(root: &Path, seed: u64, count: u64) -> bool {
     let binary = root.join("lean/.lake/build/bin/export");
     if !binary.is_file() {
@@ -39,19 +41,36 @@ pub fn fuzz(root: &Path, seed: u64, count: u64) -> bool {
         .args(["fuzz", &seed.to_string(), &count.to_string()])
         .arg(&dir)
         .status();
-    match status {
-        Ok(s) if s.success() => compare_core(root, Some(&dir)),
-        Ok(_) => {
-            eprintln!(
-                "error: the checker rejected generated programs: a bug in the generator or the checker"
-            );
-            false
-        }
+    let verdicts = match status {
+        Ok(s) => s.success(),
         Err(e) => {
             eprintln!("error: export: {e}");
+            return false;
+        }
+    };
+    if !verdicts {
+        eprintln!(
+            "error: the model's checker gave a generated program a verdict it was not meant to have"
+        );
+    }
+    let rejects = match crate::chapter13_corpus::check_rejects(&dir) {
+        Ok((count, disagreements)) => {
+            for d in &disagreements {
+                eprintln!("{d}");
+            }
+            println!(
+                "planted mistakes: {count} programs checked by the compiler, {} disagreements with the model",
+                disagreements.len()
+            );
+            disagreements.is_empty()
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
             false
         }
-    }
+    };
+    let runs = compare_core(root, Some(&dir));
+    verdicts && rejects && runs
 }
 
 fn compare_runs(corpus: &Path, bytes: &[u8]) -> Result<bool, String> {

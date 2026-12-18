@@ -6,8 +6,10 @@ Writes the chapter 13 programs (`CoreSpec.Export`), each with its text
   export fuzz <first seed> <count> <dir>
 
 `export fuzz` writes the random programs of `CoreSpec.Kernel.Fuzz`, one
-per seed. Each is meant to be accepted: one the checker rejects is written
-as a `.reject.json` with its error, a bug in the generator.
+per seed, and for each seed a mutant with one planted mistake, the kind
+cycling with the seed. Each program is meant to be accepted, and each
+mutant rejected under the rule its mistake breaks: any other verdict is
+reported and fails the command.
 
 This is tooling. It is not part of what is proved, and its functions need
 not be total.
@@ -79,7 +81,24 @@ def main (args : List String) : IO UInt32 := do
           IO.eprintln s!"{name}: rejected: {f.error}"
         IO.FS.writeFile s!"{dir}/{name}.{kind}.json" ((Lean.toJson f).compress ++ "\n")
         IO.FS.writeFile s!"{dir}/{name}.{kind}.core" (CoreSpec.Print.program f.program)
-      IO.println s!"wrote {count} programs to {dir}, {rejected} rejected"
+        -- One mutant a seed, its mistake cycling with the seed.
+        let ms := CoreSpec.Kernel.Fuzz.Mistake.all
+        for m in [ms.getD (seed % ms.length) default] do
+          let name := s!"fuzz-{seed}-{m.slug}"
+          let f ← match CoreSpec.Kernel.fixture prelude name (CoreSpec.Kernel.Fuzz.program base seed (some m)) with
+            | .ok f => pure f
+            | .error e => throw (IO.userError s!"{name}: {e}")
+          match f.error with
+          | some e =>
+            if e.rule != m.rule then
+              rejected := rejected + 1
+              IO.eprintln s!"{name}: rejected under {e.rule}, not {m.rule}: {e.detail}"
+            IO.FS.writeFile s!"{dir}/{name}.reject.json" ((Lean.toJson f).compress ++ "\n")
+            IO.FS.writeFile s!"{dir}/{name}.reject.core" (CoreSpec.Print.program f.program)
+          | none =>
+            rejected := rejected + 1
+            IO.eprintln s!"{name}: accepted, with a planted mistake"
+      IO.println s!"wrote {count} programs and {count} with a planted mistake to {dir}, {rejected} wrong verdicts"
       pure (if rejected == 0 then 0 else 1)
   | ["chapter13", dir] =>
       Lean.initSearchPath (← Lean.findSysroot)
