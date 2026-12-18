@@ -666,7 +666,8 @@ impl Env {
                     if f.attrs.lang.as_deref() == Some(UNREACHABLE) {
                         env.unreachable_fns.insert(path.to_string());
                     }
-                    if f.ret_mode == t::Mode::Val && f.body.is_some() && result_has_proof(d, f.ret) {
+                    if f.ret_mode == t::Mode::Val && f.body.is_some() && result_has_proof(d, f.ret)
+                    {
                         dependent.push((path, d, f));
                     }
                     if f.ret_mode != t::Mode::Val {
@@ -949,7 +950,10 @@ impl Env {
             let contract = Bindings::new(d, f).contract;
             let mut s = logic::Scope::new(&contract, &modeled, &names);
             if let Ok(ty) = Types::new(&env, d).ty_in(st, d.node, f.ret, Some(&mut s)) {
-                let params = runtime.iter().map(|p| names[p.local.0 as usize].clone()).collect();
+                let params = runtime
+                    .iter()
+                    .map(|p| names[p.local.0 as usize].clone())
+                    .collect();
                 env.dependent_results.insert(path.to_string(), (params, ty));
             }
         }
@@ -3327,12 +3331,21 @@ fn bind_ty(st: &mut Store, ty: c::Ty, names: &[(proverb_store::terms::Sym, u32)]
     }
     let tm = |st: &mut Store, t: c::Tm| bind_names(st, t, names, d);
     match ty {
-        c::Ty::Named { name, args, indices } => c::Ty::Named {
+        c::Ty::Named {
+            name,
+            args,
+            indices,
+        } => c::Ty::Named {
             name,
             args: args.into_iter().map(|a| bind_ty(st, a, names, d)).collect(),
             indices: indices.into_iter().map(|t| tm(st, t)).collect(),
         },
-        c::Ty::Assoc { r#trait, name, args, indices } => c::Ty::Assoc {
+        c::Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            indices,
+        } => c::Ty::Assoc {
             r#trait,
             name,
             args: args.into_iter().map(|a| bind_ty(st, a, names, d)).collect(),
@@ -3817,7 +3830,9 @@ impl Types<'_> {
         ids: &[t::TyId],
         mut s: Option<&mut logic::Scope>,
     ) -> R<Vec<c::Ty>> {
-        ids.iter().map(|i| self.ty_in(st, node, *i, s.as_deref_mut())).collect()
+        ids.iter()
+            .map(|i| self.ty_in(st, node, *i, s.as_deref_mut()))
+            .collect()
     }
 
     /// The Core type of `id`, with `s` the scope a tuple type's proof
@@ -6188,8 +6203,7 @@ impl<'a> Body<'a> {
             // place is built at the signature's type (`types.tuple.dependent`)
             let at_ret = match (&tail, &self.ret_ty) {
                 (Some(e), Some(ty))
-                    if self.tys.has_proof(e.ty)
-                        && !t::is_evidence(&self.tys.d.tys, e.ty) =>
+                    if self.tys.has_proof(e.ty) && !t::is_evidence(&self.tys.d.tys, e.ty) =>
                 {
                     Some(ty.clone())
                 }
@@ -9519,12 +9533,14 @@ impl<'a> Body<'a> {
                 let Some(p) = self.dependent_call_temp(e)? else {
                     return Ok(c::Operand::Const { c: c::Const::Unit });
                 };
-                Ok(if self.copy(&self.owned[root(&p).expect("a local")].clone()) {
-                    c::Operand::Copy { p }
-                } else {
-                    self.seg.flow.whole.remove(root(&p).expect("a local"));
-                    c::Operand::Move { p }
-                })
+                Ok(
+                    if self.copy(&self.owned[root(&p).expect("a local")].clone()) {
+                        c::Operand::Copy { p }
+                    } else {
+                        self.seg.flow.whole.remove(root(&p).expect("a local"));
+                        c::Operand::Move { p }
+                    },
+                )
             }
             _ => {
                 let ty = self.ty(e)?;
@@ -10733,12 +10749,7 @@ impl<'a> Body<'a> {
     /// result has proof parts: its declared result type with each
     /// parameter's value the argument's, as Core instantiates it
     /// (`core.check.call`, `types.tuple.dependent`).
-    fn dependent_result(
-        &mut self,
-        node: t::NodeId,
-        callee: &t::Callee,
-        r: &c::RVal,
-    ) -> R<c::Ty> {
+    fn dependent_result(&mut self, node: t::NodeId, callee: &t::Callee, r: &c::RVal) -> R<c::Ty> {
         let path = self.tys.d.path_of(callee.item);
         let (params, ret) = self.tys.env.dependent_results[path].clone();
         let c::RVal::Call { args, .. } = r else {
@@ -11458,7 +11469,12 @@ impl<'a> Body<'a> {
                 match self.dependent_call_temp(scrutinee)? {
                     Some(p) => (p, true),
                     // the call does not return: nothing is matched
-                    None => (c::Place::Loc { x: self.temp(c::Ty::Never) }, true),
+                    None => (
+                        c::Place::Loc {
+                            x: self.temp(c::Ty::Never),
+                        },
+                        true,
+                    ),
                 }
             }
             _ => {
