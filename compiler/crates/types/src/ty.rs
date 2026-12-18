@@ -223,6 +223,12 @@ pub enum Kind {
     /// (`Deed::create(R::empty(), ..)` gives a `Deed<R, at, R::empty()>`).
     /// Two are the same argument when they are the same node.
     ArgTerm(u32),
+    /// In a body, field `field` of the value written at the syntax node
+    /// `base`, where another field's type writes it as a logical type
+    /// argument (`types.param.index`): `&record.owned` is a `&Deed<R,
+    /// record.asset, record.stake>`. `ty` is that field's type there. Core
+    /// compares it with the other argument, as an `ArgTerm`.
+    FieldOf(u32, u32, Ty),
     /// The logical natural numbers (`types.logical`).
     Nat,
     /// The logical integers; written `Int`.
