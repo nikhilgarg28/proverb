@@ -213,6 +213,9 @@ example : FnChecks toy decls mainSig useOnce := by
   · exact ⟨"x", _, _, rfl, rfl, Replace.here, rfl⟩
   apply Checks.ret
   · rfl
+  · exact Nat.zero_le _
+  · exact Nat.zero_le _
+  · exact fun _ ha => by simp at ha
   · apply OperandOk.copy
     · exact PlaceOk.loc rfl
     · trivial
@@ -275,7 +278,7 @@ example : ¬ FnChecks toy decls mainSig leak := by
   cases hg0
   cases hg
   obtain ⟨_, _, _, _, _, _, rfl⟩ := hw
-  cases h with | ret _ ho _ _ _ _ _ _ hj _ hn =>
+  cases h with | ret _ _ _ _ ho _ _ _ _ _ _ hj _ hn =>
   cases ho with | copy _ _ _ _ =>
   cases hj
   have := hn ("k", { ty := .perm "Tok", snap := "k" })
@@ -337,6 +340,9 @@ example : FnChecks toy decls cellSig roundTrip := by
   · exact ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩
   apply Checks.ret
   · rfl
+  · exact Nat.zero_le _
+  · exact Nat.zero_le _
+  · exact fun _ ha => by simp at ha
   · apply OperandOk.move
     · exact PlaceOk.loc rfl
     · side
@@ -469,6 +475,9 @@ example : FnChecks toy decls pairSig takeApart := by
   · side
   apply Checks.ret
   · rfl
+  · exact Nat.zero_le _
+  · exact Nat.zero_le _
+  · exact fun _ ha => by simp at ha
   · apply OperandOk.move
     · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
     · side
@@ -500,7 +509,7 @@ example : ¬ FnChecks toy decls pairSig moveField := by
   intro h
   unfold FnChecks moveField pairSig at h
   replace h := h.2
-  cases h with | ret _ ho _ _ _ _ _ _ _ _ _ =>
+  cases h with | ret _ _ _ _ ho _ _ _ _ _ _ _ _ _ =>
   cases ho with | move hp _ _ _ _ hw =>
   obtain ⟨_, _, _, hp0, rfl, _⟩ := hp.field_inv
   obtain ⟨rfl, _, hl⟩ := hp0.loc_inv
@@ -586,6 +595,9 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · exact ⟨"r", _, _, rfl, rfl, Replace.here, rfl⟩
   apply Checks.ret
   · rfl
+  · exact Nat.zero_le _
+  · exact Nat.zero_le _
+  · exact fun _ ha => by simp at ha
   · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl
     side
   · side
