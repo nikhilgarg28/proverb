@@ -44,6 +44,9 @@ pub enum SourceProblem {
     /// A runtime function called from logical code (`logic.fn`).
     RuntimeCallInLogic,
     UnrestrictedLogicalCarrier,
+    /// A call whose `needs` entry names an opaque key (a lifetime) the call
+    /// does not fix (`fn.contract.determined`).
+    UndeterminedNeed,
     MissingRecordIndices,
 }
 
@@ -1951,6 +1954,30 @@ impl<'a> Emit<'a> {
         ))
     }
 
+    /// Whether `ty`, a type of `sig`'s contract, names an opaque logical
+    /// parameter of `sig` that the call at `n` leaves unfixed.
+    fn undetermined_key(&self, n: Node<'_>, sig: &FnSig, ty: Ty) -> bool {
+        let fixed = self.body.call_input_indices.get(&n.index());
+        let written = crate::check::written_call_args(n).is_some();
+        match self.view.kind(ty) {
+            Kind::Param(i) => {
+                !written
+                    && sig
+                        .generics
+                        .get(i as usize)
+                        .is_some_and(|g| g.opaque_index.is_some())
+                    && !fixed.is_some_and(|f| f.contains(&(i as usize)))
+            }
+            Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => self
+                .view
+                .list(l)
+                .iter()
+                .any(|&t| self.undetermined_key(n, sig, t)),
+            Kind::Lent(t, _) => self.undetermined_key(n, sig, t),
+            _ => false,
+        }
+    }
+
     /// What a call passes for each entry of the callee's `needs`
     /// (`fn.contract`): a hole for a proposition, a permission at its
     /// exact type.
@@ -1984,6 +2011,16 @@ impl<'a> Emit<'a> {
                 let e = &sig.contract_tys[slot];
                 if matches!(self.view.kind(e.ty), Kind::Unknown | Kind::Error) {
                     return unsupported(n, "a permission the compiler could not type");
+                }
+                // the entry's type must be known before it is looked
+                // for: an opaque key of the callee in it is fixed by the
+                // call's arguments or written (`fn.contract.determined`)
+                if self.undetermined_key(n, sig, e.ty) {
+                    return Err(Unsupported {
+                        node: n.index(),
+                        what: "an undetermined key in a `needs` entry".into(),
+                        problem: Some(SourceProblem::UndeterminedNeed),
+                    });
                 }
                 // Projected types are resolved in the caller's context.
                 let ty = match self

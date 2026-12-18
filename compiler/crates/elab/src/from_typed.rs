@@ -1213,6 +1213,9 @@ pub enum SourceMessage {
     /// No local of this type, written as the source would, is in scope
     /// for a call's entry (`fn.contract.find`).
     MissingEntry(Box<str>),
+    /// A binding lent by `&mut` to an entry that is not declared `mut`
+    /// (M1-137).
+    NotMut(Box<str>),
 }
 
 /// The arithmetic proposition shown for both source-level and Core
@@ -1257,6 +1260,9 @@ impl SourceMessage {
             Self::ArithmeticBound(goal) => format!("this term does not prove `{goal}`"),
             Self::Plain(text) => (*text).to_owned(),
             Self::CannotCompute => format!("cannot prove {source} by compute"),
+            Self::NotMut(name) => {
+                format!("`{name}` is not declared `mut`, so it cannot be lent by `&mut`")
+            }
             Self::MissingEntry(ty) => {
                 format!("no local of type `{ty}` is in scope for this call")
             }
@@ -5009,6 +5015,21 @@ impl Types<'_> {
 
     /// No local in scope gives a value entry of a call's `needs`
     /// (`fn.contract.entries`).
+    fn not_mut_entry(&self, node: t::NodeId, name: &str) -> Unsupported {
+        Unsupported {
+            node,
+            construct: "an entry lent by `&mut` that is not `mut`".into(),
+            internal: false,
+            file: None,
+            diagnostic: Some(SourceError {
+                file: self.d.file,
+                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                message: SourceMessage::NotMut(name.into()),
+                help: format!("Declare it `mut {name}` to lend it by `&mut`."),
+            }),
+        }
+    }
+
     fn missing_entry(&self, node: t::NodeId, ty: t::TyId) -> Unsupported {
         Unsupported {
             node,
@@ -9769,6 +9790,24 @@ impl<'a> Body<'a> {
         let mut used: Vec<(t::LocalId, t::Mode)> =
             self.hold_entries.values().flatten().copied().collect();
         let held = used.len();
+        // each written argument is checked where the call stands, before
+        // any is passed: a place written twice is moved twice (P0310, D23)
+        let mut written = vec![false; needs.len()];
+        for (slot, q) in needs.iter().enumerate() {
+            let t::Entry::Perm {
+                ty,
+                mode: m,
+                explicit: Some(x),
+            } = q
+            else {
+                continue;
+            };
+            let l = &self.locals[x.0 as usize];
+            if *m == t::Mode::Mut && !l.mutable && l.name != "_" && self.param_mode(*x).is_none() {
+                return Err(self.tys.not_mut_entry(node, &l.name));
+            }
+            written[slot] = self.eligible_entries(*ty, *m, &[]).any(|y| y == *x);
+        }
         for (slot, q) in ordered_entries(needs) {
             let t::Entry::Perm {
                 ty,
@@ -9782,7 +9821,9 @@ impl<'a> Body<'a> {
                 continue;
             }
             let local = match explicit {
-                Some(x) => Some(*x),
+                // a written argument is passed under the ordinary call
+                // rules: a borrowed parameter only as its borrow allows
+                Some(x) => written[slot].then_some(*x),
                 None => self.find_entry(*ty, *m, &used),
             };
             // an omitted unit entry: `()` by value, or a fresh unit
@@ -9840,43 +9881,67 @@ impl<'a> Body<'a> {
         Ok(out.into_iter().flatten().collect())
     }
 
-    /// The latest local in scope, not moved out, of exactly the type `ty`,
-    /// that the call's other entries leave usable in `mode`: a shared use
-    /// may share a local with another, any other use takes it whole.
+    /// The local in scope, not moved out, of exactly the type `ty`, that
+    /// the call's other entries leave usable in `mode` (a shared use may
+    /// share a local with another, any other use takes it whole): the
+    /// unnamed one that came last, else the named one that came last
+    /// (`fn.contract.find.choice`).
     fn find_entry(
         &self,
         ty: t::TyId,
         mode: t::Mode,
         used: &[(t::LocalId, t::Mode)],
     ) -> Option<t::LocalId> {
-        self.locals.iter().enumerate().rev().find_map(|(i, l)| {
-            let local = t::LocalId(i as u32);
-            let x = &self.names[i];
-            let free = used
-                .iter()
-                .all(|(other, m)| *other != local || (mode == t::Mode::Shr && *m == t::Mode::Shr));
-            // an exclusive loan only of a binding that allows one, under
-            // the ordinary call rules (`fn.contract.find.choice`)
-            let lendable = mode != t::Mode::Mut || l.mutable || self.mut_param(local);
-            // a borrowed parameter is not owned: it serves only a use its
-            // borrow allows (`fn.contract.find.choice`)
-            let owned = match self.param_mode(local) {
-                Some(t::Mode::Shr) => mode == t::Mode::Shr,
-                Some(t::Mode::Mut) => mode != t::Mode::Val,
-                _ => true,
-            };
-            // a name of a part of another local, such as the `Alive` a
-            // `using` reads under (`core.check.enter.pinned`), is only
-            // shared: it stands while that local is in scope
-            let present = match self.aliases.get(&local) {
-                Some(p) => {
-                    mode == t::Mode::Shr
-                        && root(p).is_some_and(|base| self.seg.flow.scope.iter().any(|y| y == base))
-                }
-                None => self.seg.flow.scope.contains(x) && self.seg.flow.whole.contains(x),
-            };
-            (free && lendable && owned && present && self.tys.same_ty(l.ty, ty)).then_some(local)
-        })
+        let mut eligible = self.eligible_entries(ty, mode, used);
+        let latest = eligible.clone().next();
+        eligible
+            .find(|l| self.locals[l.0 as usize].name == "_")
+            .or(latest)
+    }
+
+    /// The locals [`Self::find_entry`] may take, latest first.
+    fn eligible_entries<'s>(
+        &'s self,
+        ty: t::TyId,
+        mode: t::Mode,
+        used: &'s [(t::LocalId, t::Mode)],
+    ) -> impl Iterator<Item = t::LocalId> + Clone + 's {
+        self.locals
+            .iter()
+            .enumerate()
+            .rev()
+            .filter_map(move |(i, l)| {
+                let local = t::LocalId(i as u32);
+                let x = &self.names[i];
+                let free = used.iter().all(|(other, m)| {
+                    *other != local || (mode == t::Mode::Shr && *m == t::Mode::Shr)
+                });
+                // an exclusive loan only of a binding that allows one, under
+                // the ordinary call rules (`fn.contract.find.choice`)
+                // An unnamed entry is lent as a temporary is (M1-137).
+                let lendable =
+                    mode != t::Mode::Mut || l.mutable || l.name == "_" || self.mut_param(local);
+                // a borrowed parameter is not owned: it serves only a use its
+                // borrow allows (`fn.contract.find.choice`)
+                let owned = match self.param_mode(local) {
+                    Some(t::Mode::Shr) => mode == t::Mode::Shr,
+                    Some(t::Mode::Mut) => mode != t::Mode::Val,
+                    _ => true,
+                };
+                // a name of a part of another local, such as the `Alive` a
+                // `using` reads under (`core.check.enter.pinned`), is only
+                // shared: it stands while that local is in scope
+                let present = match self.aliases.get(&local) {
+                    Some(p) => {
+                        mode == t::Mode::Shr
+                            && root(p)
+                                .is_some_and(|base| self.seg.flow.scope.iter().any(|y| y == base))
+                    }
+                    None => self.seg.flow.scope.contains(x) && self.seg.flow.whole.contains(x),
+                };
+                (free && lendable && owned && present && self.tys.same_ty(l.ty, ty))
+                    .then_some(local)
+            })
     }
 
     fn entries(&mut self, node: t::NodeId, needs: &[t::Entry]) -> R<Vec<c::LArg>> {
