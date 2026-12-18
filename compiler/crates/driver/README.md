@@ -338,9 +338,10 @@ eligible functions from the subset requested, and show the bytes packed
 and decoded. The `jitter-plan` row separates reused and newly localized
 functions on this request. Reusing the exact verified revision preserves
 the local signatures, relocations and fingerprints for previously requested
-functions. An edit that changes the linked program starts a new plan table,
-even if some native objects still hit. These counters exclude the earlier
-whole-target checks.
+functions. After a verified local patch, unchanged functions can reuse
+those recipes if all imported signatures and exports still match. A
+full relink discards the table, even if some native objects still hit.
+These counters exclude the earlier whole-target checks.
 The driver makes no persistent acceptance decisions from this store.
 
 Use `proverb test --json` for line-delimited compiler diagnostics and

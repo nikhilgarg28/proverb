@@ -27,7 +27,7 @@ fn parameters(f: &Function) -> impl Iterator<Item = (Mode, TypeId)> + '_ {
     f.params.iter().map(|a| (a.mode, f.locals[a.local.0].ty))
 }
 
-fn same_signature(a: &Function, b: &Function) -> bool {
+pub(super) fn same_signature(a: &Function, b: &Function) -> bool {
     a.result == b.result && parameters(a).eq(parameters(b))
 }
 

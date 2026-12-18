@@ -44,6 +44,12 @@ impl Unit {
 pub struct UnitPlan {
     source: Arc<Program>,
     root: usize,
+    recipe: Arc<Recipe>,
+}
+
+// No reference to the source arena. A verified link patch can hand the
+// header and digest to the next revision without pinning old statements.
+struct Recipe {
     header: Program,
     relocations: Vec<(usize, usize)>,
     digest: OnceLock<[u8; 32]>,
@@ -55,19 +61,67 @@ pub struct UnitPlan {
 type Slot = Arc<OnceLock<Option<UnitPlan>>>;
 
 #[derive(Default)]
-pub(super) struct Plans(Mutex<HashMap<usize, Slot>>);
+pub(super) struct Plans {
+    current: Mutex<HashMap<usize, Slot>>,
+    prior: HashMap<usize, Arc<Recipe>>,
+}
 
 struct Resolution {
     slot: Slot,
     reused: bool,
 }
 
+// Match Localize::import and the signature implicit in a function
+// address. Parameter names, local positions and statements stay private.
+fn same_import(a: &Function, b: &Function) -> bool {
+    a.name == b.name
+        && a.linkage == b.linkage
+        && a.body.is_some() == b.body.is_some()
+        && super::verify::same_signature(a, b)
+}
+
 impl Plans {
+    /// Called only for a verified local patch with identical publication
+    /// overrides. Types, generated symbols and data declarations are fixed.
+    /// Scalar initializers never enter plans. Changed functions must still
+    /// expose the same declarations to every unchanged caller.
+    pub(super) fn after_patch(
+        mut self: Arc<Self>,
+        patch: &chapter13::LinkedPatch,
+        ir: &Program,
+    ) -> Self {
+        if !patch
+            .replaced()
+            .all(|(id, old)| same_import(old, &ir.functions[id]))
+        {
+            return Self::default();
+        }
+        // Move the historical index in the usual single-owner case.
+        // Only visit slots demanded in the last image. Pinned readers keep
+        // their own index and their own arena. Skip in-flight work.
+        let mut prior = match Arc::get_mut(&mut self) {
+            Some(owner) => std::mem::take(&mut owner.prior),
+            None => self.prior.clone(),
+        };
+        for (&id, slot) in self.current.lock().expect("plan table").iter() {
+            if let Some(Some(plan)) = slot.get() {
+                prior.insert(id, plan.recipe.clone());
+            }
+        }
+        for id in &patch.functions {
+            prior.remove(id);
+        }
+        Self {
+            prior,
+            ..Default::default()
+        }
+    }
+
     fn resolve(&self, request: &UnitRequest) -> Resolution {
         // Only register the slot under the lock. Unrelated requests can
         // localize in parallel and a concurrent duplicate shares one result.
         let slot = self
-            .0
+            .current
             .lock()
             .expect("plan table")
             .entry(request.root)
@@ -75,6 +129,13 @@ impl Plans {
             .clone();
         let mut reused = true;
         slot.get_or_init(|| {
+            if let Some(recipe) = self.prior.get(&request.root) {
+                return Some(UnitPlan {
+                    root: request.root,
+                    source: request.source.clone(),
+                    recipe: recipe.clone(),
+                });
+            }
             reused = false;
             UnitPlan::localize(request)
         });
@@ -464,14 +525,16 @@ impl UnitPlan {
         Some(Self {
             source: request.source.clone(),
             root,
-            header: cx.output,
-            relocations,
-            digest: OnceLock::new(),
+            recipe: Arc::new(Recipe {
+                header: cx.output,
+                relocations,
+                digest: OnceLock::new(),
+            }),
         })
     }
 
     fn statements(&self) -> impl ExactSizeIterator<Item = Cow<'_, Stmt>> {
-        let mut edits = self.relocations.iter().peekable();
+        let mut edits = self.recipe.relocations.iter().peekable();
         self.source.functions[self.root]
             .statements
             .iter()
@@ -502,8 +565,9 @@ impl UnitPlan {
     /// first demand, without packing the record or visiting any callee body.
     pub fn fingerprint(&self) -> [u8; 32] {
         *self
+            .recipe
             .digest
-            .get_or_init(|| fingerprint(&self.header, self.statements()))
+            .get_or_init(|| fingerprint(&self.recipe.header, self.statements()))
     }
 
     /// One versioned record per instance. The signature table precedes a
@@ -511,7 +575,7 @@ impl UnitPlan {
     /// function's body occur in the record.
     pub fn pack(&self) -> Result<Vec<u8>, String> {
         let mut bytes =
-            postcard::to_extend(&self.header, MAGIC.to_vec()).map_err(|e| e.to_string())?;
+            postcard::to_extend(&self.recipe.header, MAGIC.to_vec()).map_err(|e| e.to_string())?;
         let statements = self.statements();
         bytes = postcard::to_extend(&statements.len(), bytes).map_err(|e| e.to_string())?;
         for s in statements {
@@ -529,7 +593,7 @@ impl UnitPlan {
         let ((mut header, statements), rest) =
             postcard::take_from_bytes::<(Program, Vec<Stmt>)>(wire).map_err(|e| e.to_string())?;
         if !rest.is_empty()
-            || header != self.header
+            || header != self.recipe.header
             || fingerprint(&header, statements.iter()) != self.fingerprint()
         {
             return Err("packed IR does not match the checked instance".into());
@@ -822,6 +886,58 @@ mod tests {
     }
 
     #[test]
+    fn carried_recipes_never_pin_an_old_arena_or_materialize_unrequested_functions() {
+        let (old, callee) = plans(false, 42);
+        let arena = Arc::downgrade(&old.source);
+        let bytes = old.plan().unwrap().pack().unwrap();
+        assert!(!callee.is_materialized());
+        let patch = chapter13::LinkedPatch::default();
+        let next = old.plans.clone().after_patch(&patch, &old.source);
+        drop((old, callee));
+        assert!(arena.upgrade().is_none());
+        let (mut request, _) = plans(false, 42);
+        // Another revision can pass without the caller ever being requested.
+        request.plans = Arc::new(Arc::new(next).after_patch(&patch, &request.source));
+        assert_eq!(request.plans.prior.len(), 1);
+        assert!(!request.is_materialized());
+        let plan = request.plan().unwrap();
+        assert!(request.reused_plan());
+        assert!(Arc::ptr_eq(&plan.source, &request.source));
+        assert_eq!(plan.pack().unwrap(), bytes);
+    }
+
+    #[test]
+    fn only_an_unchanged_import_can_keep_caller_recipes() {
+        let (_, leaf) = plans(false, 42);
+        let mut old = leaf.function().clone();
+        old.locals.push(Local {
+            name: "x".into(),
+            ty: TypeId(0),
+        });
+        old.params.push(Param {
+            local: LocalId(0),
+            mode: Mode::Value,
+        });
+        let mut new = old.clone();
+        new.locals[0].name = "y".into();
+        new.statements[0] = Stmt::Return(Operand::U32(17));
+        assert!(same_import(&old, &new));
+        new.locals[0].ty = TypeId(1);
+        assert!(!same_import(&old, &new));
+        for edit in [
+            |f: &mut Function| f.name.push('x'),
+            |f: &mut Function| f.linkage = Linkage::Export("export".into()),
+            |f: &mut Function| f.result = TypeId(1),
+            |f: &mut Function| f.params[0].mode = Mode::Shared,
+            |f: &mut Function| f.body = None,
+        ] {
+            let mut changed = old.clone();
+            edit(&mut changed);
+            assert!(!same_import(&old, &changed));
+        }
+    }
+
+    #[test]
     fn concurrent_selections_share_only_demanded_plans_within_one_revision() {
         let (request, _) = plans(false, 42);
         let program = VerifiedProgram::new((*request.source).clone(), 1).unwrap();
@@ -835,7 +951,7 @@ mod tests {
         };
         let left = select(&program);
         let right = select(&program.clone());
-        assert!(program.plans.0.lock().unwrap().is_empty());
+        assert!(program.plans.current.lock().unwrap().is_empty());
         let barrier = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {
             let worker = scope.spawn(|| {
@@ -847,7 +963,7 @@ mod tests {
             assert!(std::ptr::eq(worker.join().unwrap(), b));
         });
         assert_ne!(left.reused_plan(), right.reused_plan());
-        assert_eq!(program.plans.0.lock().unwrap().len(), 1);
+        assert_eq!(program.plans.current.lock().unwrap().len(), 1);
         let warm = select(&program);
         assert!(!warm.is_materialized());
         assert!(std::ptr::eq(left.plan().unwrap(), warm.plan().unwrap()));
@@ -1248,7 +1364,7 @@ mod tests {
         assert!(!caller.is_materialized() && !leaf.is_materialized());
         let caller = caller.plan().unwrap();
         let other = other.plan().unwrap();
-        assert!(caller.digest.get().is_none());
+        assert!(caller.recipe.digest.get().is_none());
         assert_eq!(caller.fingerprint(), other.fingerprint());
         let packed = caller.pack().unwrap();
         assert_eq!(packed, other.pack().unwrap());

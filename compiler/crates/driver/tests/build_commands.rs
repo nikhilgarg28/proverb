@@ -6609,8 +6609,16 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             let plans = counts("jitter-plan");
             assert_eq!(plans.len(), 1);
             match i {
-                1 | 4 => assert!(plans[0].0 > 0 && plans[0].1 == 0, "{i} {plans:?}"),
-                _ => assert!(plans[0].0 == 0 && plans[0].1 > 0, "{i} {plans:?}"),
+                0 => assert!(plans[0].0 == 0 && plans[0].1 > 0, "{i} {plans:?}"),
+                1 | 4 | 7 => assert!(plans[0].0 > 0 && plans[0].1 == 0, "{i} {plans:?}"),
+                2 | 5 => assert_eq!(plans, [(objects - 1, 1)], "{i}"),
+                // The new report also reaches the success path for the
+                // first time. Both its new plans require native objects.
+                6 => {
+                    assert!(plans[0].0 > 0 && plans[0].1 == 2, "{i} {plans:?}");
+                    assert_eq!(plans, native);
+                }
+                _ => unreachable!(),
             }
             match i {
                 0 => {

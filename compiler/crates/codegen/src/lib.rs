@@ -155,7 +155,7 @@ impl VerifiedProgram {
     }
 
     /// Validate an immutable candidate and count retained function checks.
-    /// A new arena always gets fresh native plans and publication checks.
+    /// Without evidence from the linker a new arena gets fresh native plans.
     pub fn publish(
         program: Arc<Program>,
         previous: Option<&Self>,
@@ -189,21 +189,22 @@ impl VerifiedProgram {
             .as_ref()
             .and_then(|old| revision.patch_since(&old.source));
         let retained_checks = verify::verify_after(ir, previous.as_ref(), patch, threads)?;
-        let reuse = previous.and_then(|old| {
-            let patch = patch?;
-            if old.exports.as_deref() != Some(&exports) {
-                return None;
+        let (reuse, plans) = match (previous, patch) {
+            (Some(old), Some(delta)) if old.exports.as_deref() == Some(&exports) => {
+                let plans = old.plans.after_patch(delta, ir);
+                let reuse = Arc::try_unwrap(old.program).ok().map(|mut program| {
+                    for &i in &delta.functions {
+                        program.functions[i].clone_from(&ir.functions[i]);
+                    }
+                    for &i in &delta.statics {
+                        program.statics[i].clone_from(&ir.statics[i]);
+                    }
+                    (program, delta.functions.len())
+                });
+                (reuse, plans)
             }
-            drop(old.plans);
-            let mut program = Arc::try_unwrap(old.program).ok()?;
-            for &i in &patch.functions {
-                program.functions[i].clone_from(&ir.functions[i]);
-            }
-            for &i in &patch.statics {
-                program.statics[i].clone_from(&ir.statics[i]);
-            }
-            Some((program, patch.functions.len()))
-        });
+            _ => (None, unit::Plans::default()),
+        };
         let (mut program, copied_functions) =
             reuse.unwrap_or_else(|| (ir.as_ref().clone(), ir.functions.len()));
         // A changed bridge body may have restored internal linkage.
@@ -214,7 +215,7 @@ impl VerifiedProgram {
                 source: Arc::downgrade(ir),
                 exports: Some(Arc::new(exports)),
                 program: Arc::new(program),
-                plans: Default::default(),
+                plans: Arc::new(plans),
             },
             retained_checks,
             copied_functions,
@@ -234,12 +235,18 @@ impl VerifiedProgram {
         let patch = previous.and_then(|old| revision?.patch_since(&old.source));
         let retained = verify::verify_after(&program, previous, patch, threads)?;
         foreign::validate_interface(&program)?;
+        let plans = match (previous, patch) {
+            (Some(old), Some(delta)) if old.exports.is_none() => {
+                old.plans.clone().after_patch(delta, &program)
+            }
+            _ => unit::Plans::default(),
+        };
         Ok((
             Self {
                 source,
                 exports: None,
                 program,
-                plans: Default::default(),
+                plans: Arc::new(plans),
             },
             retained,
         ))

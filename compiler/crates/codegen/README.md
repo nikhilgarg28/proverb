@@ -72,6 +72,12 @@ before localization. Concurrent requests share the slot. A plan owns
 only the immutable arena and its local information, so retaining the
 plan cannot retain the table. A fresh verified program has its own
 table even if its function numbers or bytes match an earlier program.
+A verified local link patch can transfer the previously demanded recipes.
+Each recipe holds the localized header, relocations and fingerprint.
+A new request binds it to the new arena on demand. The compiler moves
+the index in the single-owner case, visits the preceding image's requested
+slots and removes every edited function. Concurrent readers keep their
+old arena and index. In-flight localization never blocks publication.
 Every new selection checks its own closure, bindings and entry ABI.
 
 A packed unit retains integer widths through 128 bits, including types
@@ -157,8 +163,12 @@ A live consumer can pass the previous `VerifiedProgram` to
 `VerifiedProgram::for_revision`. To export test bridges, pass their
 function and struct names to `publish_revision`. It changes only linkage
 and keeps a weak reference to the original arena. Each new publication
-validates types, initializers and the foreign interface and starts with
-fresh native plans. Each launch checks its own bindings and entry ABI.
+validates types, initializers and the foreign interface. A patch preserves
+type numbering, generated symbols and data declarations. A caller plan
+can survive a change to a callee body or scalar initializer. A change to
+the export map, a function name, linkage, body presence, result type or
+parameter modes or types discards all prior recipes. Each launch checks
+its own bindings and entry ABI.
 
 The live driver hands the previous publication back to the compiler.
 With identical exports and an exact link patch, the compiler can reuse
