@@ -129,11 +129,23 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
         let mut all = vec![];
         paths(&mut program.bodies[main].1.clone(), &[], &mut all);
         assert!(all.iter().any(|p| p == expected), "{name}: {all:?}");
+        // Both bodies have one type parameter. An all-roots link can
+        // skip them entirely when the fixture has no concrete caller.
+        let instance = Instance {
+            name: function.into(),
+            types: vec![c::Ty::Bool],
+            key: InstanceKey::Function {
+                name: function.into(),
+                arguments: vec![ty::RTy::Bool],
+            },
+        };
         for path in all {
             let mut broken = program.clone();
             break_at(&mut broken.bodies[main].1, &path).unwrap();
             let cx = Cx::new(st, &broken, proverb_target::Target::LITTLE_64).unwrap();
-            let e = link::link(&cx, Specialization::AlwaysSpecialize, 1, None).unwrap_err();
+            let Err(e) = link::lower_one(&cx, Specialization::AlwaysSpecialize, &instance) else {
+                panic!("{name}: no error at {path:?}");
+            };
             assert_eq!(e.path, path, "{name}: {e}");
             checked_paths += 1;
         }
