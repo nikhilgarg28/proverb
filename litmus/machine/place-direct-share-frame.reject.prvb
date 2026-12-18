@@ -1,0 +1,67 @@
+//~ question: Is a Corp permission whose `set` changes a runtime field beside its own Share rejected?
+//~ spec: place.trait
+//~ rfc: 0082
+
+use foundation::{Corp, Mem, Owned, Share, corp_asset, Place, PlaceMut, reads, writes, stakes, frame};
+
+pub struct Pool { _seal: () }
+
+impl Corp for Pool {
+    type Stake = Owned;
+    logic fn books(m: Snap<Mem<Self>>, x: Owned) -> Prop { Owned::covers(m, x) }
+    logic fn born(a: Addr, n: Nat, al: Nat) -> Owned { Owned::range(a, n) }
+    logic fn books_empty() -> @(Self::books(Mem::empty(), Owned::empty())) { Owned::covers_empty() }
+    logic fn books_valid(m: Snap<Mem<Self>>, x: Owned) -> @(Self::books(m, x) ==> Owned::valid(x))
+    { Owned::covers_valid(m, x) }
+    logic fn books_drop(m: Snap<Mem<Self>>, x: Owned, y: Owned)
+        -> @(Self::books(m, Owned::join(x, y)) ==> Self::books(m, x))
+    { Owned::covers_drop(m, x, y) }
+    logic fn born_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, x) && m.fresh(a, n, al)
+             ==> Self::books(m.birth(a, n, al), Owned::join(x, Self::born(a, n, al))))
+    { Owned::covers_birth(m, x, a, n, al) }
+    logic fn retire_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> Self::books(m.retire(a), x))
+    { Owned::covers_retire(m, x, a, n, al) }
+    logic fn born_live(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> m.live(a))
+    { Owned::covers_live(m, x, a, n, al) }
+}
+
+#[derive(!Discard)]
+pub struct Slot32<a: Loc> {
+    c: Asset<Owned>, ct: @(c === corp_asset<Pool>()),
+    v: Snap<u32>,
+    s: Owned,        st: @(s === Owned::cell<u32>(a, v)),
+    share: Share<Owned, c, s>,
+    count: u32,                                   // runtime state beside the Share
+}
+
+impl<a: Loc> Place<u32, a> for Slot32<a> {
+    type C = Pool;
+    logic fn ready(self: Snap<Self>) -> Prop { true }
+    logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<u32> { self.v }
+    logic fn load_ok(self: Snap<Self>, h: @(Self::ready(self)))
+        -> @(reads<Pool, u32>(stakes<Pool>(self), a, Self::value(self, h)))
+    { Owned::cell_reads(self.s, a, self.v) }
+}
+
+impl<a: Loc> PlaceMut<u32, a> for Slot32<a> {
+    logic fn set(self: Snap<Self>, v: Snap<u32>) -> Snap<Self> {
+        Slot32 { c: self.c, ct: self.ct, s: Owned::cell<u32>(a, v), st: _, v,
+                 share: self.share, count: 999 }
+    }
+    logic fn store_ok(self: Snap<Self>, v: Snap<u32>, h: @(Self::ready(self)))
+        -> @(writes<Pool, u32>(stakes<Pool>(self), a, v,
+                                                     stakes<Pool>(Self::set(self, v))))
+    { Owned::cell_writes(self.s, a, v) }
+    logic fn set_ready(self: Snap<Self>, v: Snap<u32>) -> @(Self::ready(Self::set(self, v))) { _ }
+    logic fn set_value(self: Snap<Self>, v: Snap<u32>) -> @(Self::value(Self::set(self, v), Self::set_ready(self, v)) === v) { _ }
+    logic fn set_frame(self: Snap<Self>, v: Snap<u32>)
+        -> @(frame<Pool>(Self::set(self, v)) === frame<Pool>(self))
+    { _ } //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: after `p.via_mut(&mut x)`, proofs would say `x.count` is 999 while the program still holds the old count

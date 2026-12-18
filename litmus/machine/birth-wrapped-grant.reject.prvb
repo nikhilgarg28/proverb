@@ -1,0 +1,16 @@
+//~ question: Is a trusted C declaration outside `std::heap` rejected when it gives a `Grant` inside a struct of its own?
+//~ spec: env.birth
+//~ rfc: 0082
+
+use std::heap::Grant;
+
+pub struct Wrapped<a: Loc> { pub g: Grant<u32, a, 1> }
+
+use "pool.h" {
+    trusted "hands out a slot from a C pool"
+    fn pool_get() -> (a: Loc, p: Ptr<u32>, w: Wrapped<a>) gives(@(p.loc === a)); //~ error[P0290]: `Grant`
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: destructuring `w` gives a `Grant` for C memory, which the Heap's books never recorded

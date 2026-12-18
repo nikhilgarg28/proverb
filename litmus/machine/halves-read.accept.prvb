@@ -1,0 +1,20 @@
+//~ question: Can both halves of a Grant read the cell, and rejoin to take its value?
+//~ spec: heap.grant
+//~ rfc: 0082
+
+use std::heap::{alloc, free, init, take, halves, whole, Grant, New, Heap};
+use std::perm::Abort;
+
+struct Point { x: u32, y: u32 }
+
+fn main() -> u32 needs(Heap, Abort) {
+    let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<Point>();
+    let g = init(p, g, Point { x: 2, y: 3 });
+    let (l, r) = halves(g);
+    let s = p.via(&l).x + p.via(&r).y;
+    let (_v, g) = take(p, whole(l, r));
+    free(p, g, b);
+    s
+}
+
+//~ run: main() => 5

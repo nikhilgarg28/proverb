@@ -1,0 +1,20 @@
+//~ question: May a module's trusted C declaration give that module's own sealed permission, one that owns no Corp's Share, for a device register?
+//~ spec: env.birth
+//~ rfc: 0082
+
+// This file is the module that declares `Reg`, so it may give one. `Reg` owns
+// no Share, so no memory is born into a Corp: only this module's own
+// trusted declarations can use the register.
+#[derive(Phantom, !Discard)]
+pub struct Reg<a: Addr> { _seal: () }
+
+use "uart.h" {
+    trusted "returns the device's status register, which only this module uses"
+    fn uart_status() -> (a: Addr, p: Ptr<u32>, r: Reg<a>) gives(@(p.addr === a));
+}
+
+pub fn open() -> u32 {
+    let (a, p, r) = uart_status();
+    let Reg { _seal } = r;
+    0
+}

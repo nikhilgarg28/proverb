@@ -1,0 +1,22 @@
+//~ question: Can a cell that holds another cell's Grant be halved, read through both halves, and rejoined, with the inner Grant held once?
+//~ spec: heap.grant, place.trait, mach.value
+//~ rfc: 0082
+
+use std::heap::{alloc, free, init, take, halves, whole, Grant, Heap, New};
+use std::perm::Abort;
+
+fn main() -> u32 needs(Heap, Abort) {
+    let New { a: b, ptr: q, at: qb, grant: gb, block: kb, empty: eb } = alloc<u32>();
+    let gb = init(q, gb, 7);                              // cell B holds 7
+    let New { a, ptr: p, at, grant: ga, block: ka, empty } = alloc<Grant<u32, b, 1>>();
+    let ga = init(p, ga, gb);                             // cell A holds B's Grant
+    let (l, r) = halves(ga);                              // each half reads A; B's Grant stays in A once
+    let n = q.via(p.via(&l)) + q.via(p.via(&r));          // read B through A, by either half
+    let (gb, ga) = take(p, whole(l, r));                  // the whole A gives B's Grant back
+    free(p, ga, ka);
+    let (_v, gb) = take(q, gb);
+    free(q, gb, kb);
+    n
+}
+
+//~ run: main() => 14

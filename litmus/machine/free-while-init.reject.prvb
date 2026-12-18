@@ -1,0 +1,18 @@
+//~ question: Is freeing a cell that still holds a value rejected?
+//~ spec: heap.grant
+//~ rfc: 0082
+
+use std::heap::{alloc, free, init, Grant, New, Heap};
+use std::perm::Abort;
+
+#[derive(!Discard)]
+struct Token { n: u32 }
+
+fn main() -> u32 needs(Heap, Abort) {
+    let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<Token>();
+    let g = init(p, g, Token { n: 1 });
+    free(p, g, b); //~ error[P0312]: cannot prove
+    0
+}
+
+//~ if-run: the `Token` in the cell, which may not be discarded, is lost with the memory

@@ -1,0 +1,22 @@
+//~ question: Is a `Place` implementation whose `load_ok` cannot be proved rejected?
+//~ spec: place.trait
+//~ rfc: 0082
+
+use foundation::{Place, reads, stakes};
+use std::heap::Heap;
+
+#[derive(Phantom)]
+struct Claim<a: Loc> { _seal: () }             // owns no Share of the Heap
+
+impl<a: Loc> Place<u32, a> for Claim<a> {
+    type C = Heap;
+    logic fn ready(self: Snap<Self>) -> Prop { true }
+    logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<u32> { 0 }
+    logic fn load_ok(self: Snap<Self>, h: @(Self::ready(self)))
+        -> @(reads<Heap, u32>(stakes<Heap>(self), a, Self::value(self, h)))
+    { _ } //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: any address could be read as a `u32` through a `Claim`, whose stake is empty
