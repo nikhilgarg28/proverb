@@ -6140,6 +6140,8 @@ struct Body<'a> {
     /// The expression being written to a place whose type it is built at,
     /// its proof parts left to where it stands.
     placed: Option<(t::NodeId, c::Ty)>,
+    /// Every local of the function, each read in a type by its name.
+    all_locals: Vec<t::LocalId>,
     /// The locals the next call binds its logical results to, from the
     /// tuple pattern that receives it (`types.tuple.dependent`).
     call_results: Vec<t::LocalId>,
@@ -6589,6 +6591,7 @@ impl<'a> Body<'a> {
                 _ => None,
             },
             placed: None,
+            all_locals: (0..f.locals.len()).map(|i| t::LocalId(i as u32)).collect(),
             call_results: Vec::new(),
             leading_results: f.logical_results.len(),
             result_terms: Vec::new(),
@@ -7125,9 +7128,10 @@ impl<'a> Body<'a> {
     /// The Core type of `id` in the body: a logical local the body
     /// defines stands for its value there (see `let_values`).
     fn body_ty(&mut self, node: t::NodeId, id: t::TyId) -> R<c::Ty> {
-        let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+        // A type names a run-time local by its value, which stays put:
+        // a tuple type may not name one that may change (P0268).
+        let mut s = logic::Scope::new(&self.contract, &self.all_locals, &self.names);
         let ty = self.tys.ty_in(self.st, node, id, Some(&mut s))?;
-        self.next_id = s.next_id.unwrap_or(self.next_id);
         Ok(if self.let_values.is_empty() {
             ty
         } else {

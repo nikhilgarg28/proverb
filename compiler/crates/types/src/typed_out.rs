@@ -1392,7 +1392,15 @@ impl<'a> Emit<'a> {
             None => None,
         };
         let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
-            Some(block) if !f.logic || f.step() => Some(self.block(block)?),
+            // in a run-time body, a value's proof parts take their
+            // propositions from where it stands: the place it is written
+            // to, or the signature it came from (`types.tuple.dependent`)
+            Some(block) if !f.logic || f.step() => {
+                let outer = self.proofs_at.replace(block);
+                let body = self.block(block);
+                self.proofs_at = outer;
+                Some(body?)
+            }
             // a logic fn's body is logical code: a term, or a proof
             Some(block) => {
                 let was = std::mem::replace(&mut self.logic, true);
