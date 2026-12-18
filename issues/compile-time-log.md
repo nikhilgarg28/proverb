@@ -65,3 +65,31 @@ including input construction. They do not predict package speedups.
 The scheduler tests force a prefix collision and renew an interest during
 lookup. The elaborator test pulls a method and its contract adapter, then
 compares the filled program with the serial result.
+
+### 2026-12-18 · PR #273 · Client environments and Core admission
+
+Compared 0d14e5ac0 with 72ac3caec on one pinned CPU. For each of 300
+indices the package declares a one-field struct and a field reader. A leaf
+alternates between 1u32 and 2u32 every second request. A filtered test
+returns Ok. Each compiler runs a separate warm `test --session --release
+--timings -j 1 --jitter report` in a separate package directory. Alternate
+which runs first for each kind of request. Discard five requests per
+process and take the median of twenty samples of each kind. Sum typecheck
+and chapter13-frontend over production and test before taking medians.
+Worker preparation is billed to typing, so a separate elaboration time
+would overstate the savings.
+
+| Request | Run 1, ms | Run 2, ms | Run 3, ms |
+|---|---|---|---|
+| One edited body | 20.36 → 19.13 | 22.36 → 20.65 | 20.42 → 18.82 |
+| Unchanged | 20.44 → 18.46 | 21.83 → 20.22 | 20.86 → 18.53 |
+
+The new environment was retained on both targets in every measured request.
+Both still verify the program. These numbers exclude execution and do not
+measure cold builds. Initial unpinned comparisons under competing builds
+disagreed on the direction of the change.
+
+The single-thread small Chapter 13 checker measured 656,116,829 instructions
+before sharing record signatures and collecting admission nodes directly,
+and 655,851,233 afterward (−0.04%, including the SelectVal fix). This
+workload measures the general pass cost. It does not isolate records.
