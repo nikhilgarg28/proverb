@@ -4,10 +4,11 @@
 
 
         use std::lifetime::{Alive, Lifetime};
+        use std::perm::Abort;
         enum Choice { Early, Continue(u32), Other }
         #[attr(Erase)] fn relay<k: Lifetime>(own: Alive<k>) -> Alive<k> { own }
         #[attr(Erase)] fn inspect<k: Lifetime>(own: &Alive<k>) {}
-        fn consume<k: Lifetime>(own: Alive<k>) -> bool { abort!() }
+        fn consume<k: Lifetime>(own: Alive<k>) -> bool needs(&Abort) { abort!() }
 
         fn by_tag<k: Lifetime>(choice: Choice) -> u32 needs(own: Alive<k>) gives(Alive<k>) {
             match choice {
@@ -32,7 +33,7 @@
                 false => relay(own)
             };
         }
-        fn after_guard<k: Lifetime>(own: Alive<k>, flag: bool) -> u32 {
+        fn after_guard<k: Lifetime>(own: Alive<k>, flag: bool) -> u32 needs(&Abort) {
             match flag {
                 _ if consume(own) => 42,
                 _ => 7

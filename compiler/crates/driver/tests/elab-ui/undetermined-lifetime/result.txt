@@ -1,5 +1,5 @@
 exit: 1
-error[P0321]: the call does not determine which lifetime to borrow
+error[P0321]: the call does not determine the lifetime its `needs` entry names
  --> app/main.prvb:4:5
   |
 4 |     touch();
