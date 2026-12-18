@@ -1211,6 +1211,10 @@ pub enum Intrinsic {
     Bytes {
         op: BytesOp,
     },
+    /// `abort(&a) -> !` (`ops.abort.authority`): ends the run. Its one
+    /// parameter, the authority, is lent; Core does not name its type,
+    /// which only `std` can build (RFC 0080 D7).
+    Abort,
 }
 
 /// The operations on an integer's `W`-bit representation
