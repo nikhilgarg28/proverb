@@ -334,6 +334,38 @@ def Fields.lift (k c step : Nat) : Fields → Fields
 end
 
 mutual
+/-- The term with every bound variable that points outside it, from `c`
+binders in, moved `k` binders further in: the same term read outside `k`
+binders it does not mention. -/
+def KTm.drop (k c : Nat) : KTm → KTm
+  | .bound i => .bound (if i ≥ c then i - k else i)
+  | .app f a => .app (f.drop k c) (a.drop k c)
+  | .lam A b => .lam (A.drop k c) (b.drop k (c + 1))
+  | .pi A b => .pi (A.drop k c) (b.drop k (c + 1))
+  | .letE A v b => .letE (A.drop k c) (v.drop k c) (b.drop k (c + 1))
+  | .field t f => .field (t.drop k c) f
+  | .setField t f v => .setField (t.drop k c) f (v.drop k c)
+  | .record s vs => .record (s.drop k c) (vs.drop k c)
+  | .variant s v vs => .variant (s.drop k c) v (vs.drop k c)
+  | .isBool t b => .isBool (t.drop k c) b
+  | .shapeTy s => .shapeTy (s.drop k c)
+  | .cases s t R arms => .cases (s.drop k c) (t.drop k c) (R.drop k c) (arms.drop k c)
+  | .model t R => .model (t.drop k c) (R.drop k c)
+  | t => t
+def KTms.drop (k c : Nat) : KTms → KTms
+  | .nil => .nil
+  | .cons t rest => .cons (t.drop k c) (rest.drop k c)
+def Shape.drop (k c : Nat) : Shape → Shape
+  | .scalar A => .scalar (A.drop k c)
+  | .proof A => .proof (A.drop k c)
+  | .record n fs => .record n (fs.drop k c 1)
+  | .enum n vs => .enum n (vs.drop k c 0)
+def Fields.drop (k c step : Nat) : Fields → Fields
+  | .nil => .nil
+  | .cons f s rest => .cons f (s.drop k c) (rest.drop k (c + step) step)
+end
+
+mutual
 /-- Replace variables by terms written `d` binders out, each moved under
 the binders it enters: unlike `subst`, an image may have bound variables. -/
 def KTm.instNames (σ : List (String × KTm)) (d : Nat) : KTm → KTm
@@ -1629,7 +1661,9 @@ def EnumDecl.variantsAt (P : Program) (image : Ty → KTm) (d : EnumDecl)
 /-- The record shape of a tuple or a payload: its components named by
 position. -/
 def positional (name : String) (shapes : List Shape) : Shape :=
-  .record name (.ofList (shapes.mapIdx fun i s => (toString i, s)))
+  -- component `i`, written outside the record, is under the binders of
+  -- the `i` components before it
+  .record name (.ofList (shapes.mapIdx fun i s => (toString i, s.lift i 0)))
 
 /-! ### The kernel type of a trait value type (`core.any.kernel`) -/
 
@@ -2002,10 +2036,13 @@ def PermRecord.type (r : PermRecord) (indices : List KTm) : KTy :=
   .perm r.name (.ofList indices)
 
 /-- The snapshot type of a permission record at the given indices: its
-logical values. -/
+logical values, each mentioning those before it as bound variables
+(`Shape`). -/
 def PermRecord.shape (r : PermRecord) (indices : List KTm) : Shape :=
   let σ := (r.indices.map Prod.fst).zip indices
-  .record r.name (.ofList (r.values.map fun e => (e.1, .scalar (e.2.subst σ))))
+  .record r.name (.ofList (r.values.mapIdx fun j e =>
+    let before := (r.values.take j).reverse.mapIdx fun i f => (f.1, KTm.bound i)
+    (e.1, .scalar ((e.2.instNames before 0).subst σ))))
 
 /-- The two erased functions a permission record's declaration gives
 (`fn.erase.generated`). `Name::new<; indices>(values; fields) -> (r, is)`
@@ -2061,7 +2098,8 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
     let s := fs[i]!.2
     if s.boundBelow i 0 then
       throw s!"the field {f}, whose snapshot type names the fields before it, read as a struct"
-    pure s
+    -- outside the binders of the fields before it
+    pure (s.drop i 0)
   | .setField t _ _ => shapeOf L bound t
   | .record s _ | .variant s _ _ => pure s
   -- a case into a snapshot type, as a payload write states it
@@ -2131,10 +2169,11 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
     let .record _ sfs ← shapeOf L bound t | throw "the model of a tuple of a value that is not a tuple"
     unless sfs.toList.length == fs.toList.length do throw "the model of a tuple with another number of components"
     let mut values := []
-    for (f, r) in fs.toList.zip sfs.toList do
-      let .scalar R := f.2 | throw "a tuple model component that is not a type"
+    for ((f, r), j) in (fs.toList.zip sfs.toList).zipIdx do
+      -- component `j` is under the binders of the `j` components before it
+      let .scalar R := f.2.drop j 0 | throw "a tuple model component that is not a type"
       let field := KTm.field t f.1
-      values := values ++ [if (← lowerShape inds L names bound r.2) == (← lower inds L names bound R)
+      values := values ++ [if (← lowerShape inds L names bound (r.2.drop j 0)) == (← lower inds L names bound R)
         then field else .model field R]
     lower inds L names bound (.record s (.ofList values))
   | .model t R => do
@@ -2169,11 +2208,13 @@ partial def lowered (inds : List ProofKernel.Inductive) (L : List (String × KTy
   | s@(.proof _) => return .scalar (← lowerShape inds L names bound s) none none
   | s@(.record n fs) => do
     unless plainFields fs.toList do throw "the model of a record with proof fields is not represented"
-    let fields ← fs.toList.mapM fun e => lowered inds L names bound e.2
+    -- field `j` is under the binders of the `j` fields before it, which it
+    -- does not mention
+    let fields ← fs.toList.zipIdx.mapM fun (e, j) => lowered inds L names bound (e.2.drop j 0)
     return .record (← lowerShape inds L names bound s) fields (RuntimeModel.marker { name := n }).1
   | s@(.enum _ vs) => do
     let variants ← vs.toList.mapM fun e => match e.2 with
-      | .record _ fs => fs.toList.mapM fun f => lowered inds L names bound f.2
+      | .record _ fs => fs.toList.zipIdx.mapM fun (f, j) => lowered inds L names bound (f.2.drop j 0)
       | _ => throw "a payload that is not a record"
     return .enum (← lowerShape inds L names bound s) variants
 /-- The types of a payload's components. -/
@@ -2181,7 +2222,7 @@ partial def payloadTypes (inds : List ProofKernel.Inductive) (L : List (String �
     Shape → Except String (List KTerm)
   | .record _ fs => do
     unless plainFields fs.toList do throw "a payload with proof fields is not represented"
-    fs.toList.mapM fun e => lowerShape inds L names bound e.2
+    fs.toList.zipIdx.mapM fun (e, j) => lowerShape inds L names bound (e.2.drop j 0)
   | _ => throw "a payload that is not a record"
 /-- The types of a record's fields: each under the binders of the fields
 before it, which it mentions as bound variables, and in `Sort 0` for a

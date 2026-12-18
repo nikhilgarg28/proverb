@@ -921,9 +921,100 @@ pub fn map_free(
     let r: Result<TmId, std::convert::Infallible> = map_children(st, t, &mut |st, c, under| {
         Ok(map_free(st, c, d + u32::from(under), f))
     });
-    match r {
-        Ok(t) => t,
+    let Ok(t) = r;
+    // the shape a term carries: its types may mention the binders too
+    let v = st.tm_view(t);
+    let w = match v {
+        View::ShapeTy { s } => View::ShapeTy {
+            s: map_free_shape(st, s, d, f),
+        },
+        View::Record { s, values } => View::Record {
+            s: map_free_shape(st, s, d, f),
+            values,
+        },
+        View::Variant { s, v, values } => View::Variant {
+            s: map_free_shape(st, s, d, f),
+            v,
+            values,
+        },
+        View::Cases { s, t, r, arms } => View::Cases {
+            s: map_free_shape(st, s, d, f),
+            t,
+            r,
+            arms,
+        },
+        _ => return t,
+    };
+    if w == v { t } else { st.tm(w) }
+}
+
+/// [`map_free`] in a shape: a record's field is under a binder for each
+/// field before it.
+pub fn map_free_shape(
+    st: &mut Store,
+    s: ShapeId,
+    d: u32,
+    f: &mut dyn FnMut(&mut Store, u32, u32) -> TmId,
+) -> ShapeId {
+    if st.info(s.0).loose() <= d {
+        return s;
     }
+    let v = match st.shape_view(s) {
+        ShapeView::Scalar { r#type } => ShapeView::Scalar {
+            r#type: map_free(st, r#type, d, f),
+        },
+        ShapeView::Proof { prop } => ShapeView::Proof {
+            prop: map_free(st, prop, d, f),
+        },
+        ShapeView::Record { name, fields } => {
+            let items: Vec<_> = st
+                .parts_items(fields)
+                .into_iter()
+                .enumerate()
+                .map(|(j, (n, x))| (n, map_free_shape(st, x, d + j as u32, f)))
+                .collect();
+            ShapeView::Record {
+                name,
+                fields: st.parts(&items),
+            }
+        }
+        ShapeView::Enum { name, variants } => {
+            let items: Vec<_> = st
+                .parts_items(variants)
+                .into_iter()
+                .map(|(n, x)| (n, map_free_shape(st, x, d, f)))
+                .collect();
+            ShapeView::Enum {
+                name,
+                variants: st.parts(&items),
+            }
+        }
+    };
+    st.shape(v)
+}
+
+/// The shape `s`, found under `by` binders, outside them: none where it
+/// names one of them.
+pub fn unshift_shape(st: &mut Store, s: ShapeId, by: u32) -> Option<ShapeId> {
+    if by == 0 {
+        return Some(s);
+    }
+    let mut inner = false;
+    let out = map_free_shape(st, s, 0, &mut |st, j, d| {
+        if j < by {
+            inner = true;
+        }
+        mk::bound(st, j.saturating_sub(by) + d)
+    });
+    (!inner).then_some(out)
+}
+
+/// The shape `s` moved under `by` more binders.
+pub fn shift_shape(st: &mut Store, s: ShapeId, by: u32) -> ShapeId {
+    if by == 0 {
+        return s;
+    }
+    map_free_shape(st, s, 0, &mut |st, j, d| mk::bound(st, j + by + d))
 }
 
 /// `t` moved under `by` more binders.

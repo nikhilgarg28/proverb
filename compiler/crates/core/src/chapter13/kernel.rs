@@ -4365,7 +4365,8 @@ impl<'p> Kernel<'p> {
 }
 
 /// The snapshot type of a permission record at the given indices: its
-/// logical values.
+/// logical values, each mentioning those before it as bound variables
+/// (`PermRecord.shape`).
 fn record_shape(st: &mut Store, r: &PermRecord, indices: &[Tm]) -> Shape {
     let s: Vec<(String, Tm)> = r
         .indices
@@ -4376,7 +4377,15 @@ fn record_shape(st: &mut Store, r: &PermRecord, indices: &[Tm]) -> Shape {
     let fields: Vec<(String, Shape)> = r
         .values
         .iter()
-        .map(|(f, t)| {
+        .enumerate()
+        .map(|(j, (f, t))| {
+            let before: Vec<_> = r.values[..j]
+                .iter()
+                .rev()
+                .enumerate()
+                .map(|(i, (g, _))| (st.sym(g), i as u32))
+                .collect();
+            let t = super::terms::bind_names(st, *t, &before, 0);
             let t = t.subst(st, &s);
             (f.clone(), mk::scalar(st, t))
         })
@@ -4499,7 +4508,29 @@ struct Lo<'a> {
 
 /// [`Lo::products`]: by the fields' shapes, the record's name and the
 /// binder depth.
-type Products = std::collections::HashMap<(Vec<Shape>, String, usize, u32), Rc<Product>>;
+type Products = std::collections::HashMap<(Vec<Shape>, String, usize, u32, u32), Rc<Product>>;
+
+/// Where a shape was written, from here: `out` binders out, then under
+/// `under` binders of fields before it that it does not mention.
+#[derive(Clone, Copy, Debug)]
+struct At {
+    out: u32,
+    under: u32,
+}
+
+impl At {
+    const HERE: At = At { out: 0, under: 0 };
+
+    /// A kernel type lowered where the shape was written, `depth` binders
+    /// in, as one here.
+    fn here(self, t: &Term, depth: u32) -> Result<Term, String> {
+        runtime_model::shift(
+            &runtime_model::unshift(t, self.under, depth)?,
+            self.out,
+            depth,
+        )
+    }
+}
 
 /// A record shape's product at a binder depth: its field types, the
 /// family of each pair ([`runtime_model::families`]) and its unit value.
@@ -4609,17 +4640,25 @@ impl Lo<'_> {
     }
 
     /// The shape of a term that names a struct value, read from the
-    /// context.
-    /// With the shape, the number of binders between where it was written
-    /// and here: a binder's domain was written under the binders outside
-    /// it, so the shape of the variable `i` is `i + 1` binders out.
-    fn shape_of(&self, bound: &[Option<Shape>], t: Tm) -> Result<(Shape, u32), String> {
+    /// context, with where it was written ([`At`]): a binder's domain was
+    /// written under the binders outside it, so the shape of the variable
+    /// `i` is `i + 1` binders out, and a field's under the binders of the
+    /// fields before it.
+    fn shape_of(&self, bound: &[Option<Shape>], t: Tm) -> Result<(Shape, At), String> {
         match self.st.tm_view(t) {
             View::Bound { i } => (i as usize)
                 .checked_add(1)
                 .and_then(|j| bound.len().checked_sub(j))
                 .and_then(|j| bound[j])
-                .map(|s| (s, i + 1))
+                .map(|s| {
+                    (
+                        s,
+                        At {
+                            out: i + 1,
+                            under: 0,
+                        },
+                    )
+                })
                 .ok_or_else(|| {
                     "a bound variable that is not a described runtime value".to_string()
                 }),
@@ -4627,7 +4666,7 @@ impl Lo<'_> {
                 let x = self.name(x);
                 lookup(self.l, x)
                     .and_then(LogicalTy::shape)
-                    .map(|s| (s, 0))
+                    .map(|s| (s, At::HERE))
                     .ok_or_else(|| format!("{x} is not a described runtime value"))
             }
             View::Field { t, f } => {
@@ -4648,13 +4687,19 @@ impl Lo<'_> {
                         "the field {f}, whose snapshot type names the fields before it, read as a struct"
                     ));
                 }
-                Ok((s, k))
+                Ok((
+                    s,
+                    At {
+                        out: k.out,
+                        under: k.under + i as u32,
+                    },
+                ))
             }
             View::SetField { t, .. } => self.shape_of(bound, t),
-            View::Record { s, .. } | View::Variant { s, .. } => Ok((s, 0)),
+            View::Record { s, .. } | View::Variant { s, .. } => Ok((s, At::HERE)),
             // a case into a snapshot type, as a payload write states it
             View::Cases { r, .. } => match self.st.tm_view(r) {
-                View::ShapeTy { s } => Ok((s, 0)),
+                View::ShapeTy { s } => Ok((s, At::HERE)),
                 _ => Err("the type of this term is not a struct's snapshot type".into()),
             },
             _ => Err("the type of this term is not a struct's snapshot type".into()),
@@ -4668,13 +4713,40 @@ impl Lo<'_> {
     fn shapes(
         &self,
         bound: &[Option<Shape>],
-        k: u32,
+        k: At,
         fields: &[(String, Shape)],
     ) -> Result<Vec<Term>, String> {
         fields
             .iter()
-            .map(|e| self.shape_at(bound, k, e.1))
+            .enumerate()
+            .map(|(j, e)| self.field_shape_at(bound, k, j as u32, e.1))
             .collect()
+    }
+
+    /// Field `j`'s shape `s` of a record written at `k`, as a type here,
+    /// outside the record: the field is under the `j` binders of the
+    /// fields before it, which it does not mention.
+    fn field_shape_at(
+        &self,
+        bound: &[Option<Shape>],
+        k: At,
+        j: u32,
+        s: Shape,
+    ) -> Result<Term, String> {
+        let t = self.shape(&Self::under_fields(&Self::context(bound, k)?, j), s)?;
+        k.here(&runtime_model::unshift(&t, j, 0)?, 0)
+    }
+
+    /// The binders where a shape written at `k` was written.
+    fn context(bound: &[Option<Shape>], k: At) -> Result<Vec<Option<Shape>>, String> {
+        Ok(Self::under_fields(Self::outer(bound, k.out)?, k.under))
+    }
+
+    /// `bound` and `j` field binders of unknown shape.
+    fn under_fields(bound: &[Option<Shape>], j: u32) -> Vec<Option<Shape>> {
+        let mut inner = bound.to_vec();
+        inner.extend(std::iter::repeat_n(None, j as usize));
+        inner
     }
 
     /// The binders outside the last `k`.
@@ -4686,15 +4758,10 @@ impl Lo<'_> {
             .ok_or_else(|| "a shape written outside the term".to_string())
     }
 
-    /// `s`, written `k` binders out, as a type here.
-    fn shape_at(&self, bound: &[Option<Shape>], k: u32, s: Shape) -> Result<Term, String> {
-        let t = self.shape(Self::outer(bound, k)?, s)?;
-        runtime_model::shift(&t, k, 0)
-    }
-
-    /// `s`, written `k` binders out, with its kernel types here.
-    fn lowered_at(&self, bound: &[Option<Shape>], k: u32, s: Shape) -> Result<Lowered, String> {
-        self.lowered(Self::outer(bound, k)?, s)?.shift(k)
+    /// `s`, written at `k`, with its kernel types here.
+    fn lowered_at(&self, bound: &[Option<Shape>], k: At, s: Shape) -> Result<Lowered, String> {
+        self.lowered(&Self::context(bound, k)?, s)?
+            .map(&|t| k.here(t, 0))
     }
 
     /// Field `f` of `inner`, a struct value.
@@ -4716,27 +4783,27 @@ impl Lo<'_> {
         runtime_model::project_at(&product.types, &product.families, self.tm(bound, inner)?, i)
     }
 
-    /// [`Lo::field_types`] of a shape written `k` binders out, here: the
-    /// type of field `j` is under the `j` field binders before it.
+    /// [`Lo::field_types`] of a shape written at `k`, here: the type of
+    /// field `j` is under the `j` field binders before it.
     fn field_types_at(
         &self,
         bound: &[Option<Shape>],
-        k: u32,
+        k: At,
         fields: &[(String, Shape)],
     ) -> Result<Vec<(Term, u32)>, String> {
-        self.field_types(Self::outer(bound, k)?, fields)?
+        self.field_types(&Self::context(bound, k)?, fields)?
             .into_iter()
             .enumerate()
-            .map(|(j, (t, u))| Ok((runtime_model::shift(&t, k, j as u32)?, u)))
+            .map(|(j, (t, u))| Ok((k.here(&t, j as u32)?, u)))
             .collect()
     }
 
-    /// The struct value of shape `name { fields }`, written `k` binders
-    /// out, with `values`, lowered.
+    /// The struct value of shape `name { fields }`, written at `k`, with
+    /// `values`, lowered.
     fn product(
         &self,
         bound: &[Option<Shape>],
-        k: u32,
+        k: At,
         name: &str,
         fields: &[(String, Shape)],
         values: &[Term],
@@ -4754,7 +4821,7 @@ impl Lo<'_> {
     fn product_of(
         &self,
         bound: &[Option<Shape>],
-        k: u32,
+        k: At,
         name: &str,
         fields: &[(String, Shape)],
     ) -> Result<Rc<Product>, String> {
@@ -4762,7 +4829,8 @@ impl Lo<'_> {
             fields.iter().map(|f| f.1).collect::<Vec<_>>(),
             name.to_string(),
             bound.len(),
-            k,
+            k.out,
+            k.under,
         );
         if let Some(p) = self.products.borrow().get(&key) {
             return Ok(Rc::clone(p));
@@ -4854,7 +4922,7 @@ impl Lo<'_> {
                     return Err("a struct value of a type that is not a struct".into());
                 };
                 let values = self.tms(bound, &st.tms_items(values))?;
-                self.product(bound, 0, &name, &fields, &values)?
+                self.product(bound, At::HERE, &name, &fields, &values)?
             }
             View::Variant { s, v, values } => {
                 let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
@@ -4911,20 +4979,31 @@ impl Lo<'_> {
                         return Err("the model of a tuple with another number of components".into());
                     }
                     let mut values = Vec::with_capacity(fields.len());
-                    for ((f, r), (_, source)) in fields.iter().zip(&sources) {
+                    for (j, ((f, r), (_, source))) in fields.iter().zip(&sources).enumerate() {
+                        let j = j as u32;
                         let ShapeView::Scalar { r#type } = st.shape_view(*r) else {
                             return Err("a tuple model component that is not a type".into());
                         };
                         let field = self.field(bound, inner, f)?;
-                        let model = self.tm(bound, r#type)?;
-                        values.push(if self.shape_at(bound, k, *source)? == model {
+                        // component `j` of the model's record shape is under
+                        // the binders of the components before it
+                        let model = runtime_model::unshift(
+                            &self.tm(&Self::under_fields(bound, j), r#type)?,
+                            j,
+                            0,
+                        )?;
+                        values.push(if self.field_shape_at(bound, k, j, *source)? == model {
                             field
                         } else {
-                            let x = self.lowered_at(bound, k, *source)?;
+                            let outer = Self::under_fields(&Self::context(bound, k)?, j);
+                            let x = self
+                                .lowered(&outer, *source)?
+                                .unshift(j)?
+                                .map(&|t| k.here(t, 0))?;
                             model_term(self.inds, &x, field, &model)?
                         });
                     }
-                    self.product(bound, 0, "()", &fields, &values)?
+                    self.product(bound, At::HERE, "()", &fields, &values)?
                 }
                 None => {
                     let (s, k) = self.shape_of(bound, inner)?;
@@ -4972,7 +5051,7 @@ impl Lo<'_> {
                         &tail,
                     );
                 }
-                let types = self.shapes(bound, 0, &fields)?;
+                let types = self.shapes(bound, At::HERE, &fields)?;
                 runtime_model::product_type(&types, tail)
             }
             ShapeView::Enum { variants, .. } => {
@@ -4987,10 +5066,15 @@ impl Lo<'_> {
 
     fn lowered(&self, bound: &[Option<Shape>], s: Shape) -> Result<Lowered, String> {
         let st = self.st;
+        // field `j` is under the binders of the `j` fields before it
         let all = |fields: &[(String, Shape)]| {
             fields
                 .iter()
-                .map(|e| self.lowered(bound, e.1))
+                .enumerate()
+                .map(|(j, e)| {
+                    self.lowered(&Self::under_fields(bound, j as u32), e.1)?
+                        .unshift(j as u32)
+                })
                 .collect::<Result<Vec<_>, _>>()
         };
         let kind = match st.shape_view(s) {
@@ -5085,7 +5169,7 @@ impl Lo<'_> {
         if !self.plain(&fields) {
             return Err("a payload with proof fields is not represented".into());
         }
-        self.shapes(bound, 0, &fields)
+        self.shapes(bound, At::HERE, &fields)
     }
 
     /// No field is a proof or mentions a field before it: the record's
@@ -5165,23 +5249,28 @@ enum LoweredKind {
 impl Lowered {
     /// The same shape under `n` more binders.
     fn shift(&self, n: u32) -> Result<Lowered, String> {
-        let all = |xs: &[Lowered]| xs.iter().map(|x| x.shift(n)).collect::<Result<Vec<_>, _>>();
+        self.map(&|t| runtime_model::shift(t, n, 0))
+    }
+
+    /// The same shape outside the `n` innermost binders, which it does not
+    /// mention.
+    fn unshift(&self, n: u32) -> Result<Lowered, String> {
+        self.map(&|t| runtime_model::unshift(t, n, 0))
+    }
+
+    /// Every kernel type of the shape, mapped by `f`.
+    fn map(&self, f: &dyn Fn(&Term) -> Result<Term, String>) -> Result<Lowered, String> {
+        let all = |xs: &[Lowered]| xs.iter().map(|x| x.map(f)).collect::<Result<Vec<_>, _>>();
         Ok(Lowered {
-            ty: runtime_model::shift(&self.ty, n, 0)?,
+            ty: f(&self.ty)?,
             kind: match &self.kind {
                 LoweredKind::Scalar { model_of, elem } => LoweredKind::Scalar {
-                    model_of: model_of
-                        .as_ref()
-                        .map(|f| runtime_model::shift(f, n, 0))
-                        .transpose()?,
-                    elem: elem
-                        .as_ref()
-                        .map(|e| e.shift(n).map(Box::new))
-                        .transpose()?,
+                    model_of: model_of.as_ref().map(f).transpose()?,
+                    elem: elem.as_ref().map(|e| e.map(f).map(Box::new)).transpose()?,
                 },
                 LoweredKind::Record { fields, tail } => LoweredKind::Record {
                     fields: all(fields)?,
-                    tail: runtime_model::shift(tail, n, 0)?,
+                    tail: f(tail)?,
                 },
                 LoweredKind::Enum { variants } => LoweredKind::Enum {
                     variants: variants.iter().map(|v| all(v)).collect::<Result<_, _>>()?,
@@ -5418,12 +5507,13 @@ fn model_term(
 }
 
 /// The record shape of a tuple or a payload: its components named by
-/// position (`Kernel.positional`).
+/// position (`Kernel.positional`). Component `i`, written outside the
+/// record, is moved under the binders of the `i` components before it.
 pub fn positional(st: &mut Store, name: &str, shapes: Vec<Shape>) -> Shape {
     let fields: Vec<(String, Shape)> = shapes
         .into_iter()
         .enumerate()
-        .map(|(i, s)| (i.to_string(), s))
+        .map(|(i, s)| (i.to_string(), super::terms::shift_shape(st, s, i as u32)))
         .collect();
     mk::record_shape(st, name, &fields)
 }

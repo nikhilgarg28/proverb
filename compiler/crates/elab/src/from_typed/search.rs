@@ -3519,7 +3519,84 @@ pub(super) fn abstract_var(t: &c::TmTree, x: &str, depth: u32) -> Option<c::TmTr
 /// `t` with each occurrence of `target`, a term with no loose binder,
 /// replaced by the binder `depth`.
 pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Option<c::TmTree> {
-    super::binding::bind(t.clone(), &|u| (u == target).then_some(depth))
+    if t == target {
+        return Some(c::TmTree::Bound { i: depth });
+    }
+    Some(match t {
+        c::TmTree::Var { .. }
+        | c::TmTree::Const { .. }
+        | c::TmTree::Nat { .. }
+        | c::TmTree::Sort { .. } => t.clone(),
+        c::TmTree::Bound { .. } => t.clone(),
+        c::TmTree::App { f, a } => c::tree::app(
+            abstract_term(f, target, depth)?,
+            abstract_term(a, target, depth)?,
+        ),
+        c::TmTree::Lam { domain, body } => c::TmTree::Lam {
+            domain: Box::new(abstract_term(domain, target, depth)?),
+            body: Box::new(abstract_term(body, target, depth + 1)?),
+        },
+        c::TmTree::Pi { domain, body } => c::TmTree::Pi {
+            domain: Box::new(abstract_term(domain, target, depth)?),
+            body: Box::new(abstract_term(body, target, depth + 1)?),
+        },
+        c::TmTree::Model { t, r } => c::TmTree::Model {
+            t: Box::new(abstract_term(t, target, depth)?),
+            r: Box::new(abstract_term(r, target, depth)?),
+        },
+        c::TmTree::LetE { ty, value, body } => c::TmTree::LetE {
+            ty: Box::new(abstract_term(ty, target, depth)?),
+            value: Box::new(abstract_term(value, target, depth)?),
+            body: Box::new(abstract_term(body, target, depth + 1)?),
+        },
+        c::TmTree::Field { t, f } => c::TmTree::Field {
+            t: Box::new(abstract_term(t, target, depth)?),
+            f: f.clone(),
+        },
+        c::TmTree::SetField { t, f, v } => c::TmTree::SetField {
+            t: Box::new(abstract_term(t, target, depth)?),
+            f: f.clone(),
+            v: Box::new(abstract_term(v, target, depth)?),
+        },
+        c::TmTree::Record { s, values } => c::TmTree::Record {
+            s: abstract_shape(s, target, depth)?,
+            values: abstract_all(values, target, depth)?,
+        },
+        c::TmTree::Variant { s, v, values } => c::TmTree::Variant {
+            s: abstract_shape(s, target, depth)?,
+            v: v.clone(),
+            values: abstract_all(values, target, depth)?,
+        },
+        c::TmTree::IsBool { t, value } => c::TmTree::IsBool {
+            t: Box::new(abstract_term(t, target, depth)?),
+            value: *value,
+        },
+        c::TmTree::Cases { s, t, r, arms } => c::TmTree::Cases {
+            s: abstract_shape(s, target, depth)?,
+            t: Box::new(abstract_term(t, target, depth)?),
+            r: Box::new(abstract_term(r, target, depth)?),
+            arms: abstract_all(arms, target, depth)?,
+        },
+        // a shape's types, which may name a type parameter's model
+        c::TmTree::ShapeTy { s } => c::TmTree::ShapeTy {
+            s: abstract_shape(s, target, depth)?,
+        },
+        // A hole names no variable: its goal, beside it, is abstracted.
+        c::TmTree::Unrepresented { .. } | c::TmTree::Hole { .. } => t.clone(),
+        _ => return None,
+    })
+}
+
+/// [`abstract_term`] in a shape's types: a record's field is under a
+/// binder for each field before it.
+fn abstract_shape(s: &c::ShapeTree, target: &c::TmTree, depth: u32) -> Option<c::ShapeTree> {
+    super::holes::map_shape(s, &mut |t: &c::TmTree, k| {
+        abstract_term(t, target, depth + k)
+    })
+}
+
+fn abstract_all(ts: &[c::TmTree], target: &c::TmTree, depth: u32) -> Option<Vec<c::TmTree>> {
+    ts.iter().map(|t| abstract_term(t, target, depth)).collect()
 }
 
 /// `P` of `P -> False`.

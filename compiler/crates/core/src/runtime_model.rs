@@ -87,6 +87,42 @@ pub fn shift(term: &Term, count: u32, depth: u32) -> Result<Term> {
         _ => term.clone(),
     })
 }
+/// `term` with the `count` binders at `depth` taken away: a reference to
+/// one of them is an error, one past them moves down by `count`.
+pub fn unshift(term: &Term, count: u32, depth: u32) -> Result<Term> {
+    let under = |d: u32| d.checked_add(1).ok_or("runtime model: binder overflow");
+    Ok(match term {
+        Term::Bound { index } if *index >= depth => {
+            if *index < depth + count {
+                return Err(
+                    "runtime model: a field's type mentions a field the product leaves out".into(),
+                );
+            }
+            Term::Bound {
+                index: index - count,
+            }
+        }
+        Term::App { r#fn, arg } => app(unshift(r#fn, count, depth)?, unshift(arg, count, depth)?),
+        Term::Lam { domain, body } => lam(
+            unshift(domain, count, depth)?,
+            unshift(body, count, under(depth)?)?,
+        ),
+        Term::Pi { domain, body } => pi(
+            unshift(domain, count, depth)?,
+            unshift(body, count, under(depth)?)?,
+        ),
+        Term::LetE {
+            r#type,
+            value,
+            body,
+        } => Term::LetE {
+            r#type: Box::new(unshift(r#type, count, depth)?),
+            value: Box::new(unshift(value, count, depth)?),
+            body: Box::new(unshift(body, count, under(depth)?)?),
+        },
+        _ => term.clone(),
+    })
+}
 pub fn marker(origin: &ModelOrigin) -> Result<(Term, Term)> {
     let bytes: Vec<_> = std::iter::once(1).chain(origin.name.bytes()).collect();
     let identity = Term::Nat {
