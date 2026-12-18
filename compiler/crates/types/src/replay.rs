@@ -116,7 +116,9 @@ pub struct Revisions {
 /// the same as feeding each piece directly.
 pub(crate) struct Hasher {
     buffer: Vec<u8>,
-    inner: blake3::Hasher,
+    // Most keys fit in one block. Allocate the streaming state only
+    // when a key actually needs a second block.
+    inner: Option<Box<blake3::Hasher>>,
 }
 
 impl Hasher {
@@ -124,28 +126,40 @@ impl Hasher {
 
     pub(crate) fn new() -> Self {
         Self {
-            buffer: Vec::new(),
-            inner: blake3::Hasher::new(),
+            buffer: Vec::with_capacity(256),
+            inner: None,
         }
     }
 
+    #[inline]
     pub(crate) fn update(&mut self, data: &[u8]) -> &mut Self {
-        if self.buffer.len() + data.len() > Self::BLOCK {
-            self.inner.update(&self.buffer);
-            self.buffer.clear();
-            if data.len() > Self::BLOCK {
-                self.inner.update(data);
-                return self;
-            }
+        if data.len() <= Self::BLOCK - self.buffer.len() {
+            self.buffer.extend_from_slice(data);
+        } else {
+            self.flush_and_append(data);
         }
-        self.buffer.extend_from_slice(data);
         self
     }
 
-    pub(crate) fn finalize(mut self) -> blake3::Hash {
-        self.inner.update(&self.buffer);
+    #[cold]
+    fn flush_and_append(&mut self, data: &[u8]) {
+        let inner = self
+            .inner
+            .get_or_insert_with(|| Box::new(blake3::Hasher::new()));
+        inner.update(&self.buffer);
         self.buffer.clear();
-        self.inner.finalize()
+        if data.len() > Self::BLOCK {
+            inner.update(data);
+        } else {
+            self.buffer.extend_from_slice(data);
+        }
+    }
+
+    pub(crate) fn finalize(self) -> blake3::Hash {
+        match self.inner {
+            None => blake3::hash(&self.buffer),
+            Some(mut inner) => inner.update(&self.buffer).finalize(),
+        }
     }
 }
 
@@ -1495,6 +1509,23 @@ impl proverb_resolve::package::codec::Codec for IdReader {
         match self.table.get(index as usize)? {
             (false, identity) => self.identities.item_of(identity),
             _ => None,
+        }
+    }
+}
+
+#[test]
+fn revision_hash_matches_blake3_across_block_boundaries() {
+    let block = Hasher::BLOCK;
+    let input: Vec<_> = (0..5 * block).map(|i| (i % 251) as u8).collect();
+    for len in [0, 1, 256, 1024, block - 1, block, block + 1, input.len()] {
+        let bytes = &input[..len];
+        let expected = blake3::hash(bytes);
+        for width in [1, 13, block - 1, block, block + 1, input.len()] {
+            let mut hash = Hasher::new();
+            for part in bytes.chunks(width) {
+                hash.update(part);
+            }
+            assert_eq!(hash.finalize(), expected, "len={len}, width={width}");
         }
     }
 }

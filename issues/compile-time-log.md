@@ -318,3 +318,29 @@ time in each mode. It includes validating read sets, decoding, remapping
 and typed export. This experiment does not isolate their individual costs.
 The edit changes no ABI and does not measure the new signature invalidation
 path. Sequential runs on a shared host cannot establish a backend speedup.
+
+### Revision hashing during a warm edit
+
+Use the 1000-function AOT input from `perf/session.py` with one job and
+a new package and KV per process. Start Callgrind 3.24 with instrumentation
+off. After the report for 10001 and revision completion, change the leaf to
+10002, enable instrumentation and request the second revision. Dump after
+its completion. Both reports matched in every run. The counts below are
+inclusive driver instructions from one dump per binary. Rows overlap.
+
+| Scope | 3c2c5ac14 | Lazy streaming state | Separate buffer flush path |
+|---|---:|---:|---:|
+| Revisions::new | 29,091,239 | 23,580,799 | 20,261,666 |
+| Revisions::content | 13,130,619 | 11,761,580 | 9,976,836 |
+| Revisions::signature_content | 4,117,808 | 6,145,834 | 4,351,189 |
+| items::collect_with_cache | 29,226,970 | 31,239,100 | 29,333,842 |
+| proverb_types::run | 139,101,000 | 134,550,370 | 127,534,010 |
+| Whole dump | 409,879,654 | 403,671,418 | 397,623,044 |
+
+The final version uses direct BLAKE3 for keys fitting one buffer and
+streams only on overflow. Keeping the flush path separate recovered most
+of the intermediate regression on file signatures. File signature hashing
+alone still rose 5.7%, collection overall rose 0.37%, and the complete
+type stage fell 8.3%. The driver dump fell 3.0%. Valgrind warned about
+brk growth in each run. These are instruction counts for a live edit,
+not elapsed times or the CI cold compilation workloads.
