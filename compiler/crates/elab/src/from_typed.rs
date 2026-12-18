@@ -10973,7 +10973,11 @@ impl<'a> Body<'a> {
             tys.push(self.body_ty(self.at, give)?);
         }
         let x = self.temp(c::Ty::Tuple { elems: tys });
-        self.write(c::Place::Loc { x: x.clone() }, c::RVal::Tuple { elems });
+        self.write(c::Place::Loc { x: x.clone() }, c::RVal::Tuple {
+                elems,
+                ty: None,
+                logical: vec![],
+            });
         self.seg.flow.scope.retain(|y| *y != x);
         Ok(c::Operand::Move {
             p: c::Place::Loc { x },
@@ -11141,6 +11145,8 @@ impl<'a> Body<'a> {
             },
             K::Tuple(es) => c::RVal::Tuple {
                 elems: self.operands(es)?,
+                ty: None,
+                logical: vec![],
             },
             K::Array(es) => {
                 let c::Ty::Array { elem, .. } = self.ty(e)? else {
