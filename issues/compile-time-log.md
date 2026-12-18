@@ -1007,3 +1007,13 @@ overall, 656,917,757 to 645,960,765 for typing, and 163,887,718 to
 153,963,693 for signature collection. The savings from sharing library
 rows are roughly fixed as the client grows. Two workers cost more than
 one here. Measure dispatch overhead separately from signature reuse.
+
+Follow-up on the one-worker Jitter result above. Kept both 10k drivers
+resident in separate packages with separate stores and sysroots. Used
+the same session.py workload, alternating which version received each
+edit first. Waited for completion before starting the other request.
+Across 50 warm pairs, each version won 25. First-result medians were
+302.89 and 300.31 ms, with a median paired difference of −0.49 ms.
+Typing medians were 140.62 and 141.42 ms. Median driver high-water
+marks were 386,368 and 372,776 KiB. The earlier 8.5% slowdown did
+not reproduce. Neither run establishes a latency gain at this size.
