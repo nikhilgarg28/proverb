@@ -5463,6 +5463,8 @@ struct Body<'a> {
     /// How many logical results this function's result begins with: a
     /// return gives their terms first (`core.check.logical-results`).
     leading_results: usize,
+    /// The function's logical results, which its result type names.
+    logical_results: Vec<t::LocalId>,
     /// The logical results' terms the return being built gives first.
     result_terms: Vec<c::LArg>,
     gives: &'a [t::Give],
@@ -5903,6 +5905,7 @@ impl<'a> Body<'a> {
             all_locals: (0..f.locals.len()).map(|i| t::LocalId(i as u32)).collect(),
             call_results: Vec::new(),
             leading_results: f.logical_results.len(),
+            logical_results: f.logical_results.clone(),
             result_terms: Vec::new(),
             st,
             tys,
@@ -10767,9 +10770,9 @@ impl<'a> Body<'a> {
                 while binds.len() < counts.results {
                     binds.push(self.fresh("result"));
                 }
-                if matches!(result, Some(results::Output::Fresh(_))) {
-                    self.fresh_results = binds.clone();
-                }
+                // the names this call binds its logical results to, for a
+                // return of the call's result as this function's
+                self.fresh_results = binds.clone();
                 let first = binds.len();
                 binds.extend((0..counts.immediate).map(|_| self.fresh("given")));
                 // the values `gives` returns are parts of the call's result,
