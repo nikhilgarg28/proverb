@@ -1,7 +1,8 @@
 {
   "question": "May a dependent tuple be a generic argument, so a search result carries its proof?",
   "spec": [
-    "types.tuple.dependent"
+    "types.tuple.dependent",
+    "syntax.type.tuple.dependent"
   ],
   "rfc": "0081",
   "entry": "app",
