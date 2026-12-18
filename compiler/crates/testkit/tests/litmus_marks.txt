@@ -88,7 +88,7 @@ fn-contract/generic-body-proves-callee-needs-variant-2.reject.prvb:14 P0312: rep
 fn-contract/generic-contract-certificate-reuse.reject.prvb:4 P0312: reported
 fn-contract/generic-requirements-model-variant-3.reject.prvb:14 P0312: reported
 fn-contract/generic-requirements-model-variant-4.reject.prvb:13 P0312: reported
-fn-contract/logical-context-own-candidates.reject.prvb:4 P0219: reported
+fn-contract/logical-context-own-candidates.reject.prvb:4 P0256: reported
 fn-contract/logical-context-runtime-candidates-variant-2.reject.prvb:4 P0219: reported
 fn-contract/logical-requirements-kept.reject.prvb:4 P0225: reported
 fn-contract/mut-callee-forgets-old-value-variant-2.reject.prvb:10 P0312: reported

@@ -4,6 +4,8 @@ use proverb_syntax::{Code, Diagnostic, Span};
 
 pub const PERMISSION_NOT_IN_SCOPE: Code = Code(224);
 pub const CHARTER_STEP_TERM: Code = Code(230);
+/// A logic fn calls no runtime function (`logic.fn`).
+pub const RUNTIME_CALL_IN_LOGIC: Code = Code(256);
 pub const GROWING_RECURSION: Code = Code(237);
 pub const NOT_YET: Code = Code(300);
 /// What P0300 asks of the programmer: it marks a limit of the compiler,
@@ -48,6 +50,7 @@ pub const CHAPTER13_ONLY: &[Code] = &[
     UNCONSUMED_LINEAR,
     NO_DECIDER,
     LOGICAL_CYCLE,
+    RUNTIME_CALL_IN_LOGIC,
 ];
 
 /// Every code emitted by this stage of the default pipeline.
