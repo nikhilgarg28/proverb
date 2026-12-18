@@ -1059,3 +1059,33 @@ including warmups matched the expected value and execution mode.
 
 The small cold Core check used 655,412,717 instructions versus
 655,387,423 (+0.004%).
+
+### M2-04 · Reclaim the dynamic priority index
+
+Measured the scheduler alone against 572a62248 with optimized Rust.
+One worker, 200,000 jobs in total, eight launch interests just beyond
+the last job. Use the little-endian job number in the first eight
+identity bytes and zero for the rest. With N initial jobs, publishing i
+adds i + N while that index is below 200,000. Each worker returns its
+input through `black_box`. Check every publication against its position.
+Medians of twelve fresh processes per version in alternating ABBA order.
+Peak RSS is Linux VmHWM, elapsed time includes process startup.
+
+| Initial jobs | Before KiB | After KiB | Before ms | After ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 21,168 | 1,274 | 47.56 | 19.40 |
+| 64 | 21,060 | 1,326 | 50.84 | 23.93 |
+| 200,000 | 18,736 | 18,756 | 33.76 | 33.41 |
+
+The first prototype stored full keys to remove every dispatched job
+immediately. That added roughly 6 MiB to the wide case. Batch reclamation
+keeps the compact lane and link arrays and their peak capacity. It reduces
+growth during discovery. The wide case still requires the initial index.
+
+Compared 256 serial discovery traces with 2,048 jobs each, changing
+subscriptions during publication, varying the number of initial jobs
+from 1 to 65 and using repeated keys. Both versions chose the same order
+for all 524,288 dispatches. Each job's identity was read at most once.
+
+The small cold Core check used 655,412,017 instructions compared with
+655,412,717 at 572a62248.

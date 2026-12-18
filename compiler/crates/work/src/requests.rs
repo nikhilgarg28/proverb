@@ -441,6 +441,38 @@ impl Picker<'_> {
         self.take_front(count, key)
     }
 
+    // Only discovery extends an existing index. Reclaim a consumed
+    // prefix once it pays for walking the remaining chains. Keep job
+    // numbers absolute: pulled holes and publication slots do not move.
+    fn reclaim(&mut self, first: usize, count: usize) -> usize {
+        let consumed = self.front - first;
+        let remaining = self.links.len() - consumed;
+        if consumed == 0 || consumed < remaining {
+            return first;
+        }
+        if remaining == 0 {
+            self.jobs.clear();
+            self.ready.clear();
+        } else {
+            self.jobs.retain(|_, (head, _)| {
+                while *head < self.front {
+                    *head = self.links[*head - first];
+                }
+                *head != usize::MAX
+            });
+            self.ready.retain(|(_, k)| self.jobs.contains_key(k));
+        }
+        self.links.drain(..consumed);
+        self.lanes.drain(..consumed);
+        // HashMap::retain scans capacity, even after a wide batch has
+        // drained. Bound the cost of the next sweep by this window.
+        let window = count - self.front;
+        if self.jobs.capacity() > window.saturating_mul(4) {
+            self.jobs.shrink_to(window);
+        }
+        self.front
+    }
+
     fn next(&mut self, count: usize, key: impl Fn(usize) -> Key) -> (usize, u8) {
         while self.pulled.remove(&self.front) {
             self.front += 1;
@@ -466,7 +498,8 @@ impl Picker<'_> {
             && count - start < state.active.len();
         if extend {
             drop(state);
-            let first = *self.first.get_or_insert(start);
+            let first = self.first.map_or(start, |first| self.reclaim(first, count));
+            self.first = Some(first);
             self.jobs.reserve(count - start);
             self.links.resize(count - first, usize::MAX);
             let mut scanned = std::mem::take(&mut self.scanned);
@@ -620,6 +653,55 @@ mod tests {
         let mut k = [0; 32];
         k[..8].copy_from_slice(&(i as u64).to_be_bytes());
         k
+    }
+
+    #[test]
+    fn growing_index_tracks_the_pending_window_and_preserves_pulled_siblings() {
+        let requests = Requests::default();
+        // More than four tickets select the general index. The first two
+        // matches leave holes beyond the first reclamation boundary.
+        for id in 1..=8 {
+            requests.add(key(id), Priority::Blocking);
+        }
+        let identity = |i: usize| {
+            if i % 31 == 29 || i % 31 == 30 {
+                key(1)
+            } else {
+                key(i + 9)
+            }
+        };
+        let mut seen = vec![false; 10_000];
+        let mut order = vec![];
+        let mut published = 0;
+        requested(
+            31,
+            1,
+            &requests,
+            |picker, pending: &mut Pending<()>| {
+                let (i, lane) = picker.next(pending.total, identity);
+                assert!(picker.links.len() <= 62);
+                assert!(picker.lanes.len() <= 62);
+                assert!(picker.jobs.len() <= 62);
+                assert!(!std::mem::replace(&mut seen[i], true));
+                order.push(i);
+                (i, lane, i)
+            },
+            |_| None,
+            || || |i| i,
+            |i, result, pending| {
+                assert_eq!(i, published);
+                assert_eq!(i, result);
+                published += 1;
+                if i + 31 < 10_000 {
+                    pending.push(());
+                }
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
+        assert_eq!(published, 10_000);
+        assert_eq!(&order[..3], &[29, 30, 0]);
+        assert_eq!(requests.dispatched(), 2 * (10_000 / 31));
     }
 
     #[test]

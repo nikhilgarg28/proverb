@@ -404,9 +404,14 @@ then misses without visiting the pending queue. Building this temporary
 index costs linear time and space on a cold pass. Core records positions
 while removing checked bodies. Each bucket lists pending jobs in source
 order. Dispatch checks the full identity before selecting a job, including
-when several jobs share one declaration. Erasure handles newly discovered
-instances in its own queue. Ordinary passes without requests allocate
-neither index.
+when several jobs share one declaration. Erasure discovers more
+instances as it publishes results. For up to four distinct interests
+the dispatcher keeps forward cursors over a shared queue of keys. The
+general index links jobs with the same identity in discovery order.
+When appending to the index, the dispatcher discards a consumed prefix
+once it covers at least half the old slots. Pending positions stay
+absolute, including jobs pulled ahead of their siblings. Ordinary
+passes without requests allocate neither index.
 
 Each request reads the manifests and sources again. Separate sessions
 check production and test feature unions before filtering. The driver
