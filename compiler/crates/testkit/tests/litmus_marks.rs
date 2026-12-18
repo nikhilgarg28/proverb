@@ -24,8 +24,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use proverb_elab::codes;
-use proverb_testkit::litmus::{Error, Report, file_starts, rejected, report};
+use proverb_testkit::litmus::{Error, Report, file_starts, marks, rejected, report};
 
 fn here() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -59,21 +58,6 @@ fn recorded(path: &Path, produced: &str) -> Option<String> {
     Some(out)
 }
 
-/// Each coded mark: its code and the line of the program it is about.
-fn marks(text: &str) -> Vec<(String, usize)> {
-    let mut out = Vec::new();
-    for (i, line) in text.lines().enumerate() {
-        let Some(at) = line.find("//~") else { continue };
-        let rest = &line[at + 3..];
-        let up = rest.chars().take_while(|c| *c == '^').count();
-        let rest = rest[up..].trim_start();
-        if let Some(code) = rest.strip_prefix("error[").and_then(|r| r.split_once(']')) {
-            out.push((code.0.to_string(), i + 1 - up));
-        }
-    }
-    out
-}
-
 /// The status of the mark `code` on `line`, as the module comment says.
 fn status(code: &str, line: usize, r: &Report) -> String {
     let all: Vec<&Error> = r
@@ -91,11 +75,12 @@ fn status(code: &str, line: usize, r: &Report) -> String {
             None => "wrong: reported in the standard library".into(),
         };
     }
-    let not_yet = codes::NOT_YET.to_string();
-    let core = codes::CORE_REJECTED.to_string();
+    // An unsupported construct and a compiler bug are not the program's
+    // errors: neither answers a mark.
+    let not_yet = |code: &str| code == "P0300";
     let mut there: Vec<&str> = all
         .iter()
-        .filter(|e| e.line == Some(line) && e.code != not_yet && e.code != core)
+        .filter(|e| e.line == Some(line) && !not_yet(&e.code) && e.code != "P0907")
         .map(|e| e.code.as_str())
         .collect();
     there.sort();
@@ -116,13 +101,13 @@ fn status(code: &str, line: usize, r: &Report) -> String {
     if let Some(e) = r
         .elaboration
         .iter()
-        .filter(|e| e.code == not_yet)
+        .filter(|e| not_yet(&e.code))
         .min_by_key(|e| e.line)
     {
         let what = e
             .message
-            .strip_prefix("the compiler cannot translate ")
-            .and_then(|m| m.strip_suffix(" to the core yet"))
+            .strip_prefix("the compiler does not support ")
+            .and_then(|m| m.strip_suffix(" yet"))
             .unwrap_or(&e.message);
         return format!("not yet: {what}");
     }
@@ -195,7 +180,7 @@ fn a_status_names_what_stops_the_mark() {
     let at = |code: &str, line: usize| Error {
         code: code.into(),
         line: Some(line),
-        message: "the compiler cannot translate generic functions to the core yet".into(),
+        message: "the compiler does not support generic functions yet".into(),
         prose: String::new(),
         rendered: String::new(),
     };
@@ -213,9 +198,20 @@ fn a_status_names_what_stops_the_mark() {
     };
     assert_eq!(status("P0310", 7, &elab), "not yet: generic functions");
     let core = Report {
-        core: Some(at("P0301", 7)),
+        core: Some(at("P0907", 7)),
         ..Report::default()
     };
     assert_eq!(status("P0311", 7, &core), "core rejects");
     assert_eq!(status("P0311", 7, &Report::default()), "wrong: accepted");
+}
+
+#[test]
+fn a_read_establishes_the_model_of_its_own_loan() {
+    let source = include_str!("../../../../litmus/life-lend/captured-model.reject.prvb");
+    let good = source.replace("value === right", "value === left");
+    assert_ne!(good, source);
+    let checked = report(&good);
+    if let Some(error) = checked.all().next() {
+        panic!("{}", error.rendered);
+    }
 }

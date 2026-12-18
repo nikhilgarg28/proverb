@@ -1,0 +1,31 @@
+error[P0225]: this implementation of `Value` is missing `T`, `load`
+ --> example/main.prvb:3:1
+  |
+1 | trait Value { type T; fn load(&self) -> u32; fn more(&self) -> u32 { 1u32 } }
+  |               ------- `Value` requires the associated type `T`
+  |                          ---- `Value` requires the function `load`
+...
+3 | impl Value for S {  }
+  | ^^^^^^^^^^^^^^^^^ define the missing members here
+help: provide a definition for `T`, `load` in this implementation
+
+error[P0225]: this implementation of `Value` is missing `T`
+ --> example/main.prvb:3:1
+  |
+1 | trait Value { type T; fn load(&self) -> u32; fn more(&self) -> u32 { 1u32 } }
+  |               ------- `Value` requires the associated type `T`
+...
+3 | impl Value for S { type T; fn load(&self) -> u32 { 1u32 } }
+  | ^^^^^^^^^^^^^^^^^ define the missing associated type here
+help: provide a definition for `T` in this implementation
+
+error[P0225]: this implementation of `Value` is missing `T`
+ --> example/impl.prvb:3:1
+  |
+3 | impl Value for S {  }
+  | ^^^^^^^^^^^^^^^^^ define the missing associated type here
+ ::: example/trait.prvb:1:24
+  |
+1 | pub(mod) trait Value { type T; }
+  |                        ------- `Value` requires the associated type `T`
+help: provide a definition for `T` in this implementation

@@ -44,6 +44,7 @@ Two rules shape the design:
 | `diagnostics/` | One page per error code |
 | `lean/` | The Lean model of the core |
 | `compiler/` | The compiler and the repository's checks |
+| [jitter/](jitter/README.md) | Standalone demand-driven native execution engine and shared artifact store |
 | `examples/` | Larger programs from the design studies |
 
 Anyone changing the repository starts with [AGENTS.md](AGENTS.md).
@@ -126,3 +127,7 @@ Source files end in `.prvb`. Packages and handles use `proverb-lang`.
 The LLVM backend needs the LLVM 19 shared library (`libllvm19` on Debian/Ubuntu).
 See [its README](compiler/crates/backend_llvm/README.md) for installation,
 optimization policy, ABI support and limitations.
+
+## License
+
+Proverb is available under the [MIT License](LICENSE).

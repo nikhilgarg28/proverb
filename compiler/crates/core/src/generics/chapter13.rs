@@ -1,11 +1,9 @@
 //! Finite instantiation of generic calls before any choice of runtime
 //! representation. The dependency graph is on parameters, not functions.
 //! Each edge retains the call site that introduced it.
-use super::{
-    instantiation::{growing_edge, parameter_flows},
-    matching::Pattern,
-};
+use super::flow::{growing_edge, parameter_flows};
 use crate::chapter13::{Arg, Callee, FnSig, Operand, Program, RVal, Stmt, Ty, TyParam, erase};
+use proverb_unify::Pattern;
 use std::collections::HashMap;
 
 fn variable(i: usize, side: usize) -> Pattern {
@@ -210,7 +208,7 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
                     RVal::Tuple { elems }
                     | RVal::Array { elems, .. }
                     | RVal::Variant { fields: elems, .. } => elems.iter().for_each(address),
-                    RVal::Len { .. } => {}
+                    RVal::Term { .. } | RVal::Len { .. } => {}
                 },
                 _ => {}
             }

@@ -243,13 +243,7 @@ impl Lower<'_> {
             Operand::Function(id) => {
                 let f = &self.p.functions[id];
                 Val {
-                    ty: self.type_id(Type::FnPtr(
-                        f.params
-                            .iter()
-                            .map(|a| (a.mode, f.locals[a.local.0].ty))
-                            .collect(),
-                        f.result,
-                    )),
+                    ty: self.type_id(f.pointer_type()),
                     v: format!("@pv_f{id}"),
                 }
             }

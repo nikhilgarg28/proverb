@@ -13,6 +13,7 @@ pub mod termination;
 pub(crate) mod prepare;
 
 pub mod chapter13;
+mod flow;
 pub mod instantiation;
 
 pub mod runtime;

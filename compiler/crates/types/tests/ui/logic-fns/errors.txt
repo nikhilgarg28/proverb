@@ -14,11 +14,11 @@ error[P0200]: expected `bool`, found `Prop`
    |                                  ---- the function returns `bool`
    |                                         ^^^^^^ this is `Prop`
 
-error[P0200]: expected `Prop`, found `Nat`
+error[P0200]: expected `bool`, found `Nat`
   --> app/main.prvb:21:41
    |
 21 | logic fn not_number(n: Nat) -> Nat { if n { 1 } else { 2 } }
-   |                                      -- the condition of `if` in logical code is a proposition
+   |                                      -- the condition of `if` is a `bool`
    |                                         ^ this is `Nat`
 
 error[P0201]: `f` has type `Nat -> Nat` and takes 1 argument, and 2 are given

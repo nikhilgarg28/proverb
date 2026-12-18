@@ -1,0 +1,22 @@
+//~ exit 42
+// A tail `if` while an alias still lends a field: each arm ends the alias
+// and returns, proving the postcondition there with its own facts
+// (`elab.result-arms`, M1-608).
+struct Pair { first: u32, second: u32 }
+
+fn choose(p: &mut Pair, b: bool, u: u32, v: u32)
+    gives(@((b === true) ==> model!(final!(p)).first === model!(u)),
+          @((b === false) ==> model!(final!(p)).first === model!(v)),
+          @(model!(final!(p)).second === model!(p).second)) {
+    let slot = &mut p.first;
+    if b { slot = u; } else { slot = v; }
+}
+
+fn main() -> u32 {
+    let mut p = Pair { first: 4u32, second: 13u32 };
+    choose(&mut p, true, 8u32, 9u32);
+    if p.first == 8u32 {
+        choose(&mut p, false, 11u32, 42u32);
+        if p.second == 13u32 { p.first } else { 0u32 }
+    } else { 0u32 }
+}

@@ -141,7 +141,6 @@ def decls : Decls String LTy where
     | _ => none
   union _ := none
   statics _ := none
-  exitOf _ := none
   usize := 64
   complete _ := True
 
@@ -588,7 +587,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl
     side
   · side
-  · exact ListedWhole.cons rfl rfl ListedWhole.nil
+  · exact ListedWhole.cons rfl rfl trivial ListedWhole.nil
   · intro e he
     simp [State.setContent, State.forget, State.addLocal, State.addLogic, RPlace.push,
       RPlace.prefixOf] at he

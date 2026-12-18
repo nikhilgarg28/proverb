@@ -17,6 +17,8 @@ pub mod cmp;
 // `()` and tuples of 1 to 12 components compare (`gen.std.tuple-impl`).
 #[path = "tuple/tuple.prvb"]
 mod tuple;
+#[path = "ffi/ffi.prvb"]
+pub mod ffi;
 #[path = "fmt/fmt.prvb"]
 pub mod fmt;
 #[path = "hash/hash.prvb"]

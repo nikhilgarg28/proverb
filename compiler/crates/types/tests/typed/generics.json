@@ -3,7 +3,7 @@
   "paths": [
     "generics::A"
   ],
-  "file": 33,
+  "file": 34,
   "node": 22,
   "tys": [
     {
@@ -13,6 +13,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -36,7 +37,7 @@
   "paths": [
     "generics::W"
   ],
-  "file": 33,
+  "file": 34,
   "node": 35,
   "tys": [
     {
@@ -46,6 +47,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [
         {
           "name": "T",
@@ -78,7 +80,7 @@
     "generics::Show",
     "generics::Show::show"
   ],
-  "file": 33,
+  "file": 34,
   "node": 1,
   "tys": [],
   "terms": [],
@@ -99,12 +101,12 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#8dfbef9c",
+    "generics::impl#8dfbef9ccba5aa0a6e97dc96d01d698f834eef5e4281f8c60f84146441278ebd",
     "generics::Show",
     "generics::A",
-    "generics::impl#8dfbef9c::show"
+    "generics::impl#8dfbef9ccba5aa0a6e97dc96d01d698f834eef5e4281f8c60f84146441278ebd::show"
   ],
-  "file": 33,
+  "file": 34,
   "node": 53,
   "tys": [
     {
@@ -137,12 +139,12 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#f06e555f",
+    "generics::impl#f06e555f82ede5dd723217b1fc079501327e25dc91f7777cc9b94cfd50587acc",
     "generics::Show",
     "generics::W",
-    "generics::impl#f06e555f::show"
+    "generics::impl#f06e555f82ede5dd723217b1fc079501327e25dc91f7777cc9b94cfd50587acc::show"
   ],
-  "file": 33,
+  "file": 34,
   "node": 89,
   "tys": [
     {
@@ -196,7 +198,7 @@
     "generics::Show::show",
     "generics::Show"
   ],
-  "file": 33,
+  "file": 34,
   "node": 6,
   "tys": [
     {
@@ -256,10 +258,10 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#8dfbef9c::show",
+    "generics::impl#8dfbef9ccba5aa0a6e97dc96d01d698f834eef5e4281f8c60f84146441278ebd::show",
     "generics::A"
   ],
-  "file": 33,
+  "file": 34,
   "node": 64,
   "tys": [
     {
@@ -342,12 +344,12 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#f06e555f::show",
+    "generics::impl#f06e555f82ede5dd723217b1fc079501327e25dc91f7777cc9b94cfd50587acc::show",
     "generics::Show",
     "generics::W",
     "generics::Show::show"
   ],
-  "file": 33,
+  "file": 34,
   "node": 117,
   "tys": [
     {
@@ -503,7 +505,7 @@
     "generics::Show",
     "generics::Show::show"
   ],
-  "file": 33,
+  "file": 34,
   "node": 152,
   "tys": [
     {
@@ -618,7 +620,7 @@
     "generics::Show",
     "generics::total"
   ],
-  "file": 33,
+  "file": 34,
   "node": 195,
   "tys": [
     {
@@ -792,10 +794,10 @@
     "generics::A",
     "generics::W",
     "generics::twice",
-    "generics::impl#f06e555f",
-    "generics::impl#8dfbef9c"
+    "generics::impl#f06e555f82ede5dd723217b1fc079501327e25dc91f7777cc9b94cfd50587acc",
+    "generics::impl#8dfbef9ccba5aa0a6e97dc96d01d698f834eef5e4281f8c60f84146441278ebd"
   ],
-  "file": 33,
+  "file": 34,
   "node": 255,
   "tys": [
     {

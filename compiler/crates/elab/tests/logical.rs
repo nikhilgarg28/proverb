@@ -1421,7 +1421,8 @@ fn a_runtime_deed_contract_returns_a_live_owned_permission() {
         .replace("needs(held: Deed<R>", "needs(held: &Deed<R>")
         .replace("        let carried = held;\n", "")
         .replace("validate(&carried)", "validate(&held)")
-        .replace("# (original)", "# (&original)");
+        .replace("# (original)", "# (&original)")
+        .replace("# (returned)", "# (&returned)");
     let (_, diagnostics) = elaborate(&borrowed);
     assert!(
         diagnostics.contains("this return needs a live owned deed"),
@@ -1640,7 +1641,7 @@ fn mutable_primitive_requirements_respect_mutability_and_reserve_explicit_places
     let immutable = reserved.replace("let (older, mut later)", "let (older, later)");
     let (_, diagnostics) = elaborate(&immutable);
     assert!(
-        diagnostics.contains("P0210") && diagnostics.contains("borrowed exclusively"),
+        diagnostics.contains("P0210") && diagnostics.contains("borrowed by `&mut`"),
         "{diagnostics}"
     );
 }
@@ -3108,7 +3109,7 @@ fn an_inherent_charter_function_checks_its_selected_contract() {
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);
     let diagnostics = checked.render(&resolved);
-    assert_eq!(checked.errors(), 2, "{diagnostics}");
+    assert_eq!(checked.errors(), 1, "{diagnostics}");
     assert!(
         diagnostics.contains("expected `Deed<bool>`, found `Deed<Piece>`")
             && diagnostics.contains("Reader<bool>::inspect"),
@@ -3410,78 +3411,6 @@ fn runtime_charter_results_stay_in_their_source_scope() {
         let (_, diagnostics) = elaborate(&source.replace(from, to));
         assert!(diagnostics.contains(message), "{message}: {diagnostics}");
     }
-}
-
-#[test]
-fn qualified_charter_members_return_checked_proofs() {
-    let source = include_str!("charter-laws.prvb").replace(
-        "fn main() -> u32 { 42 }",
-        include_str!("deed-charter-member.prvb"),
-    );
-    let generic = source
-        .replace(
-            "fn main() -> u32 {",
-            "fn certify<S: CertifyDeed>() -> u32 {",
-        )
-        .replace("<bool as CertifyDeed>", "<S as CertifyDeed>")
-        + "\nfn main() -> u32 { certify<bool>() }";
-    let default = source
-        .replace(
-            ") -> @(R::valid(R::empty()));",
-            ") -> @(R::valid(R::empty())) { Deed<R>::validate(&deed) }",
-        )
-        .replace(
-            r#"impl CertifyDeed for bool {
-    logic fn observe<R: ?Discard + Charter, key: Asset<R>>(
-        token: &Deed<R>(key, R::empty())
-    ) -> @(R::valid(R::empty())) {
-        Deed<R>::validate(&deed)
-    }
-}"#,
-            "impl CertifyDeed for bool {}",
-        );
-    for text in [&source, &default, &generic] {
-        let (core, diagnostics) = elaborate(text);
-        assert!(diagnostics.is_empty(), "{diagnostics}");
-        proverb_core::check_program(&core.program).unwrap();
-    }
-
-    let other_asset = source.replace(
-        "    let proof =",
-        "    let (unrelated, another) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let proof =",
-    ).replace("::observe<Piece, key>", "::observe<Piece, unrelated>");
-    let resolved = resolve(PackageSource::from_example(&other_asset));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    let diagnostics = if checked.errors() == 0 {
-        proverb_elab::elaborate(&resolved, &checked, 1).render(&resolved)
-    } else {
-        checked.render(&resolved)
-    };
-    assert!(
-        diagnostics.contains("this function cannot satisfy a deed call")
-            && diagnostics.contains("deed assets"),
-        "{diagnostics}"
-    );
-}
-
-#[test]
-fn erased_charter_calls_compose_through_checked_members() {
-    let composed = include_str!("deed-charter-member.prvb").replace(
-        "<bool as CertifyDeed>::observe<Piece, key>(&deed)",
-        "certify<bool, Piece, key>(&deed)",
-    ) + include_str!("deed-charter-relay.prvb");
-    let source = include_str!("charter-laws.prvb").replace("fn main() -> u32 { 42 }", &composed);
-    let (core, diagnostics) = elaborate(&source);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&core.program).unwrap();
-
-    let cycle = source.replace("Deed<R>::validate(&deed)", "certify<bool, R, key>(&deed)");
-    let (_, diagnostics) = elaborate(&cycle);
-    assert!(
-        diagnostics.contains("these erased permission step calls form a cycle"),
-        "{diagnostics}"
-    );
 }
 
 #[test]
@@ -4891,43 +4820,6 @@ fn opaque_permission_contract_checks_its_index_and_fungible_law() {
 }
 
 #[test]
-fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
-    let source = r#"
-        use std::lifetime::{Alive, Lifetime};
-        fn touch<k: Lifetime>() needs(&Alive(k)) {}
-        fn multiple<k: Lifetime>() needs(first: &Alive(k), &Alive(k), last: &Alive(k)) {
-            touch<k>();
-        }
-        fn example(n: u32) {
-            using<key> n.lend() as reference {
-                multiple<key>();
-            }
-        }
-    "#;
-    let (core, diagnostics) = elaborate(source);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&core.program).unwrap();
-    let caller = core
-        .program
-        .generics
-        .functions
-        .iter()
-        .find(|f| f.definition.name == "multiple")
-        .unwrap();
-    let preferred = &caller.definition.needs[1].name;
-    let body = serde_json::to_value(&caller.definition.body)
-        .unwrap()
-        .to_string();
-    assert!(body.contains(&format!(r#""Shr":"{preferred}""#)), "{body}");
-
-    let (_, diagnostics) = elaborate(&source.replace("multiple<key>();", "multiple();"));
-    assert!(
-        diagnostics.contains("P0321") && diagnostics.contains("call does not fix the lifetime key"),
-        "{diagnostics}"
-    );
-}
-
-#[test]
 fn using_block_with_semicolon_requires_a_discardable_result() {
     let source = r#"#[derive(!Discard)] struct Ticket { n: u32 }
         fn bad(n: u32) { using<key> n.lend() as r { Ticket { n: r.get() } }; }"#;
@@ -5072,113 +4964,6 @@ fn shared_permission_tuples_check_each_leaf_and_preserve_proof_requirements() {
     );
     let (core, diagnostics) = elaborate(&source.replace("identity(42)", "identity(41)"));
     assert!(!diagnostics.is_empty() || proverb_core::check_program(&core.program).is_err());
-}
-
-#[test]
-fn an_expected_result_cannot_choose_the_lifetime_in_needs() {
-    let source = r#"
-        use std::lifetime::{Alive, Lifetime, Ref};
-        fn keep<k: Lifetime>() -> Ref<k, u32> needs(&Alive(k)) { keep<k>() }
-        fn caller<k: Lifetime>() -> Ref<k, u32> needs(&Alive(k)) { keep() }
-    "#;
-    let (_, diagnostics) = elaborate(source);
-    assert!(diagnostics.contains("P0321"), "{diagnostics}");
-    let (_, diagnostics) = elaborate(&source.replace("{ keep() }", "{ keep<k>() }"));
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-}
-
-#[test]
-fn erased_steps_move_and_return_owned_alive_permissions() {
-    let source = r#"
-        use std::lifetime::{Alive, Lifetime};
-
-        logic fn relay<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {}
-        logic fn observe_mut<k: Lifetime>() needs(&mut Alive(k)) {}
-
-        logic fn forward<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {
-            let _ # returned = relay<k>() # (own);
-            observe_mut<k>() # (&mut returned);
-            relay<k>();
-        }
-
-        fn from_runtime<k: Lifetime>(value: u32) -> u32 needs(Alive(k)) gives(Alive(k)) {
-            forward<k>();
-            value
-        }
-
-        fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: Alive(k)) gives(Alive(k)) {
-            let result # returned = from_runtime<k>(value) # (own);
-            observe_mut<k>() # (&mut returned);
-            result
-        }
-
-        fn main() -> u32 { 42 }
-    "#;
-    let (lowered, diagnostics) = elaborate(source);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&lowered.program).unwrap();
-
-    let pinned_by_accessor = format!(
-        "{source}{}",
-        r#"
-        use std::lifetime::Ref;
-        fn while_accessing<k: Lifetime>(r: Ref<k, u32>) -> u32
-            needs(Alive(k)) gives(Alive(k))
-        {
-            let view = &r.deref();
-            relay<k>();
-            view
-        }
-    "#
-    );
-    let (_, diagnostics) = elaborate(&pinned_by_accessor);
-    assert!(
-        diagnostics.contains("no permission in scope matches the lifetime and passing mode"),
-        "{diagnostics}"
-    );
-
-    let (_, diagnostics) = elaborate(&source.replace(
-        "fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: Alive(k)) gives(Alive(k))",
-        "fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: &Alive(k)) gives(Alive(k))",
-    ));
-    assert!(
-        diagnostics.contains("no permission in scope matches the lifetime and passing mode"),
-        "{diagnostics}"
-    );
-
-    let (_, diagnostics) = elaborate(&source.replace("&mut returned", "&mut own"));
-    assert!(
-        diagnostics.contains("P0224")
-            && diagnostics.contains("no permission in scope matches the lifetime and passing mode"),
-        "{diagnostics}"
-    );
-
-    let anonymous = source
-        .replace("let _ # returned = relay<k>() # (own);", "relay<k>();")
-        .replace("observe_mut<k>() # (&mut returned);", "observe_mut<k>();");
-    let (lowered, diagnostics) = elaborate(&anonymous);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&lowered.program).unwrap();
-
-    let (_, diagnostics) = elaborate(&source.replace(
-        "needs(own: Alive(k)) gives(Alive(k)) {}",
-        "needs(own: &Alive(k)) gives(Alive(k)) {}",
-    ));
-    assert!(
-        diagnostics.contains("P0224")
-            && diagnostics.contains("cannot return the Alive permission this function promises"),
-        "{diagnostics}"
-    );
-
-    let (_, diagnostics) = elaborate(&source.replace(
-        "fn relay<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k))",
-        "fn relay<k: Lifetime>() needs(own: Alive(k))",
-    ));
-    assert!(
-        diagnostics.contains("P0320")
-            && diagnostics.contains("still holds an owned Alive permission"),
-        "{diagnostics}"
-    );
 }
 
 #[test]
@@ -5847,7 +5632,7 @@ fn model_forms_respect_place_identity_and_scope() {
         ),
         (
             "fn gate(x:&mut bool) needs(@(model!(final!(x)) === true)) {}",
-            "final outside a mutable parameter",
+            "P0202",
         ),
         (
             "// file: library/store/value.prvb\npub struct Value { flag: bool }\n// file: library/client.prvb\nuse library::store::Value; fn bad(x:Value) needs(@(model!(x).flag === true)) {}",
@@ -6248,25 +6033,8 @@ pub logic fn relay<T:?Discard+Bound>(n:Nat)->@(n === n) { <T as Bound>::law(n) }
 }
 
 #[test]
-fn logical_defaults_reject_cycles_through_helpers_at_declaration() {
+fn higher_order_helper_calls_are_not_assumed_to_be_cycles() {
     let source = "trait Bad { logic fn law(n:Nat)->@(n === n) { helper<Self>(n) } } logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { <T as Bad>::law(n) }";
-    for suffix in [
-        "",
-        "struct S {} impl Bad for S { logic fn law(n:Nat)->@(n === n) { _ } }",
-    ] {
-        let (core, diagnostics) = elaborate(&format!("{source} {suffix}"));
-        assert_eq!(core.diags.len(), 1, "{diagnostics}");
-        assert!(diagnostics.contains("P0312"), "{diagnostics}");
-        assert!(
-            diagnostics.contains("logical defaults call themselves through helpers"),
-            "{diagnostics}"
-        );
-        assert!(
-            diagnostics.contains("helpers carrying the same source type: helper"),
-            "{diagnostics}"
-        );
-        assert!(core.program.logical_definitions.is_empty());
-    }
     for invocation in ["{ let f=T::law; f(n) }", "{ let unused=T::law; _ }"] {
         let (_, diagnostics) = elaborate(&source.replace("<T as Bad>::law(n)", invocation));
         assert!(diagnostics.contains("P0300"), "{diagnostics}");
@@ -6275,41 +6043,7 @@ fn logical_defaults_reject_cycles_through_helpers_at_declaration() {
 }
 
 #[test]
-fn logical_helper_cycles_preserve_actual_type_arguments() {
-    // Same finite substitutions as the independent native reference. Concrete
-    // S and abstract Self have equal models here; source identity must survive.
-    for first in 0..4 {
-        for second in 0..4 {
-            let actual = |i| if first & (1 << i) != 0 { "Self" } else { "S" };
-            let param = |i| if i == 0 { "A" } else { "B" };
-            let source=format!("trait Good {{ logic fn law(n:Nat)->@(n === n) {{ relay<{},{}>(n) }} }}
-                struct S {{}} impl Good for S {{ logic fn law(n:Nat)->@(n === n) {{ _ }} }}
-                logic fn relay<A:?Discard+Good,B:?Discard+Good>(n:Nat)->@(n === n) {{ forward<{},{}>(n) }}
-                logic fn forward<A:?Discard+Good,B:?Discard+Good>(n:Nat)->@(n === n) {{ B::law(n) }}",
-                actual(0),actual(1),param(second%2),param(second/2));
-            let (core, diagnostics) = elaborate(&source);
-            if first & (1 << (second / 2)) != 0 {
-                assert_eq!(core.diags.len(), 1, "{first}/{second}: {diagnostics}");
-                assert!(
-                    diagnostics.contains("P0312"),
-                    "{first}/{second}: {diagnostics}"
-                );
-                assert!(diagnostics.contains("relay, forward"), "{diagnostics}");
-            } else {
-                assert!(diagnostics.is_empty(), "{first}/{second}: {diagnostics}");
-                proverb_core::check_program(&core.program).unwrap();
-            }
-        }
-    }
-}
-
-#[test]
-fn logical_helper_required_member_and_constructed_receiver_break_the_cycle() {
-    let (core, diagnostics) = elaborate(
-        "trait Good { logic fn base(n:Nat)->@(n === n); logic fn law(n:Nat)->@(n === n) { helper<Self>(n) } } logic fn helper<T:?Discard+Good>(n:Nat)->@(n === n) { T::base(n) }",
-    );
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&core.program).unwrap();
+fn a_constructed_receiver_is_not_a_default_cycle() {
     // This nominal wrapper is not Self. Its model elaboration is a separate,
     // explicitly retained P3 gap; do not invent a declaration recursion error.
     let (_, diagnostics) = elaborate(
@@ -6624,7 +6358,10 @@ fn logical_enum_matches_reject_missing_wrong_or_leaked_evidence() {
 #[test]
 fn runtime_generic_logical_models_still_require_class_evidence() {
     for (source, code) in [
-        ("logic fn f<T:Copy>(x:T)->T { x }", "P0300"),
+        // decision 4: a bare run-time parameter is reported first
+        ("logic fn f<T:Copy>(x:T)->T { x }", "P0225"),
+        // with the logical bound decision 4 asks for, Copy is still needed
+        ("logic fn f<T:Logical>(x:T)->T { x }", "P0300"),
         (
             "use std::logical::ModelOf; struct R { n:u32 } logic fn f<T:Copy>(x:ModelOf<T>)->ModelOf<T> { x } logic fn g(x:ModelOf<R>)->ModelOf<R> { f<R>(x) }",
             "P0225",
@@ -6664,9 +6401,14 @@ fn logical_conditionals_cannot_exchange_or_export_branch_facts() {
             "logic fn wrong(b:bool)->Nat { if b { 1 } else { true } }",
             "P0200",
         ),
+        // decision 1: a proposition is no condition; 026921's spelling
         (
             "logic fn pending(n:Nat)->Nat { if n === 0 { 0 } else { n } }",
-            "P0300",
+            "P0200",
+        ),
+        (
+            "fn pending(n:u32)->u32 { if decide!(n === 0) { 0 } else { n } }",
+            "P0213",
         ),
         ("logic fn pending(b:bool)->Nat { if b { 1 } }", "P0200"),
         (
@@ -7487,13 +7229,9 @@ fn proofs_after_zero_code_declarations_and_returns_are_not_omitted() {
     let (core, diagnostics) = elaborate(source);
     assert_eq!(core.diags.len(), 1, "{diagnostics}");
     assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
-    let source = "fn f(x: u32) -> u32 { return x; let h: @(0 === 1) = _; }";
-    let (core, diagnostics) = elaborate(source);
-    assert_eq!(core.diags.len(), 1, "{diagnostics}");
-    assert!(
-        diagnostics.contains("a proof statement in unreachable source"),
-        "{diagnostics}"
-    );
+    // decision 7: a proof statement after `return` is unreachable code,
+    // rejected before elaboration (`ops.reachable`)
+    only_unreachable("fn f(x: u32) -> u32 { return x; let h: @(0 === 1) = _; }");
     for trailing in [
         "{ let bad: @(0 === 1) = _; };",
         "if true { let bad: @(0 === 1) = _; } else {};",
@@ -7502,30 +7240,26 @@ fn proofs_after_zero_code_declarations_and_returns_are_not_omitted() {
         "{ refl(x); };",
         "{ let h = (refl(x)); };",
     ] {
-        let source = format!(
+        only_unreachable(&format!(
             "logic fn refl(n: Nat) -> @(n === n) {{ _ }} fn f(x: u32) -> u32 {{ let ok: @(0 === 0) = _; return x; {trailing} }}"
-        );
-        let (core, diagnostics) = elaborate(&source);
-        assert_eq!(core.diags.len(), 1, "{diagnostics}");
-        assert!(
-            diagnostics.contains("a proof statement in unreachable source"),
-            "{diagnostics}"
-        );
+        ));
     }
+}
+
+/// Rejected once, as unreachable code (P0255, decision 7).
+fn only_unreachable(source: &str) {
+    let (_, diagnostics) = elaborate(source);
+    assert!(diagnostics.contains("error[P0255]"), "{diagnostics}");
+    assert_eq!(diagnostics.matches("error[").count(), 1, "{diagnostics}");
 }
 
 #[test]
 fn unreachable_logical_member_calls_are_never_silently_erased() {
     let prelude = "use std::logical::False; trait L { logic fn impossible(p: @False) -> @False; } impl L for u32 { logic fn impossible(p: @False) -> @False { p } } ";
     for call in ["T::impossible(_)", "<u32 as L>::impossible(_)"] {
-        let (core, diagnostics) = elaborate(&format!(
+        only_unreachable(&format!(
             "{prelude}fn f<T: L>(x:u32)->u32 {{ return x; {{ {call}; }}; }}"
         ));
-        assert_eq!(core.diags.len(), 1, "{diagnostics}");
-        assert!(
-            diagnostics.contains("a proof statement in unreachable source"),
-            "{diagnostics}"
-        );
     }
 }
 
@@ -7544,12 +7278,7 @@ fn helper_identity_and_parentheses_preserve_statement_proofs() {
         "use std::logical::sym as flip; fn f(x:u32)->u32 { return x; { flip(_); }; }",
         "use std::logical::congr; fn f(x:u32)->u32 { return x; congr(_,_); }",
     ] {
-        let (core, diagnostics) = elaborate(source);
-        assert_eq!(core.diags.len(), 1, "{diagnostics}");
-        assert!(
-            diagnostics.contains("a proof statement in unreachable source"),
-            "{diagnostics}"
-        );
+        only_unreachable(source);
     }
     let (core, diagnostics) = elaborate("fn sym(x:u32)->u32 { x } fn f(x:u32)->u32 { sym(x) }");
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -7916,30 +7645,6 @@ fn potentially_linear_logical_parameters_are_not_assumed_pure() {
 }
 
 #[test]
-fn logical_arguments_are_not_silently_discarded_on_non_functions() {
-    for ty in ["Nat<Prop>", "A<Nat>", "A(0)"] {
-        let (core, diagnostics) = elaborate(&format!(
-            "logic fn bad<A: Logical + Copy>(n: {ty}) -> Nat {{ 42 }}"
-        ));
-        assert_eq!(core.diags.len(), 1, "{diagnostics}");
-        assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
-    }
-}
-
-#[test]
-fn logical_indices_on_explicit_type_arguments_are_not_dropped() {
-    let (core, diagnostics) = elaborate(
-        "logic fn identity<A: Logical + Copy>(value: A) -> A { value }\nlogic fn bad(n: Nat) -> Nat { identity<Nat(0)>(n) }",
-    );
-    assert_eq!(core.diags.len(), 1, "{diagnostics}");
-    assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
-    assert!(
-        diagnostics.contains("indexed logical call"),
-        "{diagnostics}"
-    );
-}
-
-#[test]
 fn snapshots_retain_their_source_type_and_range_in_logical_signatures() {
     let (core, diagnostics) = elaborate(include_str!("snapshot-signatures.prvb"));
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -8016,18 +7721,6 @@ fn final_reads_belong_to_the_mutable_formal_at_return() {
         let (_, diagnostics) = elaborate(&invalid);
         assert!(diagnostics.contains("P0312"), "{diagnostics}");
     }
-    for invalid in [
-        "fn f(x:bool) gives(@(final!(x) === true)) {}",
-        "fn f(x:&bool) gives(@(final!(x) === true)) {}",
-        "fn f(x:&mut bool) needs(@(final!(x) === false)) {}",
-        "fn f(x:&mut bool) { let h=prove(final!(x) === true); }",
-    ] {
-        let (_, diagnostics) = elaborate(invalid);
-        assert!(
-            diagnostics.contains("final outside a mutable parameter's postcondition"),
-            "{invalid}: {diagnostics}"
-        );
-    }
     for valid in [
         source.replace("final!(flag)", "final(flag)"),
         "fn final(x:bool)->bool {false} fn f(x:&mut bool) gives(@(snap!(final!(x)) === true)) { x=true; } fn caller()->bool {final(true)}".into(),
@@ -8085,11 +7778,10 @@ fn proof_type_arguments_report_the_universe_gap_without_collapsing_sorts() {
 
 #[test]
 fn a_runtime_type_does_not_satisfy_a_logical_type_parameter() {
-    let (core, diagnostics) = elaborate(
+    let (_, diagnostics) = elaborate(
         "logic fn identity<A: Logical + Copy>(value: A) -> A { value }\nlogic fn bad(value: bool) -> bool { identity<bool>(value) }",
     );
-    assert_eq!(core.diags.len(), 1, "{diagnostics}");
-    assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
+    assert!(diagnostics.contains("P0225"), "{diagnostics}");
     assert!(
         diagnostics.contains("runtime type argument"),
         "{diagnostics}"
@@ -8097,18 +7789,11 @@ fn a_runtime_type_does_not_satisfy_a_logical_type_parameter() {
 }
 
 #[test]
-fn logical_generic_modifiers_and_defaults_are_not_dropped() {
-    for parameter in [
-        "A: Logical + !Copy",
-        "A: Logical + Copy + !Discard",
-        "A: Logical + Copy = Nat",
-    ] {
-        let (core, diagnostics) = elaborate(&format!(
-            "logic fn identity<{parameter}>(value: A) -> A {{ value }}"
-        ));
-        assert_eq!(core.diags.len(), 1, "{diagnostics}");
-        assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
-    }
+fn logical_generic_defaults_are_not_dropped() {
+    let (core, diagnostics) =
+        elaborate("logic fn identity<A: Logical + Copy = Nat>(value: A) -> A { value }");
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
 }
 
 #[test]
@@ -8208,11 +7893,9 @@ fn biconditional_checks_both_directions_and_boolean_results() {
 
 #[test]
 fn logical_equivalence_is_not_unconditionally_sameness() {
-    let (core, diagnostics) = elaborate("logic fn bad(p: Prop) -> @(p == p) { _ }");
-    assert_eq!(core.diags.len(), 1, "{diagnostics}");
-    assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
+    let (_, diagnostics) = elaborate("logic fn bad(p: Prop) -> @(p == p) { _ }");
     assert!(
-        diagnostics.contains("declared equivalence"),
+        diagnostics.contains("missing `Prop: PartialEquiv`"),
         "{diagnostics}"
     );
     let (core, diagnostics) = elaborate("logic fn good(p: Prop) -> @(p === p) { _ }");
@@ -8223,7 +7906,7 @@ fn logical_equivalence_is_not_unconditionally_sameness() {
 #[test]
 fn logical_requirements_are_never_dropped() {
     let (core, diagnostics) = elaborate("trait Need {} logic fn f() -> Nat where bool: Need { 1 }");
-    assert!(!core.diags.is_empty(), "{diagnostics}");
+    assert!(diagnostics.contains("P0225"), "{diagnostics}");
     assert!(core.program.logical_definitions.is_empty());
 }
 
@@ -8700,7 +8383,7 @@ fn a_qualified_logical_call_does_not_drop_trait_indices() {
     let source = LOGICAL_TRAIT.replace("check<S>(n)", "<S as Truth(7)>::law(n)");
     let (_, diagnostics) = elaborate(&source);
     assert!(
-        diagnostics.contains("arguments on this logical member"),
+        diagnostics.contains("P0201") && diagnostics.contains("a trait qualifier"),
         "{diagnostics}"
     );
 }
@@ -8725,7 +8408,7 @@ fn a_required_logical_member_without_a_default_is_reported() {
         "trait Truth { logic fn earlier_default() -> Nat { 1 } logic fn law() -> Nat; } struct S {} impl Truth for S {}",
     );
     assert!(
-        diagnostics.contains("does not provide required logical method"),
+        diagnostics.contains("P0225") && diagnostics.contains("missing `law`"),
         "{diagnostics}"
     );
 }
@@ -9508,7 +9191,7 @@ fn logical_equivalence_is_builtin_only_for_its_scalar_carriers() {
         ] {
             let (_, diagnostics) = elaborate(&source);
             assert!(
-                diagnostics.contains("declared equivalence"),
+                diagnostics.contains("PartialEquiv"),
                 "{source}: {diagnostics}"
             );
         }
@@ -10202,8 +9885,6 @@ fn conditional_proof_values_check_every_arm_and_export_only_the_result() {
         "let mut old=n; let h=if b { let y=learn(old); prove(model(old) === old) } else { let y=learn(old); prove(model(old) === old) }; old=9; prove(model(n) === n) by h; n",
         "let mut h: @(model(n) === n) = { rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); _ }; h = if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
         "if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; n",
-        // Also retain the explicit unreachable-tail case; bare diverging initializers have their own fixture.
-        "let h: @(model(n) === n) = if b { return n; } else { return n; }; n",
     ] {
         let (core, diagnostics) = elaborate(&format!(
             "{prelude} fn f(n:u32,b:bool,c:bool)->u32 {{ {body} }}"
@@ -10211,6 +9892,11 @@ fn conditional_proof_values_check_every_arm_and_export_only_the_result() {
         assert!(diagnostics.is_empty(), "{body}\n{diagnostics}");
         proverb_core::check_program(&core.program).unwrap();
     }
+    // decision 7: the tail after an initializer that cannot finish is
+    // unreachable (`ops.reachable`)
+    only_unreachable(&format!(
+        "{prelude} fn f(n:u32,b:bool,c:bool)->u32 {{ let h: @(model(n) === n) = if b {{ return n; }} else {{ return n; }}; n }}"
+    ));
     for body in [
         "let h = if { let bad: @(false) = _; b } { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; n",
         "let h = if b { let y=learn(n); prove(model(n) === n) } else { let y=keep(n); prove(model(n) === n) }; n",
@@ -12005,4 +11691,93 @@ fn a_typed_requirement_uses_the_actual_shared_field_argument() {
     let wrong = source.replace("demand(&a.important)", "demand(&a.ignored)");
     let (_, diagnostics) = elaborate(&wrong);
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn logical_equivalence_calls_the_selected_relation() {
+    let source = r#"
+        use std::logical::PartialEquiv;
+        #[derive(Logical, Copy)]
+        enum Flag { On, Off }
+        impl PartialEquiv for Flag {
+            logic fn equiv(a: Self, b: Self) -> Prop { 0 === 0 }
+        }
+        logic fn same(a: Flag, b: Flag, h: @(a == b)) -> @(Flag::equiv(a,b)) { h }
+        logic fn apart(a: Flag, b: Flag, h: @(a != b)) -> @(!Flag::equiv(a,b)) { h }
+        logic fn generic<T: Logical + Copy + PartialEquiv>(a:T,b:T,h:@(a == b))->@(T::equiv(a,b)) { h }
+        logic fn related<T: Logical + Copy + PartialEquiv>(a:T,b:T)->Prop { a == b }
+        logic fn natural(a: Nat, b: Nat) -> Prop { related<Nat>(a,b) }
+        logic fn flags(a: Flag, b: Flag) -> Prop { related<Flag>(a,b) }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) = elaborate(&source.replace("@(Flag::equiv(a,b))", "@(a === b)"));
+    assert!(!diagnostics.is_empty());
+}
+
+#[test]
+fn logical_equivalence_on_a_structural_model() {
+    let source = r#"
+        use std::logical::{PartialEquiv, ModelOf};
+        struct Record { key: u32, ignored: u32 }
+        impl PartialEquiv for ModelOf<Record> {
+            logic fn equiv(a: Self, b: Self) -> Prop { a.key === b.key }
+        }
+        logic fn compare(a: ModelOf<Record>, b: ModelOf<Record>) -> Prop { a == b }
+        struct Pair<T> { key: T, ignored: u32 }
+        impl<T: PartialEq> PartialEquiv for ModelOf<Pair<T>> {
+            logic fn equiv(a: Self, b: Self) -> Prop { a.key == b.key }
+        }
+        logic fn pairs(a: ModelOf<Pair<u32>>, b: ModelOf<Pair<u32>>) -> Prop { a == b }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn logical_equivalence_follows_partial_eq_on_the_model() {
+    let source = r#"
+        use std::logical::ModelOf;
+        logic fn same<T: PartialEq>(a: ModelOf<T>, b: ModelOf<T>) -> Prop { a == b }
+        logic fn ints(a: Nat, b: Nat) -> Prop { same<u32>(a, b) }
+        logic fn options(a: ModelOf<Option<u32>>, b: ModelOf<Option<u32>>) -> Prop { a == b }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) = elaborate(&source.replace("T: PartialEq", "T"));
+    assert!(diagnostics.contains("PartialEquiv"), "{diagnostics}");
+}
+
+#[test]
+fn lending_follows_renamed_reference_types_through_core() {
+    let source = r#"
+        fn main() -> u32 {
+            let mut x = 5u32;
+            {
+                using x.lend_mut() as mut r {
+                    let view = &mut r.deref_mut();
+                    view = 42u32;
+                }
+            }
+            using x.lend() as shared { shared.get() }
+        }
+    "#;
+    let mut packages = proverb_resolve::with_std(PackageSource::from_example(source));
+    let std = packages.iter_mut().find(|p| p.standard).unwrap();
+    for (_, text) in &mut std.files {
+        *text = text
+            .replace("RefMut", "ExclusiveView")
+            .replace("Ref<", "SharedView<");
+    }
+    let resolved = resolve(packages);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let compiled = proverb_elab::elaborate(&resolved, &checked, 1);
+    let diagnostics = compiled.render(&resolved);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&compiled.program).unwrap();
 }

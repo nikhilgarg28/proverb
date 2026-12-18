@@ -7,7 +7,7 @@
   "rfc": "0036",
   "entry": "app",
   "files": {
-    "app/main.prvb": "fn bump(xs: &mut [u32], i: usize, hi: @(i < xs.len()), ha: @(xs[i] + 1 < pow2(32))) {\n    (xs[i] by hi) += 1 by ha;\n}\n",
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+    "app/main.prvb": "use std::logical::pow2;\nfn bump(xs: &mut [u32], i: usize, hi: @(i < xs.len()), ha: @(xs[i] + 1 < pow2(32))) {\n    (xs[i] by hi) += 1 by ha;\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
   }
 }

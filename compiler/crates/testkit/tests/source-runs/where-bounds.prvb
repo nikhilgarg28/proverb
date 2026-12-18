@@ -4,7 +4,8 @@
 // type waits on erasure.)
 use std::logical::ModelOf;
 
-trait Total<Rhs = Self> {
+// a trait on models is a logical one (owner decision 4)
+trait Total<Rhs: Logical + Copy = Self>: Logical {
     type Output;
     logic fn total(a: Self, b: Rhs) -> Output;
 }
@@ -24,9 +25,9 @@ where
 }
 
 impl Join for u32 {
-    logic fn joined(a: Nat, b: Nat) -> Nat { a + b }
+    logic fn joined(a: Nat, b: Nat) -> Nat { <Nat as Total<Nat>>::total(a, b) }
     fn join(self, rhs: u32) -> u32
-        gives(@(Self::joined(self, rhs) === self + rhs))
+        gives(@(Self::joined(self, rhs) === <Nat as Total<Nat>>::total(self, rhs)))
     {
         prove!(Self::joined(self, rhs) === unfold!(Self::joined(self, rhs)));
         self

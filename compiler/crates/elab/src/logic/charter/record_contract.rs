@@ -17,7 +17,7 @@ pub(super) fn require_fungible(
     let mut matching = registered.filter(|id| {
         let implementation = &cx.checked.sigs.impls[id.0 as usize];
         matches!(implementation.interface, Some((Def::Item(interface), _))
-            if cx.resolved.world.is_std_item(interface, "perm", "Fungible"))
+            if cx.resolved.world.is_lang(interface, "fungible"))
             && applicable_law(cx, implementation, source_ty, actual)
     });
     if matching.next().is_some() && matching.next().is_none() {
@@ -79,10 +79,7 @@ fn applicable_law(
     };
     implementation.bounds.iter().all(|bound| {
         bound.arguments.is_empty()
-            && cx
-                .resolved
-                .world
-                .is_std_item(bound.interface, "perm", "Charter")
+            && cx.resolved.world.is_lang(bound.interface, "charter")
             && matches!(cx.checked.sigs.interner.global_kind(bound.receiver), Kind::Param(position)
                 if implementation.generics.get(position as usize).is_some_and(|p|
                     arguments.contains(&Ty::Param(p.name.clone()))))

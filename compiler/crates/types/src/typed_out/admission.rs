@@ -70,26 +70,34 @@ pub fn declaration_errors(
             if world.beside_std(f.file) {
                 continue;
             }
-            for body in checked.bodies[i].iter().chain(&checked.logical[i]) {
-                for (&at, call) in &body.calls {
-                    if untrusted.contains(&call.function) {
-                        errors.push((
-                            f.file,
-                            Diagnostic::new(
-                                crate::codes::UNTRUSTED_FOREIGN,
-                                "a call to an imported function requires a trusted declaration",
-                                world.file(f.file).parsed.tree.node(at).span(),
-                                "the import has no trust reason",
-                            ),
-                        ));
+            let mut check = |at, function| {
+                if untrusted.contains(&function) {
+                    errors.push((
+                        f.file,
+                        Diagnostic::new(
+                            crate::codes::UNTRUSTED_FOREIGN,
+                            "a call to an imported function requires a trusted declaration",
+                            world.file(f.file).parsed.tree.node(at).span(),
+                            "the import has no trust reason",
+                        ),
+                    ));
+                }
+            };
+            if let Some(calls) = &checked.exported_calls {
+                for &(at, function) in &calls[i] {
+                    check(at, function);
+                }
+            } else {
+                for body in checked.bodies[i].iter().chain(&checked.logical[i]) {
+                    for (&at, call) in &body.calls {
+                        check(at, call.function);
                     }
                 }
             }
         }
     }
-    // Literal constants (including aliases of literals) are substituted
-    // at their uses. Validate their definitions even when there are none.
-    // Other data needs an evaluator or storage in the exported program.
+    // Validate even unused initializers. Constants are substituted at
+    // uses. An immutable static gets a declaration and keeps its place.
     let mut values = checked
         .sigs
         .values
@@ -103,15 +111,15 @@ pub fn declaration_errors(
             let item = world.item(id);
             let diagnostics = crate::check::check_initializer(&cx, id, ty);
             if diagnostics.iter().all(|(_, d)| d.is_warning())
-                && crate::check::const_value(&cx.reader, id).is_none()
+                && crate::check::literal_initializer(&cx.reader, id).is_none()
             {
                 errors.push((
                     item.file,
                     Diagnostic::new(
                         Code(300),
-                        "Chapter 13 cannot yet emit this initializer",
+                        "the compiler cannot yet emit this initializer",
                         item.name_span,
-                        "only constants that resolve to literals are supported",
+                        "only constants and immutable statics initialized by literals or literal constants are supported",
                     ),
                 ));
             }

@@ -1,0 +1,7 @@
+//~ question: Does `decide!` give a logical `if` the bool that decides a comparison?
+//~ spec: logic.if, logic.decide
+//~ rfc: 0079
+
+logic fn is_zero(n: Nat) -> bool { if decide!(n === 0) { true } else { false } }
+
+fn main() {}

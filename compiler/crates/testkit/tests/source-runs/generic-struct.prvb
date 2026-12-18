@@ -1,3 +1,4 @@
+//~ exit 5
 // A generic struct built and taken apart by generic functions.
 struct Two<T> { first: T, second: T }
 

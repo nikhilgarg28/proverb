@@ -1,0 +1,6 @@
+error[P0010]: expected a name, or names in parentheses, after `#`, found `mut`
+ --> mut-permissions.prvb:9:13
+  |
+9 |     let c # mut = make();
+  |             ^^^ expected a name, or names in parentheses, after `#`
+

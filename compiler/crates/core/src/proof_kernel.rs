@@ -22,6 +22,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
 
+/// The rejection of an application whose argument is not of the
+/// function's domain.
+pub const WRONG_ARGUMENT: &str = "logical argument has the wrong type";
+/// The same, where the domain is a proposition: the argument is a proof
+/// of another one. In a definition from source this is the program's
+/// error, since the typer checks every type but a proof's proposition.
+pub const WRONG_PROOF: &str = "proof argument proves another proposition";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Term {
@@ -133,6 +141,9 @@ struct ContextId(usize);
 /// context it ends.
 #[derive(Default)]
 struct Context {
+    // Diagnostic only. A definition can report a binding precisely if
+    // this node belongs to its leading chain of lets.
+    mismatched_let: Option<Id>,
     entries: Vec<(Id, Option<Id>, ContextId)>,
     /// How many entries are `let`s: with none, a term's normal form does
     /// not depend on the context unless the term is contextual.
@@ -1229,7 +1240,12 @@ impl Kernel {
                 };
                 let at = self.infer(context, a)?;
                 if !self.equal(context, at, domain)? {
-                    return Err("logical argument has the wrong type".into());
+                    // which kind of argument, for the diagnostic only
+                    return Err(if self.sort_of(context, domain)? == 0 {
+                        WRONG_PROOF.into()
+                    } else {
+                        WRONG_ARGUMENT.into()
+                    });
                 }
                 self.subst(body, a, 0)?
             }
@@ -1265,6 +1281,7 @@ impl Kernel {
                         if self.equal(context, vt, ty)? {
                             Ok(())
                         } else {
+                            context.mismatched_let = Some(e);
                             Err("let value does not have its annotated type".into())
                         }
                     });
@@ -1447,7 +1464,9 @@ impl Kernel {
         Ok(false)
     }
     fn check(&mut self, term: Id, ty: Id) -> Result<()> {
-        let context = &mut Context::default();
+        self.check_in(&mut Context::default(), term, ty)
+    }
+    fn check_in(&mut self, context: &mut Context, term: Id, ty: Id) -> Result<()> {
         self.sort_of(context, ty)?;
         let inferred = self.infer(context, term)?;
         if !self.equal(context, inferred, ty)? {
@@ -1494,6 +1513,9 @@ impl Kernel {
     }
 
     fn admit(&mut self, d: &Definition) -> Result<()> {
+        self.admit_located(d, &mut None)
+    }
+    fn admit_located(&mut self, d: &Definition, binding: &mut Option<usize>) -> Result<()> {
         if self.definitions.contains_key(&d.name)
             || self.checked_defs.contains_key(&d.name)
             || prelude::arity(&d.name).is_some()
@@ -1503,7 +1525,25 @@ impl Kernel {
         }
         let ty = self.input(&d.r#type)?;
         let value = self.input(&d.value)?;
-        self.check(value, ty)?;
+        let mut context = Context::default();
+        if let Err(why) = self.check_in(&mut context, value, ty) {
+            if let Some(failed) = context.mismatched_let {
+                let mut body = value;
+                while let Node::Lam(_, inner) = self.node(body) {
+                    body = inner;
+                }
+                let mut index = 0;
+                while let Node::Let(_, _, inner) = self.node(body) {
+                    if body == failed {
+                        *binding = Some(index);
+                        break;
+                    }
+                    body = inner;
+                    index += 1;
+                }
+            }
+            return Err(why);
+        }
         // The native computation stands for the prelude's definitions only:
         // the body must be theirs, and so must the recursion it names.
         let native = !d.opaque_body
@@ -1760,8 +1800,15 @@ impl CheckedLogicEnv {
     /// Admit one more definition in place; a definition not admitted
     /// leaves the environment as it was.
     pub fn admit(&mut self, definition: Definition) -> Result<()> {
+        self.admit_located(definition, &mut None)
+    }
+    pub(crate) fn admit_located(
+        &mut self,
+        definition: Definition,
+        binding: &mut Option<usize>,
+    ) -> Result<()> {
         self.own();
-        self.kernel.admit(&definition)?;
+        self.kernel.admit_located(&definition, binding)?;
         Arc::make_mut(&mut self.definitions).push(Arc::new(definition));
         Ok(())
     }
@@ -2002,6 +2049,7 @@ impl CheckedLogicEnv {
     ) -> Result<Context> {
         let entries = entries.into_iter();
         let mut context = Context {
+            mismatched_let: None,
             entries: Vec::with_capacity(entries.size_hint().0),
             lets: 0,
         };

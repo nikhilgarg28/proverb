@@ -71,18 +71,19 @@ decreasing_by simp [List.length_map]
 record's fields and marker or an enum's variants. -/
 inductive Lowered where
   /-- A scalar, with the model function of its type when that is a type
-  variable (`a::model_of`). -/
-  | scalar (ty : Term) (modelOf : Option Term := none)
+  variable (`a::model_of`), and the shape of its elements when it is an
+  array's or a slice's snapshot. -/
+  | scalar (ty : Term) (modelOf : Option Term) (elem : Option Lowered)
   | record (ty : Term) (fields : List Lowered) (tail : Term)
   | enum (ty : Term) (variants : List (List Lowered))
   deriving Inhabited
 
 def Lowered.ty : Lowered → Term
-  | .scalar t _ | .record t _ _ | .enum t _ => t
+  | .scalar t _ _ | .record t _ _ | .enum t _ => t
 
 /-- The same shape under `n` more binders. -/
 partial def Lowered.shift (n : Nat) : Lowered → Lowered
-  | .scalar t f => .scalar (RuntimeModel.shift n t) (f.map (RuntimeModel.shift n))
+  | .scalar t f e => .scalar (RuntimeModel.shift n t) (f.map (RuntimeModel.shift n)) (e.map (·.shift n))
   | .record t fs tail => .record (RuntimeModel.shift n t) (fs.map (·.shift n)) (RuntimeModel.shift n tail)
   | .enum t vs => .enum (RuntimeModel.shift n t) (vs.map (·.map (·.shift n)))
 
@@ -136,12 +137,28 @@ a struct or enum value the constructor of `r` for its variant applied to
 partial def modelTerm (inds : List ProofKernel.Inductive) : Lowered → Term → Term → Except String Term
   -- a value of a type variable `a` at `a`'s model type is `a::model_of`
   -- of it
-  | .scalar ty (some f), v, r =>
+  | .scalar ty (some f) _, v, r =>
     if r != ty then pure (.app f v) else pure v
-  | .scalar ty none, v, r => match spine ty with
-    | (.constant "PSigma" [1, 0], [a, b]) =>
-      pure (if a == r then apps (.constant "PSigma.fst" [1, 0]) [a, b, v] else v)
-    | _ => pure v
+  | .scalar ty none elem, v, r => match spine ty, elem, spine r with
+    -- an integer's value, or an array's or a slice's list where each
+    -- element is its own model
+    | (.constant "PSigma" [1, 0], [a, b]), _, _ =>
+      if a == r then pure (apps (.constant "PSigma.fst" [1, 0]) [a, b, v]) else
+      match spine a, elem, spine r with
+      -- an array's or a slice's list of its elements' models
+      -- (`types.logical.model.structural`): each element mapped to its
+      -- model by the list's recursor
+      | (.constant "List" [], [E]), some x, (.constant "List" [], [M]) => do
+        let g ← modelTerm inds (x.shift 3) (.bound 2) (RuntimeModel.shift 3 M)
+        let list := .app (.constant "List" []) E
+        pure (apps (.constant "List.rec" [1])
+          [E, .lam list (.app (.constant "List" []) (RuntimeModel.shift 1 M)),
+           .app (.constant "List.Nil" []) M,
+           .lam E (.lam (RuntimeModel.shift 1 list) (.lam (.app (.constant "List" []) (RuntimeModel.shift 2 M))
+             (apps (.constant "List.Cons" []) [RuntimeModel.shift 3 M, g, .bound 0]))),
+           apps (.constant "PSigma.fst" [1, 0]) [a, b, v]])
+      | _, _, _ => pure v
+    | _, _, _ => pure v
   | .record _ fields tail, v, r => do
     let (ctors, args) ← ctorsAt inds r
     let [(ctor, rs)] := ctors | throw "the model of a struct at a type with other than one constructor"

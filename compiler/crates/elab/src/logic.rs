@@ -27,6 +27,7 @@ mod snapshots;
 mod totality;
 mod traits;
 pub(crate) use opaque::{AssetRepresentation, OpaqueType, opaque_definitions};
+pub(crate) use traits::pure_record;
 use traits::{Receiver, Traits};
 
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
@@ -49,11 +50,11 @@ pub(crate) fn opaque_type(
         return None;
     };
     let field_type = field.ty;
-    let asset_family = resolved.world.is_std_item(adt.item, "perm", "Asset")
+    let asset_family = resolved.world.is_lang(adt.item, "asset")
         && adt.generics.len() == 1
         && adt.generics[0].kind == proverb_types::GenericKind::Type
         && matches!(adt.bounds.as_slice(), [bound]
-            if resolved.world.is_std_item(bound.interface, "perm", "Charter")
+            if resolved.world.is_lang(bound.interface, "charter")
                 && sigs.interner.global_kind(bound.receiver) == proverb_types::Kind::Param(0)
                 && bound.arguments.is_empty());
     if !adt.logical
@@ -123,7 +124,7 @@ pub(crate) fn opaque_type(
             else {
                 return None;
             };
-            if !resolved.world.is_std_item(asset, "perm", "Asset") {
+            if !resolved.world.is_lang(asset, "asset") {
                 return None;
             }
             let [carrier] = sigs.interner.global_list(arguments) else {
@@ -723,7 +724,7 @@ impl<'a> Context<'a> {
         tr: proverb_resolve::ItemId,
         at: Node<'_>,
     ) -> Result<()> {
-        if self.resolved.world.is_std_item(tr, "perm", "Fungible")
+        if self.resolved.world.is_lang(tr, "fungible")
             && !matches!(receiver, Receiver::Local(decl) if self.scope().is_some_and(|scope| {
                 scope.generics.iter().any(|p| p.decl == decl && p.copy
                     && logical_carrier(self.resolved, scope.file, p))
@@ -1039,10 +1040,37 @@ impl<'a> Context<'a> {
                         actual.push(self.path(a)?);
                         continue;
                     }
-                    let required: Vec<_>=f.bounds.iter().filter(|b| self.traits.interfaces.contains_key(&b.interface)
-                        && b.arguments.is_empty()
-                        && matches!(self.checked.sigs.interner.global_kind(b.receiver),proverb_types::Kind::Param(i) if f.generics[i as usize].decl==parameter.decl))
-                        .map(|b|b.interface).collect();
+                    let bounds = f.bounds.iter().filter(|b| b.arguments.is_empty()
+                        && matches!(self.checked.sigs.interner.global_kind(b.receiver),proverb_types::Kind::Param(i) if f.generics[i as usize].decl==parameter.decl));
+                    for bound in bounds.clone() {
+                        let w = &self.resolved.world;
+                        if w.is_lang(bound.interface, "logic.equiv")
+                            && !self.traits.has_law(
+                                self,
+                                &self.traits.receiver(self, a)?,
+                                bound.interface,
+                                a,
+                            )
+                        {
+                            let name = &w.item(bound.interface).name;
+                            return Err(Box::new(Diagnostic::new(
+                                proverb_types::codes::GENERIC_REQUIREMENT,
+                                format!("this logical argument requires `{name}`"),
+                                a.span(),
+                                format!("missing `{name}`"),
+                            )));
+                        }
+                    }
+                    let required: Vec<_> = bounds
+                        .map(|b| {
+                            crate::source_std::logical_bound(
+                                self.resolved,
+                                self.checked,
+                                b.interface,
+                            )
+                        })
+                        .filter(|tr| self.traits.interfaces.contains_key(tr))
+                        .collect();
                     if !logical_carrier(self.resolved, f.file, parameter) {
                         let receiver = self.traits.receiver(self, a)?;
                         self.traits.classes(self, &receiver, parameter, a)?;
@@ -1148,7 +1176,7 @@ impl<'a> Context<'a> {
                 if let Some(Def::Item(id)) = definition
                     && let Some(name) = self.names.logical_types.get(&id)
                 {
-                    if self.resolved.world.is_std_item(id, "perm", "Asset") {
+                    if self.resolved.world.is_lang(id, "asset") {
                         if n.child(K::ValueArgs).is_some() {
                             return Err(unsupported(n, "value arguments to a resource location"));
                         }
@@ -1165,11 +1193,10 @@ impl<'a> Context<'a> {
                         let charter = *charter;
                         let receiver = self.traits.receiver(self, charter)?;
                         let charter_trait = self
-                            .traits
-                            .interfaces
-                            .keys()
-                            .copied()
-                            .find(|id| self.resolved.world.is_std_item(*id, "perm", "Charter"))
+                            .resolved
+                            .world
+                            .lang_item("charter")
+                            .filter(|id| self.traits.interfaces.contains_key(id))
                             .ok_or_else(|| {
                                 unsupported(charter, "an asset with no checked Charter bound")
                             })?;
@@ -1348,6 +1375,46 @@ impl<'a> Context<'a> {
         Some(&self.checked.sigs.fns[id.0 as usize])
     }
 
+    // Use the source receiver, even when two logical types have the same
+    // representation. Only the selected standard trait can supply equality.
+    fn equivalence(&self, n: Node<'_>) -> Result<Term> {
+        let missing = || unsupported(n, "the declared equivalence of this logical type");
+        let body = self
+            .current
+            .and_then(|id| {
+                self.checked.logical[id.0 as usize]
+                    .as_ref()
+                    .or(self.checked.bodies[id.0 as usize].as_ref())
+            })
+            .ok_or_else(missing)?;
+        let call = body.calls.get(&n.index()).ok_or_else(missing)?;
+        let tr = self
+            .resolved
+            .world
+            .lang_item("logic.partial_equiv")
+            .ok_or_else(missing)?;
+        if self.checked.sigs.fns[call.function.0 as usize].trait_owner != Some(tr) {
+            return Err(missing());
+        }
+        let view = proverb_types::View {
+            global: &self.checked.sigs.interner,
+            local: &body.local,
+        };
+        let ty = *call.arguments.first().ok_or_else(missing)?;
+        let carrier = match view.kind(ty) {
+            proverb_types::Kind::Associated(owner, _, args)
+                if Some(owner) == self.checked.sigs.model_trait =>
+            {
+                view.list(args)[0]
+            }
+            _ => ty,
+        };
+        let receiver =
+            Receiver::from_view(view, carrier, self.generic_signature().0).ok_or_else(missing)?;
+        self.traits
+            .logical_member(self, n, receiver, tr, call.function)
+    }
+
     fn expr(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
             K::PathExpr | K::PathType | K::Ident => self.path(n),
@@ -1498,10 +1565,13 @@ impl<'a> Context<'a> {
                         if matches!(op.as_str(), "==" | "!=")
                             && !matches!(&ty, Term::Constant {name,levels} if levels.is_empty() && matches!(name.as_str(), "Nat" | "Int" | "Bool"))
                         {
-                            return Err(unsupported(
-                                n,
-                                "the declared equivalence of this logical type",
-                            ));
+                            let equiv = self.equivalence(n)?;
+                            let relation = apps(equiv, [a, b]);
+                            return Ok(if op == "!=" {
+                                pi(relation, c("False"))
+                            } else {
+                                relation
+                            });
                         }
                         let sort = self.infer(ty.clone(), es[0])?;
                         let Term::Sort { level } = sort else {
@@ -2002,7 +2072,7 @@ pub(crate) fn typed_postcondition(
     let model_leaf = |mut ty| {
         let mut shared = false;
         while let proverb_types::Kind::Adt(item, args) = kind(ty)
-            && resolved.world.is_std_item(item, "lifetime", "Ref")
+            && resolved.world.is_lang(item, "ref")
             && let [_, referent] = view.as_ref().map_or_else(
                 || checked.sigs.interner.global_list(args),
                 |view| view.list(args),
@@ -2868,9 +2938,11 @@ fn signature<'s>(
                 Some("Copy") => copy = true,
                 Some("Discard") => {}
                 _ => match def {
-                    Some(Def::Item(tr))
-                        if bind_traits && cx.traits.interfaces.contains_key(&tr) =>
-                    {
+                    Some(Def::Item(tr)) if bind_traits => {
+                        let tr = crate::source_std::logical_bound(cx.resolved, cx.checked, tr);
+                        if !cx.traits.interfaces.contains_key(&tr) {
+                            return Err(unsupported(bound, "this logical generic requirement"));
+                        }
                         trait_bounds.push(tr)
                     }
                     _ => return Err(unsupported(bound, "this logical generic requirement")),
@@ -2890,10 +2962,10 @@ fn signature<'s>(
             }
             continue;
         }
-        if trait_bounds
-            .iter()
-            .any(|tr| !cx.resolved.world.is_std_item(*tr, "perm", "Fungible"))
-        {
+        if trait_bounds.iter().any(|tr| {
+            !cx.resolved.world.is_lang(*tr, "fungible")
+                && Some(*tr) != cx.resolved.world.lang_item("logic.partial_equiv")
+        }) {
             return Err(unsupported(
                 generic,
                 "a logical carrier with trait evidence",

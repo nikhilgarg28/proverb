@@ -335,7 +335,14 @@ pub(super) fn canonicalize(
         .traits
         .iter()
         .find(|t| t.name == implementation.application.name)
-        .ok_or_else(|| unsupported(at, "this implementation's trait contract"))?;
+        .ok_or_else(|| {
+            Box::new(Diagnostic::new(
+                codes::NOT_YET,
+                "the compiler cannot check this implementation against its trait contract yet",
+                at.span(),
+                "the trait declaration has an unsupported requirement",
+            ))
+        })?;
     let declared = declaration
         .members
         .iter()

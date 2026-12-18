@@ -8,7 +8,7 @@ pub enum Chain<T> {
     Link(T, Chain<T>),
 }
 
-logic fn length<T>(c: Chain<T>) -> Nat {
+logic fn length<T: Logical + Copy>(c: Chain<T>) -> Nat {
     match c {
         Chain::End => 0,
         Chain::Link(_, rest) => length(rest) + 1,
@@ -16,7 +16,10 @@ logic fn length<T>(c: Chain<T>) -> Nat {
 }
 
 logic fn two() -> @(length(Chain::Link(1, Chain::Link(2, Chain::End))) === 2) {
-    prove!(length(Chain::Link(1, Chain::Link(2, Chain::End))) === unfold!(length(Chain::Link(1, Chain::Link(2, Chain::End)))))
+    let base = prove!(length<Nat>(Chain::End) === unfold!(length<Nat>(Chain::End)));
+    let one = prove!(length(Chain::Link(2, Chain::End)) === unfold!(length(Chain::Link(2, Chain::End))));
+    let both = prove!(length(Chain::Link(1, Chain::Link(2, Chain::End))) === unfold!(length(Chain::Link(1, Chain::Link(2, Chain::End)))));
+    _
 }
 
 fn main() -> u32 { 42 }

@@ -1,5 +1,6 @@
+use std::perm::Fungible;
 pub trait Assurance {
-    type Token: ?Discard;
+    type Token: ?Discard + Fungible;
 }
 pub struct Asserted {}
 impl Assurance for Asserted {

@@ -6,8 +6,8 @@
   "rfc": "0036",
   "entry": "app",
   "files": {
-    "app/main.prvb": "fn f(a: u32, h: @(a + 1 < pow2(32))) -> u32 {\n    if a + 1 by { h } > 3 { 1 } else { 0 }\n}\n",
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+    "app/main.prvb": "use std::logical::pow2;\nfn f(a: u32, h: @(a + 1 < pow2(32))) -> u32 {\n    if a + 1 by { h } > 3 { 1 } else { 0 }\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
   },
   "error": {
     "path": "app/main.prvb",

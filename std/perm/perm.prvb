@@ -3,6 +3,7 @@
 use std::marker::{Copy, Logical};
 use std::logical::Nat;
 
+#[attr(Lang { item: "fungible" })]
 pub trait Fungible: Logical {
     logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }
@@ -59,6 +60,11 @@ impl<C: ?Discard + Charter, prior: Asset<C>, old: C> Deed<C>(prior, old) {
         deed: Deed<C>(prior, old), stake: C,
         frame: @(forall |f: C| C::valid(C::join(old, f)) ==> C::valid(C::join(stake, f)))
     ) -> Deed<C>(prior, stake);
+
+    #[attr(Lang { item: "deed.cast" })]
+    pub trusted "Cast moves a deed to indices proved equal to its own" logic fn cast<at: Asset<C>, to: C>(
+        deed: Deed<C>(prior, old), same_asset: @(prior === at), same_stake: @(old === to)
+    ) -> Deed<C>(at, to);
 
     #[attr(Lang { item: "deed.validate_two" })]
     pub trusted "Validate-two proves the join of distinct borrowed stakes valid" logic fn validate_two<other: C>(

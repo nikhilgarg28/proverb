@@ -2604,7 +2604,7 @@ impl<'a> Lw<'a> {
         self.names
             .get(&decl)
             .cloned()
-            .ok_or_else(|| ny(at, "here", "a name bound where the core cannot bind it yet"))
+            .ok_or_else(|| ny(at, "here", "a name bound in this position"))
     }
 
     // ---- places and operands -----------------------------------------------
@@ -3663,38 +3663,8 @@ impl<'a> Lw<'a> {
             self.emit(Stmt::Assert(c));
             return Ok(RVal::Use(Operand::Unit));
         }
-        if callee.kind() == K::PathExpr
-            && let [base, method] = segments(callee).as_slice()
-            && let Some(Def::Builtin(id)) = self.def(*base)
-            && proverb_resolve::names::BUILTIN[id as usize].0 == "char"
-            && method.text(self.text) == "from"
-        {
-            let args = e.child(K::Args).map(exprs).unwrap_or_default();
-            let [code] = args.as_slice() else {
-                return Err(ny(e.span(), "here", "this character conversion"));
-            };
-            return Ok(RVal::Unary(
-                proverb_core::UnaryOp::CharFrom,
-                self.operand(*code)?,
-            ));
-        }
-        if callee.kind() == K::PathExpr
-            && let [base, method] = segments(callee).as_slice()
-            && let Some(Def::Builtin(id)) = self.def(*base)
-            && matches!(
-                proverb_resolve::names::BUILTIN[id as usize].0,
-                "f32" | "f64"
-            )
-            && method.text(self.text) == "from_bits"
-        {
-            let args = e.child(K::Args).map(exprs).unwrap_or_default();
-            let [bits] = args.as_slice() else {
-                return Err(ny(e.span(), "here", "this bit conversion"));
-            };
-            return Ok(RVal::Unary(
-                proverb_core::UnaryOp::FloatFromBits,
-                self.operand(*bits)?,
-            ));
+        if let Some(value) = self.builtin_call(e)? {
+            return Ok(value);
         }
         // a variant with a payload
         if callee.kind() == K::PathExpr
@@ -4005,41 +3975,38 @@ impl<'a> Lw<'a> {
         ))
     }
 
-    fn is_len_call(&self, call: Node<'_>, name: Node<'_>) -> bool {
-        name.text(self.text) == "len"
-            && call.child(K::Args).is_some_and(|a| first_expr(a).is_none())
+    fn builtin_call(&mut self, call: Node<'a>) -> R<Option<RVal>> {
+        use proverb_types::BuiltinOp;
+        let Some(&(op, index)) = self.body.builtins.get(&call.index()) else {
+            return Ok(None);
+        };
+        let recv = self.resolved.world.file(self.file).parsed.tree.node(index);
+        let unary = match op {
+            BuiltinOp::Length => {
+                let place = self.place(recv)?;
+                self.check_use(&place, Use::Read, recv.span())?;
+                if let Place::Loc(x) = &place {
+                    self.whole(x, recv.span())?;
+                }
+                return Ok(Some(RVal::Len(place)));
+            }
+            BuiltinOp::CharFrom => proverb_core::UnaryOp::CharFrom,
+            BuiltinOp::FloatFromBits => proverb_core::UnaryOp::FloatFromBits,
+            BuiltinOp::FloatToBits => proverb_core::UnaryOp::FloatToBits,
+        };
+        Ok(Some(RVal::Unary(unary, self.operand(recv)?)))
     }
 
     fn method_call(&mut self, e: Node<'a>) -> R<RVal> {
+        if let Some(value) = self.builtin_call(e)? {
+            return Ok(value);
+        }
         let recv = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this call"))?;
         let name_tok = e
             .children()
             .skip_while(|c| c.kind() != K::Dot)
             .find(|c| c.kind() == K::Ident)
             .ok_or_else(|| ny(e.span(), "here", "this call"))?;
-        if self.is_len_call(e, name_tok)
-            && matches!(
-                self.tys.kind(self.ty_of(recv)?),
-                Kind::Array(..) | Kind::Slice(_) | Kind::Str
-            )
-        {
-            let place = self.place(recv)?;
-            self.check_use(&place, Use::Read, recv.span())?;
-            if let Place::Loc(x) = &place {
-                self.whole(x, recv.span())?;
-            }
-            return Ok(RVal::Len(place));
-        }
-        if name_tok.text(self.text) == "to_bits"
-            && matches!(self.tys.kind(self.ty_of(recv)?), Kind::Float(_))
-            && e.child(K::Args)
-                .is_some_and(|args| first_expr(args).is_none())
-        {
-            return Ok(RVal::Unary(
-                proverb_core::UnaryOp::FloatToBits,
-                self.operand(recv)?,
-            ));
-        }
         let sigs = &self.checked.sigs;
         let found = self
             .body
@@ -5540,16 +5507,14 @@ impl<'a> Lw<'a> {
             }
             K::MethodCall => {
                 let recv = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this method"))?;
-                let name = e
-                    .children()
-                    .skip_while(|c| c.kind() != K::Dot)
-                    .find(|c| c.kind() == K::Ident)
-                    .ok_or_else(|| ny(e.span(), "here", "this method"))?;
                 let ty = self.ty_of(recv).ok().or_else(|| {
                     let local = self.local_of(recv)?;
                     self.body.locals.get(&local).map(|info| info.ty)
                 });
-                if self.is_len_call(e, name) {
+                if matches!(
+                    self.body.builtins.get(&e.index()),
+                    Some((proverb_types::BuiltinOp::Length, _))
+                ) {
                     match ty.map(|ty| self.tys.kind(ty)) {
                         Some(Kind::Array(_, Some(len))) => {
                             self.term(recv)?;
@@ -5623,7 +5588,7 @@ impl<'a> Lw<'a> {
                             self.tys.parameters.iter().find(|parameter| {
                                 parameter.decl == local.decl
                                     && parameter.opaque_index.is_some_and(|ty| {
-                                        self.resolved.world.is_std_item(ty, "lifetime", "Lifetime")
+                                        self.resolved.world.is_lang(ty, "lifetime")
                                     })
                             })
                         }
@@ -5667,7 +5632,7 @@ impl<'a> Lw<'a> {
 
     fn reference_model(&self, mut ty: Ty, mut term: Term) -> Term {
         while let Kind::Adt(item, arguments) = self.tys.kind(ty)
-            && self.resolved.world.is_std_item(item, "lifetime", "Ref")
+            && self.resolved.world.is_lang(item, "ref")
             && let [_, referent] = self.tys.list(arguments).as_slice()
         {
             term = proverb_core::intrinsics::shared_referent(term);

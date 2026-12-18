@@ -132,7 +132,12 @@ fn check(label: &str, compiler: &str, output: &Output, expected: Option<&str>) {
                     return None;
                 }
                 let code = diag["code"]["code"].as_str().unwrap_or_else(|| {
-                    if message.starts_with("couldn't find file ") {
+                    // rustc 1.97 reports a missing `#[path]` file as
+                    // "couldn't read"; earlier releases as "couldn't find file"
+                    if message.starts_with("couldn't find file ")
+                        || (message.starts_with("couldn't read ")
+                            && message.contains("No such file"))
+                    {
                         "missing explicit module file"
                     } else {
                         message

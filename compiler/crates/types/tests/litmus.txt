@@ -11,6 +11,7 @@ conservative-extern/nested-logical.reject.prvb: P0222
 conservative-extern/nested-opt-in.reject.prvb: P0222
 conservative-extern/ordinary-callback.reject.prvb: P0200
 conservative-extern/ordinary-type.reject.prvb: P0221
+core-case-consume/linear-payload-not-dropped.reject.prvb: P0225
 core-semantics/incomplete-whole.reject.prvb: P0205
 core-semantics/integer-out-of-range.reject.prvb: P0207
 fn-contract/return-entries-count.reject.prvb: P0201
@@ -26,6 +27,7 @@ gen-impl/overlapping.reject.prvb: P0235
 gen-instance/argument-not-copy.reject.prvb: P0225
 gen-instance/unequal-keys-miss-bound.reject.prvb: P0225
 gen-param/field-of-parameter.reject.prvb: P0203
+logic-match-refine/arm-states-variable.accept.prvb: P0225 P0225
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0203
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225
@@ -66,8 +68,13 @@ types-class/structural-written-eq.accept.prvb: P0206
 types-finite/direct.reject.prvb: P0248
 types-finite/through-argument.reject.prvb: P0248
 types-finite/through-associated.reject.prvb: P0248
+types-logical/nested-through-negative.reject.prvb: P0239
+types-logical/recursive-mutual.reject.prvb: P0239 P0239
+types-logical/recursive-negative.reject.prvb: P0239
+types-logical/recursive-non-uniform.reject.prvb: P0239
 types-logical/size-declared-by-source.reject.prvb: P0219
 types-logical/snapshot-numeral-generic.reject.prvb: P0200
+types-logical/snapshot-numeral-inferred.accept.prvb: P0225
 types-logical/snapshot-numeral-range.reject.prvb: P0207
 types-logical/snapshot-numeral-sum.reject.prvb: P0200
 types-logical/snapshot-numeral-unsigned-negation.reject.prvb: P0206

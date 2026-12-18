@@ -123,12 +123,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnosti
                 if !matches!(&imp.interface, Some((proverb_resolve::Def::Item(i), _)) if *i == tr) {
                     continue;
                 }
-                let value = imp
-                    .associated
-                    .iter()
-                    .find(|a| a.name == name)
-                    .and_then(|a| a.value)
-                    .or(default);
+                let value = imp.associated_value(&name).or(default);
                 if let Some(v) = value {
                     let to = targets(v, &mut nodes, &mut edges);
                     edges[k].extend(to);
