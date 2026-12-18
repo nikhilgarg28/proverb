@@ -1,0 +1,242 @@
+import Proverb.CoreSpec.GenericRunLitmus
+
+/-!
+# Chapter 13 programs that run the machine's memory operations
+
+RFC 0082 step 1b: programs whose `main` gets a block from the C allocator
+(`aligned_alloc`, `free`: the environment, `env.birth`) and uses the memory
+operations of `mach.model` on it at concrete and generic types. They are
+written to `litmus-chapter13/` by `Export.lean`, so `cargo xtask diff-run
+--core` runs each by the model of chapter 13, by the model of its erased IR
+and on every backend.
+
+The operations are bodyless functions marked with their `MemOp`; their
+contracts belong to `foundation` and are not written here (the core checks
+only their runtime shape), so these programs show what a run does, not
+what a checked program may do.
+-/
+namespace Proverb.CoreSpec.Kernel.MemRunLitmus
+open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
+open Proverb.CoreSpec.Kernel.GenericRunLitmus (T int call gpair gopt Sg)
+
+def u32 : Ty := .int 32 false false
+def u64 : Ty := .int 64 false false
+
+def usize : Ty := .int 64 false true
+def u8 : Ty := .int 8 false false
+def unit : Ty := .tuple []
+
+def un (n : Int) : Operand KTm KTy := .const (.int n 64 false true)
+
+/-- A memory operation at `T`: the runtime shape `memOpOk` checks. -/
+def memSig (op : MemOp) : Sg :=
+  let ptr : Ty := .ptr T
+  let one (params : List (String × Mode × Ty)) (ret : Result KTm KTy) : Sg :=
+    { typeParams := [{ name := "T", maybeLinear := true }], params, ret, intrinsic := some (.mem op) }
+  match op with
+  | .load | .take => one [("p", .val, ptr)] (.owned T)
+  | .store => one [("p", .val, ptr), ("v", .val, T)] (.owned unit)
+  | .copy | .move => one [("src", .val, ptr), ("dst", .val, ptr), ("n", .val, usize)] (.owned unit)
+  | .writeBytes => one [("dst", .val, ptr), ("b", .val, u8), ("n", .val, usize)] (.owned unit)
+  | .via =>
+    { typeParams := [{ name := "T" }, { name := "P" }]
+      params := [("p", .val, ptr), ("c", .shr, .param "P")], ret := .places [(false, T)]
+      intrinsic := some (.mem .via) }
+  | .viaMut =>
+    { typeParams := [{ name := "T" }, { name := "P" }]
+      params := [("p", .val, ptr), ("c", .mut, .param "P")], ret := .places [(true, T)]
+      intrinsic := some (.mem .viaMut) }
+
+def memFns : List (String × Sg) :=
+  [("load", memSig .load), ("take", memSig .take), ("store", memSig .store), ("copy", memSig .copy),
+   ("move", memSig .move), ("write_bytes", memSig .writeBytes), ("via", memSig .via),
+   ("via_mut", memSig .viaMut)]
+
+/-- `aligned_alloc(align: usize, size: usize) -> Ptr<E>` and
+`free(p: Ptr<E>)` from the C library, at the element type `E` the program
+uses. -/
+def envFns (E : Ty) : List (String × Sg) :=
+  [("aligned_alloc",
+     { params := [("align", .val, usize), ("size", .val, usize)], ret := .owned (.ptr E), cAbi := true }),
+   ("free", { params := [("p", .val, .ptr E)], ret := .owned unit, cAbi := true })]
+
+/-- `fn swap_in<T>(p: Ptr<T>, v: T) -> T { let old = take(p); store(p, v); old }`:
+memory operations at a type parameter. -/
+def swapInSig : Sg :=
+  { typeParams := [{ name := "T" }], params := [("p", .val, .ptr T), ("v", .val, T)], ret := .owned T }
+def swapInBody : S :=
+  .var "old" T <| .assign (loc "old") (call "take" [T] [.val (.copy (loc "p"))]) <|
+  .var "u" (.tuple []) <| .assign (loc "u") (call "store" [T] [.val (.copy (loc "p")), .val (.move (loc "v"))]) <|
+  .ret (.move (loc "old")) []
+
+/-- `fn dup<T>(p: Ptr<T>, q: Ptr<T>) { copy(p, q, 1); write_bytes(p, 0, 1) }` -/
+def dupSig : Sg :=
+  { typeParams := [{ name := "T" }], params := [("p", .val, .ptr T), ("q", .val, .ptr T)], ret := .owned (.tuple []) }
+def dupBody : S :=
+  .var "u" (.tuple []) <| .assign (loc "u")
+    (call "copy" [T] [.val (.copy (loc "p")), .val (.copy (loc "q")), .val (.const (.int 1 64 false true))]) <|
+  .var "w" (.tuple []) <| .assign (loc "w")
+    (call "write_bytes" [T] [.val (.copy (loc "p")), .val (.const (.int 0 8 false false)), .val (.const (.int 1 64 false true))]) <|
+  .ret (.const .unit) []
+
+/-- `fn peek<T: Copy>(p: Ptr<T>) -> T { let c = 0u32; let h = via(p, &c); *h }` -/
+def peekSig : Sg :=
+  { typeParams := [{ name := "T", copy := true }], params := [("p", .val, .ptr T)], ret := .owned T }
+def peekBody : S :=
+  .var "c" (.int 32 false false) <| .assign (loc "c") (.use (.const (.int 0 32 false false))) <|
+  .holdCall "h" { callee := .fn "via", types := [T, .int 32 false false] } [.val (.copy (loc "p")), .shr (loc "c")] [] [] [] <|
+  .var "r" T <| .assign (loc "r") (.use (.copy (loc "h"))) <|
+  .release "h" [] <| .ret (.copy (loc "r")) []
+
+def add64Sig : Sg :=
+  { params := [("a0", .val, .int 64 false false), ("a1", .val, .int 64 false false)]
+    ret := .owned (.int 64 false false), intrinsic := some (.arith .add .wrapping) }
+
+def genericFns : List (String × Sg × S) :=
+  [("swap_in", swapInSig, swapInBody), ("dup", dupSig, dupBody), ("peek", peekSig, peekBody)]
+
+/-- A program over blocks of `E` whose `main` returns `R` and runs `body`. -/
+def program (P : Program) (E R : Ty) (body : S) : Program :=
+  let P := GenericRunLitmus.withGenerics P
+  { P with
+    fns := P.fns.filter (fun (n, _) => !(memFns.any (·.1 == n)) && n != "aligned_alloc" && n != "free")
+      ++ memFns ++ envFns E ++ [("add64", add64Sig)] ++ genericFns.map (fun (n, g, _) => (n, g))
+      ++ [("main", { params := [], ret := .owned R })]
+    bodies := P.bodies ++ genericFns.map (fun (n, _, b) => (n, b)) ++ [("main", body)] }
+
+/-- `let x = f(args); rest` for a value of type `t`. -/
+def let_ (x : String) (t : Ty) (v : RVal KTm KTy) (rest : S) : S :=
+  .var x t (.assign (loc x) v rest)
+
+/-- `let p = aligned_alloc(al, size); rest` -/
+def alloc (p : String) (E : Ty) (al size : Int) (rest : S) : S :=
+  let_ p (.ptr E) (call "aligned_alloc" [] [.val (un al), .val (un size)]) rest
+
+/-- A call of a memory operation at `E` whose result is `()`. -/
+def op (u : String) (f : String) (E : Ty) (args : List (Arg KTm KTy)) (rest : S) : S :=
+  let_ u unit (call f [E] args) rest
+
+def freeP (p : String) (rest : S) : S :=
+  let_ s!"freed_{p}" unit (call "free" [] [.val (.copy (loc p))]) rest
+
+def p_ (x : String) : Arg KTm KTy := .val (.copy (loc x))
+
+/-- `struct GPair<u64>` holds two `u64`s: 16 bytes, aligned to 8. -/
+def pairU64 : Ty := gpair u64
+
+def cases : List (String × Ty × Ty × S) := [
+  ("a value stored and loaded back", u32, u32,
+    alloc "p" u32 4 4 <|
+    op "s" "store" u32 [p_ "p", .val (int 7 32 false)] <|
+    let_ "x" u32 (call "load" [u32] [p_ "p"]) <|
+    freeP "p" <| .ret (.copy (loc "x")) []),
+  ("a value stored and taken out", u64, u64,
+    alloc "p" u64 8 8 <|
+    op "s" "store" u64 [p_ "p", .val (int 41 64 false)] <|
+    let_ "x" u64 (call "take" [u64] [p_ "p"]) <|
+    freeP "p" <| .ret (.copy (loc "x")) []),
+  ("a struct stored, read through via and taken out", pairU64, u64,
+    alloc "p" pairU64 8 16 <|
+    let_ "v" pairU64 (call "mk" [u64] [.val (int 3 64 false), .val (int 4 64 false)]) <|
+    op "s" "store" pairU64 [p_ "p", .val (.move (loc "v"))] <|
+    let_ "c" u32 (.use (int 0 32 false)) <|
+    .holdCall "h" { callee := .fn "via", types := [pairU64, u32] } [p_ "p", .shr (loc "c")] [] [] [] <|
+    let_ "b" u64 (.use (.copy (.field (loc "h") "b"))) <|
+    .release "h" [] <|
+    let_ "q" pairU64 (call "take" [pairU64] [p_ "p"]) <|
+    freeP "p" <| .ret (.copy (loc "b")) []),
+  ("a value written through via_mut", pairU64, u64,
+    alloc "p" pairU64 8 16 <|
+    let_ "v" pairU64 (call "mk" [u64] [.val (int 3 64 false), .val (int 4 64 false)]) <|
+    op "s" "store" pairU64 [p_ "p", .val (.move (loc "v"))] <|
+    let_ "c" u32 (.use (int 0 32 false)) <|
+    .holdCall "h" { callee := .fn "via_mut", types := [pairU64, u32] } [p_ "p", .mut (loc "c")] [] [] [] <|
+    .clear (loc "h") <|
+    .assign (loc "h") (call "mk" [u64] [.val (int 9 64 false), .val (int 4 64 false)]) <|
+    .release "h" [] <|
+    let_ "q" pairU64 (call "take" [pairU64] [p_ "p"]) <|
+    freeP "p" <| .ret (.copy (.field (loc "q") "a")) []),
+  ("two values copied to another block", u32, u32,
+    alloc "p" u32 4 8 <| alloc "q" u32 4 8 <|
+    op "s0" "store" u32 [p_ "p", .val (int 5 32 false)] <|
+    op "c" "copy" u32 [p_ "p", p_ "q", .val (un 1)] <|
+    let_ "x" u32 (call "load" [u32] [p_ "q"]) <|
+    freeP "p" <| freeP "q" <| .ret (.copy (loc "x")) []),
+  ("a value moved within its block", u32, u32,
+    alloc "p" u32 4 4 <|
+    op "s" "store" u32 [p_ "p", .val (int 6 32 false)] <|
+    op "m" "move" u32 [p_ "p", p_ "p", .val (un 1)] <|
+    let_ "x" u32 (call "load" [u32] [p_ "p"]) <|
+    freeP "p" <| .ret (.copy (loc "x")) []),
+  ("bytes written and loaded as an integer", u32, u32,
+    alloc "p" u32 4 4 <|
+    op "w" "write_bytes" u32 [p_ "p", .val (int 1 8 false), .val (un 1)] <|
+    let_ "x" u32 (call "load" [u32] [p_ "p"]) <|
+    freeP "p" <| .ret (.copy (loc "x")) []),
+  ("an enum written as zero bytes is its first variant", gopt u64, u32,
+    alloc "p" (gopt u64) 8 16 <|
+    op "w" "write_bytes" (gopt u64) [p_ "p", .val (int 0 8 false), .val (un 1)] <|
+    let_ "o" (gopt u64) (call "take" [gopt u64] [p_ "p"]) <|
+    freeP "p" <|
+    .case (.move (loc "o")) "h"
+      [("None", some [], .ret (int 1 32 false) []),
+       ("Some", some ["x"], .ret (int 2 32 false) [])]),
+  ("a value swapped in by a generic function", u64, u64,
+    alloc "p" u64 8 8 <|
+    op "s" "store" u64 [p_ "p", .val (int 1 64 false)] <|
+    let_ "old" u64 (call "swap_in" [u64] [p_ "p", .val (int 2 64 false)]) <|
+    let_ "new" u64 (call "take" [u64] [p_ "p"]) <|
+    freeP "p" <| .ret (.copy (loc "new")) []),
+  ("a struct swapped in by a generic function", pairU64, u64,
+    alloc "p" pairU64 8 16 <|
+    let_ "v" pairU64 (call "mk" [u64] [.val (int 3 64 false), .val (int 4 64 false)]) <|
+    op "s" "store" pairU64 [p_ "p", .val (.move (loc "v"))] <|
+    let_ "w" pairU64 (call "mk" [u64] [.val (int 5 64 false), .val (int 6 64 false)]) <|
+    let_ "old" pairU64 (call "swap_in" [pairU64] [p_ "p", .val (.move (loc "w"))]) <|
+    let_ "new" pairU64 (call "take" [pairU64] [p_ "p"]) <|
+    freeP "p" <| .ret (.copy (.field (loc "new") "b")) []),
+  ("a generic copy and zeroing", pairU64, u64,
+    alloc "p" pairU64 8 16 <| alloc "q" pairU64 8 16 <|
+    let_ "v" pairU64 (call "mk" [u64] [.val (int 3 64 false), .val (int 4 64 false)]) <|
+    op "s" "store" pairU64 [p_ "p", .val (.move (loc "v"))] <|
+    op "d" "dup" pairU64 [p_ "p", p_ "q"] <|
+    let_ "x" pairU64 (call "take" [pairU64] [p_ "q"]) <|
+    let_ "z" pairU64 (call "take" [pairU64] [p_ "p"]) <|
+    freeP "p" <| freeP "q" <|
+    let_ "r" u64 (call "add64" [] [.val (.copy (.field (loc "x") "b")), .val (.copy (.field (loc "z") "a"))]) <|
+    .ret (.copy (loc "r")) []),
+  ("a value read by a generic via", u64, u64,
+    alloc "p" u64 8 8 <|
+    op "s" "store" u64 [p_ "p", .val (int 12 64 false)] <|
+    let_ "x" u64 (call "peek" [u64] [p_ "p"]) <|
+    freeP "p" <| .ret (.copy (loc "x")) []),
+  ("an empty block allocated and freed", u32, u32,
+    alloc "p" u32 4 0 <| freeP "p" <| .ret (int 0 32 false) []),
+  -- Faults (`mach.model`): what a contract rules out, run anyway.
+  ("a load of memory never stored is stuck", u32, u32,
+    alloc "p" u32 4 4 <|
+    let_ "x" u32 (call "load" [u32] [p_ "p"]) <|
+    freeP "p" <| .ret (.copy (loc "x")) []),
+  ("a store past the end of its block is stuck", u64, u32,
+    alloc "p" u64 8 4 <|
+    op "s" "store" u64 [p_ "p", .val (int 1 64 false)] <|
+    freeP "p" <| .ret (int 0 32 false) []),
+  ("a store into a block aligned for less is stuck", u64, u32,
+    alloc "p" u64 4 8 <|
+    op "s" "store" u64 [p_ "p", .val (int 1 64 false)] <|
+    freeP "p" <| .ret (int 0 32 false) []),
+  ("a load after the block is freed is stuck", u32, u32,
+    alloc "p" u32 4 4 <|
+    op "s" "store" u32 [p_ "p", .val (int 7 32 false)] <|
+    freeP "p" <|
+    let_ "x" u32 (call "load" [u32] [p_ "p"]) <| .ret (.copy (loc "x")) []),
+  ("a copy between overlapping ranges is stuck", u32, u32,
+    alloc "p" u32 4 4 <|
+    op "s" "store" u32 [p_ "p", .val (int 6 32 false)] <|
+    op "c" "copy" u32 [p_ "p", p_ "p", .val (un 1)] <|
+    freeP "p" <| .ret (int 0 32 false) [])]
+
+def programs (base : Program) : List (String × Program) :=
+  cases.map fun (name, E, R, body) => (s!"memory runs, {name}", program base E R body)
+
+end Proverb.CoreSpec.Kernel.MemRunLitmus

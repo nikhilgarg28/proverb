@@ -340,6 +340,9 @@ def intrinsic : CoreSpec.Intrinsic → String
   | .neg m => "neg " ++ opMode m
   | .convert m => "convert " ++ opMode m
   | .drop => "drop"
+  | .mem op => match op with
+      | .load => "load" | .take => "take" | .store => "store" | .copy => "copy"
+      | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut"
   | .bits op => match op with
       | .countOnes => "count_ones" | .countZeros => "count_zeros" | .leadingZeros => "leading_zeros"
       | .trailingZeros => "trailing_zeros" | .rotateLeft => "rotate_left" | .rotateRight => "rotate_right"
