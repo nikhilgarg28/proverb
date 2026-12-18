@@ -1614,3 +1614,40 @@ kernel's constants only for a program that writes a trait value type.
 Erasure refuses a program that uses a run-time trait value ("the compiler
 does not support a trait value yet"); `erase/tests/chapter13.rs` counts
 the 11 accepted programs it refuses.
+
+## 2026-12-18: the sequential machine model (RFC 0082 step 1a, `Proverb/Machine`)
+
+The machine model, Corps and the Heap of RFC 0082, written as definitions
+and proved, with no `sorry` and only the standard axioms. The files:
+`Charter` (charters and their big joins), `Mem` (blocks, ghost records keyed
+by `Loc`, the steps `load`, `take`, `store`, `observe`, `copy`,
+`write_bytes`, `birth`, `retire`), `Corp` (books, the Corp laws, the
+invariant, `triple_step`, `birth_step`, `retire_step`, `exchange_step`,
+`drop_step`, `adequacy`, `no_fault`), `Place` (`reads`, `writes`,
+`Replace`, `Place`/`PlaceMut` and the theorems `via_read`, `via_load`,
+`via_write`), `Heap`/`HeapOps` (the Heap's stake and books, its Corp laws,
+`Grant` as `Place`/`PlaceMut`, `init`, `take`, `halves`, the `try_alloc`
+and `free` exchanges) and `Example` (the first worked proof:
+`replace_then_drop`).
+
+The worked proof replaces a heap value holding another cell's Grant: the
+replace returns the old value, its destructor `take`s from the inner cell
+(returns the stored byte), gives the empty cell and token back through
+`free`'s exchange, and the retire does not fault; the invariant holds at
+every step.
+
+What writing it forced:
+
+**1. `born` needs the alignment.** A Corp's stake for a new block must
+record its alignment, or the Heap's books cannot prove that a cell placed
+in the block is aligned. `born(a, n, al)` replaces `born(a, n)`.
+
+**2. A new Corp law, `born_live`.** Nothing proved that a `retire` of a
+block whose born stake is held cannot fault. The law says: books that
+include a block's born stake imply the block is live and tagged with the
+Corp. RFC 0082 needs this law.
+
+**3. Simplifications.** `move` (memmove) is left to step 1h with the range
+permission; ghost records hold whole values only (no partial overlap); the
+Heap puts one cell at offset 0 of each block. None of these changes a rule
+of the RFC; each is a later extension.

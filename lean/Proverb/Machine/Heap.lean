@@ -237,9 +237,9 @@ theorem hbooks_drop (v : View Vs) (x y : HStake Vs) (h : hbooks v (join x y)) : 
   · obtain ⟨f', e⟩ := cell_part (hv.2 l) hx
     exact hc l t f' s e
 
-theorem hborn_ok (v : View Vs) (x : HStake Vs) (i n al : Nat) (h : hbooks v x)
+theorem hborn_ok (tg : Nat) (v : View Vs) (x : HStake Vs) (i n al : Nat) (h : hbooks v x)
     (hi : v i = none) :
-    hbooks (v.put i (Block.fresh 0 n al)) (join x (hborn ⟨i, 0⟩ n al)) := by
+    hbooks (v.put i (Block.fresh tg n al)) (join x (hborn ⟨i, 0⟩ n al)) := by
   obtain ⟨hv, hr, hk, hc⟩ := h
   have xi : x.blk i = .none := by
     cases e : x.blk i with
@@ -274,7 +274,7 @@ theorem hborn_ok (v : View Vs) (x : HStake Vs) (i n al : Nat) (h : hbooks v x)
     by_cases e : j = i
     · simp [e] at hj
       obtain ⟨rfl, rfl, rfl⟩ := hj
-      refine ⟨Block.fresh 0 n al, by simp [View.put, e], rfl, rfl, fun _ => ⟨rfl, ?_⟩⟩
+      refine ⟨Block.fresh tg n al, by simp [View.put, e], rfl, rfl, fun _ => ⟨rfl, ?_⟩⟩
       intro l hl; rw [jc]; exact xc l (hl.trans e)
     · simp [e] at hj
       obtain ⟨b, hb, h1, h2, h3⟩ := hk j n' al' raw hj
@@ -337,7 +337,27 @@ noncomputable def heapCorp : Corp Vs (heapFamily Vs R) 0 where
     · cases h
   books_valid _ _ h := h.1
   books_drop := hbooks_drop
-  born_ok v x i n al h hi := hborn_ok v x i n al h hi
+  born_ok v x i n al h hi := hborn_ok 0 v x i n al h hi
+  retire_ok := hretire_ok
+  born_live v x i n al h := by
+    obtain ⟨_, _, b, hb, _⟩ := hborn_parts h
+    exact ⟨b, hb⟩
+
+/-- Another Corp with the Heap's books, at tag `n + 1`, for settings in
+    which every Corp keeps cells. -/
+noncomputable def heapCorpSucc (n : Nat) : Corp Vs (heapFamily Vs (fun _ => HStake Vs)) (n + 1) where
+  books := hbooks
+  born := hborn
+  books_empty := by
+    refine ⟨⟨fun _ => ?_, fun _ => trivial⟩, fun _ _ h => ?_, fun _ _ _ _ h => ?_,
+      fun _ _ _ _ h => ?_⟩
+    · show BlkPart.none ≠ BlkPart.bad; simp
+    · cases h
+    · cases h
+    · cases h
+  books_valid _ _ h := h.1
+  books_drop := hbooks_drop
+  born_ok v x i n al h hi := hborn_ok _ v x i n al h hi
   retire_ok := hretire_ok
   born_live v x i n al h := by
     obtain ⟨_, _, b, hb, _⟩ := hborn_parts h
