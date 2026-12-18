@@ -246,3 +246,20 @@ length after edit 1 and edit 11 of the same workload. At d20f59ea5
 Jitter grew from 10,047,488 to 28,971,008 bytes. With signature reuse
 both stayed at 8,110,080 bytes. Other entries can still consume free
 pages. This measures file growth over ten edits, not live record size.
+
+### Repeated parameter flow queries
+
+On a single-worker warm package check with 2,000 unrelated functions
+and one changed leaf, Callgrind inclusive instructions in growing_call
+went from 115,098,583 at dc824623e to 61,412,541 with the bounded
+query table. Both runs reused 2,000 typed bodies. The later compiler
+also reused the signature file and changed worker scheduling. The count
+is restricted to generic growth checking. Valgrind printed brk growth
+warnings in both runs.
+
+Relative to 399239235, perf/session.py defaults, resident growth
+medians across both targets dropped from 19.4 to 15.4 ms AOT and
+19.3 to 14.9 ms Jitter. First result median / p95 was 484 / 767 ms
+and 503 / 859 ms respectively. Jitter's tail is still variable.
+The table keeps at most 1,024 exact pattern queries per pass, including
+failed matches. It retains no term IDs or cycle decisions across edits.

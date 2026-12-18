@@ -22,41 +22,59 @@ fn variables(p: &Pattern, out: &mut BTreeSet<usize>) {
         }
     }
 }
-/// Unify a call with a candidate head, observing both sets of parameters
-/// under the same solution. A strict subterm is decreasing. Disjoint
-/// variables carry no dependency. Unresolved projections are conservative.
-pub(crate) fn parameter_flows(
-    actual: &[Pattern],
-    formal: &[Pattern],
-    observations: &[Pattern],
-    caller_count: usize,
-    unknown: bool,
-    mut emit: impl FnMut(usize, usize, bool),
-) {
-    let Some(observed) = solve_observed(
-        actual.iter().cloned().zip(formal.iter().cloned()).collect(),
-        observations,
-    ) else {
-        return;
-    };
-    for (a, caller) in observed[..caller_count].iter().enumerate() {
-        for (b, callee) in observed[caller_count..].iter().enumerate() {
-            let grows = if unknown {
-                true
-            } else if contains(callee, caller) {
-                false
-            } else {
-                let mut av = BTreeSet::new();
-                let mut bv = BTreeSet::new();
-                variables(caller, &mut av);
-                variables(callee, &mut bv);
-                if av.is_disjoint(&bv) {
-                    continue;
-                }
-                true
-            };
-            emit(a, b, grows);
+/// Only local parameter positions participate in unification. Never
+/// cache a program index, a call location or a cycle verdict.
+#[derive(Hash, PartialEq, Eq)]
+pub(super) struct Query {
+    pub actual: Vec<Pattern>,
+    pub formal: Vec<Pattern>,
+    pub callers: usize,
+    pub callees: usize,
+    pub unknown: bool,
+}
+
+pub(super) fn variable(i: usize, side: usize) -> Pattern {
+    Pattern::Variable(2 * i + side)
+}
+
+impl Query {
+    /// Unify a call and candidate together. A strict subterm decreases,
+    /// disjoint variables have no dependency, and projections can grow.
+    pub(super) fn solve(&self) -> Vec<(usize, usize, bool)> {
+        let observed: Vec<_> = (0..self.callers)
+            .map(|i| variable(i, 0))
+            .chain((0..self.callees).map(|i| variable(i, 1)))
+            .collect();
+        let mut edges = Vec::new();
+        let equations = self
+            .actual
+            .iter()
+            .cloned()
+            .zip(self.formal.iter().cloned())
+            .collect();
+        let Some(observed) = solve_observed(equations, &observed) else {
+            return edges;
+        };
+        for (a, caller) in observed[..self.callers].iter().enumerate() {
+            for (b, callee) in observed[self.callers..].iter().enumerate() {
+                let grows = if self.unknown {
+                    true
+                } else if contains(callee, caller) {
+                    false
+                } else {
+                    let mut av = BTreeSet::new();
+                    let mut bv = BTreeSet::new();
+                    variables(caller, &mut av);
+                    variables(callee, &mut bv);
+                    if av.is_disjoint(&bv) {
+                        continue;
+                    }
+                    true
+                };
+                edges.push((a, b, grows));
+            }
         }
+        edges
     }
 }
 
@@ -85,4 +103,29 @@ pub(crate) fn growing_edge(count: usize, flows: &[(usize, usize, bool)]) -> Opti
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_equations_can_observe_different_parameters_or_projections() {
+        let mut memo = crate::intern::FxMap::default();
+        let mut solve = |callees, unknown| {
+            let q = Query {
+                actual: vec![variable(0, 0)],
+                formal: vec![variable(0, 1)],
+                callers: 1,
+                callees,
+                unknown,
+            };
+            memo.entry(q).or_insert_with_key(Query::solve).clone()
+        };
+        assert_eq!(solve(1, false), [(0, 0, false)]);
+        assert_eq!(solve(1, true), [(0, 0, true)]);
+        assert_eq!(solve(2, true), [(0, 0, true), (0, 1, true)]);
+        assert_eq!(solve(1, false), [(0, 0, false)]);
+        assert_eq!(memo.len(), 3);
+    }
 }

@@ -1,14 +1,10 @@
 //! Finite instantiation of generic calls before any choice of runtime
 //! representation. The dependency graph is on parameters, not functions.
 //! Each edge retains the call site that introduced it.
-use super::flow::{growing_edge, parameter_flows};
+use super::flow::{Query, growing_edge, variable};
 use crate::chapter13::{Arg, Callee, FnSig, Operand, Program, RVal, Stmt, Ty, TyParam, erase};
 use proverb_unify::Pattern;
 use std::collections::HashMap;
-
-fn variable(i: usize, side: usize) -> Pattern {
-    Pattern::Variable(2 * i + side)
-}
 
 fn pattern(t: &Ty, params: &[TyParam], side: usize) -> Option<Pattern> {
     let nested = |t: &Ty| pattern(t, params, side);
@@ -105,6 +101,7 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
             }
         }
     }
+    let mut solved = crate::intern::FxMap::default();
     let mut flows = vec![];
     let mut origins = vec![];
     for (name, body) in &p.bodies {
@@ -146,22 +143,26 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
                 if actual.len() != formal.len() {
                     return;
                 }
-                let observed: Vec<_> = src.vars(0).chain(dst.vars(1)).collect();
-                parameter_flows(
-                    &actual,
-                    &formal,
-                    &observed,
-                    ps.len(),
+                // Many member candidates can fail to unify. Bound even the
+                // negative entries independently of the size of the graph.
+                if solved.len() >= 1024 {
+                    solved.clear();
+                }
+                let query = Query {
+                    actual,
+                    formal,
+                    callers: ps.len(),
+                    callees: dst.sig.type_params.len(),
                     unknown,
-                    |a, b, grows| {
-                        flows.push((src.start + a, dst.start + b, grows));
-                        origins.push(grows.then(|| Growth {
-                            function: name,
-                            parameter: &ps[a].name,
-                            path: path.to_vec(),
-                        }));
-                    },
-                );
+                };
+                for &(a, b, grows) in solved.entry(query).or_insert_with_key(Query::solve).iter() {
+                    flows.push((src.start + a, dst.start + b, grows));
+                    origins.push(grows.then(|| Growth {
+                        function: name,
+                        parameter: &ps[a].name,
+                        path: path.to_vec(),
+                    }));
+                }
             };
             if let Some(target) = erase::target(s) {
                 match &target.callee {
