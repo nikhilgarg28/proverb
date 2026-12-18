@@ -6560,7 +6560,8 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         assert_eq!(copies.len(), 2);
         assert_eq!(copies[0].1, 0);
         match i {
-            0 | 6 => assert_eq!(copies[1].0, 0),
+            0 => assert_eq!(copies[1].0, 0),
+            6 => assert!(copies[1].0 > 0 && copies[1].1 == 2, "{copies:?}"),
             7 => assert!(copies[1].0 > 0 && copies[1].1 == 1, "{copies:?}"),
             1 | 4 => assert_eq!(copies[1].1, 0),
             2 | 5 => assert_eq!(copies[1].1, 1, "revision {i}"),
@@ -6586,11 +6587,6 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert_eq!(both.len(), 2, "{name} {both:?}");
             for (expected, (hits, work)) in [1, 2].into_iter().zip(both) {
                 match i {
-                    6 if name == "linked-instance" && expected == 2 => {
-                        // Switching the report from Err(caller()) to Ok(())
-                        // also changes local slots, forcing rediscovery.
-                        assert!(hits == 0 && work > 0);
-                    }
                     6 if matches!(name, "erased-instance" | "linked-instance") => {
                         // The proof changed, but the ABI did not. Only the
                         // caller and the test's report function changed code.

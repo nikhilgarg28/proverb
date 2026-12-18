@@ -150,6 +150,7 @@ impl<'e, 'p> Request<'e, 'p> {
             |slots| slots,
             |_, _| {},
         )
+        .map(|(program, _)| program)
     }
 
     pub fn lower(&self) -> Result<LocalBody<'e, 'p>> {

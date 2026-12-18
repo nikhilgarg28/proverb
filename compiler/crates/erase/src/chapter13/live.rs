@@ -29,6 +29,7 @@ struct Entry {
     body: Lowered,
 }
 struct Snapshot {
+    types: link::TypeIndex,
     target: Target,
     policy: Specialization,
     constraints: super::body::Constraints,
@@ -108,7 +109,7 @@ impl Snapshot {
         let stable = updates.iter().all(|(i, body)| {
             let slot = &mut self.slots[*i];
             slot.relocations
-                .retarget(&slot.entry.body.slots, &body.slots, root)
+                .retarget(&slot.entry.body.slots, &body.slots, &self.types, root)
         });
         let lowered = updates.len();
         let mut linked = LinkedPatch::default();
@@ -118,6 +119,7 @@ impl Snapshot {
                 // A proof-only edit can leave the local function identical.
                 if slot.entry.body.function == body.function
                     && slot.entry.body.slots.callees == body.slots.callees
+                    && slot.entry.body.slots.types == body.slots.types
                 {
                     continue;
                 }
@@ -444,7 +446,7 @@ impl<'p> PendingRevision<'_, 'p> {
         let mut slots = vec![];
         let mut by_name = FxMap::<String, Vec<usize>>::default();
         let mut retained_instances = 0;
-        let ir = link::link_with(
+        let (ir, types) = link::link_with(
             cx,
             link::Roots::All(None),
             schedule,
@@ -485,6 +487,7 @@ impl<'p> PendingRevision<'_, 'p> {
             .filter_map(|(src, decl)| Some((src, *cx.static_ids.get(decl.name.as_str())?)))
             .collect();
         *publish = Some(Snapshot {
+            types,
             scalars,
             target,
             policy,

@@ -59,6 +59,7 @@ pub(crate) fn link(
         |slots| slots,
         |_, _| {},
     )
+    .map(|(program, _)| program)
 }
 
 #[derive(Clone, Copy)]
@@ -82,7 +83,7 @@ pub(super) fn link_with<M: Send>(
     produce: impl Fn(Instance) -> Result<(Function, M)> + Sync,
     slots_of: impl Fn(&M) -> &LocalSlots,
     mut retain: impl FnMut(M, Relocations),
-) -> Result<Program> {
+) -> Result<(Program, TypeIndex)> {
     let mut instances: Vec<Instance> = vec![];
     let mut ids: FxMap<InstanceKey, usize> = FxMap::default();
     if let Roots::One(root) = roots {
@@ -207,7 +208,7 @@ pub(super) fn link_with<M: Send>(
     if let Roots::All(Some(foreign)) = roots {
         types.publish(foreign)?;
     }
-    Ok(types.program)
+    Ok((types.program, TypeIndex(types.ids)))
 }
 
 /// The program's types, interned in the order they are first met.
@@ -640,11 +641,13 @@ impl<'a, 'p> Types<'a, 'p> {
                 Data::Table(k) => tables[*k],
             })
             .collect();
+        let type_prefix = self.program.types.len();
         let mut types = vec![];
         for t in &l.types {
             types.push(self.id(t)?);
         }
         let slots = Relocations {
+            type_prefix,
             types,
             callees,
             data,
@@ -654,12 +657,60 @@ impl<'a, 'p> Types<'a, 'p> {
     }
 }
 
+/// Keep the existing interner after a live link. Only a type already
+/// numbered *before* a function may come or go freely in that function.
+/// Using the complete final set would allow an earlier first occurrence
+/// to silently renumber types in other bodies.
+pub(super) struct TypeIndex(FxMap<RTy, TypeId>);
+
+impl TypeIndex {
+    fn prior(&self, ty: &RTy, prefix: usize) -> Option<TypeId> {
+        self.0.get(ty).copied().filter(|id| id.0 < prefix)
+    }
+}
+
 /// Dense indices assigned to a local body's ordered imports. Valid only
 /// while the entire discovery order and type environment are unchanged.
 pub(super) struct Relocations {
+    type_prefix: usize,
     types: Vec<Option<TypeId>>,
     callees: Vec<usize>,
     data: Vec<usize>,
+}
+
+/// A local import can change freely when its global slot was fixed
+/// before visiting this function. Preserve the order and multiplicity of
+/// every other import so batch discovery would produce identical slots.
+fn remap<T: Eq, I: Copy>(
+    slots: &mut Vec<I>,
+    old: &[T],
+    new: &[T],
+    fixed: impl Fn(&T) -> Option<I>,
+) -> bool {
+    if old == new {
+        return true;
+    }
+    let mut discovered = old
+        .iter()
+        .zip(slots.iter())
+        .filter(|(t, _)| fixed(t).is_none());
+    let mut ids = Vec::with_capacity(new.len());
+    for t in new {
+        if let Some(id) = fixed(t) {
+            ids.push(id);
+        } else if let Some((prev, &id)) = discovered.next()
+            && prev == t
+        {
+            ids.push(id);
+        } else {
+            return false;
+        }
+    }
+    if discovered.next().is_some() {
+        return false;
+    }
+    *slots = ids;
+    true
 }
 
 impl Relocations {
@@ -670,6 +721,7 @@ impl Relocations {
         &mut self,
         old: &LocalSlots,
         new: &LocalSlots,
+        index: &TypeIndex,
         root: impl Fn(&Instance) -> Option<usize>,
     ) -> bool {
         let LocalSlots {
@@ -679,37 +731,13 @@ impl Relocations {
             data,
             callees,
         } = old;
-        if *generated_symbol != new.generated_symbol
-            || *types != new.types
-            || *tables != new.tables
-            || *data != new.data
-        {
+        if *generated_symbol != new.generated_symbol || *tables != new.tables || *data != new.data {
             return false;
         }
-        if *callees == new.callees {
-            return true;
-        }
-        let mut discovered = callees
-            .iter()
-            .zip(&self.callees)
-            .filter(|(inst, _)| root(inst).is_none());
-        let mut ids = Vec::with_capacity(new.callees.len());
-        for inst in &new.callees {
-            if let Some(id) = root(inst) {
-                ids.push(id);
-            } else if let Some((prev, &id)) = discovered.next()
-                && prev == inst
-            {
-                ids.push(id);
-            } else {
-                return false;
-            }
-        }
-        if discovered.next().is_some() {
-            return false;
-        }
-        self.callees = ids;
-        true
+        let prefix = self.type_prefix;
+        remap(&mut self.types, types, &new.types, |ty| {
+            index.prior(ty, prefix).map(Some)
+        }) && remap(&mut self.callees, callees, &new.callees, root)
     }
 
     pub(super) fn apply(&self, globals: &[Type], mut f: Function) -> Result<Function> {
@@ -792,4 +820,24 @@ fn unbounded(f: &str) -> crate::Error {
         ),
         path: vec![],
     }
+}
+
+#[test]
+fn type_imports_cannot_move_a_later_discovery_into_an_earlier_body() {
+    let ty = |n| RTy::Array(Box::new(RTy::Bool), n);
+    let index = TypeIndex((0..5).map(|i| (ty(i), TypeId(i as usize))).collect());
+    let fixed = |t: &RTy| index.prior(t, 2).map(Some);
+    let mut slots = vec![Some(TypeId(0)), Some(TypeId(2)), Some(TypeId(3))];
+    let old = [ty(0), ty(2), ty(3)];
+    // Type 4 is present in the finished image, but not yet at this point.
+    for changed in [
+        vec![ty(4), ty(2), ty(3)],
+        vec![ty(3), ty(2)],
+        vec![ty(2)],
+        vec![ty(2), ty(3), ty(5)],
+    ] {
+        assert!(!remap(&mut slots, &old, &changed, fixed));
+    }
+    assert!(remap(&mut slots, &old, &[ty(2), ty(1), ty(3)], fixed));
+    assert_eq!(slots, [Some(TypeId(2)), Some(TypeId(1)), Some(TypeId(3))]);
 }
