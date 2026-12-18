@@ -36,7 +36,7 @@ Order: up to Heap first, then transmute, then threads.
   computed by the compiler from the Shares the type owns, never looking
   inside a `Snap`, logical or proof field. Alternative: `Place` names one
   field that holds the Share. Blocks step 1c.
-- **Q3. Naming the allocator.** Recommended: Heap's allocation takes an
+- **Q3. Naming the allocator.** Decided 2026-12-18 21:25Z (card, D168): the recommendation. Was recommended: Heap's allocation takes an
   `Allocator` (chapter 9's trait) and a language item names the default, as
   Rust's `#[global_allocator]`, defaulting to the system allocator. Blocks
   step 1e.
@@ -50,7 +50,7 @@ Order: up to Heap first, then transmute, then threads.
   `!Discard` permission, as `Grant` does. Alternative: a separate sealed
   `foundation` type, which could be linear, but adds a second family of
   split/join rules. Blocks step 1c.
-- **Q6. The root `Heap` and the Heap Corp as one type.** Recommended: yes;
+- **Q6. The root `Heap` and the Heap Corp as one type.** Decided 2026-12-18 21:26Z (card, D169): the recommendation. Was recommended: yes;
   the root already means "may obtain a block from the system allocator".
   Alternative: keep the root and name the Corp differently. Blocks step 1f.
 

@@ -687,7 +687,7 @@ The decision issue lists them with recommendations:
   claiming stakes it does not own, or whether `Place` should name a field.
   Decided 2026-12-18 (D166): as above.
 - **Q3.** How a program names its allocator (the `Allocator` trait with
-  Heap, or a `#[global_allocator]`-style item). Blocks 1e.
+  Heap, or a `#[global_allocator]`-style item). Decided 2026-12-18 (D168): both, the trait and a global item.
 - **Q4.** The range permission `Vec` needs (a `Grant` over `n` cells, with
   `Seq` state). Blocks 1h.
 - **Q5.** Whether a Corp's Shares are RFC 0080's `Share` at a reserved
@@ -695,6 +695,6 @@ The decision issue lists them with recommendations:
   stake (as above), or a separate sealed type of `foundation`, which could
   be linear. Decided 2026-12-18 (D164): as above.
 - **Q6.** Whether the root permission `Heap` and the Heap Corp are one type
-  (as above). Blocks 1f.
+  (as above). Decided 2026-12-18 (D169): one type.
 - **Q7.** Decided 2026-12-18: every assignment installs the new value,
   then drops the old one (`mach.assign`).
