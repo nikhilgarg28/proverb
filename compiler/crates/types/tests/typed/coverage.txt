@@ -1,8 +1,8 @@
 trees: 2851
 40: this type
 10: a proposition with its ways to prove it
+5: a call the compiler could not resolve to a function
 5: a permission the compiler could not type
-4: a call the compiler could not resolve to a function
 4: an operator on a type that is not primitive
 3: this name as a value
 3: this static initializer
@@ -11,6 +11,7 @@ trees: 2851
 2: a declaration with a logical or const parameter
 2: a proposition with type parameters
 2: an `extern fn` pointer type
+1: a call with a different number of arguments
 1: a permission field without checked indices
 1: a value whose model the compiler does not compute
 1: this expression (ClosureExpr)

@@ -764,7 +764,6 @@ perm-struct/index-expression.reject.prvb:8 P0010: reported
 perm-struct/logic-reference-receiver.reject.prvb:8 P0269: wrong: accepted
 perm-struct/phantom-runtime-field.reject.prvb:6 P0264: reported
 perm-struct/remains-linear-dropped.reject.prvb:10 P0311: wrong: reports P0100
-perm-struct/sealed-built-elsewhere.reject.prvb:12 P0204: reported
 perm-struct/transport-not-equality.reject.prvb:9 P0267: reported
 range-loops/for-range-bound-past.reject.prvb:9 P0312: reported
 range-loops/not-restated.reject.prvb:33 P0312: wrong: reported on line 25
