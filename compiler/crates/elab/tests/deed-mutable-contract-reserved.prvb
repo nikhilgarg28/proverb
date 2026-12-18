@@ -1,10 +1,10 @@
 use std::perm::{Asset, Deed};
 
-logic fn inspect<key: Asset<Piece>>()
-    needs(read: &Deed<Piece>(key, Piece::empty()), write: &mut Deed<Piece>(key, Piece::empty()))
+#[attr(Erase)] fn inspect<key: Asset<Piece>, e: Piece>()
+    needs(read: &Deed<Piece, key, e>, write: &mut Deed<Piece, key, e>)
 {
-    let first = Deed<Piece>::validate(&read);
-    let second = Deed<Piece>::validate(&write);
+    let first = Deed::validate(&read);
+    let second = Deed::validate(&write);
 }
 
 impl Piece {
@@ -15,13 +15,13 @@ impl Piece {
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed<Piece>::create(
+    let (key, deed) = Deed::create(
         Piece::join(Piece::empty(), Piece::empty()),
         Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
     );
-    let (older, mut later) = Deed<Piece>::split(Piece::empty(), Piece::empty(), deed);
-    inspect<key>() # { write: &mut later };
-    let first = Deed<Piece>::validate(&older);
-    let second = Deed<Piece>::validate(&later);
+    let (older, mut later) = Deed::split(Piece::empty(), Piece::empty(), deed, _);
+    inspect() # { write: &mut later };
+    let first = Deed::validate(&older);
+    let second = Deed::validate(&later);
     42
 }
