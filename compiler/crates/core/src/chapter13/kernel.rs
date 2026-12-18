@@ -1081,7 +1081,11 @@ impl Classes<'_> {
     fn declared_phantom(&self, name: &str) -> bool {
         match self.structs.iter().find(|d| d.name == name) {
             Some(d) => d.phantom,
-            None => self.enums.iter().any(|d| d.name == name && d.phantom),
+            // a tag at run time, or a union's, is no Phantom value
+            None => self
+                .enums
+                .iter()
+                .any(|d| d.name == name && d.phantom && !d.union && d.variants.len() <= 1),
         }
     }
 
