@@ -8,7 +8,7 @@ use std::perm::{Asset, Charter, Deed};
 #[attr(Erase)] fn roundtrip<C: Charter, x: Asset<C>, a: C, b: C, ab: C>(
     d: Deed<C, x, ab>, whole: @(ab === C::join(a, b))
 ) -> (j: C, jt: @(j === C::join(a, b)), out: Deed<C, x, j>) {
-    let (l, r) = Deed::split(a, b, d, whole);
+    let (l, r) = Deed::split(a, b, d) # {whole: whole};
     let left = l;
     Deed::join(left, r)
 }
