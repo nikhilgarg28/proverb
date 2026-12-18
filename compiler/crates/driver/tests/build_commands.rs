@@ -6862,7 +6862,12 @@ fn chapter13_abort_borrows_the_root_only_for_the_bang_form() {
                 .unwrap()
                 .contains("no local of type `Abort`")
         );
-        assert!(d["help"][0]["text"].as_str().unwrap().contains("this function's `needs`"));
+        assert!(
+            d["help"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("this function's `needs`")
+        );
     }
 }
 
