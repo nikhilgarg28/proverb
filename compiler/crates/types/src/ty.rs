@@ -137,11 +137,6 @@ pub enum Std {
     /// `Ptr<T>`: non-null, `Copy`, grants nothing (`types.ptr`), declared
     /// by rule in `std::mem` (`mod.std.builtin`)
     Ptr,
-    /// The canonical standard lifetime capability, with one logical key.
-    Alive,
-    /// The primitive deed's carrier. Its value indices are checked by the
-    /// typed charter checker in elaboration.
-    Deed,
     /// The root permissions (`perm.root`), declared by rule in `std::perm`
     /// (`mod.std.builtin`).
     Abort,
@@ -156,8 +151,6 @@ impl Std {
     pub fn name(self) -> &'static str {
         match self {
             Std::Ptr => "Ptr",
-            Std::Alive => "Alive",
-            Std::Deed => "Deed",
             Std::Abort => "Abort",
             Std::Heap => "Heap",
             Std::Globals => "Globals",
@@ -167,7 +160,7 @@ impl Std {
 
     pub fn params(self) -> usize {
         match self {
-            Std::Ptr | Std::Alive | Std::Deed | Std::Snap => 1,
+            Std::Ptr | Std::Snap => 1,
             Std::Abort | Std::Heap | Std::Globals => 0,
         }
     }

@@ -804,7 +804,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     }
     let written = block.filter(|b| !elided(*b));
     // a logic fn's body is logical code (`logic.fn`)
-    let logic = f.logic && !f.permission_step;
+    let logic = f.logic;
     let names = |tok: u32| cx.reader.def(f.file, tok);
     let mut fcx = Fcx::new(cx, f);
     if let Some(clause) = decl.child(K::WhereClause) {
@@ -1059,8 +1059,6 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         written_receiver: None,
         params: Vec::new(),
         unit_needs: Vec::new(),
-        record_needs: Vec::new(),
-        record_gives: Vec::new(),
         needs: Vec::new(),
         contract_tys: Vec::new(),
         ret,
@@ -1068,8 +1066,6 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         ret_places: Vec::new(),
         ret_span: None,
         logic: true,
-        permission_step: false,
-        snapshot_step: false,
         erase: false,
         owner: Some(id),
         self_ty: Some(imp.self_ty),
@@ -1125,8 +1121,6 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         written_receiver: None,
         params: Vec::new(),
         unit_needs: Vec::new(),
-        record_needs: Vec::new(),
-        record_gives: Vec::new(),
         needs: Vec::new(),
         contract_tys: Vec::new(),
         ret,
@@ -1134,8 +1128,6 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         ret_places: Vec::new(),
         ret_span: None,
         logic: false,
-        permission_step: false,
-        snapshot_step: false,
         erase: false,
         owner: None,
         self_ty: None,
@@ -1784,8 +1776,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
             Kind::Std(s, l) if list(self, l).is_empty() => s.name().to_string(),
-            // a permission, as it is written: `Alive(k)`
-            Kind::Std(Std::Alive, l) => format!("Alive({})", list(self, l).join(", ")),
             Kind::Std(s, l) => format!("{}<{}>", s.name(), list(self, l).join(", ")),
             Kind::Nat => "Nat".to_string(),
             Kind::LogicInt => "Int".to_string(),
@@ -2247,13 +2237,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 (mode, self.common.unit)
             } else if entry.child(K::ProofType).is_some() {
                 (Mode::Val, self.mk(Kind::Proof))
-            } else if let Some(need) = f
-                .record_needs
-                .iter()
-                .find(|need| need.node == entry.index())
-            {
-                self.require_fungible(need.ty, entry);
-                (need.mode, need.ty)
             } else if let Some(need) = f.contract_tys.iter().find(|e| e.node == entry.index()) {
                 // any other typed entry is a parameter of its type
                 // (`fn.contract.entries`)
@@ -2479,33 +2462,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 };
                 self.logical(|s| s.check(term, Some(&exp)));
             }
-            return;
-        }
-        let Kind::Std(Std::Deed, l) = self.kind(ty) else {
-            return;
-        };
-        let charter = self.tys.list(l)[0];
-        let asset = self.cx.reader.std().lang_item("asset");
-        let asset = match asset {
-            Some(id) => {
-                let args = self.tys.mk_list(&[charter]);
-                self.mk(Kind::Adt(id, args))
-            }
-            None => self.unknown(),
-        };
-        let Some(args) = path.child(K::ValueArgs) else {
-            return;
-        };
-        let terms: Vec<Node<'r>> = args.children().filter(|c| !c.is_token()).collect();
-        for (term, ty) in terms.into_iter().zip([asset, charter]) {
-            let exp = Exp {
-                ty,
-                why: self.why(
-                    path.span(),
-                    Reason::Said("the indices of a `Deed` are its asset and its stake"),
-                ),
-            };
-            self.logical(|s| s.check(term, Some(&exp)));
         }
     }
 
@@ -4801,7 +4757,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         };
         let function = &self.cx.sigs.fns[target.0 as usize];
-        if !function.permission_step && function.permission_outputs().next().is_none() {
+        if function.permission_outputs().next().is_none() {
             return;
         }
         let declaration = self.cx.reader.node(function.file, function.node);
@@ -4828,7 +4784,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map(|node| (node.kind() == K::Ident).then_some(node))
                 .collect()
         };
-        let mut locals = function
+        let locals = function
             .permission_outputs()
             .filter_map(|(_, entry)| {
                 Some((
@@ -4838,19 +4794,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 ))
             })
             .collect::<Vec<_>>();
-        // A step can return proof and permission entries interleaved.
-        // Proofs have no runtime type to instantiate.
-        if function.permission_step {
-            for (position, entry) in
-                crate::items::contract_entries(declaration, K::Gives).enumerate()
-            {
-                if entry.child(K::ProofType).is_some()
-                    && let Some(Some(name)) = bindings.get(position)
-                {
-                    locals.push((position, *name, None));
-                }
-            }
-        }
         for (position, name, ty) in locals {
             self.call_output_names
                 .entry(call.index())
@@ -6953,51 +6896,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     };
                 }
                 // which item a path names is part of the body's content
-                if let Some(Def::Item(id)) = base
-                    && self.cx.reader.unrecorded().world.is_lang(id, "deed")
-                {
-                    let qualifier = callee
-                        .children()
-                        .filter(|n| n.kind() == K::PathSeg)
-                        .nth(names.len() - 2)
-                        .unwrap();
-                    let owner_type = if let Some(written) = qualifier.child(K::GenericArgs) {
-                        let types: Vec<_> = written.children().filter(|n| !n.is_token()).collect();
-                        let [charter] = types.as_slice() else {
-                            self.report(Diagnostic::new(
-                                codes::WRONG_COUNT,
-                                "`Deed` takes one charter type",
-                                written.span(),
-                                "write one charter type here",
-                            ));
-                            self.unchecked_args(&args);
-                            return self.error_ty();
-                        };
-                        let charter = self.lower(*charter);
-                        let arguments = self.tys.mk_list(&[charter]);
-                        Some(self.mk(Kind::Std(Std::Deed, arguments)))
-                    } else {
-                        None
-                    };
-                    let head = Kind::Std(Std::Deed, self.tys.mk_list(&[]));
-                    return match self.find_primitive_method(head, "Deed", &name, last) {
-                        Method::Fn(fid, owner) => {
-                            self.call_selected_on(n, fid, owner, last, &args, None, owner_type)
-                        }
-                        Method::Member(fid) => {
-                            let receiver = match owner_type {
-                                Some(t) => t,
-                                None => self.mk(head),
-                            };
-                            self.call_member_of(n, last, fid, &args, receiver, None)
-                        }
-                        Method::Unknown => self.unchecked_args(&args),
-                        Method::Missing => {
-                            self.unchecked_args(&args);
-                            self.error_ty()
-                        }
-                    };
-                }
                 if names.len() >= 2
                     && let Some(Def::Item(id)) = base
                     && self.cx.sigs.adts.contains_key(&id)
@@ -7173,7 +7071,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let actual_tuple = self.mk(Kind::Tuple(list));
         let mut candidates = 0;
-        let mut selected = None;
         for id in self
             .cx
             .sigs
@@ -7193,7 +7090,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let head = self.mk(Kind::Tuple(list));
             if crate::coherence::receiver_may_match(self.cx.sigs, &self.tys, head, actual_tuple) {
                 candidates += 1;
-                selected = Some(*id);
             }
         }
         let member = tr
@@ -7237,82 +7133,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.error_ty();
         }
         let member = member.unwrap();
-        if candidates == 1
-            && !explicit
-            && !inherited
-            && matches!(self.kind(receiver), Kind::Adt(..))
-            && let Some(owner) = selected
-            && self.concrete_fungible_method(owner, member).is_some()
-        {
-            return self.call_selected_on(n, member, Some(owner), name, args, None, Some(receiver));
-        }
         self.call_trait_member(n, name, member, args, &actual)
-    }
-
-    /// A record in a contract is `Fungible` (`fn.contract.fungible`): a
-    /// bound in scope or an implementation for its type says so. Proofs,
-    /// deeds, roots and tuples of them are built in and never records.
-    fn require_fungible(&mut self, ty: Ty, at: Node<'r>) {
-        let Some(fungible) = self.cx.reader.resolved().world.lang_item("fungible") else {
-            return;
-        };
-        let bound = self
-            .f
-            .bounds
-            .iter()
-            .any(|b| b.interface == fungible && b.receiver == ty && b.arguments.is_empty());
-        let list = self.tys.mk_list(&[ty]);
-        let actual = self.mk(Kind::Tuple(list));
-        let implemented = self
-            .cx
-            .sigs
-            .impls_of_trait
-            .get(&fungible)
-            .into_iter()
-            .flatten()
-            .any(|id| {
-                let imp = &self.cx.sigs.impls[id.0 as usize];
-                let list = self.tys.mk_list(&[imp.self_ty]);
-                let head = self.mk(Kind::Tuple(list));
-                crate::coherence::receiver_may_match(self.cx.sigs, &self.tys, head, actual)
-            });
-        if !bound && !implemented {
-            self.report(
-                Diagnostic::new(
-                    codes::MISMATCH,
-                    "this permission needs a checked Fungible implementation",
-                    at.span(),
-                    "the contract entry must have a fungible type",
-                )
-                .help("implement `Fungible` for the record, or pass it as an ordinary parameter"),
-            );
-        }
-    }
-
-    fn concrete_fungible_method(&self, owner: ImplId, declaration: FnId) -> Option<FnId> {
-        let sigs = self.cx.sigs;
-        let member = &sigs.fns[declaration.0 as usize];
-        if member.name != "same" {
-            return None;
-        }
-        let trait_id = member.trait_owner?;
-        if !self
-            .cx
-            .reader
-            .resolved()
-            .world
-            .is_lang(trait_id, "fungible")
-        {
-            return None;
-        }
-        sigs.impls[owner.0 as usize]
-            .methods
-            .iter()
-            .copied()
-            .find(|id| {
-                let provided = &sigs.fns[id.0 as usize];
-                provided.name == member.name && provided.permission_step
-            })
     }
 
     fn trait_arguments(
@@ -7701,9 +7522,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(actual) = receiver.map(|r| r.0).or(owner_type) {
             self.unify(self_ty, actual);
         }
-        if let Some(concrete) = self.concrete_fungible_method(owner, fid) {
-            return self.call_signature(n, concrete, at, args, receiver, Some(&substitutions));
-        }
         let application = std::iter::once(self_ty)
             .chain(
                 implementation
@@ -7799,8 +7617,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             || !f.generics.is_empty()
             || self.f.ret_mode != Mode::Val
             || !f.unit_needs.is_empty()
-            || !f.record_needs.is_empty()
-            || !f.record_gives.is_empty()
         {
             self.calls.push((n.index(), fid, targs.clone()));
         } else if self
@@ -8374,11 +8190,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 codes::NO_MEMBER,
                 format!("`{}` has no method `{name}`", shown),
                 at.span(),
-                if matches!(kind, Kind::Std(Std::Deed, _)) {
-                    "no such deed operation"
-                } else {
-                    "no such integer method"
-                },
+                "no such integer method",
             ));
             return Method::Missing;
         };
@@ -11521,7 +11333,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn logical_function_item(&mut self, n: Node<'r>, exp: &Exp<'r>, fid: FnId) -> Ty {
         let f = &self.cx.sigs.fns[fid.0 as usize];
         let decl = self.cx.reader.node(f.file, f.node);
-        let reason = if !f.logic || f.permission_step {
+        let reason = if !f.logic {
             Some("is not a pure logic function")
         } else if decl.child(K::Needs).is_some() || decl.child(K::Gives).is_some() {
             Some("has a contract that the logical function type cannot express")
@@ -11932,7 +11744,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .fields
                     .iter()
                     .map(|f| {
-                        if f.logical && !matches!(self.tys.kind(f.ty), Kind::Std(Std::Alive, _)) {
+                        if f.logical {
                             self.unknown()
                         } else {
                             self.tys.subst(f.ty, &args)
