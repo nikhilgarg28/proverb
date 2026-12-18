@@ -744,3 +744,32 @@ are repeatable. A precise time saving is uncertain. Peak driver memory
 was 156,872 and 156,544 KiB. Cold small Core checking used 655,815,475
 instructions versus 655,995,663. First demand on a fresh revision with
 no verified recipe still localizes to establish the object key.
+
+### M4-10 · Portable logical typing across restarts
+
+M4-09 incorrectly described the portable format as unable to represent
+logical bodies. The record already distinguished them. This change removes
+the logical-only replay path and uses the existing identity remapping,
+visibility checks and dependency validation for both roles. No proof
+judgment is stored.
+
+Ran `perf/session.py --fresh --edit-predicates --functions 129 --samples 10`
+on 60e491102 and the unified path, then repeated in reverse order. All 88
+reports matched. Over 40 measured restarts per build, the baseline retyped
+128 logical definitions per target without counting them in `typed-body`.
+The new driver recovered all 128 from disk in production 32 times and
+127 on the other eight requests. The test target hit on all 128 predicates
+and both test functions every time. Edits alternate between two previously
+seen bounds, so the store can return a historical result.
+
+| Fresh process median | Before | After |
+|---|---:|---:|
+| AOT typing, both targets, ms | 8.89 | 8.27 |
+| Jitter typing, both targets, ms | 9.73 | 9.65 |
+| First AOT report, ms | 210.55 | 213.89 |
+| First Jitter report, ms | 234.90 | 242.38 |
+
+These small predicates saw no end-to-end speedup. Portable decoding,
+resolution and admission still have costs. Peak driver memory was
+154,704 and 154,420 KiB. The cold small Core check executed 655,992,319
+instructions versus 655,815,475.

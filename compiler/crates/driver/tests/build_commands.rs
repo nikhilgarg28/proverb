@@ -5599,6 +5599,54 @@ fn chapter13_rechecks_inherited_associated_types_after_a_trait_edit() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_kv_remaps_logical_calls_and_rechecks_opened_equations() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"proof_replay\"\n");
+        let check = |prefix: &str, value: &str, ty: &str| {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "{prefix}logic fn zero() -> {ty} {{ {value} }}
+                     logic fn law() -> @(zero() === 0) {{ prove!(zero() === unfold!(zero())) }}"
+                ),
+            );
+            let mut args = vec!["check", "--timings"];
+            if verify {
+                args.push("--verify-incremental");
+            }
+            w.command(&args)
+                .env("PROVERB_KV_DIR", w.0.join("db"))
+                .output()
+                .unwrap()
+        };
+        let cold = success(check("", "0", "Nat"));
+        assert_reuse(&cold, "typed-body", 0, 2);
+        let prefix = "fn before() {}\n";
+        let moved = success(check(prefix, "0", "Nat"));
+        assert_reuse(&moved, "typed-body", 2, 1);
+        assert_reuse(&moved, "typed-export", 0, 3);
+        let stale = check(prefix, "1", "Nat");
+        assert_reuse(&stale, "typed-body", 2, 1);
+        assert!(
+            !stale.status.success() && text(&stale).contains("P0312"),
+            "{}",
+            text(&stale)
+        );
+        let invalid = check(prefix, "true", "bool");
+        assert!(
+            !invalid.status.success() && text(&invalid).contains("P0200"),
+            "{}",
+            text(&invalid)
+        );
+        assert_reuse(&invalid, "typed-body", 1, 2);
+        assert_reuse(&success(check(prefix, "0", "Nat")), "typed-body", 3, 0);
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_kv_replays_typed_bodies_across_processes() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

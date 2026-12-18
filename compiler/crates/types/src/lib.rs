@@ -647,9 +647,9 @@ fn run(
             let signature = &sigs.fns[i];
             let file = resolved.world.file(signature.file);
             let decl = file.parsed.tree.node(signature.node);
-            if decl.child(proverb_syntax::Kind::Block).is_none() {
+            let Some(block) = decl.child(proverb_syntax::Kind::Block) else {
                 return (check::check_fn(&cx, id), None);
-            }
+            };
             let content = revisions.content(resolved, signature.file, decl);
             text = Some(content);
             // the key of the stages still keyed by numbering
@@ -657,68 +657,17 @@ fn run(
             let key = content;
             let archive = revisions.identities.file(signature.file);
             let slot = revisions.identities.of(signature.file, signature.node);
-            if signature.logic {
-                // The portable format does not represent logical bodies. Only
-                // a live export under the same numbered namespace can answer.
-                let hit = previous.and_then(|p| {
-                    let slot = slot?;
-                    let entry = p.lookup(archive, slot, content, current.as_ref()?)?;
-                    if entry.wire.is_some() {
-                        return None;
-                    }
-                    Some((entry, p.exports.get(&slot)?))
-                });
-                if let Some((entry, old)) = hit {
-                    retained = Some(old);
-                    used = Some(BodyKeys::Resident(entry.clone(), true));
-                    if !verify {
-                        return (old.summary(), Some((key, Outcome::Logical)));
-                    }
-                }
-                let (body, deps) = record::scoped(|| {
+            let check_recorded = || {
+                record::scoped(|| {
                     record::record(record::Dep::Std);
                     check::check_fn(&cx, id)
-                });
-                let keys = current
-                    .as_ref()
-                    .and_then(|c| c.keys(&deps, signature.file, decl));
-                if let Some((entry, _)) = hit {
-                    // Compare the observed questions too. Proof consumers
-                    // depend on these even when the tree itself is unchanged.
-                    if keys.as_ref() != Some(&entry.keys) {
-                        return (body, Some((key, Outcome::Differs)));
-                    }
-                } else if let Some(keys) = keys {
-                    used = Some(
-                        if namespace.is_some()
-                            && body.logical.is_some()
-                            && body.diags.is_empty()
-                            && let Some(slot) = slot
-                            && let Some(revision) = current.as_ref().and_then(|c| c.list(&keys))
-                        {
-                            BodyKeys::Resident(
-                                std::sync::Arc::new(replay::Candidate {
-                                    archive,
-                                    slot,
-                                    content,
-                                    keys,
-                                    revision,
-                                    wire: None,
-                                }),
-                                false,
-                            )
-                        } else {
-                            BodyKeys::Owned(keys)
-                        },
-                    );
-                }
-                return (body, Some((key, Outcome::Logical)));
-            }
+                })
+            };
             let (Some(slot), Some(current)) = (slot, current.as_ref()) else {
                 return (check::check_fn(&cx, id), None);
             };
             let decode = |wire: &[u8]| {
-                replay::decode_body(
+                let result = replay::decode_body(
                     &sigs,
                     &resolved.world,
                     &revisions.identities,
@@ -726,7 +675,10 @@ fn run(
                     signature.file,
                     decl,
                     wire,
-                )
+                )?;
+                // A body for the other role cannot supply this declaration.
+                let logical = check::logical_body(signature) || check::elided(block);
+                (result.logical.is_some() == logical).then_some(result)
             };
             let record = |keys, revision, wire: std::borrow::Cow<'_, [u8]>| {
                 if prior.is_some() {
@@ -737,7 +689,7 @@ fn run(
                             content,
                             keys,
                             revision,
-                            wire: Some(wire.into_owned()),
+                            wire: wire.into_owned(),
                         }),
                         false,
                     )
@@ -752,11 +704,10 @@ fn run(
             let hit = prior
                 .and_then(|p| p.lookup(archive, slot, content, current))
                 .and_then(|entry| {
-                    let wire = entry.wire.as_deref()?;
                     let candidate = previous.and_then(|p| p.exports.get(&slot));
                     let body = match candidate {
                         Some(old) if !verify => old.summary(),
-                        _ => decode(wire)?,
+                        _ => decode(&entry.wire)?,
                     };
                     retained = candidate;
                     Some((body, BodyKeys::Resident(entry.clone(), true)))
@@ -784,7 +735,10 @@ fn run(
             if let Some((body, list)) = hit {
                 if verify {
                     // the same bytes as a fresh check, or a reported difference
-                    let fresh = check::check_fn(&cx, id);
+                    let (fresh, deps) = check_recorded();
+                    if current.keys(&deps, signature.file, decl).as_deref() != Some(list.keys()) {
+                        return (fresh, Some((key, Outcome::Differs)));
+                    }
                     let same = replay::encode_body(
                         &sigs,
                         &resolved.world,
@@ -807,20 +761,14 @@ fn run(
                     }
                 }
                 used = Some(list);
-                let status =
-                    (retained.is_some() || body.body.is_some()).then_some((key, Outcome::Reused));
-                return (body, status);
+                return (body, Some((key, Outcome::Reused)));
             }
             // what the check consults, by identity, is stored with the result
-            let (body, deps) = record::scoped(|| {
-                // every body reads the standard library
-                record::record(record::Dep::Std);
-                check::check_fn(&cx, id)
-            });
+            let (body, deps) = check_recorded();
             if deps.contains(&record::Dep::Whole) {
                 WHOLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
-            let counted = body.body.is_some() || !body.diags.is_empty();
+            let counted = body.body.is_some() || body.logical.is_some() || !body.diags.is_empty();
             if let Some(keys) = current.keys(&deps, signature.file, decl)
                 && let Some(wire) =
                     replay::encode_body(&sigs, &resolved.world, &revisions.identities, decl, &body)
@@ -975,7 +923,7 @@ fn run(
             |index, (r, status, used, text, tree, output)| {
                 if let (Some(memo), Some(BodyKeys::Resident(entry, hit))) = (&mut resident, &used) {
                     memo.hits += usize::from(*hit);
-                    memo.bytes += entry.wire.as_ref().map_or(0, Vec::len);
+                    memo.bytes += entry.wire.len();
                     memo.entries.insert(entry.slot, entry.clone());
                     if let Some((tree, reused)) = output {
                         memo.exports.insert(entry.slot, tree);
@@ -1102,8 +1050,6 @@ pub fn whole_reads() -> usize {
 /// What became of a body under source artifact reuse.
 #[derive(Clone, Copy)]
 enum Outcome {
-    /// a logical function has no portable body record
-    Logical,
     Reused,
     Computed,
     /// reused, and found different from a fresh check, which is kept

@@ -1078,9 +1078,14 @@ impl SourceCache for Memory {
 fn replayed_opening_checks_the_current_definition() {
     let (std, types) = prefix();
     let cache = Memory::default();
-    for (workers, expression, hits, errors) in
-        [(1, "true", 0, 0), (4, "hidden()", 1, 1), (2, "true", 1, 0)]
-    {
+    // Both the opener and the private helper hit on the edit. Even
+    // when all three bodies hit, exposure must inspect today's definition.
+    for (workers, expression, hits, errors) in [
+        (1, "true", 0, 0),
+        (4, "hidden()", 2, 1),
+        (2, "hidden()", 3, 1),
+        (2, "true", 3, 0),
+    ] {
         let sources = PackageSource::from_example(&format!(
             "pub fn check() needs(@(unfold!(predicate()))) {{}}
             logic fn hidden() -> Prop {{ true }}
@@ -1795,4 +1800,32 @@ fn a_generic_model_definition_applies_at_its_declared_head() {
             );
         }
     }
+}
+
+#[test]
+fn replay_keeps_logical_definitions_separate_from_permission_steps() {
+    let (std, types) = prefix();
+    let cache = Memory::default();
+    let sources = PackageSource::from_example(
+        "use std::lifetime::{Alive, Lifetime};
+         logic fn zero() -> Nat { 0 }
+         logic fn pass<k: Lifetime>() needs(Alive(k)) gives(Alive(k)) {}",
+    );
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let target = proverb_target::Target::host();
+    // Only the client bodies enter the store on this pass.
+    let (cold, reuse) =
+        proverb_types::check_for_export(types, &resolved, 1, target, Some((&cache, true)));
+    assert_eq!(cold.errors(), 0, "{}", cold.render(&resolved));
+    assert_eq!(reuse.bodies.recomputed, 2);
+    let (checked, reuse) =
+        proverb_types::check_with_cache(&resolved, 4, target, &cache, true, Some(types));
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
+    assert_eq!(reuse.bodies.reused, 2);
+    let n = checked.bodies.len();
+    assert!(checked.logical[n - 2].is_some() && checked.bodies[n - 2].is_none());
+    assert!(checked.logical[n - 1].is_none() && checked.bodies[n - 1].is_some());
 }

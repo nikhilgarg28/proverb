@@ -166,9 +166,7 @@ pub(crate) struct Candidate {
     pub content: Revision,
     pub keys: Vec<crate::keys::Key>,
     pub revision: Revision,
-    // Only runtime bodies have portable payloads. Logical functions can
-    // reuse a resident export, never a payload from disk.
-    pub wire: Option<Vec<u8>>,
+    pub wire: Vec<u8>,
 }
 
 impl ResidentBodies {
@@ -1061,8 +1059,8 @@ struct CheckedBody {
     /// warnings about the body (RFC 0050 W1: stored with the result),
     /// with spans from the declaration's start
     warnings: Vec<proverb_syntax::Diagnostic>,
-    /// the types are those of the logical code of the signature: the
-    /// function has no checked runtime body
+    /// The declaration was checked as logical code. This carries types,
+    /// never proof terms or an admission verdict.
     logical: bool,
 }
 
@@ -1728,7 +1726,7 @@ fn scheduling_matches_questions_and_answers_only_while_resident() {
             content: [content; 32],
             keys: vec![crate::keys::Key::ImplsOfTrait([key; 32])],
             revision: [answer; 32],
-            wire: Some(vec![]),
+            wire: vec![],
         })
     };
     let hint = |c: &Arc<Candidate>| BodyInputs(Arc::downgrade(c));

@@ -441,11 +441,14 @@ declarations, signature text, syntax positions, resolutions, module layout
 and target. A header change anywhere can invalidate all these trees.
 A position change can leave a portable body reusable through remapping
 while forcing fresh export. The live tree never goes to disk.
-Logical functions have no portable body record. Reusing their typed
-tree leaves elaboration and proof admission responsible for changes to
-opened equations. `--verify-incremental` checks each retained export
-against fresh typing and export, including the dependency list for
-logical bodies and portable decoding for runtime bodies.
+Logical definitions and runtime functions use the same portable typed
+body record. The checker distinguishes their roles when decoding. A
+permission step uses runtime typing even if declared with `logic`.
+Replaying a logical body restores its types, calls and exposure edges.
+Each build still checks visibility and admits the current equations and
+proofs. `--verify-incremental` repeats typing, compares the recorded
+dependency questions and encoded results, and compares retained exports
+with fresh exports.
 The retained byte count in `resident-bodies` covers portable payloads
 only. The additional live trees cost memory proportional to their size.
 

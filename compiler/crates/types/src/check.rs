@@ -764,14 +764,18 @@ pub(crate) fn first_expr(n: Node<'_>) -> Option<Node<'_>> {
 
 /// A body written as `{ .. }`: elided, not checked.
 pub(crate) fn elided(block: Node<'_>) -> bool {
-    let stmts: Vec<Node<'_>> = block.children().filter(|c| !c.is_token()).collect();
-    match stmts.as_slice() {
-        [s] => {
-            let inner = s.children().find(|c| !c.is_token());
-            inner.is_some_and(|e| e.kind() == K::RangeExpr && exprs(e).is_empty())
-        }
-        _ => false,
-    }
+    let mut stmts = block.children().filter(|c| !c.is_token());
+    let (Some(stmt), None) = (stmts.next(), stmts.next()) else {
+        return false;
+    };
+    stmt.children()
+        .find(|c| !c.is_token())
+        .is_some_and(|e| e.kind() == K::RangeExpr && exprs(e).is_empty())
+}
+
+/// Permission steps use runtime body typing even when declared with logic.
+pub(crate) fn logical_body(f: &FnSig) -> bool {
+    f.logic && !f.permission_step
 }
 
 pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
@@ -801,7 +805,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     }
     let written = block.filter(|b| !elided(*b));
     // a logic fn's body is logical code (`logic.fn`)
-    let logic = f.logic && !f.permission_step;
+    let logic = logical_body(f);
     let names = |tok: u32| cx.reader.def(f.file, tok);
     let mut fcx = Fcx::new(cx, f);
     if let Some(clause) = decl.child(K::WhereClause) {
