@@ -212,7 +212,7 @@ fn every_accepted_program_erases_to_verified_ir() {
     let expected: Vec<_> = include_str!("missing-bindings.tsv").lines().collect();
     for (totals, (closures, units)) in coverage
         .iter_mut()
-        .zip([(313, 454), (313, 556), (313, 500)])
+        .zip([(290, 422), (290, 512), (290, 462)])
     {
         totals.missing.sort();
         assert_eq!(totals.missing, expected);
@@ -885,18 +885,18 @@ fn fixed_projections_use_the_same_shared_abi_as_their_bound_type() {
     }
 }
 
+/// A trait value whose payload is Phantom (RFC 0080 D132) is its witnesses
+/// alone: hiding takes no runtime value and opening gives none.
 #[test]
-fn logical_trait_values_erase_without_a_payload_or_witness_table() {
+fn phantom_trait_values_erase_without_a_payload() {
     use proverb_erase::chapter13::{Specialization, erase_with};
-    for (case, function) in [
+    for (case, function, params) in [
         (
-            "a-logical-trait-value-put-in-a-place-opened-and-its-payload-taken",
+            "a-phantom-trait-value-opened-and-its-payload-moved-out",
             "reveal",
+            1,
         ),
-        (
-            "a-permission-hidden-in-a-logical-trait-value-by-a-step",
-            "hide",
-        ),
+        ("a-linear-phantom-value-hidden-in-a-trait-value", "hide", 0),
     ] {
         let mut st = c::new_store();
         let file = corpus().join(format!("trait-values-{case}.accept.json"));
@@ -910,13 +910,19 @@ fn logical_trait_values_erase_without_a_payload_or_witness_table() {
             let ir = erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1).unwrap();
             proverb_codegen::verify(&ir, 1).unwrap();
             let f = ir.functions.iter().find(|f| f.name == function).unwrap();
-            assert!(f.params.is_empty() && f.locals.is_empty());
-            assert!(
-                f.statements.iter().any(|s| matches!(
+            assert_eq!(f.params.len(), params, "{case}");
+            let package = ir
+                .structs
+                .iter()
+                .find(|s| s.name.starts_with("Any<"))
+                .unwrap_or_else(|| panic!("{case}: no package"));
+            assert!(package.has_erased_fields, "{case}: the payload is a field");
+            if function == "reveal" {
+                assert!(f.statements.iter().any(|s| matches!(
                     s,
                     proverb_erase::Stmt::Return(proverb_erase::Operand::Unit)
-                ))
-            );
+                )));
+            }
         }
     }
 }
