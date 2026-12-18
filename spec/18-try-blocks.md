@@ -1,13 +1,12 @@
-# 18. Try blocks and their library protocol (proposed)
+# 18. Try blocks and their library protocol
 
-These rules and the marked revisions in chapter 6 are proposed by
-[RFC 0002](../design/rfcs/0002-try-blocks.md). They are not accepted or
-implemented. The declaration schema, laws and examples are in that RFC.
+These rules and the revisions in chapter 6 are from
+[RFC 0002](../design/rfcs/0002-try-blocks.md), accepted. The declaration
+schema, laws and examples are in that RFC.
 
 The common associated-type Discard rule is accepted separately in
-chapter 7 (G6, RFC 0007). The proposed Try declaration marks Output and
-Residual `?Discard` and permits linear Self; those Try choices remain
-proposals under RFC 0002.
+chapter 7 (G6, RFC 0007). The Try declaration marks Output and
+Residual `?Discard` and permits linear Self.
 
 ## Blocks and types
 
@@ -44,19 +43,19 @@ no target of return, break or continue; those exits bypass success wrapping.
 r[ops.try.trait]
 Only an explicit coherent implementation of the designated `std::ops::Try`
 permits a type to be an operand or destination of propagation. It declares
-Output, Residual, a pure total snapshot view, and the by-value methods
+Output, Residual, a pure total view from the carrier's model to the model
+of `Branch<Output, Residual>`, and the by-value methods
 branch, from_output and from_residual with the contracts in RFC 0002.
 The methods require no additional ambient permissions or stronger
 preconditions and grant no extra ambient permissions. The same requirements
 apply to standard and user-defined types; matching member names is insufficient.
 
 r[ops.try.laws]
-Try::branch must return a branch whose tag and payload snapshot agree with
-view of its input snapshot. Try::from_output and Try::from_residual must
-return a carrier whose view is respectively Continue or Break of the input
-snapshot. Implementations prove these postconditions by ordinary body
+Try::branch must return a branch whose model is the view of its input's
+model. Try::from_output and Try::from_residual must return a carrier whose
+view is respectively Continue or Break of the input's model. Implementations prove these postconditions by ordinary body
 checking. The resulting round-trip laws hold for returning executions;
-no snapshot fact supplies a permission, termination guarantee or new trust.
+no model fact supplies a permission, termination guarantee or new trust.
 
 r[ops.try.standard]
 Option<T> implements Try with Output T and a distinct NoneResidual;
@@ -68,6 +67,11 @@ Option::try_view and Result::try_view lemmas publish the respective mapping
 equations; clients use them without unfolding file-opaque view bodies.
 
 ## Exits and joins
+
+Under [RFC 0080](../design/rfcs/0080-permissions-as-structs.md), the
+deeds mentioned below are ordinary values. A linear deed must still be
+consumed exactly once, even when its type erases. A transfer cannot
+duplicate a deed or let an index escape the scope that binds it.
 
 r[ops.try.cleanup]
 Propagation evaluates its operand once and calls branch once. A breaking
