@@ -81,6 +81,9 @@ pub const NOT_ERASABLE: Code = Code(265);
 /// RFC 0081 `types.tuple.dependent`: a dependent tuple type that names a
 /// value which may change
 pub const TUPLE_NAMES_CHANGEABLE: Code = Code(268);
+/// RFC 0081 `types.tuple.dependent`: `_` where inference does not make the
+/// type a proof (nothing is inferred at a join)
+pub const HOLE_NOT_PROOF: Code = Code(270);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -150,4 +153,5 @@ pub const ALL: &[Code] = &[
     PHANTOM_FIELD,
     NOT_ERASABLE,
     TUPLE_NAMES_CHANGEABLE,
+    HOLE_NOT_PROOF,
 ];
