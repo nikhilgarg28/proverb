@@ -81,8 +81,8 @@ logic-eq/exact-disequality-variant-4.reject.prvb: P0200
 logic-facts/conditional-proof-values-variant-10.reject.prvb: P0255
 logic-facts/conditional-proof-values-variant-22.reject.prvb: P0255
 logic-facts/helper-identity-statement-proofs-variant-2.reject.prvb: P0255
-logic-facts/helper-identity-statement-proofs-variant-4.reject.prvb: P0255
-logic-fn/final-semicolon-no-result-variant-2.reject.prvb: P0200
+logic-facts/helper-identity-statement-proofs-variant-4.reject.prvb: P0255 P0200
+logic-fn/final-semicolon-no-result-variant-2.reject.prvb: P0270 P0200
 logic-fn/final-semicolon-no-result.reject.prvb: P0200
 logic-fn/logical-body-abstract-type.reject.prvb: P0200
 logic-fn/logical-conditionals-branch-facts-variant-3.reject.prvb: P0200
@@ -92,6 +92,7 @@ logic-fn/pure-logic-shared-inputs-variant-3.reject.prvb: P0202 P0202
 logic-fn/pure-logic-shared-inputs-variant-4.reject.prvb: P0202
 logic-fn/pure-logic-shared-inputs-variant-5.reject.prvb: P0220
 logic-fn-model/bare-runtime-parameter.reject.prvb: P0225
+logic-hole/hole-no-value-or-proposition.reject.prvb: P0200
 logic-hole/proofs-after-returns-variant-2.reject.prvb: P0255
 logic-hole/proofs-after-returns-variant-4.reject.prvb: P0255
 logic-hole/proofs-after-returns-variant-5.reject.prvb: P0255
@@ -138,6 +139,7 @@ perm-charter/charter-calls-before-erasure-variant-4.reject.prvb: P0200
 perm-charter/charter-member-trait-index.reject.prvb: P0202 P0200 P0202 P0200
 perm-charter/charter-member.accept.prvb: P0200 P0202 P0200
 perm-charter/charter-relay.accept.prvb: P0200 P0202 P0200
+perm-charter/charter-result-tuples-variant-2.reject.prvb: P0200
 perm-charter/charter-result-tuples-variant-4.reject.prvb: P0200 P0200
 perm-charter/charter-steps-borrow-records-variant-2.accept.prvb: P0202
 perm-charter/charter-steps-borrow-records-variant-3.reject.prvb: P0202
