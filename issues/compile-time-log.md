@@ -1089,3 +1089,41 @@ for all 524,288 dispatches. Each job's identity was read at most once.
 
 The small cold Core check used 655,412,017 instructions compared with
 655,412,717 at 572a62248.
+
+### M4-13 · Validate declaration spelling under the file signature
+
+Compared with 8b2c366c3 using release drivers and separate prepared
+sysroots. One warm 10,000-function AOT edit under Callgrind with one
+worker went from 1,315,716,494 to 1,207,387,183 driver instructions
+(−8.2%). Inclusive typing went from 635,687,533 to 528,378,220 (−16.9%).
+Both runs reported a brk growth warning. Measurement began after the
+first report. This excludes guest instructions.
+
+Used `perf/session.py --baseline` with 20 alternating pairs of warm
+literal edits per mode and worker count. Milliseconds to first result.
+Paired differences subtract the baseline within each pair before taking
+the median. Typing sums both targets. Both versions rebuilt one export
+in each target on each edit, reusing 9,998 and 10,000 respectively.
+
+| Workers | Mode | Before | After | Paired difference | Faster pairs | Paired typing difference |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | AOT | 284.07 | 275.36 | −7.52 | 13/20 | −15.67 |
+| 2 | Jitter | 275.99 | 262.65 | −11.78 | 17/20 | −17.83 |
+| 1 | AOT | 282.18 | 271.42 | −10.55 | 12/20 | −19.80 |
+| 1 | Jitter | 313.02 | 292.95 | −21.11 | 15/20 | −24.28 |
+
+The snapshots account for 357,788 and 357,997 bytes of source in the
+two targets. Driver peak RSS also includes transient work and allocator
+overhead. The median paired high-water change was +288 KiB and +664 KiB
+for AOT with two and one workers, +5,552 KiB and +14,172 KiB for Jitter.
+The one-worker Jitter candidate plateaued at 376 MiB after six edits.
+The extra source alone does not explain that difference. Each comparison
+used a single pair of processes across all edits.
+
+With `--edit-many --functions 1000 --samples 10 --jobs 2`, 998 exports
+per target rebuilt on each edit. The paired difference was −4.47 ms
+for AOT (7/10 faster) and +0.40 ms for Jitter (4/10 faster). Typing
+changed by −4.24 and +1.50 ms respectively.
+
+The small cold Core check used 655,407,131 instructions compared with
+655,412,017 at 8b2c366c3.

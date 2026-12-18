@@ -467,8 +467,12 @@ Each build still checks visibility and admits the current equations and
 proofs. `--verify-incremental` repeats typing, compares the recorded
 dependency questions and encoded results, and compares retained exports
 with fresh exports.
-The retained byte count in `resident-bodies` covers portable payloads
-only. The additional live trees cost memory proportional to their size.
+In `resident-bodies`, `retained_bytes` covers portable payloads and
+`source_bytes` counts selected source text used for exact spelling
+comparisons. Each live target holds one snapshot per client file with
+retained exports. Unchanged files can share the previous allocation.
+Individual exports never pin old source files. Live trees and indexing
+structures cost additional memory.
 
 `finite-instantiation` counts successful generic growth checks reused
 across edits or adjacent production and test targets in a command.

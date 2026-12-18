@@ -47,6 +47,9 @@ pub struct ResidentBodies {
     // numbers and can only be consumed after validating the entire index.
     pub(crate) namespace: Option<Revision>,
     pub(crate) exports: FastMap<Identity, std::sync::Arc<Export>>,
+    // One snapshot per exporting file in this revision. Never attach a
+    // whole file to an export: survivors could pin every prior revision.
+    sources: FastMap<FileId, std::sync::Arc<str>>,
     pub hits: usize,
     pub bytes: usize,
 }
@@ -54,6 +57,8 @@ pub struct ResidentBodies {
 /// An exported function and the observations that still have to
 /// participate in target-wide diagnostics. Warnings use ordinary replay.
 pub(crate) struct Export {
+    pub entry: std::sync::Arc<Candidate>,
+    at: (FileId, u32),
     pub tree: std::sync::Arc<proverb_typed::TypedDecl>,
     pub end: crate::typed_out::SignatureEnd,
     locals: Vec<(Span, String, String)>,
@@ -63,11 +68,15 @@ pub(crate) struct Export {
 
 impl Export {
     pub fn capture(
+        entry: &std::sync::Arc<Candidate>,
+        signature: &crate::items::FnSig,
         result: &FnResult,
         tree: &std::sync::Arc<proverb_typed::TypedDecl>,
         end: crate::typed_out::SignatureEnd,
     ) -> Self {
         Self {
+            entry: entry.clone(),
+            at: (signature.file, signature.node),
             tree: tree.clone(),
             end,
             locals: result.locals.clone(),
@@ -169,7 +178,67 @@ pub(crate) struct Candidate {
     pub wire: Vec<u8>,
 }
 
+impl Candidate {
+    fn valid(&self, archive: Identity, current: &crate::keys::Current<'_>) -> bool {
+        self.archive == archive && current.list(&self.keys) == Some(self.revision)
+    }
+}
+
 impl ResidentBodies {
+    /// Selected source bytes held alongside portable records in this revision.
+    pub fn source_bytes(&self) -> usize {
+        self.sources.values().map(|source| source.len()).sum()
+    }
+
+    pub(crate) fn retain_export(
+        &mut self,
+        resolved: &Resolved,
+        prior: Option<&Self>,
+        export: std::sync::Arc<Export>,
+    ) {
+        let id = export.at.0;
+        let file = resolved.world.file(id);
+        // export_namespace hashes selected trees only for client files.
+        if self.namespace.is_none() || resolved.world.in_std(file.module) {
+            return;
+        }
+        self.sources.entry(id).or_insert_with(|| {
+            let text = file.text.as_str();
+            prior
+                .and_then(|p| p.sources.get(&id))
+                .filter(|s| s.as_ref() == text)
+                .cloned()
+                .unwrap_or_else(|| text.into())
+        });
+        self.exports.insert(export.entry.slot, export);
+    }
+
+    /// The caller established export_namespace equality. Its file-wide
+    /// signature_content covers the shape, positions, bindings and trait
+    /// imports hashed by finish_content for each subrange. Only the exact
+    /// declaration text and answers to the recorded reads remain to check.
+    pub(crate) fn live_export(
+        &self,
+        resolved: &Resolved,
+        signature: &crate::items::FnSig,
+        current: &crate::keys::Current<'_>,
+    ) -> Option<&std::sync::Arc<Export>> {
+        let at = (signature.file, signature.node);
+        let ids = current.identities();
+        let old = self.exports.get(&ids.of(at.0, at.1)?)?;
+        if old.at != at {
+            return None;
+        }
+        let file = resolved.world.file(at.0);
+        let decl = file.parsed.tree.node(at.1);
+        let span = decl.span();
+        let text = self
+            .sources
+            .get(&at.0)?
+            .get(span.start as usize..span.end as usize)?;
+        (text == decl.text(&file.text) && old.entry.valid(ids.file(at.0), current)).then_some(old)
+    }
+
     pub(crate) fn lookup(
         &self,
         archive: Identity,
@@ -178,10 +247,7 @@ impl ResidentBodies {
         current: &crate::keys::Current<'_>,
     ) -> Option<&std::sync::Arc<Candidate>> {
         let entry = self.entries.get(&slot)?;
-        (entry.archive == archive
-            && entry.content == content
-            && current.list(&entry.keys)? == entry.revision)
-            .then_some(entry)
+        (entry.content == content && entry.valid(archive, current)).then_some(entry)
     }
 }
 

@@ -598,28 +598,17 @@ fn run(
     let previous = prior.filter(|p| namespace.is_some() && p.namespace == namespace);
     // Only a fully validated live export avoids the worker. Portable
     // decoding, storage and differential checks stay off the dispatcher.
+    let live_export = |i: usize| previous?.live_export(resolved, &sigs.fns[i], current.as_ref()?);
     let replay_export = |index: usize| {
-        let previous = previous.filter(|_| !verify)?;
         let Job::Function(i) = jobs[index] else {
             return None;
         };
-        let signature = &sigs.fns[i];
-        let slot = identities.of(signature.file, signature.node)?;
-        let old = previous.exports.get(&slot)?;
-        let decl = resolved
-            .world
-            .file(signature.file)
-            .parsed
-            .tree
-            .node(signature.node);
-        decl.child(proverb_syntax::Kind::Block)?;
-        let content = table.as_ref()?.content(resolved, signature.file, decl);
-        let entry = previous.lookup(
-            identities.file(signature.file),
-            slot,
-            content,
-            current.as_ref()?,
-        )?;
+        if verify {
+            return None;
+        }
+        let old = live_export(i)?;
+        let entry = &old.entry;
+        let content = entry.content;
         let used = Some(BodyKeys::Resident(entry.clone(), true));
         let tree = Some(Ok(old.tree.clone()));
         notify(index, &tree, Some(old.end), used.as_ref());
@@ -673,7 +662,7 @@ fn run(
         };
         // the keys of the stored entry this body was reused from or added
         // as, for the stages after it (RFC 0056)
-        let mut retained = None;
+        let retained = if verify { live_export(i) } else { None };
         let mut used = None;
         let mut text: Option<replay::Revision> = None;
         let mut body = || {
@@ -742,9 +731,6 @@ fn run(
                 .and_then(|p| p.lookup(archive, slot, content, current))
                 .and_then(|entry| {
                     let body = decode(&entry.wire)?;
-                    retained = previous
-                        .filter(|_| verify)
-                        .and_then(|p| p.exports.get(&slot));
                     Some((body, BodyKeys::Resident(entry.clone(), true)))
                 })
                 .or_else(|| {
@@ -852,20 +838,27 @@ fn run(
             })
         });
         let output = if let Some(old) = retained {
-            if !old.agrees(&result)
+            if text != Some(old.entry.content)
+                || !old.agrees(&result)
                 || signature != Some(old.end)
                 || tree.as_ref().and_then(|r| r.as_ref().ok()) != Some(&old.tree)
             {
                 status = text.map(|key| (key, Outcome::Differs));
             }
             Some((old.clone(), true))
-        } else if let (Some(BodyKeys::Resident(..)), Some(Ok(tree)), Some(end)) =
+        } else if let (Some(BodyKeys::Resident(entry, _)), Some(Ok(tree)), Some(end)) =
             (&used, &tree, signature)
             && (result.body.is_some() || result.logical.is_some())
             && result.diags.is_empty()
         {
             Some((
-                std::sync::Arc::new(replay::Export::capture(&result, tree, end)),
+                std::sync::Arc::new(replay::Export::capture(
+                    entry,
+                    &sigs.fns[i],
+                    &result,
+                    tree,
+                    end,
+                )),
                 false,
             ))
         } else {
@@ -954,7 +947,7 @@ fn run(
                     memo.bytes += entry.wire.len();
                     memo.entries.insert(entry.slot, entry.clone());
                     if let Some((tree, reused)) = output {
-                        memo.exports.insert(entry.slot, tree);
+                        memo.retain_export(resolved, prior, tree);
                         reused_exports += usize::from(reused);
                     }
                 }

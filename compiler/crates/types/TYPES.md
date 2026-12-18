@@ -102,6 +102,16 @@ differential checking. Hits count against the same speculation limit as
 worker results. The reducer can drain a full window of hits without
 waiting for a worker message.
 
+The namespace already covers each client file's selected tree shape,
+spans, resolved bindings and trait imports. For the same declaration
+identity at the same file and node, an exact comparison of the source
+range covers the remaining input to its portable content fingerprint.
+The live export holds the candidate that produced it. Before sharing
+the tree the dispatcher validates that candidate's archive and every
+recorded dependency against the current target. A miss takes the full
+portable path. Differential checking recomputes the content fingerprint
+and checks it against the candidate as well as comparing the trees.
+
 Callbacks can enqueue more work. Waiting for that work inside a callback
 could block the only worker. The ordered collector still checks the whole
 target and reports errors in source order. The collector publishes trees in

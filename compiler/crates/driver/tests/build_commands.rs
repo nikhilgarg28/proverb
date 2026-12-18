@@ -6616,6 +6616,74 @@ fn chapter13_live_logical_exports_still_require_current_proofs() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_live_exports_track_alternating_edits_in_one_file() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"edits\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        args.push("report");
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        // Same positions and token kinds throughout. Reverting a literal
+        // can hit portable storage but must replace the last live tree.
+        let mut retained = None;
+        for (one, two, call, expected, misses) in [
+            (11, 21, "one", 11, None),
+            (12, 21, "one", 12, Some(1)),
+            (12, 22, "one", 12, Some(1)),
+            (11, 22, "one", 11, Some(1)),
+            (11, 22, "two", 22, None),
+            (11, 21, "two", 21, Some(1)),
+            (11, 21, "two", 21, Some(0)),
+        ] {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "fn one() -> u32 {{ {one}u32 }}
+                 fn two() -> u32 {{ {two}u32 }}
+                 fn pick() -> u32 {{ {call}() }}
+                 #[test] fn report() -> Result<(),u32> {{ Err(pick()) }}"
+                ),
+            );
+            let (events, done) = request();
+            let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            assert_eq!(reports.len(), 1, "{events:?}");
+            assert_eq!(reports[0]["code"], expected);
+            let bytes: Vec<_> = done["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|s| s["stage"] == "resident-bodies")
+                .map(|s| s["source_bytes"].as_u64().unwrap())
+                .collect();
+            assert_eq!(bytes.len(), 2);
+            assert!(bytes.iter().all(|&n| n > 0));
+            if let Some(previous) = retained.replace(bytes.clone()) {
+                assert_eq!(bytes, previous);
+            }
+            let counts = revision_counts(done["stages"].as_array().unwrap(), "typed-export");
+            assert_eq!(counts.len(), 2);
+            for (hits, rebuilt) in counts {
+                if let Some(n) = misses {
+                    assert_eq!(rebuilt, n, "{one} {two} {call}");
+                } else {
+                    // A changed binding invalidates the numbered namespace.
+                    assert_eq!(hits, 0, "{one} {two} {call}");
+                }
+            }
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_live_exports_require_current_positions_and_headers() {
     for verify in [false, true] {
         let w = Workspace::new();
