@@ -158,6 +158,7 @@ impl Root<'_> {
                 | SelectVal { rest, .. }
                 | EndE { rest, .. }
                 | Clear { rest, .. }
+                | Bind { rest, .. }
                 | Hold { rest, .. }
                 | Release { rest, .. }
                 | Enter { rest, .. }

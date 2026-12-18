@@ -82,7 +82,7 @@ instance {Tm : Type} [FromJson Tm] : FromJson (Listed Tm) where
     | _ => throw "a listed place is not a pair or a triple"
 
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
-  Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
+  Target, RVal, Stmt, NeedsParam, TyParam, Result
 
 /-- A type parameter not bounded `Phantom` is written without the field,
 so programs that do not use Phantom keep their form. -/
@@ -96,6 +96,10 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
     | .obj kvs => instFromJsonTyParam.fromJson?
         (.obj (if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)))
     | _ => instFromJsonTyParam.fromJson? j
+
+-- derived after the type parameter instances above, so a signature's
+-- parameters are written through them
+deriving instance ToJson, FromJson for FnSig
 
 /-- A signature with no `Closed` parameter is written without the field,
 so programs that do not use trait values keep their form. -/

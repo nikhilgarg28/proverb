@@ -35,11 +35,21 @@ impl Split {
 }
 
 impl Types<'_> {
+    /// How many logical results the function `e` calls begins its result
+    /// with (`types.tuple.dependent`).
+    pub(super) fn call_results(&self, e: &t::Expr) -> usize {
+        match &e.kind {
+            t::ExprKind::Call { callee, .. } => self.gives_count(&self.path(callee.item)).results,
+            _ => 0,
+        }
+    }
+
     pub(super) fn split_result(&self, f: &t::FnDecl) -> Option<Split> {
         if f.attrs.erased || f.ret_mode != t::Mode::Val {
             return None;
         }
-        if contracts::indexed(self.env, self.d, f.ret) {
+        // a proof alone (`-> @(C::valid(old))`): nothing at run time
+        if contracts::indexed(self.env, self.d, f.ret) || t::is_evidence(&self.d.tys, f.ret) {
             return Some(Split {
                 output: f.ret,
                 data: None,
@@ -141,6 +151,95 @@ impl Body<'_> {
             self.declare(x.clone(), ty);
             self.write_at(e.node, c::Place::Loc { x }, r);
             self.check_proof_binding(output)?;
+        }
+        Ok(())
+    }
+
+    /// `let (a, .., r) = f(..)` where `f`'s result begins with logical
+    /// results that later parts name (`types.tuple.dependent`): the call
+    /// binds those to the pattern's first names, as logical locals, and
+    /// the rest of the pattern receives its run-time result.
+    pub(super) fn bind_results(&mut self, pat: &t::Pat, e: &t::Expr) -> R<()> {
+        let k = self.tys.call_results(e);
+        let t::PatKind::Tuple(parts) = &pat.kind else {
+            return unsupported(pat.node, "a dependent result bound as one value");
+        };
+        if parts.len() <= k {
+            return unsupported(pat.node, "a dependent result without its run-time part");
+        }
+        let binding = |p: &t::Pat| match p.kind {
+            t::PatKind::Bind {
+                local,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            } => Ok(local),
+            _ => unsupported(p.node, "a logical result bound to a pattern"),
+        };
+        self.call_results = parts[..k].iter().map(binding).collect::<R<_>>()?;
+        let rest = &parts[k..];
+        let [part] = rest else {
+            return unsupported(pat.node, "a dependent result with several run-time parts");
+        };
+        let local = match part.kind {
+            t::PatKind::Bind {
+                local,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            } => local,
+            _ => {
+                return unsupported(
+                    part.node,
+                    "a dependent result's run-time part bound to a pattern",
+                );
+            }
+        };
+        if t::is_evidence(&self.tys.d.tys, part.ty) {
+            return self.bind_output(local, e);
+        }
+        let x = self.local(local);
+        let ty = self.tys.ty(self.st, part.node, part.ty)?;
+        let r = self.rval_with_result(e, None)?;
+        if !self.ended() {
+            self.declare(x.clone(), ty);
+            self.write_at(e.node, c::Place::Loc { x }, r);
+        }
+        Ok(())
+    }
+
+    /// Return `e`, a tuple whose first parts are this function's logical
+    /// results (`types.tuple.dependent`): their terms are given first, and
+    /// the rest is the returned value (`core.check.logical-results`).
+    pub(super) fn return_results(&mut self, e: &t::Expr) -> R<()> {
+        let k = self.leading_results;
+        let t::ExprKind::Tuple(parts) = &e.kind else {
+            return unsupported(e.node, "a dependent result returned without its parts");
+        };
+        let [rest] = &parts[k.min(parts.len())..] else {
+            return unsupported(e.node, "a dependent result with several run-time parts");
+        };
+        let mut terms = Vec::with_capacity(k);
+        for p in &parts[..k] {
+            terms.push(c::LArg::Term {
+                t: self.logic_id(p)?,
+            });
+        }
+        let o = self.operand(rest)?;
+        if self.ended() {
+            return Ok(());
+        }
+        let ty = self.ty(rest)?;
+        self.result_terms = terms;
+        self.ret(o, Some(ty), None)
+    }
+
+    /// `let h = f(..)` where `f` returns a proof alone: the call's
+    /// checked output is `h`, and its run-time result is `()`.
+    pub(super) fn bind_output(&mut self, local: t::LocalId, e: &t::Expr) -> R<()> {
+        let r = self.rval_with_result(e, Some(local))?;
+        if !self.ended() {
+            let x = self.temp(c::Ty::Tuple { elems: vec![] });
+            self.write_at(e.node, c::Place::Loc { x }, r);
+            self.check_proof_binding(local)?;
         }
         Ok(())
     }

@@ -111,6 +111,9 @@ impl LogicSignature {
 pub struct GiveCounts {
     immediate: usize,
     release: usize,
+    /// The logical results, bound first (`core.check.logical-results`).
+    #[serde(default)]
+    results: usize,
 }
 
 /// What elaborating one declaration may know of the others: built once
@@ -688,13 +691,14 @@ impl Env {
                             env.tuple_accessors.insert(path.to_string());
                         }
                     }
-                    if !f.gives.is_empty() {
+                    if !f.gives.is_empty() || !f.logical_results.is_empty() {
                         let release = f.gives.iter().filter(|g| g.at_release).count();
                         env.gives.insert(
                             path.to_string(),
                             GiveCounts {
                                 immediate: f.gives.len() - release,
                                 release,
+                                results: f.logical_results.len(),
                             },
                         );
                     }
@@ -1600,14 +1604,6 @@ fn elaborate_with_reads(
     };
     if !wheres.is_empty() {
         return unsupported(d.node, "a `where` bound on a type that is not a parameter");
-    }
-    if let t::DeclKind::Fn(f) = &d.kind
-        && !f.logical_results.is_empty()
-        && (!f.attrs.trusted || f.body.is_some())
-    {
-        // only a trusted function, which has no body, has logical results
-        // (`core.check.call`)
-        return unsupported(d.node, "logical results on a function with a body");
     }
     match &d.kind {
         // a trusted std rule bound to the prelude's by language item: its
@@ -4918,6 +4914,12 @@ enum Frame {
     Clear {
         p: c::Place,
     },
+    /// Name the logical value a place holds, which stays there
+    /// (`core.check.bind`): a proof bound by a pattern.
+    Bind {
+        x: String,
+        p: c::Place,
+    },
     /// Open a struct or tuple place, so its fields move one by one.
     Unpack {
         p: c::Place,
@@ -5209,6 +5211,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
+                Frame::Bind { x, p } => (c::Stmt::Bind { x, p, rest }, vec![], chain),
                 Frame::Select { p, v, proof } => {
                     (c::Stmt::Select { p, v, proof, rest }, vec![], chain)
                 }
@@ -5934,6 +5937,14 @@ struct Body<'a> {
     elements: Vec<(c::Place, c::Operand, Element)>,
     /// Contract outputs in declaration order, including owned permissions.
     split_result: Option<results::Split>,
+    /// The locals the next call binds its logical results to, from the
+    /// tuple pattern that receives it (`types.tuple.dependent`).
+    call_results: Vec<t::LocalId>,
+    /// How many logical results this function's result begins with: a
+    /// return gives their terms first (`core.check.logical-results`).
+    leading_results: usize,
+    /// The logical results' terms the return being built gives first.
+    result_terms: Vec<c::LArg>,
     gives: &'a [t::Give],
     /// The entries written for the function's `gives` at the return being
     /// elaborated, `v # (p)` (`fn.contract.return`): each written proof
@@ -6370,6 +6381,9 @@ impl<'a> Body<'a> {
         };
         Ok(Body {
             split_result: tys.split_result(f),
+            call_results: Vec::new(),
+            leading_results: f.logical_results.len(),
+            result_terms: Vec::new(),
             st,
             tys,
             at,
@@ -6553,6 +6567,12 @@ impl<'a> Body<'a> {
                 None => return unsupported(b.node, "an accessor whose body yields no place"),
             }
         }
+        if self.leading_results > 0 && self.seg.tail.is_none() {
+            match &tail {
+                Some(e) => self.return_results(e)?,
+                None => return unsupported(b.node, "a missing dependent result"),
+            }
+        }
         if self.seg.tail.is_none() {
             let o = match &tail {
                 Some(e) if self.result_gives.is_some() && arms(e) => self.result_operand(e)?,
@@ -6618,10 +6638,11 @@ impl<'a> Body<'a> {
         };
         self.release_aliases(0);
         self.drop_all()?;
-        let mut gives = match given {
+        let mut gives = mem::take(&mut self.result_terms);
+        gives.extend(match given {
             Some(gives) => gives,
             None => self.return_entries(vec![])?,
-        };
+        });
         gives.extend(output);
         self.end_with(c::Stmt::Ret { o, gives }, vec![]);
         Ok(())
@@ -8227,6 +8248,35 @@ impl<'a> Body<'a> {
                 init: Some(e),
                 els: None,
                 name: None,
+            } if self.tys.call_results(e) > 0 => {
+                self.bind_results(pat, e)?;
+            }
+            t::Stmt::Let {
+                pat:
+                    t::Pat {
+                        kind:
+                            t::PatKind::Bind {
+                                local,
+                                mode: t::BindMode::ByValue,
+                                sub: None,
+                            },
+                        ty,
+                        ..
+                    },
+                init: Some(e),
+                els: None,
+                name: None,
+            } if e.role != t::Role::Proof
+                && matches!(e.kind, t::ExprKind::Call { .. })
+                && t::is_evidence(&self.tys.d.tys, *ty) =>
+            {
+                self.bind_output(*local, e)?;
+            }
+            t::Stmt::Let {
+                pat,
+                init: Some(e),
+                els: None,
+                name: None,
             } if self.tys.is_permission(pat.ty) => {
                 self.bind_permission(pat, e)?;
             }
@@ -8721,6 +8771,7 @@ impl<'a> Body<'a> {
             K::Return(Some(v)) if self.split_result.is_some() => {
                 self.expr_into(v, Dest::SplitReturn)
             }
+            K::Return(Some(v)) if self.leading_results > 0 => self.return_results(v),
             K::Return(Some(v)) if self.accessor => self.expr_into(v, Dest::Yield),
             K::Return(v) => {
                 let o = match v {
@@ -10978,9 +11029,22 @@ impl<'a> Body<'a> {
                     Ok(())
                 })?;
                 largs.extend(self.entries(e.node, needs, &contract.needs)?);
-                let gives = self.tys.gives_count(&target).immediate;
-                let mut binds: Vec<_> = (0..gives).map(|_| self.fresh("given")).collect();
+                let counts = self.tys.gives_count(&target);
+                // the logical results come first: the locals a pattern
+                // binds them to, or fresh names (`types.tuple.dependent`)
+                let results = mem::take(&mut self.call_results);
+                if !results.is_empty() && results.len() != counts.results {
+                    return unsupported(e.node, "a call's logical results bound to other parts");
+                }
+                let mut binds: Vec<_> = results.iter().map(|&x| self.local(x)).collect();
+                self.contract.extend(results);
+                while binds.len() < counts.results {
+                    binds.push(self.fresh("result"));
+                }
+                let first = binds.len();
+                binds.extend((0..counts.immediate).map(|_| self.fresh("given")));
                 for (slot, g) in &callee.outputs {
+                    let slot = &(first + *slot);
                     let Some(name) = binds.get_mut(*slot) else {
                         return unsupported(e.node, "a permission outside the callee's outputs");
                     };
@@ -11907,14 +11971,7 @@ impl<'a> Body<'a> {
                 }
                 // Reached on more than one path (alternatives): the rest of
                 // the chain is a join point, its bindings declared first.
-                let ty_of = |fx: &mut Self, x| {
-                    let id = fx.f_local_ty(x);
-                    fx.tys.ty(fx.st, pat.node, id)
-                };
-                for x in pat_locals(pat) {
-                    let ty = ty_of(self, x)?;
-                    self.declare(self.local(x), ty);
-                }
+                self.declare_joined(pat)?;
                 let scope = self.seg.flow.scope.clone();
                 let depth = scope.len();
                 let jc = self.fresh("j");
@@ -12050,12 +12107,7 @@ impl<'a> Body<'a> {
             self.holds.push(x);
             return Ok(());
         }
-        for x in pat_locals(pat) {
-            let ty = self.tys.ty(self.st, pat.node, self.f_local_ty(x))?;
-            self.declare(self.local(x), ty);
-        }
-        let scope = self.seg.flow.scope.clone();
-        let depth = scope.len();
+        let depth = self.seg.flow.scope.len();
         let jk = self.fresh("j");
         let mut arms = vec![ArmRef {
             commit: None,
@@ -12101,13 +12153,17 @@ impl<'a> Body<'a> {
             && row.cols.is_empty()
             && name.is_none()
         {
+            // each binding declared as it is made, so a later one's type
+            // may name an earlier one (`types.param.index`)
             let at = mem::replace(&mut self.at, pat.node);
-            self.bind_row(row, pat.node, false, false, false)?;
+            self.bind_row(row, pat.node, false, true, false)?;
             self.at = at;
-            self.end_to(depth)?;
+            self.end_temps(depth)?;
             return self.hold_bindings(pat);
         }
+        self.declare_joined(pat)?;
         let scope = self.seg.flow.scope.clone();
+        let depth = scope.len();
         let exits = [ArmExit::Join(jk.clone()), ArmExit::Inline];
         let mut arrivals = vec![];
         let (tree, written) = self.path_w(|fx| {
@@ -12163,6 +12219,38 @@ impl<'a> Body<'a> {
 
     fn f_local_ty(&self, x: t::LocalId) -> t::TyId {
         self.locals[x.0 as usize].ty
+    }
+
+    /// A pattern's binder of a logical value that is never assigned: a
+    /// proof, or a value of a logical type (`types.logical`). It names
+    /// the value where it is, with `bind` (`core.check.bind`), and is not
+    /// declared and written as a run-time local.
+    fn logical_binder(&mut self, node: t::NodeId, x: t::LocalId) -> R<bool> {
+        let id = self.f_local_ty(x);
+        if t::is_evidence(&self.tys.d.tys, id) {
+            return Ok(true);
+        }
+        if self.locals[x.0 as usize].mutable {
+            return Ok(false);
+        }
+        Ok(matches!(
+            self.tys.ty(self.st, node, id)?,
+            c::Ty::Logical { .. }
+        ))
+    }
+
+    /// Declare the run-time locals of a pattern bound on more than one
+    /// path, before the paths' join. A proof it binds would be named on
+    /// each path alone, so is not supported there yet.
+    fn declare_joined(&mut self, pat: &t::Pat) -> R<()> {
+        for x in pat_locals(pat) {
+            if t::is_evidence(&self.tys.d.tys, self.f_local_ty(x)) {
+                return unsupported(pat.node, "a proof bound by a pattern on more than one path");
+            }
+            let ty = self.tys.ty(self.st, pat.node, self.f_local_ty(x))?;
+            self.declare(self.local(x), ty);
+        }
+        Ok(())
     }
 
     /// End what the path declared since the match's arms' join points
@@ -12659,6 +12747,8 @@ impl<'a> Body<'a> {
         declare: bool,
         provisional: bool,
     ) -> R<()> {
+        // the logical values bound so far, by name, with their types
+        let mut bound: Vec<(String, c::TmTree)> = vec![];
         for (x, place, how) in &row.binds {
             if let Binding::Alias(exclusive) = how {
                 if scoped {
@@ -12680,6 +12770,23 @@ impl<'a> Body<'a> {
                 continue;
             }
             let name = self.local(*x);
+            // a proof is a logical value: named where it is, never moved
+            // (`core.check.bind`)
+            // (a declared one is written on each of several paths)
+            if !self.owned.contains_key(&name) && self.logical_binder(node, *x)? {
+                if !t::is_evidence(&self.tys.d.tys, self.f_local_ty(*x))
+                    && let c::Ty::Logical {
+                        ty: c::LogicalTy::Ty { r#type },
+                    } = self.tys.ty(self.st, node, self.f_local_ty(*x))?
+                {
+                    bound.push((name.clone(), c::tree::tree(self.st, r#type)));
+                }
+                self.push(Frame::Bind {
+                    x: name,
+                    p: place.clone(),
+                });
+                continue;
+            }
             let ty = self.tys.ty(self.st, node, self.f_local_ty(*x))?;
             let o = if self.copy(&ty) {
                 c::Operand::Copy { p: place.clone() }
@@ -12693,12 +12800,78 @@ impl<'a> Body<'a> {
             } else {
                 return unsupported(node, "moving a value out of a matched place");
             };
+            // A later field's type names an earlier field this row binds:
+            // the place's type has the field's projection where the local's
+            // has the bound name, equal by definition (`logic.transport`).
+            let proofs = self.bound_index_proofs(&ty, &bound);
+            let r = if proofs.is_empty() {
+                c::RVal::Use { o }
+            } else {
+                c::RVal::Transport {
+                    o,
+                    ty: ty.clone(),
+                    proofs,
+                }
+            };
             if declare {
                 self.declare(name.clone(), ty);
             }
-            self.write(c::Place::Loc { x: name }, c::RVal::Use { o });
+            self.write(c::Place::Loc { x: name }, r);
         }
         Ok(())
+    }
+
+    /// One proof for each logical index of `ty` that names a value in
+    /// `bound`, in Core's order of a type's indices (its arguments' first):
+    /// `Eq.refl` of a bound name, a hole for a larger term.
+    fn bound_index_proofs(&mut self, ty: &c::Ty, bound: &[(String, c::TmTree)]) -> Vec<c::Tm> {
+        fn indices(t: &c::Ty, out: &mut Vec<c::Tm>) {
+            match t {
+                c::Ty::Ptr { target: e }
+                | c::Ty::Array { elem: e, .. }
+                | c::Ty::Slice { elem: e } => indices(e, out),
+                c::Ty::Tuple { elems } => elems.iter().for_each(|e| indices(e, out)),
+                c::Ty::Named {
+                    args, indices: is, ..
+                }
+                | c::Ty::Assoc {
+                    args, indices: is, ..
+                } => {
+                    args.iter().for_each(|e| indices(e, out));
+                    out.extend(is.iter().copied());
+                }
+                c::Ty::FnPtr { params, ret, .. } | c::Ty::ExternFn { params, ret } => {
+                    params.iter().for_each(|e| indices(e, out));
+                    indices(ret, out);
+                }
+                _ => {}
+            }
+        }
+        if bound.is_empty() {
+            return vec![];
+        }
+        let mut all = vec![];
+        indices(ty, &mut all);
+        let mut proofs = vec![];
+        for i in all {
+            let t = c::tree::tree(self.st, i);
+            if !t.any_var(&|y| bound.iter().any(|(x, _)| x == y)) {
+                continue;
+            }
+            let proof = match &t {
+                c::TmTree::Var { x } => {
+                    let (_, a) = bound.iter().find(|(b, _)| b == x).expect("a bound name");
+                    c::tree::apps(c::tree::c("Eq.refl", &[1]), [a.clone(), t.clone()])
+                }
+                _ => {
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    c::TmTree::Hole { id }
+                }
+            };
+            proofs.push(self.id(&proof));
+        }
+        proofs
     }
 
     /// The first row matches: bind, test its guard, and go to its body.

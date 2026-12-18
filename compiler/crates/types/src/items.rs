@@ -927,6 +927,13 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     /// In a body, any other local written as a logical type argument is
     /// `LocalTerm`.
     pub body_locals: bool,
+    /// In a struct's field types, the declarations of its fields lowered
+    /// so far: one written as a logical type argument is `FieldParam`.
+    pub field_params: Vec<u32>,
+    /// In a function's result type, the declarations of its named results
+    /// lowered so far: one written as a logical type argument is
+    /// `ResultParam`.
+    pub result_params: Vec<u32>,
     pub self_ty: Option<Ty>,
     pub trait_context: Option<TraitApplication>,
     pub short_queries: Vec<(FileId, u32)>,
@@ -1398,6 +1405,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 scoped_indices: None,
                 value_params: Vec::new(),
                 body_locals: false,
+                field_params: Vec::new(),
+                result_params: Vec::new(),
                 self_ty: self_param,
                 diags: &mut scratch,
                 aliases: self.aliases,
@@ -1573,6 +1582,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             }
             if let Some(i) = self.value_params.iter().position(|&p| p == decl) {
                 return self.mk(Kind::ValueParam(i as u32));
+            }
+            if let Some(i) = self.field_params.iter().position(|&p| p == decl) {
+                return self.mk(Kind::FieldParam(i as u32));
+            }
+            if let Some(i) = self.result_params.iter().position(|&p| p == decl) {
+                return self.mk(Kind::ResultParam(i as u32));
             }
             if self.body_locals && self.generics.iter().all(|p| p.decl != decl) {
                 return self.mk(Kind::LocalTerm(decl));
@@ -2354,6 +2369,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             scoped_indices: None,
             value_params: Vec::new(),
             body_locals: false,
+            field_params: Vec::new(),
+            result_params: Vec::new(),
             self_ty: None,
             diags: &mut *self.diags,
             aliases: self.aliases,
@@ -2510,6 +2527,8 @@ pub(crate) fn index_parameters<S: Store>(
         scoped_indices: None,
         value_params: Vec::new(),
         body_locals: false,
+        field_params: Vec::new(),
+        result_params: Vec::new(),
         self_ty: None,
         diags: &mut scratch,
         aliases: lower.aliases,
@@ -3182,6 +3201,8 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
             scoped_indices: None,
             value_params: Vec::new(),
             body_locals: false,
+            field_params: Vec::new(),
+            result_params: Vec::new(),
             self_ty: None,
             diags: &mut sigs.diags,
             aliases: &sigs.aliases,
@@ -3419,6 +3440,8 @@ pub(crate) fn spec_struct(
         scoped_indices: None,
         value_params: Vec::new(),
         body_locals: false,
+        field_params: Vec::new(),
+        result_params: Vec::new(),
         self_ty: Some(self_ty),
         diags: &mut diags,
         aliases: &sigs.aliases,
@@ -3477,6 +3500,8 @@ pub(crate) fn lower_in_file(reader: &Reader<'_>, sigs: &mut Sigs, file: FileId, 
         scoped_indices: None,
         value_params: Vec::new(),
         body_locals: false,
+        field_params: Vec::new(),
+        result_params: Vec::new(),
         self_ty: None,
         diags: &mut diags,
         aliases: &sigs.aliases,
@@ -3553,6 +3578,8 @@ fn collect_file(
             scoped_indices: None,
             value_params: Vec::new(),
             body_locals: false,
+            field_params: Vec::new(),
+            result_params: Vec::new(),
             self_ty: Some(self_ty),
             diags: &mut sigs.diags,
             aliases,
@@ -3590,6 +3617,9 @@ fn collect_file(
                             logical,
                             proof: tnode.kind() == K::ProofType,
                         });
+                        // later fields may take it as a logical type
+                        // argument (`types.param.index`)
+                        lower.field_params.push(name.index());
                     }
                 }
                 // `struct Name(T, ..);`: fields `0`, `1`, .. (`types.struct.tuple`)
@@ -3787,6 +3817,8 @@ fn collect_file(
             scoped_indices: None,
             value_params: Vec::new(),
             body_locals: false,
+            field_params: Vec::new(),
+            result_params: Vec::new(),
             self_ty: Some(self_ty),
             diags: &mut sigs.diags,
             aliases,
@@ -3872,6 +3904,8 @@ fn collect_file(
             scoped_indices: None,
             value_params: Vec::new(),
             body_locals: false,
+            field_params: Vec::new(),
+            result_params: Vec::new(),
             self_ty: None,
             diags: &mut sigs.diags,
             aliases,
@@ -3909,6 +3943,8 @@ fn collect_file(
             scoped_indices: None,
             value_params: Vec::new(),
             body_locals: false,
+            field_params: Vec::new(),
+            result_params: Vec::new(),
             self_ty: None,
             diags: &mut sigs.diags,
             aliases,
@@ -4314,6 +4350,8 @@ fn implementation(
         scoped_indices: None,
         value_params: Vec::new(),
         body_locals: false,
+        field_params: Vec::new(),
+        result_params: Vec::new(),
         self_ty: None,
         diags: &mut sigs.diags,
         aliases,
@@ -4563,6 +4601,8 @@ fn function(
         scoped_indices: None,
         value_params: Vec::new(),
         body_locals: false,
+        field_params: Vec::new(),
+        result_params: Vec::new(),
         self_ty,
         diags: &mut sigs.diags,
         aliases,
@@ -4669,6 +4709,12 @@ fn function(
                         Some(t) => lower.ty(t),
                         None => lower.interner.mk(Kind::Unknown),
                     });
+                    // later results may take it as a logical type argument
+                    // (`types.tuple.dependent`); a part without a name keeps
+                    // its position
+                    lower
+                        .result_params
+                        .push(p.child(K::Ident).map_or(u32::MAX, |name| name.index()));
                 }
                 if tys.len() == 1 {
                     (tys[0], modes[0], Vec::new(), Some(named.span()))

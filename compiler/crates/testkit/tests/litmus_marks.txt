@@ -88,7 +88,7 @@ fn-contract/generic-body-proves-callee-needs-variant-2.reject.prvb:14 P0312: rep
 fn-contract/generic-contract-certificate-reuse.reject.prvb:4 P0312: reported
 fn-contract/generic-requirements-model-variant-3.reject.prvb:14 P0312: reported
 fn-contract/generic-requirements-model-variant-4.reject.prvb:13 P0312: reported
-fn-contract/logical-context-own-candidates.reject.prvb:4 P0219: reported
+fn-contract/logical-context-own-candidates.reject.prvb:4 P0256: reported
 fn-contract/logical-context-runtime-candidates-variant-2.reject.prvb:4 P0219: reported
 fn-contract/logical-requirements-kept.reject.prvb:4 P0225: reported
 fn-contract/mut-callee-forgets-old-value-variant-2.reject.prvb:10 P0312: reported
@@ -325,7 +325,7 @@ logic-facts/mixed-proof-blocks-variant-15.reject.prvb:5 P0312: reported
 logic-facts/mixed-proof-blocks-variant-16.reject.prvb:5 P0312: reported
 logic-facts/mixed-proof-blocks-variant-7.reject.prvb:5 P0312: reported
 logic-facts/mixed-proof-blocks-variant-9.reject.prvb:5 P0200: reported
-logic-facts/negated-condition-after-break.reject.prvb:8 P0312: not yet: a proof in this position
+logic-facts/negated-condition-after-break.reject.prvb:8 P0312: not yet: a logical expression
 logic-facts/nested-guards-dependencies-variant-4.reject.prvb:9 P0312: reported
 logic-facts/nested-guards-dependencies-variant-5.reject.prvb:4 P0312: reported
 logic-facts/repeated-joins-private-variant-2.reject.prvb:4 P0312: reported
@@ -412,7 +412,7 @@ logic-match-refine/enum-matches-evidence-variant-11.reject.prvb:4 P0200: reporte
 logic-match-refine/enum-matches-evidence-variant-12.reject.prvb:4 P0209: reported
 logic-match-refine/enum-matches-evidence-variant-2.reject.prvb:4 P0241: reported
 logic-match-refine/enum-matches-evidence-variant-3.reject.prvb:4 P0201: reported
-logic-match-refine/enum-matches-evidence-variant-4.reject.prvb:4 P0200: not yet: a pattern of a variant of another type
+logic-match-refine/enum-matches-evidence-variant-4.reject.prvb:4 P0200: reported
 logic-match-refine/enum-matches-evidence-variant-5.reject.prvb:4 P0312: reported
 logic-match-refine/enum-matches-evidence-variant-6.reject.prvb:4 P0312: reported
 logic-match-refine/enum-matches-evidence-variant-7.reject.prvb:4 P0312: reported
