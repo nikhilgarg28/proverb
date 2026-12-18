@@ -37,4 +37,5 @@ fn results(x: u32) -> (out: u32)
     x
 }
 
-perm Budget(n: u32);
+#[derive(Phantom)]
+struct Budget<n: Nat> { _seal: () }
