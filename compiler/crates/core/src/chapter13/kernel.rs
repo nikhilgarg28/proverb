@@ -3595,6 +3595,13 @@ impl<'p> Kernel<'p> {
         Some(embed_named(st, &w, &names))
     }
 
+    /// Search can try a single unfolding at a saturated transparent
+    /// predicate. This hint never establishes a judgment.
+    pub fn transparent_predicate(&self, st: &mut Store, name: &str, arity: usize) -> bool {
+        self.with_env(st, |env| Ok(env.transparent_predicate(name, arity)))
+            .unwrap_or(false)
+    }
+
     /// `t`, the definition `name` applied, with `name` unfolded once and
     /// its head then reduced as [`Self::reduce_head`] does: proof search
     /// reads a library definition through its body so. `None` when the

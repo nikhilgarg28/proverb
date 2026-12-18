@@ -969,6 +969,26 @@ mod tests {
     }
 
     #[test]
+    fn an_explicit_rewrite_survives_renaming_the_predicate_to_equiv() {
+        let source = r#"logic fn relation(n: Nat) -> Prop { n === n }
+fn identity(x: u32) -> (r: u32)
+    gives(@(relation(x))) {
+    rewrite relation(x) => x === x using prove!(relation(x) === unfold!(relation(x)));
+    x
+}"#;
+        for name in ["relation", "equiv"] {
+            let named = source.replace("relation", name);
+            check_example(&named).unwrap();
+            let closed = named
+                .lines()
+                .filter(|line| !line.contains("rewrite"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(check_example(&closed).is_err());
+        }
+    }
+
+    #[test]
     fn loop_proof_reassignment_on_every_backedge() {
         let source = r#"logic fn same(n: Nat) -> Prop { n === n }
 fn learn(n: u32) -> (r: u32) gives(@(same(r))) {

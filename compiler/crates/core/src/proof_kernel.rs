@@ -2299,6 +2299,39 @@ impl CheckedLogicEnv {
         self.in_telescope(&[], |k, c| whnf_opaque(k, c, term))
     }
 
+    /// Syntactic search hint. Inspect a checked prefix without importing
+    /// bodies or making search depend on which names were used earlier.
+    pub(crate) fn transparent_predicate(&mut self, name: &str, arity: usize) -> bool {
+        if let Some(d) = self.kernel.checked_defs.get(name) {
+            if d.opaque_body {
+                return false;
+            }
+            let mut ty = &d.r#type;
+            for _ in 0..arity {
+                let Term::Pi { body, .. } = ty else {
+                    return false;
+                };
+                ty = body;
+            }
+            return matches!(ty, Term::Sort { level: 0 });
+        }
+        let Some(d) = self.kernel.definitions.get(name) else {
+            return false;
+        };
+        if d.opaque {
+            return false;
+        }
+        let mut ty = d.ty;
+        self.own();
+        for _ in 0..arity {
+            let Node::Pi(_, body) = self.kernel.node(ty) else {
+                return false;
+            };
+            ty = body;
+        }
+        matches!(self.kernel.node(ty), Node::Sort(0))
+    }
+
     /// `term`, an application of the definition `name`, with `name`
     /// unfolded once and the head then reduced as
     /// [`Self::whnf_opaque_here`] does.

@@ -938,23 +938,54 @@ fn opening(
     has_type(k, st, l, &proof, &a).then_some(proof)
 }
 
-/// Expose the component propositions of a transparent comparison to
-/// the conjunction rules. The member name is a search hint only.
-/// The kernel refuses opaque heads and checks the resulting proof at
-/// the original application, including the selected dictionaries.
+/// Expose one layer of a transparent predicate. Leave ordinary source
+/// definitions opaque even if their spelling matches a generated method.
+fn predicate_body(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    term: &c::TmTree,
+) -> Option<c::TmTree> {
+    // Keep the prelude in the vocabulary used by the dedicated solvers.
+    // For instance, expanding Int.le into its recursor loses arithmetic
+    // facts when proving range invariants.
+    static PRELUDE: std::sync::LazyLock<std::collections::HashSet<&str>> =
+        std::sync::LazyLock::new(|| {
+            c::prelude()
+                .definitions
+                .iter()
+                .map(|d| d.name.as_str())
+                .collect()
+        });
+    let mut head = term;
+    let mut arity = 0;
+    while let c::TmTree::App { f, .. } = head {
+        head = f;
+        arity += 1;
+    }
+    let c::TmTree::Const { name, .. } = head else {
+        return None;
+    };
+    if !k.transparent_predicate(st, name, arity) || PRELUDE.contains(name.as_str()) {
+        return None;
+    }
+    let id = c::tree::id(st, term);
+    let body = k.unfold_head(st, l, &id, name)?;
+    // An explicit opening exports a transparent projection from an
+    // opaque package. Replacing the user's predicate by a stuck projection
+    // loses rewrite matches. Only expose heads these rules can consume.
+    let body = c::tree::tree(st, body);
+    matches!(spine(&body), Some(("And" | "Eq", _, _))).then_some(body)
+}
+
 fn component_comparisons(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     term: &mut c::TmTree,
 ) {
-    if let Some((name, _, _)) = spine(term)
-        && name.ends_with("::equiv")
-    {
-        let id = c::tree::id(st, term);
-        if let Some(body) = k.unfold_head(st, l, &id, name) {
-            *term = c::tree::tree(st, body);
-        }
+    if let Some(body) = predicate_body(k, st, l, term) {
+        *term = body;
         return;
     }
     match term {
@@ -2472,11 +2503,8 @@ fn derive_with(
     };
     // After a constructor rewrite an equivalence may reduce to a
     // reflexive equality. Unfold once and let conversion check the proof.
-    if let Some((name, _, _)) = spine(goal)
-        && name.ends_with("::equiv")
-        && let id = c::tree::id(st, goal)
-        && let Some(body) = k.unfold_head(st, l, &id, name)
-        && let Some(proof) = reflexivity(k, st, l, &c::tree::tree(st, body))
+    if let Some(body) = predicate_body(k, st, l, goal)
+        && let Some(proof) = reflexivity(k, st, l, &body)
     {
         return Some(proof);
     }
@@ -5130,6 +5158,56 @@ mod comparison_tests {
     use c::TmTree as T;
     use c::tree::{and_prop, eq, id, lam, not_prop, var};
     use proverb_core::proof_kernel::{Ctor, Inductive, Term};
+
+    #[test]
+    fn predicate_search_depends_on_transparency_and_saturation_even_on_first_use() {
+        let mut program = c::prelude().clone();
+        let sort = || Box::new(Term::Sort { level: 0 });
+        for (name, opaque_body) in [("test::relation", false), ("test::equiv", true)] {
+            program
+                .definitions
+                .push(proverb_core::proof_kernel::Definition {
+                    name: name.into(),
+                    r#type: Term::Pi {
+                        domain: sort(),
+                        body: sort(),
+                    },
+                    value: Term::Lam {
+                        domain: sort(),
+                        body: Box::new(Term::Bound { index: 0 }),
+                    },
+                    opaque_body,
+                });
+        }
+        for cached in [false, true] {
+            let st = &mut c::new_store();
+            let k = if cached {
+                c::kernel::Admission::new_after(st, &program, &program).finish()
+            } else {
+                c::kernel::Kernel::new(st, &program)
+            };
+            assert!(k.admission_error().is_none());
+            let order = apps(konst("Int.le"), [var("x"), var("x")]);
+            let mut arithmetic = order.clone();
+            let int = prop(st, &konst("Int"));
+            component_comparisons(&k, st, &[("x".into(), int)], &mut arithmetic);
+            assert_eq!(arithmetic, order);
+            let same = eq(konst("Nat"), c::tree::nat(1), c::tree::nat(1));
+            let call = |name| apps(konst(name), [same.clone()]);
+            let transparent = call("test::relation");
+            let opaque = call("test::equiv");
+            let mut g = and_prop(transparent.clone(), opaque.clone());
+            component_comparisons(&k, st, &[], &mut g);
+            assert_eq!(g, and_prop(same.clone(), opaque.clone()));
+            assert!(!k.transparent_predicate(st, "test::relation", 0));
+            assert!(!k.transparent_predicate(st, "test::relation", 2));
+            let target = prop(st, &transparent);
+            let proof = derive(&k, st, &[], &target).expect("reflexive predicate");
+            assert!(has_type(&k, st, &[], &proof, &target));
+            let closed = prop(st, &opaque);
+            assert!(derive(&k, st, &[], &closed).is_none());
+        }
+    }
 
     /// Check the direct candidate itself. A failed candidate otherwise
     /// disappears into general case search and the same verdict is very
