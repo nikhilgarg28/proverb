@@ -197,9 +197,7 @@ perm-record/shared-record-owned-fields.accept.prvb P0100
 perm-record/whole-record-transfers.accept.prvb P0100
 perm-struct/entry-fungible.accept.prvb P0100
 perm-struct/entry-runtime-fungible.accept.prvb P0100
-perm-struct/index-bound-with-proof.accept.prvb P0300
 perm-struct/logic-typed-receiver.accept.prvb P0200
-perm-struct/phantom-fields-phantom.accept.prvb P0300
 perm-struct/phantom-values-run.accept.prvb P0312
 perm-struct/remains-discardable.accept.prvb P0100
 range-loops/within-kept.accept.prvb P0312
