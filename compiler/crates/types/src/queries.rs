@@ -821,11 +821,17 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .flat_map(|b| b.children())
             .filter(|b| b.kind() == K::Bound)
         {
-            self.written_bound(class_file, b.index())?;
             let def = b
                 .child(K::PathType)
                 .and_then(last_segment)
                 .and_then(|n| self.reader.def(class_file, n.index()));
+            // `Phantom` is a structural class the typer checks on the
+            // declaration itself (`types.class.phantom`); it asks nothing of
+            // the data's other classes
+            if matches!(std_name(def), Some(("Phantom", _, _))) && b.child(K::Bang).is_none() {
+                continue;
+            }
+            self.written_bound(class_file, b.index())?;
             if let Some(Def::Item(interface)) = def
                 && self
                     .reader
@@ -1898,7 +1904,6 @@ mod tests {
         for invalid in [
             "impl Family for char { type Out=<char as Family>::Out; }",
             "perm Indexed(n: Nat) {} impl Family for char { type Out=Indexed(7); }",
-            "struct Plain {} type Alias=Plain(7); impl Family for char { type Out=Alias; }",
             "impl<T: Family> Family for (T,) { type Out=<((T,),) as Family>::Out; }",
         ] {
             // refused, or the projection of a trait with a definition
@@ -1908,6 +1913,25 @@ mod tests {
             ));
             assert!(matches!(result, Err(_) | Ok(Kind::Error)), "{invalid}");
         }
+        // value indices on a type that takes none are refused where they
+        // are written, before any candidate is resolved
+        let resolved = resolve(vec![PackageSource {
+            name: "query".into(),
+            standard: false,
+            shown_under: "query".into(),
+            files: vec![(
+                "main.prvb".into(),
+                format!(
+                    "{source} struct Plain {{}} type Alias=Plain(7); impl Family for char {{ type Out=Alias; }}"
+                ),
+            )],
+        }]);
+        let sigs = crate::items::collect(&resolved, 1);
+        assert!(
+            sigs.diags.iter().any(|(_, d)| d.code.0 == 201),
+            "{:?}",
+            sigs.diags
+        );
     }
     #[test]
     fn custom_drop_is_not_misreported_as_missing_discard() {
