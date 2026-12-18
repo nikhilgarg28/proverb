@@ -1,0 +1,37 @@
+struct Token<k: Nat> { _seal: () }
+
+fn make(k: Nat) -> Token<k> { Token { _seal: () } }
+
+fn pair(k: Nat) -> (j: Nat, t: Token<j>) {
+    (k, make(k))
+}
+
+fn first_below(limit: u32) -> Option<(x: u32, @(x < limit))> {
+    if 0 < limit { Some((0, _)) } else { None }
+}
+
+fn same(a: (r: u32, @(r < 9)), b: (s: u32, @(s < 9))) -> bool {
+    let c: (q: u32, @(q < 9)) = a;
+    c.0 == b.0
+}
+
+fn read(k: Nat) -> Token<k> {
+    let p: (j: Nat, t: Token<j>) = pair(k);
+    let (_j, _t) = p;
+    let q: (i: Nat, u: Token<i>) = pair(k);
+    let _u = q.1;
+    make(k)
+}
+
+fn changeable(n: &mut u32) -> u32 {
+    let mut m: u32 = 5;
+    let a: (k: u32, @(k < m)) = (1, _);
+    let b: (k: u32, @(k < n)) = (1, _);
+    let fixed = m;
+    let c: (k: u32, @(k < fixed)) = (1, _);
+    a.0 + b.0 + c.0
+}
+
+fn wrong(k: Nat, other: Nat) -> (j: Nat, t: Token<j>) {
+    (k, make(other))
+}
