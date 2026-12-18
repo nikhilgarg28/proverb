@@ -83,6 +83,16 @@ fn main() -> ExitCode {
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(2000),
         ),
+        Some("diff-run") if args.iter().any(|a| a == "--fuzz") => {
+            let number = |name: &str, default: u64| match flag(&args, name) {
+                None => Some(default),
+                Some(n) => n.parse().ok(),
+            };
+            match (number("--fuzz", 0), number("--seed", 0)) {
+                (Some(count), Some(seed)) if count > 0 => runtime::fuzz(&root, seed, count),
+                _ => usage(),
+            }
+        }
         Some("diff-run") => {
             let corpus = args
                 .iter()
@@ -149,6 +159,7 @@ fn usage() -> bool {
          \x20 diff-store [--fuzz <n>] [--damage <n>] stored kernel terms against Lean\n\
          \x20 diff-unfolding         logical body access against Lean\n\
          \x20 diff-run [--core] [--corpus <dir>]  litmus-chapter13 mains: erasure and C, Cranelift, LLVM against Lean's run\n\
+         \x20 diff-run --fuzz <n> [--seed <s>]   the same for n random programs, from seed s (default 0)\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
          \x20                           a stage against its Lean reference (resolve, types)\n\
          \x20 bench [--record] [--note <text>] [--only <program>]\n\

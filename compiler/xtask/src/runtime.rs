@@ -18,6 +18,42 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
     }
 }
 
+/// Compare, as `compare_core` does, `count` random programs from seeds
+/// `seed..seed + count`, written by the Lean generator
+/// (`CoreSpec.Kernel.Fuzz`). The generator means every one to be accepted,
+/// and a program the checker rejects fails this run.
+pub fn fuzz(root: &Path, seed: u64, count: u64) -> bool {
+    let binary = root.join("lean/.lake/build/bin/export");
+    if !binary.is_file() {
+        eprintln!("error: this comparison requires `cd lean && lake build export`");
+        return false;
+    }
+    let dir = root.join("compiler/target/fuzz-chapter13");
+    if let Err(e) = fs::remove_dir_all(&dir)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("error: {}: {e}", dir.display());
+        return false;
+    }
+    let status = std::process::Command::new(binary)
+        .args(["fuzz", &seed.to_string(), &count.to_string()])
+        .arg(&dir)
+        .status();
+    match status {
+        Ok(s) if s.success() => compare_core(root, Some(&dir)),
+        Ok(_) => {
+            eprintln!(
+                "error: the checker rejected generated programs: a bug in the generator or the checker"
+            );
+            false
+        }
+        Err(e) => {
+            eprintln!("error: export: {e}");
+            false
+        }
+    }
+}
+
 fn compare_runs(corpus: &Path, bytes: &[u8]) -> Result<bool, String> {
     use crate::chapter13_corpus::Model;
     use proverb_erase::chapter13 as ch13;

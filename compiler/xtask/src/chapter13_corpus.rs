@@ -55,8 +55,7 @@ impl Model {
             .lines()
             .enumerate()
         {
-            let row: J =
-                serde_json::from_str(line).map_err(|e| format!("{model} line {}: {e}", i + 1))?;
+            let row: J = from_json(line).map_err(|e| format!("{model} line {}: {e}", i + 1))?;
             let name = row["name"]
                 .as_str()
                 .ok_or_else(|| format!("{model} line {} has no program name", i + 1))?;
@@ -88,7 +87,7 @@ impl Model {
             |path: &Path| fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
         let mut base = Store::new();
         let prelude = read(&corpus.join("prelude.json"))?;
-        let mut prelude: Program = terms::with_store(&mut base, || serde_json::from_str(&prelude))
+        let mut prelude: Program = terms::with_store(&mut base, || from_json(&prelude))
             .map_err(|e| format!("prelude.json: {e}"))?;
         prelude.freeze();
         let base = Arc::new(base);
@@ -107,7 +106,7 @@ impl Model {
             }
             let mut st = Store::over_sealed(base.clone());
             let text = read(&path)?;
-            let f: Fixture = terms::with_store(&mut st, || serde_json::from_str(&text))
+            let f: Fixture = terms::with_store(&mut st, || from_json(&text))
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             let name = f.name.clone();
             if only.is_some_and(|o| !name.contains(o)) {
@@ -143,4 +142,14 @@ impl Model {
         }
         Ok(n)
     }
+}
+
+/// Parse JSON with no nesting limit: a program's statements nest, one
+/// inside the next, as deep as the program is long.
+fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
+    let mut de = serde_json::Deserializer::from_str(text);
+    de.disable_recursion_limit();
+    let value = T::deserialize(&mut de)?;
+    de.end()?;
+    Ok(value)
 }

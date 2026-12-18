@@ -41,3 +41,17 @@ run a fixed seed range, as it did with `--fuzz 200`.
 
 Opened by M1-220, which deleted the pre-chapter-13 Core and its fuzzing. The
 lead asked for the generator to follow the deletion series directly.
+
+### 2026-12-18, first slice (M1-225)
+
+`lean/Proverb/CoreSpec/Fuzz.lean` generates random chapter 13 programs, and
+`cargo xtask diff-run --fuzz <n> [--seed <s>]` runs them as `diff-run` runs
+the litmus mains; CI runs seeds 0 to 199. This slice covers primitive
+operations on every integer width and signedness and on `bool` (wrapping,
+overflowing, shifts, comparisons, conversions, negation, `not`), tuples,
+branches and calls. Its first runs found two backend gaps, both fixed in
+M1-225: no backend took a 128-bit shift count, and the C harness's `-Werror`
+failed on constant comparisons (`x < x`). 300 programs agree across 1,800
+backend runs. Still to come before this closes: loops, structs, enums,
+`&mut` arguments and element places, and planted checker mistakes (programs
+the checker must reject), which Nikhil asked for on 2026-12-18.

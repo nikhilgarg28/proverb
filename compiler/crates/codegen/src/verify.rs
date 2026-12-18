@@ -579,9 +579,6 @@ impl Verify<'_> {
                             "primitive type mismatch: a shift requires integer operands".into()
                         );
                     }
-                    if matches!(self.p.types[b.0], Type::Integer { bits: 128, .. }) {
-                        return Err("a 128-bit shift count is not implemented yet".into());
-                    }
                     return if flag { self.ty(Type::Bool) } else { Ok(a) };
                 }
                 self.expect(b, a)?;
