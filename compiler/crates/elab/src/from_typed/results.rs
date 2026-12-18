@@ -465,7 +465,7 @@ impl Body<'_> {
         self.result_terms = terms;
         let ty = self.ty(rest)?;
         let ty = self.at_given_results(ty);
-        let outer = std::mem::replace(&mut self.placed, Some((rest.node, ty.clone())));
+        let outer = self.placed.replace((rest.node, ty.clone()));
         let o = self.operand(rest);
         self.placed = outer;
         let o = o?;
