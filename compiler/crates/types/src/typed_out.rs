@@ -430,9 +430,12 @@ struct Emit<'a> {
     /// the declarations of a struct's fields, for the `FieldParam`
     /// indices of its field types
     field_params: Vec<u32>,
-    /// the declarations of a function's named results, for the
-    /// `ResultParam` indices of its result type
-    result_params: Vec<u32>,
+    /// The tuple types being lowered, innermost last, each with the
+    /// declarations of its components (`u32::MAX` for one without a name,
+    /// or one whose name is not known here), for the `Component` indices
+    /// of later components; a function's named results are one
+    /// (`types.tuple.dependent`)
+    components: Vec<Vec<u32>>,
     file: FileId,
     text: &'a str,
     view: View<'a>,
@@ -562,7 +565,7 @@ impl<'a> Emit<'a> {
             generics,
             value_params: Vec::new(),
             field_params: Vec::new(),
-            result_params: Vec::new(),
+            components: Vec::new(),
             file,
             text: &resolved.world.file(file).text,
             view: View {
@@ -698,6 +701,16 @@ impl<'a> Emit<'a> {
         Ok(id)
     }
 
+    /// The declaration of component `i` of the tuple type `depth` tuple
+    /// types out, when it has one here.
+    fn component(&self, depth: u32, i: u32) -> Option<u32> {
+        let frame = self.components.len().checked_sub(1 + depth as usize)?;
+        self.components[frame]
+            .get(i as usize)
+            .copied()
+            .filter(|&d| d != u32::MAX)
+    }
+
     fn index_expr(&mut self, at: Node<'_>, part: Ty) -> R<t::Expr> {
         let decl = match self.view.kind(part) {
             Kind::Numeral(n) => {
@@ -730,11 +743,11 @@ impl<'a> Emit<'a> {
                 .field_params
                 .get(i as usize)
                 .ok_or_else(|| Unsupported::new(at.index(), "a field index out of place"))?,
-            // a named result before this one, in the function's result
-            Kind::ResultParam(i) => *self
-                .result_params
-                .get(i as usize)
-                .ok_or_else(|| Unsupported::new(at.index(), "a result index out of place"))?,
+            // an earlier component of a tuple type around this one, a
+            // function's named results included
+            Kind::Component(d, i) => self
+                .component(d, i)
+                .ok_or_else(|| Unsupported::new(at.index(), "a tuple component index out of place"))?,
             // a parameter of the function, in its signature
             Kind::ValueParam(i) => *self
                 .value_params
@@ -797,7 +810,7 @@ impl<'a> Emit<'a> {
             Kind::Numeral(_) | Kind::ValueParam(_) | Kind::FieldParam(_) | Kind::LocalTerm(_) => {
                 return unsupported(at, "a logical value where a type is expected");
             }
-            Kind::ResultParam(_) | Kind::ArgTerm(_) => {
+            Kind::Component(..) | Kind::ArgTerm(_) => {
                 return unsupported(at, "a logical value where a type is expected");
             }
             Kind::Proof => {
@@ -836,8 +849,13 @@ impl<'a> Emit<'a> {
                 }
             }
             Kind::Tuple(l) => {
+                // its parts' `Component(0, _)` name its own components,
+                // which have no declarations here
                 let parts = self.view.list(l).to_vec();
-                t::Ty::Tuple(self.ty_list_in(at, &parts, args)?)
+                self.components.push(vec![u32::MAX; parts.len()]);
+                let parts = self.ty_list_in(at, &parts, args);
+                self.components.pop();
+                t::Ty::Tuple(parts?)
             }
             Kind::Array(elem, Some(n)) => t::Ty::Array {
                 elem: self.ty_in(at, elem, args)?,
@@ -878,8 +896,8 @@ impl<'a> Emit<'a> {
                     }
                     // another part of the same call's result
                     // (`types.tuple.dependent`): not a term here
-                    if let Kind::ResultParam(r) = self.view.kind(part)
-                        && self.result_params.get(r as usize).is_none()
+                    if let Kind::Component(d, r) = self.view.kind(part)
+                        && self.component(d, r).is_none()
                     {
                         indices.push(self.result_part_hole(at, item, i, &full)?);
                         continue;
@@ -1424,7 +1442,7 @@ impl<'a> Emit<'a> {
         // a binder of the result's types, not a part of the result
         let mut logical = Vec::new();
         params.retain(|(name, _)| !f.logical_results.iter().any(|g| g.decl == name.index()));
-        self.result_params = params.iter().map(|(name, _)| name.index()).collect();
+        self.components = vec![params.iter().map(|(name, _)| name.index()).collect()];
         for g in &f.logical_results {
             let Some(item) = g.opaque_index else {
                 return unsupported(decl, "a logical result that is not an index");
@@ -1440,7 +1458,7 @@ impl<'a> Emit<'a> {
         if let [(name, w)] = params[..] {
             let ty = part(self, decl, w, ret)?;
             let local = self.declare(name, name.text(self.text), ty, false);
-            self.result_params.clear();
+            self.components.clear();
             return Ok(Results {
                 logical,
                 ret: ty,
@@ -1501,8 +1519,8 @@ impl<'a> Emit<'a> {
             tys.push(ty);
             locals.push(local);
         }
-        // in the body, a `ResultParam` is a part of a call's result
-        self.result_params.clear();
+        // in the body, a `Component` of a call's result is a part of it
+        self.components.clear();
         if leading > 0 && locals.len() == 1 {
             return Ok(Results {
                 logical,
@@ -6284,12 +6302,25 @@ fn names_decl(reader: &crate::items::Reader<'_>, file: FileId, n: Node<'_>, decl
 }
 
 fn mentions_result(view: &View<'_>, t: Ty, r: u32) -> bool {
+    mentions_component(view, t, 0, r)
+}
+
+/// Whether `t`, `depth` tuple types inside the parts of a tuple, names its
+/// component `r` as a logical type argument.
+fn mentions_component(view: &View<'_>, t: Ty, depth: u32, r: u32) -> bool {
     match view.kind(t) {
-        Kind::ResultParam(i) => i == r,
-        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
-            view.list(l).iter().any(|&t| mentions_result(view, t, r))
+        Kind::Component(d, i) => d == depth && i == r,
+        Kind::Tuple(l) => view
+            .list(l)
+            .iter()
+            .any(|&t| mentions_component(view, t, depth + 1, r)),
+        Kind::Adt(_, l) | Kind::Std(_, l) => view
+            .list(l)
+            .iter()
+            .any(|&t| mentions_component(view, t, depth, r)),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+            mentions_component(view, e, depth, r)
         }
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => mentions_result(view, e, r),
         _ => false,
     }
 }
