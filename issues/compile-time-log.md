@@ -1266,3 +1266,44 @@ The small single-thread Core benchmark at 7c0642f12 used 655,424,009
 instructions versus 655,411,184 (+0.002%). Check time was 118.81 ms
 versus 94.64 ms. A repeat after the other jobs finished took 95.23 ms.
 These runs give no evidence of a sustained speedup.
+
+### M5-13 · Retain the checked function directory for erasure
+
+Compared 30be9f752 and 22d01a688 using release Jitter drivers. The new
+directory uses the existing hashbrown 0.17.2 package directly with default
+features disabled. Rows store positions only. The extra live memory stays
+with the link snapshot. A name mismatch after reordering can require a
+second directory during the repair.
+
+Callgrind on the third request to a single-worker test session, editing
+one literal in 10,000 functions, counted 8,908,909 → 25,949 instructions
+inclusive in `PendingRevision::erase_with_library` for the production and
+test targets together. Whole-driver instructions went from 1,131,769,188
+to 1,123,414,245 (−0.74%). Both targets lowered one instance each. These
+numbers exclude the earlier checks from the erasure figure. Cold erasure
+still lowers the complete root set.
+
+The small single-thread Core check went from 655,424,009 to 655,412,582
+instructions (−0.002%). The corresponding single erasure timing went
+from 3.19 to 3.52 ms. In a separate paired fresh-process run of
+`perf/session.py --fresh --jobs 1 --functions 2000 --samples 10` the
+median summed erasure times fell from 19.86 to 17.54 ms for AOT and
+19.82 to 16.98 ms for Jitter.
+
+Warm paired runs used `perf/session.py` with 10,000 functions and a
+populated sysroot per version. Skip the initial request and sum
+`test-erase` across targets. Deltas are median paired differences.
+Positive first-result deltas mean the candidate was slower.
+
+| Workers | Pairs | Runner | Erase before ms | After ms | First result Δ ms | Peak RSS Δ KiB |
+|---|---|---|---:|---:|---:|---:|
+| 2 | 16 | AOT | 2.93 | 0.09 | +6.02 | +1,536 |
+| 2 | 16 | Jitter | 2.85 | 0.09 | +2.48 | +518 |
+| 1 | 24 | AOT | 3.18 | 0.09 | +0.79 | +976 |
+| 1 | 24 | Jitter | 2.92 | 0.09 | −3.37 | −1,184 |
+| 2 | 24 | AOT | 2.87 | 0.09 | −7.38 | +5,816 |
+| 2 | 24 | Jitter | 3.12 | 0.09 | +2.19 | +760 |
+
+Erasure consistently takes less time on the edit. First-result latency
+varies in both directions. The initial version and 35 mixed edits at
+128 functions passed differential verification in both modes.
