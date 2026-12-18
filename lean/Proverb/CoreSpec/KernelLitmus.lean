@@ -2194,7 +2194,7 @@ def dependentInit (name : String) (first correct change : Bool) (expect : String
   let init : S := .assign (.field p "check") (.term proof) finish
   let body := if first then .assign x (.use (.const (.bool true))) init else init
   { name, structs := [{name := "Holder", fields := [("x", .bool),
-      ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true}],
+      ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true, proofs := ["check"]}],
     sig := { params := [("x", .val, .bool)], ret := .owned .bool },
     body := .var "h" (.named "Holder" [] []) (.unpack p body), expect }
 
@@ -2205,7 +2205,7 @@ would go stale without the struct being opened. -/
 def dependentWrite (name f : String) (expect : String) : TraitCase :=
   let holder : Ty := .named "Holder" [] []
   { name, structs := [{name := "Holder", fields := [("x", .bool), ("y", .bool),
-      ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true}],
+      ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true, proofs := ["check"]}],
     fns := [("pair_get", pairGetSig), ("flip", { params := [("r", .mut, .bool)], ret := .owned (.tuple []) })],
     sig := { params := [("h", .mut, holder)], ret := .owned .bool },
     body := .var "u" (.tuple []) (.assign (loc "u")
@@ -2359,7 +2359,7 @@ def splitBody (j : String) : S :=
 relating two others. -/
 def sameDecl : StructDecl :=
   { name := "Same", fields := [("a", .bool), ("b", .bool), ("c", .bool),
-      ("same", .logical (.ty (eq boolTy (v "a") (v "b"))))] }
+      ("same", .logical (.ty (eq boolTy (v "a") (v "b"))))], proofs := ["same"] }
 
 /-- `fn part(t: &mut Same) -> &mut bool` (or `&bool`), yielding `t.<f>`. -/
 def fieldPartSig (ex : Bool) : Sig :=
