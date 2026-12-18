@@ -813,3 +813,27 @@ exclude warmup and combine the two targets.
 This workload adds only monomorphic test declarations. A test-only
 generic function still requires its own analysis. The small cold Core
 check executed 656,008,733 instructions versus 655,991,534.
+
+### M4-12 · Share each retained tree with elaboration
+
+M4-08 shared the handoff with the typer but copied the tree again on
+insertion into the elaboration snapshot. The live cache now retains
+the original allocation. Equality still falls back to the full structure
+when an independent export replaces it.
+
+Ran `perf/session.py --edit-caller --functions 1000 --samples 30` with
+two jobs and warm standard libraries in baseline (a2bebb526), candidate,
+candidate, baseline order. All 248 AOT and Jitter reports matched including
+the eight initial launches. Pooled medians exclude those launches.
+
+| Metric | Before | After |
+|---|---:|---:|
+| Peak driver KiB across runs | 181708 | 176624 |
+| First AOT report, ms | 71.74 | 72.66 |
+| First Jitter report, ms | 78.60 | 74.14 |
+| AOT typecheck, both targets, ms | 27.18 | 27.14 |
+| Jitter typecheck, both targets, ms | 27.88 | 27.32 |
+
+Peak memory fell by about 5 MiB. Latency was mixed and Jitter p95 varied
+widely. The small cold Core check executed 656,009,741 instructions
+versus 656,008,733.

@@ -448,6 +448,12 @@ declarations, signature text, syntax positions, resolutions, module layout
 and target. A header change anywhere can invalidate all these trees.
 A position change can leave a portable body reusable through remapping
 while forcing fresh export. The live tree never goes to disk.
+
+Live elaboration holds the same immutable declaration tree as the typer.
+A shared allocation establishes tree equality. Independently produced
+trees still compare structurally. On an equal replacement the cache
+adopts the current tree so the old one can be released. Environment,
+dependency and store checks apply in both cases.
 Logical definitions and runtime functions use the same portable typed
 body record. The checker distinguishes their roles when decoding. A
 permission step uses runtime typing even if declared with `logic`.

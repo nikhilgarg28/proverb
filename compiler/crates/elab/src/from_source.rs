@@ -348,7 +348,7 @@ pub fn chapter13_program_parallel(
 
 fn elaborate_client(
     st: &mut Store,
-    own: Vec<impl std::borrow::Borrow<proverb_typed::TypedDecl> + Sync>,
+    own: Vec<impl crate::from_typed::Tree>,
     identities: Option<&proverb_types::identity::Identities>,
     std_env: &Env,
     library: &c::Program,

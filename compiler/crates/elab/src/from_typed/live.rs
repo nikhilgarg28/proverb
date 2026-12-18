@@ -224,7 +224,7 @@ impl Prepared {
     ) -> (Self, Option<usize>) {
         let entry = old.and_then(|o| o.items.get(&key));
         if let Some(entry) = entry
-            && entry.input == *tree
+            && entry.matches(tree)
         {
             return (
                 Self::Hit(Box::new((key, entry.output.clone()))),
@@ -357,9 +357,33 @@ pub(super) type Reads = std::cell::RefCell<Dependencies>;
 
 struct Entry {
     position: usize,
-    input: t::TypedDecl,
+    input: Arc<t::TypedDecl>,
     output: Elaborated,
     dependencies: Dependencies,
+}
+
+// The parallel frontend already owns a shared tree. Other clients
+// supply flat slices and need a copy only on insertion into a cache.
+pub(crate) trait Tree: std::borrow::Borrow<t::TypedDecl> + Sync {
+    fn shared(&self) -> Option<&Arc<t::TypedDecl>>;
+}
+
+impl Tree for t::TypedDecl {
+    fn shared(&self) -> Option<&Arc<t::TypedDecl>> {
+        None
+    }
+}
+
+impl Tree for Arc<t::TypedDecl> {
+    fn shared(&self) -> Option<&Arc<t::TypedDecl>> {
+        Some(self)
+    }
+}
+
+impl Entry {
+    fn matches(&self, tree: &t::TypedDecl) -> bool {
+        std::ptr::eq(self.input.as_ref(), tree) || *self.input == *tree
+    }
 }
 
 impl Snapshot {
@@ -419,7 +443,7 @@ impl Snapshot {
 pub(super) fn deliver(
     st: &mut Store,
     env: &Env,
-    decls: &[impl std::borrow::Borrow<t::TypedDecl> + Sync],
+    decls: &[impl Tree],
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&Identities>,
     replay: Option<Replay<'_>>,
@@ -485,7 +509,7 @@ pub(super) fn deliver(
                         other => *slot = other,
                     }
                 }
-                (entry.input == *d).then_some(Ready::Retained(entry, None))
+                entry.matches(d).then_some(Ready::Retained(entry, None))
             });
             if hit.is_none() {
                 if schedule.requests.is_some() {
@@ -533,6 +557,13 @@ pub(super) fn deliver(
                             output.map_or_else(|| entry.output.clone(), |item| item.1),
                         )
                         .map_err(|e| e.in_file(decls[cursor].borrow().file))?;
+                        // A structurally equal fresh export can become the
+                        // typer’s retained tree for the next revision.
+                        if let Some(current) = decls[cursor].shared()
+                            && !Arc::ptr_eq(&entry.input, current)
+                        {
+                            entry.input = current.clone();
+                        }
                         entry.position = cursor;
                         next.insert(key(cursor), entry);
                         cursor += 1;
@@ -546,7 +577,10 @@ pub(super) fn deliver(
                     key(cursor),
                     Box::new(Entry {
                         position: cursor,
-                        input: decls[cursor].borrow().clone(),
+                        input: decls[cursor]
+                            .shared()
+                            .cloned()
+                            .unwrap_or_else(|| Arc::new(decls[cursor].borrow().clone())),
                         output: item.clone(),
                         dependencies,
                     }),
@@ -623,6 +657,47 @@ mod tests {
     use crate::from_source::chapter13_program_parallel;
     use proverb_resolve::{PackageSource, StdPrefix, parse_all, resolve_beside};
     use proverb_types::{ExportRequests, TypesPrefix, check_for_export};
+
+    #[test]
+    fn live_entries_follow_the_current_shared_export() {
+        let target = proverb_target::Target::host();
+        let std = StdPrefix::new(target, 1);
+        let prefix = TypesPrefix::new(&std, 1);
+        let sources = PackageSource::from_example("fn leaf() -> u32 { 7u32 }");
+        let parsed = parse_all(&sources, 1);
+        let resolved = resolve_beside(&std, sources, parsed, 1);
+        let (checked, _) = check_for_export(&prefix, &resolved, 1, target, None);
+        let mut trees = proverb_types::typed_out::into_shared(&resolved, checked);
+        assert_eq!(trees.len(), 1);
+        let first = trees.pop().unwrap().1.unwrap();
+        let independent = Arc::new((*first).clone());
+        let mut cache = ElaborationCache::default();
+        let mut st = c::new_store();
+        let env = Env::empty(target.pointer_width.bits());
+        for (tree, hits) in [(&first, 0), (&first, 1), (&independent, 1)] {
+            deliver(
+                &mut st,
+                &env,
+                std::slice::from_ref(tree),
+                1.into(),
+                None,
+                Some((&mut cache).into()),
+                |_, _| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(cache.counts(), (hits, 1 - hits));
+            let item = cache
+                .previous
+                .as_ref()
+                .unwrap()
+                .items
+                .values()
+                .next()
+                .unwrap();
+            assert!(Arc::ptr_eq(tree, &item.input));
+        }
+        assert_eq!(Arc::strong_count(&first), 1);
+    }
 
     #[test]
     fn building_the_environment_does_not_elaborate_runtime_functions() {

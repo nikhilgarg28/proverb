@@ -42,8 +42,8 @@ mod holes;
 mod linear;
 mod live;
 mod restate;
-pub(crate) use live::Replay;
 pub use live::{ElaborationCache, Exported};
+pub(crate) use live::{Replay, Tree};
 mod logic;
 mod opening;
 mod order;
@@ -2389,7 +2389,7 @@ pub fn elaborate_program_after(
 pub(crate) fn after_with_workers(
     st: &mut Store,
     env: &Env,
-    decls: &[impl std::borrow::Borrow<t::TypedDecl> + Sync],
+    decls: &[impl Tree],
     library: &c::Program,
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&proverb_types::identity::Identities>,
@@ -2402,7 +2402,7 @@ pub(crate) fn after_with_workers(
 fn elaborate_program_over(
     st: &mut Store,
     env: &Env,
-    decls: &[impl std::borrow::Borrow<t::TypedDecl> + Sync],
+    decls: &[impl Tree],
     base: &c::Program,
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&proverb_types::identity::Identities>,
