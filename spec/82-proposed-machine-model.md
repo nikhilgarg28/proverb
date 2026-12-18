@@ -30,9 +30,15 @@ record are not a value of its type. A load copies a value out and leaves
 its record; it faults unless the type's ghost part holds nothing linear
 and no Share. A take moves a value out and clears its record, so the
 holdings in the record leave memory with the value. A store writes a
-value's bytes and record and faults where a record already is. `move`
-carries the ghost records with the bytes; `copy` and `write_bytes` clear
-the destination's records. Blocks are born and retired only by the
+value's bytes and record. Element `i` of a run at `a` lies `i` values past
+`a`, in a cell of its own. `copy` carries each source element's record to
+the matching destination element and faults unless those records are
+copyable; `move` carries the records and clears them at the source;
+`write_bytes` gives each element the type's ghost part when the type has
+no logical part, and none otherwise. The runs of a bulk operation are
+aligned for its type, and on zero values it changes nothing. A write
+replaces the records it hits, over its bytes or at its locations, and
+faults unless each is copyable. Blocks are born and retired only by the
 environment and the stack. Memory is sequential: one thread, no atomics. A
 checked program never reaches a fault, provided the contracts of its
 trusted declarations are true.

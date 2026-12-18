@@ -140,15 +140,29 @@ ghost record:
   global invariant's count of live Shares does not change. A later `load`
   or `take` at `a` faults until a `store`.
 - `store<T>(a, v)` writes `encode(v)` (layer-0 `write`) and sets the ghost
-  record at `a` to `ghost(v)`. It faults when `a` already has a record, so
-  a value in memory is never overwritten silently. The holdings of `v`
-  move into the record. Writing a cell that holds a value is a `replace`
-  (below), not a `store`.
-- `copy`, `move` and `write_bytes` are the layer-0 operations, counting
-  elements of `T` rather than bytes. `move` carries the ghost records of
-  the range with its bytes and clears them at the source. `copy` and
-  `write_bytes` clear the destination's records, so a value with logical
-  parts is never duplicated by copying its bytes.
+  record at `a` to `ghost(v)`. The holdings of `v` move into the record.
+- `copy<T>(src, dst, n)`, `move<T>(src, dst, n)` and
+  `write_bytes<T>(dst, b, n)` count values of `T`, and lower to the layer-0
+  operation on `n * size_of<T>()` bytes. Element `i` of a run at `a` is at
+  `a + i * size_of<T>()` with a cell of its own, so zero-sized elements
+  stay distinct. `copy` carries each source element's ghost record to the
+  matching destination element, so the copy reads back as the source did;
+  it faults unless those records are copyable (nothing linear, no Share),
+  so a value with logical parts is never duplicated. `move` carries the
+  records and clears them at the source. `write_bytes` gives each element
+  the type's ghost part when the type has no logical part (an integer, a
+  struct of them), and none otherwise; bytes that do not decode as a `T`
+  (`2` as a `bool`) then fault when read. The runs of a bulk operation
+  must be aligned for `T`. On zero values every bulk operation changes
+  nothing, which is not the same as ten zero-sized values: those have no
+  bytes, but they do have locations, so a copy of them carries records.
+
+**Writes replace copyable values only.** A write (`store`, `copy`,
+`write_bytes`) replaces the ghost records it hits, those over its bytes and
+those at its locations, and faults unless every one is copyable. So a
+stored `u32` may be written over, and losing it loses nothing; a value
+holding a Grant or anything linear is never overwritten. Writing such a
+value is a `replace` (below).
 
 Beyond layer 0's faults, a typed operation faults when the bytes and ghost
 record do not decode as a `T`. For types with an empty ghost part, `take`
