@@ -603,6 +603,10 @@ struct Fcx<'c, 'r> {
     /// integer literals of logical code, which are `Nat`s unless something
     /// fixes another type (`types.logical`)
     logic_literals: Vec<(Ty, bool)>,
+    /// each `_` that nothing expected to be a proof where it was checked,
+    /// with its type: reported in [`Self::finish`] unless inference made
+    /// it a proof (`types.tuple.dependent`)
+    open_holes: Vec<(Span, Ty)>,
     /// checking the operation before a `by`: each type is recorded, for
     /// what it owes (`ops.by.ops`)
     by_operands: bool,
@@ -930,6 +934,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             default_notes: FastMap::default(),
             logic: false,
             logic_literals: Vec::new(),
+            open_holes: Vec::new(),
             by_operands: false,
             model_expected: None,
             any_expected: None,
@@ -3389,6 +3394,43 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.vars[i].bound = Some(self.mk(default));
             *done = true;
         }
+        // `_` stands for a proof, or for the proposition expected, as in
+        // `assume!(_)` (`logic.hole`); where nothing says that a proof is
+        // expected, it stands for nothing (`types.tuple.dependent`)
+        for (span, ty) in std::mem::take(&mut self.open_holes) {
+            let ty = self.zonk(ty);
+            // a type in error is reported already; one type checking does
+            // not compute, such as a proof function's premise, is checked
+            // where the proof is found
+            if self.contains_ty(ty, self.common.error) || ty == self.common.unknown {
+                continue;
+            }
+            let d = match self.kind(ty) {
+                Kind::Proof | Kind::Prop => continue,
+                Kind::Var(_) => Diagnostic::new(
+                    codes::HOLE_NOT_PROOF,
+                    "nothing says which proof this `_` stands for",
+                    span,
+                    "no stated type",
+                )
+                .help(
+                    "state the type of the value it is part of, such as \
+                     `let r: Option<(x: u32, @(x < 10))> = Some((0, _));`",
+                ),
+                // a value of another type (`logic.hole`)
+                _ => {
+                    let shown = self.show(ty);
+                    Diagnostic::new(
+                        codes::MISMATCH,
+                        "a hole can only stand for a proof",
+                        span,
+                        format!("a `{shown}` is expected here"),
+                    )
+                    .help("write the value")
+                }
+            };
+            self.report(d);
+        }
         // a literal must fit in its type
         for (span, ty, value, negative) in std::mem::take(&mut self.literals) {
             // a negative unsigned number is reported as a negation
@@ -5439,19 +5481,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::Hole if exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) => {
                 exp.map_or_else(|| self.unknown(), |e| e.ty)
             }
-            // a hole where inference has not yet fixed what is expected, as
-            // a tuple's proof component in `Some((0, _))`: it is what is
-            // expected, a proof once that is known (`types.tuple.dependent`)
-            K::Hole
-                if let Some(e) = exp
-                    && matches!(self.kind(self.shallow(e.ty)), Kind::Var(_)) =>
-            {
-                e.ty
+            // any other hole: what is expected, or a type inference may fix
+            // later, as a tuple's proof component in `Some((0, _))`. Nothing
+            // is inferred at a join, so a hole that inference does not make
+            // a proof is reported when the function is done
+            // (`types.tuple.dependent`)
+            K::Hole => {
+                let ty = match exp {
+                    Some(e) => e.ty,
+                    None => self.fresh(VarKind::Any),
+                };
+                self.open_holes.push((n.span(), ty));
+                ty
             }
-            // a hole nothing yet says the type of, as a component of a tuple
-            // whose type inference has not reached: what it is unifies later,
-            // and elaboration rejects it unless that is a proof
-            K::Hole if exp.is_none() => self.fresh(VarKind::Any),
             // `unfold!(f(args))`: a logical term of `f`'s result type, one
             // layer of `f`'s body at `args` (`logic.unfold.application`)
             K::UnfoldExpr => self.unfold(n, exp),

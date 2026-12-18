@@ -35,3 +35,9 @@ fn changeable(n: &mut u32) -> u32 {
 fn wrong(k: Nat, other: Nat) -> (j: Nat, t: Token<j>) {
     (k, make(other))
 }
+
+fn untyped() -> u32 {
+    let r = Some((0, _));
+    let x: u32 = _;
+    x
+}
