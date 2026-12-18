@@ -1,5 +1,5 @@
 exit: 1
-error[P0224]: no permission of type Abort is in scope for this call
+error[P0224]: no local of type `Abort` is in scope for this call
   --> app/main.prvb:27:5
    |
 27 |     assert(big <= 10);
