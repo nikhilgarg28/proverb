@@ -126,9 +126,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             vec![p]
         };
         for p in proofs {
-            if p.kind() == K::Hole {
-                continue;
-            }
+            // `_` too: a proof found later, of the equality where the
+            // core pairs it with the argument that changes
             let proof = self.mk(Kind::Proof);
             let exp = Exp {
                 ty: proof,
