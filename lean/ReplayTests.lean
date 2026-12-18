@@ -71,3 +71,31 @@ def publish (done slots : List (Fin 3)) :=
 #guard publish [0, 2, 1] [0, 1, 2] == publish [2, 1, 0] [0, 1, 2]
 
 end Publication
+
+namespace Decoded
+
+-- The alias selects a stable item. Decoding looks up that item's
+-- revision-local number. Either can change independently.
+def alias : Query Unit Nat Nat := .read () Query.done
+def decode (item : Nat) : Query Nat (Option Nat) (Option Nat) :=
+  .read item Query.done
+
+def origin (_ : Unit) := 7
+def before (i : Nat) := some i
+def saved := run origin alias
+def decoded := run before (decode saved.result)
+
+-- Inserting a declaration can change numbering alone.
+#guard valid origin saved.reads
+#guard !valid (fun i => some (i + 1)) decoded.reads
+#guard !valid (fun _ => none) decoded.reads
+
+-- Retargeting the alias can change the payload alone.
+#guard valid before decoded.reads
+#guard !valid (fun _ => 8) saved.reads
+#guard (run before (decode (run (fun _ => 8) alias).result)).result != decoded.result
+
+-- Moving another item leaves the observed number alone.
+#guard valid (fun i => if i == 7 then before i else none) decoded.reads
+
+end Decoded

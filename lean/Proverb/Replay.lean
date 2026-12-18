@@ -45,6 +45,20 @@ theorem replay (old now : K → V) (q : Query K V R)
     simp only [run, valid, List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at ok
     simp only [run, ok.1, ih (old k) ok.2]
 
+/-- A portable result may have been collected before the revision that
+decoded it. Reuse the decoded result only if both the semantic reads and
+the decoder's file and item lookups still agree. The two records can
+come from different revisions and the decoder depends on the payload. -/
+theorem decoded_replay {I P : Type}
+    (origin now : K → V) (decodedAt current : I → Option Nat)
+    (collect : Query K V P) (decode : P → Query I (Option Nat) R)
+    (inputs : valid now (run origin collect).reads = true)
+    (numbers : valid current (run decodedAt (decode (run origin collect).result)).reads = true) :
+    run current (decode (run now collect).result) =
+      run decodedAt (decode (run origin collect).result) := by
+  rw [replay origin now collect inputs]
+  exact replay decodedAt current _ numbers
+
 /-- Different declarations may come from different previous revisions.
 Only a record produced by the same query can be reused. -/
 structure Job (K V R : Type) where
