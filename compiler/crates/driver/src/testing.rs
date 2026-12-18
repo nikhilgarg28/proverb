@@ -10,6 +10,11 @@ use proverb_resolve::Resolved;
 use proverb_syntax::{Kind, Node, Span, parse_module};
 use proverb_types::Checked;
 use std::io::Read;
+
+/// The help for an entry that takes roots otherwise than `fn.entry.roots`
+/// allows.
+pub(crate) const ROOTS_HELP: &str =
+    "List each required root once by value in `needs`. Construct other resources in the test.";
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 #[path = "testing_artifacts.rs"]
@@ -865,6 +870,51 @@ fn load(
     }
 }
 
+/// A test whose report bridge takes roots is run as `main` is (RFC 0080
+/// D7): the bridge keeps its name for the launcher, and becomes a host
+/// entry that has std's `start` grant the roots to the test's own body,
+/// renamed beside it. A test may take roots only once each, by value
+/// (`fn.entry.roots`).
+fn host_test_entries(input: &mut Chapter13, tests: &[Test]) -> Result<()> {
+    let Some(start) = input.source.start.clone() else {
+        return Ok(());
+    };
+    let program = &mut input.program;
+    for test in tests {
+        let Some(i) = program.fns.iter().position(|(n, _)| *n == test.path) else {
+            continue;
+        };
+        if program.fns[i].1.params.is_empty() {
+            continue;
+        }
+        let inner = format!("{}$roots", test.path);
+        let host = proverb_elab::entry::host_entry_returning(program, &test.path, &inner, &start)
+            .map_err(|roots| {
+            Failure::new(
+                904,
+                roots.message(&format!("test `{}`", test.name)),
+                ROOTS_HELP,
+            )
+        })?;
+        // a parameter that is no root: validation reports the test below
+        let Some((sig, body)) = host else {
+            continue;
+        };
+        program.fns[i].0 = inner.clone();
+        if let Some(b) = program.bodies.iter_mut().find(|(n, _)| *n == test.path) {
+            b.0 = inner.clone();
+        }
+        for o in &mut input.source.origins {
+            if o.name == test.path {
+                o.name = inner.clone();
+            }
+        }
+        program.fns.push((test.path.clone(), sig));
+        program.bodies.push((test.path.clone(), body));
+    }
+    Ok(())
+}
+
 fn check(
     input: &mut Chapter13,
     loaded: &Metadata,
@@ -875,17 +925,12 @@ fn check(
     // Diagnose invalid declarations before the generated call can
     // fail (e.g. trying to forward the same root twice). The bridge
     // is still checked normally before we publish any entry.
+    host_test_entries(input, &loaded.tests)?;
     let fns = &input.program.fns;
     let indices = bridge_indices(&loaded.tests, fns.iter().map(|(name, _)| name.as_str()))?;
     for (test, i) in loaded.tests.iter().zip(&indices) {
         proverb_codegen::validate_entry_roots(&fns[*i].1, &format!("test `{}`", test.name))
-                .map_err(|message| {
-                    Failure::new(
-                        904,
-                        message,
-                        "List each required root once by value in `needs`. Construct other resources in the test.",
-                    )
-                })?;
+            .map_err(|message| Failure::new(904, message, ROOTS_HELP))?;
     }
     let bridges: Vec<_> = indices.into_iter().map(|i| (i, fns[i].clone())).collect();
     let validate = |program: &proverb_core::chapter13::Program| {

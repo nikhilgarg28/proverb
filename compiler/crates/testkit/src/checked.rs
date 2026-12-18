@@ -87,7 +87,13 @@ pub(crate) fn verify<R>(
     // the rest, and `host_root` names it.
     if let Some((sig, body)) = start
         .as_deref()
-        .and_then(|s| proverb_elab::entry::host_entry(&program, &main, s))
+        // a root taken otherwise than once by value leaves `main` itself the
+        // entry, which entry validation rejects
+        .and_then(|s| {
+            proverb_elab::entry::host_entry(&program, &main, s)
+                .ok()
+                .flatten()
+        })
     {
         let entry = proverb_elab::entry::HOST_ENTRY.to_string();
         program.fns.push((entry.clone(), sig));
