@@ -649,6 +649,7 @@ inductive ErasedBody : Stmt Tm LT → Prop
   | assign {p r s} : p.noStatic = true → ErasedRVal D r → ErasedBody s →
       ErasedBody (.assign p r s)
   | letE {x A t s} : ErasedBody s → ErasedBody (.letE x A t s)
+  | bind {x p s} : p.noStatic = true → ErasedBody s → ErasedBody (.bind x p s)
   | take {k p s} : p.noStatic = true → ErasedBody s → ErasedBody (.take k p s)
   | put {p k s} : p.noStatic = true → ErasedBody s → ErasedBody (.put p k s)
   | unpack {p s} : p.noStatic = true → ErasedBody s → ErasedBody (.unpack p s)
@@ -681,7 +682,7 @@ def ErasedSig (fs : FnSig Tm LT) : Prop :=
 
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
-  | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
+  | .var _ _ s | .letE _ _ _ s | .bind _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s =>
     s.callees
@@ -701,7 +702,7 @@ their binders and `?Discard` as their binders have it: what a function's
 declarations answer for as for its own type parameters (`Decls`,
 `core.any.open`). -/
 partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
-  | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
+  | .var _ _ s | .letE _ _ _ s | .bind _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
@@ -881,6 +882,13 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       S.fresh x → K.isPerm A = false → K.hasType S.logic t A →
       Checks J (S.addLogic [(x, K.defined A t)]) s →
       Checks J S (.letE x A t s)
+  /-- `core.check.bind`: `x` names the logical value at a readable place,
+  which a logical value shares, so the place is unchanged. -/
+  | bind {J S x p rp A t s} :
+      S.fresh x → PlaceOk K D S p rp (.logical A) (.whole t) → K.isPerm A = false →
+      S.canRead K rp →
+      Checks J (S.addLogic [(x, K.defined A t)]) s →
+      Checks J S (.bind x p s)
   /-- `core.check.take`: the snapshot of `k` is the place's content. -/
   | take {J S S1 k p rp A t s} :
       PlaceOk K D S p rp (.logical A) (.whole t) → K.isPerm A = true → S.canWrite K rp →
@@ -1100,7 +1108,14 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   arguments check with `final x` the current content of `x`; and no linear
   permission is left in `L`. -/
   | ret {J S S1 S2 o T R t gives σ} :
-      sig.ret = .owned R → OperandOk K D S o T t S1 → K.convTy S1.logic [] T R →
+      sig.ret = .owned R →
+      -- `core.check.logical-results`: the first gives are the logical
+      -- results' terms, which the result's type names
+      sig.results ≤ gives.length → sig.results ≤ sig.gives.length →
+      (∀ a ∈ gives.take sig.results, ∃ t, a = .term t) →
+      OperandOk K D S o T t S1 →
+      K.convTy S1.logic [] T
+        (if sig.results = 0 then R else K.substTy (resultsInst (sig.gives.take sig.results) gives) R) →
       ListedWhole K S1 (mutParams sig) { terms := permFinals S1 } σ →
       (∀ e ∈ S1.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
       (∀ e ∈ S1.locals, e.2.content.hasAnyOpen = false) →

@@ -2111,6 +2111,42 @@ def erasedPhantomCases : List TraitCase :=
     case_ "an unbounded parameter" (.param "T") [{ name := "T" }] (s false [("_seal", .tuple [])])
       "fn.erase.signature" ]
 
+/-- `bind x := p` names a place's logical value (`core.check.bind`):
+`struct L { n: Nat, b: bool }` and `fn main(x: L) { ..; bind m := x.f;
+let e: m = m := Eq.refl m; return () }`. -/
+def bindCases : List TraitCase :=
+  let nat := c "Nat"
+  let lTy : Ty := .named "L" [] []
+  let decl : StructDecl :=
+    { name := "L", plain := true, fields := [("n", .logical (.ty nat)), ("b", .bool)] }
+  let after (f : String) : S :=
+    .bind "m" (.field (loc "x") f)
+      (.letE "e" (.ty (eq nat (.var "m") (.var "m"))) (apps (c "Eq.refl" [1]) [nat, .var "m"])
+        (.ret (.const .unit) []))
+  let case_ (name : String) (body : S) (expect : String) : TraitCase :=
+    { name, structs := [decl], expect, sig := { params := [("x", .val, lTy)] }, body }
+  [ case_ "a logical field of a whole struct" (after "n") "ok",
+    case_ "a logical field after an unpack" (.unpack (loc "x") (after "n")) "ok",
+    case_ "a runtime field holds no logical value" (after "b") "core.check.bind",
+    case_ "a moved-out struct has no field to read" (.clear (loc "x") (after "n")) "core.check.unpack" ]
+
+/-- A body returns its logical results first (`core.check.logical-results`):
+`struct Tag<; i> { b: bool }` and `fn main<; a: Nat, c: Nat>() -> Tag<; k>
+gives (k: Nat) { r := Tag<; a> { b: true }; return move r gives (given) }`. -/
+def returnedResultCases : List TraitCase :=
+  let nat := c "Nat"
+  let tag (i : String) : Ty := .named "Tag" [] [.var i]
+  let decl : StructDecl := { name := "Tag", indices := ["i"], fields := [("b", .bool)], plain := true }
+  let case_ (given : String) (expect : String) : TraitCase :=
+    { name := s!"the result names the logical result, given {given}", structs := [decl], expect
+      sig := { generic := [("a", .ty nat), ("c", .ty nat)], ret := .owned (tag "k"),
+               gives := [("k", .ty nat)], results := 1 }
+      body := .var "r" (tag "a") (.assign (loc "r") (.struct (tag "a") [("b", .const (.bool true))] [])
+        (.ret (.move (loc "r")) [.term (.var given)])) }
+  [ case_ "a" "ok",
+    -- the result's type names another value than the one given
+    case_ "c" "core.check.return" ]
+
 /-- A `Drop` implementation's `drop` (`core.check.drop-def`):
 `struct Hold<T: Flag> { v: T }` with `impl<T: Flag> Drop for Hold<T>`,
 whose `drop` must take the type's own parameters with the bounds the
@@ -3012,6 +3048,8 @@ def programs (base : Program) : List (String × Program) :=
   permStructCases.map (fun t => (s!"permission structs, {t.name}", traitProgram P t)) ++
   transportCases.map (fun t => (s!"transports, {t.name}", traitProgram P t)) ++
   erasedPhantomCases.map (fun t => (s!"erased Phantom values, {t.name}", traitProgram P t)) ++
+  bindCases.map (fun t => (s!"binds, {t.name}", traitProgram P t)) ++
+  returnedResultCases.map (fun t => (s!"returned logical results, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++

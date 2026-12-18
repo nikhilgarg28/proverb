@@ -1375,6 +1375,19 @@ def dropSelf (sig : FnSig Tm LT) (S : State Tm LT) : Bool :=
           | .opened _ _ | .anyOpen .. => false
       | _ => false
 
+/-- `core.check.logical-results`: a return's first `n` gives are the logical
+results' terms, each wanted at its declared type with the earlier ones
+substituted (holes filled once). The instantiation of the logical results,
+and the gives with those terms filled. -/
+def logicalResults (S : State Tm LT) :
+    List (String × LT) → List (LArg Tm LT) → Inst Tm LT → M Tm LT (Inst Tm LT × List (LArg Tm LT))
+  | [], gs, σ => pure (σ, gs)
+  | (y, A) :: rest, .term t :: gs, σ => do
+    let t ← termHere K O S t (K.subst σ A)
+    let (σ, gs) ← logicalResults S rest gs (σ.bind y t)
+    pure (σ, .term t :: gs)
+  | (y, _) :: _, _, _ => throw (err "core.check.return" s!"the logical result {y} is not returned as a term")
+
 /-- The end of a function: what `return` and `return places` share
 (`core.check.return`). -/
 def leaves (sig : FnSig Tm LT) (S : State Tm LT) (σ0 : Inst Tm LT) (gs : List (LArg Tm LT)) :
@@ -1426,6 +1439,15 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let A ← tyHere K O S A
     let t ← termHere K O S t A
     need (O.hasType S.logic t A) (err "core.syntax.terms" s!"the term bound to {x} does not check")
+    inRest <| checkStmt sig J (S.addLogic [(x, K.defined A t)]) s
+  | .bind x p s => do
+    need (decide (x ∉ S.names)) (err "core.syntax.statements" s!"the name {x} is not fresh")
+    let (rp, T, c) ← place K D O S p
+    need (canRead K S rp) (err "core.check.hold" "the place is held exclusively")
+    let .logical A := T | throw (err "core.check.bind" "the place does not hold a logical value")
+    need (!K.isPerm A) (err "core.check.bind" "the place does not hold a logical value")
+    let .whole t := c | throw (err "core.check.bind" "the place is moved-out or open")
+    -- `core.ctx`: a logical value is shared, so the place stays as it was
     inRest <| checkStmt sig J (S.addLogic [(x, K.defined A t)]) s
   | .take k p s => do
     let (rp, T, c) ← place K D O S p
@@ -1716,6 +1738,12 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .ret o gs => do
     let .owned R := sig.ret | throw (err "core.check.return" "an accessor returns places")
     let (T, t, S1) ← operand K D O S o
+    -- the logical results come first, and the result's type names them
+    -- (`core.check.logical-results`)
+    need (sig.results ≤ gs.length && sig.results ≤ sig.gives.length)
+      (err "core.check.return" "a logical result is not returned")
+    let (ρ, gs) ← logicalResults K O S1 (sig.gives.take sig.results) gs {}
+    let R := if sig.results == 0 then R else K.substTy ρ R
     need (O.convTy S1.logic [] T R) (err "core.check.return" "the result has another type")
     need (S1.locals.all fun e => !e.2.content.hasAnyOpen)
       (err "core.any.exit" "a trait value is still open at a return; pack it first")
@@ -1877,7 +1905,7 @@ partial def erasedBody : Stmt Tm LT → Chk Unit
     erasedBody s
   | .assign p r s => do noStatic p.noStatic; erasedRVal D r; erasedBody s
   | .letE _ _ _ s | .endE _ s | .release _ _ s => erasedBody s
-  | .clear p s => do noStatic p.noStatic; erasedBody s
+  | .clear p s | .bind _ p s => do noStatic p.noStatic; erasedBody s
   | .take _ p s | .put p _ s | .unpack p s | .destruct p s | .pack p _ s | .select p _ _ s
   | .hold _ _ p _ s => do noStatic p.noStatic; erasedBody s
   | .case o _ arms => do noStatic o.noStatic; for a in arms do erasedBody a.2.2

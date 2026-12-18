@@ -3314,7 +3314,7 @@ def rvalTys : RVal KTm KTy → List Ty
 partial def stmtTys : Stmt KTm KTy → List Ty
   | .var _ T s => T :: stmtTys s
   | .assign _ r s => rvalTys r ++ stmtTys s
-  | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
+  | .letE _ _ _ s | .bind _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
   | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => stmtTys s
   | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ _ s => targetTys f ++ stmtTys s
@@ -3564,14 +3564,11 @@ def Program.check (P : Program) : Chk Unit := do
         [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name)]
       unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ [.var "s"])) (.ty o.ty)) do
         fail "the model definition does not read the struct's snapshot into its model type"
-  -- `core.check.call`: only a trusted function, which has no
-  -- body, gives logical results ahead of its result
+  -- `core.check.logical-results`: the logical results are among the gives
   for (name, sig) in P.fns do
     if sig.cAbi && (P.bodies.lookup name).isSome then checkForeign P name sig
-    if sig.results != 0 then
-      if (P.bodies.lookup name).isSome || sig.results > sig.gives.length then
-        throw { decl := name, rule := "core.check.call",
-                detail := "a function with a body gives logical results ahead of its result" }
+    if sig.results > sig.gives.length then
+      throw { decl := name, rule := "core.check.call", detail := "more logical results than gives" }
   for d in P.statics do
     let T ← (constTy d.init : Chk Ty)
     unless normTy P T == normTy P d.ty do

@@ -261,6 +261,7 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .var x t s => line ("var " ++ x ++ ": " ++ ty t ++ ";") s
   | .assign p r s => line (place p ++ " := " ++ rval r ++ ";") s
   | .letE x A t s => line ("let " ++ x ++ ": " ++ kty A ++ " := " ++ term t ++ ";") s
+  | .bind x p s => line ("bind " ++ x ++ " := " ++ place p ++ ";") s
   | .take k p s => line ("take " ++ k ++ " := " ++ place p ++ ";") s
   | .put p k s => line ("put " ++ place p ++ " := " ++ k ++ ";") s
   | .unpack p s => line ("unpack " ++ place p ++ ";") s
