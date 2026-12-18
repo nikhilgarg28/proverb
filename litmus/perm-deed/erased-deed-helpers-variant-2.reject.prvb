@@ -54,7 +54,7 @@ use std::perm::{Asset, Deed};
     needs(@(e === R::empty()), Deed<R, k, e>)
     gives(Deed<R, k, e>)
 {
-    carry();
+    carry<R, k, e>();
 }
 
 fn observe<k: Asset<Piece>, e: Piece>(data: u32) -> u32
@@ -66,7 +66,7 @@ fn observe<k: Asset<Piece>, e: Piece>(data: u32) -> u32
 
 fn main() -> u32 {
     let (key, original) = Deed::create(Piece::empty(), Piece::valid_empty());
-    forward();
-    let value = observe(42);
+    let _ # back = forward() # (_, original);
+    let value = observe(42) # (_, &back);
     value
 }

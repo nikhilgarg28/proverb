@@ -62,7 +62,7 @@ fn keep_shared<k: Asset<Piece>, e: Piece>(data: u32, inspect: &Deed<Piece, k, e>
 fn newest<k: Asset<Piece>, e: Piece>(data: u32) -> u32
     needs(@(e === Piece::empty()), older: Deed<Piece, k, e>, later: Deed<Piece, k, e>)
 {
-    let answer = consume(data);
+    let answer = consume<k, e>(data);
     let proof = Deed::validate(&older);
     answer
 }
@@ -70,9 +70,9 @@ fn newest<k: Asset<Piece>, e: Piece>(data: u32) -> u32
 fn unnamed_first<k: Asset<Piece>, e: Piece>(data: u32) -> u32
     needs(@(e === Piece::empty()), first: Deed<Piece, k, e>, second: Deed<Piece, k, e>)
 {
-    let earlier = forward(data) # (first);
+    let earlier = forward(data) # (_, first);
     let newer = second;
-    let answer = consume(earlier);
+    let answer = consume<k, e>(earlier);
     let proof = Deed::validate(&newer);
     answer
 }
@@ -97,20 +97,20 @@ fn main() -> u32 {
         Piece::join(Piece::empty(), Piece::empty()),
         Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
     );
-    let (a, b) = Deed::split(Piece::empty(), Piece::empty(), deed);
-    let result = newest(42) # (a, b);
+    let (a, b) = Deed::split(Piece::empty(), Piece::empty(), deed, _);
+    let result = newest(42) # (_, a, b);
     let (other, whole) = Deed::create(
         Piece::join(Piece::empty(), Piece::empty()),
         Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
     );
-    let (left, right) = Deed::split(Piece::empty(), Piece::empty(), whole);
-    let output = unnamed_first(result) # (left, right);
+    let (left, right) = Deed::split(Piece::empty(), Piece::empty(), whole, _);
+    let output = unnamed_first(result) # (_, left, right);
     let (third, full) = Deed::create(
         Piece::join(Piece::empty(), Piece::empty()),
         Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
     );
-    let (x, y) = Deed::split(Piece::empty(), Piece::empty(), full);
-    let final_value = explicit_first(output) # (x, y);
+    let (x, y) = Deed::split(Piece::empty(), Piece::empty(), full, _);
+    let final_value = explicit_first(output) # (_, x, y);
     final_value
 }
 
@@ -122,7 +122,7 @@ fn require_two<k: Asset<Piece>, e: Piece>(data: u32) -> u32
 fn competing<k: Asset<Piece>, e: Piece>(data: u32) -> u32
     needs(@(e === Piece::empty()), older: &Deed<Piece, k, e>, newer: Deed<Piece, k, e>)
 {
-    let value = require_two(data) # (&older, newer);
+    let value = require_two(data) # (_, &older, newer);
     value
 }
 
