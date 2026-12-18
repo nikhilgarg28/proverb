@@ -1,0 +1,10 @@
+//~ question: Is a `Drop` implementation rejected when it names the type's parameters in another order?
+//~ spec: core.check.drop-def
+
+struct Pair<A, B> { a: A, b: B }
+
+impl<A, B> Drop for Pair<B, A> { //~ error[P0259]: own parameters
+    fn drop(&mut self) { }
+}
+
+fn main() { }

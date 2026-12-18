@@ -1,0 +1,39 @@
+trait Show { fn show(&self) -> u32; }
+trait Tag { fn tag(&self) -> u32; }
+
+// accepted: the type's own parameters and bounds
+struct Same<T: Show, U: ?Discard> { t: T, u: U }
+impl<T: Show, U: ?Discard> Drop for Same<T, U> { fn drop(&mut self) { } }
+
+// accepted: bounds written in another order, or in a where clause
+struct Both<T: Show + Tag> { t: T }
+impl<T: Tag + Show> Drop for Both<T> { fn drop(&mut self) { } }
+
+struct Bounded<T> where T: Show { t: T }
+impl<T: Show> Drop for Bounded<T> { fn drop(&mut self) { } }
+
+struct Arr<T, const N: usize> { t: [T; N] }
+impl<T, const N: usize> Drop for Arr<T, N> { fn drop(&mut self) { } }
+
+struct Extra<T> { t: T }
+impl<T: Show> Drop for Extra<T> { fn drop(&mut self) { } }
+
+struct Missing<T: Show> { t: T }
+impl<T> Drop for Missing<T> { fn drop(&mut self) { } }
+
+struct Linear<T: ?Discard> { t: T }
+impl<T> Drop for Linear<T> { fn drop(&mut self) { } }
+
+struct Concrete<T> { t: T }
+impl Drop for Concrete<u32> { fn drop(&mut self) { } }
+
+struct Swapped<A, B> { a: A, b: B }
+impl<A, B> Drop for Swapped<B, A> { fn drop(&mut self) { } }
+
+struct Repeated<A, B> { a: A, b: B }
+impl<A> Drop for Repeated<A, A> { fn drop(&mut self) { } }
+
+struct Where<T> { t: T }
+impl<T> Drop for Where<T> where T: Show { fn drop(&mut self) { } }
+
+fn main() { }

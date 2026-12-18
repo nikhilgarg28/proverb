@@ -1017,6 +1017,10 @@ values-alias/alias-root-used.reject.prvb:6 P0307: not yet: this type
 values-alias/alias-shared-moved-out.reject.prvb:9 P0308: reported
 values-alias/alias-shared-root-changed.reject.prvb:9 P0307: reported
 values-alias/alias-twice.reject.prvb:8 P0307: reported
+values-drop/drop-concrete-argument.reject.prvb:6 P0259: reported
+values-drop/drop-extra-bound.reject.prvb:6 P0259: reported
+values-drop/drop-missing-bound.reject.prvb:8 P0259: reported
+values-drop/drop-swapped-parameters.reject.prvb:6 P0259: reported
 values-drop/not-discard-with-drop.reject.prvb:7 P0216: wrong: reported on line 4
 values-element/assign-linear-element.reject.prvb:8 P0311: reported
 values-element/fact-about-old-version.reject.prvb:10 P0312: reported
