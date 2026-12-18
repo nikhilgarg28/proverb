@@ -765,6 +765,9 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
     }
 }
 
+/// How many programs are resolved and given to the reference at once.
+const CHUNK: usize = 256;
+
 fn compare_target(
     root: &Path,
     stage: &str,
@@ -814,122 +817,130 @@ fn compare_target(
         dir.join(format!("{}-{pointer_bits}-in.json", stage.name())),
         dir.join(format!("{}-{pointer_bits}-out.json", stage.name())),
     );
-    // each case resolved once, by the compiler
-    let resolved: Vec<Resolved> = proverb_resolve::in_parallel(cases.len(), 0, |i| {
-        proverb_resolve::resolve(cases[i].packages.clone())
-    });
-    if let Err(e) = fs::write(&inp, input(&cases, &resolved, stage).to_string()) {
-        eprintln!("error: cannot write {}: {e}", inp.display());
-        return false;
-    }
-    let status = Command::new(&exe)
-        .arg(stage.name())
-        .arg(&inp)
-        .arg(&outp)
-        .status();
-    if !status.is_ok_and(|s| s.success()) {
-        eprintln!("error: the reference failed");
-        return false;
-    }
-    let text = fs::read_to_string(&outp).unwrap_or_default();
-    let Ok(v) = serde_json::from_str::<Value>(&text) else {
-        eprintln!("error: the reference wrote something that is not JSON");
-        return false;
-    };
-    let theirs = theirs(&v);
-    let codes = covered(&v);
     let (mut uses, mut errors, mut bad_cases, mut skipped) = (0usize, 0usize, 0usize, 0usize);
     let mut unsupported: BTreeMap<String, usize> = BTreeMap::new();
     let mut not_checked: BTreeMap<String, usize> = BTreeMap::new();
     let mut shown = 0usize;
-    // the compiler's answers, each case on its own: in parallel
-    let answers = proverb_resolve::in_parallel(cases.len(), 0, |i| {
-        let (case, r) = (&cases[i], &resolved[i]);
-        let alone = case.packages.is_empty() || case.packages.iter().all(|p| p.standard);
-        match stage {
-            Stage::Resolve => answer_of(r, alone),
-            Stage::Types => types_of(r, alone, case.pointer_bits),
+    // A few hundred programs at a time: a resolved program holds its own
+    // copy of the standard library, so the whole corpus at once takes
+    // more memory than a CI machine has.
+    let all = cases;
+    for cases in all.chunks(CHUNK) {
+        // each case resolved once, by the compiler
+        let resolved: Vec<Resolved> = proverb_resolve::in_parallel(cases.len(), 0, |i| {
+            proverb_resolve::resolve(cases[i].packages.clone())
+        });
+        if let Err(e) = fs::write(&inp, input(&cases, &resolved, stage).to_string()) {
+            eprintln!("error: cannot write {}: {e}", inp.display());
+            return false;
         }
-    });
-    for ((case, _), mut ours) in cases.iter().zip(&resolved).zip(answers) {
-        for f in ours.files.values_mut() {
-            f.errors.retain(|(code, _), _| codes.contains(code));
+        let status = Command::new(&exe)
+            .arg(stage.name())
+            .arg(&inp)
+            .arg(&outp)
+            .status();
+        if !status.is_ok_and(|s| s.success()) {
+            eprintln!("error: the reference failed");
+            return false;
         }
-        let Some(t) = theirs.get(&case.name) else {
-            bad_cases += 1;
-            eprintln!("disagreement: {}: the reference gave no answer", case.name);
-            continue;
+        let text = fs::read_to_string(&outp).unwrap_or_default();
+        let Ok(v) = serde_json::from_str::<Value>(&text) else {
+            eprintln!("error: the reference wrote something that is not JSON");
+            return false;
         };
-        if !t.unsupported.is_empty() {
-            // not compared: the reference does not cover the case yet
-            skipped += 1;
-            for u in &t.unsupported {
-                *unsupported.entry(u.clone()).or_default() += 1;
+        let theirs = theirs(&v);
+        let codes = covered(&v);
+        // the compiler's answers, each case on its own: in parallel
+        let answers = proverb_resolve::in_parallel(cases.len(), 0, |i| {
+            let (case, r) = (&cases[i], &resolved[i]);
+            let alone = case.packages.is_empty() || case.packages.iter().all(|p| p.standard);
+            match stage {
+                Stage::Resolve => answer_of(r, alone),
+                Stage::Types => types_of(r, alone, case.pointer_bits),
             }
-            continue;
-        }
-        // what the reference did not check is not compared, and is counted
-        for (key, f) in &t.files {
-            for k in &f.skipped {
-                *not_checked.entry(k.why.clone()).or_default() += 1;
+        });
+        for ((case, _), mut ours) in cases.iter().zip(&resolved).zip(answers) {
+            for f in ours.files.values_mut() {
+                f.errors.retain(|(code, _), _| codes.contains(code));
             }
-            if let Some(o) = ours.files.get_mut(key) {
-                o.without(&f.skipped);
+            let Some(t) = theirs.get(&case.name) else {
+                bad_cases += 1;
+                eprintln!("disagreement: {}: the reference gave no answer", case.name);
+                continue;
+            };
+            if !t.unsupported.is_empty() {
+                // not compared: the reference does not cover the case yet
+                skipped += 1;
+                for u in &t.unsupported {
+                    *unsupported.entry(u.clone()).or_default() += 1;
+                }
+                continue;
             }
-        }
-        let mut lines = Vec::new();
-        let keys: BTreeSet<&(String, String)> = ours.files.keys().chain(t.files.keys()).collect();
-        let empty = FileAnswer::default();
-        for key in keys {
-            let a = ours.files.get(key).unwrap_or(&empty);
-            let b = t.files.get(key).unwrap_or(&empty);
-            uses += a.uses.len();
-            errors += a.errors.values().sum::<usize>();
-            let ats: BTreeSet<&u32> = a.uses.keys().chain(b.uses.keys()).collect();
-            for at in ats {
-                let (x, y) = (a.uses.get(at), b.uses.get(at));
-                if x != y {
-                    lines.push(format!(
-                        "  {}/{} token {at}{}: compiler {}, reference {}",
-                        key.0,
-                        key.1,
-                        token_text(case, key, *at),
-                        x.map_or("nothing", |s| s.as_str()),
-                        y.map_or("nothing", |s| s.as_str())
-                    ));
+            // what the reference did not check is not compared, and is counted
+            for (key, f) in &t.files {
+                for k in &f.skipped {
+                    *not_checked.entry(k.why.clone()).or_default() += 1;
+                }
+                if let Some(o) = ours.files.get_mut(key) {
+                    o.without(&f.skipped);
                 }
             }
-            if a.owned_assumptions != b.owned_assumptions {
-                lines.push(format!(
-                    "{} {} owned assumptions: compiler {:?}, Lean {:?}",
-                    key.0, key.1, a.owned_assumptions, b.owned_assumptions
-                ));
-            }
-            if a.trust_sites != b.trust_sites {
-                lines.push(format!(
-                    "  {}/{} trust sites and their owners (byte offsets): compiler {:?}, reference {:?}",
-                    key.0, key.1, a.trust_sites, b.trust_sites
-                ));
-            }
-            let diagnostic_keys: BTreeSet<_> = a.errors.keys().chain(b.errors.keys()).collect();
-            for e in diagnostic_keys {
-                let ours = a.errors.get(e).copied().unwrap_or(0);
-                let theirs = b.errors.get(e).copied().unwrap_or(0);
-                if ours != theirs {
+            let mut lines = Vec::new();
+            let keys: BTreeSet<&(String, String)> =
+                ours.files.keys().chain(t.files.keys()).collect();
+            let empty = FileAnswer::default();
+            for key in keys {
+                let a = ours.files.get(key).unwrap_or(&empty);
+                let b = t.files.get(key).unwrap_or(&empty);
+                uses += a.uses.len();
+                errors += a.errors.values().sum::<usize>();
+                let ats: BTreeSet<&u32> = a.uses.keys().chain(b.uses.keys()).collect();
+                for at in ats {
+                    let (x, y) = (a.uses.get(at), b.uses.get(at));
+                    if x != y {
+                        lines.push(format!(
+                            "  {}/{} token {at}{}: compiler {}, reference {}",
+                            key.0,
+                            key.1,
+                            token_text(case, key, *at),
+                            x.map_or("nothing", |s| s.as_str()),
+                            y.map_or("nothing", |s| s.as_str())
+                        ));
+                    }
+                }
+                if a.owned_assumptions != b.owned_assumptions {
                     lines.push(format!(
-                        "  {}/{} line {}: {} reported {ours} time(s) by the compiler, {theirs} by the reference",
-                        key.0, key.1, e.1, e.0
+                        "{} {} owned assumptions: compiler {:?}, Lean {:?}",
+                        key.0, key.1, a.owned_assumptions, b.owned_assumptions
                     ));
                 }
+                if a.trust_sites != b.trust_sites {
+                    lines.push(format!(
+                        "  {}/{} trust sites and their owners (byte offsets): compiler {:?}, reference {:?}",
+                        key.0, key.1, a.trust_sites, b.trust_sites
+                    ));
+                }
+                let diagnostic_keys: BTreeSet<_> = a.errors.keys().chain(b.errors.keys()).collect();
+                for e in diagnostic_keys {
+                    let ours = a.errors.get(e).copied().unwrap_or(0);
+                    let theirs = b.errors.get(e).copied().unwrap_or(0);
+                    if ours != theirs {
+                        lines.push(format!(
+                            "  {}/{} line {}: {} reported {ours} time(s) by the compiler, {theirs} by the reference",
+                            key.0, key.1, e.1, e.0
+                        ));
+                    }
+                }
             }
-        }
-        if !lines.is_empty() {
-            bad_cases += 1;
-            if verbose || shown < 10 {
-                shown += 1;
+            if !lines.is_empty() {
+                bad_cases += 1;
+                // the first few in full, the rest by name
                 eprintln!("disagreement: {}", case.name);
-                for l in lines.iter().take(if verbose { usize::MAX } else { 8 }) {
-                    eprintln!("{l}");
+                if verbose || shown < 10 {
+                    shown += 1;
+                    for l in lines.iter().take(if verbose { usize::MAX } else { 8 }) {
+                        eprintln!("{l}");
+                    }
                 }
             }
         }
@@ -937,8 +948,8 @@ fn compare_target(
     println!(
         "{}: {} programs, {} compared ({uses} {}, {errors} errors), {bad_cases} disagree",
         stage.name(),
-        cases.len(),
-        cases.len() - skipped,
+        all.len(),
+        all.len() - skipped,
         match stage {
             Stage::Resolve => "names",
             Stage::Types => "types",
