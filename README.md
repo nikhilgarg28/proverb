@@ -41,7 +41,6 @@ Two rules shape the design:
 | `design/rfcs/` | Numbered proposals, decisions and their rule/example traceability |
 | `litmus/` | Small programs that must be accepted or rejected, one question each |
 | `litmus-packages/` | Declarative multi-package design cases; not yet an executable test suite |
-| `litmus-core/` | The same in the core, exported from the Lean model |
 | `issues/` | Open decisions, design work, tasks and soundness questions |
 | `diagnostics/` | One page per error code |
 | `lean/` | The Lean model of the core |

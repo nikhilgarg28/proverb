@@ -9,27 +9,19 @@ import Proverb.Ledger
 import Proverb.LifetimeCharter
 import Proverb.SharedProjection
 import Proverb.MutablePayload
-import Proverb.AuthSet
-import Proverb.Memory
-import Proverb.Fuzz
-import Proverb.MemSound
 
 import Proverb.Identity
 
 import Proverb.IntegerModel
 
-import Proverb.LogicalWitnessLitmus
 
-import Proverb.LogicalEvidenceLitmus
 
-import Proverb.MemberCertificateLitmus
 
 import Proverb.SignedModelLitmus
 import Proverb.AggregateModelLitmus
 import Proverb.EnumModelLitmus
 import Proverb.EnumMatchLitmus
 import Proverb.EnumLoopLitmus
-import Proverb.OrderedMatch
 
 import Proverb.CoreSpec.Syntax
 import Proverb.CoreSpec.Context
