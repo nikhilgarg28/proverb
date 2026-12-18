@@ -121,17 +121,10 @@ impl Plans {
             }
         }
         for id in &patch.functions {
-            // Several patches can land before the next image is requested.
-            // Remove the old contribution only on the first invalidation.
             if let Some(d) = &mut directory
-                && d.selection
-                    .selected
-                    .as_ref()
-                    .is_some_and(|set| set.contains(id))
                 && ir.functions[*id].body.is_some()
-                && d.pending.insert(*id)
             {
-                d.slot_users -= usize::from(qualified[id].uses_slots);
+                d.invalidate(*id, &qualified);
             }
             prior.remove(id);
             qualified.remove(id);
@@ -195,9 +188,36 @@ struct Qualification {
 pub struct ImageData {
     source: Arc<Program>,
     id: usize,
-    layouts: Arc<native_layout::SelectedLayouts>,
+    data: Arc<DataPlan>,
 }
+
+// This is the complete data projection of one verified selection. Only
+// unchanged reachable initializers, type layouts and gate symbols can
+// carry this allocation into another revision.
+struct DataPlan {
+    layouts: native_layout::SelectedLayouts,
+    entries: Vec<(String, usize)>,
+}
+
+/// In-process identity of one initializer and its relocation inputs.
+/// A backend can keep it without pinning any program or layouts.
+pub struct ImageDataKey {
+    data: std::sync::Weak<DataPlan>,
+    id: usize,
+}
+
 impl ImageData {
+    pub fn key(&self) -> ImageDataKey {
+        ImageDataKey {
+            data: Arc::downgrade(&self.data),
+            id: self.id,
+        }
+    }
+
+    pub fn matches(&self, key: &ImageDataKey) -> bool {
+        self.id == key.id && std::ptr::eq(key.data.as_ptr(), Arc::as_ptr(&self.data))
+    }
+
     pub fn program(&self) -> &Program {
         &self.source
     }
@@ -205,7 +225,7 @@ impl ImageData {
         &self.source.statics[self.id]
     }
     pub fn layout(&self, ty: TypeId) -> Option<&native_layout::Layout> {
-        self.layouts.get(&ty)
+        self.data.layouts.get(&ty)
     }
 }
 
@@ -236,27 +256,35 @@ fn selected_data(
     Some(layouts)
 }
 
-fn provision_data(
-    verified: &VerifiedProgram,
-    input: &Prepared<'_>,
-    layouts: native_layout::SelectedLayouts,
-    mut provision: impl FnMut(String, ImageData) -> Option<()>,
-) -> Option<()> {
-    let p = input.program();
-    let layouts = Arc::new(layouts);
-    for id in input.emitted_statics() {
-        if layouts.get(&p.statics[id].ty)?.size != 0 {
+impl DataPlan {
+    fn new(input: &Prepared<'_>, layouts: native_layout::SelectedLayouts) -> Option<Arc<Self>> {
+        let p = input.program();
+        let mut entries = Vec::new();
+        for id in input.emitted_statics() {
+            if layouts.get(&p.statics[id].ty)?.size != 0 {
+                entries.push((image_symbol(p, id), id));
+            }
+        }
+        Some(Arc::new(Self { entries, layouts }))
+    }
+
+    fn provision(
+        self: &Arc<Self>,
+        verified: &VerifiedProgram,
+        mut provision: impl FnMut(String, ImageData) -> Option<()>,
+    ) -> Option<()> {
+        for (name, id) in &self.entries {
             provision(
-                image_symbol(p, id),
+                name.clone(),
                 ImageData {
                     source: verified.program.clone(),
-                    id,
-                    layouts: layouts.clone(),
+                    id: *id,
+                    data: self.clone(),
                 },
             )?;
         }
+        Some(())
     }
-    Some(())
 }
 
 fn qualify(
@@ -299,8 +327,32 @@ fn qualify(
 struct Directory {
     selection: Arc<super::Selection>,
     symbols: Arc<Symbols>,
+    data: Arc<DataPlan>,
     slot_users: usize,
     pending: BTreeSet<usize>,
+}
+
+impl Directory {
+    // Several patches can land before the next image is requested.
+    // Remove the old contribution only on the first invalidation.
+    fn invalidate(&mut self, id: usize, qualified: &HashMap<usize, Arc<Qualification>>) {
+        if self
+            .selection
+            .selected
+            .as_ref()
+            .is_some_and(|set| set.contains(&id))
+            && self.pending.insert(id)
+        {
+            self.slot_users -= usize::from(qualified[&id].uses_slots);
+        }
+    }
+
+    fn refresh(mut self, mut slots: impl FnMut(usize) -> Option<usize>) -> Option<Self> {
+        for root in std::mem::take(&mut self.pending) {
+            self.slot_users += slots(root)?;
+        }
+        Some(self)
+    }
 }
 
 #[derive(Default)]
@@ -324,7 +376,9 @@ impl UnitCatalog {
         input: &Prepared<'_>,
         provision: impl FnMut(String, ImageData) -> Option<()>,
     ) -> Option<Self> {
-        let mut layouts = selected_data(verified, input)?;
+        if !std::ptr::eq(input.program(), verified.program.as_ref()) {
+            return None;
+        }
         let table = &verified.plans.directory;
         let cached = table
             .lock()
@@ -332,6 +386,9 @@ impl UnitCatalog {
             .clone()
             .filter(|d| Arc::ptr_eq(&d.selection, &input.selection));
         let reused = cached.is_some();
+        // Recheck edited bodies in scratch space. A retained data plan
+        // already owns every layout needed by the initializer writer.
+        let mut layouts = native_layout::SelectedLayouts::new();
         let mut fresh = HashSet::new();
         let mut slots = |root| {
             let (q, hit) = qualify(verified, root, &mut layouts)?;
@@ -340,13 +397,12 @@ impl UnitCatalog {
             }
             Some(usize::from(q.uses_slots))
         };
-        let directory = if let Some(mut d) = cached {
-            for root in std::mem::take(&mut d.pending) {
-                d.slot_users += slots(root)?;
-            }
-            d
+        let directory = if let Some(d) = cached {
+            d.refresh(slots)?
         } else {
             let p = input.program();
+            // Keep only initializer layouts in the persistent directory.
+            let data = DataPlan::new(input, selected_data(verified, input)?)?;
             let mut symbols = Symbols::default();
             let mut slot_users = 0;
             for root in input.emitted_functions() {
@@ -361,11 +417,12 @@ impl UnitCatalog {
             Directory {
                 selection: input.selection.clone(),
                 symbols: Arc::new(symbols),
+                data,
                 slot_users,
                 pending: BTreeSet::new(),
             }
         };
-        provision_data(verified, input, layouts, provision)?;
+        directory.data.provision(verified, provision)?;
         *table.lock().expect("unit directory") = Some(directory.clone());
         Some(Self {
             verified: verified.clone(),
@@ -429,7 +486,7 @@ impl UnitRequest {
     pub fn selected_with_data(
         verified: &VerifiedProgram,
         input: &Prepared<'_>,
-        mut provision: impl FnMut(String, ImageData) -> Option<()>,
+        provision: impl FnMut(String, ImageData) -> Option<()>,
     ) -> Option<Vec<Self>> {
         let mut layouts = selected_data(verified, input)?;
         let mut requests = Vec::new();
@@ -437,7 +494,7 @@ impl UnitRequest {
             let (qualification, reused) = qualify(verified, root, &mut layouts)?;
             requests.push(Self::new(verified, root, qualification, reused));
         }
-        provision_data(verified, input, layouts, &mut provision)?;
+        DataPlan::new(input, layouts)?.provision(verified, provision)?;
         Some(requests)
     }
 
@@ -1359,6 +1416,19 @@ mod tests {
         let requests = UnitRequest::selected(&program, &input).unwrap();
         let catalog = UnitCatalog::select(&program, &input, |_, _| Some(())).unwrap();
         assert!(catalog.uses_slot_stack());
+        // A second edit before launch has no saved qualification left
+        // to remove. A failed refresh may not consume the pending check.
+        let mut pending = catalog.directory.clone();
+        pending.invalidate(0, &program.plans.qualified.lock().unwrap());
+        pending.invalidate(0, &HashMap::new());
+        assert_eq!(pending.slot_users, 0);
+        assert!(pending.clone().refresh(|_| None).is_none());
+        let without = pending.clone().refresh(|_| Some(0)).unwrap();
+        assert_eq!(without.slot_users, 0);
+        let restored = pending.refresh(|_| Some(1)).unwrap();
+        assert_eq!(restored.slot_users, 1);
+        assert!(restored.pending.is_empty());
+        assert!(catalog.uses_slot_stack());
         assert!(requests[0].uses_slot_stack());
         assert!(!requests[0].is_materialized());
         let plan = requests[0].plan().unwrap();
@@ -1590,12 +1660,46 @@ mod tests {
     }
 
     #[test]
+    fn initializer_keys_require_the_same_selected_data_and_slot() {
+        let (request, _) = data_plan(true, 22);
+        let mut program = VerifiedProgram::new((*request.source).clone(), 1).unwrap();
+        let collect = |verified: &VerifiedProgram| {
+            let opts = Options::default();
+            let input = Prepared::for_roots(verified.interface(), &opts, &[0]).unwrap();
+            let mut items = Vec::new();
+            UnitCatalog::select(verified, &input, |_, item| {
+                items.push(item);
+                Some(())
+            })
+            .unwrap();
+            items
+        };
+        let old = collect(&program);
+        let key = old[1].key();
+        assert!(!old[0].matches(&key));
+        assert!(collect(&program)[1].matches(&key));
+        let mut patch = chapter13::LinkedPatch::default();
+        patch.statics.push(0);
+        program.plans = Arc::new(program.plans.after_patch(&patch, &program.program));
+        assert!(collect(&program)[1].matches(&key));
+        patch.statics.push(2);
+        Arc::make_mut(&mut program.program).statics[2].init[0] = Operand::U32(23);
+        program.plans = Arc::new(program.plans.after_patch(&patch, &program.program));
+        let edited = collect(&program);
+        assert!(!edited[1].matches(&key));
+        assert_eq!(edited[1].item().init, [Operand::U32(23)]);
+        assert_eq!(old[1].item().init, [Operand::U32(22)]);
+        drop(old);
+        assert!(key.data.upgrade().is_none());
+    }
+
+    #[test]
     fn image_data_keeps_the_selected_revision_and_layouts() {
         let (_, earlier) = data_plan(false, 22);
         let (_, later) = data_plan(true, 24);
         for (data, value) in [(&earlier, 22), (&later, 24)] {
             assert_eq!(data.len(), 2);
-            assert!(Arc::ptr_eq(&data[0].layouts, &data[1].layouts));
+            assert!(Arc::ptr_eq(&data[0].data, &data[1].data));
             let right = data.iter().find(|d| d.item().name == "right").unwrap();
             assert_eq!(right.item().init, [Operand::U32(value)]);
             assert_eq!(right.layout(right.item().ty).unwrap().size, 4);

@@ -319,7 +319,11 @@ for a subset of operations. Internal callbacks can also take or return
 these values. Jitter can read and borrow immutable statics, including
 method tables with size, alignment and function entries. Each nonempty
 static has one address across readers in a process. The driver validates
-the selected initializers up front. A plain initializer retains the verified
+the selected initializers up front. The `jitter-data` row counts previously
+validated and freshly checked nonempty initializers. A verified selection
+with unchanged static inputs can reuse byte offsets and gate names.
+Each image gets its own deferred loaders and addresses.
+A plain initializer retains the verified
 program and shared layouts. Its first reader triggers the AOT byte writer.
 The first import of a table with function pointers binds its lazy call
 gates. Tables with alignment above 4096 bytes bind gates at image setup

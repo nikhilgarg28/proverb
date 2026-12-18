@@ -33,6 +33,7 @@ struct Compiler {
     environment: jitter::Key,
     storage: Vec<jitter::Zeroed>,
     data: BTreeMap<String, jitter::Initializer>,
+    reused_data: usize,
     backend: native::UnitBackend,
     revision: jitter::Key,
     packed: AtomicU64,
@@ -135,11 +136,19 @@ impl jitter::Codegen for Compiler {
     }
 }
 
+// The previous image's gate names and byte offsets, never addresses,
+// materialized bytes, or a handle to a previous arena.
+struct DataRecipe {
+    key: proverb_codegen::ImageDataKey,
+    functions: Vec<(u32, String)>,
+}
+
 /// Keep artifact bytes and the host runtime across requests, without
 /// retaining a guest image or a compiler revision.
 #[derive(Default)]
 pub struct Resources {
     memory: Arc<Memory>,
+    recipes: Mutex<BTreeMap<String, DataRecipe>>,
     runtime: OnceLock<std::io::Result<Arc<Runtime>>>,
 }
 
@@ -190,22 +199,38 @@ impl Runner {
             return Ok(None);
         }
         let mut data = BTreeMap::new();
+        let mut previous = std::mem::take(&mut *resources.recipes.lock().expect("data recipes"));
+        let mut recipes = BTreeMap::new();
+        let mut reused_data = 0;
         let Some(catalog) = UnitCatalog::select(verified, input, |name, data_item| {
             let layout = data_item.layout(data_item.item().ty)?;
             let (align, size) = (layout.align as usize, layout.size as usize);
-            let mut functions = Vec::new();
-            native::check_image_data(&data_item, |offset, target| {
-                let gate = blake3::Hash::from(p.function_symbol(target))
-                    .to_hex()
-                    .to_string();
-                functions.push((offset, gate));
-                Ok(())
-            })
-            .ok()?;
+            let recipe = match previous.remove(&name).filter(|r| data_item.matches(&r.key)) {
+                Some(hit) => {
+                    reused_data += 1;
+                    hit
+                }
+                None => {
+                    let mut functions = Vec::new();
+                    native::check_image_data(&data_item, |offset, target| {
+                        let gate = blake3::Hash::from(p.function_symbol(target))
+                            .to_hex()
+                            .to_string();
+                        functions.push((offset, gate));
+                        Ok(())
+                    })
+                    .ok()?;
+                    DataRecipe {
+                        key: data_item.key(),
+                        functions,
+                    }
+                }
+            };
             let mut init = jitter::Initializer::deferred(size, align, move || {
                 native::image_bytes(&data_item).map_err(anyhow::Error::msg)
             });
-            init.functions = functions;
+            init.functions = recipe.functions.clone();
+            recipes.insert(name.clone(), recipe);
             data.insert(name, init).is_none().then_some(())
         }) else {
             return Ok(None);
@@ -243,6 +268,7 @@ impl Runner {
             catalog,
             items: Mutex::default(),
             data,
+            reused_data,
             storage,
             revision,
             packed: AtomicU64::default(),
@@ -272,6 +298,7 @@ impl Runner {
                 }
             }
         })?;
+        *resources.recipes.lock().expect("data recipes") = recipes;
         Ok(Some(Self {
             runtime,
             service,
@@ -318,6 +345,11 @@ impl Runner {
                 reused += usize::from(item.request.reused_plan());
             }
             timings.reuse("jitter-plan", reused, demanded - reused);
+            timings.reuse(
+                "jitter-data",
+                self.compiler.reused_data,
+                self.compiler.data.len() - self.compiler.reused_data,
+            );
             let (mut plain, mut ready, mut relocations) = (0usize, 0usize, 0usize);
             let mut tables_ready = 0;
             for item in self.compiler.data.values() {

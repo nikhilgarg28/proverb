@@ -7013,6 +7013,14 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             });
         }
         if jitter {
+            let recipes = counts(stages, "jitter-data");
+            assert_eq!(recipes.len(), 1);
+            let (hits, checked) = recipes[0];
+            if i == 2 {
+                assert!(hits == 0 && checked > 0, "new initializer {recipes:?}");
+            } else {
+                assert!(hits > 0 && checked == 0, "unchanged data {recipes:?}");
+            }
             let native = counts(stages, "jitter-object");
             assert_eq!(native.len(), 1);
             // The image owns VALUE. Its reader imports the same symbol

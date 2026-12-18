@@ -557,3 +557,15 @@ startup latency. Static provisioning and export checks remain per image.
 The small cold benchmark measured 0.183 ms for serial backend
 preparation on both builds. Core instructions changed from 655,841,126
 to 655,986,342 (+0.022%). That benchmark does not run Jitter.
+
+### M6-06 · Static layout and relocation reuse
+
+Repeat M6-05 after the release builds finish. All 36 reports matched.
+For each workload the first Jitter request checked four nonempty data
+initializers. Each of eight edits retained all four, resolved nine
+functions and emitted one object. Median jitter-prepare time including
+worker startup was 19.99 ms with 128 untaken calls and 21.17 ms with
+1,024. The previous medians were 18.76 and 30.31 ms. Startup varies,
+so the work counts provide stronger evidence than the latency change.
+The cold small benchmark measured 0.183 ms serial backend preparation on
+both builds and 655,994,759 versus 655,986,342 Core instructions.
