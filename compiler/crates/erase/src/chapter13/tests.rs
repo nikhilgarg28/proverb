@@ -50,6 +50,9 @@ fn chain_rest(s: &mut c::Stmt) -> Option<&mut c::Stmt> {
         | S::Destruct { rest, .. }
         | S::Pack { rest, .. }
         | S::Select { rest, .. }
+        | S::SelectVal { rest, .. }
+        | S::OpenAny { body: rest, .. }
+        | S::AnyHold { rest, .. }
         | S::EndE { rest, .. }
         | S::Clear { rest, .. }
         | S::Bind { rest, .. }
@@ -57,7 +60,17 @@ fn chain_rest(s: &mut c::Stmt) -> Option<&mut c::Stmt> {
         | S::HoldCall { rest, .. }
         | S::Release { rest, .. }
         | S::Enter { rest, .. } => Some(rest),
-        _ => None,
+        S::Case { .. }
+        | S::CasePlace { .. }
+        | S::Join { .. }
+        | S::Loop { .. }
+        | S::Jump { .. }
+        | S::Continue { .. }
+        | S::Break { .. }
+        | S::Ret { .. }
+        | S::RetPlaces { .. }
+        | S::Abort { .. }
+        | S::Absurd { .. } => None,
     }
 }
 
@@ -77,19 +90,19 @@ fn nested(s: &mut c::Stmt, i: u32) -> Option<&mut c::Stmt> {
 
 /// Every statement path of a chain: each statement, and those of its
 /// nested chains.
-fn paths(s: &c::Stmt, prefix: &[u32], out: &mut Vec<Vec<u32>>) {
-    let mut s = s.clone();
+fn paths(mut s: &mut c::Stmt, prefix: &[u32], out: &mut Vec<Vec<u32>>) {
     for n in 0.. {
         let mut here = prefix.to_vec();
         here.push(n);
         out.push(here.clone());
-        for i in 0..8 {
-            if let Some(b) = nested(&mut s.clone(), i) {
-                paths(b, &[here.clone(), vec![i]].concat(), out);
-            }
+        for i in 0.. {
+            let Some(b) = nested(s, i) else { break };
+            here.push(i);
+            paths(b, &here, out);
+            here.pop();
         }
-        match chain_rest(&mut s) {
-            Some(r) => s = r.clone(),
+        match chain_rest(s) {
+            Some(r) => s = r,
             None => return,
         }
     }
@@ -98,14 +111,24 @@ fn paths(s: &c::Stmt, prefix: &[u32], out: &mut Vec<Vec<u32>>) {
 #[test]
 fn an_error_is_located_at_its_statement_in_every_chain() {
     let mut checked_paths = 0;
-    for name in ["generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json"] {
+    for (name, function, expected) in [
+        (
+            "generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json",
+            "get_or",
+            &[0, 0, 0][..],
+        ),
+        (
+            "unions-a-union-s-payload-moved-out-by-a-select-by-value.accept.json",
+            "main",
+            &[1][..],
+        ),
+    ] {
         let st = &mut c::new_store();
         let program = corpus_program(st, name);
-        // A generic function with a case whose arms are chains.
-        let main = program.bodies.iter().position(|b| b.0 == "get_or").unwrap();
+        let main = program.bodies.iter().position(|b| b.0 == function).unwrap();
         let mut all = vec![];
-        paths(&program.bodies[main].1, &[], &mut all);
-        assert!(all.iter().any(|p| p.len() > 1), "{name}: no nested chain");
+        paths(&mut program.bodies[main].1.clone(), &[], &mut all);
+        assert!(all.iter().any(|p| p == expected), "{name}: {all:?}");
         for path in all {
             let mut broken = program.clone();
             break_at(&mut broken.bodies[main].1, &path).unwrap();
