@@ -1381,3 +1381,93 @@ fn abort_takes_one_lent_authority_and_returns_never() {
         serde_json::json!({"tuple": {"elems": []}})
     )));
 }
+
+/// `struct A<; i> { _seal: () }`, `begin(x: &bool) -> (key: Nat; (bool,
+/// A<; key>))` entering the scope whose exit is `end<; k>(x: &bool, a:
+/// A<; k>)`, and `fn g(x: bool) { hold held := &x; enter v :=
+/// begin(&held) -> (key) pin v.1; <between>; r := end[key](&held, move
+/// <exit>); release held; return () }`.
+fn scope_program(
+    st: &mut Store,
+    between: impl FnOnce(serde_json::Value) -> serde_json::Value,
+    exit: &str,
+) -> Program {
+    let a = |i: &str| named_json("A", i);
+    let unit = serde_json::json!({"tuple": {"elems": []}});
+    let part = |f: &str| serde_json::json!({"field": {"p": {"loc": {"x": "v"}}, "f": f}});
+    let after = serde_json::json!({"var": {"x": "r", "ty": unit, "rest": {"assign": {
+        "p": {"loc": {"x": "r"}},
+        "r": {"call": {
+            "f": {"callee": {"fn": {"g": "end"}}, "indices": [var_json("key")], "types": []},
+            "args": [{"shr": {"p": {"loc": {"x": "held"}}}}, {"val": {"o": {"move": {"p": part(exit)}}}}],
+            "largs": [], "binds": [], "apart": []}},
+        "rest": {"release": {"x": "held", "binds": [],
+                             "rest": {"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}}},
+    }}}});
+    let body = serde_json::json!({"hold": {"x": "held", "exclusive": false, "p": {"loc": {"x": "x"}},
+        "apart": [], "rest": {"enter": {
+            "v": "v", "f": {"callee": {"fn": {"g": "begin"}}, "indices": [], "types": []},
+            "x": "held", "key": "key", "pin": part("1"), "facts": [], "rest": between(after)}}}});
+    let sig = |params: serde_json::Value, ret: serde_json::Value| {
+        serde_json::json!({
+            "typeParams": [], "generic": [], "params": params, "needs": [],
+            "ret": {"owned": {"ty": ret}}, "result": "result", "gives": [],
+            "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": false,
+        })
+    };
+    let mut begin = sig(
+        serde_json::json!([["x", ["shr", "bool"]]]),
+        serde_json::json!({"tuple": {"elems": ["bool", a("key")]}}),
+    );
+    begin["gives"] = serde_json::json!([["key", {"ty": {"type": nat_json()}}]]);
+    begin["results"] = serde_json::json!(1);
+    begin["scopeEnter"] = serde_json::json!("end");
+    let mut end = sig(
+        serde_json::json!([["x", ["shr", "bool"]], ["a", ["val", a("k")]]]),
+        unit.clone(),
+    );
+    end["generic"] = serde_json::json!([["k", {"ty": {"type": nat_json()}}]]);
+    end["scopeExit"] = serde_json::json!(true);
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
+        "records": [], "trusted": [], "erasedFns": [],
+        "structs": [{"name": "A", "typeParams": [], "indices": ["i"],
+                     "fields": [["_seal", unit]], "plain": true, "phantom": true}],
+        "fns": [["begin", begin], ["end", end],
+                ["g", sig(serde_json::json!([["x", ["val", "bool"]]]), unit.clone())]],
+        "bodies": [["g", body]],
+    });
+    from_json::<Program>(st, json).after(super::prelude())
+}
+
+#[test]
+fn enter_pins_a_place_of_its_result_until_exit_moves_it() {
+    use super::error::Rule;
+    let check = |between: fn(serde_json::Value) -> serde_json::Value, exit: &str| {
+        let mut st = super::new_store();
+        let p = scope_program(&mut st, between, exit);
+        super::check::check_program(&mut st, &p)
+    };
+    assert_eq!(check(|after| after, "1"), Ok(()));
+    // another part of the result is read while the pin is held
+    let read = |after| {
+        serde_json::json!({"var": {"x": "b", "ty": "bool", "rest": {"assign": {
+            "p": {"loc": {"x": "b"}},
+            "r": {"use": {"o": {"copy": {"p": {"field": {"p": {"loc": {"x": "v"}}, "f": "0"}}}}}},
+            "rest": after}}}})
+    };
+    assert_eq!(check(read, "1"), Ok(()));
+    // the pinned place is moved before exit
+    let take = |after| {
+        serde_json::json!({"var": {"x": "w", "ty": named_json("A", "key"), "rest": {"assign": {
+            "p": {"loc": {"x": "w"}},
+            "r": {"use": {"o": {"move": {"p": {"field": {"p": {"loc": {"x": "v"}}, "f": "1"}}}}}},
+            "rest": after}}}})
+    };
+    let e = check(take, "1").unwrap_err();
+    assert_eq!(e.rule, Rule::CheckHold, "{e:?}");
+    // exit moves another place than the pinned one
+    let e = check(|after| after, "0").unwrap_err();
+    assert_eq!(e.rule, Rule::CheckEnterPinned, "{e:?}");
+}

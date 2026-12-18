@@ -249,8 +249,9 @@ impl Stmt {
                     p.map(m);
                     rest
                 }
-                Stmt::Enter { f, rest, .. } => {
+                Stmt::Enter { f, pin, rest, .. } => {
                     f.map(m);
+                    pin.map(m);
                     rest
                 }
                 Stmt::AnyHold {

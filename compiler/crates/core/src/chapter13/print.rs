@@ -881,14 +881,14 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 rest,
             } => (
                 format!(
-                    "enter {v} := {}(&{x}) -> ({});",
+                    "enter {v} := {}(&{x}) -> ({}) pin {};",
                     target(st, f),
                     std::iter::once(key)
-                        .chain(std::iter::once(pin))
                         .chain(facts)
                         .cloned()
                         .collect::<Vec<_>>()
-                        .join(", ")
+                        .join(", "),
+                    place(st, pin)
                 ),
                 rest,
             ),

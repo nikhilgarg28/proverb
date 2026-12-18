@@ -249,8 +249,9 @@ pub struct Hold {
     pub perms: Vec<(String, Mode)>,
     pub kind: HoldKind,
     pub entered: bool,
-    /// The permission pinned to this hold, until `exit` takes it.
-    pub pinned: Option<String>,
+    /// The place pinned by `enter`, until `exit` moves it: held by `&`
+    /// meanwhile (`core.check.enter.pinned`).
+    pub pinned: Option<RPlace>,
     pub exit_fn: Option<Target>,
     pub exited: bool,
 }
@@ -374,8 +375,14 @@ impl State {
     }
 
     /// Every place a hold in force keeps held, with its mode.
-    pub fn held(&self) -> impl Iterator<Item = &(RPlace, Mode)> {
-        self.holds.iter().flat_map(|h| h.held.iter())
+    /// The places held, with a pinned place held by `&`.
+    pub fn held(&self) -> impl Iterator<Item = (&RPlace, Mode)> {
+        self.holds.iter().flat_map(|h| {
+            h.held
+                .iter()
+                .map(|e| (&e.0, e.1))
+                .chain(h.pinned.iter().map(|p| (p, Mode::Shr)))
+        })
     }
 
     /// The variant facts that survive a change of the place `p`.
@@ -402,11 +409,6 @@ impl State {
             .map(|e| (e.0.clone(), e.2))
     }
 
-    /// A permission pinned to a hold by `enter`.
-    pub fn pinned(&self, k: &str) -> bool {
-        self.holds.iter().any(|h| h.pinned.as_deref() == Some(k))
-    }
-
     /// A hold in force keeps the permission `k` held.
     pub fn perm_held(&self, k: &str, exclusive_only: bool) -> bool {
         self.holds.iter().any(|h| {
@@ -417,13 +419,11 @@ impl State {
     }
 
     /// The permission variables that stay in `L` across a jump: those the
-    /// `needs` block lends, and those pinned to a hold in force, which the
-    /// join point keeps with the hold (`core.check.join`,
-    /// `core.check.enter.pinned`).
+    /// `needs` block lends (`core.check.join`).
     pub fn kept_perms(&self) -> Vec<(String, PermVar)> {
         self.perms
             .iter()
-            .filter(|e| e.1.lent.is_some() || self.pinned(&e.0))
+            .filter(|e| e.1.lent.is_some())
             .cloned()
             .collect()
     }
