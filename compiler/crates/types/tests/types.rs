@@ -141,6 +141,18 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
     let parsed = parse_all(&sources, threads);
     let resolved = resolve_parsed(sources, parsed, threads);
     let checked = beside_std(&resolved, threads, true);
+    // Check the merged index against resolution itself. Comparing
+    // serial and parallel runs alone misses a consistent numbering bug.
+    let mut functions = 0;
+    for (i, item) in resolved.world.items.iter().enumerate() {
+        if item.kind == proverb_resolve::ItemKind::Fn {
+            functions += 1;
+            let id = checked.sigs.fn_of_item[&proverb_resolve::ItemId(i as u32)];
+            let f = &checked.sigs.fns[id.0 as usize];
+            assert_eq!((f.file, f.node), (item.file, item.node), "{}", item.name);
+        }
+    }
+    assert_eq!(checked.sigs.fn_of_item.len(), functions);
     let mut out = String::new();
     out += &resolved.render();
     for (i, names) in resolved.files.iter().enumerate() {

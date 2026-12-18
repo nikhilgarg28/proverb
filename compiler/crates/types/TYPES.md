@@ -50,6 +50,13 @@ is checked against the signatures alone, never against another body
 (`mod.check`). Bodies do not depend on each other, so they are checked in
 parallel, and so are the files whose signatures are read.
 
+The item-to-function index belongs to the merged signatures. File
+workers collect functions in declaration order. Once their numbers
+are final, the merger looks up the item at each declaration node
+in the current revision. This covers foreign and top-level functions.
+Methods and block locals keep their own lookup rules. The standard
+library prefix shares its identity table with its merged signatures.
+
 A signature containing `unfold!` has a separate visibility check
 (`logic.unfold.privacy`). Workers report the selected openings in signatures
 and direct references to restricted fields and helpers in logic bodies.

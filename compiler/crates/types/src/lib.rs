@@ -211,7 +211,7 @@ pub fn check_beside_checked_std(
 /// library is loaded first, so they are a prefix of every program's.
 pub struct TypesPrefix {
     end: DeclStart,
-    identities: identity::Identities,
+    identities: std::sync::Arc<identity::Identities>,
     merged: items::Merged,
     /// what the reporting passes over every declaration find of the
     /// library (`reports`)
@@ -231,10 +231,9 @@ struct DeclStart {
 impl TypesPrefix {
     pub fn new(std: &proverb_resolve::StdPrefix, threads: usize) -> TypesPrefix {
         let resolved = std.resolved();
-        let identities = identity::Identities::new(&resolved.world);
         let mut sigs = items::collect(resolved, threads);
         sigs.target = std.target();
-        sigs.identities = std::sync::Arc::new(identities.clone());
+        let identities = sigs.identities.clone();
         let reader = Reader::new(resolved);
         derive(&reader, &mut sigs);
         let foreign = foreign::Values::new(&sigs);
@@ -461,7 +460,7 @@ fn run(
     // apart (RFC 0056)
     let identities = std::sync::Arc::new(match prefix {
         Some(p) => {
-            let mut identities = p.identities.clone();
+            let mut identities = (*p.identities).clone();
             identities.extend(&resolved.world);
             identities
         }
@@ -474,13 +473,13 @@ fn run(
     let incremental = cache.zip(table.as_ref());
     let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
         resolved,
+        identities.clone(),
         threads,
         incremental,
         verify,
         prefix.map(|p| &p.merged),
     );
     sigs.target = target;
-    sigs.identities = identities.clone();
     let reader = Reader::new(resolved);
     derive(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);

@@ -2985,7 +2985,8 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
 /// on its own, on `threads` threads, then put together in the order of the
 /// files.
 pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
-    collect_with_cache(resolved, threads, None, false, None).0
+    let identities = std::sync::Arc::new(crate::identity::Identities::new(&resolved.world));
+    collect_with_cache(resolved, identities, threads, None, false, None).0
 }
 
 /// The signatures of every file, each reused from `cache` where it can be.
@@ -2994,12 +2995,23 @@ pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
 /// collected again.
 pub(crate) fn collect_with_cache(
     resolved: &Resolved,
+    identities: std::sync::Arc<crate::identity::Identities>,
     threads: usize,
     cache: Option<(&dyn SourceCache, &Revisions)>,
     verify: bool,
     prefix: Option<&Merged>,
 ) -> (Sigs, Reuse, Vec<FileId>) {
-    let (sigs, reuse, differs) = collect_merged(resolved, threads, cache, verify, prefix);
+    let (mut sigs, reuse, differs) = collect_merged(resolved, threads, cache, verify, prefix);
+    sigs.identities = identities;
+    // Only the merged table knows the final FnIds. Resolution already
+    // associates top-level and foreign declarations with items. Methods
+    // and block locals have no item at their declaration node.
+    let first = prefix.map_or(0, |p| p.sigs.fns.len());
+    for (i, f) in sigs.fns.unrecorded().iter().enumerate().skip(first) {
+        if let Some(item) = sigs.identities.item_at(f.file, f.node) {
+            sigs.fn_of_item.insert(item, FnId(i as u32));
+        }
+    }
     (finish(sigs, resolved), reuse, differs)
 }
 
@@ -3964,13 +3976,6 @@ fn collect_file(
 
     // functions at the top of a file, those of C headers, and those of
     // `impl` blocks
-    // the items of a file are in the order of the text
-    let item_at = |node: u32| {
-        items
-            .binary_search_by_key(&node, |id| world.item(*id).node)
-            .ok()
-            .map(|i| items[i])
-    };
     let root = reader.tree(file_id).root();
     for top in root.children() {
         let decls: Vec<Node<'_>> = match top.kind() {
@@ -3986,10 +3991,7 @@ fn collect_file(
             _ => continue,
         };
         for decl in decls {
-            let f = function(&reader, sigs, aliases, file_id, decl, &[], None, None, None);
-            if let Some(item) = item_at(decl.index()) {
-                sigs.fn_of_item.insert(item, f);
-            }
+            function(&reader, sigs, aliases, file_id, decl, &[], None, None, None);
         }
     }
     // Resolution already visits block-local declarations. Reuse its index
@@ -4234,11 +4236,6 @@ fn merge(
         local_fns.sort_by_key(|((file, node), _)| (file.0, *node));
         for (local, f) in local_fns {
             out.local_fns.insert(local, FnId(f.0 + fn_base));
-        }
-        let mut fn_of_item: Vec<_> = part.fn_of_item.into_iter().collect();
-        fn_of_item.sort_by_key(|(item, f)| (f.0, item.0));
-        for (item, f) in fn_of_item {
-            out.fn_of_item.insert(item, FnId(f.0 + fn_base));
         }
         let mut interface_fns: Vec<_> = part.interface_fns.into_iter().collect();
         interface_fns.sort_by_key(|(id, _)| (file_of(*id).0, id.0));
