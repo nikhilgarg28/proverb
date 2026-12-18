@@ -21,7 +21,7 @@ logic fn compare<T: Logical + Copy + Fungible>(a: Snap<T>, b: Snap<T>)
 
 logic fn witness(m: Marker) -> @(m === m) {
     let known = <Marker as Fungible>::same(snap!(m), snap!(m));
-    compare<Marker>(&m, &m)
+    compare<Marker>(snap!(m), snap!(m))
 }
 
 fn main() -> u32 {
