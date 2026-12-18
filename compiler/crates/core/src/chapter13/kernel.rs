@@ -4532,6 +4532,13 @@ impl Lo<'_> {
                         "the field {f}, whose snapshot type names the fields before it, read as a struct"
                     ));
                 }
+                let s = match self.st.shape_view(s) {
+                    ShapeView::Scalar { r#type } => match self.st.tm_view(r#type) {
+                        View::ShapeTy { s } => s,
+                        _ => s,
+                    },
+                    _ => s,
+                };
                 Ok((
                     s,
                     At {
@@ -4543,7 +4550,7 @@ impl Lo<'_> {
             View::SetField { t, .. } => self.shape_of(bound, t),
             View::Record { s, .. } | View::Variant { s, .. } => Ok((s, At::HERE)),
             // a case into a snapshot type, as a payload write states it
-            View::Cases { r, .. } => match self.st.tm_view(r) {
+            View::Model { r, .. } | View::Cases { r, .. } => match self.st.tm_view(r) {
                 View::ShapeTy { s } => Ok((s, At::HERE)),
                 _ => Err("the type of this term is not a struct's snapshot type".into()),
             },
@@ -4811,55 +4818,10 @@ impl Lo<'_> {
                     self.tm(bound, t)?,
                 )?
             }
-            View::Model { t: inner, r } => match self.tuple_model(r) {
-                // a tuple's model (`model_of_ty`): the tuple of its
-                // components' models, a component whose model type is its
-                // snapshot type kept as it is
-                Some(fields) => {
-                    let (s, k) = self.shape_of(bound, inner)?;
-                    let Some((_, sources)) = self.record(s) else {
-                        return Err("the model of a tuple of a value that is not a tuple".into());
-                    };
-                    let mut values = Vec::with_capacity(fields.len());
-                    // a proof component has no model: the model's components
-                    // are found in the value's by name (`types.tuple.dependent`)
-                    for (j, (f, r)) in fields.iter().enumerate() {
-                        let j = j as u32;
-                        let Some(i) = sources.iter().position(|e| &e.0 == f) else {
-                            return Err("the model of a tuple with another component".into());
-                        };
-                        let (i, source) = (i as u32, &sources[i].1);
-                        let ShapeView::Scalar { r#type } = st.shape_view(*r) else {
-                            return Err("a tuple model component that is not a type".into());
-                        };
-                        let field = self.field(bound, inner, f)?;
-                        // component `j` of the model's record shape is under
-                        // the binders of the components before it
-                        let model = runtime_model::unshift(
-                            &self.tm(&Self::under_fields(bound, j), r#type)?,
-                            j,
-                            0,
-                        )?;
-                        values.push(if self.field_shape_at(bound, k, i, *source)? == model {
-                            field
-                        } else {
-                            let outer = Self::under_fields(&Self::context(bound, k)?, i);
-                            let x = self
-                                .lowered(&outer, *source)?
-                                .unshift(i)?
-                                .map(&|t| k.here(t, 0))?;
-                            model_term(self.inds, &x, field, &model)?
-                        });
-                    }
-                    self.product(bound, At::HERE, "()", &fields, &values)?
-                }
-                None => {
-                    let (s, k) = self.shape_of(bound, inner)?;
-                    let shape = self.lowered_at(bound, k, s)?;
-                    let value = self.tm(bound, inner)?;
-                    model_term(self.inds, &shape, value, &self.tm(bound, r)?)?
-                }
-            },
+            View::Model { t: inner, r } => {
+                let (source, k) = self.shape_of(bound, inner)?;
+                self.component_model(bound, k, source, self.tm(bound, inner)?, At::HERE, r)?
+            }
             View::Unrepresented { what } => {
                 return Err(format!(
                     "{} is not represented in the kernel logic",
@@ -4874,6 +4836,69 @@ impl Lo<'_> {
                 ));
             }
         })
+    }
+
+    fn component_model(
+        &self,
+        bound: &[Option<Shape>],
+        k: At,
+        source: Shape,
+        value: Term,
+        m: At,
+        r: Tm,
+    ) -> Result<Term, String> {
+        let Some(fields) = self.tuple_model(r) else {
+            let shape = self.lowered_at(bound, k, source)?;
+            let model = m.here(&self.tm(&Self::context(bound, m)?, r)?, 0)?;
+            return model_term(self.inds, &shape, value, &model);
+        };
+        let Some((name, sources)) = self.record(source) else {
+            return Err("the model of a tuple of a value that is not a tuple".into());
+        };
+        // Proof components have no model. Match by name and track the
+        // source and model binder depths separately (types.tuple.dependent).
+        let mut values = Vec::with_capacity(fields.len());
+        for (j, (f, r)) in fields.iter().enumerate() {
+            let i = sources
+                .iter()
+                .position(|e| e.0 == *f)
+                .ok_or_else(|| format!("no field {f}"))?;
+            let source = sources[i].1;
+            let ShapeView::Scalar { r#type } = self.st.shape_view(*r) else {
+                return Err("a tuple model component that is not a type".into());
+            };
+            let field = if self.plain(&sources) {
+                let product = self.product_of(bound, k, &name, &sources)?;
+                runtime_model::project_at(&product.types, &product.families, value.clone(), i)?
+            } else {
+                let types = self.field_types_at(bound, k, &sources)?;
+                let tail = runtime_model::marker(&origin(&name))?.0;
+                runtime_model::telescope_project(&types, &tail, value.clone(), i)?
+            };
+            let target = At {
+                under: m.under + j as u32,
+                ..m
+            };
+            let model = target.here(&self.tm(&Self::context(bound, target)?, r#type)?, 0)?;
+            values.push(
+                if self.field_shape_at(bound, k, i as u32, source)? == model {
+                    field
+                } else {
+                    self.component_model(
+                        bound,
+                        At {
+                            under: k.under + i as u32,
+                            ..k
+                        },
+                        source,
+                        field,
+                        target,
+                        r#type,
+                    )?
+                },
+            );
+        }
+        self.product(bound, m, "()", &fields, &values)
     }
 
     /// The fields of `r` where it is the type of a tuple's models.

@@ -2054,9 +2054,14 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
     if s.boundBelow i 0 then
       throw s!"the field {f}, whose snapshot type names the fields before it, read as a struct"
     -- outside the binders of the fields before it
-    pure (s.drop i 0)
+    match s.drop i 0 with
+    | .scalar (.shapeTy inner) => pure inner
+    | s => pure s
   | .setField t _ _ => shapeOf L bound t
   | .record s _ | .variant s _ _ => pure s
+  -- a tuple's model, whose type is the snapshot type of its components'
+  -- models (`modelOfTy`)
+  | .model _ (.shapeTy s) => pure s
   -- a case into a snapshot type, as a payload write states it
   | .cases _ _ (.shapeTy s) _ => pure s
   | _ => throw "the type of this term is not a struct's snapshot type"
