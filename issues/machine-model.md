@@ -86,3 +86,12 @@ stake field visible, so Heap's own `set_frame` failed. Answered by a ghost
 record in the machine model (a stored value's logical part lives in memory,
 erased, counted once), `stakes` no longer looking into cells, and `frame`
 hiding each Corp permission whole.
+
+Codex's third review (`f4c3833`) found: `frame` hid a whole permission,
+including a runtime field beside a direct Share; ghost records keyed by
+physical address could not tell zero-sized cells apart; and `take`'s
+transfer out of the ghost record was unspecified. Answered: `frame` hides
+only the Share and its struct's logical and proof fields; addresses keep
+chapter 9's cell identity and key the records; the machine has `load`
+(copy, record kept), `take` (move, record cleared) and `store` (needs an
+empty record).

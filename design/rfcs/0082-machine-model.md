@@ -77,22 +77,45 @@ std re-exports them. Core names `foundation`'s items only by language item
 Memory is a set of blocks. A block has a size, an alignment, whether it is
 live, the Corp it belongs to (its *tag*), one abstract byte per offset, and
 a *ghost record*: for each address where a value was stored, that value's
-logical part (below). An abstract byte is uninitialized, a data byte, or
-the `i`-th byte of a pointer. The ghost record exists only in the model and
-erases: it has no bytes and no runtime cost. An address is a block and an offset, and pointer comparison
-observes physical placement, as `mem.model` says today. The model is
+logical part (below), which also answers for the fields of that value at
+their offsets. An abstract byte is uninitialized, a data byte, or the
+`i`-th byte of a pointer. The ghost record exists only in the model and
+erases: it has no bytes and no runtime cost.
+
+An address (`Addr`) is logical, as `mem.model` and `mem.cell.identity` say
+today: a block, an offset, and a cell identity. Distinct cells have
+distinct addresses even when their physical placement is equal, as for two
+zero-sized cells side by side; pointer comparison observes physical
+placement only. Ghost records are keyed by the logical address, so each
+zero-sized cell has its own record although it has no bytes. Cell
+identities erase like the rest of a pointer's logical part. The model is
 sequential: one thread, no atomics.
 
-The operations are: load a value of type `T` at an address, store one,
-copy `n` bytes, move `n` bytes (overlapping), and `write_bytes` (memset).
-Each faults when its block is dead, the range is out of bounds, the address
-is misaligned for `T`, or a load's bytes and ghost record do not decode as
-a `T`. A store writes the value's bytes and its ghost record; a load reads
-both. `move` carries the ghost records of the moved range with its bytes
-and clears them at the source; `copy` and `write_bytes` clear the
-destination's records, so a value with logical parts is never duplicated by
-copying its bytes (a later load of such a type there faults, and a checked
-program never does it).
+The operations on values are:
+
+- `load<T>(a)`: reads the bytes and the ghost record at `a` and returns the
+  value, leaving both in place. It is a copy, so it faults unless `T`'s
+  ghost part holds nothing linear and no Share (a `Copy` type, or a borrow
+  through a place, which copies nothing);
+- `take<T>(a)`: reads both and returns the value, and clears the ghost
+  record at `a`. It is a move: the holdings in the record, Shares
+  included, leave memory and are owned by the returned value, so the
+  global invariant's count of live Shares does not change. A later `load`
+  or `take` at `a` faults until a `store`;
+- `store<T>(a, v)`: writes `v`'s bytes and sets the ghost record at `a` to
+  `ghost(v)`. It faults when `a` already has a record, so a value in memory
+  is never overwritten silently: the language's assignment to a place
+  takes the old value out (and drops it) first. The holdings of `v` move
+  into the record.
+
+And on byte runs: `copy` `n` bytes, `move` `n` bytes (overlapping), and
+`write_bytes` (memset). `move` carries the ghost records of the range with
+its bytes and clears them at the source; `copy` and `write_bytes` clear the
+destination's records, so a value with logical parts is never duplicated
+by copying its bytes. Each operation faults when its block is dead, the
+range is out of bounds, the address is misaligned for `T`, or the bytes and
+ghost record do not decode as a `T`. For types with an empty ghost part,
+`take` and `load` lower to the same instruction.
 Pointer arithmetic (`offset`) stays inside a block and is not a memory
 operation. Blocks are born and retired only by the environment
 (`env.birth`) and by the stack.
@@ -225,15 +248,17 @@ invariant. So halving a Grant whose cell holds another Grant halves only
 the outer stake. So an implementation cannot claim more than it owns: a type that
 owns no Share has the empty stake, and its `load_ok` cannot be proved.
 
-`frame<C>(s)` is the rest of `s`. A *`C`-permission* is a value of a
-sealed type with a field that is a Share at `corp_asset<C>()`, such as a
-`Grant` for `C = Heap`. `frame<C>` replaces each `C`-permission inside `s`,
-whole (its Share, its state such as `slot`, and the stake and proof fields
-that depend on them), by a placeholder that keeps only its type, so its
-indices (`T`, `a`, `f`) stay fixed. The compiler computes it beside
-`stakes`. For `Grant` itself, `frame<Heap>(g)` is the placeholder, so
-`set_frame` holds by computation. For a wrapper, the fields outside its
-Grants must come back unchanged. `set_frame`
+`frame<C>(s)` is the rest of `s`. In each struct inside `s` that has a
+field that is a Share at `corp_asset<C>()` (such as a `Grant` for
+`C = Heap`), `frame<C>` replaces that Share field and the struct's logical
+and proof fields (its erased state, such as `slot`, `s` and `st`) by
+placeholders, and keeps every other field: runtime fields, fields that hold
+other permissions or other Corps' Shares, and the type with its indices
+(`T`, `a`, `f`). The compiler computes it beside `stakes`. `Grant` has no
+field of the kept kinds, so `frame<Heap>(g)` is a placeholder of its type
+and Grant's `set_frame` holds by computation. A permission with a runtime
+field beside its Share, or a wrapper with fields beside its Grants, must
+give them back unchanged. `set_frame`
 says that a write changes nothing else: no runtime field, no other
 permission, no Share of another Corp. Without it a wrapper holding a Grant
 and a `u32` could return, from `set`, a snapshot whose `u32` is 999 while
@@ -301,9 +326,10 @@ proved again without the private `s`. In logic, `ready(g)` below abbreviates
 `<Grant<T, a, f> as Place<T, a>>::ready(snap!(g))`, and `value(g)` likewise.
 Heap implements `Place<T, a>` for every `Grant<T, a, f>`, with `ready(g)`
 true when `g.slot` is `Init(v)` and `value(g)` that `v`, and `PlaceMut<T,
-a>` for `Grant<T, a, 1>`. Heap's books key cells by address and type; a
-zero-sized cell holds no bytes, so distinct zero-sized cells at one address
-are told apart by their slots alone.
+a>` for `Grant<T, a, 1>`. Heap's books key cells by logical address, so
+two zero-sized cells are two cells with two ghost records. `init` is a
+`store`, `take` is the machine `take`, and reading through `via` borrows
+the place without moving anything out of the record.
 
 std's Heap functions are checked code over `foundation`'s operations:
 
@@ -463,7 +489,7 @@ the weak-memory proofs of the spike (`Protocol.lean`, `Lend.lean`,
 | `mach.model` | `litmus/machine/heap-cycle.accept.prvb` |
 | `mach.value` | `litmus/machine/struct-roundtrip.accept.prvb`, `litmus/machine/nested-grant-halves.accept.prvb` |
 | `corp.trait` | `litmus/machine/heap-cycle.accept.prvb`, `litmus/machine/place-own-wrapper.accept.prvb`, `litmus/machine/corp-empty-books.reject.prvb`, `litmus/machine/corp-invalid-born.reject.prvb` |
-| `place.trait` | `litmus/machine/place-own-wrapper.accept.prvb`, `litmus/machine/place-without-proof.reject.prvb`, `litmus/machine/place-snapshot-stake.reject.prvb`, `litmus/machine/place-set-frame.reject.prvb` |
+| `place.trait` | `litmus/machine/place-own-wrapper.accept.prvb`, `litmus/machine/place-without-proof.reject.prvb`, `litmus/machine/place-snapshot-stake.reject.prvb`, `litmus/machine/place-set-frame.reject.prvb`, `litmus/machine/place-direct-share-frame.reject.prvb` |
 | `ptr.via` | `litmus/machine/via-read-write.accept.prvb`, `litmus/machine/star-on-ptr.reject.prvb`, `litmus/machine/via-mut-half.reject.prvb` |
 | `heap.grant` | `litmus/machine/heap-cycle.accept.prvb`, `litmus/machine/halves-read.accept.prvb`, `litmus/machine/nested-grant-halves.accept.prvb`, `litmus/machine/read-after-take.reject.prvb`, `litmus/machine/free-while-init.reject.prvb` |
 | `env.birth` | `litmus/machine/birth-own-permission.accept.prvb`, `litmus/machine/birth-foreign-grant.reject.prvb`, `litmus/machine/birth-wrapped-grant.reject.prvb`, `litmus/machine/birth-corp-binding.accept.prvb` |
@@ -496,8 +522,9 @@ force until then):
   today); `mem.class.param` (kept: every type parameter above is
   `?Discard`); `mem.alloc.block`, `mem.alloc.sys` and `mem.alloc.trait`
   (renamed permissions, size as a field); `mem.cell.identity` and
-  `mem.cell.origin` (a Grant is keyed by address and type; a zero-sized
-  cell has no bytes, so cell identities are no longer needed for safety);
+  `mem.cell.origin` (kept: a logical address carries the cell identity,
+  and ghost records are keyed by it; a fresh zero-sized cell gets a fresh
+  identity from the Heap's allocation);
   `mem.inline` (variant names);
 - unchanged: `mem.model` (including pointer comparison), `mem.layout`,
   `mem.no-local-ptr`, `mem.lend` and `with_cell` (locals stay Core's until

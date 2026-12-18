@@ -10,13 +10,19 @@ Memory is a set of blocks. A block has a size, an alignment, whether it is
 live, the Corp it belongs to, one abstract byte per offset (an
 uninitialized byte, a data byte, or the `i`-th byte of a pointer), and a
 ghost record holding, for each address where a value was stored, that
-value's logical part; the ghost record erases. The
+value's logical part; the ghost record erases. An address is logical: a
+block, an offset and a cell identity (`mem.cell.identity`), so distinct
+zero-sized cells have distinct addresses and distinct records. The
 operations are loading and storing a value of a type, copying and moving a
 run of bytes, and `write_bytes`. An operation faults when its block is not
 live, its range leaves the block, its address is not aligned for its type,
-or a load's bytes and ghost record are not a value of its type. A store
-writes both; a load reads both; `move` carries the ghost records with the
-bytes; `copy` and `write_bytes` clear the destination's records. Blocks are born and retired
+or the bytes and ghost record are not a value of its type. A load copies a
+value out and leaves its record; it faults unless the type's ghost part
+holds nothing linear and no Share. A take moves a value out and clears its
+record, so the holdings in the record leave memory with the value. A store
+writes a value's bytes and record and faults where a record already is.
+`move` carries the ghost records with the bytes; `copy` and `write_bytes`
+clear the destination's records. Blocks are born and retired
 only by the environment and the stack. Memory is sequential: one thread, no
 atomics. A checked program never reaches a fault, provided the contracts of
 its trusted declarations are true.
@@ -64,9 +70,10 @@ the stakes of the Shares at `C`'s asset that the value owns. The compiler
 computes `stakes` as it computes `Held`: through fields of runtime and
 `Phantom` types and the active variant of an enum, never inside a `Snap`,
 a logical field or a proof field, and never into what is stored in a cell,
-which memory's ghost record holds. `frame<C>(self)` is the value with each
-sealed value that owns a Share at `C`'s asset replaced, whole, by a
-placeholder that keeps its type.
+which memory's ghost record holds. `frame<C>(self)` is the value with, in
+each struct that has a Share at `C`'s asset as a field, that Share and the
+struct's logical and proof fields replaced by placeholders; runtime fields,
+other permissions and other Corps' Shares are kept.
 
 r[ptr.via]
 A `Ptr<T>` does not implement `Deref`, so `*p` is rejected. `p.via(&c)`
