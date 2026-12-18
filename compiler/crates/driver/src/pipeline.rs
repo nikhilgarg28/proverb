@@ -491,6 +491,7 @@ pub fn load(
 
 #[derive(Default)]
 pub struct FrontendSession {
+    bodies: crate::cache::SessionBodies,
     pub(super) terms: Option<proverb_store::terms::Store>,
     elaboration: proverb_elab::from_typed::ElaborationCache,
 }
@@ -504,7 +505,7 @@ pub fn load_in(
     timings: &mut Timings,
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
-    session: Option<(&crate::testing::HarnessOptions, &mut FrontendSession)>,
+    mut session: Option<(&crate::testing::HarnessOptions, &mut FrontendSession)>,
 ) -> Result<Loaded> {
     if options.core {
         let path = &options.paths[0];
@@ -640,6 +641,9 @@ pub fn load_in(
         flags.launch_roots(&report_wrappers, &resolved.world)
     });
     let requests = (!roots.is_empty() && prefix.is_some()).then(proverb_work::Requests::default);
+    if let (Some(cache), Some((_, state))) = (cache.as_mut(), session.as_mut()) {
+        cache.begin_session(&mut state.bodies);
+    }
     let export = |prefix: &proverb_types::TypesPrefix, cache| {
         // A one-shot build has no future revision to consume these results.
         let Some((_, state)) = session.as_ref() else {
@@ -673,7 +677,7 @@ pub fn load_in(
             cache,
         )
     };
-    let checked = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
+    let checked = if let Some(cache) = cache.as_mut().filter(|_| frontend_key.is_some()) {
         let (checked, reuse) = timings.measure("typecheck", || {
             if let Some(prefix) = &prefix {
                 return export(&prefix.types, Some((cache, options.verify_incremental)));
@@ -722,6 +726,13 @@ pub fn load_in(
             reuse.signatures.recomputed,
         );
         timings.reuse("typed-body", reuse.bodies.reused, reuse.bodies.recomputed);
+        if let (Some(next), Some((_, state))) = (reuse.resident, session.as_mut()) {
+            timings.stages.push(serde_json::json!({
+                "stage": "resident-bodies", "ms": 0.0, "hits": next.hits,
+                "retained_bytes": next.bytes,
+            }));
+            cache.end_session(&mut state.bodies, next);
+        }
         checked
     } else {
         timings.measure("typecheck", || match &prefix {

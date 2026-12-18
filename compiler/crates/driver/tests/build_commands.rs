@@ -6507,6 +6507,28 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             comparisons(stages, 2, 2, 2);
         }
         let counts = |name| counts(stages, name);
+        let memory: Vec<_> = stages
+            .iter()
+            .filter(|s| s["stage"] == "resident-bodies")
+            .collect();
+        if persistent {
+            assert_eq!(memory.len(), if i == 3 { 1 } else { 2 });
+            for (entry, (hits, misses)) in memory.iter().zip(counts("typed-body")) {
+                assert!(entry["retained_bytes"].as_u64().unwrap() > 0);
+                if i == 0 {
+                    assert_eq!(entry["hits"], 0);
+                } else if i == 1 {
+                    assert!(hits > 0);
+                    assert_eq!(entry["hits"], hits);
+                } else if i == 2 {
+                    // Both targets lose the edited leaf in memory. The test
+                    // target can still find the new result on disk.
+                    assert_eq!(entry["hits"], hits + misses - 1);
+                }
+            }
+        } else {
+            assert!(memory.is_empty());
+        }
         // Raw elaboration is reusable independently of proof admission.
         // Only production reached elaboration for the rejected edit, so
         // reverting it rebuilds one raw declaration there and none in tests.

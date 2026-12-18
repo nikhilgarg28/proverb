@@ -263,3 +263,22 @@ medians across both targets dropped from 19.4 to 15.4 ms AOT and
 and 503 / 859 ms respectively. Jitter's tail is still variable.
 The table keeps at most 1,024 exact pattern queries per pass, including
 failed matches. It retains no term IDs or cycle decisions across edits.
+
+### Resident typed bodies
+
+Same 10,000-function resident session protocol against a56ab2477.
+Every one of the 40 edits found 9,998 production and 10,000 test bodies
+in memory. These hits skip directory and body reads, but still decode
+the portable body. The test target found the new leaf in KV. Timings
+report resident-bodies hits and retained_bytes (wire payloads only).
+
+| Median stage or first report, ms | AOT before | AOT after | Jitter before | Jitter after |
+| --- | --- | --- | --- | --- |
+| Type checking | 266 | 241 | 286 | 255 |
+| First report | 484 | 453 | 503 | 479 |
+| First report p95 | 767 | 859 | 859 | 717 |
+
+Median driver high water in KiB went from 369,044 to 374,712 AOT and
+381,454 to 374,828 Jitter. An intermediate implementation that copied
+dependency lists measured 380,148 and 395,620 respectively. These
+process peaks include other stages. No claim about memory savings.

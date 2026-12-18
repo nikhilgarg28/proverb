@@ -16,6 +16,11 @@ pub type Revision = [u8; 32];
 /// Entries are filed by identities (RFC 0056): the archive by its file's
 /// identity, the slot by its item's, never by a number.
 pub trait SourceCache: Sync {
+    /// Last revision in this compiler and target namespace, if resident.
+    fn resident(&self) -> Option<&ResidentBodies> {
+        None
+    }
+
     fn read(
         &self,
         stage: &'static str,
@@ -31,6 +36,55 @@ pub trait SourceCache: Sync {
         revision: Revision,
         bytes: Vec<u8>,
     );
+}
+
+/// One validated candidate per declaration. Keep the portable body, never
+/// numeric references into the previous revision's signature tables.
+#[derive(Default)]
+pub struct ResidentBodies {
+    pub(crate) entries: FastMap<Identity, std::sync::Arc<Candidate>>,
+    pub hits: usize,
+    pub bytes: usize,
+}
+
+/// Downstream queries and the next revision share the same read set.
+pub(crate) enum BodyKeys {
+    Owned(Vec<crate::keys::Key>),
+    Resident(std::sync::Arc<Candidate>, bool),
+}
+
+impl BodyKeys {
+    pub(crate) fn keys(&self) -> &[crate::keys::Key] {
+        match self {
+            Self::Owned(keys) => keys,
+            Self::Resident(entry, _) => &entry.keys,
+        }
+    }
+}
+
+pub(crate) struct Candidate {
+    pub archive: Identity,
+    pub slot: Identity,
+    pub content: Revision,
+    pub keys: Vec<crate::keys::Key>,
+    pub revision: Revision,
+    pub wire: Vec<u8>,
+}
+
+impl ResidentBodies {
+    pub(crate) fn lookup(
+        &self,
+        archive: Identity,
+        slot: Identity,
+        content: Revision,
+        current: &crate::keys::Current<'_>,
+    ) -> Option<&std::sync::Arc<Candidate>> {
+        let entry = self.entries.get(&slot)?;
+        (entry.archive == archive
+            && entry.content == content
+            && current.list(&entry.keys)? == entry.revision)
+            .then_some(entry)
+    }
 }
 
 #[derive(Default)]
