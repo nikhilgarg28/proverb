@@ -3305,7 +3305,8 @@ fn bind_ty(st: &mut Store, ty: c::Ty, names: &[(proverb_store::terms::Sym, u32)]
             args: args.into_iter().map(|a| bind_ty(st, a, names, d)).collect(),
             indices: indices.into_iter().map(|t| tm(st, t)).collect(),
         },
-        c::Ty::Tuple { elems } => c::Ty::Tuple {
+        c::Ty::Tuple { elems, proofs } => c::Ty::Tuple {
+            proofs,
             elems: elems
                 .into_iter()
                 .enumerate()
@@ -3946,12 +3947,19 @@ impl Types<'_> {
         s: &mut logic::Scope,
     ) -> R<c::Ty> {
         let mut elems = Vec::with_capacity(parts.len());
+        let mut proofs = vec![];
         let outer = s.binder_count();
         for (i, &part) in parts.iter().enumerate() {
             let ty = match self.d.ty(part) {
-                t::Ty::Proof(_) => c::Ty::Logical {
-                    ty: self.entry_type(node, part, s)?.0.core(st),
-                },
+                t::Ty::Proof(_) => {
+                    proofs.push(i);
+                    let prop = self.entry_type(node, part, s)?;
+                    c::Ty::Logical {
+                        ty: c::LogicalTy::Ty {
+                            r#type: c::tree::id(st, &prop),
+                        },
+                    }
+                }
                 _ => {
                     let ty = self.ty_in(st, node, part, Some(s))?;
                     let named: Vec<(proverb_store::terms::Sym, u32)> = names[..i]
@@ -3967,7 +3975,7 @@ impl Types<'_> {
             s.components(&names[i..=i]);
         }
         s.leave_components(outer);
-        Ok(c::Ty::Tuple { elems })
+        Ok(c::Ty::Tuple { elems, proofs })
     }
 
     fn int(&self, i: t::IntTy) -> (u32, bool) {
@@ -10579,7 +10587,7 @@ impl<'a> Body<'a> {
     /// operands in order, and the logical ones' terms, `_` a hole that
     /// search fills at the component's type with the earlier values.
     fn dependent_tuple(&mut self, node: t::NodeId, es: &[t::Expr], ty: c::Ty) -> R<c::RVal> {
-        let c::Ty::Tuple { elems: tys } = &ty else {
+        let c::Ty::Tuple { elems: tys, .. } = &ty else {
             return unsupported(node, "a tuple at another type");
         };
         if tys.len() != es.len() {
