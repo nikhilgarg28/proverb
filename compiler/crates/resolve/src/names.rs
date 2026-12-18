@@ -115,9 +115,6 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("Held", "logical", Standing::Type),
     ("snap", "logical", Standing::Function),
     ("final", "logical", Standing::Function),
-    ("Abort", "perm", Standing::Family),
-    ("Heap", "perm", Standing::Family),
-    ("Globals", "perm", Standing::Family),
     // the trait value type former (`gen.any.type`, `syntax.any.type`)
     (ANY.0, ANY.1, Standing::TypeAndConstructor),
     // the class of closed types and values (`gen.any.closed`)

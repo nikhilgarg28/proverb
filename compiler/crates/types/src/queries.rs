@@ -79,9 +79,6 @@ fn logical_atom(kind: Kind) -> &'static str {
 fn atom_name(name: &str) -> String {
     ["source primitive ", name].concat()
 }
-fn root_name(name: &str) -> String {
-    ["source root ", name].concat()
-}
 fn parameter(trait_scope: bool, n: u32) -> String {
     if trait_scope && n == 0 {
         "Self".into()
@@ -95,8 +92,6 @@ pub(crate) enum Dependency {
     Data(ItemId),
     Tuple(usize),
     Atom(String),
-    /// a root permission: neither `Copy` nor `Discard` (`perm.root`)
-    Root(&'static str),
     Arrow,
 }
 impl Dependency {
@@ -107,7 +102,6 @@ impl Dependency {
             Dependency::Data(id) => (1, id.0.into(), ""),
             Dependency::Tuple(n) => (2, *n as u64, ""),
             Dependency::Atom(n) => (3, 0, n),
-            Dependency::Root(n) => (4, 0, n),
             Dependency::Arrow => (5, 0, ""),
         }
     }
@@ -399,10 +393,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     name,
                     vec![],
                 )
-            }
-            Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => {
-                self.require(Dependency::Root(s.name()));
-                model::Ty::Named(root_name(s.name()))
             }
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Box::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
@@ -859,11 +849,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .atoms
                     .push(structure(atom_name(&n), vec![], true, false))
             }
-            Dependency::Root(n) => {
-                self.program
-                    .atoms
-                    .push(structure(root_name(n), vec![], false, true))
-            }
             Dependency::Arrow => self.program.structs.push(model::GenericStructDecl {
                 parameters: (0..2)
                     .map(|i| model::TypeParameter {
@@ -1296,7 +1281,6 @@ fn structurally_logical(store: &impl ReadTypes, ty: Ty) -> bool {
         Kind::Tuple(l) => {
             (0..store.read_len(l)).all(|i| structurally_logical(store, store.read_at(l, i)))
         }
-        Kind::Std(Std::Abort | Std::Heap | Std::Globals, _) => true,
         kind => kind.logical(),
     }
 }

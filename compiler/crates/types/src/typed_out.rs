@@ -916,11 +916,6 @@ impl<'a> Emit<'a> {
                 }
                 t::Ty::Param(g.name.clone())
             }
-            Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => t::Ty::Adt {
-                path: self.path(format!("std::perm::{}", s.name())),
-                args: Vec::new(),
-                indices: Vec::new(),
-            },
             // `<T as Trait<..>>::Name`: the receiver first, then the trait's
             // arguments
             Kind::Associated(item, member, l) => {

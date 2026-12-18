@@ -1,17 +1,48 @@
 // Permissions (chapter 8 of the specification).
 //
 use std::marker::{Copy, Logical, Phantom};
-use std::logical::Nat;
+use std::logical::{Nat, Snap};
+
+// The roots (`perm.root`): the authority to end the process, to use the
+// heap, and to use globals. Each is `Phantom` and sealed: only this module
+// builds one, and `start` builds them once for the entry (RFC 0080 D7).
+#[attr(Lang { item: "root.abort" })]
+#[derive(Phantom)]
+pub struct Abort { _seal: () }
+
+#[attr(Lang { item: "root.heap" })]
+#[derive(Phantom)]
+pub struct Heap { _seal: () }
+
+#[attr(Lang { item: "root.globals" })]
+#[derive(Phantom)]
+pub struct Globals { _seal: () }
+
+// The entry's grant (`fn.entry.roots`): the program's entry receives the
+// roots from here, once, before `main` runs.
+#[attr(Lang { item: "start" })]
+#[attr(Erase)]
+pub trusted "Start grants the roots once, to the entry" fn start() -> (Abort, Heap, Globals);
 
 #[attr(Lang { item: "fungible" })]
-pub trait Fungible: Logical {
-    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
+pub trait Fungible {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b);
 }
 
 impl Fungible for () {
-    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
-        _
-    }
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
+impl Fungible for Abort {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
+impl Fungible for Heap {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
+impl Fungible for Globals {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
 }
 
 #[attr(Lang { item: "charter" })]

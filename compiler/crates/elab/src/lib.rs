@@ -9,5 +9,6 @@
 
 pub mod codes;
 pub mod diagnostics;
+pub mod entry;
 pub mod from_source;
 pub mod from_typed;
