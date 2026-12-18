@@ -94,7 +94,7 @@ partial def RTy.show : RTy → String
   | .array t n => s!"[{t.show}; {n}]"
   | .slice t => s!"[{t.show}]"
   | .str => "str"
-  | .tuple ts =>
+  | .tuple ts .. =>
     "(" ++ ", ".intercalate (ts.map RTy.show) ++ (if ts.length == 1 then "," else "") ++ ")"
   | .package payload groups =>
     "Any<|" ++ ", ".intercalate (groups.map ("+".intercalate ·)) ++ "| " ++ payload.show ++ ">"
@@ -132,7 +132,7 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .array _ (.param _) => throw (unsupported "an array whose length is a parameter")
   | .slice t => return .slice (← rty P t)
   | .str => pure .str
-  | .tuple ts => return .tuple (← ts.mapM (rty P))
+  | .tuple ts .. => return .tuple (← ts.mapM (rty P))
   -- a Phantom type has no runtime representation (`erase.phantom`)
   | t@(.named n as _) =>
     if isPhantom P t then pure .erased
@@ -157,7 +157,7 @@ partial def RTy.toTy : RTy → Kernel.Ty
   | .array t n => .array t.toTy (.lit n)
   | .slice t => .slice t.toTy
   | .str => .str
-  | .tuple ts => .tuple (ts.map RTy.toTy)
+  | .tuple ts .. => .tuple (ts.map RTy.toTy)
   | .package payload groups =>
     .any (groups.map fun g => (g.map (·, []), false)) [] payload.toTy
   | .named n as => .named n (as.map RTy.toTy) []
@@ -704,7 +704,7 @@ def glueBody (p : IPlace) (t : Kernel.Ty) : FxM IStmt := do
       .assign ⟨i, []⟩ (.prim .add .proved (.read ⟨i, []⟩) (← wordC 1))]
     return .block [.assign ⟨i, []⟩ (.use (← wordC 0)), .loop label body]
   let calls ← match t with
-    | .tuple ts => glueParts P p ts .field
+    | .tuple ts .. => glueParts P p ts .field
     | .any _ _ body => glueParts P p [body] .field
     | .named n _ _ =>
       if P.structs.any (·.name == n) then
@@ -740,7 +740,7 @@ variable (P : Kernel.Program)
 partial def anyComponent (test : Kernel.Ty → Bool) (t : Kernel.Ty) : Bool :=
   test t || match t with
   | .ptr u | .array u _ | .slice u => anyComponent test u
-  | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.any (anyComponent test)
+  | .tuple ts .. | .named _ ts _ | .assoc _ _ ts _ => ts.any (anyComponent test)
   | .fnPtr _ ps r | .externFn ps r => ps.any (anyComponent test) || anyComponent test r
   | _ => false
 
@@ -770,7 +770,7 @@ partial def tyKey : Kernel.Ty → String
   | .array t (.param n) => s!"array ({tyKey t}) {n}"
   | .slice t => s!"slice ({tyKey t})"
   | .str => "str"
-  | .tuple ts => "tuple (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
+  | .tuple ts .. => "tuple (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
   | .named n ts _ => s!"named {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
   | .fnPtr _ ps r => "fn (" ++ ", ".intercalate (ps.map tyKey) ++ s!") {tyKey r}"
   | .externFn ps r => "extern (" ++ ", ".intercalate (ps.map tyKey) ++ s!") {tyKey r}"
@@ -953,7 +953,7 @@ partial def itype : RTy → RM (Option IType)
   | .bool => pure (some .bool)
   | .char => pure (some .char)
   | .float w => pure (some (.float w))
-  | .never | .tuple [] => pure (some .unit)
+  | .never | .tuple [] .. => pure (some .unit)
   | .ptr e => return some (.ptr (← needed (← itype e)))
   | .array e n => return some (.array (← needed (← itype e)) n)
   | .slice e => return some (.slice (← needed (← itype e)))
@@ -963,7 +963,7 @@ partial def itype : RTy → RM (Option IType)
     for (m, p) in ps do
       match m, p with
       | .value, p => if let some t ← itype p then params := params ++ [(IMode.value, t)]
-      | m, .tuple es => for e in es do
+      | m, .tuple es .. => for e in es do
           if let some t ← itype e then params := params ++ [(m, t)]
       | m, p => if let some t ← itype p then params := params ++ [(m, t)]
     let ret := (← itype r).getD .unit
@@ -978,7 +978,7 @@ partial def itype : RTy → RM (Option IType)
         out := out ++ [(toString i, ← needed (← itype e))]
       setStruct name out
     pure (some (.struct name))
-  | t@(.tuple ts) => do
+  | t@(.tuple ts ..) => do
     let name := t.show
     if !((← get).structs.any (·.1 == name)) then
       modify fun r => { r with structs := r.structs ++ [(name, [])] }
@@ -1148,7 +1148,7 @@ partial def tupleLayout (ts : List Kernel.Ty) : FxM DynLayout := do
 partial def layout (t : Kernel.Ty) : FxM DynLayout := do
   if let some l ← layoutOf t then return l
   let l ← match t with
-    | .tuple elems => tupleLayout elems
+    | .tuple elems .. => tupleLayout elems
     | .named n _ _ =>
       if P.structs.any (·.name == n) then do
         let fs ← liftM (structFields P t)
@@ -1250,7 +1250,7 @@ def openCtor (t : Kernel.Ty) : Except String (String × Kernel.Ty) :=
     match ps with
     | some ps => pure (s!"{sharedGlueName}<{n}>", .named n (ps.map .param) [])
     | none => throw (unsupported "a named type that is not a struct or an enum")
-  | .tuple es =>
+  | .tuple es .. =>
     pure (s!"{sharedGlueName}<tuple {es.length}>", .tuple ((List.range es.length).map fun i => .param s!"T{i}"))
   | _ => throw (unsupported "the drop of a value of this generic type")
 
@@ -1298,7 +1298,7 @@ def recordDropDyn (t : Kernel.Ty) : FxM IOperand := do
     let (table, off) ← assocEntry P p I name
     entryRead ⟨table, [.deref, .field (off + 2)]⟩ recordDropAbi
   | .assoc .. => throw (EraseError.of (unsupported "an associated type of a generic type"))
-  | .named .. | .tuple _ => do
+  | .named .. | .tuple _ .. => do
     let (name, opened) ← liftM (openCtor P t)
     let fx ← get
     if !(fx.callees.any (·.key == name)) then
@@ -1335,7 +1335,7 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
       let (size, align) ← witness P t
       let args := match t with
         | .named _ as _ => as
-        | .tuple es => es
+        | .tuple es .. => es
         | _ => []
       let mut recs := []
       for u in args do
@@ -1411,7 +1411,7 @@ def dynPart (l : Nat) (off : IOperand) (t : Kernel.Ty) : LM PlaceL := do
 /-- The place of field `f` of the dynamic place whose address is in `l`. -/
 def dynField (l : Nat) (t : Kernel.Ty) (f : String) : LM PlaceL := do
   let (tys, i) ← match t with
-    | .tuple elems => do pure (elems, ← liftE (tupleIndex f))
+    | .tuple elems .. => do pure (elems, ← liftE (tupleIndex f))
     | _ => do
       let fs ← liftE (structFields P t)
       let some i := fs.findIdx? (·.1 == f)
@@ -1482,7 +1482,7 @@ partial def place : Place KTm KTy → LM PlaceL
     | .dyn l t => dynField P l t f
     | .split parts t => do
       let i ← liftE (tupleIndex f)
-      let .tuple elems := t | throwE (unsupported "a split place that is not a tuple")
+      let .tuple elems .. := t | throwE (unsupported "a split place that is not a tuple")
       let some ti := elems[i]? | throwE (unsupported "a tuple component out of range")
       match parts[i]? with
       | some (some path) => pure (.whole path ti)
@@ -1545,7 +1545,7 @@ partial def place : Place KTm KTy → LM PlaceL
 
 partial def field (path : Path) (t : Kernel.Ty) (f : String) : LM PlaceL := do
   let (tys, i) ← match t with
-    | .tuple elems => do pure (elems, ← liftE (tupleIndex f))
+    | .tuple elems .. => do pure (elems, ← liftE (tupleIndex f))
     | _ => do
       let fs ← liftE (structFields P t)
       let some i := fs.findIdx? (·.1 == f)
@@ -1686,7 +1686,7 @@ def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
   | .shrs ps | .muts ps => do
     if mode == .val then throwE (unsupported "an argument of another mode than its parameter")
     let lend := fun p => if mode == .mut then IArg.mutable p else IArg.shared p
-    let .tuple elems := t | throwE (unsupported "a tuple of places for a parameter not a tuple")
+    let .tuple elems .. := t | throwE (unsupported "a tuple of places for a parameter not a tuple")
     let mut out := []
     for (p, et) in ps.zip elems do
       if !(← liftE (rty P et)).isRuntime then continue
@@ -1699,13 +1699,13 @@ def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
     let lend := fun p => if mode == .mut then IArg.mutable p else IArg.shared p
     match t, ← place P p with
     | _, .erased _ => pure []
-    | .tuple elems, .whole path _ => do
+    | .tuple elems .., .whole path _ => do
       let rts ← elems.mapM fun t => liftE (rty P t)
       let mut out := []
       for (rt, i) in rts.zipIdx do
         if rt.isRuntime then out := out ++ [lend (path.then (.field (runtimePosition rts i))).ir]
       pure out
-    | .tuple _, .split parts _ => pure ((parts.filterMap id).map fun p => lend p.ir)
+    | .tuple _ .., .split parts _ => pure ((parts.filterMap id).map fun p => lend p.ir)
     | _, .whole path pt => do
       if (← liftE (rty P pt)).isRuntime then pure [lend path.ir] else pure []
     | _, .dyn .. => throwE (unsupported "lending a place of a generic type")
@@ -1815,7 +1815,7 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     | _ => false
   let (valueTy, pair) ← match overflowing, ret with
     | false, .owned t => pure (t, none)
-    | true, .owned (.tuple [t, f]) => pure (t, some (.tuple [t, f] : Kernel.Ty))
+    | true, .owned (.tuple [t, f] ..) => pure (t, some (.tuple [t, f] : Kernel.Ty))
     | _, _ => throwE (unsupported "an overflowing operation without a pair result")
   let op (flag : Bool) : LM IValue := match i, os with
     | .arith op mode, [a, b] => do
@@ -2036,7 +2036,7 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
     return .assign ⟨u, []⟩ (.call g out)
   let ly ← liftM (layout P t)
   match t with
-  | .tuple ts => return .block (← dropParts P x ts ly.fields)
+  | .tuple ts .. => return .block (← dropParts P x ts ly.fields)
   | .named n _ _ =>
     if P.structs.any (·.name == n) then
       let fs ← liftE (structFields P t)
@@ -2196,8 +2196,8 @@ def zero (t : Kernel.Ty) : LM (Option IValue) := do
   let rt ← liftE (rty P t)
   match rt, t with
   | .erased, _ => pure none
-  | .tuple [], _ => pure (some (.use .unit))
-  | .tuple _, _ => pure (some (.struct rt.show []))
+  | .tuple [] .., _ => pure (some (.use .unit))
+  | .tuple _ .., _ => pure (some (.struct rt.show []))
   | .named .., .named n _ _ =>
     if P.structs.any (·.name == n) then
       let fs ← liftE (structFields P t)
@@ -2253,7 +2253,9 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     pure (some (.enum rt.show vi ops))
   | .tuple elems .. => do
     let rt ← liftE (rty P t)
-    if elems.isEmpty then pure (some (.use .unit))
+    -- a dependent tuple's logical components are in its type but not
+    -- among its operands
+    if rt matches .tuple [] then pure (some (.use .unit))
     else pure (some (.struct rt.show (← operands P elems)))
   | .array _ elems => return some (.array (← operands P elems))
   | .repeated o _ => do
@@ -2334,8 +2336,8 @@ def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
     let ly ← liftM (layout P t)
     for ((ft, o), j) in (vs[vi]!.2.zip fields).zipIdx do
       if let some off := ly.variants[vi]![j]! then writePart P l off ft o
-  | .tuple elems => do
-    let .tuple ts := t | throwE (unsupported "a tuple value of another type")
+  | .tuple elems .. => do
+    let .tuple ts .. := t | throwE (unsupported "a tuple value of another type")
     let ly ← liftM (layout P t)
     for ((et, o), i) in (ts.zip elems).zipIdx do
       if let some off := ly.fields[i]! then writePart P l off et o
@@ -2421,7 +2423,7 @@ def hold (x : String) (p : Place KTm KTy) : LM Unit := do
           | other => pure other]
       let path : Path := ⟨path.root, proj⟩
       match t with
-      | .tuple elems => do
+      | .tuple elems .. => do
         let rts ← elems.mapM fun t => liftE (rty P t)
         let parts := rts.zipIdx.map fun (rt, i) =>
           if rt.isRuntime then some (path.then (.field (runtimePosition rts i))) else none
@@ -2800,7 +2802,7 @@ def bindParam (x : String) (m : Mode) (t : Kernel.Ty) : FxM (List (Nat × IMode)
     modify fun fx => { fx with names := (x, .erased t) :: fx.names }
     return []
   match m, t with
-  | .shr, .tuple elems | .mut, .tuple elems => do
+  | .shr, .tuple elems .. | .mut, .tuple elems .. => do
     let mut out := []
     let mut parts := []
     for (et, i) in elems.zipIdx do
@@ -2908,7 +2910,7 @@ are the record's arguments. -/
 def lowerSharedGlue (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let [t] := inst.types | throw (EraseError.of (unsupported "shared glue of other than one type"))
   let names ← match t with
-    | .named _ as _ | .tuple as => pure (as.filterMap fun | .param n => some n | _ => none)
+    | .named _ as _ | .tuple as .. => pure (as.filterMap fun | .param n => some n | _ => none)
     | _ => throw (EraseError.of (unsupported "shared glue of this type"))
   let go : FxM (List (Nat × IMode) × IStmt) := do
     let record ← newLocal "record" bytePtr
@@ -2977,7 +2979,7 @@ def lowerAdapter (word : Nat) (inst : Instance) : Except EraseError Lowered := d
         -- takes the address of one tuple.
         | some (.split parts _) => do
           let rt ← liftE (rty P ct)
-          let .tuple rts := rt | throwE (unsupported "a lent tuple of a generic type, shared")
+          let .tuple rts .. := rt | throwE (unsupported "a lent tuple of a generic type, shared")
           let whole ← liftM (temp rt)
           for (part, i) in parts.zipIdx do
             if let some q := part then
@@ -3152,7 +3154,7 @@ def lowerThunk (word : Nat) (inst : Instance) (I : String) (member : Nat) : Exce
         | .mut => .mutable q
       -- a lent tuple is lent one component at a time (`bindParam`)
       match mode, rt, ct with
-      | .shr, .tuple rts, .tuple _ | .mut, .tuple rts, .tuple _ =>
+      | .shr, .tuple rts .., .tuple _ .. | .mut, .tuple rts .., .tuple _ .. =>
         for (r, i) in rts.zipIdx do
           if r.isRuntime then
             args := args ++ [lend { p with path := p.path ++ [.field (runtimePosition rts i)] }]
@@ -3227,7 +3229,7 @@ end
 /-- How deeply a type nests: 1 for a type with no type in it. -/
 partial def tyDepth : Kernel.Ty → Nat
   | .ptr t | .array t _ | .slice t | .any _ _ t => 1 + tyDepth t
-  | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => 1 + (ts.map tyDepth).foldl max 0
+  | .tuple ts .. | .named _ ts _ | .assoc _ _ ts _ => 1 + (ts.map tyDepth).foldl max 0
   | .fnPtr _ ps r | .externFn ps r => 1 + ((r :: ps).map tyDepth).foldl max 0
   | _ => 1
 
