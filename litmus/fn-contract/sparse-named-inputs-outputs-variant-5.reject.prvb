@@ -82,10 +82,10 @@ fn main() -> u32 {
         Piece::join(Piece::empty(), Piece::empty()),
         Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
     );
-    let (older, newer) = Deed::split(Piece::empty(), Piece::empty(), deed);
+    let (older, newer) = Deed::split(Piece::empty(), Piece::empty(), deed, _);
     let value # returned = relay(42) # {newer: newer, older: &older};
-    let result # {second: kept, second: other} = pair(value) # {right: older, left: returned}; //~ error[P0224]: the same contract entry is supplied twice
-    let answer = consume(result);
+    let result # {first: back, second: kept, second: other} = pair(value) # {right: older, left: returned}; //~ error[P0224]: the same contract entry is supplied twice
+    let answer = consume(result) # (_, back);
     let proof = Deed::validate(&kept);
     answer
 }

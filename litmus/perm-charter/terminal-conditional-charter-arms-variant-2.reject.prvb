@@ -66,7 +66,7 @@ fn main() -> u32 {
     let (key, held) = Deed::create(Piece::empty(), Piece::valid_empty());
     let yes # (yes_fact) = choose(true, &held);
     let no # (no_fact) = choose(false, &held);
-    confirm(true, yes, &held) # (yes_fact);
-    confirm(false, no, &held) # (no_fact);
+    confirm(true, yes, &held) # (_, yes_fact);
+    confirm(false, no, &held) # (_, no_fact);
     42
 }

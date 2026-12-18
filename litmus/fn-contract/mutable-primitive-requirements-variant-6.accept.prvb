@@ -56,7 +56,7 @@ fn forward<key: Asset<Piece>, e: Piece>(data: u32) -> u32
 
 fn main() -> u32 {
     let (key, mut deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let value = forward(42);
+    let value = forward(42) # (_, &mut deed);
     let validity = Deed::validate(&deed);
     value
 }
