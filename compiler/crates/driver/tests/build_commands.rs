@@ -4627,6 +4627,44 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
 }
 
 #[test]
+fn chapter13_checks_generic_addresses_passed_to_accessors() {
+    let w = Workspace::new();
+    for (ty, callback, grows) in [
+        ("T", "deep", false),
+        ("Wrap<T>", "deep", true),
+        ("Wrap<T>", "callback", true),
+    ] {
+        let local = if callback == "callback" {
+            "let callback: fn(Wrap<T>) -> u32 = deep;"
+        } else {
+            ""
+        };
+        w.write(
+            "main.prvb",
+            format!(
+                "struct Wrap<T> {{ v: T }}
+             fn pick<U>(x: &u32, _f: fn(U) -> u32) -> &u32 {{ x }}
+             fn deep<T>(_value: T) -> u32 {{
+                 let n = 42u32;
+                 {local}
+                 let held = &pick<{ty}>(&n, {callback});
+                 held
+             }}"
+            ),
+        );
+        for profile in ["dev", "release"] {
+            let out = w.run(&["check", "--loose", "--profile", profile, "."]);
+            if grows {
+                assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+                assert!(text(&out).contains("P0237"), "{}", text(&out));
+            } else {
+                success(out);
+            }
+        }
+    }
+}
+
+#[test]
 fn chapter13_checks_generic_growth_before_choosing_a_profile() {
     let cases = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus/gen-recursion");
     let w = Workspace::new();

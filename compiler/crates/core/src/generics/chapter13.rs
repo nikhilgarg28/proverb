@@ -265,8 +265,18 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
                     edge(dst, None, &[], types);
                 }
             };
+            fn arguments(args: &[Arg], mut address: impl FnMut(&Operand)) {
+                for arg in args {
+                    if let Arg::Val { o } = arg {
+                        address(o);
+                    }
+                }
+            }
             match s {
-                Stmt::Ret { o, .. } => address(o),
+                Stmt::Ret { o, .. } | Stmt::Case { o, .. } | Stmt::SelectVal { o, .. } => {
+                    address(o)
+                }
+                Stmt::HoldCall { args, .. } => arguments(args, &mut address),
                 Stmt::Assign { r, .. } => match r {
                     RVal::Use { o }
                     | RVal::Repeated { o, .. }
@@ -277,11 +287,7 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
                         if let RVal::CallPtr { o, .. } = r {
                             address(o);
                         }
-                        for a in args {
-                            if let Arg::Val { o } = a {
-                                address(o);
-                            }
-                        }
+                        arguments(args, &mut address);
                     }
                     RVal::Struct { fields, .. } => fields.iter().for_each(|(_, o)| address(o)),
                     RVal::Tuple { elems, .. }

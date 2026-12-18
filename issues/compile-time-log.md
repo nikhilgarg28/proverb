@@ -857,3 +857,11 @@ The litmus instruction count rose 0.02%. Valgrind warned about brk
 growth for both litmus runs. The second comparison includes the change
 in diagnostic work. The cold small Core check executed 656,009,842
 instructions versus 656,009,741.
+
+### M1-925 · Generic addresses in accessor arguments
+
+Core now inspects callback arguments to held calls, cases and value
+selections in the generic growth pass. The cold small Core check took
+655,859,480 instructions, down 0.02% from 656,009,842. The new regression
+checks unused functions in both profiles so it exercises admission
+independently of runtime reachability.
