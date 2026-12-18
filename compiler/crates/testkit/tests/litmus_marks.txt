@@ -727,8 +727,8 @@ perm-fungible/record-requirement-fungible-variant-4.reject.prvb:71 P0200: wrong:
 perm-fungible/record-requirement-fungible-variant-5.reject.prvb:79 P0224: not yet: an index that is not a parameter in scope
 perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb:87 P0200: not yet: a logical member at a type without a model
 perm-fungible/unit-fungible-witness-variant-2.reject.prvb:16 P0202: reported
-perm-record/calls-pass-owned-records-variant-2.reject.prvb:58 P0312: core rejects
-perm-record/calls-pass-owned-records-variant-3.reject.prvb:62 P0311: reported
+perm-record/calls-pass-owned-records-variant-2.reject.prvb:80 P0312: reported
+perm-record/calls-pass-owned-records-variant-3.reject.prvb:64 P0311: reported
 perm-record/calls-shared-permission-requirements-variant-2.reject.prvb:80 P0224: not yet: a logical member at a type without a model
 perm-record/calls-shared-permission-requirements-variant-3.reject.prvb:90 P0202: not yet: a logical member at a type without a model
 perm-record/charter-packed-permission-variant-3.reject.prvb:58 P0200: not yet: a logical value of this type
@@ -745,7 +745,7 @@ perm-record/exclusive-record-field-access-variant-2.reject.prvb:53 P0230: wrong:
 perm-record/exclusive-record-field-access-variant-3.reject.prvb:65 P0210: reported
 perm-record/exclusive-record-reborrow-variant-2.reject.prvb:80 P0224: not yet: a logical member at a type without a model
 perm-record/generic-payload-records-variant-2.reject.prvb:85 P0311: reported
-perm-record/generic-payload-records-variant-3.reject.prvb:60 P0312: core rejects
+perm-record/generic-payload-records-variant-3.reject.prvb:60 P0312: reported
 perm-record/indexed-permission-live-key.reject.prvb:77 P0312: wrong: reports P0200
 perm-record/local-records-pack-indices-variant-2.reject.prvb:57 P0312: not yet: `_` where no proof is expected
 perm-record/local-records-pack-indices-variant-3.reject.prvb:58 P0224: not yet: `_` where no proof is expected
