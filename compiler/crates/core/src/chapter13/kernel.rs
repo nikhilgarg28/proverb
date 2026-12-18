@@ -205,13 +205,20 @@ pub fn fits_name(width: u32, signed: bool) -> String {
 /// [`runtime_model::integer_snapshot`]'s, so that a proof does not restate
 /// it at every projection.
 pub fn int_parts(width: u32, signed: bool) -> Result<(Term, Term), String> {
-    let (domain, _) = runtime_model::integer_snapshot(width, signed)?;
+    let domain = kc(runtime_model::integer_domain(width, signed)?, &[]);
     Ok((domain, kc(&fits_name(width, signed), &[])))
 }
 
 /// The snapshot type of an integer type, as a term.
 pub fn int_ty(st: &mut Store, width: u32, signed: bool) -> Tm {
-    super::tree::id(st, &super::tree::int_ty(width, signed))
+    let domain = match runtime_model::integer_domain(width, signed) {
+        Ok(name) => name,
+        Err(why) => return mk::unrepresented(st, &why),
+    };
+    let sigma = c(st, "PSigma", &[1, 0]);
+    let ty = c(st, domain, &[]);
+    let range = c(st, &fits_name(width, signed), &[]);
+    apps(st, sigma, [ty, range])
 }
 
 /// `value <= max` for two numerals, by the recursor at `d := max - value`.

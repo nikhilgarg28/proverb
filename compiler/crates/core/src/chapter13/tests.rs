@@ -1510,3 +1510,18 @@ fn a_dependent_tuple_model_leaves_out_proofs() {
         b.map(|t| terms::unfold(&st, t))
     );
 }
+
+#[test]
+fn stored_integer_types_match_the_tree_at_every_width() {
+    let mut st = super::new_store();
+    for width in [0, 7, 8, 16, 32, 64, 128, 129] {
+        for signed in [false, true] {
+            let ty = super::kernel::int_ty(&mut st, width, signed);
+            let expected = super::tree::int_ty(width, signed);
+            assert_eq!(ty, super::tree::id(&mut st, &expected));
+            let parts = super::kernel::int_parts(width, signed).map(|(d, _)| d);
+            let definition = crate::runtime_model::integer_snapshot(width, signed).map(|(d, _)| d);
+            assert_eq!(parts, definition);
+        }
+    }
+}
