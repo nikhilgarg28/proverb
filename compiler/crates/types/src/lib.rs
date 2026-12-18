@@ -485,7 +485,6 @@ fn run(
     derive(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
     let cx = body_context(reader, &sigs, &foreign, locals);
-    let lookup = incremental.map(|_| replay::Lookup::new(&sigs));
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
     let current = incremental.map(|(_, revisions)| {
         keys::Current::new(resolved, revisions, &sigs, layouts, cx.impl_equalities)
@@ -697,7 +696,7 @@ fn run(
                     &sigs,
                     &resolved.world,
                     &revisions.identities,
-                    lookup.as_ref()?,
+                    current,
                     signature.file,
                     decl,
                     wire,
@@ -919,7 +918,7 @@ fn run(
             return None;
         }
         let at = identities.locate(key)?;
-        let lookup = lookup.as_ref()?;
+        let lookup = current.as_ref()?;
         let job = if let Some(id) = lookup.function_at(at) {
             Job::Function(id.0 as usize)
         } else if let Some(id) = lookup.impl_at(at) {
@@ -934,7 +933,7 @@ fn run(
         .ordered_with_replay(
             jobs.len(),
             route,
-            if lookup.is_some() {
+            if current.is_some() {
                 Some(&locate)
             } else {
                 None
@@ -1020,7 +1019,6 @@ fn run(
     }
     let impl_equalities = cx.impl_equalities;
     drop(current);
-    drop(lookup);
     drop(foreign);
     (
         Checked {

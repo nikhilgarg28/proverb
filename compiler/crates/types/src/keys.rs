@@ -36,14 +36,42 @@ pub enum Key {
     Imports(Identity),
 }
 
+/// A numbered declaration is unique only within its kind. Never let
+/// a later insertion turn an ambiguous location back into a cache hit.
+type Locations<T> = crate::ty::FastMap<(FileId, u32), Option<T>>;
+
+fn locations<T>(places: impl Iterator<Item = (FileId, u32)>, id: fn(u32) -> T) -> Locations<T> {
+    let mut index = Locations::default();
+    index.reserve(places.size_hint().0);
+    for (i, at) in places.enumerate() {
+        index
+            .entry(at)
+            .and_modify(|v| *v = None)
+            .or_insert_with(|| Some(id(i as u32)));
+    }
+    index
+}
+
+#[test]
+fn ambiguous_locations_do_not_name_a_declaration() {
+    let a = (FileId(0), 4);
+    let b = (FileId(1), 4);
+    let c = (FileId(0), 5);
+    let index = locations([a, b, a, c, a, c].into_iter(), FnId);
+    assert_eq!(index[&a], None);
+    assert_eq!(index[&b], Some(FnId(1)));
+    assert_eq!(index[&c], None);
+}
+
 /// The revisions of this build, worked out once for each key asked for.
 pub struct Current<'a> {
     resolved: &'a Resolved,
     revisions: &'a Revisions,
     sigs: &'a Sigs,
     impl_equalities: bool,
-    /// each function by where it is declared
-    functions: OnceLock<crate::ty::FastMap<(FileId, u32), FnId>>,
+    // Shared by dependency queries, portable body replay and priority routing.
+    functions: OnceLock<Locations<FnId>>,
+    implementations_at: OnceLock<Locations<ImplId>>,
     files: Vec<OnceLock<Revision>>,
     imports: Vec<OnceLock<Revision>>,
     impls_of: Vec<OnceLock<Revision>>,
@@ -111,6 +139,7 @@ impl<'a> Current<'a> {
             sigs,
             impl_equalities,
             functions: OnceLock::new(),
+            implementations_at: OnceLock::new(),
             files: (0..resolved.world.files.len())
                 .map(|_| OnceLock::new())
                 .collect(),
@@ -136,19 +165,37 @@ impl<'a> Current<'a> {
     /// The function a key names, if it names one now.
     pub fn function(&self, key: &Key) -> Option<FnId> {
         let Key::Fn(identity) = key else { return None };
-        let (file, node) = self.identities().locate(identity)?;
+        self.function_at(self.identities().locate(identity)?)
+    }
+
+    pub(crate) fn function_at(&self, at: (FileId, u32)) -> Option<FnId> {
         self.functions
             .get_or_init(|| {
-                self.sigs
-                    .fns
-                    .unrecorded()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, f)| ((f.file, f.node), FnId(i as u32)))
-                    .collect()
+                locations(
+                    self.sigs.fns.unrecorded().iter().map(|f| (f.file, f.node)),
+                    FnId,
+                )
             })
-            .get(&(file, node))
+            .get(&at)
             .copied()
+            .flatten()
+    }
+
+    pub(crate) fn impl_at(&self, at: (FileId, u32)) -> Option<ImplId> {
+        self.implementations_at
+            .get_or_init(|| {
+                locations(
+                    self.sigs
+                        .impls
+                        .unrecorded()
+                        .iter()
+                        .map(|d| (d.file, d.node)),
+                    ImplId,
+                )
+            })
+            .get(&at)
+            .copied()
+            .flatten()
     }
 
     /// The item a key names, if it names one now.

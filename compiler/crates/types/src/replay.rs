@@ -1020,41 +1020,6 @@ impl Naming {
     }
 }
 
-/// The functions and implementations of this build by where they are
-/// declared. A place that declares more than one (none today) names
-/// none of them, so a stored result that refers to it is a miss.
-pub(crate) struct Lookup {
-    fns: FastMap<(FileId, u32), Option<FnId>>,
-    impls: FastMap<(FileId, u32), Option<ImplId>>,
-}
-
-impl Lookup {
-    pub(crate) fn new(sigs: &Sigs) -> Self {
-        let mut fns = FastMap::default();
-        for (i, f) in sigs.fns.iter().enumerate() {
-            fns.entry((f.file, f.node))
-                .and_modify(|at: &mut Option<FnId>| *at = None)
-                .or_insert(Some(FnId(i as u32)));
-        }
-        let mut impls = FastMap::default();
-        for (i, d) in sigs.impls.iter().enumerate() {
-            impls
-                .entry((d.file, d.node))
-                .and_modify(|at: &mut Option<ImplId>| *at = None)
-                .or_insert(Some(ImplId(i as u32)));
-        }
-        Self { fns, impls }
-    }
-
-    pub(crate) fn function_at(&self, at: (FileId, u32)) -> Option<FnId> {
-        self.fns.get(&at).copied().flatten()
-    }
-
-    pub(crate) fn impl_at(&self, at: (FileId, u32)) -> Option<ImplId> {
-        self.impls.get(&at).copied().flatten()
-    }
-}
-
 #[derive(Serialize, Deserialize)]
 struct CheckedBody {
     exposure: Vec<crate::exposure::Use>,
@@ -1325,7 +1290,7 @@ pub(crate) fn decode_body(
     sigs: &Sigs,
     world: &World,
     identities: &Identities,
-    lookup: &Lookup,
+    current: &crate::keys::Current<'_>,
     file: FileId,
     decl: Node<'_>,
     wire: &[u8],
@@ -1356,8 +1321,8 @@ pub(crate) fn decode_body(
     // every name must still be declared, as the same kind of declaration
     let place = |k: u32| identities.locate(names.get(k as usize)?);
     let item = |id: ItemId| identities.item_of(names.get(id.0 as usize)?);
-    let fn_of = |id: FnId| *lookup.fns.get(&place(id.0)?)?;
-    let impl_of = |id: ImplId| *lookup.impls.get(&place(id.0)?)?;
+    let fn_of = |id: FnId| current.function_at(place(id.0)?);
+    let impl_of = |id: ImplId| current.impl_at(place(id.0)?);
     arena.map_items(&mut |id, token| {
         let current = item(id)?;
         if let Some(token) = token {
