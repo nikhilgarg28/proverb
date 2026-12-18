@@ -61,8 +61,8 @@ All check the input first and accept raw programs or exported fixtures.
 Only `pub extern` definitions publish foreign names; type qualification is
 validated before erasure. These library outputs have no host launcher. See
 `compiler/crates/backend_c/README.md` for bindings and representation.
-`cargo xtask diff-run --fuzz 200` compares C, Cranelift and LLVM O0/O3 execution with Lean
-(requires `cd lean && lake build export` and a C compiler with sanitizers; LLVM 19 is also required; native memory operations are not sanitizer-instrumented).
+`cargo xtask diff-run` compares chapter 13 erasure and C, Cranelift and LLVM O0/O3 execution of the `litmus-chapter13` mains with Lean's run
+(requires `cd lean && lake build core-run` and a C compiler with sanitizers; LLVM 19 is also required; native memory operations are not sanitizer-instrumented).
 `cargo xtask bench-backends --record` measures erasure, shared verification,
 all three code generators, external C compilation and linking. See
 `compiler/crates/backend_cranelift/README.md` for the native prototype’s scope.
