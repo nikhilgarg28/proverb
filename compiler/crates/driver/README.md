@@ -285,6 +285,17 @@ Keep LMDB locking enabled. Never replace, truncate or edit its files while
 the environment is open. A missing setting keeps compiler file caches and
 uses in-memory storage for Jitter. A failed cache open emits a warning.
 
+Package checks with the shared store can reuse search for explicit
+`by linear` proofs. The key includes the compiler and target context
+and the normalized signed rows. Each saved step identifies two rows,
+a pivot and a result. The compiler rebuilds coefficients and proof
+terms from the current premises and the kernel checks the proof.
+An unusable plan falls back to search. Loose files skip this cache
+to avoid computing a compiler identity just for proof search.
+`--timings` reports these lookups under `linear-plan`.
+`--verify-incremental` compares the filled program or rejection against
+a serial check that does fresh search.
+
 From a Proverb package, run these commands with the resulting driver on PATH.
 
 ```sh

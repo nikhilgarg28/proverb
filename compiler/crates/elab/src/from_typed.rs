@@ -56,8 +56,9 @@ mod steps;
 pub use steps::PermStep;
 mod unused;
 
+pub use linear::PlanStore;
 use ranges::Values;
-pub use search::FactSearch;
+pub use search::{ProofSearch, ProofSearch::FactSearch};
 pub use unused::{UNUSED_NEED, unused_entries};
 #[cfg(test)]
 mod tests;

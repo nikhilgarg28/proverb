@@ -16,6 +16,9 @@
 //! by `Lin.farkas`. The search is untrusted: the proof is checked before
 //! it is proposed, and again where the hole stands.
 
+mod plan;
+pub use plan::{PlanStore, Plans};
+
 use std::collections::BTreeMap;
 
 use num_bigint::BigInt;
@@ -752,15 +755,41 @@ fn floor_div(a: &Z, g: &Z) -> Z {
 
 /// Refutes the rows: the `False` proof's body, under the rows' `let`s, or
 /// why not.
-fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::TmTree, GaveUp> {
+fn refute(p: &mut Proof<'_>, rows: Vec<Row>, store: Option<&Plans>) -> Result<c::TmTree, GaveUp> {
+    let Some(plans) = store else {
+        let last = search(p, rows, None)?;
+        return Ok(p.farkas(&last));
+    };
+    use std::sync::atomic::Ordering::Relaxed;
+    let key = plan::key(&rows);
+    if let Some(bytes) = plans.store.read_plan(&key)
+        && let Some(last) = plan::replay(p, &rows, &bytes)
+    {
+        plans.hits.fetch_add(1, Relaxed);
+        return Ok(p.farkas(&last));
+    }
+    plans.misses.fetch_add(1, Relaxed);
+    let mut trace = plan::Trace::default();
+    let last = search(p, rows, Some(&mut trace))?;
+    if let Some(bytes) = trace.encode(&last) {
+        plans.store.write_plan(key, bytes);
+    }
+    Ok(p.farkas(&last))
+}
+
+fn search(
+    p: &mut Proof<'_>,
+    mut rows: Vec<Row>,
+    mut trace: Option<&mut plan::Trace>,
+) -> Result<Row, GaveUp> {
     let mut inexact = false;
     let n = p.n;
     loop {
         // Dedupe: the strongest row per coefficient vector.
         let mut best: BTreeMap<Vec<Z>, Row> = BTreeMap::new();
         for row in rows {
-            if row.e.iter().all(|v| !v.is_negative()) && row.r.is_negative() {
-                return Ok(p.farkas(&row));
+            if plan::contradiction(&row) {
+                return Ok(row);
             }
             if row.e.iter().all(Zero::is_zero) {
                 continue;
@@ -803,10 +832,13 @@ fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::TmTree, GaveUp> {
                 } else {
                     (&y, &y.e[j])
                 };
-                let row = p
+                let combined = p
                     .combine(row, &ke.abs(), eq, &f.abs())
                     .ok_or(GaveUp::Cap("coefficient bits", BITS as usize))?;
-                next.push(row);
+                if let Some(trace) = &mut trace {
+                    trace.record(&combined, row, eq, j);
+                }
+                next.push(combined);
             }
             rows = next;
             continue;
@@ -854,6 +886,9 @@ fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::TmTree, GaveUp> {
                 let row = p
                     .combine(u, &-&d.e[j], d, &u.e[j])
                     .ok_or(GaveUp::Cap("coefficient bits", BITS as usize))?;
+                if let Some(trace) = &mut trace {
+                    trace.record(&row, u, d, j);
+                }
                 next.push(row);
             }
         }
@@ -1463,7 +1498,12 @@ fn subtractions(t: &c::TmTree, out: &mut Vec<(c::TmTree, c::TmTree)>) {
 
 /// `False` from the facts, splitting on `!=` facts and `Nat` subtractions
 /// (at most `SPLITS` deep).
-fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree, GaveUp> {
+fn cases(
+    facts: Vec<Fact>,
+    splits: usize,
+    fresh: &mut usize,
+    store: Option<&Plans>,
+) -> Result<c::TmTree, GaveUp> {
     // A `!=` fact splits first; then a subtraction not yet split.
     if let Some(i) = facts.iter().position(|f| matches!(f, Fact::Ne(..))) {
         let Fact::Ne(s, t, h) = facts[i].clone() else {
@@ -1482,7 +1522,7 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree
             let x = format!("$lin.h{fresh}");
             let mut fs = rest.to_vec();
             fs.push(Fact::Le(cmp.0.clone(), cmp.1.clone(), var(&x)));
-            let body = cases(fs, splits + 1, fresh)?;
+            let body = cases(fs, splits + 1, fresh, store)?;
             Ok(c::TmTree::Lam {
                 domain: Box::new(le(cmp.0, cmp.1)),
                 body: Box::new(
@@ -1533,7 +1573,7 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree
                 sum.clone(),
                 apps(konst("Nat.ge_of_eq'"), [sum.clone(), a.clone(), var(&e1)]),
             ));
-            let body = cases(fs, splits + 1, fresh)?;
+            let body = cases(fs, splits + 1, fresh, store)?;
             let k1 = lam2(
                 le(b.clone(), a.clone()),
                 &h1,
@@ -1551,7 +1591,7 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree
                 num(0),
                 apps(konst("Nat.le_of_eq'"), [diff.clone(), num(0), var(&e2)]),
             ));
-            let body = cases(fs, splits + 1, fresh)?;
+            let body = cases(fs, splits + 1, fresh, store)?;
             let k2 = lam2(
                 le(succ(a.clone()), b.clone()),
                 &h2,
@@ -1563,7 +1603,7 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree
             Ok(apps(konst("Lin.split_sub"), [a, b, k1, k2]))
         }
         Some(_) => Err(GaveUp::Cap("splits", SPLITS)),
-        None => one_case(facts, fresh),
+        None => one_case(facts, fresh, store),
     }
 }
 
@@ -1580,7 +1620,11 @@ fn lam2(a: c::TmTree, x: &str, b: c::TmTree, y: &str, body: c::TmTree) -> Option
 }
 
 /// `False` from the `<=` facts of one case, with each atom's `0 <=` row.
-fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::TmTree, GaveUp> {
+fn one_case(
+    facts: Vec<Fact>,
+    fresh: &mut usize,
+    store: Option<&Plans>,
+) -> Result<c::TmTree, GaveUp> {
     let mut atoms = Atoms::default();
     let mut read = vec![];
     for f in &facts {
@@ -1627,7 +1671,7 @@ fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::TmTree, GaveUp> {
         );
     }
     let rows: Vec<Row> = rows.into_iter().map(|r| p.tighten(r)).collect();
-    let body = refute(&mut p, rows).map_err(|e| match e {
+    let body = refute(&mut p, rows, store).map_err(|e| match e {
         GaveUp::NotImplied | GaveUp::Inexact if !atoms.nonlinear.is_empty() => {
             GaveUp::NonLinear(atoms.nonlinear.clone())
         }
@@ -1752,6 +1796,16 @@ pub(super) fn prove(
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
 ) -> Result<c::TmTree, GaveUp> {
+    prove_with(k, st, l, goal, None)
+}
+
+pub(super) fn prove_with(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+    store: Option<&Plans>,
+) -> Result<c::TmTree, GaveUp> {
     let candidates: Vec<Fact> = super::search::facts_in_scope(st, l)
         .into_iter()
         .flat_map(|(h, p)| comparisons(&h, &p))
@@ -1767,7 +1821,7 @@ pub(super) fn prove(
                 .collect();
             let powers = powers(&facts);
             facts.extend(powers);
-            cases(facts, 0, fresh)
+            cases(facts, 0, fresh, store)
         };
     let le_goal = |st: &mut Store,
                    x: &c::TmTree,

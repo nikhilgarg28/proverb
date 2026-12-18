@@ -138,21 +138,45 @@ fn solve_t(
     solve(k, st, l, &a)
 }
 
-pub struct FactSearch;
+/// Both modes search the same visible facts. Only explicit linear goals
+/// consult persisted cancellation plans.
+#[derive(Clone)]
+pub enum ProofSearch {
+    FactSearch,
+    WithPlans(std::sync::Arc<super::linear::Plans>),
+}
 
-pub(super) fn solve_hole(
-    id: u32,
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    a: &c::LogicalTy,
-) -> Option<c::TmTree> {
-    match super::holes::procedure(id) {
-        Some(proverb_typed::Procedure::Compute) => by_compute(&prop_of(st, a)?),
-        Some(proverb_typed::Procedure::Linear) => {
-            super::linear::prove(k, st, l, &prop_of(st, a)?).ok()
+impl ProofSearch {
+    pub fn with_plans(store: impl super::linear::PlanStore + 'static) -> Self {
+        Self::WithPlans(std::sync::Arc::new(super::linear::Plans::new(store)))
+    }
+
+    pub fn take_counts(&self) -> (usize, usize) {
+        match self {
+            Self::FactSearch => (0, 0),
+            Self::WithPlans(plans) => plans.take_counts(),
         }
-        None => solve(k, st, l, a),
+    }
+
+    pub(super) fn solution(
+        &self,
+        id: u32,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+    ) -> Option<c::TmTree> {
+        match super::holes::procedure(id) {
+            Some(proverb_typed::Procedure::Compute) => by_compute(&prop_of(st, a)?),
+            Some(proverb_typed::Procedure::Linear) => {
+                let plans = match self {
+                    Self::FactSearch => None,
+                    Self::WithPlans(plans) => Some(plans.as_ref()),
+                };
+                super::linear::prove_with(k, st, l, &prop_of(st, a)?, plans).ok()
+            }
+            None => solve(k, st, l, a),
+        }
     }
 }
 
@@ -181,7 +205,7 @@ fn visible(l: &[(String, c::LogicalTy)]) -> std::borrow::Cow<'_, [(String, c::Lo
     )
 }
 
-impl c::check::Search for FactSearch {
+impl c::check::Search for ProofSearch {
     fn solve(
         &self,
         context: c::check::SearchContext<'_, '_>,
@@ -189,7 +213,7 @@ impl c::check::Search for FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::Tm> {
-        let p = solve_hole(context.hole?, context.kernel, st, &visible(l), a)?;
+        let p = self.solution(context.hole?, context.kernel, st, &visible(l), a)?;
         Some(c::tree::id(st, &p))
     }
 
@@ -205,7 +229,7 @@ impl c::check::Search for FactSearch {
         };
         let kernel = context.kernel;
         let l = visible(l);
-        if let Some(p) = solve_hole(id, kernel, st, &l, a) {
+        if let Some(p) = self.solution(id, kernel, st, &l, a) {
             return Ok(c::tree::id(st, &p));
         }
         // Only a failed search asks why: the arithmetic procedure runs
@@ -241,7 +265,7 @@ impl c::check::Search for FactSearch {
         a: &c::LogicalTy,
     ) -> Option<Vec<(u32, c::Tm)>> {
         let t = c::tree::tree(st, *t);
-        let fills = complete_holes(context.kernel, st, &visible(l), &t, a)?;
+        let fills = complete_holes(self, context.kernel, st, &visible(l), &t, a)?;
         Some(
             fills
                 .into_iter()
@@ -264,7 +288,8 @@ impl c::check::Search for FactSearch {
 /// logical arguments are holes finds them by matching `T` with the type
 /// wanted (first-order, no unfolding); each proof hole, written at its
 /// goal outside any binder, is then the search's at that goal.
-pub(super) fn complete_holes(
+fn complete_holes(
+    search: &ProofSearch,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -291,12 +316,12 @@ pub(super) fn complete_holes(
             fills.push((*i, v?));
         }
     }
-    proofs(k, st, l, t, 0, &mut fills)?;
+    proofs(search, k, st, l, t, 0, &mut fills)?;
     if t.holes()
         .iter()
         .any(|(i, _)| fills.iter().all(|(j, _)| j != i))
     {
-        under_binders(k, st, l, &t.fill(&fills), &mut fills)?;
+        under_binders(search, k, st, l, &t.fill(&fills), &mut fills)?;
     }
     t.holes()
         .iter()
@@ -309,13 +334,14 @@ pub(super) fn complete_holes(
 /// solved where it stands, the binders around it read as named locals
 /// ([`super::holes::fill_in`]), and its proof taken from the filled term.
 fn under_binders(
+    search: &ProofSearch,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     t: &c::TmTree,
     fills: &mut Vec<(u32, c::TmTree)>,
 ) -> Option<()> {
-    let filled = super::holes::fill_in(k, st, l, t).ok()?;
+    let filled = super::holes::fill_with(search, k, st, l, t).ok()?;
     proofs_at(t, &filled, fills)
 }
 
@@ -397,6 +423,7 @@ fn proofs_at(t: &c::TmTree, filled: &c::TmTree, fills: &mut Vec<(u32, c::TmTree)
 /// The proof holes of `t` under `depth` binders, each solved at its goal
 /// with the holes `fills` already has filled in.
 fn proofs(
+    search: &ProofSearch,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -417,14 +444,14 @@ fn proofs(
                 return Some(());
             }
             let goal = ty.fill(fills);
-            proofs(k, st, l, &goal, depth, fills)?;
+            proofs(search, k, st, l, &goal, depth, fills)?;
             let goal = goal.fill(fills);
             if !goal.holes().is_empty() {
                 return None;
             }
             let goal = prop(st, &goal);
             // what the search proposes is checked before it is taken
-            let p = solve_hole(id, k, st, l, &goal)?;
+            let p = search.solution(id, k, st, l, &goal)?;
             if !has_type(k, st, l, &p, &goal) {
                 return None;
             }
@@ -432,17 +459,17 @@ fn proofs(
             Some(())
         }
         c::TmTree::App { f, a } => {
-            proofs(k, st, l, f, depth, fills)?;
-            proofs(k, st, l, a, depth, fills)
+            proofs(search, k, st, l, f, depth, fills)?;
+            proofs(search, k, st, l, a, depth, fills)
         }
         c::TmTree::LetE { ty, value, body } => {
-            proofs(k, st, l, ty, depth, fills)?;
-            proofs(k, st, l, value, depth, fills)?;
-            proofs(k, st, l, body, depth + 1, fills)
+            proofs(search, k, st, l, ty, depth, fills)?;
+            proofs(search, k, st, l, value, depth, fills)?;
+            proofs(search, k, st, l, body, depth + 1, fills)
         }
         c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
-            proofs(k, st, l, domain, depth, fills)?;
-            proofs(k, st, l, body, depth + 1, fills)
+            proofs(search, k, st, l, domain, depth, fills)?;
+            proofs(search, k, st, l, body, depth + 1, fills)
         }
         _ => Some(()),
     }
