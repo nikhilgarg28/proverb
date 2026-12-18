@@ -178,13 +178,10 @@ inductive Arg (Tm LT : Type) where
   /-- `&mut (p, ..)` -/
   | muts (ps : List (Place Tm LT))
 
-/-- `a ::= t | k | &k | &mut k | &p | &mut p` (`core.syntax.places`): a
-logical argument is a term, a permission variable by value or borrowed, or
-a permission held in a place, borrowed. -/
+/-- `a ::= t` (`core.syntax.places`): a logical argument is a term. A
+permission is an ordinary struct value passed as an argument (RFC 0080). -/
 inductive LArg (Tm LT : Type) where
   | term (t : Tm)
-  | perm (k : String) (mode : Mode)
-  | place (p : Place Tm LT) (exclusive : Bool)
 
 /-- What a call names before its own generic arguments: a declared
 function, a primitive operation (which has a signature in `D` like a
@@ -247,10 +244,6 @@ inductive Stmt (Tm LT : Type) where
   /-- `bind x := p; s`: `x` names the logical value at the place `p`
   (`core.check.bind`). -/
   | bind (x : String) (p : Place Tm LT) (rest : Stmt Tm LT)
-  /-- `take k := p; s` -/
-  | take (k : String) (p : Place Tm LT) (rest : Stmt Tm LT)
-  /-- `put p := k; s` -/
-  | put (p : Place Tm LT) (k : String) (rest : Stmt Tm LT)
   /-- `unpack p; s` -/
   | unpack (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `destruct p; s` -/
@@ -258,11 +251,6 @@ inductive Stmt (Tm LT : Type) where
   /-- `pack p using (t..); s`; with no proofs it also closes an open trait
   value place (`core.any.close`). -/
   | pack (p : Place Tm LT) (proofs : List Tm) (rest : Stmt Tm LT)
-  /-- `x := Any<|..| T>[C..; t..](k); s`, the step that constructs a logical
-  trait value from the permission or logical trait value `k` of `L`
-  (`core.any.construct`, `core.any.held`). -/
-  | anyHold (x : String) (ty : CTy Tm LT) (witnesses : List (CTy Tm LT)) (logical : List Tm)
-      (k : String) (rest : Stmt Tm LT)
   /-- `open p as <S.., a..> { s }` (`core.any.open`): `types` names the type
   binders and `logicals` the logical binders, in order. Like an arm of
   `case`, the body has no continuation. `ty` is the type of `p`, written
@@ -300,9 +288,6 @@ inductive Stmt (Tm LT : Type) where
   | ret (o : Operand Tm LT) (gives : List (LArg Tm LT))
   /-- `return places (p..; t..)` -/
   | retPlaces (ps : List (Place Tm LT)) (gives : List (LArg Tm LT))
-  /-- `abort &k`: the permission `k`, of the root type `Abort`, borrowed
-  (`ops.abort.authority`, `core.check.abort`). -/
-  | abort (k : String)
   /-- `absurd t`: `t` proves `False`, so no run reaches this point
   (`core.check.absurd`, `logic.unreachable`). -/
   | absurd (t : Tm)
@@ -317,19 +302,16 @@ inductive Stmt (Tm LT : Type) where
       (binds : List String) (apart : List Tm) (rest : Stmt Tm LT)
   /-- `release x -> (z..); s` -/
   | release (x : String) (binds : List String) (rest : Stmt Tm LT)
-  /-- `enter v := f(&x) -> (key, pin); s` -/
-  | enter (v : String) (f : Target Tm LT) (x : String) (key pin : String) (facts : List String) (rest : Stmt Tm LT)
+  /-- `enter v := f(&x) -> (key, facts..) pin q; s`: the place `q` of the
+  result (`v` or one of its fields) stays held by `&` until the exit call
+  moves it (`core.check.enter.pinned`, RFC 0080 D8). -/
+  | enter (v : String) (f : Target Tm LT) (x : String) (key : String) (pin : Place Tm LT) (facts : List String) (rest : Stmt Tm LT)
 
-/-- A parameter of a `needs` block: a pure logical parameter, or a
-permission with its mode (`core.syntax.functions`). A function that takes a
-permission by `&mut` may give it back at another type
-(`core.check.call`, RFC 0023 E6); `after` is that type. -/
+/-- A parameter of a `needs` block: a pure logical parameter
+(`core.syntax.functions`). Permissions are ordinary parameters (RFC 0080). -/
 structure NeedsParam (LT : Type) where
   name : String
-  mode : Mode := .val
   ty : LT
-  perm : Bool := false
-  after : Option LT := none
 
 /-- A bound `I<U..; t..>`: a trait, its arguments after the receiver and
 its logical indices, which may name the bounded parameter and the others in
@@ -363,12 +345,6 @@ one place. -/
 inductive Result (Tm LT : Type) where
   | owned (ty : CTy Tm LT)
   | places (components : List (Bool × CTy Tm LT))
-
-/-- The root permission types (`perm.root`, RFC 0003): declared by the
-specification, not by a program. -/
-inductive RootPerm where
-  | abort | heap | globals
-  deriving Repr, DecidableEq, Inhabited
 
 /-- A binary arithmetic or bitwise operation. -/
 inductive ArithOp where
@@ -423,6 +399,11 @@ inductive Intrinsic where
   (`ops.float.bits`). -/
   | floatBits
   | charFrom | charCode
+  /-- `std`'s trusted `abort(_: &Abort) -> !` (RFC 0080 D24): a bodyless
+  function of one shared parameter, returning `!`, with no `needs` or
+  `gives`; a call stops the run (`ops.abort.authority`). Core does not check
+  the parameter's type: only `std` can build an `Abort` (`perm.struct`). -/
+  | abort
   deriving Repr, DecidableEq, Inhabited
 
 /-- The operation takes a proof that its result is exact. -/
@@ -467,10 +448,6 @@ structure FnSig (Tm LT : Type) where
   /-- The type, const and logical parameters bounded `Closed`, and the
   logical results declared `Closed` (`core.any.witness`). -/
   closed : List String := []
-  /-- The `needs` entries declared over a runtime type not yet known, each
-  with that type: an entry of the type `held A`, until the type is known
-  (`core.entry.held`). -/
-  held : List (String × CTy Tm LT) := []
 
 /-- The name `final x` has in a `gives` block (`core.syntax.functions`). -/
 def finalName (x : String) : String := "final " ++ x

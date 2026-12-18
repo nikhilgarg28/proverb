@@ -45,7 +45,7 @@ instance : FromJson Const where
     if let .ok o := j.getObjVal? "str" then return .str (← o.getObjValAs? String "value")
     throw "not a constant"
 
-deriving instance ToJson, FromJson for RootPerm, ArithOp, CmpOp, OpMode, BitsOp, BytesOp, Intrinsic, Mode, Len, CTy
+deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, BitsOp, BytesOp, Intrinsic, Mode, Len, CTy
 
 /-- A tuple type's `proofs` (RFC 0081) is left out when empty, so other
 programs keep their form: `strip` removes an empty one throughout a
@@ -157,18 +157,14 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (FnSig
     let j := match j, s.scopeEnter with
       | .obj kvs, none => Lean.Json.obj (kvs.insert "scopeEnter" (.bool false))
       | j, _ => j
-    let j := match j, s.module with
-      | .obj kvs, none => Lean.Json.obj (kvs.erase "module")
-      | j, _ => j
-    match j, s.held with
-    | .obj kvs, [] => .obj (kvs.erase "held")
+    match j, s.module with
+    | .obj kvs, none => Lean.Json.obj (kvs.erase "module")
     | j, _ => j
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (FnSig Tm L) where
   fromJson? j := match j with
     | .obj kvs =>
       let kvs := if kvs.contains "closed" then kvs else kvs.insert "closed" (.arr #[])
-      let kvs := if kvs.contains "held" then kvs else kvs.insert "held" (.arr #[])
       let kvs := if kvs.contains "module" then kvs else kvs.insert "module" .null
       let kvs := match kvs.get? "scopeEnter" with
         | some (.bool false) => kvs.insert "scopeEnter" .null
@@ -283,7 +279,7 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for KTy, OwnModel, StructDecl, TraitDecl, Impl, PermRecord, StaticDecl
+deriving instance ToJson, FromJson for KTy, OwnModel, StructDecl, TraitDecl, Impl, StaticDecl
 
 instance (priority := high) : ToJson TraitDecl where
   toJson t := match instToJsonTraitDecl.toJson t with
@@ -360,10 +356,7 @@ structure Exported where
   enums : List EnumDecl := []
   traits : List TraitDecl := []
   impls : List Impl := []
-  perms : List (String × Bool) := []
-  records : List PermRecord := []
   fns : List (String × FnSig KTm KTy) := []
-  trusted : List (String × FnSig KTm KTy) := []
   erasedFns : List (String × FnSig KTm KTy × Option (Stmt KTm KTy)) := []
   bodies : List (String × Stmt KTm KTy) := []
   statics : List StaticDecl := []
@@ -373,12 +366,12 @@ structure Exported where
 
 def Program.exported (P : Program) : Exported :=
   { pointerWidth? := P.pointerWidth?, inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
-    perms := P.perms, records := P.records, fns := P.fns, trusted := P.trusted
+    fns := P.fns
     erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, pointerWidth? := E.pointerWidth?, inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
-    perms := E.perms, records := E.records, fns := E.fns, trusted := E.trusted
+    fns := E.fns
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
@@ -398,10 +391,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     enums := ← rest "enums" E.enums prelude.enums
     traits := ← rest "traits" E.traits prelude.traits
     impls := ← rest "impls" E.impls prelude.impls
-    perms := ← rest "perms" E.perms prelude.perms
-    records := ← rest "records" E.records prelude.records
     fns := ← rest "fns" E.fns prelude.fns
-    trusted := ← rest "trusted" E.trusted prelude.trusted
     erasedFns := ← rest "erasedFns" E.erasedFns prelude.erasedFns
     bodies := ← rest "bodies" E.bodies prelude.bodies
     statics := ← rest "statics" E.statics prelude.statics
@@ -416,10 +406,7 @@ def Exported.after (E prelude : Exported) : Exported :=
     enums := prelude.enums ++ E.enums
     traits := prelude.traits ++ E.traits
     impls := prelude.impls ++ E.impls
-    perms := prelude.perms ++ E.perms
-    records := prelude.records ++ E.records
     fns := prelude.fns ++ E.fns
-    trusted := prelude.trusted ++ E.trusted
     erasedFns := prelude.erasedFns ++ E.erasedFns
     bodies := prelude.bodies ++ E.bodies
     statics := prelude.statics ++ E.statics

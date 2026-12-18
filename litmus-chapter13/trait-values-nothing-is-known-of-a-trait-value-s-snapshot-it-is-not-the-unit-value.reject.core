@@ -13,6 +13,12 @@ struct Holder<T> { v: T }
 #[drop(vhold_drop)]
 struct VHold<T: Val> { v: T }
 
+#[linear]
+struct Token { _seal: () }
+
+#[plain]
+struct Coin { _seal: () }
+
 #[plain]
 enum GOpt<T> { None, Some(T) }
 

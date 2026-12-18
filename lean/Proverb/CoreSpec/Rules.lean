@@ -108,60 +108,15 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
         (rps.map (·, .mut) ++ used) (rps.map (·, .mut) ++ held)
 
 /-- The logical arguments of a call against its `needs` block
-(`core.check.call`).
-A proof is checked by the kernel against the declared type with earlier
-parameters replaced. A permission is not checked by the kernel: its type
-must equal the declared one given the proofs in scope. A variable passed by
-value leaves `L`. One passed by `&` is unchanged. One passed by `&mut` gets a
-fresh snapshot, bound to `final x`, and the type the signature gives back
-(RFC 0023, E6). A permission in a whole place is borrowed where it is.
-`erased` is true for a call of an erased function, which never takes a
-pinned permission in any mode; another call may borrow one
-(`core.check.enter.pinned`). No argument is used against a hold in force. -/
-inductive LArgsOk (erased : Bool) : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
-    List (NeedsParam LT) → State Tm LT → Inst Tm LT → List (RPlace Tm × Tm) →
-    List (RPlace Tm × Mode) → List (String × Mode) → Prop
-  | nil {S σ} : LArgsOk erased S σ [] [] S σ [] [] []
-  | term {S S2 σ σ2 t q as qs ws used pu} :
-      q.perm = false → K.hasType S.logic t (K.subst σ q.ty) →
-      LArgsOk erased S (σ.bind q.name t) as qs S2 σ2 ws used pu →
-      LArgsOk erased S σ (.term t :: as) (q :: qs) S2 σ2 ws used pu
-  | permVal {S S2 σ σ2 k pv q as qs ws used pu} :
-      q.perm = true → q.mode = .val → S.perms.lookup k = some pv → pv.lent = none →
-      K.conv S.logic [] pv.ty (K.subst σ q.ty) → ¬ S.pinned k → ¬ S.permHeld k false →
-      LArgsOk erased (S.removePerm k) (σ.bind q.name pv.snap) as qs S2 σ2 ws used pu →
-      LArgsOk erased S σ (.perm k .val :: as) (q :: qs) S2 σ2 ws used ((k, .val) :: pu)
-  | permShr {S S2 σ σ2 k pv q as qs ws used pu} :
-      q.perm = true → q.mode = .shr → S.perms.lookup k = some pv →
-      K.conv S.logic [] pv.ty (K.subst σ q.ty) → (erased = true → ¬ S.pinned k) →
-      ¬ S.permHeld k true →
-      LArgsOk erased S (σ.bind q.name pv.snap) as qs S2 σ2 ws used pu →
-      LArgsOk erased S σ (.perm k .shr :: as) (q :: qs) S2 σ2 ws used ((k, .shr) :: pu)
-  | permMut {S S2 σ σ2 k pv v q as qs ws used pu} :
-      q.perm = true → q.mode = .mut → S.perms.lookup k = some pv → pv.lent ≠ some false →
-      K.conv S.logic [] pv.ty (K.subst σ q.ty) → (erased = true → ¬ S.pinned k) →
-      ¬ S.permHeld k false → S.fresh v →
-      LArgsOk erased
-        ((S.setPerm k { pv with ty := (q.after.map (K.subst σ)).getD pv.ty, snap := K.var v }).addLogic
-          [(v, K.permSnap ((q.after.map (K.subst σ)).getD pv.ty))])
-        ((σ.bind q.name pv.snap).bind (finalName q.name) (K.var v)) as qs S2 σ2 ws used pu →
-      LArgsOk erased S σ (.perm k .mut :: as) (q :: qs) S2 σ2 ws used ((k, .mut) :: pu)
-  | placeShr {S S2 σ σ2 p rp A t q as qs ws used pu} :
-      q.perm = true → q.mode = .shr → PlaceOk K D S p rp (.logical A) (.whole t) →
-      S.canRead K rp → K.conv S.logic [] A (K.subst σ q.ty) →
-      LArgsOk erased S (σ.bind q.name t) as qs S2 σ2 ws used pu →
-      LArgsOk erased S σ (.place p false :: as) (q :: qs) S2 σ2 ws ((rp, .shr) :: used) pu
-  | placeMut {S S2 σ σ2 p rp A t v q as qs ws used pu} :
-      q.perm = true → q.mode = .mut → PlaceOk K D S p rp (.logical A) (.whole t) →
-      S.canWrite K rp → K.conv S.logic [] A (K.subst σ q.ty) → S.fresh v →
-      LArgsOk erased (S.addLogic [(v, K.permSnap A)])
-        ((σ.bind q.name t).bind (finalName q.name) (K.var v)) as qs S2 σ2 ws used pu →
-      LArgsOk erased S σ (.place p true :: as) (q :: qs) S2 σ2 ((rp, K.var v) :: ws)
-        ((rp, .mut) :: used) pu
-
-/-- Two uses of one permission variable in one call are both `&`. -/
-def PermsApart (uses : List (String × Mode)) : Prop :=
-  uses.Pairwise fun a b => a.1 = b.1 → a.2 = .shr ∧ b.2 = .shr
+(`core.check.call`): each a term checked by the kernel against the declared
+type with earlier parameters replaced. -/
+inductive LArgsOk : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
+    List (NeedsParam LT) → Inst Tm LT → Prop
+  | nil {S σ} : LArgsOk S σ [] [] σ
+  | term {S σ σ2 t q as qs} :
+      K.hasType S.logic t (K.subst σ q.ty) →
+      LArgsOk S (σ.bind q.name t) as qs σ2 →
+      LArgsOk S σ (.term t :: as) (q :: qs) σ2
 
 /-- The names `xs` are bound to the entries of a `gives` block, each fresh,
 with parameters replaced (`core.check.call`). A
@@ -171,17 +126,9 @@ mention an earlier one. -/
 inductive GivesOk : State Tm LT → Inst Tm LT → List String → List (String × LT) →
     State Tm LT → Inst Tm LT → Prop
   | nil {S σ} : GivesOk S σ [] [] S σ
-  | pure {S S' σ σ' x xs w A gs} :
-      K.isPerm A = false → S.fresh x →
+  | cons {S S' σ σ' x xs w A gs} :
+      S.fresh x →
       GivesOk (S.addLogic [(x, K.subst σ A)]) (σ.bind w (K.var x)) xs gs S' σ' →
-      GivesOk S σ (x :: xs) ((w, A) :: gs) S' σ'
-  | perm {S S' σ σ' x xs w A gs} :
-      K.isPerm A = true → S.fresh x →
-      GivesOk
-        { S with
-          logic := S.logic ++ [(x, K.permSnap (K.subst σ A))]
-          perms := S.perms ++ [(x, { ty := K.subst σ A, snap := K.var x })] }
-        (σ.bind w (K.var x)) xs gs S' σ' →
       GivesOk S σ (x :: xs) ((w, A) :: gs) S' σ'
 
 /-- The arguments of a call of `f` against its signature
@@ -192,34 +139,27 @@ writes to do when the call returns, and the places and permissions it
 borrows, which an accessor call keeps held. -/
 inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (LArg Tm LT) →
     List Tm → FnSig Tm LT → Inst Tm LT → State Tm LT → List (RPlace Tm × Tm) →
-    List (RPlace Tm × Mode) → List (String × Mode) → Prop
-  | intro {S S1 S2 f args largs us fs0 fs σ0 σ1 σ2 ws lws used held lused pu} :
-      D.sig f.callee = some fs0 → fs = D.settle fs0 f.types →
+    List (RPlace Tm × Mode) → Prop
+  | intro {S S1 f args largs us fs σ0 σ1 σ2 ws used held} :
+      D.sig f.callee = some fs →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
       (fs.intrinsic = some .drop → ∀ T ∈ f.types, D.droppable T) →
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used held →
-      LArgsOk K D fs.erased S1 σ1 largs fs.needs S2 σ2 lws lused pu →
-      ApartAll K S.logic (used ++ lused) us → PermsApart pu →
-      Passes S f args largs us fs σ2 S2 (ws ++ lws) (held ++ lused) pu
+      LArgsOk K S1 σ1 largs fs.needs σ2 →
+      ApartAll K S.logic used us →
+      Passes S f args largs us fs σ2 S1 ws held
 
 /-- The arguments of a `jump`, `continue`, `break` or `return` against
-logical parameters: terms checked by the kernel, permissions passed by value
-and never pinned (`core.check.join`, `core.check.return`,
-`core.check.enter.pinned`). -/
-inductive JumpArgsOk : State Tm LT → Inst Tm LT → List (LArg Tm LT) → List (String × LT) →
-    State Tm LT → Prop
-  | nil {S σ} : JumpArgsOk S σ [] [] S
-  | term {S S2 σ t y A as ps} :
-      K.isPerm A = false → K.hasType S.logic t (K.subst σ A) →
-      JumpArgsOk S (σ.bind y t) as ps S2 →
-      JumpArgsOk S σ (.term t :: as) ((y, A) :: ps) S2
-  | perm {S S2 σ k pv y A as ps} :
-      K.isPerm A = true → S.perms.lookup k = some pv → pv.lent = none →
-      K.conv S.logic [] pv.ty (K.subst σ A) → ¬ S.pinned k → ¬ S.permHeld k false →
-      JumpArgsOk (S.removePerm k) (σ.bind y pv.snap) as ps S2 →
-      JumpArgsOk S σ (.perm k .val :: as) ((y, A) :: ps) S2
+logical parameters: terms checked by the kernel (`core.check.join`,
+`core.check.return`). -/
+inductive JumpArgsOk : State Tm LT → Inst Tm LT → List (LArg Tm LT) → List (String × LT) → Prop
+  | nil {S σ} : JumpArgsOk S σ [] []
+  | term {S σ t y A as ps} :
+      K.hasType S.logic t (K.subst σ A) →
+      JumpArgsOk S (σ.bind y t) as ps →
+      JumpArgsOk S σ (.term t :: as) ((y, A) :: ps)
 
 /-- A listed place's content `t` agrees with what its variable is
 defined as, if it is defined: the kernel converts one to the other
@@ -237,31 +177,6 @@ inductive ListedWhole : State Tm LT → List (Listed Tm) → Inst Tm LT → Inst
       ListedWhole S rest (σ.bind v t) σ' →
       ListedWhole S ({ place := x, var := v, value := d } :: rest) σ σ'
 
-/-- No linear permission of the function's own is left in `L`
-(`core.check.return`). A permission a parameter lends stays. -/
-def NoLinear (S : State Tm LT) : Prop :=
-  ∀ e ∈ S.perms, e.2.lent = none → K.isLinear e.2.ty = false
-
-/-- The permission variables the `needs` block lends. -/
-def lentPerms (S : State Tm LT) : List (String × PermVar Tm LT) :=
-  S.perms.filter fun e => e.2.lent.isSome
-
-/-- Whether `k` is pinned to a hold in force (`core.check.enter.pinned`). -/
-def pinnedTo (S : State Tm LT) (k : String) : Bool :=
-  S.holds.any fun h => h.pinned == some k
-
-/-- The permission variables that stay in `L` across a jump: those the
-`needs` block lends, and those pinned to a hold in force, which a jump
-never passes and the join point keeps with the hold
-(`core.check.join`, `core.check.enter.pinned`). -/
-def keptPerms (S : State Tm LT) : List (String × PermVar Tm LT) :=
-  S.perms.filter fun e => e.2.lent.isSome || pinnedTo S e.1
-
-/-- No linear permission is left in `L` at a jump, other than one pinned
-to a hold in force (`core.check.join`). -/
-def NoLinearAtJump (S : State Tm LT) : Prop :=
-  ∀ e ∈ S.perms, e.2.lent = none → pinnedTo S e.1 = false → K.isLinear e.2.ty = false
-
 /-- The locals a join point does not list, with each one that merges as
 unavailable taken as moved-out. -/
 def unlisted (listed : List (Listed Tm)) (unavailable : List String) (S : State Tm LT) :
@@ -270,16 +185,16 @@ def unlisted (listed : List (Listed Tm)) (unavailable : List String) (S : State 
     if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e
 
 /-- Leaving to a join point: the listed places are whole, each shaped
-local has its shape, the arguments check, no linear permission is left
-behind but one pinned to a hold, and every other place, every hold and
-every lent or pinned permission are as at the join statement (`core.check.join`, `core.check.hold.exit`). -/
+local has its shape, the arguments check, and every other place and every
+hold are as at the join statement (`core.check.join`,
+`core.check.hold.exit`). -/
 def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) : Prop :=
-  ∃ σ S2, ListedWhole K S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params S2 ∧ NoLinearAtJump K S2 ∧
+  ∃ σ, ListedWhole K S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params ∧
     unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) S =
       unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) sig.base ∧
     (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
     (∀ e ∈ sig.shaped, ∃ l, S.lookup e.1 = some l ∧ l.content.sameShape e.2 = true) ∧
-    S.holds = sig.base.holds ∧ keptPerms S2 = keptPerms sig.base
+    S.holds = sig.base.holds
 
 /-- A local that may merge as unavailable: owned, plain and unborrowed
 (`core.check.join`, `values.open.join`). -/
@@ -317,11 +232,7 @@ def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
             | some c => (e.1, { e.2 with content := c })
             | none => if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e)
         holds := base.holds
-        logic := base.logic ++ typed ++ shapeVars ++
-          params.map (fun q => (q.1, if K.isPerm q.2 then K.permSnap q.2 else q.2))
-        perms := keptPerms base ++
-          (params.filter fun q => K.isPerm q.2).map
-            (fun q => (q.1, { ty := q.2, snap := K.var q.1 }))
+        logic := base.logic ++ typed ++ shapeVars ++ params
         known := base.known.filter fun e =>
           match e.1.root with
           | .loc x => x ∉ listed.map (·.place) ++ shaped.map Prod.fst
@@ -448,8 +359,8 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   primitive operation is defined as the value the logic states for it
   (`Logic.resultTy`). The function's logical results are bound first, and
   the result's type may name them (`core.check.call`). -/
-  | call {S S2 S3 S3' S4 f args largs binds us fs σ σ1 σ' ws used pu R r} :
-      Passes K D S f args largs us fs σ S2 ws used pu →
+  | call {S S2 S3 S3' S4 f args largs binds us fs σ σ1 σ' ws used R r} :
+      Passes K D S f args largs us fs σ S2 ws used →
       fs.scopeEnter = none → fs.scopeExit = false → fs.ret = .owned R →
       WritesAll K D S2 ws S3 →
       GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
@@ -458,24 +369,24 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
         (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
       RValOk S (.call f args largs binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
-  /-- `core.check.enter.pinned`: `exit` takes the pinned permission by value, with
-  `&x` for the hold it is pinned to, and only the function the same
+  /-- `core.check.enter.pinned`: `exit` moves the pinned place, with `&x`
+  for the hold it is pinned to, and only the function the same
   implementation names for `exit`. -/
-  | exitCall {S S2 S3 S3' S4 f fs x pin h pv R r binds us σ σ1 σ' ws used pu} :
+  | exitCall {S S2 S3 S3' S4 f fs x q rq Tq cq h R r binds us σ σ1 σ' ws used} :
       D.sig f.callee = some fs → fs.scopeExit = true →
-      h ∈ S.holds → h.name = x → h.entered = true → h.pinned = some pin →
-      h.exitFn = some f → S.perms.lookup pin = some pv →
+      h ∈ S.holds → h.name = x → h.entered = true →
+      PlaceOk K D S q rq Tq cq → h.pinned = some rq → h.exitFn = some f →
       Passes K D
         { S with holds := S.holds.map fun h' =>
             if h'.name = x then { h' with pinned := none, exited := true } else h' }
-        f [.shr (.loc x)] [.perm pin .val] us fs σ S2 ws used pu →
+        f [.shr (.loc x), .val (.move q)] [] us fs σ S2 ws used →
       fs.scopeEnter = none → fs.ret = .owned R →
       WritesAll K D S2 ws S3 →
       GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
       S3'.fresh r →
       GivesOk K (S3'.addLogic [(r, K.resultTy fs σ1 R)]) (σ1.bind fs.result (K.var r))
         (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
-      RValOk S (.call f [.shr (.loc x)] [.perm pin .val] binds us) (K.substTy σ1 R) (K.var r)
+      RValOk S (.call f [.shr (.loc x), .val (.move q)] [] binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.call-pointer`: nothing is passed in a `needs` block and
   nothing is given; no two arguments overlap unless both are `&`. -/
@@ -484,8 +395,8 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       ArgsOk K D S1 args (pointerParams ms Ts) {} S2 σ ws used held →
       ApartAll K S1.logic used [] → WritesAll K D S2 ws S3 → S3.fresh r →
       RValOk S (.callPtr o args) R (K.var r) (S3.addLogic [(r, K.snap R)])
-  /-- A struct value. Its logical fields are pure terms: a struct that holds
-  a permission is built in an open place (`core.check.construct`). -/
+  /-- A struct value; its logical fields are terms of their declared types
+  (`core.check.construct`). -/
   | struct {S S1 ty fs rf lf Ts ts σ} :
       D.fieldsOf ty = some fs → ¬ D.sealedFrom ty S.module →
       (fs.filter fun e => !e.2.isLogical).map Prod.fst = rf.map Prod.fst →
@@ -495,13 +406,13 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       (∀ e ∈ (rf.map Prod.fst).zip Ts, ∀ U, fs.lookup e.1 = some U →
         K.convTy S.logic [] e.2 (K.substTy σ U)) →
       (∀ e ∈ lf, ∀ A, fs.lookup e.1 = some (.logical A) →
-        K.isPerm A = false ∧ K.hasType S.logic e.2 (K.subst σ A)) →
+        K.hasType S.logic e.2 (K.subst σ A)) →
       RValOk S (.struct ty rf lf) ty (K.struct ty ((rf.map Prod.fst).zip ts ++ lf)) S1
   | variant {S S1 ty vs v Us os lts Ts ts} :
       (D.variants ty = some vs ∨ D.union ty = some vs) → ty ≠ .bool → vs.lookup v = some Us →
       OperandsOk K D S os Ts ts S1 →
       Forall₂ (fun T U => K.convTy S.logic [] T U) Ts (Us.filter fun U => !U.isLogical) →
-      Forall₂ (fun t U => ∃ A, U = .logical A ∧ K.isPerm A = false ∧ K.hasType S.logic t A)
+      Forall₂ (fun t U => ∃ A, U = .logical A ∧ K.hasType S.logic t A)
         lts (Us.filter fun U => U.isLogical) →
       RValOk S (.variant ty v os lts) ty (K.variant ty v (mergePayload Us ts lts)) S1
   | tuple {S S1 os Ts ts} :
@@ -642,8 +553,7 @@ def Arg.noStatic : Arg Tm LT → Bool
   | .shrs ps | .muts ps => ps.all (·.noStatic)
 
 def LArg.noStatic : LArg Tm LT → Bool
-  | .place p _ => p.noStatic
-  | _ => true
+  | .term _ => true
 
 /-- A right-hand side an erased body may have: no static, no function
 address, no call through a pointer, and a call only of an erased function
@@ -675,8 +585,6 @@ inductive ErasedBody : Stmt Tm LT → Prop
       ErasedBody (.assign p r s)
   | letE {x A t s} : ErasedBody s → ErasedBody (.letE x A t s)
   | bind {x p s} : p.noStatic = true → ErasedBody s → ErasedBody (.bind x p s)
-  | take {k p s} : p.noStatic = true → ErasedBody s → ErasedBody (.take k p s)
-  | put {p k s} : p.noStatic = true → ErasedBody s → ErasedBody (.put p k s)
   | unpack {p s} : p.noStatic = true → ErasedBody s → ErasedBody (.unpack p s)
   | destruct {p s} : p.noStatic = true → ErasedBody s → ErasedBody (.destruct p s)
   | pack {p ts s} : p.noStatic = true → ErasedBody s → ErasedBody (.pack p ts s)
@@ -701,13 +609,11 @@ only by `&`. -/
 def ErasedSig (fs : FnSig Tm LT) : Prop :=
   (∀ q ∈ fs.params, D.erasable q.2.2) ∧
   (∃ R, fs.ret = .owned R ∧ D.erasable R) ∧
-  (∀ q ∈ fs.needs, q.perm = true → D.root q.ty → q.mode = .shr) ∧
-  (∀ g ∈ fs.gives, ¬ D.root g.2) ∧
   fs.cAbi = false ∧ fs.scopeEnter = none ∧ fs.scopeExit = false ∧ fs.dropDef = false
 
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
-  | .var _ _ s | .letE _ _ _ s | .bind _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
+  | .var _ _ s | .letE _ _ _ s | .bind _ _ s  | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s =>
     s.callees
@@ -719,7 +625,7 @@ partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.callees
   | .join _ _ _ b s => b.callees ++ s.callees
   | .loop _ _ _ _ _ _ b s => b.callees ++ s.callees
-  | .openAny _ _ _ _ b | .anyHold _ _ _ _ _ b => b.callees
+  | .openAny _ _ _ _ b => b.callees
   | _ => []
 
 /-- The names a body's `open`s bind, as type parameters with the bounds of
@@ -727,7 +633,7 @@ their binders and `?Discard` as their binders have it: what a function's
 declarations answer for as for its own type parameters (`Decls`,
 `core.any.open`). -/
 partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
-  | .var _ _ s | .letE _ _ _ s | .bind _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
+  | .var _ _ s | .letE _ _ _ s | .bind _ _ s  | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
@@ -738,7 +644,7 @@ partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
       { name := e.1
         bounds := boundsAt K (names.map CTy.param) (lnames.map K.var) e.2.1
         maybeLinear := e.2.2 }) ++ b.openedScope
-  | .openAny _ _ _ _ b | .anyHold _ _ _ _ _ b => b.openedScope
+  | .openAny _ _ _ _ b => b.openedScope
   | _ => []
 
 /-- The erased functions of a program, by name with their bodies, call
@@ -768,8 +674,6 @@ inductive Rooted : State Tm LT → RPlace Tm → Bool → List String → Prop
   | hold {S rp x h ex hs} :
       rp.root = .loc x → h ∈ S.holds → h.name = x → (ex = true → S.exclusive rp) →
       RootedAll S h.held hs →
-      (∀ e ∈ h.perms, ∃ q ∈ sig.needs, q.name = e.1 ∧ q.perm = true ∧ q.mode ≠ .val ∧
-        (e.2 = .mut → q.mode = .mut)) →
       Rooted S rp ex (x :: hs)
 inductive RootedAll : State Tm LT → List (RPlace Tm × Mode) → List String → Prop
   | nil {S} : RootedAll S [] []
@@ -813,10 +717,6 @@ def mutParams : List (Listed Tm) :=
   (if sig.dropDef then sig.params.drop 1 else sig.params).filterMap fun q =>
     if q.2.1 = .mut then some { place := q.1, var := finalName q.1 } else none
 
-/-- `final k` for each permission the `needs` block lends by `&mut`. -/
-def permFinals (S : State Tm LT) : List (String × Tm) :=
-  S.perms.filterMap fun e => if e.2.lent = some true then some (finalName e.1, e.2.snap) else none
-
 /-- `core.check.drop-def`: at a return of `drop`, `self` is whole or open,
 and a field still whole is one elaboration can drop. -/
 def DropSelf (S : State Tm LT) : Prop :=
@@ -838,18 +738,10 @@ def armFacts (T : CTy Tm LT) (t : Tm) (h v : String) (Us : List (CTy Tm LT)) :
   let ys := payloadNames h Us.length
   (ys.zip Us).map (fun e => (e.1, K.snap e.2)) ++ [(h, K.variantEq T t v (ys.map K.var))]
 
-/-- The permission fields of a payload, each a permission variable named by
-its payload name, whose snapshot is that name's logical value (RFC 0034). -/
-def armPerms (h : String) (Us : List (CTy Tm LT)) : List (String × PermVar Tm LT) :=
-  ((payloadNames h Us.length).zip Us).filterMap fun e =>
-    match e.2 with
-    | .logical A => if K.isPerm A then some (e.1, { ty := A, snap := K.var e.1 }) else none
-    | _ => none
-
 /-- The state an arm of a `case` by value starts in (`core.check.case`). The
 operand is moved only in an arm written with a binder list, even an empty
 one (RFC 0034); the runtime fields are new locals whose contents are the
-payload's names, and the permission fields enter `L`. -/
+payload's names. -/
 def armState (S S1 : State Tm LT) (T : CTy Tm LT) (t : Tm) (h v : String)
     (binds : Option (List String)) (Us : List (CTy Tm LT)) : State Tm LT :=
   match binds with
@@ -859,8 +751,7 @@ def armState (S S1 : State Tm LT) (T : CTy Tm LT) (t : Tm) (h v : String)
     { S1 with
       locals := S1.locals ++ (binds.zip runtime).map fun e =>
         (e.1, { ty := e.2.2, content := .whole (K.var e.2.1) })
-      logic := S1.logic ++ armFacts K T t h v Us
-      perms := S1.perms ++ armPerms K h Us }
+      logic := S1.logic ++ armFacts K T t h v Us }
 
 /-- The declared field type at the values currently in the open record.
 An absent sibling must never resolve to an unrelated ambient variable. -/
@@ -873,6 +764,17 @@ def initFieldType (fs : List (String × CTy Tm LT × Content Tm LT)) (U : CTy Tm
     | _ => if U.mentions x (K.occursTm x) (K.occurs x) then return ← none
   return K.substTy {terms := terms.reverse} U
 
+/-- What `enter` pins (`core.check.enter.pinned`): the result `v` itself,
+leaving it as it is, or one of its fields, leaving `v` open one level so
+that the exit call moves the field out without opening a held place. -/
+inductive PinOpens (S : State Tm LT) (v : String) (T : CTy Tm LT) :
+    List (RProj Tm) → State Tm LT → Prop
+  | whole : PinOpens S v T [] S
+  | field {f fs} : D.fieldsOf T = some fs → ¬ D.sealedFrom T S.module →
+      PinOpens S v T [.field f]
+        (S.setContent v (.opened (fs.map fun e =>
+          (e.1, K.substTy (K.siblings (K.var v) fs) e.2, .whole (K.part (K.var v) (.field e.1)))) (D.linear T)))
+
 /-- The judgement `D; J; G; L |- s : R` (chapter 13, "Checking
 statements"); `R` is the current function's signature. -/
 inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
@@ -882,7 +784,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J (S.addLocal x { ty := T, content := .moved }) s →
       Checks J S (.var x T s)
   /-- `core.check.assign`: the place is moved-out, and assignment never
-  drops. A place of permission type is never the target. -/
+  drops. A logical place is never the target. -/
   | assign {J S S1 S2 p rp r T T' t s} :
       PlaceOk K D S p rp T .moved → S.canWrite K rp → T.isLogical = false →
       RValOk K D S r T' t S1 → K.convTy S1.logic [] T' T →
@@ -890,92 +792,30 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J S2 s →
       Checks J S (.assign p r s)
   /-- `core.check.construct`: only a pure term of the field's type can
-  initialize a logical field without transferring a permission. -/
+  initialize a logical field. -/
   | assignTerm {J S S1 p f rp T fs ob V decls U A t s} :
       PlaceOk K D S p rp T (.opened fs ob) → fs.lookup f = some (V, .moved) →
       V.isLogical = true → S.canWrite K rp →
       D.fieldsOf T = some decls → decls.lookup f = some U →
       initFieldType K fs U = some (.logical A) →
-      K.isPerm A = false → K.hasType S.logic t A →
+      K.hasType S.logic t A →
       Writes K D S rp
         (.opened (fs.map fun e => if e.1 = f then (f, .logical A, .whole t) else e) ob) S1 →
       Checks J S1 s →
       Checks J S (.assign (.field p f) (.term t) s)
-  /-- `let x := t`: a pure term, checked by the kernel; never a permission
+  /-- `let x := t`: a pure term, checked by the kernel
   (`core.syntax.terms`). -/
   | letE {J S x A t s} :
-      S.fresh x → K.isPerm A = false → K.hasType S.logic t A →
+      S.fresh x → K.hasType S.logic t A →
       Checks J (S.addLogic [(x, K.defined A t)]) s →
       Checks J S (.letE x A t s)
   /-- `core.check.bind`: `x` names the logical value at a readable place,
   which a logical value shares, so the place is unchanged. -/
   | bind {J S x p rp A t s} :
-      S.fresh x → PlaceOk K D S p rp (.logical A) (.whole t) → K.isPerm A = false →
+      S.fresh x → PlaceOk K D S p rp (.logical A) (.whole t) →
       S.canRead K rp →
       Checks J (S.addLogic [(x, K.defined A t)]) s →
       Checks J S (.bind x p s)
-  /-- `core.check.take`: the snapshot of `k` is the place's content. -/
-  | take {J S S1 k p rp A t s} :
-      PlaceOk K D S p rp (.logical A) (.whole t) → K.isPerm A = true → S.canWrite K rp →
-      S.fresh k → Writes K D S rp .moved S1 →
-      Checks J { S1 with perms := S1.perms ++ [(k, { ty := A, snap := t })] } s →
-      Checks J S (.take k p s)
-  /-- `core.check.take` of a logical trait value (`core.any.held`): its
-  type in `L` is the permission type of the place's trait value type. -/
-  | takeAny {J S S1 k p rp T A t s} :
-      PlaceOk K D S p rp T (.whole t) → K.anyLT T = some A → S.canWrite K rp →
-      S.fresh k → Writes K D S rp .moved S1 →
-      Checks J { S1 with perms := S1.perms ++ [(k, { ty := A, snap := t })] } s →
-      Checks J S (.take k p s)
-  /-- `core.check.put` of a logical trait value into a local of its type
-  (`core.any.held`). -/
-  | putAny {J S S1 p rp k pv T A s} :
-      PlaceOk K D S p rp T .moved → rp.path = [] → K.anyLT T = some A →
-      S.perms.lookup k = some pv → pv.lent = none → K.conv S.logic [] pv.ty A →
-      ¬ S.pinned k → ¬ S.permHeld k false → S.canWrite K rp →
-      Writes K D S rp (.whole pv.snap) S1 →
-      Checks J (S1.removePerm k) s →
-      Checks J S (.put p k s)
-  /-- `core.any.construct` as a step (`core.any.held`): the variable `k` of
-  `L`, of the body's type at the witnesses, becomes a logical trait value
-  `x` of `L`, a fresh variable about which nothing is known. -/
-  | anyHold {J S x T binders ls B B' Cs ts k pv A s} :
-      T = .any binders ls (.logical B) → D.anyType T → K.anyLT T = some A →
-      Cs.length = binders.length → ts.length = ls.length →
-      S.perms.lookup k = some pv → pv.lent = none → ¬ S.pinned k → ¬ S.permHeld k false →
-      anyAt K Cs ts (.logical B) = .logical B' → K.conv S.logic [] pv.ty B' →
-      (∀ e ∈ binders.zip Cs, ∀ b ∈ boundsAt K Cs ts e.1.1, D.implements e.2 b) →
-      (∀ e ∈ binders.zip Cs, e.1.2 = false → D.linear e.2 = false) →
-      (∀ e ∈ ls.zip ts,
-        K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
-      (∀ C ∈ Cs, TypeWitnessOk K S T C) → (∀ t ∈ ts, LogicWitnessOk K S t) →
-      S.fresh x →
-      Checks J
-        { S.removePerm k with
-          logic := (S.removePerm k).logic ++ [(x, K.permSnap A)]
-          perms := (S.removePerm k).perms ++ [(x, { ty := A, snap := K.var x })] } s →
-      Checks J S (.anyHold x T Cs ts k s)
-  /-- `core.check.put` into a permission local: its declared type equals the
-  permission's. Never a pinned permission (`core.check.enter.pinned`). -/
-  | put {J S S1 p rp k pv A s} :
-      PlaceOk K D S p rp (.logical A) .moved → rp.path = [] →
-      S.perms.lookup k = some pv → pv.lent = none → K.conv S.logic [] pv.ty A →
-      ¬ S.pinned k → ¬ S.permHeld k false → S.canWrite K rp →
-      Writes K D S rp (.whole pv.snap) S1 →
-      Checks J (S1.removePerm k) s →
-      Checks J S (.put p k s)
-  /-- `core.check.put` into a field of an open struct: the field records the
-  type of the permission put there, which `pack` checks. -/
-  | putField {J S S1 p rp T fs ob f U k pv s} :
-      PlaceOk K D S p rp T (.opened fs ob) → fs.lookup f = some (U, .moved) →
-      U.isLogical = true →
-      S.perms.lookup k = some pv → pv.lent = none →
-      ¬ S.pinned k → ¬ S.permHeld k false → S.canWrite K rp →
-      Writes K D S rp
-        (.opened (fs.map fun e => if e.1 = f then (f, .logical pv.ty, .whole pv.snap) else e) ob)
-        S1 →
-      Checks J (S1.removePerm k) s →
-      Checks J S (.put (.field p f) k s)
   /-- `core.check.unpack`: each field is whole at the struct's value, and its
   type has each sibling replaced by the sibling's value at the opening. The
   enclosing `!Discard` obligation, if the type is declared so, stays. -/
@@ -1008,17 +848,14 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J S1 s →
       Checks J S (.destruct p s)
   /-- `core.check.pack`: no field is moved-out, and each field's type equals
-  its declared type at the fields' values, given the proofs. A permission
-  put into a field uses the same conversion as a permission local. -/
+  its declared type at the fields' values, given the proofs. -/
   | pack {J S S1 p rp T cs ob fs ts proofs s} :
       PlaceOk K D S p rp T (.opened cs ob) → D.fieldsOf T = some fs →
       cs.map Prod.fst = fs.map Prod.fst →
       Forall₂ (fun (c : String × CTy Tm LT × Content Tm LT) t => c.2.2 = .whole t) cs ts →
       (∀ c ∈ cs, ∀ U, fs.lookup c.1 = some U →
         let expected := K.substTy { terms := (cs.map Prod.fst).zip ts } U
-        K.convTy S.logic proofs c.2.1 expected ∨
-          ∃ A B, c.2.1 = .logical A ∧ expected = .logical B ∧
-            K.isPerm A = true ∧ K.isPerm B = true ∧ K.conv S.logic [] A B) →
+        K.convTy S.logic proofs c.2.1 expected) →
       S.canWrite K rp →
       Writes K D S rp (.whole (K.struct T ((cs.map Prod.fst).zip ts))) S1 →
       Checks J S1 s →
@@ -1130,9 +967,8 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J S (.break l args)
   /-- `core.check.return`: the result checks; every `&mut` parameter is
   whole; every owned local is discardable; no hold is in force; the `gives`
-  arguments check with `final x` the current content of `x`; and no linear
-  permission is left in `L`. -/
-  | ret {J S S1 S2 o T R t gives σ} :
+  arguments check with `final x` the current content of `x`. -/
+  | ret {J S S1 o T R t gives σ} :
       sig.ret = .owned R →
       -- `core.check.logical-results`: the first gives are the logical
       -- results' terms, which the result's type names
@@ -1141,13 +977,12 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       OperandOk K D S o T t S1 →
       K.convTy S1.logic [] T
         (if sig.results = 0 then R else K.substTy (resultsInst (sig.gives.take sig.results) gives) R) →
-      ListedWhole K S1 (mutParams sig) { terms := permFinals S1 } σ →
+      ListedWhole K S1 (mutParams sig) {} σ →
       (∀ e ∈ S1.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
       (∀ e ∈ S1.locals, e.2.content.hasAnyOpen = false) →
       DropSelf D sig S1 → S1.holds = [] →
-      JumpArgsOk K S1 (σ.bind sig.result t) gives sig.gives S2 →
+      JumpArgsOk K S1 (σ.bind sig.result t) gives sig.gives →
       ClosedGives K S1 sig.closed gives sig.gives →
-      NoLinear K S2 →
       Checks J S (.ret o gives)
   /-- `core.check.return` for an accessor, `core.check.accessor-def`,
   `core.check.accessor.pass`. Each yielded place is rooted for its mode, and
@@ -1156,7 +991,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   (`core.any.exit`): the release closes it, and none is open after it. The `gives` arguments are checked at the final contents: each
   `&mut` component gets a fresh variable, the holds are released as the
   caller will release them, and `final x` is then the content of `x`. -/
-  | retPlaces {J S S1 S2 S3 ps cs ts rps hs fvs gives σ} :
+  | retPlaces {J S S1 S2 ps cs ts rps hs fvs gives σ} :
       sig.ret = .places cs → Yields K D sig S ps cs ts rps hs →
       (∀ h ∈ S.holds, h.name ∈ hs) →
       (∀ e ∈ S.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
@@ -1166,18 +1001,13 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       WritesAll K D (S.addLogic ((fvs.zip cs).map fun e => (e.1, K.snap e.2.2)))
         ((rps.zip fvs).filterMap fun e => if e.1.2 then some (e.1.1, K.var e.2) else none) S1 →
       Unwinds K D S1 S2 →
-      ListedWhole K S2 (mutParams sig) { terms := permFinals S2 } σ →
+      ListedWhole K S2 (mutParams sig) {} σ →
       JumpArgsOk K S2
         ((σ.bind sig.result (resultTerm K (.tuple (cs.map (·.2))) ts)).bind (finalName sig.result)
           (resultTerm K (.tuple (cs.map (·.2))) ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)))
-        gives sig.gives S3 →
+        gives sig.gives →
       ClosedGives K S2 sig.closed gives sig.gives →
-      NoLinear K S3 →
       Checks J S (.retPlaces ps gives)
-  /-- `core.check.abort`: `abort &k` borrows a permission of type `Abort`. -/
-  | abort {J S k pv} :
-      S.perms.lookup k = some pv → K.isAbort pv.ty = true → ¬ S.permHeld k true →
-      Checks J S (.abort k)
   /-- `core.check.absurd`: a path that ends in a proof of `False`. -/
   | absurd {J S t} : K.hasType S.logic t K.falseProp → Checks J S (.absurd t)
   /-- `core.check.end`. -/
@@ -1205,8 +1035,8 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `core.check.accessor`: the accessor is called as a call is, and its
   arguments stay held until the release. The entries of `gives` that do not
   mention `final` are bound now. -/
-  | holdCall {J S S2 S3 x f args largs ys us fs σ σ' ws used pu cs es s} :
-      Passes K D S f args largs us fs σ S2 ws used pu →
+  | holdCall {J S S2 S3 x f args largs ys us fs σ σ' ws used cs es s} :
+      Passes K D S f args largs us fs σ S2 ws used →
       fs.scopeEnter = none → fs.scopeExit = false → fs.ret = .places cs → cs ≠ [] →
       es.length = cs.length → (x :: es).Nodup → (∀ e ∈ x :: es, S2.fresh e) →
       GivesOk K (S2.addLogic ((es.zip cs).map fun e => (e.1, K.snap (K.substTy σ e.2.2))))
@@ -1219,7 +1049,6 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
           holds := S3.holds ++
             [{ name := x
                held := used.filter (·.2 ≠ .val)
-               perms := pu.filter (·.2 ≠ .val)
                kind := .accessor σ' (fs.gives.filter fun g => K.mentionsFinal g.2) ws fs.result }] }
         s →
       Checks J S (.holdCall x f args largs ys us s)
@@ -1228,9 +1057,11 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Releases K D S x zs S1 → Checks J S1 s →
       Checks J S (.release x zs s)
   /-- `core.check.enter`: `x` is bound by a hold of mode `&` not entered
-  before; `v` is the runtime result; the key and the permission are bound as
-  for a call, and the permission is pinned to the hold. -/
-  | enter {J S S0 S1 v f fs x key pin facts exit σ1 h l t self P R σ0 σ' s} :
+  before; `v` is the runtime result; the key and the facts are bound as for
+  a call, and the place `pin` of the result, `v` or one of its fields, is
+  pinned to the hold: held by `&` until the exit call moves it. A pinned
+  field leaves `v` open one level. -/
+  | enter {J S S0 S1 S2 v f fs x key pin rq Tq cq facts exit σ1 h l t self P R σ0 σ' s} :
       D.sig f.callee = some fs → fs.scopeEnter = some exit → fs.scopeExit = false → fs.results = 1 →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
@@ -1239,18 +1070,19 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       fs.params = [(self, .shr, P)] → K.convTy S.logic [] l.ty (K.substTy σ0 P) →
       fs.needs = [] → fs.ret = .owned R →
       GivesOk K S (σ0.bind self t) [key] (fs.gives.take 1) S0 σ1 →
-      S0.perms.lookup key = none → S0.fresh v →
+      S0.fresh v →
       GivesOk K
         { S0 with
           locals := S0.locals ++ [(v, { ty := K.substTy σ1 R, content := .whole (K.var v) })]
           logic := S0.logic ++ [(v, K.snap (K.substTy σ1 R))] }
-        (σ1.bind fs.result (K.var v)) (pin :: facts) (fs.gives.drop 1) S1 σ' →
-      S1.perms.lookup pin ≠ none →
+        (σ1.bind fs.result (K.var v)) facts (fs.gives.drop 1) S1 σ' →
+      PlaceOk K D S1 pin rq Tq cq → rq.root = .loc v →
+      PinOpens K D S1 v (K.substTy σ1 R) rq.path S2 →
       Checks J
-        { S1 with
-          holds := S1.holds.map fun h' =>
+        { S2 with
+          holds := S2.holds.map fun h' =>
             if h'.name = x then
-              { h' with entered := true, pinned := some pin, exitFn := some { f with callee := .fn exit, indices := f.indices ++ [K.var key] } }
+              { h' with entered := true, pinned := some rq, exitFn := some { f with callee := .fn exit, indices := f.indices ++ [K.var key] } }
             else h' } s →
       Checks J S (.enter v f x key pin facts s)
 
@@ -1270,28 +1102,18 @@ def FnChecks (body : Stmt Tm LT) : Prop :=
                   | .mut => .lent true)
                 content := .whole (K.var q.1) })
       logic := sig.generic ++ sig.params.map (fun q => (q.1, K.snap q.2.2)) ++
-        sig.needs.map fun q => (q.name, if q.perm then K.permSnap q.ty else q.ty)
+        sig.needs.map fun q => (q.name, q.ty)
       openParams := (sig.typeParams.map TyParam.name ++ sig.generic.map Prod.fst).filter
         (· ∉ sig.closed)
       closedVars := sig.closed
-      module := sig.module
-      perms := sig.needs.filterMap fun q =>
-        if q.perm then
-          some (q.name, { ty := q.ty, snap := K.var q.name
-                          lent := (match q.mode with
-                            | .val => none
-                            | .shr => some false
-                            | .mut => some true) })
-        else none } body
+      module := sig.module } body
 
 /-- `core.check.foreign`: the conservative entry rules for a defined C-ABI
 function. Its types are complete, every parameter is by value, it has no
-logical parameters and no `needs`, and its `gives` holds only pure
-propositions. -/
+logical parameters and no `needs`. -/
 def ForeignEntryOk : Prop :=
   sig.typeParams = [] ∧ sig.generic = [] ∧ sig.needs = [] ∧
   (∀ q ∈ sig.params, q.2.1 = .val ∧ D.complete q.2.2) ∧
-  (∃ R, sig.ret = .owned R ∧ D.complete R) ∧
-  (∀ g ∈ sig.gives, K.isPerm g.2 = false)
+  (∃ R, sig.ret = .owned R ∧ D.complete R)
 
 end Proverb.CoreSpec
