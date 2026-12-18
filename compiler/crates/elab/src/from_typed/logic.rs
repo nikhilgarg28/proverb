@@ -3666,6 +3666,12 @@ impl Types<'_> {
         {
             return Ok(v);
         }
+        // a logical local (a generic, a logical parameter of a run-time
+        // fn, a contract name) is a logical value, its own model
+        // (`types.logical`): no snapshot to take the model of
+        if logical_place(place, s) {
+            return self.term(place, s);
+        }
         // a field of a model is the model's field: a logic fn's parameter
         // of a run-time struct type is that struct's model
         // A snapshot's field is a snapshot (`types.logical.snapshot`), not
