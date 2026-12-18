@@ -392,6 +392,23 @@ impl<'s> Scope<'s> {
         Some(c::TmTree::Bound { i: i? as u32 })
     }
 
+    /// Bind the components named `names` before a tuple component, the
+    /// nearest last: a term reads component `j` of `n` as the bound
+    /// variable `n - 1 - j` (`types.tuple.dependent`).
+    pub(super) fn components(&mut self, names: &[Option<t::LocalId>]) {
+        self.binders.extend_from_slice(names);
+    }
+
+    /// How many binders stand around the term being read.
+    pub(super) fn binder_count(&self) -> usize {
+        self.binders.len()
+    }
+
+    /// Drop the components bound since there were `n` binders.
+    pub(super) fn leave_components(&mut self, n: usize) {
+        self.binders.truncate(n);
+    }
+
     fn under<T>(&mut self, b: Option<t::LocalId>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.binders.push(b);
         let outer = std::mem::take(&mut self.openings);

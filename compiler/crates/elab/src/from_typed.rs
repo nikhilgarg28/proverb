@@ -3356,6 +3356,55 @@ fn intrinsic_sig(
 
 /// The Core name of a function's `i`th local, as [`local_names`] names it,
 /// read from the locals before it alone.
+/// `ty`, `d` binders in, with each variable `names` lists replaced by the
+/// bound variable that many binders out (`types.tuple.dependent`): a
+/// tuple's element `i` is under a binder for each element before it.
+fn bind_ty(st: &mut Store, ty: c::Ty, names: &[(proverb_store::terms::Sym, u32)], d: u32) -> c::Ty {
+    use proverb_core::chapter13::terms::bind_names;
+    if names.is_empty() {
+        return ty;
+    }
+    let tm = |st: &mut Store, t: c::Tm| bind_names(st, t, names, d);
+    match ty {
+        c::Ty::Named { name, args, indices } => c::Ty::Named {
+            name,
+            args: args.into_iter().map(|a| bind_ty(st, a, names, d)).collect(),
+            indices: indices.into_iter().map(|t| tm(st, t)).collect(),
+        },
+        c::Ty::Assoc { r#trait, name, args, indices } => c::Ty::Assoc {
+            r#trait,
+            name,
+            args: args.into_iter().map(|a| bind_ty(st, a, names, d)).collect(),
+            indices: indices.into_iter().map(|t| tm(st, t)).collect(),
+        },
+        c::Ty::Tuple { elems } => c::Ty::Tuple {
+            elems: elems
+                .into_iter()
+                .enumerate()
+                .map(|(k, e)| bind_ty(st, e, names, d + k as u32))
+                .collect(),
+        },
+        c::Ty::Ptr { target } => c::Ty::Ptr {
+            target: Box::new(bind_ty(st, *target, names, d)),
+        },
+        c::Ty::Array { elem, len } => c::Ty::Array {
+            elem: Box::new(bind_ty(st, *elem, names, d)),
+            len,
+        },
+        c::Ty::Slice { elem } => c::Ty::Slice {
+            elem: Box::new(bind_ty(st, *elem, names, d)),
+        },
+        c::Ty::Logical {
+            ty: c::LogicalTy::Ty { r#type },
+        } => c::Ty::Logical {
+            ty: c::LogicalTy::Ty {
+                r#type: tm(st, r#type),
+            },
+        },
+        ty => ty,
+    }
+}
+
 fn local_name(f: &t::FnDecl, i: usize) -> String {
     let name = &f.locals[i].name;
     lexical_name(
@@ -3709,6 +3758,17 @@ impl Types<'_> {
             .collect())
     }
 
+    /// Whether `ty` has a proof part whose proposition is left to where
+    /// its value stands: a tuple's or a type argument's, at any depth.
+    fn has_proof(&self, ty: t::TyId) -> bool {
+        match self.d.ty(ty) {
+            t::Ty::Proof(_) => true,
+            t::Ty::Tuple(parts) => parts.iter().any(|&p| self.has_proof(p)),
+            t::Ty::Adt { args, .. } => args.iter().any(|&a| self.has_proof(a)),
+            _ => false,
+        }
+    }
+
     fn tys(&self, st: &mut Store, node: t::NodeId, ids: &[t::TyId]) -> R<Vec<c::Ty>> {
         ids.iter().map(|i| self.ty(st, node, *i)).collect()
     }
@@ -3759,6 +3819,29 @@ impl Types<'_> {
     }
 
     fn ty(&self, st: &mut Store, node: t::NodeId, id: t::TyId) -> R<c::Ty> {
+        self.ty_in(st, node, id, None)
+    }
+
+    fn tys_in(
+        &self,
+        st: &mut Store,
+        node: t::NodeId,
+        ids: &[t::TyId],
+        mut s: Option<&mut logic::Scope>,
+    ) -> R<Vec<c::Ty>> {
+        ids.iter().map(|i| self.ty_in(st, node, *i, s.as_deref_mut())).collect()
+    }
+
+    /// The Core type of `id`, with `s` the scope a tuple type's proof
+    /// components are read in: the signature's or the body's. A tuple
+    /// type whose components name one another needs it.
+    fn ty_in(
+        &self,
+        st: &mut Store,
+        node: t::NodeId,
+        id: t::TyId,
+        s: Option<&mut logic::Scope>,
+    ) -> R<c::Ty> {
         Ok(match self.d.ty(id) {
             t::Ty::Int(i) => {
                 let (width, signed) = self.int(*i);
@@ -3775,23 +3858,26 @@ impl Types<'_> {
             t::Ty::Str => c::Ty::Str,
             t::Ty::Never => c::Ty::Never,
             t::Ty::Tuple(es) => c::Ty::Tuple {
-                elems: self.tys(st, node, es)?,
+                elems: self.tys_in(st, node, es, s)?,
             },
-            t::Ty::Dependent { .. } => {
-                return unsupported(node, "a tuple type whose components name one another");
-            }
+            t::Ty::Dependent { parts, names } => match s {
+                Some(s) => self.dependent(st, node, parts, names, s)?,
+                None => {
+                    return unsupported(node, "a tuple type whose components name one another");
+                }
+            },
             t::Ty::Array { elem, len } => c::Ty::Array {
-                elem: Box::new(self.ty(st, node, *elem)?),
+                elem: Box::new(self.ty_in(st, node, *elem, s)?),
                 len: match len {
                     t::LenKey::Lit(n) => c::Len::Lit { n: *n },
                     t::LenKey::Param(x) => c::Len::Param { name: x.clone() },
                 },
             },
             t::Ty::Slice(e) => c::Ty::Slice {
-                elem: Box::new(self.ty(st, node, *e)?),
+                elem: Box::new(self.ty_in(st, node, *e, s)?),
             },
             t::Ty::Ptr(e) => c::Ty::Ptr {
-                target: Box::new(self.ty(st, node, *e)?),
+                target: Box::new(self.ty_in(st, node, *e, s)?),
             },
             // A deed's Core type comes from the binding that introduced it:
             // a rule's `gives`, a `needs` or `gives` entry, an annotated
@@ -3850,7 +3936,7 @@ impl Types<'_> {
                 }
                 c::Ty::Named {
                     name: self.path(*path),
-                    args: self.tys(st, node, args)?,
+                    args: self.tys_in(st, node, args, s)?,
                     indices: self.index_ids(st, node, indices)?,
                 }
             }
@@ -3910,6 +3996,45 @@ impl Types<'_> {
                 },
             },
         })
+    }
+
+    /// A tuple type whose components name one another
+    /// (`types.tuple.dependent`): component `i` mentions component
+    /// `j < i` as the bound variable `i - 1 - j`, and a tuple within it
+    /// sits under the binders of the tuples around it, as Core's record
+    /// shapes do. A proof component is read in `s` with the earlier
+    /// components bound; any other names them by local, bound after.
+    fn dependent(
+        &self,
+        st: &mut Store,
+        node: t::NodeId,
+        parts: &[t::TyId],
+        names: &[Option<t::LocalId>],
+        s: &mut logic::Scope,
+    ) -> R<c::Ty> {
+        let mut elems = Vec::with_capacity(parts.len());
+        let outer = s.binder_count();
+        for (i, &part) in parts.iter().enumerate() {
+            let ty = match self.d.ty(part) {
+                t::Ty::Proof(_) => c::Ty::Logical {
+                    ty: self.entry_type(node, part, s)?.0.core(st),
+                },
+                _ => {
+                    let ty = self.ty_in(st, node, part, Some(s))?;
+                    let named: Vec<(proverb_store::terms::Sym, u32)> = names[..i]
+                        .iter()
+                        .rev()
+                        .enumerate()
+                        .filter_map(|(k, x)| Some((st.sym(&s.names[(*x)?.0 as usize]), k as u32)))
+                        .collect();
+                    bind_ty(st, ty, &named, 0)
+                }
+            };
+            elems.push(ty);
+            s.components(&names[i..=i]);
+        }
+        s.leave_components(outer);
+        Ok(c::Ty::Tuple { elems })
     }
 
     fn int(&self, i: t::IntTy) -> (u32, bool) {
@@ -4484,16 +4609,20 @@ impl Types<'_> {
         // A proof parameter is a `needs` entry of Core's signature, before
         // the declared ones: proofs are erased (`types.proof`).
         let (proofs, runtime) = proof_params(self.d, f);
+        let mut modeled: Vec<t::LocalId> = runtime.iter().map(|p| p.local).collect();
+        // a parameter's or the result's type may be a tuple whose proof
+        // components mention the parameters
+        let runtime_locals = modeled.clone();
+        let mut in_sig = logic::Scope::new(logical, &runtime_locals, names);
         let mut params = runtime
             .iter()
             .map(|p| {
                 Ok((
                     names[p.local.0 as usize].clone(),
-                    (mode(p.mode), self.ty(st, node, p.ty)?),
+                    (mode(p.mode), self.ty_in(st, node, p.ty, Some(&mut in_sig))?),
                 ))
             })
             .collect::<R<Vec<_>>>()?;
-        let mut modeled: Vec<t::LocalId> = runtime.iter().map(|p| p.local).collect();
         // a value entry of `needs` is an ordinary parameter after the
         // written ones (`fn.contract.entries`)
         for q in f.needs.iter().filter(|q| self.value_entry(q.ty)) {
@@ -4649,7 +4778,7 @@ impl Types<'_> {
                 t::Mode::Val => c::FnResult::Owned {
                     ty: match split {
                         Some(layout) => layout.runtime_type(self, st, node)?,
-                        None => self.ty(st, node, f.ret)?,
+                        None => self.ty_in(st, node, f.ret, Some(&mut in_sig))?,
                     },
                 },
                 _ if !f.ret_places.is_empty() => {
@@ -6006,6 +6135,12 @@ struct Body<'a> {
     elements: Vec<(c::Place, c::Operand, Element)>,
     /// Contract outputs in declaration order, including owned permissions.
     split_result: Option<results::Split>,
+    /// The Core type of an owned result, which a result whose proof
+    /// components the body leaves to their place is built at.
+    ret_ty: Option<c::Ty>,
+    /// The expression being written to a place whose type it is built at,
+    /// its proof parts left to where it stands.
+    placed: Option<(t::NodeId, c::Ty)>,
     /// The locals the next call binds its logical results to, from the
     /// tuple pattern that receives it (`types.tuple.dependent`).
     call_results: Vec<t::LocalId>,
@@ -6450,6 +6585,11 @@ impl<'a> Body<'a> {
         };
         Ok(Body {
             split_result: tys.split_result(f),
+            ret_ty: match &sig.ret {
+                c::FnResult::Owned { ty } => Some(ty.clone()),
+                _ => None,
+            },
+            placed: None,
             call_results: Vec::new(),
             leading_results: f.logical_results.len(),
             result_terms: Vec::new(),
@@ -6644,7 +6784,31 @@ impl<'a> Body<'a> {
             }
         }
         if self.seg.tail.is_none() {
+            // a result with proof components the body leaves to their
+            // place is built at the signature's type (`types.tuple.dependent`)
+            let at_ret = match (&tail, &self.ret_ty) {
+                (Some(e), Some(ty))
+                    if self.tys.has_proof(e.ty)
+                        && !t::is_evidence(&self.tys.d.tys, e.ty) =>
+                {
+                    Some(ty.clone())
+                }
+                _ => None,
+            };
             let o = match &tail {
+                Some(e) if at_ret.is_some() => {
+                    let ty = at_ret.clone().expect("checked");
+                    let x = self.temp(ty.clone());
+                    let p = c::Place::Loc { x: x.clone() };
+                    self.expr_into(e, Dest::Place(p.clone(), e.node))?;
+                    self.seg.flow.scope.retain(|y| *y != x);
+                    if self.copy(&ty) {
+                        c::Operand::Copy { p }
+                    } else {
+                        self.seg.flow.whole.remove(&x);
+                        c::Operand::Move { p }
+                    }
+                }
                 Some(e) if self.result_gives.is_some() && arms(e) => self.result_operand(e)?,
                 Some(e) => self.operand(e)?,
                 None => c::Operand::Const { c: c::Const::Unit },
@@ -6653,6 +6817,7 @@ impl<'a> Body<'a> {
             if self.seg.tail.is_none() {
                 self.at = tail.as_ref().map_or(b.node, |e| e.node);
                 let ty = match &tail {
+                    Some(_) if at_ret.is_some() => at_ret,
                     Some(e) => Some(self.ty(e)?),
                     None => None,
                 };
@@ -6952,13 +7117,18 @@ impl<'a> Body<'a> {
     }
 
     fn ty(&mut self, e: &t::Expr) -> R<c::Ty> {
-        self.body_ty(e.node, e.ty)
+        match &self.placed {
+            Some((node, ty)) if *node == e.node => Ok(ty.clone()),
+            _ => self.body_ty(e.node, e.ty),
+        }
     }
 
     /// The Core type of `id` in the body: a logical local the body
     /// defines stands for its value there (see `let_values`).
     fn body_ty(&mut self, node: t::NodeId, id: t::TyId) -> R<c::Ty> {
-        let ty = self.tys.ty(self.st, node, id)?;
+        let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+        let ty = self.tys.ty_in(self.st, node, id, Some(&mut s))?;
+        self.next_id = s.next_id.unwrap_or(self.next_id);
         Ok(if self.let_values.is_empty() {
             ty
         } else {
@@ -9043,8 +9213,76 @@ impl<'a> Body<'a> {
                 self.unit_into(dest);
                 Ok(())
             }
+            // a variant whose payload has proof components the body
+            // leaves to their place: built at the type of the place it is
+            // written to, each such part at its payload type there
+            K::Variant { variant, fields }
+                if fields.iter().any(|v| self.tys.has_proof(v.ty))
+                    && let Dest::Place(p @ c::Place::Loc { .. }, at) = &dest
+                    && let Some(ty @ c::Ty::Named { .. }) =
+                        root(p).and_then(|x| self.owned.get(x)).cloned() =>
+            {
+                let (p, at) = (p.clone(), *at);
+                let us = self.payload_tys(&ty, variant, fields.len())?;
+                let mut ops = vec![];
+                for (v, u) in fields.iter().zip(us) {
+                    ops.push(if self.tys.has_proof(v.ty) {
+                        let x = self.temp(u.clone());
+                        let q = c::Place::Loc { x: x.clone() };
+                        self.expr_into(v, Dest::Place(q.clone(), v.node))?;
+                        if self.ended() {
+                            return Ok(());
+                        }
+                        self.seg.flow.scope.retain(|y| *y != x);
+                        self.seg.flow.whole.remove(&x);
+                        c::Operand::Move { p: q }
+                    } else {
+                        self.operand(v)?
+                    });
+                }
+                if !self.ended() {
+                    self.write_at(
+                        at,
+                        p,
+                        c::RVal::Variant {
+                            ty,
+                            v: variant.clone(),
+                            fields: ops,
+                            logical: vec![],
+                        },
+                    );
+                }
+                Ok(())
+            }
+            // a tuple with proof components, built at the type of the
+            // place it is written to: each component is checked with the
+            // earlier ones in place of their names (`types.tuple.dependent`)
+            K::Tuple(es)
+                if es.iter().any(|v| t::is_evidence(&self.tys.d.tys, v.ty))
+                    && let Dest::Place(p @ c::Place::Loc { .. }, at) = &dest
+                    && let Some(ty @ c::Ty::Tuple { .. }) =
+                        root(p).and_then(|x| self.owned.get(x)).cloned() =>
+            {
+                let (p, at) = (p.clone(), *at);
+                let r = self.dependent_tuple(e.node, es, ty)?;
+                if !self.ended() {
+                    self.write_at(at, p, r);
+                }
+                Ok(())
+            }
             _ => {
-                let r = self.rval(e)?;
+                // a value whose proof parts are left to where it stands is
+                // built at the type of the place it is written to
+                let placed = match &dest {
+                    Dest::Place(p @ c::Place::Loc { .. }, _) if self.tys.has_proof(e.ty) => {
+                        root(p).and_then(|x| self.owned.get(x)).cloned()
+                    }
+                    _ => None,
+                };
+                let outer = mem::replace(&mut self.placed, placed.map(|ty| (e.node, ty)));
+                let r = self.rval(e);
+                self.placed = outer;
+                let r = r?;
                 if self.ended() {
                     return Ok(());
                 }
@@ -11133,6 +11371,34 @@ impl<'a> Body<'a> {
             });
         }
         Ok(args)
+    }
+
+    /// The tuple literal `es` at the tuple type `ty`, whose components may
+    /// be logical (`types.tuple.dependent`): the run-time components'
+    /// operands in order, and the logical ones' terms, `_` a hole that
+    /// search fills at the component's type with the earlier values.
+    fn dependent_tuple(&mut self, node: t::NodeId, es: &[t::Expr], ty: c::Ty) -> R<c::RVal> {
+        let c::Ty::Tuple { elems: tys } = &ty else {
+            return unsupported(node, "a tuple at another type");
+        };
+        if tys.len() != es.len() {
+            return unsupported(node, "a tuple at a type with another number of parts");
+        }
+        let last = es.iter().rposition(|v| v.may_emit()).unwrap_or(0);
+        let mut elems = vec![];
+        let mut logical = vec![];
+        for (i, (v, u)) in es.iter().zip(tys).enumerate() {
+            if matches!(u, c::Ty::Logical { .. }) {
+                logical.push(self.logic_id(v)?);
+            } else {
+                elems.push(self.operand_before(v, i < last)?);
+            }
+        }
+        Ok(c::RVal::Tuple {
+            elems,
+            ty: Some(ty),
+            logical,
+        })
     }
 
     /// The right-hand side that computes `e`.
