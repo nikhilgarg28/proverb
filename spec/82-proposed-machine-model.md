@@ -7,12 +7,16 @@ stays in force.
 
 r[mach.model]
 Memory is a set of blocks. A block has a size, an alignment, whether it is
-live, the Corp it belongs to, and one abstract byte per offset: an
-uninitialized byte, a data byte, or the `i`-th byte of a pointer. The
+live, the Corp it belongs to, one abstract byte per offset (an
+uninitialized byte, a data byte, or the `i`-th byte of a pointer), and a
+ghost record holding, for each address where a value was stored, that
+value's logical part; the ghost record erases. The
 operations are loading and storing a value of a type, copying and moving a
 run of bytes, and `write_bytes`. An operation faults when its block is not
 live, its range leaves the block, its address is not aligned for its type,
-or a load's bytes are not a value of its type. Blocks are born and retired
+or a load's bytes and ghost record are not a value of its type. A store
+writes both; a load reads both; `move` carries the ghost records with the
+bytes; `copy` and `write_bytes` clear the destination's records. Blocks are born and retired
 only by the environment and the stack. Memory is sequential: one thread, no
 atomics. A checked program never reaches a fault, provided the contracts of
 its trusted declarations are true.
@@ -25,7 +29,9 @@ abstract bytes and a decoding back. A value's ghost part (the tags of its
 unions, its logical and proof fields, and its `Phantom` parts) has no
 bytes; decoding takes it as a second argument, and decoding an encoded
 value with its own ghost part gives the value. A load takes the ghost part
-from the permission it is made through. No other fact
+from memory's ghost record, never from the permission it is made through,
+so the permissions inside a stored value are held by the cell exactly
+once. No other fact
 about a type's bytes is available.
 
 r[corp.trait]
@@ -56,10 +62,11 @@ implementation names its Corp and gives `ready`, `value` and the proof
 the Corp's own stakes), stated against `stakes<C>(self)`: the join of
 the stakes of the Shares at `C`'s asset that the value owns. The compiler
 computes `stakes` as it computes `Held`: through fields of runtime and
-`Phantom` types and the active variant of an enum, and into the value of a
-cell the permission describes, never inside any other `Snap`, logical field
-or proof field. `frame<C>(self)` is the value with those stakes and cells
-replaced by a placeholder.
+`Phantom` types and the active variant of an enum, never inside a `Snap`,
+a logical field or a proof field, and never into what is stored in a cell,
+which memory's ghost record holds. `frame<C>(self)` is the value with each
+sealed value that owns a Share at `C`'s asset replaced, whole, by a
+placeholder that keeps its type.
 
 r[ptr.via]
 A `Ptr<T>` does not implement `Deref`, so `*p` is rejected. `p.via(&c)`

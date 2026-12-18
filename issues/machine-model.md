@@ -78,3 +78,11 @@ ignored logical fields; the birth rule rejected the Heap's own allocator
 binding (`Share` is declared in `foundation`); and dropping an affine Share
 broke the books. Answered by `books_valid`, `set_frame`, a ghost part in
 `decode`, Corp-module authority for Shares, and `books_drop`.
+
+Codex's second review (`479ef15`) found three more: halving a Grant whose
+cell holds another Grant counted the inner Shares twice; a load's ghost
+part came from the claimant's snapshot; and `frame` left Grant's dependent
+stake field visible, so Heap's own `set_frame` failed. Answered by a ghost
+record in the machine model (a stored value's logical part lives in memory,
+erased, counted once), `stakes` no longer looking into cells, and `frame`
+hiding each Corp permission whole.

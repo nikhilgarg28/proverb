@@ -75,16 +75,24 @@ std re-exports them. Core names `foundation`'s items only by language item
 ### The machine model (`mach.model`)
 
 Memory is a set of blocks. A block has a size, an alignment, whether it is
-live, the Corp it belongs to (its *tag*), and one abstract byte per offset.
-An abstract byte is uninitialized, a data byte, or the `i`-th byte of a
-pointer. An address is a block and an offset, and pointer comparison
+live, the Corp it belongs to (its *tag*), one abstract byte per offset, and
+a *ghost record*: for each address where a value was stored, that value's
+logical part (below). An abstract byte is uninitialized, a data byte, or
+the `i`-th byte of a pointer. The ghost record exists only in the model and
+erases: it has no bytes and no runtime cost. An address is a block and an offset, and pointer comparison
 observes physical placement, as `mem.model` says today. The model is
 sequential: one thread, no atomics.
 
 The operations are: load a value of type `T` at an address, store one,
 copy `n` bytes, move `n` bytes (overlapping), and `write_bytes` (memset).
 Each faults when its block is dead, the range is out of bounds, the address
-is misaligned for `T`, or a load's bytes do not decode as a `T`.
+is misaligned for `T`, or a load's bytes and ghost record do not decode as
+a `T`. A store writes the value's bytes and its ghost record; a load reads
+both. `move` carries the ghost records of the moved range with its bytes
+and clears them at the source; `copy` and `write_bytes` clear the
+destination's records, so a value with logical parts is never duplicated by
+copying its bytes (a later load of such a type there faults, and a checked
+program never does it).
 Pointer arithmetic (`offset`) stays inside a block and is not a memory
 operation. Blocks are born and retired only by the environment
 (`env.birth`) and by the stack.
@@ -104,10 +112,12 @@ logical part, `ghost(v)`, has no bytes: the tags of its unions
 permissions included. So `decode` takes the ghost part as a second
 argument, and the law is `decode(encode(v), ghost(v)) == v`: two values that
 differ only in logical fields encode alike and are told apart by their
-ghost parts. A load takes the ghost part from the permission it is made
-through: a Grant's `slot` is a snapshot of the whole value, so it supplies
-it, and the permissions in that ghost part are the ones the cell holds
-(`mem.cell.owns`), moved in by `init` and out by `take`. A program cannot observe a value's
+ghost parts. The ghost part comes from memory's ghost record, written by
+the store that put the value there, never from the permission a load is
+made through. So the permissions inside a stored value are the ones the
+cell holds (`mem.cell.owns`), exactly once, whatever permissions describe
+the cell: they arrive with the store in `init`, leave with the load in
+`take`, and a stale snapshot cannot claim others. A program cannot observe a value's
 bytes in this slice. Exact layout under `repr(C)`, byte views and transmute
 are the second slice.
 
@@ -150,8 +160,10 @@ renamed) at one asset per Corp, `corp_asset<C>()`, which `Share::create`
 never returns. The global invariant, for every Corp `C` at every step, is
 that `C::books` holds of `C`'s blocks and the join of the stakes of every
 live `Share` at `corp_asset<C>()`. A Share is live while something owns it:
-a local, a field, or the value in a live cell (a cell holds what its value
-holds, `mem.cell.owns`). It holds at the start by `books_empty`, and still
+a local or a field of an owned value, or the ghost record of a live block
+(a cell holds what its value holds, `mem.cell.owns`). A Share in a ghost
+record is counted there once, not by the permissions that describe the
+cell. It holds at the start by `books_empty`, and still
 holds after a Share is dropped by `books_drop`.
 At that asset a Share is created only by a birth (`born`, kept by
 `born_ok`), given up only by a retire (`retire_ok`), and otherwise only
@@ -166,7 +178,8 @@ an access:
 
 - `reads<C, T>(x, a, v)`: `a` is in a block tagged `C`, and in every
   memory `m` with `C::books(m, x · rest)` for some `rest`, the load of a
-  `T` at `a`, with `ghost(v)`, does not fault and returns `v`;
+  `T` at `a` does not fault and returns `v`, its runtime part decoded from
+  `m`'s bytes and its ghost part read from `m`'s ghost record;
 - `writes<C, T>(x, a, v, y)`: `a` is in a block tagged `C`, and the store
   of `v` at `a` turns every such `m` into one with `C::books(m', y · rest)`
   for the same `rest`.
@@ -206,20 +219,29 @@ declaration, as it computes `Held<T>`: it adds a field whose type is such a
 Share, recurses into fields of runtime and `Phantom` types, takes an enum
 or `Option` by its active variant, and never looks inside a `Snap`, a
 logical field or a proof field, since a snapshot of a Share is not the
-Share. Where a Place type's value is the content of a cell (a Grant),
-`stakes` also counts the Shares that value holds, since the cell holds
-them. So an implementation cannot claim more than it owns: a type that
+Share. It does not count what is stored in the cell a permission
+describes: those Shares are in memory's ghost record, counted once by the
+invariant. So halving a Grant whose cell holds another Grant halves only
+the outer stake. So an implementation cannot claim more than it owns: a type that
 owns no Share has the empty stake, and its `load_ok` cannot be proved.
 
-`frame<C>(s)` is the rest of `s`: the same value with the Shares at
-`corp_asset<C>()`, and the slots of the cells they describe, replaced by a
-fixed placeholder. The compiler computes it beside `stakes`. `set_frame`
+`frame<C>(s)` is the rest of `s`. A *`C`-permission* is a value of a
+sealed type with a field that is a Share at `corp_asset<C>()`, such as a
+`Grant` for `C = Heap`. `frame<C>` replaces each `C`-permission inside `s`,
+whole (its Share, its state such as `slot`, and the stake and proof fields
+that depend on them), by a placeholder that keeps only its type, so its
+indices (`T`, `a`, `f`) stay fixed. The compiler computes it beside
+`stakes`. For `Grant` itself, `frame<Heap>(g)` is the placeholder, so
+`set_frame` holds by computation. For a wrapper, the fields outside its
+Grants must come back unchanged. `set_frame`
 says that a write changes nothing else: no runtime field, no other
 permission, no Share of another Corp. Without it a wrapper holding a Grant
 and a `u32` could return, from `set`, a snapshot whose `u32` is 999 while
 the generated code writes only through the pointer. What `set` does to the
 stakes of `C` itself is bounded by `store_ok`: `writes` holds only if
-`C`'s books accept the new stakes with the memory after the store.
+`C`'s books accept the new stakes with the memory after the store, so
+`set` cannot change the state of a second `C`-permission, whose cell the
+store does not touch.
 
 ### Pointers (`ptr.via`)
 
@@ -439,11 +461,11 @@ the weak-memory proofs of the spike (`Protocol.lean`, `Lend.lean`,
 | Rule | Examples |
 |---|---|
 | `mach.model` | `litmus/machine/heap-cycle.accept.prvb` |
-| `mach.value` | `litmus/machine/struct-roundtrip.accept.prvb` |
+| `mach.value` | `litmus/machine/struct-roundtrip.accept.prvb`, `litmus/machine/nested-grant-halves.accept.prvb` |
 | `corp.trait` | `litmus/machine/heap-cycle.accept.prvb`, `litmus/machine/place-own-wrapper.accept.prvb`, `litmus/machine/corp-empty-books.reject.prvb`, `litmus/machine/corp-invalid-born.reject.prvb` |
 | `place.trait` | `litmus/machine/place-own-wrapper.accept.prvb`, `litmus/machine/place-without-proof.reject.prvb`, `litmus/machine/place-snapshot-stake.reject.prvb`, `litmus/machine/place-set-frame.reject.prvb` |
 | `ptr.via` | `litmus/machine/via-read-write.accept.prvb`, `litmus/machine/star-on-ptr.reject.prvb`, `litmus/machine/via-mut-half.reject.prvb` |
-| `heap.grant` | `litmus/machine/heap-cycle.accept.prvb`, `litmus/machine/halves-read.accept.prvb`, `litmus/machine/read-after-take.reject.prvb`, `litmus/machine/free-while-init.reject.prvb` |
+| `heap.grant` | `litmus/machine/heap-cycle.accept.prvb`, `litmus/machine/halves-read.accept.prvb`, `litmus/machine/nested-grant-halves.accept.prvb`, `litmus/machine/read-after-take.reject.prvb`, `litmus/machine/free-while-init.reject.prvb` |
 | `env.birth` | `litmus/machine/birth-own-permission.accept.prvb`, `litmus/machine/birth-foreign-grant.reject.prvb`, `litmus/machine/birth-wrapped-grant.reject.prvb`, `litmus/machine/birth-corp-binding.accept.prvb` |
 
 `mach.model` and `mach.value` describe meaning rather than draw a line
