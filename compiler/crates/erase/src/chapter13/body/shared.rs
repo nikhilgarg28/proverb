@@ -2472,8 +2472,6 @@ fn body_targets<'s>(st: &'s c::Stmt, out: &mut Vec<&'s c::Target>) {
         S::Var { rest, .. }
         | S::Assign { rest, .. }
         | S::LetE { rest, .. }
-        | S::Take { rest, .. }
-        | S::Put { rest, .. }
         | S::Unpack { rest, .. }
         | S::Destruct { rest, .. }
         | S::Pack { rest, .. }
@@ -2484,8 +2482,7 @@ fn body_targets<'s>(st: &'s c::Stmt, out: &mut Vec<&'s c::Target>) {
         | S::Bind { rest, .. }
         | S::Hold { rest, .. }
         | S::Release { rest, .. }
-        | S::OpenAny { body: rest, .. }
-        | S::AnyHold { rest, .. } => body_targets(rest, out),
+        | S::OpenAny { body: rest, .. } => body_targets(rest, out),
         S::Case { arms, .. } => {
             for (_, (_, b)) in arms {
                 body_targets(b, out);
@@ -2505,7 +2502,6 @@ fn body_targets<'s>(st: &'s c::Stmt, out: &mut Vec<&'s c::Target>) {
         | S::Break { .. }
         | S::Ret { .. }
         | S::RetPlaces { .. }
-        | S::Abort { .. }
         | S::Absurd { .. } => {}
     }
 }
