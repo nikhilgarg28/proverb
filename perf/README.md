@@ -10,7 +10,7 @@ program and configuration.
 
 | field | meaning |
 |---|---|
-| `stage` | `core-check`, `parse`, `resolve`, `types` or `elab`; entries from before there were stages have none and are `core-check` |
+| `stage` | `core-check`, `parse`, `resolve`, `types`, `elab` or `fill`. Entries from before there were stages have none and are `core-check` |
 | `stage` (`erase`, `backend-c`) | erasure of checked/prepared functions, or C generation from prepared IR; `check_ms` is the named stage's time. JSON serialization and the external C compiler are excluded |
 | `stage` (`backend-prepare`) | runtime IR verification, foreign publication validation and trusted binding checks; measured independently of C text generation |
 | `prepare_ms`, `output_bytes` | for the runtime stages: core checking plus immutable declaration preparation, reported separately; generated C bytes, or zero for the unencoded erased IR |
@@ -44,7 +44,13 @@ is why the gate below uses counts.
 `cargo xtask bench-gate --base <ref>` checks out the base beside the working
 tree, builds both, and counts the instructions the core checker executes on
 `small` and `long`, the parser on `source`, and name resolution, type
-checking and elaboration on a `package` of 20 copies, in each. It fails if any costs over 5% more here
+checking on a package of 20 copies. Elaboration uses 1,000 valid functions.
+The gate counts filling on one rotation of the seven function templates.
+The timing log uses all 1,000. The `fill` stage starts with the unfilled
+program, checks it with proof search and writes validated solutions.
+It excludes source elaboration. The `core-check` inputs already contain
+explicit proofs. Bases predating `fill` have no comparison for that row.
+The gate fails if any comparable stage costs over 5% more here
 (`--limit` changes the figure). Both sides are built and counted on the
 machine that runs the gate, so the comparison does not depend on which
 machine or compiler that is. If the base cannot be measured on these
