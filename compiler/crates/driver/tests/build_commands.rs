@@ -2527,7 +2527,7 @@ fn a_charter_proof_erases_after_specialization() {
     }
     // Equal contents do not identify two distinct assets.
     for (bad, message) in [
-        (source.replace("observe<R>(at,", "let (other, _unused) = Deed<R>::create(R::empty(), R::valid_empty());\n    observe<R>(other,"), "the permission does not have the required type"),
+        (source.replace("observe(at,", "let (other, _unused) = Deed::create(R::empty(), R::valid_empty());\n    observe(other,"), "the permission does not have the required type"),
         (source.replace("prove(R::valid(R::empty())) by valid", "prove(false) by valid"), "the term does not have the expected logical type"),
     ] {
         w.write("src/main.prvb", bad);
@@ -3075,20 +3075,20 @@ fn deed_records_cross_crates_with_declared_field_visibility() {
 #[derive(!Discard)]
 pub struct Packet {
     place: Address<Piece>,
-    deed: Inventory<Piece>(place, Piece::empty()),
+    stake: Piece,
+    deed: Inventory<Piece, place, stake>,
     value: u32,
 }
 
 pub fn new(value: u32) -> Packet {
-    let (place, deed) = Inventory<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let packet = Packet { place, deed, value };
+    let (place, deed) = Inventory::create(Piece::empty(), Piece::valid_empty());
+    let packet = Packet { place, stake: Piece::empty(), deed, value };
     packet
 }
 
 pub fn read(packet: Packet) -> u32 {
-    let Packet { place, deed, value } = packet;
-    let permission: Inventory<Piece>(place, Piece::empty()) = deed;
-    let valid = Inventory<Piece>::validate(&permission);
+    let Packet { place, stake, deed, value } = packet;
+    let valid = Inventory::validate(&deed);
     value
 }"#,
     );
@@ -3109,7 +3109,7 @@ fn main() -> u32 {
 
     let unpacked = client.replace(
         "    read(output)",
-        "    let Renamed { place, deed, value } = output;\n    value",
+        "    let Renamed { place, stake, deed, value } = output;\n    value",
     );
     w.write("app/src/main.prvb", &unpacked);
     let rejected = w.run(&["check", "app"]);
@@ -3123,6 +3123,7 @@ fn main() -> u32 {
     let public_provider = provider
         .replace("enum Piece", "pub enum Piece")
         .replace("    place: Address", "    pub place: Address")
+        .replace("    stake: Piece,", "    pub stake: Piece,")
         .replace("    deed: Inventory", "    pub deed: Inventory")
         .replace("    value: u32,", "    pub value: u32,");
     let constructed = unpacked
@@ -3132,7 +3133,7 @@ fn main() -> u32 {
         )
         .replace(
             "    let input = new(42);",
-            "    let (place, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place, deed, value: 42 };",
+            "    let (place, deed) = Deed::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place, stake: Piece::empty(), deed, value: 42 };",
         );
     w.write("provider/src/lib.prvb", public_provider);
     w.write("app/src/main.prvb", &constructed);
@@ -3141,8 +3142,8 @@ fn main() -> u32 {
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
 
     let stale = constructed.replace(
-        "    let input = Renamed { place, deed, value: 42 };",
-        "    let (other, other_deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place: other, deed, value: 42 };",
+        "    let input = Renamed { place, stake: Piece::empty(), deed, value: 42 };",
+        "    let (other, other_deed) = Deed::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place: other, stake: Piece::empty(), deed, value: 42 };",
     );
     w.write("app/src/main.prvb", stale);
     let rejected = w.run(&["check", "app"]);
