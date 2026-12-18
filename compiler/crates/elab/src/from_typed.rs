@@ -1210,7 +1210,9 @@ pub enum SourceMessage {
     Plain(&'static str),
     CannotCompute,
     ArithmeticBound(Box<str>),
-    MissingRoot(&'static str),
+    /// No local of this type, written as the source would, is in scope
+    /// for a call's entry (`fn.contract.find`).
+    MissingEntry(Box<str>),
 }
 
 /// The arithmetic proposition shown for both source-level and Core
@@ -1255,8 +1257,8 @@ impl SourceMessage {
             Self::ArithmeticBound(goal) => format!("this term does not prove `{goal}`"),
             Self::Plain(text) => (*text).to_owned(),
             Self::CannotCompute => format!("cannot prove {source} by compute"),
-            Self::MissingRoot(name) => {
-                format!("no permission of type {name} is in scope for this call")
+            Self::MissingEntry(ty) => {
+                format!("no local of type `{ty}` is in scope for this call")
             }
         }
     }
@@ -4994,7 +4996,7 @@ impl Types<'_> {
 
     /// No local in scope gives a value entry of a call's `needs`
     /// (`fn.contract.entries`).
-    fn missing_entry(&self, node: t::NodeId) -> Unsupported {
+    fn missing_entry(&self, node: t::NodeId, ty: t::TyId) -> Unsupported {
         Unsupported {
             node,
             construct: "a missing entry".into(),
@@ -5003,9 +5005,37 @@ impl Types<'_> {
             diagnostic: Some(SourceError {
                 file: self.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                message: SourceMessage::Plain("no local in scope has the type this call needs"),
+                message: SourceMessage::MissingEntry(self.written(ty).into()),
                 help: "Pass the value with `# (..)`, or add it to this function's `needs`.".into(),
             }),
+        }
+    }
+
+    /// `ty` as the source writes it, for a message: a declared type by
+    /// its own name, with its type arguments.
+    fn written(&self, ty: t::TyId) -> String {
+        let list = |tys: &[t::TyId]| tys.iter().map(|&t| self.written(t)).collect::<Vec<_>>();
+        match self.d.ty(ty) {
+            t::Ty::Adt { path, args, .. } => {
+                let path = self.d.path_of(*path);
+                let name = path.rsplit("::").next().unwrap_or(path);
+                if args.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{name}<{}>", list(args).join(", "))
+                }
+            }
+            t::Ty::Tuple(parts) => format!("({})", list(parts).join(", ")),
+            t::Ty::Param(name) => name.clone(),
+            t::Ty::Int(i) => format!("{i:?}").to_lowercase(),
+            t::Ty::Bool => "bool".into(),
+            t::Ty::Char => "char".into(),
+            t::Ty::Str => "str".into(),
+            t::Ty::Assoc { name, args, .. } => match args.first() {
+                Some(&receiver) => format!("{}::{name}", self.written(receiver)),
+                None => name.clone(),
+            },
+            _ => "_".into(),
         }
     }
 }
@@ -9762,7 +9792,7 @@ impl<'a> Body<'a> {
                 continue;
             }
             let Some(local) = local else {
-                return Err(self.tys.missing_entry(node));
+                return Err(self.tys.missing_entry(node, *ty));
             };
             used.push((local, *m));
             let p = match self.aliases.get(&local) {
@@ -10096,6 +10126,7 @@ impl<'a> Body<'a> {
         let parts = self.alias_parts();
         let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
         s.parts = parts;
+        s.entry = self.entry_params();
         s.prerequisites = Some(vec![]);
         s.stated = &self.stated;
         let t = self.tys.term(e, &mut s)?;
@@ -11511,6 +11542,18 @@ impl<'a> Body<'a> {
     /// `&mut`: it lends exclusively though its binding is not `mut`.
     fn mut_param(&self, x: t::LocalId) -> bool {
         self.param_mode(x) == Some(t::Mode::Mut)
+    }
+
+    /// The parameters of this function that no statement has written yet.
+    fn entry_params(&self) -> Vec<t::LocalId> {
+        let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.tys.d.kind else {
+            return vec![];
+        };
+        f.params
+            .iter()
+            .map(|p| p.local)
+            .filter(|&x| !self.seg.written.contains(&self.names[x.0 as usize]))
+            .collect()
     }
 
     /// The mode a parameter or `needs` entry of this function takes the

@@ -48,6 +48,10 @@ pub(super) struct Scope<'s> {
     /// The named parts of a tuple result (`-> (r: T, o: bool)`), each the
     /// component of the result's snapshot.
     pub parts: Vec<(t::LocalId, c::TmTree)>,
+    /// In a body, the parameters nothing has written yet: the checker's
+    /// content of each is still its own variable, so a field of one is
+    /// that variable's field (`core.check.place`).
+    pub entry: Vec<t::LocalId>,
     binders: Vec<Option<t::LocalId>>,
     /// In an explicit primitive proof the positive pointer width is
     /// abstracted over its predecessor. None selects the target width.
@@ -289,6 +293,7 @@ impl<'s> Scope<'s> {
             modeled,
             names,
             parts: vec![],
+            entry: vec![],
             binders: vec![],
             width_predecessor: None,
             refined: vec![],
@@ -2948,6 +2953,16 @@ impl Types<'_> {
                     self.snapshot(place, s)
                 }
             }
+            // a field of a run-time place, written as an index where a
+            // sibling field's type names it (`types.param.index`): read
+            // as a run-time local is, through its snapshot or model
+            K::Field { .. } => match entry_field(e, s) {
+                // as the checker types the place: the parameter's own
+                // variable, projected (`core.check.place`)
+                Some(t) => Ok(t),
+                None if self.logical_value(e.ty) => self.snapshot(e, s),
+                None => self.model(e, s),
+            },
             _ => unsupported(e.node, "this logical form"),
         }
     }
@@ -6481,5 +6496,22 @@ mod model_tests {
             let actual = finite_models(&models.iter().collect::<Vec<_>>());
             assert_eq!(actual, expected, "edges: {mask:09b}");
         }
+    }
+}
+
+/// A field path rooted at a parameter nothing has written yet, as the
+/// checker's content of it: the parameter's variable, projected.
+fn entry_field(e: &t::Expr, s: &Scope) -> Option<c::TmTree> {
+    match &e.kind {
+        t::ExprKind::Local(x) if s.entry.contains(x) => Some(c::TmTree::Var {
+            x: s.names[x.0 as usize].clone(),
+        }),
+        t::ExprKind::Field { base, field } => Some(c::TmTree::Field {
+            t: Box::new(entry_field(base, s)?),
+            f: field.clone(),
+        }),
+        t::ExprKind::Use { place, .. } => entry_field(place, s),
+        t::ExprKind::Deref { base, via: None } => entry_field(base, s),
+        _ => None,
     }
 }

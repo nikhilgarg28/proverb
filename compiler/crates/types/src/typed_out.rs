@@ -725,6 +725,11 @@ impl<'a> Emit<'a> {
             // a logical local written as the index (`keep<k>(..)` with `k`
             // a `Lifetime` parameter of a logic fn)
             Kind::LocalIndex(decl, _) | Kind::LocalTerm(decl) => decl,
+            // a field of a value beside the one used, in a body
+            Kind::FieldOf(base, field, ty) => {
+                let base = self.resolved.world.file(self.file).parsed.tree.node(base);
+                return self.field_of(at, base, field, ty);
+            }
             // a field before this one, in a struct's field type
             Kind::FieldParam(i) => *self
                 .field_params
@@ -797,7 +802,7 @@ impl<'a> Emit<'a> {
             Kind::Numeral(_) | Kind::ValueParam(_) | Kind::FieldParam(_) | Kind::LocalTerm(_) => {
                 return unsupported(at, "a logical value where a type is expected");
             }
-            Kind::ResultParam(_) | Kind::ArgTerm(_) => {
+            Kind::ResultParam(_) | Kind::ArgTerm(_) | Kind::FieldOf(..) => {
                 return unsupported(at, "a logical value where a type is expected");
             }
             Kind::Proof => {
@@ -3202,7 +3207,7 @@ impl<'a> Emit<'a> {
         })
     }
 
-    fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+    pub(super) fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
         if matches!(n.kind(), K::FieldExpr | K::PathExpr)
             && self
                 .body
@@ -3457,6 +3462,11 @@ impl<'a> Emit<'a> {
                     value,
                     entries,
                 }
+            }
+            // a call of std's `abort`, as the checker recorded it
+            K::AbortExpr if self.body.calls.contains_key(&n.index()) => {
+                let (sig, callee) = self.callee(n)?;
+                self.direct_call(n, sig, callee, Vec::new())?
             }
             K::AbortExpr => t::ExprKind::Abort,
             K::ContinueExpr => t::ExprKind::Continue { label: None },
