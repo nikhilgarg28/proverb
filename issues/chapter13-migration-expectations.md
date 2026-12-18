@@ -313,11 +313,13 @@ checks that boundary. [Chapter 5](../spec/05-logic.md) and
 [the single-file acceptance](../litmus/logic-facts/negated-condition-no-break.accept.prvb)
 still allow the negated condition to escape implicitly.
 
-First evaluate sharing ordinary join transport under decision 11. If it
-is practical, retain the breakless acceptance and make the negative case
-include a break without the shared fact. Otherwise use the explicit-contract
-positive and retain the original negative. In either case check the reason
-and location and retain the original bytes in the frozen corpus.
+M1-500 implemented decision 11 using ordinary join transport. The
+condition-false edge contributes the negation. A break that lacks it
+prevents export. M1-501 further limits facts by lexical scope. The
+explicit-contract fallback was unnecessary. The chapter 40 wording,
+package rejection and Lean comparison still need alignment (see
+[consistency audit A3](consistency-audit.md)). Keep the frozen inputs
+unchanged.
 
 ## Matching a generic enum
 

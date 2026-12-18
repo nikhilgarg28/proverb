@@ -16,8 +16,10 @@ policies, storage engines and scheduling experiments are out of scope.
 
 - [ ] Apply the [twelve owner decisions](m1-owner-decisions.md) and test
   both sides of each changed boundary. Record any use of the loop fallback.
-- [ ] Require C header validation during source checking, independently
-  of resolving runtime bindings at build time.
+- [x] Require C header validation during source checking, independently
+  of resolving runtime bindings at build time. The [runtime tests](../compiler/crates/driver/tests/chapter13_runs.rs)
+  cover missing and incompatible headers, target disagreement, a declared
+  function missing at link time and a linked call with a known exit.
 
 - [x] Give the runtime suite independent expected exits. Keep separate
   coverage for programs outside the executable entry ABI.
