@@ -5308,6 +5308,12 @@ struct Body<'a> {
     holds: Vec<String>,
     /// Kept across sibling exit paths, like the accessor hold itself.
     release_counts: BTreeMap<String, usize>,
+    /// The locals each held accessor call took as `needs` entries, and in
+    /// which mode: a later call's lookup leaves them as the hold left
+    /// them until it is released (`fn.contract.find.choice`).
+    hold_entries: BTreeMap<String, Vec<(t::LocalId, t::Mode)>>,
+    /// The locals the latest `value_args` took, for a hold to keep.
+    lent: Vec<(t::LocalId, t::Mode)>,
     /// The accessor calls an alias names, each with the depth of the block
     /// it is bound in: held to the end of that block and released before
     /// each earlier exit from it (`elab.accessor-extent`), innermost last.
@@ -5744,6 +5750,8 @@ impl<'a> Body<'a> {
             holds: vec![],
             alias_holds: vec![],
             release_counts: BTreeMap::new(),
+            hold_entries: BTreeMap::new(),
+            lent: vec![],
             exits: BTreeMap::new(),
             tuples: BTreeSet::new(),
             level: 0,
@@ -5952,6 +5960,9 @@ impl<'a> Body<'a> {
             }
             (o, _) => o,
         };
+        // the accessor calls aliases name are released first: what they
+        // hold is free again for `gives` (`fn.contract.find.choice`)
+        self.release_aliases(0);
         // the values `gives` returns beside it, read before the drops
         // (`fn.contract.entries`)
         let o = self.with_value_gives(o, ty)?;
@@ -5961,7 +5972,6 @@ impl<'a> Body<'a> {
             None if output.is_some() => Some(self.return_entries(vec![])?),
             None => None,
         };
-        self.release_aliases(0);
         self.drop_all()?;
         let mut gives = mem::take(&mut self.result_terms);
         gives.extend(match given {
@@ -6045,6 +6055,7 @@ impl<'a> Body<'a> {
         {
             self.tuples.insert(x.clone());
         }
+        self.hold_entries.insert(x.clone(), mem::take(&mut self.lent));
         self.push(Frame::HoldCall {
             x: x.clone(),
             f,
@@ -6141,6 +6152,7 @@ impl<'a> Body<'a> {
     }
 
     fn release_hold(&mut self, x: String) {
+        self.hold_entries.remove(&x);
         let count = self.release_counts.get(&x).copied().unwrap_or_default();
         let binds = (0..count).map(|_| self.fresh("given")).collect();
         self.push(Frame::Release { x, binds });
@@ -9709,7 +9721,10 @@ impl<'a> Body<'a> {
         // explicit arguments are reserved before any is looked up
         // (`fn.contract.find.choice`)
         let mut out = vec![None; needs.len()];
-        let mut used: Vec<(t::LocalId, t::Mode)> = vec![];
+        // what accessor calls still held took counts as taken
+        let mut used: Vec<(t::LocalId, t::Mode)> =
+            self.hold_entries.values().flatten().copied().collect();
+        let held = used.len();
         for (slot, q) in ordered_entries(needs) {
             let t::Entry::Perm {
                 ty,
@@ -9777,6 +9792,7 @@ impl<'a> Body<'a> {
                 }
             });
         }
+        self.lent = used.split_off(held);
         Ok(out.into_iter().flatten().collect())
     }
 
@@ -9798,6 +9814,13 @@ impl<'a> Body<'a> {
             // an exclusive loan only of a binding that allows one, under
             // the ordinary call rules (`fn.contract.find.choice`)
             let lendable = mode != t::Mode::Mut || l.mutable || self.mut_param(local);
+            // a borrowed parameter is not owned: it serves only a use its
+            // borrow allows (`fn.contract.find.choice`)
+            let owned = match self.param_mode(local) {
+                Some(t::Mode::Shr) => mode == t::Mode::Shr,
+                Some(t::Mode::Mut) => mode != t::Mode::Val,
+                _ => true,
+            };
             // a name of a part of another local, such as the `Alive` a
             // `using` reads under (`core.check.enter.pinned`), is only
             // shared: it stands while that local is in scope
@@ -9808,7 +9831,7 @@ impl<'a> Body<'a> {
                 }
                 None => self.seg.flow.scope.contains(x) && self.seg.flow.whole.contains(x),
             };
-            (free && lendable && present && self.tys.same_ty(l.ty, ty)).then_some(local)
+            (free && lendable && owned && present && self.tys.same_ty(l.ty, ty)).then_some(local)
         })
     }
 
@@ -11486,15 +11509,20 @@ impl<'a> Body<'a> {
     /// Whether `x` is a parameter or `needs` entry the function holds by
     /// `&mut`: it lends exclusively though its binding is not `mut`.
     fn mut_param(&self, x: t::LocalId) -> bool {
+        self.param_mode(x) == Some(t::Mode::Mut)
+    }
+
+    /// The mode a parameter or `needs` entry of this function takes the
+    /// local `x` in, if it is one.
+    fn param_mode(&self, x: t::LocalId) -> Option<t::Mode> {
         let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.tys.d.kind else {
-            return false;
+            return None;
         };
         f.params
             .iter()
-            .any(|p| p.local == x && p.mode == t::Mode::Mut)
-            || f.needs
-                .iter()
-                .any(|q| q.local == x && q.mode == t::Mode::Mut)
+            .find(|p| p.local == x)
+            .map(|p| p.mode)
+            .or_else(|| f.needs.iter().find(|q| q.local == x).map(|q| q.mode))
     }
 
     fn f_local_ty(&self, x: t::LocalId) -> t::TyId {
