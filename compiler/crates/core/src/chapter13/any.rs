@@ -8,7 +8,7 @@
 //! [`any_logical`]`(d, j)`. The bounds of a binder, the types of the
 //! logical binders and the body all stand inside the binders.
 
-use super::kernel::{Kernel, apps, c, lookup, record_fns, unit_ty};
+use super::kernel::{Kernel, apps, c, lookup, unit_ty};
 use super::terms::{ShapeView, Terms, View, mk};
 use super::{
     AnyBinder, Bound, FnResult, FnSig, Len, LogicalTy, Mode, Operand, Program, RVal, RootPerm,
@@ -788,10 +788,18 @@ fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
     }
 }
 
+// Visit in model order and retain only types with work for admission.
+// In particular, a body with many ordinary locals needs no temporary list.
+fn collect<'t>(types: impl IntoIterator<Item = &'t Ty>, out: &mut Vec<&'t Ty>) {
+    for ty in types {
+        admission_nodes(ty, out);
+    }
+}
+
 fn target_tys<'t>(f: &'t Target, out: &mut Vec<&'t Ty>) {
-    out.extend(&f.types);
+    collect(&f.types, out);
     if let super::Callee::Member { args, .. } = &f.callee {
-        out.extend(args);
+        collect(args, out);
     }
 }
 
@@ -799,14 +807,14 @@ fn rval_tys<'t>(r: &'t RVal, out: &mut Vec<&'t Ty>) {
     match r {
         RVal::Use {
             o: Operand::FnAddr { types, .. },
-        } => out.extend(types),
+        } => collect(types, out),
         RVal::Call { f, .. } => target_tys(f, out),
         RVal::Struct { ty, .. } | RVal::Variant { ty, .. } | RVal::Array { elem: ty, .. } => {
-            out.push(ty)
+            admission_nodes(ty, out)
         }
         RVal::AnyMk { ty, witnesses, .. } => {
-            out.push(ty);
-            out.extend(witnesses)
+            admission_nodes(ty, out);
+            collect(witnesses, out)
         }
         _ => {}
     }
@@ -817,7 +825,7 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
     loop {
         s = match s {
             Stmt::Var { ty, rest, .. } => {
-                out.push(ty);
+                admission_nodes(ty, out);
                 rest
             }
             Stmt::Assign { r, rest, .. } => {
@@ -853,7 +861,7 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
                 rest
             }
             Stmt::OpenAny { ty, body, .. } => {
-                out.push(ty);
+                admission_nodes(ty, out);
                 body
             }
             Stmt::AnyHold {
@@ -862,8 +870,8 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
                 rest,
                 ..
             } => {
-                out.push(ty);
-                out.extend(witnesses);
+                admission_nodes(ty, out);
+                collect(witnesses, out);
                 rest
             }
             _ => return,
@@ -895,43 +903,40 @@ impl FnSig {
 pub(super) fn prepare_types<'p>(
     st: &mut Store,
     p: &'p Program,
+    record_fns: &[(String, FnSig)],
 ) -> super::check::Chk<Cow<'p, Program>> {
-    let record_fns: Vec<(String, FnSig)> =
-        p.records.iter().flat_map(|r| record_fns(st, r)).collect();
-    let mut tys = vec![];
+    let mut nodes = vec![];
     let sigs = p
         .fns
         .iter()
         .chain(&p.trusted)
-        .chain(&record_fns)
+        .chain(record_fns)
         .map(|e| &e.1)
         .chain(p.erased_fns.iter().map(|e| &e.1.0));
     for sig in sigs {
-        tys.extend(sig.signature_types());
+        collect(sig.signature_types(), &mut nodes);
     }
     for d in &p.structs {
-        tys.extend(d.fields.iter().map(|f| &f.1));
+        collect(d.fields.iter().map(|f| &f.1), &mut nodes);
     }
     for d in &p.enums {
-        tys.extend(d.variants.iter().flat_map(|v| &v.1));
+        collect(d.variants.iter().flat_map(|v| &v.1), &mut nodes);
     }
     for t in &p.traits {
         for m in &t.members {
-            tys.extend(m.1.signature_types());
+            collect(m.1.signature_types(), &mut nodes);
         }
     }
-    tys.extend(p.impls.iter().map(|i| &i.ty));
-    tys.extend(p.statics.iter().map(|d| &d.ty));
+    collect(p.impls.iter().map(|i| &i.ty), &mut nodes);
+    collect(p.statics.iter().map(|d| &d.ty), &mut nodes);
     for (_, body) in &p.bodies {
-        stmt_tys(body, &mut tys);
+        stmt_tys(body, &mut nodes);
     }
     for (_, (_, body)) in &p.erased_fns {
         if let Some(body) = body {
-            stmt_tys(body, &mut tys);
+            stmt_tys(body, &mut nodes);
         }
     }
-    let mut nodes = vec![];
-    tys.into_iter().for_each(|t| admission_nodes(t, &mut nodes));
     // Check the structural part even when there is no constructor. The
     // literal checks the propositions after instantiating earlier fields.
     for t in &nodes {

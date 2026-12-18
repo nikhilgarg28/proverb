@@ -7495,6 +7495,9 @@ struct Body<'a> {
 
 struct BodyIndex<'a> {
     jobs: Vec<Body<'a>>,
+    /// The same generated signatures participate in the callable namespace,
+    /// held-row validation and trait-value admission.
+    records: Vec<(String, FnSig)>,
     /// One bit per ordinary signature, in declaration order.
     defined: Vec<bool>,
 }
@@ -7598,6 +7601,7 @@ fn function_bodies<'a>(
     }
     Ok(BodyIndex {
         jobs: bodies,
+        records,
         defined,
     })
 }
@@ -8134,11 +8138,13 @@ fn check_program_bodies(
     };
     let BodyIndex {
         jobs: mut bodies,
+        records,
         defined,
     } = function_bodies(st, p, base)?;
     // Check tuple proof positions and introduce trait value constants
     // before attempting to reuse an admission.
-    let p = &*super::any::prepare_types(st, p)?;
+    let p = &*super::any::prepare_types(st, p, &records)?;
+    drop(records);
     // Match only after generating the trait-value declarations: a
     // body edit can change that set without changing a written signature.
     let old = session
