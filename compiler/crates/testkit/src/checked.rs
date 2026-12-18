@@ -61,6 +61,15 @@ pub(crate) fn verify<R>(
     workers: usize,
     inspect: impl FnOnce(Checked13<'_>) -> R,
 ) -> Result<R, Rejection> {
+    // `main` and std's grant of the roots (`fn.entry.roots`), as the
+    // driver finds them, for the host entry below.
+    let root = resolved.world.packages[resolved.world.root_package().0 as usize].root;
+    let main = format!("{}::main", resolved.world.module(root).path.join("::"));
+    let start = resolved
+        .world
+        .lang_item("start")
+        .and_then(|item| typed.sigs.fn_of_item.get(&item))
+        .map(|&id| proverb_types::typed_out::fn_path(resolved, &typed.sigs, id));
     let lib = proverb_sysroot::ensure(target, &mut |warning| eprintln!("{warning}")).unwrap();
     let mut store = lib.new_store();
     let (mut program, origins) = proverb_elab::from_source::chapter13_program_parallel(
@@ -73,6 +82,17 @@ pub(crate) fn verify<R>(
         None,
     )
     .map_err(|e| Rejection::Elaboration(Box::new(e)))?;
+    // When `main` takes roots, the host calls an entry that has `start`
+    // grant them (RFC 0080 D7), as the driver adds it; it is checked with
+    // the rest, and `host_root` names it.
+    if let Some((sig, body)) = start
+        .as_deref()
+        .and_then(|s| proverb_elab::entry::host_entry(&program, &main, s))
+    {
+        let entry = proverb_elab::entry::HOST_ENTRY.to_string();
+        program.fns.push((entry.clone(), sig));
+        program.bodies.push((entry, body));
+    }
     if let Some(growth) = proverb_core::generics::chapter13::growing_call(&program) {
         return Err(Rejection::Growth(Box::new(
             proverb_elab::diagnostics::growth(growth, &origins, resolved),
@@ -87,4 +107,15 @@ pub(crate) fn verify<R>(
     )
     .map_err(|e| Rejection::Core(Box::new(e), origins))?;
     Ok(inspect(checked))
+}
+
+/// The function the host calls for `main` (a Core name): the host entry
+/// when the program has one (`main` takes roots), else `main` itself.
+pub fn host_root(program: &proverb_core::chapter13::Program, main: &str) -> String {
+    let entry = proverb_elab::entry::HOST_ENTRY;
+    if program.fns.iter().any(|(n, _)| n == entry) {
+        entry.to_string()
+    } else {
+        main.to_string()
+    }
 }
