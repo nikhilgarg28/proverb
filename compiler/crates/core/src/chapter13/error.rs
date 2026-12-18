@@ -47,6 +47,7 @@ pub enum Rule {
     CheckCase,
     #[serde(rename = "core.check.clear")]
     CheckClear,
+    #[serde(rename = "core.check.bind")]
     CheckBind,
     #[serde(rename = "core.check.construct")]
     CheckConstruct,
