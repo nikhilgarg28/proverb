@@ -3446,8 +3446,9 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         (.tuple (inst.application.receiver :: ordinary inst.application.arguments))
         (.tuple (receiver :: ordinary arguments))
     let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
-    let inherited := !explicit && candidates.size != 1 && !(← bounds).isEmpty &&
-      Queries.inheritedBound w sc (← bounds) app
+    let inherited := !explicit && candidates.size != 1 &&
+      (candidates.size > 1 || !(← bounds).isEmpty) &&
+      Queries.qualifiedEvidence w sc (← bounds) app (candidates.size > 1)
     if members.size != 1 || (!explicit && !inherited && candidates.size != 1) then
       report (if candidates.size > 1 then "P0219" else "P0203") tok
       unknownArgs n

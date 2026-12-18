@@ -72,3 +72,17 @@ fn direct_structural_receivers_and_receiver_selection() {
 fn incompatible_receiver_does_not_use_default_fallback() {
     assert!(errors("trait Tag {fn get(&self)->u32;} struct W<T>{x:T} impl Tag for W<u32> {fn get(&self)->u32{7}} fn f(w:&W<bool>)->u32{w.get()}").contains("P0203"));
 }
+
+#[test]
+fn qualified_projection_requires_unique_evidence() {
+    let declarations = include_str!("ui/qualified-projection/app/main.prvb");
+    let report = errors(declarations);
+    assert!(report.is_empty(), "{report}");
+    let missing = errors(&declarations.replace("Item: Mark", "Item"));
+    assert!(missing.contains("P0219"), "{missing}");
+    let overlapping = errors(&format!(
+        "{declarations} impl<U: Mark> Read for (U,) {{ fn read(&self) -> u32 {{ 3 }} }}"
+    ));
+    assert!(overlapping.contains("P0235"), "{overlapping}");
+    assert!(overlapping.contains("P0219"), "{overlapping}");
+}
