@@ -1,6 +1,6 @@
 // Lifetimes (chapter 10 of the specification).
 //
-use std::marker::{Copy, Logical};
+use std::marker::{Copy, Logical, Phantom};
 use std::logical::{False, Model, ModelOf, sym};
 use std::mem::Ptr;
 use std::perm::{Asset, Charter, Deed};
@@ -35,37 +35,46 @@ pub struct RefMut<k: Lifetime, T: ?Discard> {
     pointer: Ptr<T>,
 }
 
-// A sealed view of the exclusive Deed stake for this lifetime.
+// A sealed view of the exclusive Deed stake for this lifetime: a
+// zero-sized value only this module makes (`perm.struct`), not dropped
+// but given back when the lifetime ends.
 #[attr(Lang { item: "alive" })]
-#[derive(!Discard)]
-pub perm Alive(k: Lifetime);
+#[derive(Phantom, !Discard)]
+pub struct Alive<k: Lifetime> { _seal: () }
 
 trusted "Read copies the referent while its lifetime is alive"
-fn read<k: Lifetime, T: Copy>(r: Ref<k, T>) -> (value: T) needs(&Alive(k)) gives(@(value === r));
+fn read<k: Lifetime, T: Copy>(r: Ref<k, T>) -> (value: T)
+    needs(&Alive<k>)
+    gives(@(value === r));
 
 impl<k: Lifetime, T: Copy> Ref<k, T> {
-    pub fn get(self) -> (value: T) needs(&Alive(k)) gives(@(value === self)) {
-        read(self)
-    }
+    pub fn get(self) -> (value: T)
+        needs(&Alive<k>)
+        gives(@(value === self))
+    { read(self) }
 }
 
 impl<k: Lifetime, T: ?Discard> Ref<k, T> {
     #[attr(Lang { item: "ref.deref" })]
     pub trusted "Read gives a shared place while the lifetime is alive"
-    fn deref(self) -> (place: &T) needs(&Alive(k)) gives(@(place === self));
+    fn deref(self) -> (place: &T)
+        needs(&Alive<k>)
+        gives(@(place === self));
 }
 
 // Compiler-selected runtime bindings for the shared, held lending rule.
 trusted "Lend held borrows the place and supplies a fresh lifetime"
 fn begin_shared<T: ?Discard>(place: &T) -> (key: Lifetime, reference: Ref<key, T>)
-    gives(alive: Alive(key), @(reference === place));
+    gives(alive: Alive<key>, @(reference === place));
 
 trusted "End consumes the capability before the place is released"
-fn end_shared<k: Lifetime, T: ?Discard>(place: &T) needs(alive: Alive(k)) gives(@Dead(k));
+fn end_shared<k: Lifetime, T: ?Discard>(place: &T)
+    needs(alive: Alive<k>) gives(@Dead(k));
 
 impl<k: Lifetime, T: ?Discard> RefMut<k, T> {
     pub trusted "Open gives an exclusive place while the lifetime is alive"
-    fn deref_mut(&mut self) -> (place: &mut T) needs(&Alive(k));
+    fn deref_mut(&mut self) -> (place: &mut T)
+        needs(&Alive<k>);
 
     pub trusted "Freeze consumes the exclusive reference and keeps its lifetime"
     fn freeze(self) -> Ref<k, T>;
@@ -74,10 +83,11 @@ impl<k: Lifetime, T: ?Discard> RefMut<k, T> {
 // The shared parameter is the private entry view of an exclusive parent hold.
 trusted "Lend held supplies an exclusive reference and a fresh lifetime"
 fn begin_mutable<T: ?Discard>(place: &T) -> (key: Lifetime, reference: RefMut<key, T>)
-    gives(alive: Alive(key));
+    gives(alive: Alive<key>);
 
 trusted "End consumes the capability before the exclusive place is restored"
-fn end_mutable<k: Lifetime, T: ?Discard>(place: &T) needs(alive: Alive(k)) gives(@Dead(k));
+fn end_mutable<k: Lifetime, T: ?Discard>(place: &T)
+    needs(alive: Alive<k>) gives(@Dead(k));
 
 // Only the permission step End introduces this proposition.
 pub prop Dead(k: Lifetime);

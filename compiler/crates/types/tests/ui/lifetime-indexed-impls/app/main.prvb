@@ -50,22 +50,22 @@ pub trait Guarded {
 }
 
 impl<k: Lifetime> Guarded for Keep<k> {
-    type Needs = Alive(k);
+    type Needs = Alive<k>;
     fn guarded(&mut self) -> u32 {
         self.n
     }
 }
 
-pub fn guard<k: Lifetime, G: Guarded<Needs = Alive(k)>>(_g: Holder<G>) -> u32 {
+pub fn guard<k: Lifetime, G: Guarded<Needs = Alive<k>>>(_g: Holder<G>) -> u32 {
     0
 }
 
-// accepted: `<Keep<k> as Guarded>::Needs` is `Alive(k)`
+// accepted: `<Keep<k> as Guarded>::Needs` is `Alive<k>`
 pub fn guarded<k: Lifetime>(h: Holder<Keep<k>>) -> u32 {
     guard(h)
 }
 
-// rejected: it is not `Alive(j)`
+// rejected: it is not `Alive<j>`
 pub fn unguarded<k: Lifetime, j: Lifetime>(h: Holder<Keep<k>>) -> u32 {
     guard<j, Keep<k>>(h)
 }
@@ -74,7 +74,7 @@ pub trait Loose {
     type Needs;
 }
 
-// rejected: `Alive(k)` is linear, and `Needs` may be discarded
+// rejected: `Alive<k>` is linear, and `Needs` may be discarded
 impl<k: Lifetime> Loose for Keep<k> {
-    type Needs = Alive(k);
+    type Needs = Alive<k>;
 }
