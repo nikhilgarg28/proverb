@@ -1246,6 +1246,10 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
             if given > a.generics.size || given < required then acc := acc.push ("P0201", n)
           if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
             if (f.nodes arguments).size != count then acc := acc.push ("P0201", n)
+          -- the lifetime capability takes exactly one key, as `Alive(k)`
+          if isLang w (.item key) "alive" &&
+              ((f.child n "ValueArgs" |>.map f.nodes).getD #[]).size != 1 then
+            acc := acc.push ("P0201", n)
           if isLang w (.item key) "deed" &&
               ((argNodes f gargs).size != 1 ||
                 ((f.child n "ValueArgs" |>.map f.nodes).getD #[]).size != 2) then
