@@ -1467,6 +1467,32 @@ fn a_dependent_tuple_is_built_and_opened() {
 }
 
 #[test]
+fn an_unused_tuple_parameter_cannot_list_a_runtime_or_absent_proof() {
+    for positions in [vec![], vec![0], vec![1]] {
+        let mut st = super::new_store();
+        let tup = serde_json::json!({"tuple": {"elems": ["bool"], "proofs": positions}});
+        let mut p = tuple_program_at(&mut st, false, "a", true, "Tag", tup);
+        p.fns.retain(|(name, _)| name != "make");
+        p.bodies.retain(|(name, _)| name != "make");
+        let (_, body) = p
+            .bodies
+            .iter_mut()
+            .find(|(name, _)| name == "take")
+            .unwrap();
+        *body = from_json(
+            &mut st,
+            serde_json::json!({"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}),
+        );
+        let result = super::check::check_program(&mut st, &p);
+        assert_eq!(
+            result.as_ref().err().map(|e| &e.rule),
+            (!positions.is_empty()).then_some(&super::error::Rule::TypesTupleDependent),
+            "{positions:?}: {result:?}"
+        );
+    }
+}
+
+#[test]
 fn a_dependent_tuple_literal_checks_its_proof_positions() {
     // Only the third component is a proof. The first holds a Nat and
     // the second a runtime tag. Change every occurrence of the type so

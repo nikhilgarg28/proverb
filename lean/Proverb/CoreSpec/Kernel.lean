@@ -3527,14 +3527,28 @@ def Program.fill (P : Program) : Chk (List (String × List (Nat × KTm))) :=
 
 /-! ### The kernel's constants for the trait value types of a program -/
 
-/-- Every trait value type inside a type, itself included. -/
-partial def anyNodes : Ty → List Ty
-  | .ptr t | .slice t | .array t _ => anyNodes t
-  | .tuple ts .. | .named _ ts _ | .assoc _ _ ts _ => ts.flatMap anyNodes
-  | .fnPtr _ ps r | .externFn ps r => ps.flatMap anyNodes ++ anyNodes r
+/-- Collect the trait values and tuples with proof positions in written
+types, including nested ones. -/
+partial def admissionNodes : Ty → List Ty
+  | .ptr t | .slice t | .array t _ => admissionNodes t
+  | T@(.tuple ts ps) =>
+    let rest := ts.flatMap admissionNodes
+    if ps.isEmpty then rest else T :: rest
+  | .named _ ts _ | .assoc _ _ ts _ => ts.flatMap admissionNodes
+  | .fnPtr _ ps r | .externFn ps r => ps.flatMap admissionNodes ++ admissionNodes r
   | T@(.any bs _ body) =>
-    T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap anyNodes) ++ anyNodes body
+    T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap admissionNodes) ++ admissionNodes body
   | _ => []
+
+/-- The structural part of `types.tuple.dependent`. Construction checks
+the actual propositions after substituting the earlier values. -/
+def proofPositionsOk (ts : List Ty) (ps : List Nat) : Bool := Id.run do
+  let mut next := 0
+  for i in ps do
+    if i < next then return false
+    let some (.logical (.ty _)) := ts[i]? | return false
+    next := i + 1
+  return true
 
 def targetTys (f : Target KTm KTy) : List Ty :=
   f.types ++ match f.callee with
@@ -3572,7 +3586,7 @@ def sigTys (sig : FnSig KTm KTy) : List Ty :=
 writes (`core.any.kernel`), one per skeleton. A skeleton does not change
 under substitution, so the types a program writes give every constant its
 checking needs. -/
-def Program.withAnyTypes (P : Program) : Program :=
+def Program.prepareTypes (P : Program) : Chk Program := do
   let tys := P.sigs.flatMap (fun f => sigTys f.2)
     ++ P.structs.flatMap (fun d => d.fields.map (·.2))
     ++ P.enums.flatMap (fun d => d.variants.flatMap (·.2))
@@ -3580,7 +3594,13 @@ def Program.withAnyTypes (P : Program) : Program :=
     ++ P.impls.map (·.ty) ++ P.statics.map (·.ty)
     ++ P.bodies.flatMap (fun b => stmtTys b.2)
     ++ P.erasedFns.flatMap (fun e => (e.2.2.map stmtTys).getD [])
-  let defs := (tys.flatMap anyNodes).foldl (init := ([] : List ProofKernel.Definition)) fun acc T =>
+  let mut nodes := #[]
+  for t in tys.flatMap admissionNodes do
+    if let .tuple ts ps := t then
+      unless proofPositionsOk ts ps do
+        throw (err "types.tuple.dependent" "proof positions must be increasing indices of logical terms")
+    else nodes := nodes.push t
+  let defs := nodes.foldl (init := ([] : List ProofKernel.Definition)) fun acc T =>
     match anySkeleton (normTy P T) with
     | some (skeleton, holes) =>
       if acc.any (·.name == anyConst skeleton) || P.definitions.any (·.name == anyConst skeleton) then acc
@@ -3588,7 +3608,7 @@ def Program.withAnyTypes (P : Program) : Program :=
     | none => acc
   -- a logical trait value type is a permission type of `L` (`core.any.held`),
   -- linear exactly when its body is
-  let held := (tys.flatMap anyNodes).foldl (init := ([] : List (String × Bool))) fun acc T =>
+  let held := nodes.foldl (init := ([] : List (String × Bool))) fun acc T =>
     match normTy P T, anyLT (image P) (normTy P T) with
     | .any _ _ (.logical B), some (.perm n _) =>
       if acc.any (·.1 == n) || P.perms.any (·.1 == n) then acc
@@ -3598,7 +3618,7 @@ def Program.withAnyTypes (P : Program) : Program :=
           | none => (P.perms.lookup k).getD true
         | _ => false)]
     | _, _ => acc
-  { P with definitions := P.definitions ++ defs, perms := P.perms ++ held }
+  return { P with definitions := P.definitions ++ defs, perms := P.perms ++ held }
 
 /-- A signature's binders in order: its logical arguments, its `needs`,
 its `gives`. -/
@@ -3712,7 +3732,7 @@ def Program.check (P : Program) : Chk Unit := do
     if bodies.contains name then
       throw { decl := name, rule := "core.syntax.functions", detail := "duplicate function body" }
     bodies := bodies.insert name
-  let P := P.withAnyTypes
+  let P ← P.prepareTypes
   -- Every logical declaration is admitted before anything uses it.
   if let .error (decl, detail) := ProofKernel.admitsAt P.env P.inductives P.definitions P.reserved then
     throw { decl, rule := "core.syntax.decls", detail }

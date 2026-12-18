@@ -755,27 +755,34 @@ impl Kernel<'_> {
 // ---------------------------------------------------------------------------
 // The kernel's constants for the trait value types of a program
 
-/// Every trait value type inside a type, itself included (`anyNodes`).
-fn any_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
+/// Trait values and tuples with proof positions in written types,
+/// including nested ones (`admissionNodes`).
+fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
     match t {
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            any_nodes(t, out)
+            admission_nodes(t, out)
         }
-        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
-            ts.iter().for_each(|t| any_nodes(t, out))
+        Ty::Tuple { elems, proofs } => {
+            if !proofs.is_empty() {
+                out.push(t);
+            }
+            elems.iter().for_each(|t| admission_nodes(t, out));
+        }
+        Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
+            ts.iter().for_each(|t| admission_nodes(t, out))
         }
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-            params.iter().for_each(|t| any_nodes(t, out));
-            any_nodes(ret, out)
+            params.iter().for_each(|t| admission_nodes(t, out));
+            admission_nodes(ret, out)
         }
         Ty::Any { binders, body, .. } => {
             out.push(t);
             for b in binders {
                 for e in &b.0 {
-                    e.1.iter().for_each(|t| any_nodes(t, out));
+                    e.1.iter().for_each(|t| admission_nodes(t, out));
                 }
             }
-            any_nodes(body, out)
+            admission_nodes(body, out)
         }
         _ => {}
     }
@@ -875,10 +882,13 @@ fn sig_tys<'t>(sig: &'t FnSig, out: &mut Vec<&'t Ty>) {
 /// The program with the kernel's constant for each trait value type it
 /// writes (`core.any.kernel`), one per skeleton, and the permission type of
 /// each logical trait value type (`core.any.held`), linear exactly when its
-/// body is (`Program.withAnyTypes`). A skeleton does not change under
+/// body is (`Program.prepareTypes`). A skeleton does not change under
 /// substitution, so the types a program writes give every constant its
 /// checking needs. A program that writes no trait value type is itself.
-pub fn with_any_types<'p>(st: &mut Store, p: &'p Program) -> Cow<'p, Program> {
+pub(super) fn prepare_types<'p>(
+    st: &mut Store,
+    p: &'p Program,
+) -> super::check::Chk<Cow<'p, Program>> {
     let record_fns: Vec<(String, FnSig)> =
         p.records.iter().flat_map(|r| record_fns(st, r)).collect();
     let mut tys = vec![];
@@ -914,9 +924,30 @@ pub fn with_any_types<'p>(st: &mut Store, p: &'p Program) -> Cow<'p, Program> {
         }
     }
     let mut nodes = vec![];
-    tys.into_iter().for_each(|t| any_nodes(t, &mut nodes));
+    tys.into_iter().for_each(|t| admission_nodes(t, &mut nodes));
+    // Check the structural part even when there is no constructor. The
+    // literal checks the propositions after instantiating earlier fields.
+    for t in &nodes {
+        if let Ty::Tuple { elems, proofs } = t
+            && (!proofs.windows(2).all(|w| w[0] < w[1])
+                || !proofs.iter().all(|&i| {
+                    matches!(
+                        elems.get(i),
+                        Some(Ty::Logical {
+                            ty: LogicalTy::Ty { .. }
+                        })
+                    )
+                }))
+        {
+            return Err(super::error::CoreError::new(
+                super::error::Rule::TypesTupleDependent,
+                "proof positions must be increasing indices of logical terms",
+            ));
+        }
+    }
+    nodes.retain(|t| matches!(t, Ty::Any { .. }));
     if nodes.is_empty() {
-        return Cow::Borrowed(p);
+        return Ok(Cow::Borrowed(p));
     }
     let k = Kernel::new(st, p);
     let mut defs: Vec<Definition> = vec![];
@@ -942,7 +973,7 @@ pub fn with_any_types<'p>(st: &mut Store, p: &'p Program) -> Cow<'p, Program> {
     let mut p = p.clone();
     p.definitions.extend(defs);
     p.perms.extend(held);
-    Cow::Owned(p)
+    Ok(Cow::Owned(p))
 }
 
 // ---------------------------------------------------------------------------

@@ -159,6 +159,17 @@ def main : IO UInt32 := do
       | .ok _ => false
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} tuple proof positions {ps}"
+  -- The body never inspects p. Its signature alone must be checked.
+  for ps in [[], [0], [1]] do
+    let t : TraitCase := { name := "tuple parameter", expect := if ps.isEmpty then "ok" else "types.tuple.dependent"
+                           sig := { params := [("p", .val, .tuple [.bool] ps)] }
+                           body := .ret (.const .unit) [] }
+    let rule := match (traitProgram P t).check with
+      | .error e => e.rule
+      | .ok _ => "ok"
+    let ok := rule == t.expect
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} tuple parameter proof positions {ps}: {rule}"
   for t in traitCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")

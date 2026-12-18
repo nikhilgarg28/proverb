@@ -8076,8 +8076,9 @@ fn check_program_bodies(
         jobs: mut bodies,
         defined,
     } = function_bodies(st, p, base)?;
-    // `core.any.kernel`: the constants of the trait value types it writes
-    let p = &*super::any::with_any_types(st, p);
+    // Check tuple proof positions and introduce trait value constants
+    // before attempting to reuse an admission.
+    let p = &*super::any::prepare_types(st, p)?;
     // Match only after generating the trait-value declarations: a
     // body edit can change that set without changing a written signature.
     let old = session
