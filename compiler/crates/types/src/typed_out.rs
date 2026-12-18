@@ -2454,7 +2454,7 @@ impl<'a> Emit<'a> {
         };
         // a tuple type whose components have names (`types.tuple.dependent`):
         // the value is built at it, and the pattern takes it apart at it
-        if let Some(w) = written.filter(|w| w.kind() == K::TupleType && w.child(K::Param).is_some())
+        if let Some(w) = written.filter(|w| logic::dependent_tuple(*w))
             && let Some(&raw) = self.body.pats.get(&pattern.index())
         {
             let ty = self.written_ty(w, raw)?;

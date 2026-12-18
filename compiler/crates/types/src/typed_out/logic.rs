@@ -209,8 +209,7 @@ impl<'a> Emit<'a> {
         }
         // a tuple whose components have names: each name a local the
         // later components' types read (`types.tuple.dependent`)
-        if syntax.kind() == K::TupleType
-            && syntax.child(K::Param).is_some()
+        if dependent_tuple(syntax)
             && let Kind::Tuple(l) = self.view.kind(ty)
         {
             return self.dependent_tuple_ty(syntax, l);
@@ -1902,6 +1901,19 @@ impl<'a> Emit<'a> {
 /// Whether a type node is, or holds, a tuple type with named components
 /// (`types.tuple.dependent`).
 fn names_components(n: Node<'_>) -> bool {
-    (n.kind() == K::TupleType && n.child(K::Param).is_some())
-        || n.children().filter(|c| !c.is_token()).any(names_components)
+    dependent_tuple(n) || n.children().filter(|c| !c.is_token()).any(names_components)
+}
+
+/// Whether `n` is a tuple type whose components may be claims about
+/// others or what is around it (`types.tuple.dependent`): one with a named
+/// component, or with a proof beside a run-time part. A tuple of proofs
+/// alone is evidence, their conjunction.
+pub(super) fn dependent_tuple(n: Node<'_>) -> bool {
+    if n.kind() != K::TupleType {
+        return false;
+    }
+    let parts = || n.children().filter(|c| c.kind().is_type_node());
+    n.child(K::Param).is_some()
+        || (parts().any(|c| c.kind() == K::ProofType)
+            && parts().any(|c| c.kind() != K::ProofType))
 }
