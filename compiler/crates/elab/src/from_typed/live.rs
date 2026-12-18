@@ -12,6 +12,7 @@ pub struct ElaborationCache {
     previous: Option<Snapshot>,
     counts: (usize, usize),
     streamed: usize,
+    environment_reused: bool,
 }
 
 impl ElaborationCache {
@@ -23,6 +24,11 @@ impl ElaborationCache {
     /// Reused products prepared by type workers and accepted by the reducer.
     pub fn streamed(&self) -> usize {
         self.streamed
+    }
+
+    /// The ordered client headers matched the saved environment.
+    pub fn environment_reused(&self) -> bool {
+        self.environment_reused
     }
 
     /// Compare exported declarations with the last revision on their producing
@@ -55,9 +61,22 @@ impl ElaborationCache {
             ..requests
         }
         .check(prefix, resolved, threads, target, cache);
-        let staged = slots.into_inner().map(|slots| Staged {
-            snapshot: old.map(|old| old.tag.clone()),
-            slots: slots.into_iter().filter_map(OnceLock::into_inner).collect(),
+        let staged = slots.into_inner().map(|slots| {
+            let mut unchanged = true;
+            let slots = slots
+                .into_iter()
+                .filter_map(OnceLock::into_inner)
+                .enumerate()
+                .map(|(i, (job, prior))| {
+                    unchanged &= prior == Some(i);
+                    job
+                })
+                .collect();
+            Staged {
+                snapshot: old.map(|old| old.tag.clone()),
+                slots,
+                unchanged,
+            }
         });
         (Exported { checked, staged }, reuse)
     }
@@ -96,6 +115,7 @@ impl Exported {
             cache.map(|cache| Replay {
                 cache,
                 staged: self.staged,
+                client: None,
             }),
         )
     }
@@ -104,6 +124,7 @@ impl Exported {
 pub(crate) struct Replay<'a> {
     cache: &'a mut ElaborationCache,
     staged: Option<Staged>,
+    client: Option<(Box<Env>, Arc<Env>)>,
 }
 
 impl<'a> From<&'a mut ElaborationCache> for Replay<'a> {
@@ -111,7 +132,39 @@ impl<'a> From<&'a mut ElaborationCache> for Replay<'a> {
         Self {
             cache,
             staged: None,
+            client: None,
         }
+    }
+}
+
+impl Replay<'_> {
+    /// Only a complete, ordered export compared against this very snapshot
+    /// can certify the environment. Other callers may supply arbitrary Env
+    /// values to deliver, so their snapshots have no client prefix.
+    pub(crate) fn environment(
+        &mut self,
+        st: &mut Store,
+        base: &Env,
+        decls: &[t::TypedDecl],
+    ) -> Arc<Env> {
+        let (prefix, env) = if let Some(old) = &mut self.cache.previous
+            && let Some(stage) = &self.staged
+            && stage.unchanged
+            && stage.slots.len() == decls.len()
+            && old.items.len() == decls.len()
+            && stage.matches(old)
+            && old.base.as_deref() == Some(base)
+            && old.same_store(st)
+        {
+            (old.base.take().unwrap(), old.env.clone())
+        } else {
+            (
+                Box::new(base.clone()),
+                Arc::new(base.clone().source(decls).with(st, decls)),
+            )
+        };
+        self.client = Some((prefix, env.clone()));
+        env
     }
 }
 
@@ -125,28 +178,131 @@ enum Prepared {
 }
 
 impl Prepared {
-    fn new(old: Option<&Snapshot>, key: [u8; 32], tree: &t::TypedDecl) -> Self {
-        if let Some(entry) = old.and_then(|o| o.items.get(&key))
+    fn new(old: Option<&Snapshot>, key: [u8; 32], tree: &t::TypedDecl) -> (Self, Option<usize>) {
+        let entry = old.and_then(|o| o.items.get(&key));
+        if let Some(entry) = entry
             && entry.input == *tree
         {
-            Self::Hit(Box::new((key, entry.output.clone())))
-        } else if let t::DeclKind::Fn(f) = &tree.kind {
-            Self::Fresh(Box::new(Mutex::new(Some(Bindings::new(tree, f)))))
+            return (
+                Self::Hit(Box::new((key, entry.output.clone()))),
+                Some(entry.position),
+            );
+        }
+        if let t::DeclKind::Fn(f) = &tree.kind {
+            let prior = entry
+                .filter(|e| same_runtime_header(&e.input, tree))
+                .map(|e| e.position);
+            (
+                Self::Fresh(Box::new(Mutex::new(Some(Bindings::new(tree, f))))),
+                prior,
+            )
         } else {
-            Self::Miss
+            (Self::Miss, None)
         }
     }
+}
+
+// Env::source and Env::with consume contracts and the explicit unfolding
+// requests even for runtime functions. Ignore only the block itself. Keep
+// this exhaustive so a new input cannot silently escape validation.
+fn same_runtime_header(a: &t::TypedDecl, b: &t::TypedDecl) -> bool {
+    fn header(d: &t::TypedDecl) -> Option<impl PartialEq + '_> {
+        let t::TypedDecl {
+            path,
+            paths,
+            file,
+            module,
+            node,
+            tys,
+            terms,
+            kind,
+            lang,
+            langs,
+            opened_bodies,
+        } = d;
+        let t::DeclKind::Fn(f) = kind else {
+            return None;
+        };
+        let t::FnDecl {
+            type_params,
+            wheres,
+            generic,
+            params,
+            needs,
+            ret,
+            ret_mode,
+            ret_places,
+            result,
+            result_parts,
+            logical_results,
+            gives,
+            decreases,
+            attrs,
+            locals,
+            unwritten,
+            body,
+        } = f;
+        if attrs.erased {
+            return None;
+        }
+        Some((
+            (
+                path,
+                paths,
+                file,
+                module,
+                node,
+                tys,
+                terms,
+                lang,
+                langs,
+                opened_bodies,
+            ),
+            (
+                type_params,
+                wheres,
+                generic,
+                params,
+                needs,
+                ret,
+                ret_mode,
+                ret_places,
+            ),
+            (
+                result,
+                result_parts,
+                logical_results,
+                gives,
+                decreases,
+                attrs,
+                locals,
+                unwritten,
+                body.is_some(),
+            ),
+        ))
+    }
+    header(a).zip(header(b)).is_some_and(|(a, b)| a == b)
 }
 
 struct Staged {
     snapshot: Option<Arc<()>>,
     slots: Vec<Prepared>,
+    unchanged: bool,
+}
+
+impl Staged {
+    fn matches(&self, old: &Snapshot) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_some_and(|tag| Arc::ptr_eq(tag, &old.tag))
+    }
 }
 
 struct Snapshot {
     tag: Arc<()>,
     lineage: Vec<Layer>,
-    env: Env,
+    env: Arc<Env>,
+    base: Option<Box<Env>>,
     // Keep the tree and raw product stationary as the entry moves
     // from snapshot to ordered publication and into the next snapshot.
     items: FxMap<[u8; 32], Box<Entry>>,
@@ -165,35 +321,39 @@ type Dependencies = std::collections::BTreeSet<Read>;
 pub(super) type Reads = std::cell::RefCell<Dependencies>;
 
 struct Entry {
+    position: usize,
     input: t::TypedDecl,
     output: Elaborated,
     dependencies: Dependencies,
 }
 
 impl Snapshot {
-    fn validate(mut self, st: &Store, env: &Env) -> Option<Self> {
+    fn same_store(&self, st: &Store) -> bool {
         // Numeric term IDs may repeat in a sibling layer.
-        if !st
-            .lineage()
+        st.lineage()
             .iter()
             .map(|l| l.serial)
             .take(self.lineage.len())
             .eq(self.lineage.iter().map(|l| l.serial))
-        {
+    }
+
+    fn validate(mut self, st: &Store, env: &Env) -> Option<Self> {
+        if !self.same_store(st) {
             return None;
         }
-        if self.env == *env {
+        if std::ptr::eq(self.env.as_ref(), env) || *self.env == *env {
             return Some(self);
         }
 
         // Compare the complete environment after separating the
         // individually tracked inputs. New fields automatically participate
         // in this comparison. The old snapshot is consumed on failure.
-        let defs = std::mem::replace(&mut self.env.logic_fns, env.logic_fns.clone());
-        let source = std::mem::replace(&mut self.env.source_logic, env.source_logic.clone());
-        let gives = std::mem::replace(&mut self.env.gives, env.gives.clone());
-        let proofs = std::mem::replace(&mut self.env.fn_proofs, env.fn_proofs.clone());
-        if self.env != *env {
+        let old = Arc::make_mut(&mut self.env);
+        let defs = std::mem::replace(&mut old.logic_fns, env.logic_fns.clone());
+        let source = std::mem::replace(&mut old.source_logic, env.source_logic.clone());
+        let gives = std::mem::replace(&mut old.gives, env.gives.clone());
+        let proofs = std::mem::replace(&mut old.fn_proofs, env.fn_proofs.clone());
+        if old != env {
             return None;
         }
         // Ordinary calls to built-in logical items can inline an elided
@@ -235,9 +395,9 @@ pub(super) fn deliver(
         ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0))
             .unwrap_or_else(|| *blake3::hash(d.path_of(d.path).as_bytes()).as_bytes())
     };
-    let (mut cache, staged) = match replay {
-        Some(replay) => (Some(replay.cache), replay.staged),
-        None => (None, None),
+    let (mut cache, staged, client) = match replay {
+        Some(replay) => (Some(replay.cache), replay.staged, replay.client),
+        None => (None, None, None),
     };
     let mut previous = cache
         .as_deref_mut()
@@ -253,10 +413,7 @@ pub(super) fn deliver(
     let mut positions = proverb_core::intern::JobPositions::default();
     let mut slots = staged.filter(|s| s.slots.len() == decls.len());
     if let Some(old) = &mut previous {
-        let same_snapshot = slots
-            .as_ref()
-            .and_then(|s| s.snapshot.as_ref())
-            .is_some_and(|tag| Arc::ptr_eq(tag, &old.tag));
+        let same_snapshot = slots.as_ref().is_some_and(|s| s.matches(old));
         for (i, d) in decls.iter().enumerate() {
             // The key only locates a candidate. Equality includes all
             // types, paths, evidence, syntax node IDs and file identity.
@@ -316,6 +473,7 @@ pub(super) fn deliver(
                 next.insert(
                     key(cursor),
                     Box::new(Entry {
+                        position: cursor,
                         input: decls[cursor].clone(),
                         output: item.clone(),
                         dependencies,
@@ -326,7 +484,7 @@ pub(super) fn deliver(
             cursor += 1;
         }
         while cursor < end {
-            let (entry, output) = ready[cursor]
+            let (mut entry, output) = ready[cursor]
                 .take()
                 .expect("a retained slot between two misses");
             publish(
@@ -334,6 +492,7 @@ pub(super) fn deliver(
                 output.map_or_else(|| entry.output.clone(), |item| item.1),
             )
             .map_err(|e| e.in_file(decls[cursor].file))?;
+            entry.position = cursor;
             next.insert(key(cursor), entry);
             cursor += 1;
         }
@@ -382,10 +541,21 @@ pub(super) fn deliver(
     if let Some(cache) = cache {
         cache.streamed = streamed;
         cache.counts = (decls.len() - count, count);
+        cache.environment_reused = previous
+            .as_ref()
+            .is_some_and(|old| std::ptr::eq(old.env.as_ref(), env));
+        let (base, env) = match client {
+            Some((base, env)) => (Some(base), env),
+            None => (
+                None,
+                previous.map_or_else(|| Arc::new(env.clone()), |old| old.env),
+            ),
+        };
         cache.previous = Some(Snapshot {
             tag: Arc::new(()),
             lineage: st.lineage(),
-            env: previous.map_or_else(|| env.clone(), |old| old.env),
+            env,
+            base,
             items: next,
         });
     }
@@ -514,8 +684,10 @@ mod tests {
             [Prepared::Miss, Prepared::Fresh(_), Prepared::Fresh(_)]
         ));
         check(&mut cache, &mut st, &original, cold, 64, 0, 0);
+        assert!(!cache.environment_reused());
         let warm = prepare(&cache, &original, 3);
         check(&mut cache, &mut st, &original, warm, 64, 3, 3);
+        assert!(cache.environment_reused());
         // Even a candidate in the correct position needs the right identity.
         let mut mismatched = prepare(&cache, &original, 3);
         let slots = &mut mismatched.staged.as_mut().unwrap().slots;
@@ -536,11 +708,14 @@ mod tests {
         };
         assert_eq!(cell.lock().unwrap().as_ref().unwrap().names, ["y", "v3"]);
         check(&mut cache, &mut st, &edited, change, 64, 2, 2);
+        assert!(!cache.environment_reused());
         // The slots of the two snapshots have the same numbers. Only
         // unchanged declarations are still reusable by comparison.
         check(&mut cache, &mut st, &original, delayed, 64, 2, 0);
+        assert!(!cache.environment_reused());
         let retargeted = prepare(&cache, &original, 3);
         check(&mut cache, &mut st, &original, retargeted, 32, 0, 0);
+        assert!(!cache.environment_reused());
         let unrelated = prepare(&cache, &original, 3);
         check(
             &mut cache,
@@ -551,5 +726,80 @@ mod tests {
             0,
             0,
         );
+        assert!(!cache.environment_reused());
+    }
+
+    #[test]
+    fn only_runtime_blocks_can_change_under_a_retained_environment() {
+        let target = proverb_target::Target::host();
+        let std = StdPrefix::new(target, 1);
+        let prefix = TypesPrefix::new(&std, 1);
+        let requests = proverb_work::Requests::default();
+        let mut cache = ElaborationCache::default();
+        let mut st = c::new_store();
+        let env = Env::empty(64);
+        for (value, bound, reverse, extra, reused) in [
+            (1, 3, false, false, false),
+            (2, 3, false, false, true),
+            (2, 4, false, false, false),
+            (2, 4, true, false, false),
+            (2, 4, true, true, false),
+            (2, 4, true, true, true),
+            (2, 4, true, false, false),
+        ] {
+            let a = format!("fn a() -> u32 {{ {value}u32 }}");
+            let b = format!("fn b(x: u32) needs(@(x < {bound})) {{}}");
+            let mut text = if reverse {
+                format!("{b}\n{a}")
+            } else {
+                format!("{a}\n{b}")
+            };
+            if extra {
+                text.push_str("\nfn c() {}");
+            }
+            let sources = PackageSource::from_example(&text);
+            let parsed = parse_all(&sources, 1);
+            let resolved = resolve_beside(&std, sources, parsed, 1);
+            assert_eq!(resolved.errors(), 0);
+            let (exported, _) = cache.export(
+                ExportRequests {
+                    priorities: &requests,
+                    indexed: None,
+                    ready: &|_, _| {},
+                },
+                &prefix,
+                &resolved,
+                3,
+                target,
+                None,
+            );
+            assert_eq!(exported.errors(), 0, "{}", exported.render(&resolved));
+            let actual = chapter13_program_parallel(
+                &mut st,
+                &resolved,
+                exported,
+                &env,
+                c::prelude(),
+                3.into(),
+                Some(&mut cache),
+            )
+            .unwrap();
+            assert_eq!(cache.environment_reused(), reused, "{text}");
+            if reused && !extra {
+                assert_eq!(cache.counts(), (1, 1));
+            }
+            let (fresh, _) = check_for_export(&prefix, &resolved, 1, target, None);
+            let expected = chapter13_program_parallel(
+                &mut st,
+                &resolved,
+                fresh,
+                &env,
+                c::prelude(),
+                1.into(),
+                None,
+            )
+            .unwrap();
+            assert_eq!(actual, expected);
+        }
     }
 }

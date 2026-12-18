@@ -355,6 +355,11 @@ fn elaborate_client(
     schedule: proverb_work::Schedule<'_>,
     cache: Option<crate::from_typed::Replay<'_>>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
+    if let Some(mut replay) = cache {
+        let env = replay.environment(st, std_env, &own);
+        return after_with_workers(st, &env, &own, library, schedule, identities, Some(replay))
+            .map_err(elaboration_stop);
+    }
     let env = std_env.clone().source(&own).with(st, &own);
     after_with_workers(st, &env, &own, library, schedule, identities, cache)
         .map_err(elaboration_stop)
