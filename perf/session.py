@@ -12,12 +12,14 @@ import tempfile
 import time
 
 
-def launch(stack, compiler, root, jobs, jitter, sysroot=None):
+def launch(stack, compiler, root, jobs, jitter, sysroot, verify):
     env = dict(os.environ, PROVERB_KV_DIR=str(root / "kv"))
     if sysroot is not None:
         env["PROVERB_SYSROOT"] = str(sysroot)
     log = stack.enter_context((root / "stderr").open("w"))
     args = [compiler, "test", "--session", "--timings", "-j", str(jobs)]
+    if verify:
+        args.append("--verify-incremental")
     if jitter:
         args.append("--jitter")
     process = stack.enter_context(subprocess.Popen(
@@ -48,7 +50,33 @@ def request(process, revision, start, expected, jitter):
     raise RuntimeError(f"driver stopped with status {process.wait()}")
 
 
+def mixed_edits(args):
+    # The ordinal names a stable function even as its position changes.
+    count = args.functions - 2
+    width = len(str(count))
+    values = [10**width + 2*k for k in range(count)]
+    order = list(range(count))
+    chosen = 0
+    for i in range(args.samples + 1):
+        if i and i % 13 == 0:
+            order.reverse()
+        if i and i % 4 == 0:
+            chosen = (chosen + 1) % count
+        if i:
+            edited = chosen if i % 3 else (chosen + 1) % count
+            values[edited] ^= 1
+        gap = " " * ((i // 7) % 2)
+        functions = "".join(f"fn val{k:0{width}}() -> u32 {{ {values[k]}u32 }}\n"
+                            for k in order)
+        caller = f"fn caller() -> u32 {{ val{chosen:0{width}}() }}\n"
+        report = "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n"
+        yield gap + functions + caller + report, values[chosen], None
+
+
 def edits(args):
+    if args.edit_mixed:
+        yield from mixed_edits(args)
+        return
     if args.edit_predicates:
         bounds = [10] * (args.functions - 1)
         last = len(bounds) - 1
@@ -139,10 +167,14 @@ def measure(args, root, jitter, compiler, sysroot=None):
             (root / "src/lib.prvb").write_text(source)
             start = time.perf_counter_ns()
             if process is None:
-                process = launch(stack, compiler, root, args.jobs, jitter, sysroot)
+                process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental)
             row = request(process, 1 if args.fresh else i+1, start, value, jitter)
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
+            if args.verify_incremental:
+                row["verify_incremental"] = True
+            if args.edit_mixed:
+                row["edit_mixed"] = True
             if args.edit_many:
                 row["edit_many"] = True
             if args.call_chain:
@@ -219,6 +251,8 @@ def main():
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
     workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--edit-mixed", action="store_true",
+                          help="cycle literals and bindings, move spans and reverse declarations")
     workload.add_argument("--edit-many", action="store_true",
                           help="edit the leaf and all uncalled literal functions")
     workload.add_argument("--edit-predicates", action="store_true",
@@ -237,6 +271,8 @@ def main():
                           help="call this many functions behind an untaken branch")
     parser.add_argument("--call-depth", type=int, default=0,
                         help="nest calls in each unchanged function with --edit-caller")
+    parser.add_argument("--verify-incremental", action="store_true",
+                        help="also check incremental results against fresh compiler work")
     parser.add_argument("--fresh", action="store_true")
     args = parser.parse_args()
     args.compiler = args.compiler.resolve(strict=True)
@@ -248,6 +284,8 @@ def main():
         args.baseline_sysroot = args.baseline_sysroot.resolve()
     if args.functions < 3 or args.samples < 1 or args.jobs < 1:
         parser.error("need at least three functions, one sample and one job")
+    if args.edit_mixed and args.functions < 4:
+        parser.error("--edit-mixed needs at least four functions")
     if args.edit_generic_edge and args.functions < 4:
         parser.error("--edit-generic-edge needs at least four functions")
     if args.call_depth < 0 or (args.call_depth and not args.edit_caller):

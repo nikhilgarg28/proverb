@@ -493,6 +493,24 @@ AOT. AOT runs first. Each mode has a separate temporary package and KV
 directory. Both use the default development profile, two jobs and a name
 filter. Use `--functions`, `--jobs` and `--samples` to change the workload.
 
+To test replay across several kinds of edits, run the same sequence
+with and without differential checking. The second run deliberately
+performs extra work. Compare the reports and reuse counts across runs.
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-mixed --functions 18 --samples 70 > mixed.jsonl
+python3 perf/session.py /path/to/proverb --edit-mixed --functions 18 --samples 70 --verify-incremental > checked.jsonl
+```
+
+Each leaf has a distinct pair of fixed-width values. A save toggles
+the selected leaf, except every third save toggles its uncalled neighbor.
+Every fourth save redirects the caller before the toggle. Every seventh
+moves all source positions by one byte and every thirteenth reverses the
+declaration order. These changes can coincide. The harness derives the
+expected result by leaf identity independently of declaration order.
+At least four functions are needed. The verification flag also works
+with the other workloads.
+
 Sample zero warms the cache. The summary on stderr excludes that sample.
 Each JSON line includes milliseconds from the end of writing the source
 to receiving the test result and to revision completion, the reported
