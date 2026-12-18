@@ -360,9 +360,27 @@ extern "C" fn generate(
                 names.insert(name);
             }
         }
-        // Any relocations use gates already resolved in this image.
         for name in data {
             if let Some(mut allocation) = generator.client.data(name)? {
+                if !allocation.functions.is_empty() {
+                    // Let ORC discover the gate imports after the generator
+                    // returns. Looking them up inside this callback can deadlock.
+                    let bytes = allocation.table_object(name)?;
+                    unsafe {
+                        let buf = LLVMCreateMemoryBufferWithMemoryRangeCopy(
+                            bytes.as_ptr().cast(),
+                            bytes.len(),
+                            c"table.o".as_ptr(),
+                        );
+                        // LLJIT takes ownership of the copied buffer.
+                        check(LLVMOrcLLJITAddObjectFile(
+                            generator.jit,
+                            LLVMOrcLLJITGetMainJITDylib(generator.jit),
+                            buf,
+                        ))?;
+                    }
+                    continue;
+                }
                 let address = allocation.address();
                 generator.data.lock().unwrap().push(allocation.bytes);
                 publish_data(generator.jit, [(name, address)].into_iter())?;
@@ -502,6 +520,8 @@ impl Generator {
     }
 }
 pub(crate) struct Allocation {
+    pub(crate) functions: Vec<(u32, String)>,
+    align: usize,
     bytes: Vec<u8>,
     offset: usize,
     size: usize,
@@ -515,6 +535,8 @@ impl Allocation {
         let offset = bytes.as_ptr().align_offset(align);
         ensure!(offset < align, "cannot align image data");
         Ok(Self {
+            functions: Vec::new(),
+            align,
             bytes,
             offset,
             size,
@@ -523,6 +545,67 @@ impl Allocation {
     pub(crate) fn contents(&mut self) -> &mut [u8] {
         &mut self.bytes[self.offset..self.offset + self.size]
     }
+    // A relocated table is one data definition. Its only undefined
+    // symbols are lazy call gates, shared with ordinary direct calls.
+    fn table_object(&self, name: &str) -> Result<Vec<u8>> {
+        use object::{
+            Architecture, BinaryFormat, Endianness, RelocationFlags, SymbolFlags, SymbolKind,
+            SymbolScope,
+            write::{Object, Relocation, StandardSection, Symbol, SymbolSection},
+        };
+        let mut obj = Object::new(BinaryFormat::Elf, Architecture::X86_64, Endianness::Little);
+        let section = obj.section_id(StandardSection::Data);
+        let mut bytes = self.bytes[self.offset..self.offset + self.size].to_vec();
+        let mut imports = std::collections::BTreeMap::new();
+        let mut end = 0;
+        for (offset, target) in &self.functions {
+            let at = *offset as usize;
+            ensure!(
+                at >= end && bytes.len().saturating_sub(at) >= 8 && crate::valid_name(target),
+                "invalid image relocation"
+            );
+            end = at + 8;
+            bytes[at..end].fill(0);
+            imports.entry(target).or_insert_with(|| {
+                obj.add_symbol(Symbol {
+                    name: format!("jitter_call_{target}").into_bytes(),
+                    value: 0,
+                    size: 0,
+                    kind: SymbolKind::Text,
+                    scope: SymbolScope::Unknown,
+                    weak: false,
+                    section: SymbolSection::Undefined,
+                    flags: SymbolFlags::None,
+                })
+            });
+        }
+        obj.section_mut(section).set_data(bytes, self.align as u64);
+        obj.add_symbol(Symbol {
+            name: format!("jitter_data_{name}").into_bytes(),
+            value: 0,
+            size: self.size as u64,
+            kind: SymbolKind::Data,
+            scope: SymbolScope::Dynamic,
+            weak: false,
+            section: SymbolSection::Section(section),
+            flags: SymbolFlags::None,
+        });
+        for (offset, target) in &self.functions {
+            obj.add_relocation(
+                section,
+                Relocation {
+                    offset: u64::from(*offset),
+                    symbol: imports[target],
+                    addend: 0,
+                    flags: RelocationFlags::Elf {
+                        r_type: object::elf::R_X86_64_64,
+                    },
+                },
+            )?;
+        }
+        Ok(obj.write()?)
+    }
+
     pub(crate) fn relocate(&mut self, functions: &[(u32, String)], gates: &Gates) -> Result<()> {
         let data = self.contents();
         let mut end = 0;
@@ -687,6 +770,12 @@ mod tests {
         }
         fn data(&self, name: &str) -> Result<Option<Allocation>> {
             self.queries.lock().unwrap().push(name.into());
+            if name == "table" {
+                let mut allocation = Allocation::new(24, 64)?;
+                allocation.contents().fill(42);
+                allocation.functions = vec![(8, "inc".into()), (16, "inc".into())];
+                return Ok(Some(allocation));
+            }
             ensure!(name == "plain", "unexpected data lookup");
             let mut allocation = Allocation::new(3, 64)?;
             allocation.contents().copy_from_slice(&[4, 5, 6]);
@@ -766,13 +855,35 @@ mod tests {
     }
 
     #[test]
+    fn oversized_alignment_keeps_the_prebound_gate() -> Result<()> {
+        let resolver = Arc::new(RecordingResolver {
+            program: demo::program(demo::EXAMPLE)?,
+            queries: Mutex::default(),
+        });
+        let mut session = Session::new(resolver, failed)?;
+        let gates = session.prepare_data(&[], vec!["inc".into()])?;
+        let mut allocation = Allocation::new(8, 8192)?;
+        assert_eq!(allocation.address() % 8192, 0);
+        let entries = [(0, "inc".into())];
+        assert!(allocation.relocate(&entries, &Gates::new()).is_err());
+        allocation.relocate(&entries, &gates)?;
+        assert_eq!(
+            allocation.contents(),
+            &session.lookup("jitter_call_inc")?.to_le_bytes()
+        );
+        assert!(session.take_names().is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn table_entries_reference_one_lazy_gate_without_loading_the_body() -> Result<()> {
         let resolver = Arc::new(RecordingResolver {
             program: demo::program(demo::EXAMPLE)?,
             queries: Mutex::default(),
         });
         let mut session = Session::new(resolver.clone(), failed)?;
-        let gates = session.prepare_data(&[], vec!["inc".into()])?;
+        session.prepare_data(&[], vec![])?;
+        assert!(resolver.queries.lock().unwrap().is_empty());
         assert!(session.data.lock().unwrap().is_empty());
         let mut allocation = Allocation::new(24, 8)?;
         let layout = |offsets: &[u32]| {
@@ -782,18 +893,23 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         for invalid in [&[17][..], &[8, 12], &[8, 0]] {
-            assert!(allocation.relocate(&layout(invalid), &gates).is_err());
+            allocation.functions = layout(invalid);
+            assert!(allocation.table_object("table").is_err());
         }
-        assert!(allocation.relocate(&layout(&[0]), &Gates::new()).is_err());
-        allocation.contents().fill(42);
-        allocation.relocate(&layout(&[8, 16]), &gates)?;
+        let address = session.lookup("jitter_data_table")?;
+        assert_eq!(address % 64, 0);
+        assert_eq!(session.lookup("jitter_data_table")?, address);
         let gate = session.lookup("jitter_call_inc")?;
-        let bytes = allocation.contents();
+        // The linked table definition covers 24 bytes and lives until session drop.
+        let bytes = unsafe { std::slice::from_raw_parts(address as *const u8, 24) };
         assert_eq!(&bytes[..8], &[42; 8]);
         assert_eq!(&bytes[8..16], &gate.to_le_bytes());
         assert_eq!(&bytes[16..], &gate.to_le_bytes());
         assert!(session.take_names().is_empty());
-        assert_eq!(resolver.queries.lock().unwrap().as_slice(), ["inc"]);
+        assert_eq!(
+            resolver.queries.lock().unwrap().as_slice(),
+            ["table", "inc"]
+        );
         let run = session.run("inc", vec![4])?;
         assert_eq!(run.results, [5]);
         assert_eq!(run.materialized, ["inc"]);

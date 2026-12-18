@@ -316,7 +316,9 @@ method tables with size, alignment and function entries. Each nonempty
 static has one address across readers in a process. The driver validates
 the selected initializers up front. A plain initializer retains the verified
 program and shared layouts. Its first reader triggers the AOT byte writer.
-Tables with function pointers install lazy call gates before prelinking. The image provides the
+The first import of a table with function pointers binds its lazy call
+gates. Tables with alignment above 4096 bytes bind gates at image setup
+to accommodate the ORC segment alignment limit. The image provides the
 three [memory helpers](../../../jitter/README.md#embedding) used for bulk
 operations. The isolated image also supplies the slot stack and abort
 handler. A target with an external runtime binding or an unsupported

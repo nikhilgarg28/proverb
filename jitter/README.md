@@ -53,11 +53,13 @@ The optional `demo` feature provides the example compiler.
    pinned revision and publishes one aligned address in that process.
    A promoted object makes the parent load any missing data independently.
    Later children inherit the parent's allocations by copy on write.
-   The parent binds each distinct table target to a lazy gate before
-   prelinking. This keeps recursive lookups out of the ORC generator.
-   Table bytes and relocation lists travel only on first import.
-   Relocations are
-   ordered, disjoint byte offsets and revision-local function names.
+   Table bytes and relocation lists travel only on first import. The worker
+   builds a data-only ELF object whose relocations import lazy call gates.
+   ORC resolves those imports after the generator returns. ORC cannot
+   load a segment aligned beyond a page. For tables aligned above 4096
+   bytes the worker prebinds their gates and patches the allocation on
+   first use. Each relocation names a revision-local function
+   and specifies a byte offset. The offsets are ordered and disjoint.
    The driver checks those names together before starting a worker.
    The image writes lazy gate addresses, so linking a table never
    materializes a function body. Both use one namespace. Objects import

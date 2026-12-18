@@ -187,7 +187,7 @@ impl Pool {
                     (Template::Direct(worker), socket)
                 }
             };
-            // Prebind unique gate names outside ORC callbacks. Table bytes and
+            // Prebind only over-aligned tables. All table bytes and
             // offsets follow the first import, including during promotion.
             wire::write(&mut control, &(program.zeroed(), gates)).await?;
             let (_, linked, timings) = self

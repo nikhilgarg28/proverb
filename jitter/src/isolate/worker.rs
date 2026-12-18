@@ -35,10 +35,14 @@ impl Resolver for Remote {
             wire::recv(&mut *socket)?;
         let mut allocation = crate::orc::Allocation::new(size, align)?;
         socket.read_exact(allocation.contents())?;
-        allocation.relocate(
-            &functions,
-            self.gates.get().context("image gates unavailable")?,
-        )?;
+        if align > crate::revision::MAX_SECTION_ALIGN {
+            allocation.relocate(
+                &functions,
+                self.gates.get().context("image gates unavailable")?,
+            )?;
+        } else {
+            allocation.functions = functions;
+        }
         Ok(Some(allocation))
     }
     fn observe_links(&self) -> bool {
