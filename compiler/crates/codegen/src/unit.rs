@@ -180,7 +180,7 @@ struct Qualification {
 pub struct ImageData {
     source: Arc<Program>,
     id: usize,
-    layouts: Arc<Vec<Option<native_layout::Layout>>>,
+    layouts: Arc<native_layout::SelectedLayouts>,
 }
 impl ImageData {
     pub fn program(&self) -> &Program {
@@ -190,7 +190,7 @@ impl ImageData {
         &self.source.statics[self.id]
     }
     pub fn layout(&self, ty: TypeId) -> Option<&native_layout::Layout> {
-        self.layouts.get(ty.0)?.as_ref()
+        self.layouts.get(&ty)
     }
 }
 
@@ -210,7 +210,7 @@ impl UnitRequest {
         if !std::ptr::eq(p, verified.program.as_ref()) {
             return None;
         }
-        let mut layouts = vec![None; p.types.len()];
+        let mut layouts = native_layout::SelectedLayouts::new();
         // Check each selected initializer once, including tables reached
         // only through an address or shared argument. Prepared follows
         // function addresses recursively, even through other tables.
@@ -266,7 +266,7 @@ impl UnitRequest {
         }
         let layouts = Arc::new(layouts);
         for id in input.emitted_statics() {
-            if layouts[p.statics[id].ty.0].as_ref()?.size != 0 {
+            if layouts.get(&p.statics[id].ty)?.size != 0 {
                 provision(
                     image_symbol(p, id),
                     ImageData {
@@ -336,9 +336,9 @@ fn scalar(t: &Type) -> bool {
 fn eligible_type(
     t: TypeId,
     p: &Program,
-    layouts: &mut [Option<native_layout::Layout>],
+    layouts: &mut native_layout::SelectedLayouts,
 ) -> Option<()> {
-    if layouts[t.0].is_some() {
+    if layouts.contains_key(&t) {
         return Some(());
     }
     match p.types[t.0] {
@@ -379,7 +379,7 @@ fn eligible_type(
 fn eligible_body(
     root: usize,
     p: &Program,
-    layouts: &mut [Option<native_layout::Layout>],
+    layouts: &mut native_layout::SelectedLayouts,
 ) -> Option<(Box<[Type]>, bool)> {
     let mut uses_slots = false;
     let mut literals = Vec::new();

@@ -61,7 +61,9 @@ Extern layouts obey C field order/padding. Other layouts remain private.
 
 [UnitRequest::selected](src/unit.rs) checks the selected closure against
 the supported instruction and ABI subset before launch. It uses the AOT
-layout algorithm and shares computed layouts across that closure. Each
+layout algorithm and shares computed layouts across that closure. AOT
+indexes a complete unit densely. Focused selection stores only the types
+it visits, keyed by their verified type IDs. Each
 request pins the verified revision. Only first demand builds a local
 `UnitPlan` with root signature, locals, imported signatures, types and
 relocations. Instructions remain in the original arena until requested.

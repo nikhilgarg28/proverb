@@ -399,3 +399,11 @@ report latency was 74.76 ms for AOT and 80.92 ms for Jitter. The sample
 maxima were 80.76 and 638.70 ms respectively. This small run establishes
 the change in work counts only. The driver still enumerates selected
 requests and checks the entire target before launch.
+
+### M6-04 · Selected native layouts
+
+The codegen test `sparse_layouts_follow_only_dependencies_and_match_dense_offsets`
+places a record at slot 9,999. The focused layout table now contains four
+entries for the record, array, element and flag, down from 10,000 initialized
+slots. The test compares each layout with the complete AOT pass. The count
+measures table entries, excluding hash table capacity and metadata.
