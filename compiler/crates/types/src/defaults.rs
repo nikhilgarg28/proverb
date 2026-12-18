@@ -104,7 +104,7 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
             value_params: Vec::new(),
             body_locals: false,
             field_params: Vec::new(),
-            result_params: Vec::new(),
+            components: Vec::new(),
             self_ty,
             diags: &mut scratch,
             aliases,

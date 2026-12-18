@@ -224,6 +224,7 @@ impl Body<'_> {
                     return Ok(());
                 }
                 let ty = self.split_type(layout, e.node)?;
+                let ty = self.at_given_results(ty);
                 let x = self.temp(ty);
                 self.write_at(
                     e.node,
@@ -234,6 +235,7 @@ impl Body<'_> {
                         logical: vec![],
                     },
                 );
+                self.seg.flow.whole.remove(&x);
                 c::Operand::Move {
                     p: c::Place::Loc { x },
                 }
@@ -264,7 +266,22 @@ impl Body<'_> {
             }
         };
         let ty = self.split_type(layout, e.node)?;
+        let ty = self.at_given_results(ty);
         self.ret(operand, Some(ty), Some(output))
+    }
+
+    /// `ty`, a type of the function's result that names its logical
+    /// results, at the terms the return gives for them
+    /// (`types.tuple.dependent`, `core.check.call`).
+    fn at_given_results(&mut self, ty: c::Ty) -> c::Ty {
+        let given: Vec<(String, c::Tm)> = self
+            .logical_results
+            .clone()
+            .into_iter()
+            .zip(self.result_terms.clone())
+            .map(|(x, c::LArg::Term { t })| (self.local(x), t))
+            .collect();
+        ty.subst(self.st, &[], &given)
     }
 
     pub(super) fn bind_split(&mut self, layout: Split, pat: &t::Pat, e: &t::Expr) -> R<()> {
@@ -397,6 +414,40 @@ impl Body<'_> {
     /// the rest is the returned value (`core.check.logical-results`).
     pub(super) fn return_results(&mut self, e: &t::Expr) -> R<()> {
         let k = self.leading_results;
+        // a call with the same result: its logical results are this
+        // function's, as the call binds them
+        if let t::ExprKind::Call { .. } = &e.kind
+            && let Some(ret) = self.ret_ty.clone()
+        {
+            let r = self.rval(e)?;
+            if self.ended() {
+                return Ok(());
+            }
+            let results = mem::take(&mut self.fresh_results);
+            if results.len() != k {
+                return unsupported(e.node, "a call returned with other logical results");
+            }
+            self.result_terms = results
+                .into_iter()
+                .map(|x| c::LArg::Term {
+                    t: self.id(&c::TmTree::Var { x }),
+                })
+                .collect();
+            let ty = self.at_given_results(ret);
+            let x = self.temp(ty.clone());
+            self.write_at(e.node, c::Place::Loc { x: x.clone() }, r);
+            let o = if self.copy(&ty) {
+                c::Operand::Copy {
+                    p: c::Place::Loc { x },
+                }
+            } else {
+                self.seg.flow.whole.remove(&x);
+                c::Operand::Move {
+                    p: c::Place::Loc { x },
+                }
+            };
+            return self.ret(o, Some(ty), None);
+        }
         let t::ExprKind::Tuple(parts) = &e.kind else {
             return unsupported(e.node, "a dependent result returned without its parts");
         };
@@ -409,12 +460,18 @@ impl Body<'_> {
                 t: self.logic_id(p)?,
             });
         }
-        let o = self.operand(rest)?;
+        // the run-time part's type names the logical results, which are
+        // the terms given for them here
+        self.result_terms = terms;
+        let ty = self.ty(rest)?;
+        let ty = self.at_given_results(ty);
+        let outer = std::mem::replace(&mut self.placed, Some((rest.node, ty.clone())));
+        let o = self.operand(rest);
+        self.placed = outer;
+        let o = o?;
         if self.ended() {
             return Ok(());
         }
-        let ty = self.ty(rest)?;
-        self.result_terms = terms;
         self.ret(o, Some(ty), None)
     }
 

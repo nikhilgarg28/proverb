@@ -1162,6 +1162,15 @@ pub enum Ty {
     Str,
     Never,
     Tuple(Vec<TyId>),
+    /// A tuple type with named components (`types.tuple.dependent`):
+    /// `names[i]` is the local that stands for component `i` in the types
+    /// of the components after it, when it has a name. Elaboration binds
+    /// them by position, so two such types that differ only in their
+    /// names are the same type.
+    Dependent {
+        parts: Vec<TyId>,
+        names: Vec<Option<LocalId>>,
+    },
     Array {
         elem: TyId,
         len: LenKey,

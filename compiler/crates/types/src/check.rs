@@ -1834,7 +1834,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map_or_else(|| "a logical value".into(), |local| local.name.clone()),
             Kind::ValueParam(_) => "a parameter".into(),
             Kind::FieldParam(_) => "a field".into(),
-            Kind::ResultParam(_) => "a result".into(),
+            Kind::Component(..) => "a tuple component".into(),
             Kind::ArgTerm(n) => {
                 let text = self.cx.reader.text(self.file);
                 self.cx.reader.node(self.file, n).text(text).to_string()
@@ -2302,11 +2302,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a logical result (`key: Lifetime` of a trusted std fn) is a
             // binder of the signature, not a part of its result type
             let logical = &self.f.logical_results;
-            let names: Vec<Node<'r>> = named
+            // each part, named or not, keeps its position
+            // (`types.tuple.dependent`)
+            let names: Vec<Option<Node<'r>>> = named
                 .children()
                 .filter(|c| c.kind() == K::Param)
-                .filter_map(|p| p.child(K::Ident))
-                .filter(|n| !logical.iter().any(|g| g.decl == n.index()))
+                .map(|p| p.child(K::Ident))
+                .filter(|n| !n.is_some_and(|n| logical.iter().any(|g| g.decl == n.index())))
                 .collect();
             let ret = self.f.ret;
             let parts: Vec<Ty> = match self.tys.kind(ret) {
@@ -2316,6 +2318,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a result the signature leaves out of its type is not known here
             let whole = parts.len() == names.len();
             for (k, name) in names.into_iter().enumerate() {
+                let Some(name) = name else {
+                    continue;
+                };
                 let ty = if whole { parts[k] } else { self.unknown() };
                 self.locals.insert(
                     name.index(),
@@ -2331,8 +2336,49 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 );
             }
         }
+        // the named components of tuple types in the signature
+        // (`types.tuple.dependent`)
+        for part in decl
+            .children()
+            .filter(|c| matches!(c.kind(), K::Params | K::Ret))
+        {
+            self.bind_components(part);
+        }
         for p in propositions {
             self.proposition(p);
+        }
+    }
+
+    /// The named components of the tuple types written in `ty`, as locals
+    /// of the propositions after them (`types.tuple.dependent`).
+    fn bind_components(&mut self, ty: Node<'r>) {
+        if ty.kind() == K::TupleType {
+            for p in ty.children().filter(|c| c.kind() == K::Param) {
+                let Some(t) = p.children().find(|c| crate::items::is_type_node(c.kind())) else {
+                    continue;
+                };
+                self.bind_components(t);
+                let Some(name) = p.child(K::Ident) else {
+                    continue;
+                };
+                let lowered = self.type_lowerer().ty(t);
+                self.locals.insert(
+                    name.index(),
+                    Local {
+                        name: name.text(self.text).to_owned(),
+                        ty: lowered,
+                        mutable: false,
+                        mode: Mode::Val,
+                        span: name.span(),
+                        deferred: false,
+                        origin: Origin::Result,
+                    },
+                );
+            }
+            return;
+        }
+        for c in ty.children().filter(|c| !c.is_token()) {
+            self.bind_components(c);
         }
     }
 
@@ -2563,6 +2609,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The propositions written in a type in a body.
     fn propositions(&mut self, ty: Node<'r>) {
+        self.bind_components(ty);
         let mut found = Vec::new();
         let (reader, file) = (&self.cx.reader, self.file);
         proposition_at(ty, &|tok| reader.def(file, tok), &mut found);
@@ -4838,7 +4885,67 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn lower(&mut self, t: Node<'r>) -> Ty {
+        self.changeable_in_tuple(t);
         self.type_lowerer().ty(t)
+    }
+
+    /// A tuple type written in a body whose components name one another
+    /// may name only values that stay as they are: not a `mut` local nor
+    /// a place held by `&mut` (`types.tuple.dependent`, P0268).
+    fn changeable_in_tuple(&mut self, t: Node<'r>) {
+        fn names<'r>(n: Node<'r>, out: &mut Vec<Node<'r>>) {
+            for c in n.children() {
+                if c.kind() == K::Ident {
+                    out.push(c);
+                } else if !c.is_token() {
+                    names(c, out);
+                }
+            }
+        }
+        fn tuples<'r>(n: Node<'r>, out: &mut Vec<Node<'r>>) {
+            if n.kind() == K::TupleType && n.child(K::Param).is_some() {
+                out.push(n);
+                return;
+            }
+            for c in n.children().filter(|c| !c.is_token()) {
+                tuples(c, out);
+            }
+        }
+        let mut found = Vec::new();
+        tuples(t, &mut found);
+        for tuple in found {
+            let mut idents = Vec::new();
+            names(tuple, &mut idents);
+            let changeable = idents.into_iter().find_map(|name| {
+                let Some(Def::Local(l)) = self.cx.reader.def(self.file, name.index()) else {
+                    return None;
+                };
+                let local = self.locals.get(&l.decl)?;
+                (local.mutable || local.mode == Mode::Mut).then(|| (name, local.clone()))
+            });
+            let Some((name, local)) = changeable else {
+                continue;
+            };
+            let how = if local.mode == Mode::Mut {
+                "is held by `&mut` here"
+            } else {
+                "is declared `mut` here"
+            };
+            let shown = &local.name;
+            self.report(
+                Diagnostic::new(
+                    codes::TUPLE_NAMES_CHANGEABLE,
+                    format!("this tuple type names `{shown}`, which may change"),
+                    name.span(),
+                    format!("`{shown}` may change"),
+                )
+                .also(local.span, format!("`{shown}` {how}"))
+                .help(format!(
+                    "bind its value to a local that is not `mut` first, \
+                     `let value = {shown};`, and name that local"
+                )),
+            );
+        }
     }
 
     fn type_lowerer(&mut self) -> Lower<'_, 'r, Types<'r>> {
@@ -4853,7 +4960,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             value_params: Vec::new(),
             body_locals: true,
             field_params: Vec::new(),
-            result_params: Vec::new(),
+            components: Vec::new(),
             self_ty,
             trait_context: self
                 .f
@@ -5214,12 +5321,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let dependent;
                 let mut stated = None;
                 let exp = match exp {
-                    Some(e) if Self::mentions(&self.tys, e.ty, Named::Result) => {
+                    Some(e) if Self::mentions(&self.tys, e.ty, Named::Component) => {
                         stated = Some(e.ty);
                         let values: Vec<Ty> =
                             parts.iter().map(|&p| self.value_argument(p)).collect();
                         dependent = Exp {
-                            ty: self.tys.subst_results(e.ty, &values),
+                            ty: self.tys.subst_components(e.ty, &values),
                             why: e.why.clone(),
                         };
                         Some(&dependent)
@@ -5332,6 +5439,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::Hole if exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) => {
                 exp.map_or_else(|| self.unknown(), |e| e.ty)
             }
+            // a hole where inference has not yet fixed what is expected, as
+            // a tuple's proof component in `Some((0, _))`: it is what is
+            // expected, a proof once that is known (`types.tuple.dependent`)
+            K::Hole
+                if let Some(e) = exp
+                    && matches!(self.kind(self.shallow(e.ty)), Kind::Var(_)) =>
+            {
+                e.ty
+            }
+            // a hole nothing yet says the type of, as a component of a tuple
+            // whose type inference has not reached: what it is unifies later,
+            // and elaboration rejects it unless that is a proof
+            K::Hole if exp.is_none() => self.fresh(VarKind::Any),
             // `unfold!(f(args))`: a logical term of `f`'s result type, one
             // layer of `f`'s body at `args` (`logic.unfold.application`)
             K::UnfoldExpr => self.unfold(n, exp),
@@ -7675,7 +7795,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let ret = self.tys.subst(f.ret, &targs);
         // a named result written as a later one's logical type argument
-        // stays `ResultParam`: that part of this same value
+        // stays `Component`: that part of this same value
         // (`types.tuple.dependent`)
         self.tys.subst_values(ret, &values)
     }
@@ -7745,7 +7865,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match tys.kind(t) {
             Kind::ValueParam(_) => named == Named::Value,
             Kind::FieldParam(_) => named == Named::Field,
-            Kind::ResultParam(_) => named == Named::Result,
+            Kind::Component(..) => named == Named::Component,
             Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
                 tys.list(l).iter().any(|&t| Self::mentions(tys, t, named))
             }
@@ -8853,6 +8973,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Tuple(l) => {
                 let parts = self.tys.list(l).to_vec();
                 match name.parse::<usize>().ok().and_then(|i| parts.get(i)) {
+                    // a component an earlier one's value is written in
+                    // (`types.tuple.dependent`): that value has no name
+                    // here, so it is left to inference; Core checks the
+                    // read with the earlier components substituted
+                    Some(&t) if Self::mentions(&self.tys, t, Named::Component) => {
+                        let values: Vec<Ty> =
+                            parts.iter().map(|_| self.fresh(VarKind::Any)).collect();
+                        self.tys.open_tuple(&[t], &values)[0]
+                    }
                     Some(t) => *t,
                     None => {
                         self.report(Diagnostic::new(
@@ -9207,7 +9336,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::Numeral(_)
             | Kind::ValueParam(_)
             | Kind::FieldParam(_)
-            | Kind::ResultParam(_)
+            | Kind::Component(..)
             | Kind::ArgTerm(_)
             | Kind::FieldOf(..)
             | Kind::LocalTerm(_) => false,
@@ -10931,7 +11060,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // type argument is the local this pattern binds it to
                 // (`types.tuple.dependent`)
                 let ty = self.shallow(ty);
-                let ty = if Self::mentions(&self.tys, ty, Named::Result) {
+                let ty = if Self::mentions(&self.tys, ty, Named::Component) {
                     let values: Vec<Ty> = subs
                         .iter()
                         .map(|s| match s.child(K::Ident) {
@@ -10941,7 +11070,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             _ => self.fresh(VarKind::Any),
                         })
                         .collect();
-                    self.tys.subst_results(ty, &values)
+                    self.tys.subst_components(ty, &values)
                 } else {
                     ty
                 };
