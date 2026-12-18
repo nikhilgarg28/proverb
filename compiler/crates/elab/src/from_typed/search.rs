@@ -5084,6 +5084,46 @@ fn absurd(
     None
 }
 
+#[test]
+fn abstraction_counts_record_fields_but_not_enum_alternatives() {
+    use c::{ShapeTree as S, TmTree as T};
+    let target = c::tree::var("P");
+    let proof = |prop: T| S::Proof {
+        prop: Box::new(prop),
+    };
+    let shape = |before: T, after: T| {
+        let x = S::Scalar {
+            r#type: Box::new(T::Bound { i: 0 }),
+        };
+        let variants = ["A", "B"].map(|name| {
+            let fields = vec![("x".into(), x.clone()), ("p".into(), proof(after.clone()))];
+            (
+                name.into(),
+                S::Record {
+                    name: name.into(),
+                    fields,
+                },
+            )
+        });
+        let choice = S::Enum {
+            name: "Choice".into(),
+            variants: variants.into(),
+        };
+        T::ShapeTy {
+            s: S::Record {
+                name: "Outer".into(),
+                fields: vec![("first".into(), proof(before)), ("next".into(), choice)],
+            },
+        }
+    };
+    // Both alternatives see the outer first field and their own x.
+    // The existing reference to the first field keeps its binder.
+    assert_eq!(
+        abstract_term(&shape(target.clone(), target.clone()), &target, 1),
+        Some(shape(T::Bound { i: 1 }, T::Bound { i: 3 })),
+    );
+}
+
 #[cfg(test)]
 mod comparison_tests {
     use super::*;
