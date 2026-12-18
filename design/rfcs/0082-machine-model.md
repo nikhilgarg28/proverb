@@ -176,7 +176,15 @@ already makes).
 ### Values in memory (`mach.value`)
 
 A load or a store moves a whole `T`. Layout is opaque: `size_of<T>()` and
-`align_of<T>()` are constants, and the compiler generates `encode` and
+`align_of<T>()` are constants (Core intrinsics returning `usize`). In
+proofs they are `Layout.size` and `Layout.align` of `T`'s snapshot type,
+prelude definitions over an opaque `Layout.of A`, a pair `(k, m)`, that
+unfold to `m * 2^k` and `2^k`: the alignment is a power of two and divides
+the size by construction, and nothing else is known (D167). The query is
+keyed by the snapshot type, so runtime types with the same snapshot type
+must have the same layout (`usize` and `u64` on a 64-bit target do); the
+Lean model and the differential runs check the query against the
+machine's layout. The compiler generates `encode` and
 `decode` for every type. Bytes hold only a value's runtime part. Its
 logical part, `ghost(v)`, has no bytes: the tags of its unions
 (`types.union`), its logical and proof fields, and its `Phantom` parts,
