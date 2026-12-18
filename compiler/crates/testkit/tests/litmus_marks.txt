@@ -371,8 +371,8 @@ logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0907 
 logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0225: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:4 P0312: reported
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: wrong: reported on line 7
-logic-hole/hole-no-value-or-proposition-variant-2.reject.prvb:4 P0200: not yet: this type
-logic-hole/hole-no-value-or-proposition.reject.prvb:4 P0200: not yet: this type
+logic-hole/hole-no-value-or-proposition-variant-2.reject.prvb:4 P0200: not yet: `_` where no proof is expected
+logic-hole/hole-no-value-or-proposition.reject.prvb:4 P0200: reported
 logic-hole/irrelevant-implications.reject.prvb:4 P0312: reported
 logic-hole/late-unused-proof-checked.reject.prvb:4 P0312: reported
 logic-hole/linear-implies-fact.reject.prvb:5 P0312: reported
@@ -596,7 +596,7 @@ perm-charter/charter-laws-variant-2.reject.prvb:35 P0312: reported
 perm-charter/charter-member-trait-index.reject.prvb:79 P0224: stopped: P0202 on line 59
 perm-charter/charter-proofs-branch-bindings-variant-2.reject.prvb:62 P0312: reported
 perm-charter/charter-proofs-branch-bindings-variant-4.reject.prvb:57 P0200: reported
-perm-charter/charter-result-tuples-variant-2.reject.prvb:34 P0300: reported
+perm-charter/charter-result-tuples-variant-2.reject.prvb:34 P0200: reported
 perm-charter/charter-result-tuples-variant-3.reject.prvb:7 P0312: wrong: reported on line 12
 perm-charter/charter-result-tuples-variant-4.reject.prvb:7 P0200: wrong: reported on line 12
 perm-charter/charter-results-scope-variant-2.reject.prvb:25 P0200: core rejects
