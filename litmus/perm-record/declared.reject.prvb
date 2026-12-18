@@ -1,6 +1,6 @@
-//~ question: Is a record with indices declared with `perm`, and logical without saying so?
-//~ spec: perm.record
-//~ rfc: 0017
+//~ question: Is a record with indices declared with `perm` rejected, now that a permission is a struct?
+//~ spec: perm.struct
+//~ rfc: 0080
 use std::perm::{Asset, Charter, Deed};
 
 #[derive(Logical)]
@@ -8,7 +8,7 @@ struct Credits { n: Nat }
 
 impl Charter for Credits { .. }
 
-perm Budget(pool: Asset<Credits>) {
+perm Budget(pool: Asset<Credits>) { //~ error[P0017]: a permission is a struct, not a `perm` declaration
     left: Nat,
     deed: Deed<Credits>(pool, Credits { n: left }),
 }
