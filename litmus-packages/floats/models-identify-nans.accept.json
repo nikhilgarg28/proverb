@@ -1,0 +1,12 @@
+{
+  "question": "Are the models of two NaNs identical, whatever their bits?",
+  "spec": [
+    "types.float.model"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn same(a: f32, b: f32)\n    needs(@(!(a == a) && !(b == b)))\n    gives(@(a === b))\n{}\n"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "question": "Does negation of a NaN change only the sign bit?",
+  "spec": [
+    "ops.float.nan"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn flip(x: f32) -> (r: f32) gives(@(as_nat(snap!(r)) === (as_nat(snap!(x)) + 2147483648) % 4294967296)) { -x }\n"
+  }
+}
