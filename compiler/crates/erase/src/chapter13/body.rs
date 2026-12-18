@@ -239,7 +239,7 @@ impl Fx<'_, '_> {
                 PlaceL::Dyn(l, t) => self.dyn_field(l, &t, f)?,
                 PlaceL::Split(parts, t) => {
                     let i = tuple_index(f)?;
-                    let Ty::Tuple { elems } = &t else {
+                    let Ty::Tuple { elems, .. } = &t else {
                         return Err(unsupported("a split place that is not a tuple"));
                     };
                     let ti = elems
@@ -360,7 +360,7 @@ impl Fx<'_, '_> {
 
     fn field(&mut self, path: Place, t: &Ty, f: &str) -> Result<PlaceL> {
         let (tys, i) = match t {
-            Ty::Tuple { elems } => (elems.clone(), tuple_index(f)?),
+            Ty::Tuple { elems, .. } => (elems.clone(), tuple_index(f)?),
             _ => {
                 let fields = self.cx.struct_fields(t)?;
                 let i = fields
@@ -552,7 +552,7 @@ impl Fx<'_, '_> {
                 }
             }
             (CMode::Shr | CMode::Mut, CArg::Shrs { ps } | CArg::Muts { ps }) => {
-                let Ty::Tuple { elems } = t else {
+                let Ty::Tuple { elems, .. } = t else {
                     return Err(unsupported("a tuple of places for a parameter not a tuple"));
                 };
                 for (p, et) in ps.iter().zip(elems) {
@@ -569,7 +569,7 @@ impl Fx<'_, '_> {
                 let place = self.place(p)?;
                 match (t, place) {
                     (_, PlaceL::Erased(_)) => {}
-                    (Ty::Tuple { elems }, PlaceL::Whole(path, _)) => {
+                    (Ty::Tuple { elems, .. }, PlaceL::Whole(path, _)) => {
                         let rts = elems
                             .iter()
                             .map(|t| self.rty(t))
@@ -778,7 +778,7 @@ impl Fx<'_, '_> {
             return Ok(self.emit(Stmt::Block(vec![init, looped])));
         }
         let calls = match t {
-            Ty::Tuple { elems } => parts(self, &p, elems, &Proj::Field)?,
+            Ty::Tuple { elems, .. } => parts(self, &p, elems, &Proj::Field)?,
             Ty::Any { body, .. } => {
                 parts(self, &p, std::slice::from_ref(body.as_ref()), &Proj::Field)?
             }
@@ -1217,7 +1217,9 @@ impl Fx<'_, '_> {
             }
             c::RVal::Tuple { elems, .. } => {
                 let rt = self.rty(t)?;
-                if elems.is_empty() {
+                // a dependent tuple's logical components are in its type
+                // but not among its operands
+                if matches!(&rt, RTy::Tuple(ts) if ts.is_empty()) {
                     Some(Value::Use(Operand::Unit))
                 } else {
                     let ops = self.operands(elems)?;
@@ -1570,7 +1572,7 @@ impl Fx<'_, '_> {
                     path: fixed,
                 };
                 match &t {
-                    Ty::Tuple { elems } => {
+                    Ty::Tuple { elems, .. } => {
                         let rts = elems
                             .iter()
                             .map(|t| self.rty(t))
@@ -1640,9 +1642,7 @@ impl Fx<'_, '_> {
                 }
                 Bind::Split(
                     parts,
-                    Ty::Tuple {
-                        elems: components.iter().map(|c| c.1.clone()).collect(),
-                    },
+                    Ty::tuple(components.iter().map(|c| c.1.clone()).collect()),
                 )
             }
         };
@@ -1981,7 +1981,7 @@ impl<'a, 'p> Fx<'a, 'p> {
         }
         let ir_mode = super::link::mode(mode);
         match (mode, t) {
-            (CMode::Shr | CMode::Mut, Ty::Tuple { elems }) => {
+            (CMode::Shr | CMode::Mut, Ty::Tuple { elems, .. }) => {
                 let mut parts = vec![];
                 for (i, et) in elems.iter().enumerate() {
                     let ert = self.rty(et)?;
@@ -2140,7 +2140,7 @@ impl Fx<'_, '_> {
             END if sig.scope_exit
                 && *mode == CMode::Shr
                 && borrows(CMode::Val)
-                && matches!(output, Ty::Tuple {elems} if elems.is_empty()) =>
+                && matches!(output, Ty::Tuple {elems, .. } if elems.is_empty()) =>
             {
                 return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
             }

@@ -246,7 +246,7 @@ fn to_ty(t: &RTy) -> Ty {
             elem: Box::new(to_ty(t)),
         },
         RTy::Str => Ty::Str,
-        RTy::Tuple(ts) => Ty::Tuple { elems: all(ts) },
+        RTy::Tuple(ts) => Ty::tuple(all(ts)),
         RTy::Package(payload, groups) => Ty::Any {
             binders: groups
                 .iter()
@@ -762,7 +762,7 @@ fn ty_depth(t: &Ty) -> usize {
         Ty::Ptr { target } => ty_depth(target),
         Ty::Any { body, .. } => ty_depth(body),
         Ty::Array { elem, .. } | Ty::Slice { elem } => ty_depth(elem),
-        Ty::Tuple { elems } => elems.iter().map(ty_depth).max().unwrap_or(0),
+        Ty::Tuple { elems, .. } => elems.iter().map(ty_depth).max().unwrap_or(0),
         Ty::Named { args, .. } | Ty::Assoc { args, .. } => {
             args.iter().map(ty_depth).max().unwrap_or(0)
         }
