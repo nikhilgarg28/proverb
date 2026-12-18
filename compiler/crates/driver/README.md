@@ -347,7 +347,7 @@ targets and tests. A failed check or test leaves the process ready for the
 next request. Closing standard input exits with the last request's status.
 
 A name filter such as `proverb test --session --timings parse` gives
-matching test declarations priority during typing, elaboration, Core
+matching tests and their generated report bridges priority during typing, elaboration, Core
 checking and erasure. The driver uses the current declaration identities
 on each request. The `priority-dispatch` timing entry counts jobs dispatched
 with this priority across the four passes. Its `erasure` field counts
@@ -359,9 +359,11 @@ With priority requests enabled, elaboration and Core checking index
 pending work by declaration identity. Looking up a retained declaration
 then misses without visiting the pending queue. Building this temporary
 index costs linear time and space on a cold pass. Core records positions
-while removing checked bodies. If a declaration owns multiple pending
-jobs, the scheduler uses the same multi-job queue as dynamic erasure.
-Ordinary passes without requests allocate neither index.
+while removing checked bodies. Each bucket lists pending jobs in source
+order. Dispatch checks the full identity before selecting a job, including
+when several jobs share one declaration. Erasure handles newly discovered
+instances in its own queue. Ordinary passes without requests allocate
+neither index.
 
 Each request reads the manifests and sources again. Separate sessions
 check production and test feature unions before filtering. The driver
@@ -395,8 +397,14 @@ bodies), `erased-instance` (including library instances), `linked-instance`
 the same typed input, including source node numbers, the same elaboration
 environment and a compatible term store. The `elaboration-ready` job
 count is the subset of those hits prepared on type workers and accepted
-after validating the environment. Only targets with launch requests use
-this path. The preparation time is included in
+after validating the environment. Live targets stream exports even without
+launch requests. Only launch requests activate priority scheduling.
+The same record's `environment_reused` flag says whether the workers
+confirmed the complete ordered input to the client environment. An ordinary
+runtime block can change independently. Contracts, local metadata, explicit
+body openings, logical definitions, the library prefix and term-store
+lineage all participate in validation. Changing the block still requires
+elaborating and checking that function. The preparation time is included in
 `typecheck`. When comparing runs, add its time to `chapter13-frontend`.
 Linking and signature filling still run. A rejected proof can leave raw declarations available for
 the next request without changing the last admitted bodies. A body hit

@@ -764,7 +764,7 @@ fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
         };
         let stream = proverb_types::ExportRequests {
             indexed: None,
-            priorities: &requests,
+            priorities: Some(&requests),
             ready: &ready,
         };
         let (checked, _) = stream.check(types, &resolved, workers, target, None);
@@ -828,7 +828,7 @@ fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
         let observed = Mutex::new(Vec::new());
         let _ticket = requests.request(keys[requested], Priority::Blocking);
         let stream = ExportRequests {
-            priorities: &requests,
+            priorities: Some(&requests),
             indexed: None,
             ready: &|slot, tree| {
                 assert_eq!(slot.key, identity(tree));
@@ -893,7 +893,7 @@ fn receiving_a_tree_does_not_admit_a_target_with_a_bad_body() {
     let names = std::sync::Mutex::new(Vec::new());
     let stream = proverb_types::ExportRequests {
         indexed: None,
-        priorities: &requests,
+        priorities: Some(&requests),
         ready: &|_, tree| {
             names
                 .lock()

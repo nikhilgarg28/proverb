@@ -628,7 +628,7 @@ mod tests {
         let prepare = |cache: &ElaborationCache, resolved, expected| {
             let (exported, _) = cache.export(
                 ExportRequests {
-                    priorities: &requests,
+                    priorities: Some(&requests),
                     indexed: None,
                     ready: &|_, _| {},
                 },
@@ -763,7 +763,7 @@ mod tests {
             assert_eq!(resolved.errors(), 0);
             let (exported, _) = cache.export(
                 ExportRequests {
-                    priorities: &requests,
+                    priorities: Some(&requests),
                     indexed: None,
                     ready: &|_, _| {},
                 },

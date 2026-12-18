@@ -6459,9 +6459,20 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert!(dispatch.is_none());
         }
         let raw = counts("elaborated-decl");
-        // Only the filtered test target has launch requests. Production,
-        // an unfiltered run and an edit rejected in production pay no
-        // worker preparation cost.
+        // Both targets stream declarations independent of scheduling.
+        // A rejected production edit never reaches the test target.
+        let environments: Vec<_> = stages
+            .iter()
+            .filter(|e| e["stage"] == "elaboration-ready")
+            .map(|e| e["environment_reused"].as_bool().unwrap())
+            .collect();
+        // On revert the test headers still match. Production last
+        // elaborated the rejected contract and must rebuild its view.
+        let mut expected = vec![matches!(i, 1 | 2 | 5)];
+        if i != 3 {
+            expected.push(i != 0 && i != 6);
+        }
+        assert_eq!(environments, expected, "request {i}");
         let prepared = stages
             .iter()
             .filter(|e| e["stage"] == "elaboration-ready")
@@ -6469,10 +6480,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             .collect::<Vec<_>>();
         assert_eq!(
             prepared,
-            raw.iter()
-                .enumerate()
-                .map(|(target, &(hits, _))| { if persistent && target == 1 { hits } else { 0 } })
-                .collect::<Vec<_>>(),
+            raw.iter().map(|&(hits, _)| hits).collect::<Vec<_>>(),
             "request {i}"
         );
         match i {

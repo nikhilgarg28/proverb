@@ -305,7 +305,9 @@ pub struct ExportSlot {
 /// of the complete target, including non-function jobs and Core checking.
 #[derive(Clone, Copy)]
 pub struct ExportRequests<'a> {
-    pub priorities: &'a proverb_work::Requests,
+    /// Worker handoff is independent of scheduling. A live build with no
+    /// launch roots keeps the ordinary pass and pays no queue cost.
+    pub priorities: Option<&'a proverb_work::Requests>,
     /// Register interests after identities are known, before body dispatch.
     pub indexed: Option<&'a (dyn Fn(&identity::Identities) + Sync)>,
     pub ready: &'a (dyn Fn(ExportSlot, &proverb_typed::TypedDecl) + Sync),
@@ -782,7 +784,7 @@ fn run(
     let mut exported_functions = 0;
     let schedule = proverb_work::Schedule {
         threads,
-        requests: stream.map(|s| s.priorities),
+        requests: stream.and_then(|s| s.priorities),
     };
     // Reuse the declaration indices needed for replay. Binary search
     // handles holes left by the prefix and filtered declarations.
