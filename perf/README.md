@@ -509,7 +509,10 @@ moves all source positions by one byte and every thirteenth reverses the
 declaration order. These changes can coincide. The harness derives the
 expected result by leaf identity independently of declaration order.
 At least four functions are needed. The verification flag also works
-with the other workloads.
+with the other workloads. In a resident mixed run with verification,
+the harness also requires exactly one rebuilt typed export per target
+on literal-only edits in the candidate. Other stages can reset at
+different times as the two runs fill their term stores.
 
 Sample zero warms the cache. The summary on stderr excludes that sample.
 Each JSON line includes milliseconds from the end of writing the source

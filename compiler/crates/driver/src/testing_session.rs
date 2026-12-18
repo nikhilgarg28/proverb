@@ -119,7 +119,11 @@ impl<'lib> Session<'lib> {
             .as_ref()
             .is_some_and(|s| s.lineage().len() >= 64)
         {
-            *state = make();
+            // Only the source cache is independent of the Core store.
+            // Admission, elaboration and publication all restart together.
+            let mut fresh = make();
+            fresh.frontend.bodies = std::mem::take(&mut state.frontend.bodies);
+            *state = fresh;
         }
         state
     }

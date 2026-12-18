@@ -492,7 +492,9 @@ pub fn load(
 #[derive(Default)]
 pub struct FrontendSession {
     growth: proverb_core::generics::chapter13::GrowthSession,
-    bodies: crate::cache::SessionBodies,
+    // TypedDecl owns its local terms. The cache rechecks the target
+    // context, numbered namespace and dependencies even after a reset.
+    pub(super) bodies: crate::cache::SessionBodies,
     pub(super) terms: Option<proverb_store::terms::Store>,
     elaboration: proverb_elab::from_typed::ElaborationCache,
 }

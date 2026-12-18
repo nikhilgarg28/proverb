@@ -417,9 +417,11 @@ Each request reads the manifests and sources again. Separate sessions
 check production and test feature unions before filtering. The driver
 keeps the term store, raw elaborated declarations, checked solutions,
 lowered instances and verified interface per target. Dropping a target
-releases its session. At 64 store layers the driver starts a fresh target
-session to bound the cost of searching past revisions. The driver checks
-the entire revision again on that request.
+releases its session. At 64 store layers the driver replaces the target's
+term store to bound the cost of searching past revisions. This restarts
+elaboration, growth checking, admission and publication. Source records
+and typed exports own their terms independently. They still require
+the usual target, namespace and dependency checks.
 Deferred elaboration uses the retained environment’s immutable terms.
 After a parallel check, Core rejoins the reducer's terms to their original
 store if the workers have released it. Rechecking a body under the same

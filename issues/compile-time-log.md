@@ -1127,3 +1127,23 @@ changed by −4.24 and +1.50 ms respectively.
 
 The small cold Core check used 655,407,131 instructions compared with
 655,412,017 at 8b2c366c3.
+
+### M4-14 · Keep independent typed exports across a term store reset
+
+Use `perf/session.py --edit-mixed --functions 18 --samples 70` with
+and without `--verify-incremental`. The verified run reached the store
+depth limit at sample 55 in both execution modes on this machine. The
+ordinary run did not. The limit counts layers, not requests.
+
+On 36771b75a that literal edit rebuilt all 17 production and 19 test
+exports. With the source records retained each target rebuilt one.
+Both AOT and Jitter still elaborated and checked all 36 bodies and
+readmitted both logical environments at the reset. All 284 requests
+gave the expected result and the verified and ordinary runs agreed
+on typed export counts at every step. The harness checks the literal
+edit invariant independently of when a store happens to roll over.
+
+Small cold Core used 655,407,140 instructions during the typing suite
+and 656,042,577 on an isolated repeat (+0.10% against 655,407,131).
+The concurrent check took 236.69 ms and the isolated one 99.76 ms,
+compared with 99.11 ms before. This workload never resets a session.

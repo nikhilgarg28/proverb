@@ -73,6 +73,18 @@ def mixed_edits(args):
         yield gap + functions + caller + report, values[chosen], None
 
 
+def check_mixed_replay(row):
+    # On edits that change only a literal, even a Core store reset
+    # should leave the other typed exports reusable in both targets.
+    i = row["sample"]
+    if i % 4 and i % 7 and i % 13:
+        counts = [(s["reused"], s["recomputed"]) for s in row["stages"]
+                  if s["stage"] == "typed-export"]
+        n = row["functions"]
+        if counts != [(n - 2, 1), (n, 1)]:
+            raise RuntimeError(f"sample {i} expected one changed export per target, got {counts}")
+
+
 def edits(args):
     if args.edit_mixed:
         yield from mixed_edits(args)
@@ -226,6 +238,8 @@ def compare(args, root, jitter):
                     if log.exists():
                         print(log.read_text()[-2000:], file=sys.stderr)
                     raise
+                if name == "candidate" and args.edit_mixed and args.verify_incremental and not args.fresh:
+                    check_mixed_replay(row)
                 if args.baseline:
                     row["version"] = name
                 print(json.dumps(row), flush=True)
