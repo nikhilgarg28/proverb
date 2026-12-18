@@ -52,10 +52,7 @@ ops-using/deed-borrowed-by-helper.accept.prvb P0201
 ops-using/using-block-value.accept.prvb P0300
 ops-using/using-early-return.accept.prvb P0300
 ops-using/using-in-loop.accept.prvb P0300
-perm-charter/charter-creation-proof.accept.prvb P0200
 perm-charter/charter-member.accept.prvb P0200
-perm-charter/charter-proofs-branch-bindings-variant-3.accept.prvb P0200
-perm-charter/charter-proofs-branch-bindings.accept.prvb P0200
 perm-charter/charter-relay.accept.prvb P0200
 perm-charter/charter-steps-borrow-records-variant-2.accept.prvb P0202
 perm-charter/charter-steps-borrow-records.accept.prvb P0312
@@ -70,7 +67,6 @@ perm-charter/charter-steps-shared-state-variant-5.accept.prvb P0300
 perm-charter/charter-steps-shared-state.accept.prvb P0300
 perm-charter/charter-steps-transfer-records-variant-4.accept.prvb P0230
 perm-charter/charter-update-validation.accept.prvb P0300
-perm-charter/charter-validation-snapshot.accept.prvb P0200
 perm-charter/combined-validation-proof.accept.prvb P0300
 perm-charter/erased-charter-snapshots.accept.prvb P0300
 perm-charter/generic-charter-records.accept.prvb P0300
@@ -79,8 +75,6 @@ perm-charter/inherent-charter-owner-index-variant-2.accept.prvb P0300
 perm-charter/inherent-charter-owner-index.accept.prvb P0300
 perm-charter/opaque-keys-asset.accept.prvb P0300
 perm-charter/terminal-conditional-charter-arms.accept.prvb P0201
-perm-deed/certified-loop-deed-operations-variant-4.accept.prvb P0200
-perm-deed/certified-loop-deed-operations.accept.prvb P0200
 perm-deed/contract-indices-written-deeds.accept.prvb P0300
 perm-deed/deed-bindings-equal-indices.accept.prvb P0200
 perm-deed/deed-call-named-proof-argument.accept.prvb P0300
@@ -108,8 +102,6 @@ perm-deed/unnamed-deed-output-gives.accept.prvb P0201
 perm-fungible/charter-fungible.accept.prvb P0300
 perm-fungible/opaque-permission-contract-variant-3.accept.prvb P0200
 perm-fungible/opaque-permission-contract.accept.prvb P0200
-perm-fungible/pure-fungible-snapshot-equality-variant-5.accept.prvb P0200
-perm-fungible/pure-fungible-snapshot-equality.accept.prvb P0200
 perm-fungible/record-requirement-fungible-variant-2.accept.prvb P0300
 perm-fungible/record-requirement-fungible.accept.prvb P0300
 perm-fungible/record-requirement-law-bounds.accept.prvb P0300
