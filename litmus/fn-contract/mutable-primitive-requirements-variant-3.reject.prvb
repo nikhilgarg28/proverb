@@ -48,11 +48,11 @@ use std::perm::{Asset, Deed};
 }
 #[attr(Erase)] fn pass_through<R: ?Discard + Charter, key: Asset<R>, e: R>() -> @(R::valid(R::empty()))
     needs(@(e === R::empty()), &mut Deed<R, key, e>) {
-    from_contract()
+    from_contract<R, key, e>()
 }
 fn main() -> u32 {
     let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let validity = pass_through(); //~ error[P0224]: the permission is not declared `mut`, so it cannot be lent by `&mut`
+    let validity = pass_through() # (_, &mut deed); //~ error[P0210]: `deed` is not declared `mut`, so `deed` cannot be borrowed by `&mut`
     let afterwards = Deed::validate(&deed);
     42
 }

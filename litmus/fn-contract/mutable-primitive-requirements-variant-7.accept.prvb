@@ -48,11 +48,11 @@ use std::perm::{Asset, Deed};
 }
 #[attr(Erase)] fn pass_through<R: ?Discard + Charter, key: Asset<R>, e: R>() -> @(R::valid(R::empty()))
     needs(@(e === R::empty()), &mut Deed<R, key, e>) {
-    from_contract()
+    from_contract<R, key, e>()
 }
 fn main() -> u32 {
     let (key, mut deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let validity = pass_through();
+    let validity = pass_through() # (_, &mut deed);
     let afterwards = Deed::validate(&deed);
     42
 }

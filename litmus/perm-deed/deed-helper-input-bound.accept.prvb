@@ -78,7 +78,7 @@ fn main() -> u32 {
     let (fresh_key, fresh) = Deed::create(Piece::empty(), proof);
     let relayed = <bool as InspectAt<fresh_key>>::relay(&fresh);
     let (last_key, last) = Deed::create(Piece::empty(), relayed);
-    let e: Piece = Piece::empty(); let checked = inspect_through<last_key, bool, e>() #(&last);
+    let e: Piece = Piece::empty(); let checked = inspect_through<last_key, bool, e>() #(_, &last);
     let (done_key, done) = Deed::create(Piece::empty(), checked);
     42
 }
