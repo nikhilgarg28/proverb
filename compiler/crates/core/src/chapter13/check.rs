@@ -3701,6 +3701,43 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         Ok(())
     }
 
+    /// The result type of a `return` with its logical results' terms
+    /// substituted, and the gives with those terms checked once, holes
+    /// filled (`core.check.logical-results`).
+    fn logical_results(
+        &mut self,
+        sig: &FnSig,
+        s: &State,
+        r: &Ty,
+        gives: &[LArg],
+    ) -> Chk<(Ty, Vec<LArg>)> {
+        let k = self.k;
+        let n = sig.results;
+        need!(
+            n <= gives.len() && n <= sig.gives.len(),
+            Rule::CheckReturn,
+            "a logical result is not returned"
+        );
+        let mut inst = Inst::default();
+        let mut out = Vec::with_capacity(gives.len());
+        for (g, (y, a)) in gives.iter().zip(&sig.gives).take(n) {
+            let LArg::Term { t } = g else {
+                fail!(Rule::CheckReturn, "the logical result {y} is not a term")
+            };
+            let want = k.subst(self.st, &inst, a);
+            let t = self.term_here(s, t, &want)?;
+            inst = inst.bind(y, t);
+            out.push(LArg::Term { t });
+        }
+        out.extend(gives[n..].iter().cloned());
+        let r = if n == 0 {
+            r.clone()
+        } else {
+            k.subst_ty(self.st, &inst, r)
+        };
+        Ok((r, out))
+    }
+
     fn locals_discardable(&mut self, s: &State) -> bool {
         s.locals
             .iter()
@@ -4635,9 +4672,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fail!(Rule::CheckReturn, "an accessor returns places")
                 };
                 let (t, v, s1) = self.operand(&s, o)?;
-                self.require_type(&t, r, Rule::CheckReturn, || {
+                // the logical results come first, and the result's type
+                // names them (`core.check.logical-results`)
+                let (r, gives) = self.logical_results(sig, &s1, r, gives)?;
+                self.require_type(&t, &r, Rule::CheckReturn, || {
                     "the result has another type".into()
                 })?;
+                let gives = &gives[..];
                 need!(
                     s1.locals.iter().all(|e| !e.1.content.has_any_open()),
                     Rule::AnyExit,
@@ -4800,6 +4841,34 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 );
                 let s1 = self.writes(s, &rp, Content::Moved)?;
                 Ok(Some((s1, rest)))
+            }
+            Stmt::Bind { x, p, rest } => {
+                need!(
+                    !s.has_name(x),
+                    Rule::SyntaxStatements,
+                    "the name {x} is not fresh"
+                );
+                let (rp, t, c) = self.place(&s, p)?;
+                need!(
+                    self.can_read(&s, &rp),
+                    Rule::CheckHold,
+                    "the place is held exclusively"
+                );
+                let a = match t {
+                    Ty::Logical { ty: a } if !k.is_perm(&a) => a,
+                    _ => fail!(Rule::CheckBind, "the place does not hold a logical value"),
+                };
+                let Content::Whole(value) = c else {
+                    fail!(Rule::CheckBind, "the place is moved-out or open")
+                };
+                // `core.ctx`: the entry keeps the place's value, which a
+                // logical value shares, so the place stays as it was
+                let ty = LogicalTy::Defined {
+                    r#type: std::sync::Arc::new(a),
+                    value,
+                };
+                let s = s.add_logic([(x.clone(), ty)]);
+                Ok(Some((s, rest)))
             }
             Stmt::Hold {
                 x,
@@ -7856,18 +7925,15 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, defined: &[bool]) -> Chk<(
             );
         }
     }
-    // `core.check.call`: only a trusted function, which has no
-    // body, gives logical results ahead of its result
+    // `core.check.logical-results`: the logical results are among the gives
     for (slot, (name, sig)) in p.fns.iter().enumerate() {
         if sig.c_abi && defined[slot] {
             check_foreign(k, st, sig).map_err(|e| e.in_decl(name))?;
         }
-        if sig.results != 0 && (defined[slot] || sig.results > sig.gives.len()) {
-            return Err(CoreError::new(
-                Rule::CheckCall,
-                "a function with a body gives logical results ahead of its result",
-            )
-            .in_decl(name));
+        if sig.results > sig.gives.len() {
+            return Err(
+                CoreError::new(Rule::CheckCall, "more logical results than gives").in_decl(name),
+            );
         }
     }
     for d in &p.statics {

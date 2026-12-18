@@ -814,6 +814,7 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
             | Stmt::Select { rest, .. }
             | Stmt::EndE { rest, .. }
             | Stmt::Clear { rest, .. }
+            | Stmt::Bind { rest, .. }
             | Stmt::Hold { rest, .. }
             | Stmt::Release { rest, .. } => rest,
             Stmt::HoldCall { f, rest, .. } | Stmt::Enter { f, rest, .. } => {
@@ -952,6 +953,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
             | Stmt::Select { rest, .. }
             | Stmt::EndE { rest, .. }
             | Stmt::Clear { rest, .. }
+            | Stmt::Bind { rest, .. }
             | Stmt::Hold { rest, .. }
             | Stmt::Release { rest, .. }
             | Stmt::Assign { rest, .. }

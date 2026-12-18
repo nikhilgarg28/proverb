@@ -1186,3 +1186,96 @@ fn an_erased_function_takes_only_phantom_values() {
         }
     }
 }
+
+/// `struct L { n: Nat, b: bool }` and `fn g(x: L) { <between>; bind m
+/// := x.field; let e: Eq Nat m m := Eq.refl Nat m; return () }`.
+fn bind_program(
+    st: &mut Store,
+    between: impl FnOnce(serde_json::Value) -> serde_json::Value,
+    field: &str,
+) -> Program {
+    let l = serde_json::json!({"named": {"name": "L", "args": [], "indices": []}});
+    let refl = serde_json::json!({"app": {"f": {"app": {"f": {"const": {"levels": [1], "name": "Eq.refl"}},
+                                  "a": nat_json()}}, "a": var_json("m")}});
+    let after = serde_json::json!({"bind": {"x": "m", "p": {"field": {"p": {"loc": {"x": "x"}}, "f": field}},
+        "rest": {"letE": {
+        "x": "e", "ty": {"ty": {"type": eq_json(nat_json(), var_json("m"), var_json("m"))}},
+        "value": refl,
+        "rest": {"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}}}}});
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
+        "records": [], "trusted": [], "erasedFns": [],
+        "structs": [{"name": "L", "typeParams": [], "indices": [], "plain": true,
+                     "fields": [["n", {"logical": {"ty": {"ty": {"type": nat_json()}}}}], ["b", "bool"]]}],
+        "fns": [["g", {
+            "typeParams": [], "generic": [],
+            "params": [["x", ["val", l]]], "needs": [], "ret": {"owned": {"ty": {"tuple": {"elems": []}}}},
+            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": false,
+        }]],
+        "bodies": [["g", between(after)]],
+    });
+    from_json::<Program>(st, json).after(super::prelude())
+}
+
+#[test]
+fn bind_names_the_logical_value_in_a_place() {
+    use super::error::Rule;
+    let check = |between: fn(serde_json::Value) -> serde_json::Value, field: &str| {
+        let mut st = super::new_store();
+        let p = bind_program(&mut st, between, field);
+        super::check::check_program(&mut st, &p)
+    };
+    assert_eq!(check(|after| after, "n"), Ok(()));
+    // after an unpack, the field is read in place
+    let unpack = |after| serde_json::json!({"unpack": {"p": {"loc": {"x": "x"}}, "rest": after}});
+    assert_eq!(check(unpack, "n"), Ok(()));
+    // a runtime field holds no logical value
+    assert_eq!(check(|after| after, "b").unwrap_err().rule, Rule::CheckBind);
+    // a moved-out struct has no field to read
+    let clear = |after| serde_json::json!({"clear": {"p": {"loc": {"x": "x"}}, "rest": after}});
+    assert!(check(clear, "n").is_err());
+}
+
+/// `struct Tag<; i> { b: bool }` and `fn make<; a: Nat, c: Nat>() ->
+/// Tag<; k> gives (k: Nat) { r := Tag<; a> { b: true }; return move r
+/// gives (given) }`, `k` a logical result.
+fn logical_result_program(st: &mut Store, given: &str) -> Program {
+    let tag = |i: &str| named_json("Tag", i);
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
+        "records": [], "trusted": [], "erasedFns": [],
+        "structs": [{"name": "Tag", "typeParams": [], "indices": ["i"], "fields": [["b", "bool"]],
+                     "plain": true}],
+        "fns": [["make", {
+            "typeParams": [],
+            "generic": [["a", {"ty": {"type": nat_json()}}], ["c", {"ty": {"type": nat_json()}}]],
+            "params": [], "needs": [],
+            "ret": {"owned": {"ty": tag("k")}},
+            "result": "result", "gives": [["k", {"ty": {"type": nat_json()}}]], "results": 1,
+            "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": false,
+        }]],
+        "bodies": [["make", {"var": {"x": "r", "ty": tag("a"), "rest": {"assign": {
+            "p": {"loc": {"x": "r"}},
+            "r": {"struct": {"ty": tag("a"), "fields": [["b", {"const": {"c": {"bool": {"value": true}}}}]],
+                             "logical": []}},
+            "rest": {"ret": {"o": {"move": {"p": {"loc": {"x": "r"}}}},
+                             "gives": [{"term": {"t": var_json(given)}}]}},
+        }}}}]],
+    });
+    from_json::<Program>(st, json).after(super::prelude())
+}
+
+#[test]
+fn a_body_returns_its_logical_results_first() {
+    use super::error::Rule;
+    let mut st = super::new_store();
+    let p = logical_result_program(&mut st, "a");
+    assert_eq!(super::check::check_program(&mut st, &p), Ok(()));
+    // the result's type names another value than the one given
+    let mut st = super::new_store();
+    let p = logical_result_program(&mut st, "c");
+    let e = super::check::check_program(&mut st, &p).unwrap_err();
+    assert_eq!(e.rule, Rule::CheckReturn, "{e:?}");
+}
