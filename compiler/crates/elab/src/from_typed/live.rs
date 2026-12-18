@@ -4,7 +4,7 @@
 use super::{Bindings, Elaborated, Env, R, c, elaborate_with_reads, t};
 use proverb_core::intern::FxMap;
 use proverb_store::terms::{Layer, Store};
-use proverb_types::{identity::Identities, typed_out::SignatureEnd};
+use proverb_types::{identity::Identities, replay::BodyInputs, typed_out::SignatureEnd};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Default)]
@@ -60,9 +60,13 @@ impl ElaborationCache {
                         .map(|_| OnceLock::new())
                         .collect::<Vec<_>>()
                 });
-                let prepared = Prepared::new(old, slot.key, tree, slot.signature);
+                let header = Header {
+                    end: slot.signature,
+                    inputs: slot.inputs.clone(),
+                };
+                let prepared = Prepared::new(old, slot.key, tree, &header);
                 assert!(
-                    outputs[slot.index].set((prepared, slot.signature)).is_ok(),
+                    outputs[slot.index].set((prepared, header)).is_ok(),
                     "export job published twice"
                 );
                 (requests.ready)(slot, tree);
@@ -216,7 +220,7 @@ impl Prepared {
         old: Option<&Snapshot>,
         key: [u8; 32],
         tree: &t::TypedDecl,
-        signature: Option<SignatureEnd>,
+        header: &Header,
     ) -> (Self, Option<usize>) {
         let entry = old.and_then(|o| o.items.get(&key));
         if let Some(entry) = entry
@@ -228,23 +232,26 @@ impl Prepared {
             );
         }
         if let t::DeclKind::Fn(f) = &tree.kind {
+            let previous = entry.and_then(|e| old?.signatures.get(e.position));
             let prior = entry
                 .filter(|e| {
-                    let previous = old
-                        .and_then(|o| o.signatures.get(e.position))
-                        .copied()
-                        .flatten();
-                    previous == signature && same_runtime_header(&e.input, tree, signature)
+                    previous.and_then(|h| h.end) == header.end
+                        && same_runtime_header(&e.input, tree, header.end)
                 })
                 .map(|e| e.position);
             let bindings = Bindings::new(tree, f);
-            // A new external reference could require an interface absent
-            // from the previous environment. Restrict speculation to an
-            // unchanged runtime header with no path except its own. An
-            // error is reported only by the ordinary current-revision job.
+            // Only speculate across calls already present in the old
+            // namespace with the same recorded type inputs. The reducer
+            // still requires the complete current elaboration environment.
+            let compatible = || {
+                let a = previous?.inputs.as_ref()?;
+                let b = header.inputs.as_ref()?;
+                let input = &entry?.input;
+                Some(a.matches(b) && input.paths == tree.paths && input.tys == tree.tys)
+            };
             if prior.is_some()
                 && f.body.is_some()
-                && tree.paths.len() == 1
+                && (tree.paths.len() == 1 || compatible() == Some(true))
                 && let Some(old) = old
                 && let Some(base) = &old.terms
             {
@@ -302,10 +309,15 @@ fn same_runtime_header(
     )
 }
 
+struct Header {
+    end: Option<SignatureEnd>,
+    inputs: Option<BodyInputs>,
+}
+
 struct Staged {
     snapshot: Option<Arc<()>>,
     slots: Vec<Prepared>,
-    signatures: Vec<Option<SignatureEnd>>,
+    signatures: Vec<Header>,
     unchanged: bool,
 }
 
@@ -318,7 +330,7 @@ impl Staged {
 }
 
 struct Snapshot {
-    signatures: Vec<Option<SignatureEnd>>,
+    signatures: Vec<Header>,
     tag: Arc<()>,
     lineage: Vec<Layer>,
     // The immutable layer containing every term referenced by this env.

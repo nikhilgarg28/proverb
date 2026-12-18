@@ -6424,6 +6424,60 @@ fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
     exercise_live_requests(true, false);
 }
 
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_worker_checks_edited_callers_against_current_contracts() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"stream\"\n");
+    let mut command = w.command(&[
+        "test",
+        "--session",
+        "--verify-incremental",
+        "--timings",
+        "-j",
+        "1",
+        "report",
+    ]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for code in 11..=15 {
+        let need = code != 13;
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn edit() -> u32 {{ relay({code}u32, true) }}
+             fn relay(n: u32, x: bool) -> u32 needs(@(x === {need})) {{ n }}
+             #[test] fn report() -> Result<(),u32> {{ Err(edit()) }}"
+            ),
+        );
+        let (events, done) = request();
+        let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+        if need {
+            assert_eq!(reports.len(), 1, "{events:?}");
+            assert_eq!(reports[0]["code"], code);
+        } else {
+            assert!(reports.is_empty(), "{events:?}");
+            assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
+        }
+        let fresh: Vec<_> = done["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["stage"] == "elaboration-ready")
+            .map(|s| s["fresh"].as_u64().unwrap())
+            .collect();
+        match code {
+            11 => assert_eq!(fresh, [0, 0]),
+            12 | 15 => assert_eq!(fresh, [1, 1], "edit {code}"),
+            13 => assert_eq!(fresh, [0]),
+            _ => {}
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
 #[test]
 fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
     let w = Workspace::new();

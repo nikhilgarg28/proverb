@@ -62,6 +62,29 @@ impl BodyKeys {
     }
 }
 
+/// A scheduling hint for the consumer of a typed body. This excludes
+/// the body's own text and says nothing about elaboration-only reads.
+/// A dropped revision must not keep its serialized trees alive.
+#[derive(Clone)]
+pub struct BodyInputs(std::sync::Weak<Candidate>);
+
+impl BodyInputs {
+    pub(crate) fn of(keys: &BodyKeys) -> Option<Self> {
+        match keys {
+            BodyKeys::Resident(entry, _) => Some(Self(std::sync::Arc::downgrade(entry))),
+            BodyKeys::Owned(_) => None,
+        }
+    }
+
+    pub fn matches(&self, other: &Self) -> bool {
+        let (Some(a), Some(b)) = (self.0.upgrade(), other.0.upgrade()) else {
+            return false;
+        };
+        // list() hashes the answers in order. Compare the questions too.
+        a.slot == b.slot && a.archive == b.archive && a.revision == b.revision && a.keys == b.keys
+    }
+}
+
 pub(crate) struct Candidate {
     pub archive: Identity,
     pub slot: Identity,
@@ -1580,4 +1603,28 @@ fn signature_payload_borrows_the_existing_postcard_encoding() {
     assert_eq!(names, table);
     assert_eq!(decoded, payload);
     assert!(wire.as_ptr_range().contains(&decoded.as_ptr()));
+}
+
+#[test]
+fn scheduling_matches_questions_and_answers_only_while_resident() {
+    use std::sync::Arc;
+    let candidate = |content, key, answer| {
+        Arc::new(Candidate {
+            archive: [1; 32],
+            slot: [2; 32],
+            content: [content; 32],
+            keys: vec![crate::keys::Key::ImplsOfTrait([key; 32])],
+            revision: [answer; 32],
+            wire: vec![],
+        })
+    };
+    let hint = |c: &Arc<Candidate>| BodyInputs(Arc::downgrade(c));
+    let original = candidate(1, 3, 4);
+    let edited = candidate(2, 3, 4);
+    let old = hint(&original);
+    assert!(old.matches(&hint(&edited)));
+    assert!(!old.matches(&hint(&candidate(2, 5, 4))));
+    assert!(!old.matches(&hint(&candidate(2, 3, 5))));
+    drop(original);
+    assert!(!old.matches(&hint(&edited)));
 }

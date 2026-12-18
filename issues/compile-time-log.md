@@ -569,3 +569,15 @@ worker startup was 19.99 ms with 128 untaken calls and 21.17 ms with
 so the work counts provide stronger evidence than the latency change.
 The cold small benchmark measured 0.183 ms serial backend preparation on
 both builds and 655,994,759 versus 655,986,342 Core instructions.
+
+### M3-08 · Caller elaboration on typing workers
+
+Run perf/session.py --edit-caller --functions 3 with two jobs. Before,
+zero of 20 warm edits per runner delivered a fresh elaboration on a type
+worker. After, all 20 did on both production and test targets. All reports
+matched. First-result medians changed from 41.19 to 43.88 ms AOT and
+43.11 to 45.43 ms Jitter. Repeating with 75 edits gave 41.04 and 41.24 ms
+and the same scheduling counts per edit. A run concurrent with the type
+suite gave 116.54 and 146.29 ms. No consistent latency improvement
+established. The cold small Core count was 655,991,868 instructions,
+previously 655,994,759. Cold checking does not exercise this path.

@@ -471,8 +471,11 @@ Pinned requests keep their own selection when a filter or revision changes.
 
 When a runtime header matches and the function names no other path, its
 type worker can elaborate the new body in a private store based on the
-last environment. Other functions wait for the complete current environment
-before lowering. Both paths use the same elaborator. The reducer accepts
+last environment. A caller can also start early when both resident typed
+bodies have the same archive and slot, ordered dependency keys and answers,
+and identical path and type tables. This scheduling hint holds weak
+references. Losing either record sends the job to the ordinary pass.
+Both paths use the same elaborator. The reducer accepts
 early work only under the very same environment and ordered declaration
 snapshot, after checking the library prefix and term-store lineage. It
 imports new terms in source order. A different header elsewhere, stale

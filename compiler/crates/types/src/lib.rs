@@ -294,8 +294,10 @@ pub fn check_with_prefix(
 /// Jobs publish at most once. Reading occupied slots in order matches
 /// successful tree export, even if some jobs produce no tree. Only `key`
 /// is meaningful across revisions.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct ExportSlot {
+    /// Available for resident bodies. Use only to schedule provisional work.
+    pub inputs: Option<replay::BodyInputs>,
     /// Present only on a function tree. Valid for this export alone.
     pub signature: Option<typed_out::SignatureEnd>,
     pub key: identity::Identity,
@@ -542,10 +544,12 @@ fn run(
     };
     let notify = |index,
                   tree: &Option<Result<proverb_typed::TypedDecl, typed_out::Unsupported>>,
-                  signature| {
+                  signature,
+                  used: Option<&replay::BodyKeys>| {
         if let (Some(stream), Some(Ok(tree))) = (stream, tree) {
             (stream.ready)(
                 ExportSlot {
+                    inputs: used.and_then(replay::BodyInputs::of),
                     signature,
                     key: route(index),
                     index,
@@ -598,7 +602,7 @@ fn run(
                     .then(|| header.emit(resolved, &sigs, result.logical.as_ref(), &associated));
                 result.logical = None;
                 drop(associated);
-                notify(index, &tree, None);
+                notify(index, &tree, None, None);
                 return (result, None, None, None, tree);
             }
             Job::Function(i) => i,
@@ -801,7 +805,7 @@ fn run(
             result.body = None;
             result.logical = None;
         }
-        notify(index, &tree, signature);
+        notify(index, &tree, signature, used.as_ref());
         (result, status, used, text, tree)
     };
     let count = sigs.fns.len();
