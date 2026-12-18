@@ -535,6 +535,9 @@ struct Fcx<'c, 'r> {
     f: std::borrow::Cow<'r, FnSig>,
     /// the function's signature as declared
     sig: &'r FnSig,
+    /// in a struct's scope, the types of its fields, for a later field's
+    /// type taking an earlier field as a logical argument
+    field_tys: Vec<Ty>,
     tys: Types<'r>,
     vars: Vec<Var>,
     locals: FastMap<u32, Local>,
@@ -886,6 +889,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             text: cx.reader.text(f.file),
             f: std::borrow::Cow::Borrowed(f),
             sig: f,
+            field_tys: Vec::new(),
             tys: Types::new(&cx.sigs.interner),
             vars: Vec::new(),
             locals: FastMap::default(),
@@ -1186,12 +1190,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     for &(_, ty) in &fields {
         proposition_at(ty, &names, &mut found);
     }
-    let Some(ret) = adt
-        .fields
-        .first()
-        .map(|f| f.ty)
-        .filter(|_| !found.is_empty())
-    else {
+    let Some(ret) = adt.fields.first().map(|f| f.ty) else {
         return FnResult::default();
     };
     // the struct's scope; it yields nothing, so its first field stands for
@@ -1205,6 +1204,20 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         ..item_scope(cx.reader.resolved().world.item(item), ret)
     };
     let mut fcx = Fcx::new(cx, &scope);
+    // each field's type is an application its declarations admit, a later
+    // field taking an earlier one as a logical argument
+    // (`types.param.index`)
+    fcx.field_tys = adt.fields.iter().map(|f| f.ty).collect();
+    let mut visited = Vec::new();
+    for field in &adt.fields {
+        fcx.type_application(field.ty, field.span, &mut visited);
+    }
+    if found.is_empty() {
+        return FnResult {
+            diags: fcx.diags,
+            ..FnResult::default()
+        };
+    }
     fcx.bind_indices(&adt.indices);
     for ((name, _), field) in fields.iter().zip(&adt.fields) {
         fcx.locals.insert(
@@ -6504,6 +6517,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             {
                 let ty = self.tys.subst(*ty, &arguments);
                 self.logical(|s| s.check(given, Some(&Exp { ty, why: None })));
+                // the written argument is what the parameter stands for
+                // in the callee's types (`types.param.index`), as a
+                // logical argument written in a value position is
+                if f.generics[offset + i].kind == GenericKind::Logical
+                    && f.generics[offset + i].opaque_index.is_none()
+                {
+                    arguments[offset + i] = self.value_argument(given);
+                }
             }
         }
         self.call_defaults(n, f, &mut arguments, Some(written_count));

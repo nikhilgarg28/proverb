@@ -62,7 +62,7 @@ impl Fcx<'_, '_> {
         }
     }
 
-    fn type_application(&mut self, ty: Ty, span: Span, visited: &mut Vec<Ty>) {
+    pub(super) fn type_application(&mut self, ty: Ty, span: Span, visited: &mut Vec<Ty>) {
         let kind = self.tys.kind(ty);
         let list = match kind {
             Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => l,
@@ -95,6 +95,9 @@ impl Fcx<'_, '_> {
         let Some(data) = self.cx.sigs.adts.get(&id) else {
             return;
         };
+        if data.generics.len() == self.tys.len(list) {
+            self.logical_arguments(data, list, span);
+        }
         if data.generics.len() != self.tys.len(list)
             || data.generics.iter().any(|p| p.kind != GenericKind::Type)
         {
@@ -157,5 +160,60 @@ impl Fcx<'_, '_> {
             span,
             format!("`{applied}` requires `{shown}: {requirement}`"),
         ));
+    }
+
+    /// Each logical argument of a struct or enum type has the type its
+    /// parameter declares, at the type's other arguments
+    /// (`types.param.index`): a parameter or local named, or a numeral.
+    fn logical_arguments(
+        &mut self,
+        data: &crate::items::AdtSig,
+        list: crate::ty::List,
+        span: Span,
+    ) {
+        let actual = self.tys.list(list).to_vec();
+        for (i, g) in data.generics.iter().enumerate() {
+            if g.kind != GenericKind::Logical {
+                continue;
+            }
+            let Some(Some(declared)) = data.logical_tys.get(i) else {
+                continue;
+            };
+            let expected = self.tys.subst(*declared, &actual);
+            let found = match self.tys.kind(actual[i]) {
+                Kind::Param(j) => match self.f.logical_tys.get(j as usize) {
+                    Some(Some(t)) => *t,
+                    _ => continue,
+                },
+                Kind::ValueParam(j) => match self.f.params.get(j as usize) {
+                    Some(p) => p.ty,
+                    None => continue,
+                },
+                Kind::FieldParam(j) => match self.field_tys.get(j as usize) {
+                    Some(t) => *t,
+                    None => continue,
+                },
+                Kind::Numeral(_) => {
+                    if matches!(
+                        self.tys.kind(expected),
+                        Kind::Nat | Kind::Int(_) | Kind::LogicInt
+                    ) {
+                        continue;
+                    }
+                    self.mk(Kind::Nat)
+                }
+                _ => continue,
+            };
+            if found == expected || matches!(self.tys.kind(expected), Kind::Unknown | Kind::Error) {
+                continue;
+            }
+            let (want, got) = (self.show(expected), self.show(found));
+            self.report(Diagnostic::new(
+                codes::MISMATCH,
+                format!("expected `{want}`, found `{got}`"),
+                span,
+                format!("`{}` declares this argument of type `{want}`", data.name),
+            ));
+        }
     }
 }
