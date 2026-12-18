@@ -1,0 +1,49 @@
+// Several Corps in one program, with no rule between them.
+//
+// Spike file, not compiled (see machine.prvb's header).
+//
+// Heap, two arenas and Pages, all alive at once. Nothing in the language
+// relates them; the adequacy theorem (corp.prvb) is what makes this safe:
+// each Corp's steps touch only blocks tagged with it, and each Corp's
+// Shares are about its own blocks only.
+
+use std::heap::{Heap, Init};
+use std::arena::{Arena, Cell};
+use std::pages::Pages;
+
+fn main() -> u32 {
+    // Heap: one u32.
+    let (hp, hb, hu) = Heap::alloc::<u32>().unwrap();
+    let hi = hu.write(20);                                  // Init<u32, hp, 1>
+
+    // Two arenas, distinct Corps: Arena<k1> and Arena<k2>.
+    let (k1, mut a1) = Arena::new(64).unwrap();
+    let (k2, mut a2) = Arena::new(64).unwrap();
+    let (p1, c1) = a1.put::<u32>(1).unwrap();               // Cell<k1, u32, p1>
+    let (p2, c2) = a2.put::<u32>(21).unwrap();              // Cell<k2, u32, p2>
+
+    // a1.get(&c2) does not type-check: c2 is a Share of Arena<k2>, and
+    // Arena<k1>::get takes Cell<k1, ..>. Different keys, different Corps.
+    // Even through raw pointers (`p2.cast()` into a1's code) no Triple for
+    // Arena<k1> can be proved about p2's block: it is tagged Arena<k2>.
+
+    // Halves of a Heap cell for two readers; they agree by the Charter.
+    let (r1, r2) = hi.halve();
+    let x = r1.read() + r2.read();                          // 40
+    let hi = r1.unite(r2);                                  // back to Init<u32, hp, 1>
+
+    let y = a1.get(&c1) + a2.get(&c2);                      // 22
+
+    // Teardown. Every Share must be returned: they are !Discard, so a
+    // forgotten one is a compile error, not a leak report.
+    let (_, hu) = hi.take();
+    Heap::free(hp, hb, hu);
+    a1.drop_all(c1.into_share(), by _);
+    a2.drop_all(c2.into_share(), by _);
+
+    x + y - 30                                              // 32
+}
+
+// After erasure: two malloc calls for the arenas and one for Heap, three
+// stores, five loads, three frees, the bump arithmetic and bounds checks.
+// No Share, Cell, Init or proof exists at run time.

@@ -1,0 +1,242 @@
+// The Corp rules: how a library defines rights over the memory it owns.
+//
+// Spike file, not compiled (see machine.prvb's header).
+//
+// Vocabulary (decided 2026-12-16): a Corp holds Assets (here: the blocks
+// tagged with it) and issues Shares; a Share holds a Stake; the Charter
+// says how Stakes combine and which combinations are valid; `balanced`
+// says when everything issued accounts exactly for what the Corp holds.
+//
+// Corp is an ordinary trait. There is no special kind of function: the
+// obligation sits on the machine operations (machine.prvb), whose `h`
+// parameter is a `triple::<C>` proof. Proving one means opening C's
+// interpretation, which is sealed outside C's module (RFC 0063).
+//
+// Relation to Codex's spike (PR #258, spikes/corp/Corp.lean): `triple` is
+// his `Triple`, `exchange` his `Exchange`, `balanced`/`interpret` his.
+// The one addition is tags: his model has a single Corp reading all of
+// memory; here many Corps coexist and each sees only its own blocks.
+
+use std::logical::{Nat, Prop};
+use std::perm::Charter;
+use std::machine::{Mem, Op, Reply, Effect, exec, BlockId, Block, Life, ThreadId};
+
+// ---------------------------------------------------------------------------
+// Corp identity
+// ---------------------------------------------------------------------------
+
+// A Corp's identity as a logical value. Every block carries one.
+#[derive(Logical, Copy)]
+pub struct Tag { key: Nat }
+
+// The tag of the Corp type C, including its logical arguments, so
+// `Arena<k1>` and `Arena<k2>` have different tags. Injective.
+// GAP(type-to-term): needs Core to reflect a type (with its logical
+// arguments) into a term. Alternative: `trait Corp { logic fn tag() -> Tag; }`
+// with a Core check that no two impls collide.
+#[attr(Lang { item: "corp.tag_of" })]
+pub logic fn tag_of<C: Corp>() -> Tag;
+
+// A fresh key for a new Corp instance (an arena, a pool). Never returned
+// twice in an execution. Same trust as `Deed::create` today.
+#[derive(Logical, Copy)]
+pub struct CorpKey { key: Nat }
+
+#[attr(Erase)]
+pub trusted "Create supplies a key no earlier call returned"
+fn fresh_key() -> CorpKey;
+
+// ---------------------------------------------------------------------------
+// The trait
+// ---------------------------------------------------------------------------
+
+// The part of memory a Corp may read: its own live blocks, nothing else.
+#[derive(Logical)]
+pub struct View { pub blocks: Map<BlockId, Block> }   // GAP(map)
+
+pub open logic fn view_of(m: Mem, t: Tag) -> View { .. }   // live blocks with tag t
+
+pub trait Corp {
+    // What a holder can have. The Charter supplies join / valid / empty
+    // and the five laws (std::perm::Charter, unchanged).
+    type Stake: Charter;
+
+    // What the Corp's own blocks say, in the Corp's terms.
+    type Record;
+    logic fn interpret(v: View) -> Self::Record;
+
+    // When the issued Stakes (everyone's, joined) account exactly for the
+    // record. Exact accounting is allowed to be stricter than `valid`:
+    // half a cell is valid alone but is never the whole issue.
+    logic fn balanced(r: Self::Record, issued: Self::Stake) -> Prop;
+
+    // Law (Codex's `lawful`): balance implies validity.
+    logic fn lawful(r: Self::Record, x: Self::Stake, h: @(Self::balanced(r, x)))
+        -> @(<Self::Stake as Charter>::valid(x));
+
+    // For `recover` (machine.prvb): does this Stake include the byte at
+    // physical address `a`?
+    logic fn covers(x: Self::Stake, a: Nat) -> Prop;
+
+    // With threads: see `Threaded` in atomics.prvb (Codex's `permits` and
+    // `separate`), which makes two compatible holdings unable to issue
+    // conflicting accesses, so no data race can happen.
+}
+
+// ---------------------------------------------------------------------------
+// Shares
+// ---------------------------------------------------------------------------
+
+// A holding of a Stake in C. Zero-sized, sealed (private field), linear.
+// The stake is a logical FIELD, not a type parameter, because writes change
+// it and `&mut` never changes a type (RFC 0080 D9). Typed wrappers such as
+// Heap's `Init<T, p, f>` put identity back in type parameters.
+// One Share can cover any set of cells: the Stake is a map. That is why a
+// Corp needs no "ghost collection" of Shares (open item B7 dissolves).
+#[derive(Phantom, !Discard)]
+pub struct Share<C: Corp> {
+    pub stake: C::Stake,
+    _seal: (),
+}
+
+// What an operation promises: a fact about the reply, and the caller's
+// new Stake. GAP(logic-closure-fields): logic closures as struct fields.
+#[derive(Logical)]
+pub struct Post<C: Corp> {
+    pub ok: |Reply, C::Stake| -> Prop,
+    pub next: |C::Stake, Reply| -> C::Stake,
+}
+
+// ---------------------------------------------------------------------------
+// The two obligations
+// ---------------------------------------------------------------------------
+
+// Triple: for EVERY memory and EVERY outside holding that C's books accept,
+// the operation succeeds, touches only C's blocks, its post holds, and the
+// books still balance with the caller's new Stake and the SAME outside
+// holding. The caller cannot pick a convenient memory; the proof cannot
+// assume anything about other holders except what balance forces.
+pub open logic fn triple<C: Corp>(x: C::Stake, op: Op, post: Post<C>) -> Prop {
+    forall |m: Mem, f: C::Stake, t: ThreadId|                           // whichever thread runs it
+        C::balanced(C::interpret(view_of(m, tag_of::<C>())), Charter::join(x, f)) ==>
+        match exec(m, t, op) {
+            None => false,                                              // never faults
+            Some((r, m2)) =>
+                only_touches(m, m2, tag_of::<C>())                       // other Corps' blocks unchanged
+                && post.ok(r, x)
+                && C::balanced(C::interpret(view_of(m2, tag_of::<C>())),
+                               Charter::join(post.next(x, r), f)),       // same f: nobody else disturbed
+        }
+}
+
+// Every block not tagged t is the same in m and m2 (and no new block is
+// tagged anything but t).
+pub open logic fn only_touches(m: Mem, m2: Mem, t: Tag) -> Prop { .. }
+
+// Triple2: one step that touches blocks of two Corps C and D (a copy
+// from a Heap buffer into an arena cell). For every memory and every
+// outside holding of EACH Corp that its books accept, the step succeeds,
+// touches only C's and D's blocks, the post holds, and both Corps' books
+// still balance with the callers' new Stakes and the SAME outside holdings.
+// The two halves are independent: neither Corp's proof needs to know the
+// other's interpretation beyond what the post states about the bytes moved.
+// (Finding Q1; Nikhil agreed to add it, 2026-12-16.)
+pub open logic fn triple2<C: Corp, D: Corp>(x: C::Stake, y: D::Stake, op: Op, post: Post2<C, D>) -> Prop
+    needs(@(tag_of::<C>() !== tag_of::<D>()))
+{
+    forall |m: Mem, f: C::Stake, g: D::Stake, t: ThreadId|
+        C::balanced(C::interpret(view_of(m, tag_of::<C>())), Charter::join(x, f)) &&
+        D::balanced(D::interpret(view_of(m, tag_of::<D>())), Charter::join(y, g)) ==>
+        match exec(m, t, op) {
+            None => false,
+            Some((r, m2)) =>
+                only_touches2(m, m2, tag_of::<C>(), tag_of::<D>())
+                && post.ok(r, x, y)
+                && C::balanced(C::interpret(view_of(m2, tag_of::<C>())), Charter::join(post.next_c(x, r), f))
+                && D::balanced(D::interpret(view_of(m2, tag_of::<D>())), Charter::join(post.next_d(y, r), g)),
+        }
+}
+
+#[derive(Logical)]
+pub struct Post2<C: Corp, D: Corp> {
+    pub ok: |Reply, C::Stake, D::Stake| -> Prop,
+    pub next_c: |C::Stake, Reply| -> C::Stake,
+    pub next_d: |D::Stake, Reply| -> D::Stake,
+}
+
+pub open logic fn only_touches2(m: Mem, m2: Mem, c: Tag, d: Tag) -> Prop { .. }
+
+// How a copy across Corps is proved in practice: each Corp exports a
+// "readable bytes" lemma (its Share at p promises bytes bs) and a
+// "writable bytes" lemma (its full Share at q may become any bytes, with
+// the new Stake recording them). triple2 for Copy follows from the two,
+// so no Corp ever opens another's interpretation. Part 2 proves this
+// composition once, generically.
+
+// Exchange: a Triple with no memory step. Trade Stakes without touching
+// memory; everyone else's holdings must stay balanced.
+pub open logic fn exchange<C: Corp>(x: C::Stake, y: C::Stake) -> Prop {
+    forall |m: Mem, f: C::Stake|
+        C::balanced(C::interpret(view_of(m, tag_of::<C>())), Charter::join(x, f)) ==>
+        C::balanced(C::interpret(view_of(m, tag_of::<C>())), Charter::join(y, f))
+}
+
+impl<C: Corp> Share<C> {
+    // Trade a Stake for another (Exchange). Erased: no runtime effect.
+    #[attr(Erase)]
+    pub trusted "Exchange preserves every outside holding by its proof"
+    fn trade(self, y: C::Stake, h: @(exchange::<C>(self.stake, y))) -> (t: Share<C>)
+        gives(@(t.stake === y));
+
+    // Splitting and joining need no proof beyond the Charter laws: the
+    // aggregate is unchanged, and balance is a fact about the aggregate.
+    #[attr(Erase)]
+    pub trusted "Split keeps the aggregate"
+    fn split(self, a: C::Stake, b: C::Stake, h: @(self.stake === Charter::join(a, b)))
+        -> (l: Share<C>, r: Share<C>) gives(@(l.stake === a), @(r.stake === b));
+
+    #[attr(Erase)]
+    pub trusted "Join keeps the aggregate"
+    fn join(self, other: Share<C>) -> (s: Share<C>)
+        gives(@(s.stake === Charter::join(self.stake, other.stake)));
+
+    // A holder may always learn that what it holds is valid.
+    #[attr(Erase)]
+    pub trusted "Balance implies validity of every part"
+    fn valid(&self) -> @(Charter::valid(self.stake));
+
+    // Nothing, from nothing.
+    #[attr(Erase)]
+    pub trusted "The empty stake changes no aggregate"
+    fn empty() -> (s: Share<C>) gives(@(s.stake === Charter::empty()));
+
+    // An empty Share may be discarded (Share is !Discard otherwise).
+    #[attr(Erase)]
+    pub trusted "The empty stake changes no aggregate"
+    fn drop_empty(self) needs(@(self.stake === Charter::empty()));
+}
+
+// Why `trade`, `split`, `join`, `valid`, `empty` are trusted: they are the
+// only way Shares come into being or change outside a machine operation,
+// and they are sound by the adequacy theorem below, not by their bodies.
+// Each is erased; together with the machine operations they are the whole
+// trusted surface of this design.
+
+// ---------------------------------------------------------------------------
+// The theorem (proved once, in Lean; Part 2 of the spike)
+// ---------------------------------------------------------------------------
+//
+// Adequacy. Start from a memory where, for every Corp C, the Shares of C
+// that exist are balanced against C's view. If every machine operation in
+// the program is called with a valid `triple` proof and every Share change
+// is one of the five above, then:
+//   1. no step faults;
+//   2. for every Corp, the Shares in existence stay balanced against its view;
+//   3. a step justified by C changes no block outside C's.
+// (3) is what lets several Corps exist side by side with no rule between
+// them. Nothing in the theorem mentions any particular Corp.
+//
+// Ghost-only Corps (lifetimes, lock ranks; Codex's spikes/companies) own no
+// blocks. Their record is constant, and if they need an authority that
+// changes, they put it in the Stake algebra itself (an "auth" Stake the
+// Corp keeps in its own struct, Iris's authoritative RA). No extra rule.

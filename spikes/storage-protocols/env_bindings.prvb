@@ -1,0 +1,220 @@
+// OS bindings by kind: what the trusted layer under std looks like.
+//
+// Spike file, not compiled (see machine.prvb's header).
+//
+// Rust has three layers:
+//   - the `libc` crate: per-target `extern "C"` declarations, C types and
+//     constants, chosen by `cfg`. Every call is `unsafe`; no wrappers.
+//     Layouts are tested against the C headers. std depends on it.
+//   - `std::sys` (sys/pal/unix, windows, wasi, ...; partly split by
+//     feature: sys/fs, sys/net, sys/sync): std's PRIVATE platform layer.
+//     Internal types (FileDesc, Thread, futex Mutex) over the raw calls.
+//   - the public API (std::fs, net, thread, time), thin over sys, plus
+//     `std::os::unix` extension traits (AsRawFd, PermissionsExt).
+//
+// Proverb keeps the shape, with trust only at the bottom:
+//   bindings (this file)  trusted extern declarations, each one TRUST.md
+//                         row, with a contract in the machine/env vocabulary
+//   std::sys              checked Proverb code over the bindings
+//   public std            checked, over std::sys
+// A binding is as thin as the C function. Anything that can be written in
+// Proverb (strlen, memchr, qsort itself) is not bound.
+//
+// The effect vocabulary stays small. Everything below uses only:
+// Birth, Retire, SetAccess (env.prvb), WritesData, ReadsData, Reset,
+// ThreadStart, ThreadJoin (machine.prvb), plus ghost tokens.
+
+use std::machine::{Ptr, Op, Effect, Reply, Addr, ThreadId};
+use std::corp::{Corp, Share, Post, triple, tag_of};
+use std::atomics::{Here, Local, Threaded};
+
+// ---------------------------------------------------------------------------
+// Kind 1. Memory entry: malloc, mmap (env.prvb), and Reset
+// ---------------------------------------------------------------------------
+
+// madvise(MADV_DONTNEED) on a private anonymous mapping: the pages read as
+// zero afterwards. It is a write, so it needs a Stake that permits writing.
+pub extern "C" trusted "madvise DONTNEED on private anonymous pages zeroes them"
+fn madvise_dontneed<C: Corp>(p: Ptr<u8>, n: usize, s: &mut Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Effect(Effect::Reset { at: p.addr, n }), post)),
+) -> (r: i32);
+
+// ---------------------------------------------------------------------------
+// Kind 2. Handles as ghost tokens: file descriptors
+// ---------------------------------------------------------------------------
+//
+// `Open<fd>` is a linear Phantom token: "fd is open, and I own it".
+// close consumes it, so use-after-close and closing twice are proof
+// errors, and so is the fd-reuse bug (closing a number another part of the
+// program has since reopened): the stale holder has no token.
+
+#[derive(Copy)]
+pub struct Fd { pub raw: i32 }
+
+#[derive(Phantom, !Discard)]
+pub struct Open<fd: Fd> { _seal: () }
+
+pub extern "C" trusted "open returns -1 or a descriptor not open before the call"
+fn open(path: &CStr, flags: i32, mode: u32) -> Result<(fd: Fd, o: Open<fd>), Errno>;
+
+pub extern "C" trusted "close ends the descriptor"
+fn close<fd: Fd>(fd: Fd, o: Open<fd>) -> i32;
+
+// dup2 is not bound raw: it silently closes `new`. Bound as
+// `dup2(old, &Open<old>, new, Open<new>) -> Open<new>`, it is fine.
+
+// ---------------------------------------------------------------------------
+// Kind 3. Fills a buffer you pass: read, recv, getrandom, getcwd, readlink
+// ---------------------------------------------------------------------------
+
+// Some prefix of the buffer becomes some data bytes (never pointers, never
+// Uninit), and the return value says how long. The Corp's Triple turns
+// that into, say, a Heap `InitRange` of length r.
+pub extern "C" trusted "read writes at most n data bytes at buf and returns how many, or -1"
+fn read<C: Corp, fd: Fd>(fd: Fd, o: &Open<fd>, buf: Ptr<u8>, n: usize, s: &mut Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Effect(Effect::WritesData { at: buf.addr, n, exact: false }), post)),
+) -> (r: isize)
+    gives(@(r <= n as isize), @(final!(s).stake === post.next(s.stake, count_reply(r))));
+
+// ---------------------------------------------------------------------------
+// Kind 4. Fills a struct you pass: stat, fstat, clock_gettime, getrlimit
+// ---------------------------------------------------------------------------
+
+// Exactly size_of::<Stat>() data bytes. Since `Stat: FromBytes`
+// (layout.prvb), the caller's Uninit<Stat, p> becomes Init<Stat, p> by the
+// Heap's checked retype: no trusted decode needed.
+pub extern "C" trusted "fstat fills the whole struct on success"
+fn fstat<C: Corp, fd: Fd>(fd: Fd, o: &Open<fd>, out: Ptr<Stat>, s: &mut Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Effect(Effect::WritesData { at: out.addr, n: size_of::<Stat>(), exact: true }), post)),
+) -> (r: i32);
+
+// ---------------------------------------------------------------------------
+// Kind 5. Reads a buffer: write, send
+// ---------------------------------------------------------------------------
+
+// The bytes must be data. A struct with padding cannot be written as is
+// (padding is Uninit), which is Rust's rule too; zero it or use IntoBytes.
+pub extern "C" trusted "write reads at most n bytes at buf and changes no memory"
+fn write<C: Corp, fd: Fd>(fd: Fd, o: &Open<fd>, buf: Ptr<u8>, n: usize, s: &Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Effect(Effect::ReadsData { at: buf.addr, n }), post)),
+) -> (r: isize) gives(@(r <= n as isize));
+
+// ---------------------------------------------------------------------------
+// Kind 6. Hands out foreign memory: getenv, strerror, readdir, getaddrinfo
+// ---------------------------------------------------------------------------
+
+// getenv returns a pointer into the environment block that Core set up at
+// process start (a block tagged EnvVars). It stays valid until setenv, so
+// the read Share is borrowed from a token that setenv needs mutably.
+// Rust learned this late (set_var became `unsafe` in the 2024 edition).
+pub extern "C" trusted "getenv returns null or a pointer into the environment block"
+fn getenv<'a>(name: &CStr, env: &'a EnvToken) -> Option<&'a CStr>;
+
+pub extern "C" trusted "setenv may move or free the strings getenv returned"
+fn setenv(name: &CStr, value: &CStr, env: &mut EnvToken) -> i32;
+
+// readdir: the entry lives in the DIR's buffer until the next readdir.
+pub extern "C" trusted "readdir's entry is valid until the next call on the same DIR"
+fn readdir<'a, d: DirKey>(dir: &'a mut Dir<d>) -> Option<&'a Dirent>;
+
+// getaddrinfo allocates with its own allocator: a Birth into a dedicated
+// Corp, which only freeaddrinfo retires.
+pub extern "C" trusted "getaddrinfo returns a list born into AddrInfoCorp"
+fn getaddrinfo(node: &CStr, service: &CStr, hints: &AddrInfo)
+    -> Result<(p: Ptr<AddrInfo>, list: AddrInfoList<p>), i32>;
+
+pub extern "C" trusted "freeaddrinfo retires a list getaddrinfo returned"
+fn freeaddrinfo<p: Ptr<AddrInfo>>(p: Ptr<AddrInfo>, list: AddrInfoList<p>);
+
+// ---------------------------------------------------------------------------
+// Kind 7. Threads: pthread_create / join, futex
+// ---------------------------------------------------------------------------
+
+// The payload P (any Phantom Shares: the closure box's Heap Share and
+// whatever it captured) travels to the new thread's entry along with a
+// fresh Here<t2>. Join returns whatever Phantom Q the entry returned.
+pub extern "C" trusted "pthread_create starts a thread running entry(arg) and gives it the payload"
+fn pthread_create<P: Phantom, Q: Phantom>(
+    entry: for<t2: ThreadId> extern "C" fn(arg: Ptr<u8>, payload: P, here: Here<t2>) -> (Q, Here<t2>),
+    arg: Ptr<u8>, payload: P,
+) -> Result<(t: ThreadId, j: Joinable<t, Q>), i32>;
+
+pub extern "C" trusted "pthread_join waits for t and returns what its entry returned"
+fn pthread_join<t: ThreadId, Q: Phantom>(t: ThreadId, j: Joinable<t, Q>) -> Q;
+
+// futex wait/wake: an atomic read of the word, then sleep; may wake
+// spuriously. Needs only a Stake that permits Atomic on the word.
+pub extern "C" trusted "futex_wait sleeps only while *p == expect; returns at any time after"
+fn futex_wait<C: Threaded>(p: Ptr<u32>, expect: u32, s: &Share<C>, h: @(C::permits(s.stake, p.addr, Atomic)));
+
+pub extern "C" trusted "futex_wake wakes sleepers on p; no memory effect"
+fn futex_wake(p: Ptr<u32>, n: i32);
+
+// ---------------------------------------------------------------------------
+// Kind 8. Thread-local: errno
+// ---------------------------------------------------------------------------
+
+// errno lives in a Local<t> cell born by Core at thread start. Reading it
+// needs the thread's token.
+pub extern "C" trusted "__errno_location returns the calling thread's errno cell"
+fn errno_location<'a, t: ThreadId>(here: &'a Here<t>) -> &'a Cell<Local<t>, i32>;
+
+// ---------------------------------------------------------------------------
+// Kind 9. Process: exit, execve, waitpid, kill, posix_spawn
+// ---------------------------------------------------------------------------
+
+pub extern "C" trusted "exit does not return"
+fn exit(code: i32) -> !;
+
+// execve replaces the program: every Share is moot. It needs no Share and
+// never returns.
+pub extern "C" trusted "execve returns only on failure"
+fn execve(path: &CStr, argv: &CStrArray, envp: &CStrArray) -> i32;
+
+// fork is NOT bound: the child gets a copy of every block but only the
+// calling thread, so Shares held by other threads (locks!) are stranded.
+// posix_spawn covers the common use.
+
+// ---------------------------------------------------------------------------
+// Kind 10. Callbacks: qsort, atexit, signal handlers
+// ---------------------------------------------------------------------------
+
+// qsort calls `cmp` on pairs of elements while it runs, then leaves the
+// array a permutation of the old one. The contract says what `cmp` gets
+// (read access to two elements) and what comes out.
+pub extern "C" trusted "qsort calls cmp only on elements of base and leaves a permutation"
+fn qsort<C: Corp, T: Scalar>(base: Ptr<T>, n: usize, s: &mut Share<C>,
+    cmp: extern "C" fn(a: &T, b: &T) -> i32, ..) gives(@(is_permutation(..)));
+
+// Signal handlers run in the middle of anything. Only one trusted std shim
+// installs them; a handler may only do atomic ops on a static SignalCorp
+// (async-signal-safety as a Stake rule).
+
+// ---------------------------------------------------------------------------
+// Kind 11. Variadic: ioctl, fcntl, syscall
+// ---------------------------------------------------------------------------
+
+// One typed binding per request. The raw variadic is never bound.
+pub extern "C" trusted "ioctl(TIOCGWINSZ) fills a winsize"
+fn ioctl_tiocgwinsz<C: Corp, fd: Fd>(fd: Fd, o: &Open<fd>, out: Ptr<Winsize>, s: &mut Share<C>, post: Post<C>,
+    h: @(triple::<C>(s.stake, Op::Effect(Effect::WritesData { at: out.addr, n: size_of::<Winsize>(), exact: true }), post)),
+) -> (r: i32);
+
+// ---------------------------------------------------------------------------
+// The sys layer: checked code over the bindings
+// ---------------------------------------------------------------------------
+
+// std::sys::unix::fs::File. Holds the token; Drop closes.
+pub struct File { fd: Fd, open: Open<fd> }            // GAP: a field as another field's logical argument
+
+impl Drop for File {
+    fn drop(&mut self) { let _ = close(self.fd, take!(self.open)); }
+}
+
+impl File {
+    // Reads into a Heap buffer: the Heap's Triple for WritesData turns the
+    // UninitRange's first r bytes into an InitRange.
+    pub fn read(&self, buf: UninitRange<p, n>) -> (r: usize, done: InitRange<p, r, 1>, rest: UninitRange<p + r, n - r>) { .. }
+}
+// public std::fs::File wraps sys::File; std::os::unix::AsRawFd gives `fd`
+// (the number only; FromRawFd needs an Open<fd> too).
