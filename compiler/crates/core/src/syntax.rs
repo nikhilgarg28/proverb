@@ -252,23 +252,7 @@ pub enum DeedFamily {
     },
 }
 
-impl DeedFamily {
-    pub(crate) fn parts(&self) -> (&crate::proof_kernel::Term, &[String]) {
-        match self {
-            Self::Closed(predicate) => (predicate, &[]),
-            Self::Captured {
-                predicate,
-                captures,
-            } => (predicate, captures),
-        }
-    }
-
-    pub(crate) fn predicate_mut(&mut self) -> &mut crate::proof_kernel::Term {
-        match self {
-            Self::Closed(predicate) | Self::Captured { predicate, .. } => predicate,
-        }
-    }
-}
+impl DeedFamily {}
 
 pub type DeedProof = DeedFamily;
 
@@ -373,15 +357,6 @@ impl DeedStep {
             _ => None,
         }
     }
-
-    pub(crate) fn exported_proof(&self) -> Option<(&str, &DeedProof)> {
-        match self {
-            Self::ValidateProof(_, name, predicate)
-            | Self::ValidateTwoProof(_, _, _, name, predicate)
-            | Self::ExportProof(name, _, predicate) => Some((name, predicate)),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -476,21 +451,7 @@ pub struct DeedContract {
     pub record_result_indices: Vec<(String, usize)>,
 }
 
-impl DeedContract {
-    pub(crate) fn logical_arity(&self) -> usize {
-        self.domains.len() + self.post_record_domains.len()
-    }
-
-    pub(crate) fn has_record_inputs(&self) -> bool {
-        !self.shared_records.is_empty()
-            || !self.owned_records.is_empty()
-            || !self.mutable_records.is_empty()
-    }
-
-    pub(crate) fn has_record_ports(&self) -> bool {
-        self.has_record_inputs() || !self.record_gives.is_empty()
-    }
-}
+impl DeedContract {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Stmt {
@@ -720,24 +681,6 @@ impl FnDecl {
                 .typed_postcondition
                 .as_ref()
                 .is_some_and(|p| p.requirement.is_some())
-    }
-
-    pub(crate) fn check_trust(&self) -> Result<(), String> {
-        if let Some(reason) = &self.trusted {
-            if reason.trim().is_empty() || self.body.is_some() || self.typed_postcondition.is_some()
-            {
-                return Err(format!(
-                    "{}: a trusted declaration needs a reason and no checked body",
-                    self.name
-                ));
-            }
-        } else if self.body.is_none() && self.linkage == Linkage::Internal {
-            return Err(format!(
-                "{}: a function with no body must be marked trusted",
-                self.name
-            ));
-        }
-        Ok(())
     }
 }
 

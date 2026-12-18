@@ -1,8 +1,8 @@
 # Erased core
 
-`Checked::new` checks serialized core before preparing its runtime
-declarations. `erase` then processes each function independently, in parallel.
-No source tree, proof term, permission, lifetime key or C construct occurs in
+`chapter13::Checked13` checks chapter 13 Core before its runtime
+declarations are prepared. `chapter13::erase` then lowers each function
+independently, in parallel. No source tree, proof term, permission, lifetime key or C construct occurs in
 the output. Types and declarations have program-wide dense identifiers;
 locals and loop labels have per-function identifiers.
 Structured statements live in a per-function array, with child IDs instead

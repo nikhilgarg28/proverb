@@ -73,9 +73,6 @@ pub struct Name(pub(crate) u32);
 
 const FRESH: u32 = 1 << 31;
 
-/// No name, in a table indexed by name.
-pub(crate) const NONE: u32 = u32::MAX;
-
 impl Name {
     /// The checker's `n`th name of its own, `$n`. `None` when they run out.
     pub fn fresh(n: u32) -> Option<Name> {
@@ -257,53 +254,10 @@ known! {
 
 }
 
-impl Name {
-    /// Explicit width/sign encoding of a finite integer primitive.
-    pub fn integer_op(self) -> Option<(Name, u32, bool)> {
-        let i = self.0.checked_sub(31)?;
-        if i >= 100 {
-            return None;
-        }
-        let base = [ADD, SUB, MUL, DIV, MOD, SHL32, SHR32, BAND, BOR, BXOR][(i % 10) as usize];
-        if i >= 80 {
-            Some((base, 128, i >= 90))
-        } else {
-            Some((base, [8, 16, 32, 64][((i / 10) % 4) as usize], i >= 40))
-        }
-    }
-}
-
-/// Decode only canonical finite-integer primitive names.
-pub fn integer_op(name: &str) -> Option<(&str, u32, bool)> {
-    let (op, ty) = name.split_once('_')?;
-    if ![
-        "add", "sub", "mul", "div", "mod", "shl", "shr", "band", "bor", "bxor",
-    ]
-    .contains(&op)
-    {
-        return None;
-    }
-    let signed = ty.starts_with('i');
-    if !signed && !ty.starts_with('u') {
-        return None;
-    }
-    let bits = match &ty[1..] {
-        "8" => 8,
-        "16" => 16,
-        "32" => 32,
-        "64" => 64,
-        "128" => 128,
-        _ => return None,
-    };
-    Some((op, bits, signed))
-}
-
 /// The names of a program's declarations.
 pub struct Names<'p> {
     map: FxMap<Cow<'p, str>, u32>,
     text: Vec<Cow<'p, str>>,
-    /// where a name made of two pieces is put together
-    scratch: String,
 }
 
 impl<'p> Default for Names<'p> {
@@ -311,7 +265,6 @@ impl<'p> Default for Names<'p> {
         let mut names = Names {
             map: FxMap::default(),
             text: Vec::new(),
-            scratch: String::new(),
         };
         for (i, k) in KNOWN.iter().enumerate() {
             let n = names.intern(k);
@@ -329,24 +282,6 @@ impl<'p> Names<'p> {
     /// A name the program does not spell in one piece, such as `final x`.
     pub fn intern_owned(&mut self, s: String) -> Name {
         self.intern_cow(Cow::Owned(s))
-    }
-
-    /// The name `prefix` followed by `s`, such as `final x`; a string is
-    /// made only for a name not seen before.
-    pub fn intern_joined(&mut self, prefix: &str, s: &str) -> Name {
-        let mut joined = std::mem::take(&mut self.scratch);
-        joined.clear();
-        joined.push_str(prefix);
-        joined.push_str(s);
-        let n = match fresh_form(&joined) {
-            Some(n) => Name(FRESH | n),
-            None => match self.map.get(joined.as_str()) {
-                Some(&i) => Name(i),
-                None => self.intern_cow(Cow::Owned(joined.clone())),
-            },
-        };
-        self.scratch = joined;
-        n
     }
 
     /// Room for `n` more names.

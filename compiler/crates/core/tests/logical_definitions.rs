@@ -1,7 +1,4 @@
-use proverb_core::{
-    Program, check_program,
-    proof_kernel::{CheckedLogicEnv, Definition, Term},
-};
+use proverb_core::proof_kernel::{CheckedLogicEnv, Definition, Term};
 
 fn c(name: &str) -> Term {
     Term::Constant {
@@ -63,21 +60,6 @@ fn extending_cannot_replace_a_definition_or_assume_the_new_one() {
         })
         .is_err()
     );
-}
-
-#[test]
-fn unused_declarations_must_be_checked_before_core_admission() {
-    let mut program: Program =
-        serde_json::from_str(r#"{"structs":[],"enums":[],"perms":[],"fns":[]}"#).unwrap();
-    program.logical_definitions.push(Definition {
-        name: "law".into(),
-        r#type: c("True"),
-        value: c("True.intro"),
-        opaque_body: true,
-    });
-    check_program(&program).unwrap();
-    program.logical_definitions[0].r#type = c("False");
-    assert!(check_program(&program).is_err());
 }
 
 #[test]

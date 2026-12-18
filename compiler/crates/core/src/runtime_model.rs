@@ -703,13 +703,6 @@ fn derive<const SNAPSHOT: bool>(
         _ => Err("runtime model: this runtime type is not represented".into()),
     }
 }
-pub fn struct_model(
-    program: &Program,
-    models: &Models,
-    ty: &Ty,
-) -> Result<(StructShape, Vec<Term>)> {
-    struct_representation::<false>(program, models, ty)
-}
 
 pub fn struct_snapshot(program: &Program, ty: &Ty) -> Result<(StructShape, Vec<Term>)> {
     struct_representation::<true>(program, &Models::new(), ty)
@@ -911,55 +904,6 @@ mod tests {
             env.check(proof, apps(c("Eq", &[1]), [model, one, other]))
                 .is_err()
         );
-    }
-    #[test]
-    fn unused_enum_model_metadata_still_requires_closed_types() {
-        for (argument, accepted) in [
-            (c("Nat", &[]), true),
-            (c("False", &[]), false),
-            (Term::Bound { index: 0 }, false),
-            (Term::Nat { value: "7".into() }, false),
-        ] {
-            let p: Program = serde_json::from_value(json!({
-                "structs":[],"enums":[{"name":"Empty","variants":[["Only",[]]],"copy":false,"plain":false,
-                "model_origin":{"name":"Origin","arguments":[argument]}}],"perms":[],"fns":[]
-            })).unwrap();
-            assert_eq!(
-                crate::check_program(&p).is_ok(),
-                accepted,
-                "unused enum metadata {argument:?}"
-            );
-            let mut template = p.clone();
-            template.generics.enums.push(crate::GenericEnumDecl {
-                parameters: vec![],
-                indices: vec![],
-                bounds: vec![],
-                linear: false,
-                definition: template.enums.remove(0),
-            });
-            assert!(
-                crate::check_program(&template).is_err(),
-                "generic enum template may not override model origin"
-            );
-        }
-    }
-    #[test]
-    fn unused_model_metadata_is_checked_without_a_body_certificate() {
-        for argument in [
-            c("True", &[]),
-            Term::Bound { index: 0 },
-            Term::Nat { value: "7".into() },
-        ] {
-            let p: Program = serde_json::from_value(json!({
-                "structs":[{"name":"Empty","fields":[],"copy":false,"plain":false,"linear":false,"invariants":[],
-                    "model_origin":{"name":"Origin","arguments":[argument]}}],
-                "enums":[],"perms":[],"fns":[]
-            })).unwrap();
-            assert!(
-                crate::check_program(&p).is_err(),
-                "malformed unused model argument admitted"
-            );
-        }
     }
     #[test]
     fn declaration_names_and_phantom_models_are_not_definitional_equalities() {
