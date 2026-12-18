@@ -2239,9 +2239,12 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
         | throwE (unsupported "a struct value missing a runtime field")
       if let some o ← operand P o then ops := ops ++ [o]
     let rt ← liftE (rty P ty)
+    -- a Phantom struct has no runtime value (`erase.phantom`)
+    if !rt.isRuntime then return none
     pure (some (.struct rt.show ops))
   | .variant ty v fields _ => do
     let ty ← liftM (closeTy P ty)
+    if !(← liftE (rty P ty)).isRuntime then return none
     let vs ← liftE (enumVariants P ty)
     let some vi := vs.findIdx? (·.1 == v)
       | throwE (unsupported "a variant its enum does not declare")
