@@ -837,7 +837,7 @@ partial def header (indices : Bool) : P Bool := do
     tupleFields
     tuple := true
   else if indices && (← at_ "LParen") then
-    -- `struct Name(index: T) { .. }`: a permission, now declared with `perm`
+    -- `struct Name(index: T) { .. }`: indices go among the generic parameters
     if keyword.kind == "Struct" then fail OLD_SPELLING keyword.start
     params "RParen"
   if ← at_ "Colon" then
@@ -943,6 +943,8 @@ partial def constant : P String := do
 record `perm K(..) { fields }`, which is a `StructItem`. -/
 partial def proposition : P String := do
   let kind := if ← at_ "Prop" then "PropItem" else "PermItem"
+  -- `perm` declarations are gone (RFC 0080 D12): the old form is one error
+  if kind == "PermItem" then fail OLD_SPELLING (← tok 0).start
   if kind == "PermItem" then
     if ← atPermRecord then
       let w ← openN
