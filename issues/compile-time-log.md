@@ -581,3 +581,15 @@ and the same scheduling counts per edit. A run concurrent with the type
 suite gave 116.54 and 146.29 ms. No consistent latency improvement
 established. The cold small Core count was 655,991,868 instructions,
 previously 655,994,759. Cold checking does not exercise this path.
+
+### M4-07 · Typed cache addresses
+
+Repeat M3-08 after adding the ordered keys to each dependency digest.
+All 194 reports matched, including the four cold launches. Each warm
+edit produced one fresh caller on the typing worker for each target.
+For 75 edits at three functions, median first report took 41.95 ms AOT
+and 42.69 ms Jitter. For 20 edits at 1,000 functions, the medians were
+74.06 and 71.39 ms. Median combined typecheck time across the two
+targets grew from 4.22 to 27.37 ms across the two workloads. This
+includes typed export and worker elaboration. The cold small Core
+benchmark measured 655,820,330 instructions, previously 655,991,868.

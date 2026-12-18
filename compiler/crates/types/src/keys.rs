@@ -57,6 +57,43 @@ fn hash(value: &impl Serialize) -> Revision {
     *blake3::hash(&bytes).as_bytes()
 }
 
+/// The directory can name several historical read sets for one source.
+/// Different questions can have identical answers (e.g. two empty impl
+/// sets). Bind both to the payload address, even on a partial cache miss.
+fn list_revision(
+    keys: &[Key],
+    mut answer: impl FnMut(&Key) -> Option<Revision>,
+) -> Option<Revision> {
+    let mut hash = Hasher::new();
+    hash.update(b"typed dependencies v2");
+    // Postcard enum tag (at most five bytes) and at most one identity.
+    // If a future variant outgrows this buffer, skip caching it.
+    let mut bytes = [0; 5 + size_of::<Identity>()];
+    for key in keys {
+        hash.update(postcard::to_slice(key, &mut bytes).ok()?);
+        hash.update(&answer(key)?);
+    }
+    Some(*hash.finalize().as_bytes())
+}
+
+#[test]
+fn empty_lookups_cannot_supply_each_others_payloads() {
+    let a = Key::ImplsOf([1; 32]);
+    let b = Key::ImplsOf([2; 32]);
+    let c = Key::ImplsOfTrait([1; 32]);
+    let content = [9; 32];
+    let address = |key, value| {
+        crate::replay::entry_at(
+            content,
+            list_revision(&[key], |_| Some([value; 32])).unwrap(),
+        )
+    };
+    assert_ne!(address(a, 0), address(b, 0));
+    assert_ne!(address(a, 0), address(c, 0));
+    assert_ne!(address(a, 0), address(a, 1));
+    assert_eq!(list_revision(&[a], |_| None), None);
+}
+
 impl<'a> Current<'a> {
     pub(crate) fn new(
         resolved: &'a Resolved,
@@ -234,11 +271,7 @@ impl<'a> Current<'a> {
     /// The revision of a list of keys: none if any key's declaration is
     /// gone.
     pub fn list(&self, keys: &[Key]) -> Option<Revision> {
-        let mut hash = Hasher::new();
-        for key in keys {
-            hash.update(&self.revision(key)?);
-        }
-        Some(*hash.finalize().as_bytes())
+        list_revision(keys, |key| self.revision(key))
     }
 
     pub fn revision(&self, key: &Key) -> Option<Revision> {

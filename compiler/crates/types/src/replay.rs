@@ -80,7 +80,6 @@ impl BodyInputs {
         let (Some(a), Some(b)) = (self.0.upgrade(), other.0.upgrade()) else {
             return false;
         };
-        // list() hashes the answers in order. Compare the questions too.
         a.slot == b.slot && a.archive == b.archive && a.revision == b.revision && a.keys == b.keys
     }
 }

@@ -285,6 +285,13 @@ Keep LMDB locking enabled. Never replace, truncate or edit its files while
 the environment is open. A missing setting keeps compiler file caches and
 uses in-memory storage for Jitter. A failed cache open emits a warning.
 
+For typed bodies and module signatures, a source revision can have several
+recorded dependency lists. The type checker consults those lists
+for current answers. Each payload address includes the ordered queries
+and their answers. Equal answers to different queries, including empty
+implementation sets, cannot substitute for each other. Old payloads keyed
+only by answers miss automatically. No directory cleanup is needed.
+
 Package checks with the shared store can reuse cancellation plans for
 `by linear` and the automatic linear arithmetic fallback at a proof hole.
 The fallback includes required conjuncts, instantiated let bodies and
