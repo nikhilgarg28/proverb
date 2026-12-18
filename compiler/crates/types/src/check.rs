@@ -1688,6 +1688,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a proposition is outside a proof type's identity: the kernel
             // decides whether two are the same
             (Kind::Proof, Kind::Proof) => true,
+            // so is a logical argument that is no name: Core compares it
+            // with the other argument when it checks the program
+            (Kind::ArgTerm(_), _) | (_, Kind::ArgTerm(_)) => true,
             (Kind::Arrow(x, y), Kind::Arrow(z, w)) => self.unify(x, z) && self.unify(y, w),
             (Kind::Adt(i, x), Kind::Adt(j, y)) if i == j => self.unify_lists(x, y),
             (Kind::Std(s, x), Kind::Std(t, y)) if s == t => self.unify_lists(x, y),
@@ -1823,6 +1826,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::ValueParam(_) => "a parameter".into(),
             Kind::FieldParam(_) => "a field".into(),
             Kind::ResultParam(_) => "a result".into(),
+            Kind::ArgTerm(n) => {
+                let text = self.cx.reader.text(self.file);
+                self.cx.reader.node(self.file, n).text(text).to_string()
+            }
             Kind::Never => "!".to_string(),
             Kind::Var(i) => match self.vars[i as usize].kind {
                 VarKind::Int => "{integer}".to_string(),
@@ -7836,7 +7843,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 return self.mk(Kind::LocalTerm(decl));
             }
         }
-        self.fresh(VarKind::Any)
+        self.mk(Kind::ArgTerm(arg.index()))
     }
 
     /// What each field of `adt` stands for where a field type writes it
@@ -9315,6 +9322,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::ValueParam(_)
             | Kind::FieldParam(_)
             | Kind::ResultParam(_)
+            | Kind::ArgTerm(_)
             | Kind::LocalTerm(_) => false,
             Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
             // function pointers are not compared (`fn.pointer.limits`)
