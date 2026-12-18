@@ -972,7 +972,10 @@ partial def itype : RTy → RM (Option IType)
     let name := t.show
     if !((← get).structs.any (·.1 == name)) then
       modify fun r => { r with structs := r.structs ++ [(name, [])] }
-      let fields := payload :: groups.flatMap fun g => bytePtr :: g.map (fun i => .ptr (.table i))
+      -- a Phantom payload has no field (`erase.phantom`): the package is
+      -- its witnesses alone
+      let fields := (if payload.isRuntime then [payload] else []) ++
+        groups.flatMap fun g => bytePtr :: g.map (fun i => .ptr (.table i))
       let mut out := []
       for (e, i) in fields.zipIdx do
         out := out ++ [(toString i, ← needed (← itype e))]
@@ -1541,6 +1544,8 @@ partial def place : Place KTm KTy → LM PlaceL
     pure (.payload path v vs[v]!.2)
   | .anyPayload p => do
     let .whole path (.any _ _ body) ← place p | throwE (unsupported "a trait value")
+    -- a Phantom payload has no field (`erase.phantom`)
+    if !(rty P body).toOption.any RTy.isRuntime then return .erased body
     pure (.whole (path.then (.field 0)) body)
 
 partial def field (path : Path) (t : Kernel.Ty) (f : String) : LM PlaceL := do
@@ -2284,9 +2289,13 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
   | .anyMk _ ws _ o =>
     if t.isLogical then return none
     let rt ← liftE (rty P t)
-    let .package _ groups := rt | throwE (unsupported "a trait value")
-    let some payload ← operand P o | throwE (unsupported "a trait value")
-    let mut fields := [payload]
+    let .package payloadTy groups := rt | throwE (unsupported "a trait value")
+    -- a Phantom payload has no field (`erase.phantom`): the package is its
+    -- witnesses alone
+    let mut fields := []
+    if payloadTy.isRuntime then
+      let some payload ← operand P o | throwE (unsupported "a trait value")
+      fields := [payload]
     for (w, group) in ws.zip groups do
       let u ← liftM (closeTy P w)
       let recPtr ← match u with
@@ -2712,13 +2721,15 @@ partial def step : Stmt KTm KTy → LM Unit
   -- continuation may still contain ordinary computations.
   | .openAny p ty types _ body => do
     if ty.isLogical then return ← next body
-    let .whole path (.any bs _ _) ← place P p | throwE (unsupported "a trait value")
+    let .whole path t@(.any bs _ _) ← place P p | throwE (unsupported "a trait value")
+    let .package payload _ ← liftE (rty P t) | throwE (unsupported "a trait value")
     let groups ← liftE (packageGroups P bs)
     let load := fun (i : Nat) (rt : RTy) => do
       let dst ← liftM (temp rt)
       emit (.assign ⟨dst, []⟩ (.use (.read (path.then (.field i)).ir)))
       pure dst
-    let mut offset := 1
+    -- the witnesses follow the payload, which a Phantom one lacks
+    let mut offset := if payload.isRuntime then 1 else 0
     for (name, group) in types.zip groups do
       let record ← load offset bytePtr
       offset := offset + 1
