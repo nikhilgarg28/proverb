@@ -923,12 +923,11 @@ impl P<'_> {
                     let span = keyword.span();
                     Diagnostic::new(
                         codes::OLD_SPELLING,
-                        "a record with indices is a permission, declared with `perm`",
+                        "a struct's indices are written among its generic parameters",
                         span,
                         "not written so",
                     )
-                    .fix("write `perm`".to_string(), span, "perm")
-                    .note("a `perm` is always `Logical`, so `#[derive(Logical)]` is not written on it")
+                    .help("write `struct Name<index: T> { .. }`")
                 });
             }
             self.params(RParen);
@@ -1194,6 +1193,23 @@ impl P<'_> {
     /// logical struct with indices, and a `StructItem` in the tree.
     fn proposition(&mut self) -> Kind {
         let kind = if self.at(Prop) { PropItem } else { PermItem };
+        if kind == PermItem {
+            // `perm` declarations are gone (RFC 0080 D12); the old form is
+            // still parsed, for one error
+            self.report(|p| {
+                let span = p.tok(0).span();
+                Diagnostic::new(
+                    codes::OLD_SPELLING,
+                    "a permission is a struct, not a `perm` declaration",
+                    span,
+                    "not written so",
+                )
+                .help(
+                    "declare `#[derive(Phantom)] struct Name<..> { _seal: () }`, with its indices \
+                     among its generic parameters and a private field to seal it",
+                )
+            });
+        }
         if kind == PermItem && self.at_perm_record() {
             // The word is a node of its own, so that the name is the
             // declaration's first identifier, as it is in a struct.
