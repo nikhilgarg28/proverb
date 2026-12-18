@@ -1,0 +1,28 @@
+cold -> 41 | IR miss 18.746988ms, JIT new 126.958µs, run incl. lazy compile 1.207594ms
+  runtime core bodies reused=0 checked=4
+  ready=0 lazy misses=2 compiled=["main", "choose", "double"] | 3 new stubs 826.948µs, lowering 47.889µs, native+finalize 293.176µs
+repeat -> 41 | IR hit 282ns, JIT reuse 292ns, run incl. lazy compile 467ns
+  ready=3 lazy misses=0 compiled=[] | 0 new stubs 0ns, lowering 0ns, native+finalize 0ns
+edit -> 61 | IR miss 8.747187ms, JIT reuse 825ns, run incl. lazy compile 228.804µs
+  runtime core bodies reused=3 checked=1
+  ready=2 lazy misses=1 compiled=["double"] | 0 new stubs 0ns, lowering 35.094µs, native+finalize 181.966µs
+revert -> 41 | IR hit 638ns, JIT reuse 619ns, run incl. lazy compile 1.226µs
+  ready=3 lazy misses=0 compiled=[] | 0 new stubs 0ns, lowering 0ns, native+finalize 0ns
+Four functions, three executed
+Edit compiled ["double"]. Runtime core (reused, checked) (3, 1)
+31 sessions after 3 warmups. Times in us. 'run' includes lowering, stubs, codegen, slot lookup and execution.
+case        front     setup       run     total   p95 tot     lower    native
+cold      6435.619    40.061   752.385  7422.637 21558.910    39.806   291.218
+repeat       0.384     0.247     0.222     1.005     1.543     0.000     0.000
+edit      6144.515     0.702   197.846  6343.376 13288.406    30.175   156.240
+revert       0.337     0.597     1.294     2.396     2.813     0.000     0.000
+Edit frontend medians (us) parse+resolve=1377.37 types=4240.15 elab=271.30 checks=134.15 erase+prepare+keys=33.83
+100 functions, all executed
+Edit compiled ["f99"]. Runtime core (reused, checked) (99, 1)
+31 sessions after 3 warmups. Times in us. 'run' includes lowering, stubs, codegen, slot lookup and execution.
+case        front     setup       run     total   p95 tot     lower    native
+cold     13467.179    45.290 25336.746 39644.358 57832.153  1404.120 11057.355
+repeat       1.736     0.347     6.470     8.699    12.870     0.000     0.000
+edit     13254.650     4.279   279.352 13565.984 22719.967    24.872   164.831
+revert       1.575     3.286    27.744    32.685  1092.278     0.000     0.000
+Edit frontend medians (us) parse+resolve=2102.25 types=7096.09 elab=1393.21 checks=1325.62 erase+prepare+keys=312.90

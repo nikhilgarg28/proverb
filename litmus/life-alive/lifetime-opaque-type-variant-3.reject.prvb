@@ -1,0 +1,4 @@
+//~ question: Is the standard lifetime an opaque logical value type (a program with `inspect`)?
+//~ spec: life.types, types.logical.opaque
+
+logic fn inspect(k: Lifetime) -> () { k.asset } //~ error[P0200]: expected `()`, found `Asset<State>`

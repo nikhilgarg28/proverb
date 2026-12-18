@@ -103,7 +103,7 @@ fn measure_all(store: &impl Store, generics: &[Generic], ts: &[Ty]) -> Measure {
 }
 
 /// Whether a type names an associated type.
-fn names_associated(store: &impl Store, t: Ty) -> bool {
+pub(crate) fn names_associated(store: &impl Store, t: Ty) -> bool {
     let list = |l| (0..store.len(l)).any(|i| names_associated(store, store.at(l, i)));
     match store.kind(t) {
         Kind::Associated(..) => true,
@@ -150,7 +150,7 @@ fn below(
 }
 
 /// The span of an implementation's header, from `impl` to its body.
-fn header(reader: &Reader<'_>, file: FileId, node: u32) -> Span {
+pub(super) fn header(reader: &Reader<'_>, file: FileId, node: u32) -> Span {
     let decl = reader.node(file, node);
     let span = decl.span();
     match decl.child(K::ItemList) {
@@ -194,6 +194,241 @@ fn params(store: &impl Store, generics: &[Generic], ts: &[Ty]) -> Vec<usize> {
     (0..m.occurs.len()).filter(|&i| m.occurs(i) > 0).collect()
 }
 
+/// A conservative proof by construction for a relation's laws, the same
+/// for a written relation and a derived one. Equality pulled back along
+/// the same projection on each operand is reflexive. Intersections
+/// preserve symmetry, transitivity and reflexivity. A component compared
+/// with its own `==` keeps symmetry and transitivity, and is reflexive
+/// when the component's relation is an equivalence.
+#[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq)]
+enum Law {
+    Partial,
+    Reflexive,
+}
+
+/// A component an atom compares with its own `==`.
+#[derive(Clone, PartialEq, Eq)]
+enum Part {
+    Field(String),
+    /// the variant, by name, and the payload position
+    Payload(String, usize),
+}
+
+/// The laws a relation's body establishes by its form, and the
+/// components whose `==` must be reflexive for the reflexive law.
+struct Shape {
+    law: Law,
+    parts: Vec<Part>,
+}
+
+impl Shape {
+    fn and(mut self, other: Shape) -> Shape {
+        self.law = self.law.min(other.law);
+        for p in other.parts {
+            if !self.parts.contains(&p) {
+                self.parts.push(p);
+            }
+        }
+        self
+    }
+
+    fn just(law: Law) -> Shape {
+        Shape { law, parts: vec![] }
+    }
+}
+
+/// The operands of the relation, and inside a match on both, the payloads
+/// of the variant the arm is for.
+struct Sides<'s> {
+    text: &'s str,
+    a: &'s str,
+    b: &'s str,
+    payload: Option<(&'s str, Vec<&'s str>, Vec<&'s str>)>,
+}
+
+fn relation_shape(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig) -> Option<Shape> {
+    let f = &sigs.fns[imp.methods.first()?.0 as usize];
+    let [a, b] = f.params.as_slice() else {
+        return None;
+    };
+    let file = reader.resolved().world.file(f.file);
+    let block = file.parsed.tree.node(f.node).child(K::Block)?;
+    let mut stmts = block.children().filter(|n| !n.is_token());
+    let stmt = stmts.next()?;
+    if stmts.next().is_some() || stmt.kind() != K::ExprStmt {
+        return None;
+    }
+    let sides = Sides {
+        text: &file.text,
+        a: &a.name,
+        b: &b.name,
+        payload: None,
+    };
+    classify(stmt.children().find(|n| !n.is_token())?, &sides)
+}
+
+fn operands(expr: proverb_syntax::Node<'_>) -> Vec<proverb_syntax::Node<'_>> {
+    expr.children().filter(|n| !n.is_token()).collect()
+}
+
+fn classify<'t>(expr: proverb_syntax::Node<'t>, sides: &Sides<'t>) -> Option<Shape> {
+    let text = sides.text;
+    match expr.kind() {
+        K::Lit => {
+            return match expr.text(text) {
+                "true" => Some(Shape::just(Law::Reflexive)),
+                "false" => Some(Shape::just(Law::Partial)),
+                _ => None,
+            };
+        }
+        K::MatchExpr => return classify_match(expr, sides),
+        K::BinExpr => {}
+        _ => return None,
+    }
+    let [l, r] = operands(expr)[..] else {
+        return None;
+    };
+    if expr.children().filter(|c| c.kind() == K::Amp).count() == 2 {
+        return Some(classify(l, sides)?.and(classify(r, sides)?));
+    }
+    let same = expr.child(K::EqEqEq).is_some();
+    if !same && expr.child(K::EqEq).is_none() {
+        return None;
+    }
+    if l.kind() == K::Lit && r.kind() == K::Lit {
+        return Some(Shape::just(if same && l.text(text) == r.text(text) {
+            Law::Reflexive
+        } else {
+            Law::Partial
+        }));
+    }
+    let pair = |x: &str, y: &str, a: &str, b: &str| (x == a && y == b) || (x == b && y == a);
+    let compared = |part: Part| Shape {
+        law: Law::Reflexive,
+        parts: if same { vec![] } else { vec![part] },
+    };
+    if same && pair(l.text(text), r.text(text), sides.a, sides.b) {
+        return Some(Shape::just(Law::Reflexive));
+    }
+    if l.kind() == K::FieldExpr && r.kind() == K::FieldExpr {
+        fn key<'t>(n: proverb_syntax::Node<'t>, text: &'t str) -> Option<&'t str> {
+            n.children()
+                .filter(|c| matches!(c.kind(), K::Ident | K::Int))
+                .last()
+                .map(|c| c.text(text))
+        }
+        let (lb, rb) = (l.child(K::PathExpr)?, r.child(K::PathExpr)?);
+        let field = key(l, text)?;
+        if pair(lb.text(text), rb.text(text), sides.a, sides.b) && Some(field) == key(r, text) {
+            return Some(compared(Part::Field(field.to_owned())));
+        }
+        return None;
+    }
+    if let Some((variant, xs, ys)) = &sides.payload
+        && l.kind() == K::PathExpr
+        && r.kind() == K::PathExpr
+    {
+        let (x, y) = (l.text(text), r.text(text));
+        let i = xs.iter().position(|n| *n == x || *n == y)?;
+        if pair(x, y, xs[i], ys.get(i)?) {
+            return Some(compared(Part::Payload((*variant).to_owned(), i)));
+        }
+    }
+    None
+}
+
+/// A variant pattern whose payloads are all bound by distinct plain names:
+/// its path as written, its variant's name, and the names.
+fn variant_pattern<'t>(
+    pat: proverb_syntax::Node<'t>,
+    text: &'t str,
+) -> Option<(&'t str, &'t str, Vec<&'t str>)> {
+    if !matches!(pat.kind(), K::TupleStructPat | K::PathPat) {
+        return None;
+    }
+    let path: Vec<_> = pat
+        .children()
+        .take_while(|c| c.kind() != K::LParen)
+        .collect();
+    let (first, last) = (path.first()?, path.last()?);
+    if last.kind() != K::Ident {
+        return None;
+    }
+    let mut names = Vec::new();
+    for c in pat.children().skip(path.len()) {
+        match c.kind() {
+            K::IdentPat
+                if c.children().filter(|n| !n.is_token()).count() == 0
+                    && c.children().count() == 1 =>
+            {
+                let name = c.text(text);
+                if names.contains(&name) {
+                    return None;
+                }
+                names.push(name);
+            }
+            K::LParen | K::RParen | K::Comma => {}
+            _ => return None,
+        }
+    }
+    let written = &text[first.span().start as usize..last.span().end as usize];
+    Some((written, last.text(text), names))
+}
+
+/// `match a { V(x..) => match b { V(y..) => body, _ => false }, .. }`:
+/// both operands in the same variant compare their payloads in `body`,
+/// different variants are unrelated.
+fn classify_match<'t>(expr: proverb_syntax::Node<'t>, sides: &Sides<'t>) -> Option<Shape> {
+    let text = sides.text;
+    type Arm<'t> = (proverb_syntax::Node<'t>, proverb_syntax::Node<'t>);
+    fn scrutinee(m: proverb_syntax::Node<'_>) -> Option<proverb_syntax::Node<'_>> {
+        m.children()
+            .find(|n| !n.is_token() && n.kind() != K::MatchArm)
+    }
+    fn arms(m: proverb_syntax::Node<'_>) -> Option<Vec<Arm<'_>>> {
+        m.children()
+            .filter(|n| n.kind() == K::MatchArm)
+            .map(|arm| match operands(arm)[..] {
+                [pat, body] => Some((pat, body)),
+                _ => None,
+            })
+            .collect()
+    }
+    if sides.payload.is_some() || scrutinee(expr)?.text(text) != sides.a {
+        return None;
+    }
+    let mut shape = Shape::just(Law::Reflexive);
+    for (pat, body) in arms(expr)? {
+        let (path, variant, xs) = variant_pattern(pat, text)?;
+        if body.kind() != K::MatchExpr || scrutinee(body)?.text(text) != sides.b {
+            return None;
+        }
+        let inner = arms(body)?;
+        let (same, rest) = inner.split_first()?;
+        let (inner_path, _, ys) = variant_pattern(same.0, text)?;
+        if inner_path != path
+            || ys.len() != xs.len()
+            || xs.iter().chain(&ys).any(|n| *n == sides.a || *n == sides.b)
+            || ys.iter().any(|y| xs.contains(y))
+        {
+            return None;
+        }
+        match rest {
+            [] => {}
+            [(wild, other)] if wild.kind() == K::WildPat && other.text(text) == "false" => {}
+            _ => return None,
+        }
+        let inside = Sides {
+            text,
+            a: sides.a,
+            b: sides.b,
+            payload: Some((variant, xs, ys)),
+        };
+        shape = shape.and(classify(same.1, &inside)?);
+    }
+    Some(shape)
+}
+
 /// What the form checks of RFC 0044 found, once per package.
 pub(crate) struct Founded {
     pub(crate) diags: Vec<(FileId, Diagnostic)>,
@@ -221,7 +456,19 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
             .collect();
         let shown_head = show(reader, sigs, &imp.generics, imp.self_ty);
         let at = header(reader, imp.file, imp.node);
-        if head.iter().any(|t| names_associated(store, *t)) {
+        // The structural model of S<P..> is a nominal logical type
+        // indexed by P.. (RFC 0044 T6). Only its representation here
+        // uses a projection. A replacement model is a real projection.
+        let structural = reader.resolved().world.is_model_relation(*interface)
+            && matches!(store.kind(imp.self_ty), Kind::Associated(tr, _, args)
+            if Some(tr) == sigs.model_trait && store.len(args) == 1
+            && matches!(store.kind(store.at(args, 0)), Kind::Adt(id, _)
+                if sigs.adts.get(&id).is_some_and(|a| !a.logical))
+            && !crate::projection::replaced_model(sigs, store, store.at(args, 0))
+            && !names_associated(store, store.at(args, 0)));
+        if (!structural && names_associated(store, imp.self_ty))
+            || arguments.iter().any(|t| names_associated(store, *t))
+        {
             out.push((
                 imp.file,
                 Diagnostic::new(
@@ -642,7 +889,24 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
         let Some(tr) = sigs.traits.get(&app.interface) else {
             continue;
         };
-        if (tr.bounds.is_empty() && tr.equalities.is_empty())
+        let world = &reader.resolved().world;
+        let file = world.file(imp.file);
+        if world.is_lang(app.interface, "logic.partial_equiv")
+            && !world.in_std(file.module)
+            && !imp.methods.is_empty()
+            && relation_shape(reader, sigs, imp).is_none()
+        {
+            out.push((imp.file,Diagnostic::new(codes::GENERIC_REQUIREMENT,
+                "cannot establish symmetry and transitivity for this `PartialEquiv` implementation",
+                header(reader,imp.file,imp.node),"the relation needs both laws")
+                .help("derive the relation, or compare corresponding fields on both operands")));
+        }
+        let mut requirements = tr
+            .bounds
+            .iter()
+            .chain(tr.associated.iter().flat_map(|a| &a.bounds))
+            .peekable();
+        if (requirements.peek().is_none() && tr.equalities.is_empty())
             || tr.generics.len() != app.arguments.len()
         {
             continue;
@@ -653,17 +917,20 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             .collect();
         let mut solver = Solver {
             sigs,
-            own: crate::items::ImplId(i as u32),
+            own: Some(crate::items::ImplId(i as u32)),
             assumed: Vec::new(),
         };
         solver.assume(&mut store, &imp.bounds);
-        for r in &tr.bounds {
+        // An associated bound has the projection as its receiver.
+        // Substitution followed by normalization in the implementation's
+        // scope checks its actual output, even if the trait is never used.
+        for r in requirements {
             let goal = TraitApplication {
                 interface: r.interface,
                 receiver: store.subst(r.receiver, &head),
                 arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
             };
-            if solver.holds(&mut store, &goal, 0) {
+            if solver.requirement(reader, &mut store, &goal) {
                 continue;
             }
             let trait_name = &reader.resolved().world.item(app.interface).name;
@@ -681,6 +948,15 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 .note(format!("`{trait_name}` requires `{written}` of every type that implements it"))
                 .help("implement that trait for the type, or bound the implementation's type parameters so that it holds"),
             ));
+        }
+        if !world.in_std(file.module)
+            && let Some(reason) = solver.comparison_law(reader, &mut store, &app)
+        {
+            out.push((imp.file, Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("cannot establish `{}`", world.item(app.interface).name),
+                header(reader, imp.file, imp.node), reason,
+            ).help("derive the relation and its laws together, or compare both whole values with `===`")));
         }
         // what the trait's bounds fix, `trait A: B<N = U>`, holds of the
         // implemented type: by its implementations or its own bounds
@@ -749,7 +1025,7 @@ struct Solver<'s> {
     sigs: &'s Sigs,
     /// the implementation being checked: it never gives its own trait's
     /// requirements
-    own: crate::items::ImplId,
+    own: Option<crate::items::ImplId>,
     assumed: Vec<TraitApplication>,
 }
 
@@ -758,6 +1034,89 @@ struct Solver<'s> {
 const ASSUMED_LIMIT: usize = 256;
 
 impl Solver<'_> {
+    /// For a derived law, each compared field needs the same law. A
+    /// handwritten relation can also establish exactness definitionally.
+    /// Do not infer a law just because the marker impl was written.
+    fn comparison_law(
+        &mut self,
+        reader: &Reader<'_>,
+        store: &mut crate::ty::Types<'_>,
+        goal: &TraitApplication,
+    ) -> Option<String> {
+        use crate::check::CallImpl;
+        let w = &reader.resolved().world;
+        if !w.is_lang(goal.interface, "logic.equiv") {
+            return None;
+        }
+        let partial = TraitApplication {
+            interface: w.lang_item("logic.partial_equiv")?,
+            receiver: goal.receiver,
+            arguments: vec![],
+        };
+        let Some(evidence) = self.evidence(store, &partial, 0) else {
+            return None; // diagnosed as a missing prerequisite
+        };
+        let failure = || Some("equivalence must be reflexive".to_owned());
+        let CallImpl::Impl { id, .. } = evidence else {
+            return failure();
+        };
+        let relation = &self.sigs.impls[id.0 as usize];
+        let Some(shape) = relation_shape(reader, self.sigs, relation) else {
+            return failure();
+        };
+        if shape.law < Law::Reflexive {
+            return failure();
+        }
+        if shape.parts.is_empty() {
+            return None;
+        }
+        let (carrier, projection) = match store.kind(goal.receiver) {
+            Kind::Associated(owner, member, args) if Some(owner) == self.sigs.model_trait => {
+                (store.at(args, 0), Some((owner, member)))
+            }
+            _ => (goal.receiver, None),
+        };
+        let Kind::Adt(item, args) = store.kind(carrier) else {
+            return failure();
+        };
+        let adt = self.sigs.adts.get(&item)?;
+        let args = store.list(args).to_vec();
+        for part in &shape.parts {
+            let field = match part {
+                Part::Field(name) => adt
+                    .fields
+                    .iter()
+                    .find(|f| !f.proof && f.name == *name)
+                    .map(|f| f.ty),
+                Part::Payload(variant, i) => adt
+                    .variants
+                    .iter()
+                    .find(|v| v.name == *variant)
+                    .and_then(|v| v.payload.get(*i).copied()),
+            };
+            let Some(field) = field else {
+                return failure();
+            };
+            let mut receiver = store.subst(field, &args);
+            if let Some((owner, member)) = projection {
+                let params = store.mk_list(&[receiver]);
+                receiver = store.mk(Kind::Associated(owner, member, params));
+            }
+            let required = TraitApplication {
+                receiver,
+                interface: goal.interface,
+                arguments: vec![],
+            };
+            if !self.holds(store, &required, 0) {
+                return Some(format!(
+                    "every compared component needs `{}`",
+                    w.item(goal.interface).name
+                ));
+            }
+        }
+        None
+    }
+
     /// Assume `bounds`, and what each one's trait requires, in turn.
     fn assume(&mut self, store: &mut crate::ty::Types<'_>, bounds: &[TraitApplication]) {
         let mut todo: Vec<TraitApplication> = bounds.to_vec();
@@ -785,13 +1144,86 @@ impl Solver<'_> {
     fn normal(&self, store: &mut crate::ty::Types<'_>, g: &TraitApplication) -> TraitApplication {
         TraitApplication {
             interface: g.interface,
-            receiver: crate::projection::direct(self.sigs, store, Some(self.own), g.receiver),
+            receiver: crate::projection::direct(self.sigs, store, self.own, g.receiver),
             arguments: g
                 .arguments
                 .iter()
-                .map(|t| crate::projection::direct(self.sigs, store, Some(self.own), *t))
+                .map(|t| crate::projection::direct(self.sigs, store, self.own, *t))
                 .collect(),
         }
+    }
+
+    fn requirement(
+        &mut self,
+        reader: &Reader<'_>,
+        store: &mut crate::ty::Types<'_>,
+        goal: &TraitApplication,
+    ) -> bool {
+        use crate::ty::Std;
+        if self.holds(store, goal, 0) {
+            return true;
+        }
+        // Compiler-provided permissions have no source impl to select.
+        if !goal.arguments.is_empty()
+            || !reader.resolved().world.is_lang(goal.interface, "fungible")
+        {
+            return false;
+        }
+        let goal = self.normal(store, goal);
+        match store.kind(goal.receiver) {
+            Kind::Proof | Kind::Std(Std::Abort | Std::Globals | Std::Heap | Std::Deed, _) => true,
+            Kind::Tuple(parts) => (0..store.len(parts)).all(|i| {
+                let receiver = store.at(parts, i);
+                self.requirement(
+                    reader,
+                    store,
+                    &TraitApplication {
+                        receiver,
+                        ..goal.clone()
+                    },
+                )
+            }),
+            _ => false,
+        }
+    }
+
+    // Follow only the projections in the requested type. Eagerly extending
+    // assumptions would diverge on a declaration like `type Next: Chain`.
+    fn assumed_bound(&self, store: &mut crate::ty::Types<'_>, goal: &TraitApplication) -> bool {
+        if self.assumed.contains(goal) {
+            return true;
+        }
+        let Kind::Associated(owner, token, parts) = store.kind(goal.receiver) else {
+            return false;
+        };
+        let Some(member) = self
+            .sigs
+            .traits
+            .get(&owner)
+            .and_then(|tr| tr.associated.iter().find(|a| a.token == token))
+        else {
+            return false;
+        };
+        let args: Vec<_> = (0..store.len(parts)).map(|i| store.at(parts, i)).collect();
+        let Some((&receiver, arguments)) = args.split_first() else {
+            return false;
+        };
+        let parent = TraitApplication {
+            interface: owner,
+            receiver,
+            arguments: arguments.to_vec(),
+        };
+        self.assumed_bound(store, &parent)
+            && member.bounds.iter().any(|b| {
+                b.interface == goal.interface && {
+                    let bound = TraitApplication {
+                        interface: b.interface,
+                        receiver: store.subst(b.receiver, &args),
+                        arguments: b.arguments.iter().map(|&t| store.subst(t, &args)).collect(),
+                    };
+                    self.normal(store, &bound) == *goal
+                }
+            })
     }
 
     fn holds(
@@ -818,13 +1250,20 @@ impl Solver<'_> {
         }
         let goal = self.normal(store, goal);
         // every type has a model (`types.logical.model.structural`)
-        if Some(goal.interface) == self.sigs.model_trait || self.assumed.contains(&goal) {
+        if Some(goal.interface) == self.sigs.model_trait || self.assumed_bound(store, &goal) {
             return Some(CallImpl::Bound(goal));
         }
         let actual: Vec<Ty> = std::iter::once(goal.receiver)
             .chain(goal.arguments.iter().copied())
             .collect();
-        for (k, imp) in self.sigs.impls.iter().enumerate() {
+        for &id in self
+            .sigs
+            .impls_of_trait
+            .get(&goal.interface)
+            .into_iter()
+            .flatten()
+        {
+            let imp = &self.sigs.impls[id.0 as usize];
             let Some(app) = imp.application() else {
                 continue;
             };
@@ -869,7 +1308,7 @@ impl Solver<'_> {
                 .collect();
             if let Some(nested) = nested {
                 return Some(CallImpl::Impl {
-                    id: crate::items::ImplId(k as u32),
+                    id,
                     args: subst,
                     nested,
                 });
@@ -877,6 +1316,81 @@ impl Solver<'_> {
         }
         None
     }
+}
+
+/// Recheck a logical law before erasing the bound at a pure logical
+/// application. A weaker relation dictionary alone cannot justify it.
+pub fn has_model_relation(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    scope: &crate::items::FnSig,
+    ty: Ty,
+    interface: ItemId,
+) -> bool {
+    let mut solver = Solver {
+        sigs,
+        own: scope.owner,
+        assumed: Vec::new(),
+    };
+    solver.assume(store, &scope.bounds);
+    let logical = match store.kind(ty) {
+        Kind::Param(i) => scope.generics.get(i as usize).is_some_and(|g| g.logical),
+        Kind::Adt(id, _) => sigs.adts.get(&id).is_some_and(|a| a.logical),
+        k => k.logical(),
+    };
+    let receiver = if logical {
+        ty
+    } else {
+        let Some(model) = sigs.model_trait else {
+            return false;
+        };
+        let Some(member) = sigs
+            .traits
+            .get(&model)
+            .and_then(|d| d.associated.iter().find(|a| a.name == "M"))
+        else {
+            return false;
+        };
+        let args = store.mk_list(&[ty]);
+        store.mk(Kind::Associated(model, member.token, args))
+    };
+    solver.holds(
+        store,
+        &TraitApplication {
+            receiver,
+            interface,
+            arguments: vec![],
+        },
+        0,
+    )
+}
+
+/// Logical relations can have structural models as receivers. Resolve
+/// those by the same rules as the trait's model requirements.
+pub(crate) fn relation_evidence(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    scope: &crate::items::FnSig,
+    goal: &TraitApplication,
+) -> Option<crate::check::CallImpl> {
+    let mut solver = Solver {
+        sigs,
+        own: scope.owner,
+        assumed: Vec::new(),
+    };
+    solver.assume(store, &scope.bounds);
+    if let Some(found) = solver.evidence(store, goal, 0) {
+        return Some(found);
+    }
+    // A missing prerequisite of the enclosing implementation is reported
+    // once at its header by requirements(), even if its contract uses it.
+    let owner = sigs.impls[scope.owner?.0 as usize].application()?;
+    solver.assume(store, &[owner]);
+    let goal = solver.normal(store, goal);
+    solver
+        .assumed
+        .contains(&goal)
+        .then_some(crate::check::CallImpl::Bound(goal))
 }
 
 /// What meets each `where` bound of the trait an implementation
@@ -903,7 +1417,7 @@ pub(crate) fn where_evidence(
         .collect();
     let mut solver = Solver {
         sigs,
-        own: id,
+        own: Some(id),
         assumed: Vec::new(),
     };
     solver.assume(store, &imp.bounds);
@@ -927,7 +1441,7 @@ pub(crate) fn where_evidence(
 
 /// Whether `actual` is `pattern` with its parameters replaced, the
 /// replacements recorded in `subst`.
-fn matches(
+pub(crate) fn matches(
     store: &crate::ty::Types<'_>,
     pattern: Ty,
     actual: Ty,

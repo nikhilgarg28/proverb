@@ -276,3 +276,104 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
     }
     out
 }
+
+/// A trusted signature cannot supply a root on its own
+/// (`trust.import.roots.give`). Check the resolved declarations even when
+/// nobody calls them. A shared or exclusive borrow is not a transfer.
+pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    use crate::ty::Std;
+    let mut errors = vec![];
+    let mut held = FastMap::default();
+    for f in &sigs.fns {
+        if sigs.done(f.file) {
+            continue;
+        }
+        let decl = reader.node(f.file, f.node);
+        if decl.child(K::TrustedNote).is_none() || decl.child(K::Block).is_some() {
+            continue;
+        }
+        // FnSig records the typed permissions of needs, then gives.
+        let count = f.needs.iter().filter_map(|q| q.permission).count();
+        let (needs, gives) = f.contract_tys.split_at(count);
+        let taken = |root| {
+            needs.iter().any(|entry| {
+                entry.mode == Mode::Val
+                    && matches!(sigs.interner.global_kind(entry.ty), Kind::Std(s, _) if s == root)
+            })
+        };
+        let outputs = std::iter::once((f.ret, f.ret_span.unwrap_or(f.name_span))).chain(
+            gives
+                .iter()
+                .map(|q| (q.ty, reader.node(f.file, q.node).span())),
+        );
+        for root in [Std::Abort, Std::Heap, Std::Globals] {
+            if !taken(root)
+                && let Some((_, span)) = outputs
+                    .clone()
+                    .find(|(ty, _)| holds_root(sigs, root, *ty, &[], &mut held))
+            {
+                let name = root.name();
+                errors.push((
+                    f.file,
+                    Diagnostic::new(
+                        proverb_resolve::codes::TRUSTED_DECLARATION,
+                        format!("a trusted declaration cannot give {name} it does not take"),
+                        span,
+                        format!("this output holds {name}"),
+                    )
+                    .help(format!(
+                        "Take {name} by value in `needs`, or remove it from the output."
+                    )),
+                ));
+            }
+        }
+    }
+    errors
+}
+
+/// Only inline fields carry authority. Follow the actual field types,
+/// including enum payloads, without expanding generic types recursively.
+/// One bit per argument suffices for each root, so even ill-founded source
+/// declarations have finitely many states. A pointer never owns its target.
+fn holds_root(
+    sigs: &Sigs,
+    root: crate::ty::Std,
+    ty: Ty,
+    params: &[bool],
+    held: &mut FastMap<(crate::ty::Std, ItemId, Vec<bool>), bool>,
+) -> bool {
+    let types = &sigs.interner;
+    match types.global_kind(ty) {
+        Kind::Std(s, _) => s == root,
+        Kind::Param(i) => params.get(i as usize).copied().unwrap_or(false),
+        Kind::Tuple(fields) => types
+            .global_list(fields)
+            .iter()
+            .any(|&t| holds_root(sigs, root, t, params, held)),
+        Kind::Array(t, _) | Kind::Slice(t) => holds_root(sigs, root, t, params, held),
+        Kind::Adt(id, args) => {
+            let Some(adt) = sigs.adts.get(&id) else {
+                return false;
+            };
+            let args: Vec<_> = types
+                .global_list(args)
+                .iter()
+                .map(|&t| holds_root(sigs, root, t, params, held))
+                .collect();
+            let key = (root, id, args);
+            if let Some(&answer) = held.get(&key) {
+                return answer;
+            }
+            held.insert(key.clone(), false);
+            let answer = adt
+                .fields
+                .iter()
+                .map(|f| f.ty)
+                .chain(adt.variants.iter().flat_map(|v| v.payload.iter().copied()))
+                .any(|t| holds_root(sigs, root, t, &key.2, held));
+            held.insert(key, answer);
+            answer
+        }
+        _ => false,
+    }
+}

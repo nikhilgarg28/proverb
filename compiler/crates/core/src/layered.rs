@@ -231,6 +231,17 @@ impl<K: Ord + Clone + Borrow<Q>, V: Clone, Q: Ord + ?Sized> std::ops::Index<&Q>
 
 impl<K: Ord + Clone, V: Clone + PartialEq> PartialEq for LayeredMap<K, V> {
     fn eq(&self, other: &Self) -> bool {
+        // Common case for two revisions over the same frozen library.
+        // Arc equality skips shared Eq rows but preserves PartialEq (NaN).
+        // Different overlays can still expose the same entries, including
+        // when a hidden base value is unequal to itself.
+        if Arc::ptr_eq(&self.base, &other.base)
+            && self.gone == other.gone
+            && self.own == other.own
+            && self.base == other.base
+        {
+            return true;
+        }
         self.iter().eq(other.iter())
     }
 }
@@ -391,6 +402,29 @@ impl<T: Clone> LayeredVec<T> {
         first.iter().cloned().chain(self).collect()
     }
 
+    /// Move out the tail after a validated prefix, without flattening
+    /// the frozen library when the boundary is at or past its end.
+    pub(crate) fn into_suffix(self, prefix: usize) -> impl Iterator<Item = T> {
+        if let Some(skip) = prefix.checked_sub(self.base.len()) {
+            self.own.into_iter().skip(skip)
+        } else {
+            self.into_iter().skip(prefix)
+        }
+    }
+
+    /// Compare under an equivalence relation. As with exact equality,
+    /// an immutable prefix shared by both revisions compares to itself.
+    pub(crate) fn same_by(&self, other: &Self, same: impl Fn(&T, &T) -> bool) -> bool {
+        if self.len() != other.len() {
+            return false;
+        }
+        if Arc::ptr_eq(&self.base, &other.base) {
+            self.own.iter().zip(&other.own).all(|(a, b)| same(a, b))
+        } else {
+            self.iter().zip(other.iter()).all(|(a, b)| same(a, b))
+        }
+    }
+
     /// Compare the complete prefix. Frozen library tables normally share
     /// their allocation, even after appending program declarations.
     pub(crate) fn starts_with(&self, first: &Self) -> bool
@@ -504,7 +538,10 @@ impl<T: Clone> std::ops::Index<usize> for LayeredVec<T> {
 
 impl<T: Clone> std::ops::IndexMut<usize> for LayeredVec<T> {
     fn index_mut(&mut self, i: usize) -> &mut T {
-        &mut self.make_mut()[i]
+        match i.checked_sub(self.base.len()) {
+            None => &mut Arc::make_mut(&mut self.base)[i],
+            Some(j) => &mut self.own[j],
+        }
     }
 }
 
@@ -546,7 +583,16 @@ impl<'a, T: Clone> IntoIterator for &'a mut LayeredVec<T> {
 
 impl<T: Clone + PartialEq> PartialEq for LayeredVec<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.iter().eq(other.iter())
+        if self.len() != other.len() {
+            return false;
+        }
+        if self.base.len() == other.base.len() {
+            // Arc equality can skip a shared frozen library for Eq rows.
+            // Keep PartialEq semantics (e.g. NaN) and compare client rows.
+            self.base == other.base && self.own == other.own
+        } else {
+            self.iter().eq(other.iter())
+        }
     }
 }
 
@@ -604,6 +650,48 @@ mod tests {
         assert_eq!(m.get(&5), Some(&"E"));
     }
 
+    #[test]
+    fn map_equality_checks_overrides_removals_and_visible_values() {
+        let mut first: LayeredMap<_, _> = [(1, 10), (2, 20)].into_iter().collect();
+        first.freeze();
+        let mut second = first.clone();
+        second.insert(2, 20);
+        assert_eq!(first, second);
+        second.insert(2, 21);
+        assert_ne!(first, second);
+        first.insert(2, 21);
+        assert_eq!(first, second);
+        first.remove(&1);
+        assert_ne!(first, second);
+        second.remove(&1);
+        assert_eq!(first, second);
+
+        let mut hidden: LayeredMap<_, _> = [(1, f32::NAN)].into_iter().collect();
+        hidden.freeze();
+        assert_ne!(hidden, hidden.clone());
+        hidden.insert(1, 0.0);
+        assert_eq!(hidden, hidden.clone());
+    }
+
+    #[test]
+    fn vector_equality_preserves_value_semantics_across_layers() {
+        let mut shared: LayeredVec<u32> = vec![1, 2].into();
+        shared.freeze();
+        shared.push(3);
+        let mut changed = shared.clone();
+        changed[2] = 4;
+        assert_ne!(shared, changed);
+        let mut flat: LayeredVec<u32> = vec![1, 2, 3].into();
+        assert_eq!(shared, flat);
+        flat.freeze();
+        assert_eq!(shared, flat);
+        flat[0] = 0;
+        assert_ne!(shared, flat);
+        let mut nonreflexive: LayeredVec<f32> = vec![f32::NAN].into();
+        nonreflexive.freeze();
+        assert_ne!(nonreflexive, nonreflexive.clone());
+    }
+
     /// A list after a frozen one shares it; changing an item copies.
     #[test]
     fn a_list_after_a_frozen_one_shares_it() {
@@ -612,6 +700,10 @@ mod tests {
         let mut l: LayeredVec<u32> = vec![3].into();
         l = l.after(&first);
         assert!(Arc::ptr_eq(&l.base, &first.base));
+        l[2] = 4;
+        assert!(Arc::ptr_eq(&l.base, &first.base));
+        assert_eq!(l.to_vec(), [1, 2, 4]);
+        l[2] = 3;
         assert_eq!(l.to_vec(), [1, 2, 3]);
         assert_eq!((l[0], l[2], l.len()), (1, 3, 3));
         l.retain(|x| *x != 3);

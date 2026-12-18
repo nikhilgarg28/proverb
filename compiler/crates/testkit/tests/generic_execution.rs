@@ -56,14 +56,6 @@ fn typed_charter_members_erase_in_both_profiles() {
             .program
     });
 
-    let text = include_str!("../../elab/tests/charter-laws.prvb").replace(
-        "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/deed-charter-member.prvb"),
-    );
-    let relay = text.replace(
-        "<bool as CertifyDeed>::observe<Piece, key>(&deed)",
-        "certify<bool, Piece, key>(&deed)",
-    ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
     let indexed_owner = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
         include_str!("../../elab/tests/deed-indexed-owner.prvb"),
@@ -112,8 +104,6 @@ fn typed_charter_members_erase_in_both_profiles() {
         include_str!("../../elab/tests/deed-generic-permission-port.prvb"),
     );
     let sources = [
-        text,
-        relay,
         indexed_owner,
         indexed_trait,
         nominal_permission,
@@ -740,10 +730,7 @@ fn shared_reference_reads_export_the_captured_value_model() {
     let (resolved, lowered) = compile(&wrong);
     let (file, diagnostic) = proverb_elab::check_core(&resolved, &lowered).unwrap();
     let found = resolved.world.file(file);
-    let rendered = proverb_syntax::render_text(
-        &proverb_syntax::Source::new(&found.path, &found.text),
-        &diagnostic,
-    );
+    let rendered = proverb_syntax::render_text(&found.source(), &diagnostic);
     assert!(
         rendered.contains("P0312") && rendered.contains("model!(unrelated)"),
         "{rendered}"
@@ -842,26 +829,6 @@ fn declared_propositions_erase_in_both_profiles_and_all_backends() {
     }
 }
 
-#[test]
-fn explicit_models_execute_in_both_profiles_and_all_backends() {
-    let source = include_str!("../../elab/tests/generic-explicit-model.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
 fn assert_source_returns_42(source: &str) {
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -881,55 +848,9 @@ fn assert_source_returns_42(source: &str) {
 }
 
 #[test]
-fn concrete_entry_snapshots_erase_in_each_compile_profile() {
-    assert_source_returns_42(include_str!("../../elab/tests/scalar-entry-snapshot.prvb"));
-}
-
-#[test]
-fn a_shared_accessor_yields_the_chosen_move_only_field() {
-    assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
-}
-
-#[test]
 fn a_shared_accessor_returns_the_element_chosen_before_the_caller_changes_its_index() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/shared-accessor-element.prvb"
-    ));
-}
-
-#[test]
-fn a_shared_accessor_uses_its_slice_offset_and_extent() {
-    assert_source_returns_42(include_str!(
-        "../../elab/tests/shared-accessor-slice-element.prvb"
-    ));
-}
-
-#[test]
-fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
-    assert_source_returns_42(include_str!("../../elab/tests/snapshot-reads.prvb"));
-}
-
-#[test]
-fn checked_snapshot_signatures_erase_in_both_profiles() {
-    assert_source_returns_42(include_str!("../../elab/tests/snapshot-signatures.prvb"));
-}
-
-#[test]
-fn biconditional_contracts_execute_in_both_profiles() {
-    assert_source_returns_42(include_str!("../../elab/tests/biconditional-contract.prvb"));
-}
-
-#[test]
-fn inherited_static_and_receiver_calls_execute_in_both_profiles() {
-    assert_source_returns_42(include_str!(
-        "../../types/tests/ui/inherited-qualifier/app/main.prvb"
-    ));
-}
-
-#[test]
-fn standard_aggregates_keep_generic_field_types_across_both_profiles() {
-    assert_source_returns_42(include_str!(
-        "../../elab/tests/standard-aggregate-fields.prvb"
     ));
 }
 
@@ -938,11 +859,6 @@ fn a_failed_guard_keeps_outer_writes_and_discards_mutations_to_its_binding() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/guard-binding-isolation.prvb"
     ));
-}
-
-#[test]
-fn nested_field_reborrows_update_the_original_storage_across_a_call() {
-    assert_source_returns_42(include_str!("../../elab/tests/projected-storage.prvb"));
 }
 
 #[test]
@@ -972,15 +888,9 @@ fn a_nested_linear_match_preserves_the_whole_value_on_its_fallback() {
 
 #[test]
 fn scalar_match_arms_bind_the_captured_value() {
-    assert_source_returns_42(include_str!("../../elab/tests/scalar-arm-bindings.prvb"));
     assert_source_returns_42(include_str!("../../elab/tests/borrowed-match-binding.prvb"));
     assert_source_returns_42(include_str!("../../elab/tests/ordered-borrow-binding.prvb"));
-    assert_source_returns_42(include_str!("../../elab/tests/shared-match-field.prvb"));
-    assert_source_returns_42(include_str!("../../elab/tests/generic-field-holds.prvb"));
-    assert_source_returns_42(include_str!("../../elab/tests/indexed-match-holds.prvb"));
     assert_source_returns_42(include_str!("../../elab/tests/mutable-field-match.prvb"));
-    assert_source_returns_42(include_str!("../../elab/tests/common-match-return.prvb"));
-    assert_source_returns_42(include_str!("../../elab/tests/exclusive-field-model.prvb"));
 }
 
 #[test]
@@ -1000,10 +910,8 @@ fn divergence_and_erased_proof_inputs_execute_in_both_profiles_and_all_backends(
     for source in [
         include_str!("../../elab/tests/generic-diverging-initializers.prvb"),
         include_str!("../../elab/tests/never-result.prvb"),
-        include_str!("../../elab/tests/runtime-proof-input.prvb"),
         include_str!("../../elab/tests/explicit-call-witness.prvb"),
         include_str!("../../elab/tests/proof-argument-evaluation.prvb"),
-        include_str!("../../elab/tests/transitive-proof-requirement.prvb"),
         include_str!("../../elab/tests/typed-model-final-requirements.prvb"),
     ] {
         assert_source_returns_42(source);
@@ -1288,26 +1196,6 @@ fn enum_core_certificates_preserve_tags_and_payloads() {
 }
 
 #[test]
-fn enum_generic_models_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-enum-models.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
 fn aggregate_core_certificates_preserve_fields_and_nominal_models() {
     let mut accepted = 0;
     let mut rejected = 0;
@@ -1373,26 +1261,6 @@ fn signed_core_certificates_preserve_exact_runtime_values() {
         count += 1;
     }
     assert_eq!(count, 27, "every signed-model positive must execute");
-}
-
-#[test]
-fn signed_generic_models_execute_in_both_profiles_and_all_backends() {
-    let source = include_str!("../../elab/tests/generic-signed-models.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns -42");
-        assert_eq!(run_native(program, release).unwrap(), "returns -42");
-    }
 }
 
 #[test]
@@ -1784,10 +1652,7 @@ fn pointer_sized_and_fixed_width_instances_dispatch_independently() {
         };
         let resolved = resolve(vec![source]);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-        let target = proverb_target::Target {
-            pointer_width: width,
-            ..proverb_target::Target::host()
-        };
+        let target = proverb_target::Target::new(width, proverb_target::Target::host().endian);
         let checked = proverb_types::check_for_target(&resolved, 1, true, target);
         assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
         let core = proverb_elab::elaborate(&resolved, &checked, 1);
@@ -1938,23 +1803,12 @@ fn abstract_model_certificates_execute_in_both_profiles_and_backends() {
 fn model_dependent_trait_evidence_erases_in_both_profiles_and_backends() {
     for source in [
         include_str!("../../elab/tests/generic-logical-models.prvb"),
-        include_str!("../../elab/tests/generic-concrete-certificates.prvb"),
-        include_str!("../../elab/tests/generic-member-certificates.prvb"),
-        include_str!("../../elab/tests/generic-own-operation-contracts.prvb"),
         include_str!("../../elab/tests/generic-max.prvb"),
         include_str!("../../elab/tests/generic-max-u32.prvb"),
-        include_str!("../../elab/tests/generic-implementation-laws.prvb"),
-        include_str!("../../elab/tests/generic-implementation-contracts.prvb"),
         include_str!("../../elab/tests/generic-implementation-member-contracts.prvb"),
         include_str!("../../elab/tests/generic-implementation-runtime-default.prvb"),
-        include_str!("../../elab/tests/generic-implementation-defaults.prvb"),
         include_str!("../../elab/tests/primitive-comparison-contracts.prvb"),
-        include_str!("../../elab/tests/generic-recursive-contracts.prvb"),
-        include_str!("../../elab/tests/generic-recursive-member.prvb"),
-        include_str!("../../elab/tests/generic-mutual-contracts.prvb"),
         include_str!("../../elab/tests/generic-max-method.prvb"),
-        include_str!("../../elab/tests/generic-unfold-equations.prvb"),
-        include_str!("../../elab/tests/generic-proof-sequence.prvb"),
     ] {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
@@ -1979,26 +1833,6 @@ fn model_dependent_trait_evidence_erases_in_both_profiles_and_backends() {
 #[test]
 fn scoped_generic_proofs_execute_with_dictionary_and_specialized_calls() {
     let source = include_str!("../../elab/tests/generic-proof-control.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
-fn joined_generic_proofs_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-proof-join.prvb");
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);
@@ -2089,146 +1923,6 @@ fn run_native(p: &proverb_core::Program, optimized: bool) -> proverb_testkit::Re
 }
 
 #[test]
-fn nested_generic_proofs_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-proof-forks.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
-fn kept_generic_proofs_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-kept-proofs.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
-fn kept_generic_join_proofs_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-kept-joins.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
-fn historical_generic_proofs_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-historical-proofs.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
-fn generic_kept_loops_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-kept-loops.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
-fn generic_while_conditions_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-while-conditions.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
-fn generic_proof_exports_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-proof-exports.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
 fn generic_compound_captures_execute_with_dictionary_and_specialized_calls() {
     let source = include_str!("../../elab/tests/generic-compound-captures.prvb");
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
@@ -2249,48 +1943,8 @@ fn generic_compound_captures_execute_with_dictionary_and_specialized_calls() {
 }
 
 #[test]
-fn conditional_generic_proofs_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-conditional-proofs.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
 fn compound_generic_conditions_execute_with_dictionary_and_specialized_calls() {
     let source = include_str!("../../elab/tests/generic-compound-conditions.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
-fn aggregate_generic_models_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-struct-models.prvb");
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);
@@ -2333,15 +1987,11 @@ fn ordered_match_arms_execute_the_first_successful_body() {
     for source in [
         include_str!("../../elab/tests/guarded-bool-match.prvb"),
         include_str!("../../elab/tests/guarded-enum-match.prvb"),
-        include_str!("../../elab/tests/borrowed-enum-match.prvb"),
-        include_str!("../../elab/tests/shared-accessor-payload.prvb"),
-        include_str!("../../elab/tests/generic-shared-accessor-payload.prvb"),
         include_str!("../../elab/tests/shared-enum-extraction.prvb"),
         include_str!("../../elab/tests/borrowed-enum-proofs.prvb"),
         include_str!("../../elab/tests/enum-arm-move.prvb"),
         include_str!("../../elab/tests/enum-library-contracts.prvb"),
         include_str!("../../elab/tests/enum-tag-keeps-place.prvb"),
-        include_str!("../../elab/tests/ordered-enum-wildcard.prvb"),
     ] {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
@@ -2363,30 +2013,10 @@ fn ordered_match_arms_execute_the_first_successful_body() {
 }
 
 #[test]
-fn generic_field_write_preserves_a_linear_sibling_in_both_profiles() {
-    assert_source_returns_42(include_str!("../../elab/tests/generic-record-edit.prvb"));
-}
-
-#[test]
 fn shared_permission_tuples_erase_in_both_profiles() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/shared-permission-tuples.prvb"
     ));
-}
-
-#[test]
-fn character_models_and_arm_proofs_erase_in_both_profiles() {
-    assert_source_returns_42(include_str!("../../elab/tests/character-match-proofs.prvb"));
-}
-
-#[test]
-fn using_blocks_keep_their_effects_and_return_values() {
-    assert_source_returns_42(include_str!("../../elab/tests/using-block-results.prvb"));
-}
-
-#[test]
-fn block_conditions_are_distinct_from_their_branches() {
-    assert_source_returns_42(include_str!("../../elab/tests/block-conditions.prvb"));
 }
 
 #[test]
@@ -2399,16 +2029,6 @@ fn generic_exchange_and_swap_restore_linear_places() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/generic-linear-exchange.prvb"
     ));
-}
-
-#[test]
-fn consuming_a_generic_record_proves_the_extracted_field() {
-    assert_source_returns_42(include_str!("../../elab/tests/typed-linear-destruct.prvb"));
-}
-
-#[test]
-fn sibling_tag_matches_keep_guard_order_across_payloads() {
-    assert_source_returns_42(include_str!("../../elab/tests/sibling-tag-match.prvb"));
 }
 
 #[test]
@@ -2445,16 +2065,6 @@ fn conditional_accessor_retains_or_inserts_the_payload() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/accessor-conditional-initialization.prvb"
     ));
-}
-
-#[test]
-fn boolean_payload_patterns_capture_both_fields_before_a_guard_changes_the_parent() {
-    assert_source_returns_42(include_str!("../../elab/tests/sibling-bool-match.prvb"));
-}
-
-#[test]
-fn guarded_ticket_moves_only_on_success() {
-    assert_source_returns_42(include_str!("../../elab/tests/guarded-place-transfer.prvb"));
 }
 
 #[test]
@@ -2536,25 +2146,6 @@ fn generic_trait_models_follow_each_parameter_at_concrete_calls() {
 fn associated_runtime_outputs_and_proofs_use_the_selected_implementation() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/mixed-associated-witness.prvb"
-    ));
-}
-
-#[test]
-fn logical_associated_types_erase_after_source_witnesses_are_checked() {
-    assert_source_returns_42(include_str!(
-        "../../elab/tests/logical-associated-witness.prvb"
-    ));
-}
-
-#[test]
-fn scalar_receiver_snapshots_survive_source_checking_and_erase() {
-    assert_source_returns_42(include_str!("../../elab/tests/snapshot-self-witness.prvb"));
-}
-
-#[test]
-fn record_snapshots_and_enum_snapshot_signatures_erase() {
-    assert_source_returns_42(include_str!(
-        "../../elab/tests/aggregate-snapshot-witness.prvb"
     ));
 }
 

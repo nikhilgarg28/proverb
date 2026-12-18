@@ -68,6 +68,11 @@ equations; clients use them without unfolding file-opaque view bodies.
 
 ## Exits and joins
 
+Under [RFC 0080](../design/rfcs/0080-permissions-as-structs.md), the
+deeds mentioned below are ordinary values. A linear deed must still be
+consumed exactly once, even when its type erases. A transfer cannot
+duplicate a deed or let an index escape the scope that binds it.
+
 r[ops.try.cleanup]
 Propagation evaluates its operand once and calls branch once. A breaking
 payload is moved into the destination constructor before cleanup; the result

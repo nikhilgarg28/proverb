@@ -1,0 +1,442 @@
+//! Live reuse for checked and freshly elaborated Core. Never deserialize a check verdict or
+//! treat an instance key alone as proof that lowering inputs are unchanged.
+use super::{Checked13, Cx, Erasure, Instance, Specialization, body::Lowered, c, link, rejected};
+use crate::{Program, Result};
+use proverb_core::intern::FxMap;
+use proverb_store::terms::Store;
+use proverb_target::Target;
+use std::sync::{Arc, Weak};
+
+/// A sequence of checks against the same live store. Consumers can pin
+/// an earlier revision's IR while later edits are being checked.
+#[derive(Default)]
+pub struct LiveSession<C = c::check::Session> {
+    checker: C,
+    link: LinkSession,
+}
+
+#[derive(Default)]
+struct LinkSession {
+    last: Option<Snapshot>,
+}
+
+struct Slot {
+    entry: Arc<Entry>,
+    relocations: link::Relocations,
+}
+struct Entry {
+    input: Instance,
+    body: Lowered,
+}
+struct Snapshot {
+    target: Target,
+    policy: Specialization,
+    constraints: super::body::Constraints,
+    // Same order as ir.functions. One source body can own multiple
+    // specializations and a shared body.
+    slots: Vec<Slot>,
+    by_name: FxMap<String, Vec<usize>>,
+    // A Core static may be erased, and witness data follows the runtime
+    // statics. Retain only the source and linked slots for scalar values.
+    scalars: Vec<(usize, usize)>,
+    ir: Arc<Program>,
+}
+
+impl Snapshot {
+    fn refresh_scalars(&mut self, program: &c::Program, changed: &[usize]) -> Result<Vec<usize>> {
+        let mut written = Vec::new();
+        // Checking established unchanged positions, types and string lengths.
+        // make_mut preserves pinned revisions and invalidates weak handles.
+        for &src in changed {
+            // Source positions are sorted at link time. An erased
+            // declaration has no slot and need not detach a pinned IR.
+            let Ok(i) = self.scalars.binary_search_by_key(&src, |&(s, _)| s) else {
+                continue;
+            };
+            let dst = self.scalars[i].1;
+            let ir = Arc::make_mut(&mut self.ir);
+            let decl = &program.statics[src];
+            debug_assert_eq!(ir.statics[dst].name, decl.name);
+            ir.statics[dst].init[0] = super::body::constant(&decl.init)?;
+            written.push(dst);
+        }
+        Ok(written)
+    }
+
+    /// With the same roots and environment, unchanged ordered imports
+    /// reproduce every discovery and relocation decision by induction.
+    /// On a changed edge, keep the newly lowered bodies for rediscovery
+    /// but discard all dense indices. A speculative error must go through
+    /// the normal collector too: the instance might no longer be reachable.
+    fn patch(
+        &mut self,
+        cx: &Cx<'_>,
+        edits: &c::check::Changes,
+        plan: c::check::BodySchedule<'_>,
+    ) -> Result<Option<(usize, LinkedPatch)>> {
+        let mut dirty: Vec<_> = edits
+            .bodies
+            .iter()
+            .filter_map(|name| self.by_name.get(name))
+            .flatten()
+            .copied()
+            .collect();
+        dirty.sort_unstable();
+        let mut updates = Vec::with_capacity(dirty.len());
+        let slots = &self.slots;
+        plan.schedule.discover(
+            dirty.into_iter(),
+            |&i| link::shard(&slots[i].entry.input),
+            |&i| slots[i].entry.input.key.scheduling_key(plan),
+            |i| link::lower_one(cx, self.policy, &slots[i].entry.input).map(|body| (i, body)),
+            |_, result, _| {
+                let (i, body) = result?;
+                updates.push((i, body));
+                Ok::<_, crate::Error>(())
+            },
+        )?;
+        // Every root precedes all derived instances. Its first slot by
+        // name is fixed by the unchanged batch declaration environment.
+        let root = |inst: &Instance| {
+            let sig = cx.fns.get(inst.name.as_str())?;
+            if Instance::root(&inst.name, sig)? != *inst {
+                return None;
+            }
+            self.by_name.get(&inst.name)?.first().copied()
+        };
+        // On any miss all dense relocations are discarded together.
+        let stable = updates.iter().all(|(i, body)| {
+            let slot = &mut self.slots[*i];
+            slot.relocations
+                .retarget(&slot.entry.body.slots, &body.slots, root)
+        });
+        let lowered = updates.len();
+        let mut linked = LinkedPatch::default();
+        for (i, body) in updates {
+            let slot = &mut self.slots[i];
+            if stable {
+                // A proof-only edit can leave the local function identical.
+                if slot.entry.body.function == body.function
+                    && slot.entry.body.slots.callees == body.slots.callees
+                {
+                    continue;
+                }
+                let function = slot
+                    .relocations
+                    .apply(&self.ir.types, body.function.clone())?;
+                let dst = &mut Arc::make_mut(&mut self.ir).functions[i];
+                linked.functions.push(i);
+                linked.replaced.push(std::mem::replace(dst, function));
+            }
+            Arc::get_mut(&mut slot.entry)
+                .expect("private lowering")
+                .body = body;
+        }
+        if !stable {
+            return Ok(None);
+        }
+        linked.statics = self.refresh_scalars(cx.p, &edits.initializers)?;
+        Ok(Some((lowered, linked)))
+    }
+}
+
+/// Ordered slots written by a local link, in the same dense space as
+/// the exact preceding program. Only scalar static initializers can change.
+#[derive(Default)]
+pub struct LinkedPatch {
+    pub functions: Vec<usize>,
+    pub statics: Vec<usize>,
+    replaced: Vec<crate::Function>,
+}
+
+impl LinkedPatch {
+    /// Old signatures are needed until the new image is verified. Move
+    /// the displaced rows here instead of pinning the entire previous IR.
+    pub fn replaced(&self) -> impl Iterator<Item = (usize, &crate::Function)> {
+        self.functions.iter().copied().zip(&self.replaced)
+    }
+}
+
+/// Checked Core and linked runtime IR. Backend interface, binding and
+/// entry checks are still required before execution.
+pub struct Revision<'p> {
+    checked: Checked13<'p>,
+    ir: Arc<Program>,
+    // Only a successful local patch has a predecessor. A weak handle
+    // distinguishes allocation identity without keeping the old IR alive.
+    patch: Option<(Weak<Program>, LinkedPatch)>,
+    pub retained_checks: usize,
+    pub retained_instances: usize,
+    pub lowered_instances: usize,
+    /// Functions relocated on this revision, including full rediscovery.
+    pub linked_instances: usize,
+}
+
+impl<'p> Revision<'p> {
+    /// Function and data slots written by a local patch, only relative to
+    /// the exact input allocation. A full link never carries this evidence.
+    pub fn patch_since(&self, previous: &Weak<Program>) -> Option<&LinkedPatch> {
+        let (base, patch) = self.patch.as_ref()?;
+        base.ptr_eq(previous).then_some(patch)
+    }
+
+    pub fn checked(&self) -> &Checked13<'p> {
+        &self.checked
+    }
+
+    pub fn ir(&self) -> &Arc<Program> {
+        &self.ir
+    }
+}
+
+impl LiveSession {
+    pub fn update<'p>(
+        &mut self,
+        st: &'p mut Store,
+        program: &'p c::Program,
+        target: Target,
+        policy: Specialization,
+        threads: usize,
+    ) -> Result<Revision<'p>> {
+        let (checked, retained) =
+            Checked13::in_session(st, program, &mut self.checker, threads).map_err(rejected)?;
+        self.link
+            .prepare(
+                checked,
+                retained,
+                self.checker.admission_reused(),
+                self.checker.changes(),
+            )
+            .erase(target, policy, threads)
+    }
+
+    /// For source revisions. Bind search and library once, keeping their
+    /// results separate from a strict session that requires explicit Core.
+    pub fn with_search<S: c::check::Search>(
+        search: S,
+        library: Option<&c::kernel::LibraryKernel>,
+    ) -> LiveSession<c::check::FillingSession<'_, S>> {
+        LiveSession {
+            checker: c::check::FillingSession::new(search, library),
+            link: LinkSession::default(),
+        }
+    }
+}
+
+impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
+    /// Check and fill the new revision before reusing or producing IR.
+    pub fn update_and_fill<'p>(
+        &mut self,
+        st: &'p mut Store,
+        program: &'p mut c::Program,
+        target: Target,
+        policy: Specialization,
+        threads: usize,
+    ) -> Result<Revision<'p>> {
+        self.check_and_fill(st, program, threads)
+            .map_err(rejected)?
+            .erase(target, policy, threads)
+    }
+
+    /// Preserve the checker's exact diagnostic. Clients can inspect the
+    /// checked signatures and enforce warning policy before requesting IR.
+    pub fn check_and_fill<'s, 'p, 'a>(
+        &'s mut self,
+        st: &'p mut Store,
+        program: &'p mut c::Program,
+        schedule: impl Into<c::check::BodySchedule<'a>>,
+    ) -> std::result::Result<PendingRevision<'s, 'p>, c::error::CoreError> {
+        let retained = self.checker.check_and_fill(st, program, schedule)?;
+        Ok(self.link.prepare(
+            Checked13 { st, program },
+            retained,
+            self.checker.admission_reused(),
+            self.checker.changes(),
+        ))
+    }
+}
+
+/// An admitted revision waiting for the caller's remaining validation.
+/// The borrow ties the body delta to exactly one previous IR snapshot.
+pub struct PendingRevision<'s, 'p> {
+    checked: Checked13<'p>,
+    pub retained_checks: usize,
+    pub admission_reused: bool,
+    edits: Option<&'s c::check::Changes>,
+    last: Option<Snapshot>,
+    publish: &'s mut Option<Snapshot>,
+}
+
+impl LinkSession {
+    fn prepare<'s, 'p>(
+        &'s mut self,
+        checked: Checked13<'p>,
+        retained_checks: usize,
+        admission_reused: bool,
+        edits: Option<&'s c::check::Changes>,
+    ) -> PendingRevision<'s, 'p> {
+        // Checking has advanced. Even dropping the request before erasure
+        // must prevent applying the next delta to an older IR snapshot.
+        PendingRevision {
+            checked,
+            retained_checks,
+            admission_reused,
+            edits,
+            last: self.last.take(),
+            publish: &mut self.last,
+        }
+    }
+}
+
+impl<'p> PendingRevision<'_, 'p> {
+    pub fn checked(&self) -> &Checked13<'p> {
+        &self.checked
+    }
+
+    pub fn erase<'a>(
+        self,
+        target: Target,
+        policy: Specialization,
+        schedule: impl Into<c::check::BodySchedule<'a>>,
+    ) -> Result<Revision<'p>> {
+        let schedule = schedule.into();
+        let Self {
+            checked,
+            retained_checks,
+            edits,
+            last,
+            publish,
+            ..
+        } = self;
+        let mut last =
+            last.filter(|old| old.target == target && old.policy == policy && edits.is_some());
+        if let (Some(old), Some(delta)) = (last.as_mut(), edits)
+            && delta.bodies.is_empty()
+        {
+            let base = Arc::downgrade(&old.ir);
+            let statics = old.refresh_scalars(checked.program, &delta.initializers)?;
+            let revision = Revision {
+                checked,
+                ir: old.ir.clone(),
+                retained_checks,
+                retained_instances: old.slots.len(),
+                lowered_instances: 0,
+                linked_instances: 0,
+                patch: Some((
+                    base,
+                    LinkedPatch {
+                        statics,
+                        ..Default::default()
+                    },
+                )),
+            };
+            *publish = last;
+            return Ok(revision);
+        }
+
+        let prior = last
+            .as_mut()
+            .zip(edits)
+            .map(|(old, delta)| (std::mem::take(&mut old.constraints), delta));
+        let (plan, changed) = Erasure::prepare(&checked, target, policy, prior)?;
+        let cx = &plan.cx;
+        // An adapter may become a direct implementation or vice versa.
+        // Rediscover the graph in that case, without trying obsolete
+        // shared instances. An unreachable change needs no rediscovery.
+        let mut patched = false;
+        if let (Some(old), Some(delta)) = (last.as_mut(), edits)
+            && !changed.iter().any(|name| old.by_name.contains_key(name))
+        {
+            let base = Arc::downgrade(&old.ir);
+            match old.patch(cx, delta, schedule) {
+                Ok(Some((lowered, linked))) => {
+                    let revision = Revision {
+                        checked,
+                        ir: old.ir.clone(),
+                        retained_checks,
+                        retained_instances: old.slots.len() - lowered,
+                        lowered_instances: lowered,
+                        linked_instances: linked.functions.len(),
+                        patch: Some((base, linked)),
+                    };
+                    old.constraints = plan.cx.constraints;
+                    *publish = last;
+                    return Ok(revision);
+                }
+                Ok(None) => patched = true,
+                // Discard speculative work. The collector will diagnose
+                // a failure if the edited instance is still reachable.
+                Err(_) => {}
+            }
+        }
+        // Only a completed patch refreshed the edited entries. In every
+        // case check the full input too: the same runtime key may now
+        // carry different logical arguments.
+        let prior: FxMap<_, _> = last
+            .iter()
+            .flat_map(|p| &p.slots)
+            .map(|slot| (&slot.entry.input.key, &slot.entry))
+            .collect();
+        let mut slots = vec![];
+        let mut by_name = FxMap::<String, Vec<usize>>::default();
+        let mut retained_instances = 0;
+        let ir = link::link_with(
+            cx,
+            link::Roots::All(None),
+            schedule,
+            |input| {
+                if let Some(&old) = prior.get(&input.key)
+                    && old.input == input
+                    && !changed.contains(&input.name)
+                {
+                    let hit = edits.is_some_and(|c| !c.bodies.contains(&input.name));
+                    if hit || patched {
+                        return Ok((old.body.function.clone(), (old.clone(), hit)));
+                    }
+                }
+                let body = link::lower_one(cx, policy, &input)?;
+                let function = body.function.clone();
+                let entry = Arc::new(Entry { input, body });
+                Ok((function, (entry, false)))
+            },
+            |(entry, _)| &entry.body.slots,
+            |(entry, hit), relocations| {
+                retained_instances += usize::from(hit);
+                by_name
+                    .entry(entry.input.name.clone())
+                    .or_default()
+                    .push(slots.len());
+                slots.push(Slot { entry, relocations });
+            },
+        )?;
+        let ir = Arc::new(ir);
+        let linked_instances = slots.len();
+        let lowered_instances = linked_instances - retained_instances;
+        let scalars = checked
+            .program
+            .statics
+            .iter()
+            .enumerate()
+            .filter(|(_, decl)| !matches!(decl.init, c::Const::Str { .. }))
+            .filter_map(|(src, decl)| Some((src, *cx.static_ids.get(decl.name.as_str())?)))
+            .collect();
+        *publish = Some(Snapshot {
+            scalars,
+            target,
+            policy,
+            constraints: plan.cx.constraints,
+            slots,
+            by_name,
+            ir: ir.clone(),
+        });
+        Ok(Revision {
+            checked,
+            ir,
+            retained_checks,
+            retained_instances,
+            lowered_instances,
+            linked_instances,
+            patch: None,
+        })
+    }
+}

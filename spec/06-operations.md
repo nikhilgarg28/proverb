@@ -129,6 +129,23 @@ a value only if ordinary discard/drop rules permit discarding it. A tail
 expression supplies the block's result; a divergent path need not produce
 unit. A semicolon never abandons a linear obligation.
 
+r[ops.reachable]
+A statement that control flow cannot reach is rejected, in runtime, logical
+and proof code alike. A statement cannot finish when it is `return`,
+`break`, `continue` or `abort`, a call or expression of type `!`, a `loop`
+with no `break`, or an `if` or `match` all of whose branches cannot finish.
+The first statement or tail after it in the same block is reported, with
+the statement that cannot finish. Reachability follows the written control
+flow only: no condition is evaluated, so `while true { }` can finish, and
+no proof changes it. A nested declaration after such a statement is not a
+statement and is allowed.
+
+```proverb
+fn f(x: u32) -> u32 { return x; x }                    // reject: ops.reachable
+fn f(c: bool) -> u32 { if c { return 1; } 2 }           // accept
+fn f() -> u32 { while true { } 7 }                     // accept
+```
+
 r[ops.int.neg]
 Bare unary `-` rejects a runtime unsigned integer operand, including
 `usize` and the literal `0u32`, regardless of available proofs. It does
@@ -320,7 +337,7 @@ Returning a failure must also establish the function's declared postcondition.
 
 r[ops.try.fact]
 After `let x = e?;`, the continuing path knows that Try::view of the
-operand's captured entry snapshot equals Continue of x's snapshot.
+operand's captured entry model equals Continue of x's model.
 This describes the evaluated value, not a re-evaluation of e; it supplies
 no permission and does not survive a join unless the ordinary rules carry it.
 

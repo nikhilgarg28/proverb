@@ -35,8 +35,10 @@ Over it, the least recently used results are removed.
   --features <names>          enable package features (comma or space separated)
   --no-default-features       opt out of the root package's default features
   --std <directory>           replace the built-in standard library
-  --pointer-width 32|64       selected target pointer width (default: host)
-  --endian little|big          selected target byte order (default: host)
+  --target <triple>           target arch-vendor-os[-env], e.g. aarch64-unknown-linux-gnu
+                              (default: host): pointer width, byte order and C types
+  --pointer-width 32|64       selected target pointer width, with a pointer-sized C long
+  --endian little|big          selected target byte order
   --threads <N>               worker count; 0 uses available cores (default: 0)
   --executable                check the executable entry as well (`check` only)
   --types                     print local types while checking source
@@ -136,10 +138,6 @@ pub struct Options {
     /// Where default artifacts go; `target` in the working directory when unset.
     pub output_root: Option<PathBuf>,
     pub core: bool,
-    /// Compile through the chapter 13 path (typed trees, chapter 13 Core,
-    /// its erasure) instead of the old one. A developer flag until that
-    /// path covers the corpus.
-    pub chapter13: bool,
     pub standard: Option<PathBuf>,
     pub threads: usize,
     pub executable_check: bool,
@@ -194,7 +192,6 @@ impl Options {
             output: None,
             output_root: None,
             core: false,
-            chapter13: false,
             standard: None,
             threads: 0,
             executable_check: false,
@@ -224,13 +221,19 @@ impl Options {
                     result.offline = true;
                 }
 
+                "--target" => {
+                    result.target_given = true;
+                    result.target = proverb_target::Target::from_triple(value()?)?;
+                }
                 "--pointer-width" => {
                     result.target_given = true;
-                    result.target.pointer_width = value()?
+                    let width = value()?
                         .parse()
                         .ok()
                         .and_then(proverb_target::PointerWidth::from_bits)
                         .ok_or("--pointer-width needs 32 or 64")?;
+                    result.target.pointer_width = width;
+                    result.target.c = proverb_target::CModel::pointer_sized(width);
                 }
                 "--endian" => {
                     result.target_given = true;
@@ -304,7 +307,6 @@ impl Options {
                 "--timings-json" => result.timings_json = Some(value()?.into()),
                 "--trust-report" => result.trust_report = Some(value()?.into()),
                 "--core" => result.core = true,
-                "--chapter13" => result.chapter13 = true,
                 "--loose" => result.loose = true,
                 "--executable" => result.executable_check = true,
                 "--types" => result.types = true,
@@ -365,11 +367,6 @@ impl Options {
             }
             result.paths.push(".".into());
             result.default_source_path = true;
-        }
-        if result.chapter13 && (result.core || result.types) {
-            return Err(
-                "--chapter13 compiles source and cannot be combined with --core or --types".into(),
-            );
         }
         if result.core && result.target_given {
             return Err("core input already carries target assumptions; select the target when compiling source".into());

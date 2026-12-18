@@ -98,6 +98,7 @@ fn tuples() -> String {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
+         use std::logical::{PartialEquiv, Equiv};\n\
          use std::option::Option;\n",
     );
     for n in 0..=TUPLE_ARITY {
@@ -134,13 +135,13 @@ fn tuple_impls(n: usize) -> String {
         }
     };
     // the body, inside both operands taken apart as `Option`'s impls do
-    let body = |inner: Vec<String>| -> String {
+    let body = |inner: Vec<String>, left: &str, right: &str| -> String {
         let mut lines = Vec::new();
         if n == 0 {
             lines.extend(inner);
         } else {
-            lines.push("match &self {".to_string());
-            lines.push(format!("    {} => match &other {{", tuple(&names("a"))));
+            lines.push(format!("match {left} {{"));
+            lines.push(format!("    {} => match {right} {{", tuple(&names("a"))));
             lines.push(format!("        {} => {}", tuple(&names("b")), inner[0]));
             lines.extend(inner[1..].iter().map(|l| format!("        {l}")));
             lines.push("    },".to_string());
@@ -191,15 +192,29 @@ fn tuple_impls(n: usize) -> String {
         }
         lines
     };
+    let relation = if n == 0 {
+        "        a === b\n".to_string()
+    } else {
+        let terms = (0..n)
+            .map(|i| format!("a.{i} == b.{i}"))
+            .collect::<Vec<_>>();
+        format!("        {}\n", terms.join("\n            && "))
+    };
     let partial = lex("partial_cmp", "Some(Ordering::Equal)");
     let total = lex("cmp", "Ordering::Equal");
     format!(
-        "{eq_head}\n\
+        "{relation_head}\n\
+         \x20   logic fn equiv(a: Self, b: Self) -> Prop\n\
+         \x20   {{\n{relation}    }}\n\
+         }}\n\
+         \n\
+         {eq_head}\n\
          \x20   fn eq(&self, other: &Self) -> (r: bool)\n\
          \x20       gives(@(r <==> self == other))\n\
          \x20   {{\n{eq_body}    }}\n\
          }}\n\
          \n\
+         {reflexive_head}}}\n\
          {eqv_head}}}\n\
          \n\
          {po_head}\n\
@@ -212,13 +227,15 @@ fn tuple_impls(n: usize) -> String {
          \x20       gives(@(match r {{ Ordering::Equal => self == other, _ => !(self == other) }}))\n\
          \x20   {{\n{o_body}    }}\n\
          }}\n",
+        relation_head = head("PartialEquiv", "PartialEquiv"),
         eq_head = head("PartialEq", "PartialEq"),
+        reflexive_head = head("Equiv", "Equiv"),
         eqv_head = head("Eq", "Eq"),
         po_head = head("PartialOrd", "PartialOrd"),
         o_head = head("Ord", "Ord"),
-        eq_body = body(eq),
-        po_body = body(partial),
-        o_body = body(total),
+        eq_body = body(eq, "&self", "&other"),
+        po_body = body(partial, "&self", "&other"),
+        o_body = body(total, "&self", "&other"),
     )
 }
 

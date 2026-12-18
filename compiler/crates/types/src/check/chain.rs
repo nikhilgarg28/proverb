@@ -63,7 +63,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             lt = if wrong {
                 self.check(r, None)
             } else if self.logic {
-                self.logic_compare(left, lt, r)
+                self.logic_compare(
+                    self.cx.reader.node(self.file, link.key),
+                    left,
+                    lt,
+                    r,
+                    &link.op,
+                    link.span,
+                )
             } else if matches!(link.op.as_str(), "===" | "!==") {
                 self.report(
                     Diagnostic::new(
@@ -83,14 +90,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             } else {
                 let exp = Exp {
                     ty: lt,
-                    why: self.why(left, Reason::Said("the other operand")),
+                    why: self.why(left, Reason::Said("this side determines the expected type")),
                 };
                 let rt = self.check(r, Some(&exp));
                 self.comparisons.push((link.key, n.index(), link.span, lt));
                 rt
             };
             left = r.span();
-            wrong |= self.diags.len() > before;
+            wrong |= self.errors_since(before);
         }
         if self.logic {
             self.mk(super::Kind::Prop)

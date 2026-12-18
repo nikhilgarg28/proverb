@@ -97,6 +97,7 @@ use std::logical::{False, ModelOf};
 
 // A checked relation used to isolate runtime comparison dispatch from the
 // pending associated model bounds of the full standard library.
+#[attr(Lang { item: "cmp.partial_eq" })]
 pub trait PartialEq {
     logic fn equivalent(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
     fn eq(&self, other: &Self) -> (r: bool)

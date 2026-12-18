@@ -97,6 +97,8 @@ pub enum Rule {
     CheckReturn,
     #[serde(rename = "core.check.select")]
     CheckSelect,
+    #[serde(rename = "core.check.foreign")]
+    CheckForeign,
     #[serde(rename = "core.check.static")]
     CheckStatic,
     #[serde(rename = "core.check.take")]
@@ -178,6 +180,7 @@ impl Rule {
             Rule::CheckRelease => "core.check.release",
             Rule::CheckReturn => "core.check.return",
             Rule::CheckSelect => "core.check.select",
+            Rule::CheckForeign => "core.check.foreign",
             Rule::CheckStatic => "core.check.static",
             Rule::CheckTake => "core.check.take",
             Rule::CheckTrait => "core.check.trait",
@@ -214,6 +217,51 @@ impl fmt::Display for Rule {
     }
 }
 
+/// Which index of a permission field disagrees at pack time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldIndex {
+    pub field: String,
+    pub permission: String,
+    pub index: usize,
+}
+
+/// Extra context for source diagnostics. This is attached only when a
+/// particular premise fails. The portable judgment shared with Lean
+/// consists of the declaration, rule, path and detail alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cause {
+    UnavailableCopy,
+    UnavailableMove,
+    MoveFromShared,
+    PartlyMoved,
+    InconsistentMove,
+    IncompleteReturn,
+    AliasIncomplete,
+    NoDrop,
+    LocalRoot,
+    DependentField,
+    OverlappingResults,
+    BindingType,
+    LogicalBinding(usize),
+    JoinProof,
+    PermissionType,
+    RecordIndices,
+    /// An erased function that can reach a cycle, possibly indirectly.
+    ErasedCycle(String),
+    FieldIndex(Box<FieldIndex>),
+    /// A whole bounds obligation left to search, identified within its body.
+    MissingBounds(u32),
+    IndexProof,
+    RangeProof,
+    ArithmeticProof {
+        op: super::ArithOp,
+        width: u32,
+        signed: bool,
+        size: bool,
+    },
+    TraitSignature,
+}
+
 /// A rejection. `decl` names the function whose signature or body is
 /// rejected, empty for the program as a whole. `path` locates the
 /// statement in the body: `[n]` is the `n`th statement of the body's chain
@@ -221,7 +269,7 @@ impl fmt::Display for Rule {
 /// `n`th statement, where a `case`'s children are its arms in order and a
 /// `join`'s or `loop`'s are its body (0) and its rest (1). An error outside
 /// any statement has the empty path.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Eq, Serialize, Deserialize)]
 pub struct CoreError {
     #[serde(default)]
     pub decl: String,
@@ -229,6 +277,24 @@ pub struct CoreError {
     #[serde(default)]
     pub path: Vec<u32>,
     pub detail: String,
+    #[serde(skip)]
+    pub cause: Option<Cause>,
+    /// Why elaboration's search found no proof, in the program's words,
+    /// for the diagnostic only (`logic.hole.linear.fail`). Like `cause`,
+    /// outside equality and the comparison with the model.
+    #[serde(skip)]
+    pub why: Option<Box<String>>,
+}
+
+// Equality is equality of the four model fields, including the exact
+// detail. A diagnostic hint is local to a check and absent after replay.
+impl PartialEq for CoreError {
+    fn eq(&self, other: &Self) -> bool {
+        self.rule == other.rule
+            && self.decl == other.decl
+            && self.path == other.path
+            && self.detail == other.detail
+    }
 }
 
 impl CoreError {
@@ -238,7 +304,14 @@ impl CoreError {
             rule,
             path: vec![],
             detail: detail.into(),
+            cause: None,
+            why: None,
         }
+    }
+
+    pub(super) fn because(mut self, cause: Cause) -> Self {
+        self.cause = Some(cause);
+        self
     }
 
     /// The error seen from the statement before: one further along the chain.

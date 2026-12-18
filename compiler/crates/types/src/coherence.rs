@@ -7,7 +7,7 @@ use crate::{
     ty::{FastMap, Kind, Store, Ty},
 };
 use proverb_resolve::{Def, FileId, ItemId};
-use proverb_syntax::{Diagnostic, Source};
+use proverb_syntax::Diagnostic;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Pattern {
@@ -41,6 +41,9 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
             format!("std:{s:?}"),
             (0..i.len(l)).map(|n| i.at(l, n)).collect(),
         ),
+        Kind::Associated(tr, _, l) if Some(tr) == sigs.model_trait && i.len(l) == 1 => {
+            ("structural model".into(), vec![i.at(l, 0)])
+        }
         Kind::Adt(id, l) => {
             let a = sigs.adts.get(&id)?;
             let args: Vec<_> = (0..i.len(l)).map(|n| i.at(l, n)).collect();
@@ -296,11 +299,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 d.also(old_span, "the earlier implementation")
             } else {
                 let file = reader.resolved().world.file(old.file);
-                d.related(
-                    &Source::new(&file.path, &file.text),
-                    old_span,
-                    "the earlier implementation",
-                )
+                d.related(&file.source(), old_span, "the earlier implementation")
             };
             out.push((imp.file,d.note("bounds, associated outputs and logical indices do not distinguish implementation heads")
                 .help("use disjoint ordinary receiver or trait type arguments, or remove the duplicate implementation")));

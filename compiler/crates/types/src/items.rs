@@ -104,6 +104,9 @@ pub struct AdtSig {
     pub file: FileId,
     pub generics: Vec<Generic>,
     pub bounds: Vec<TraitApplication>,
+    /// Parenthesized permission indices, separate from the type arguments.
+    #[serde(default)]
+    pub indices: Vec<LogicalIndex>,
     pub fields: Vec<FieldSig>,
     pub variants: Vec<VariantSig>,
     /// declared `: Copy`, `: !Discard`, `: Logical`
@@ -151,6 +154,15 @@ pub struct TraitApplication {
     pub receiver: Ty,
     pub arguments: Vec<Ty>,
 }
+
+impl TraitApplication {
+    /// A charter witness supplies the pure stake type for its receiver.
+    /// The permission is the deed carrying that stake (perm.deed).
+    pub(crate) fn is_charter(&self, resolved: &Resolved) -> bool {
+        self.arguments.is_empty() && resolved.world.is_lang(self.interface, "charter")
+    }
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AssociatedSig {
     pub name: String,
@@ -162,15 +174,15 @@ pub struct AssociatedSig {
     pub logical: bool,
     /// The member's own logical parameters, `type Bound<p: Prop>`.
     #[serde(default)]
-    pub indices: Vec<AssociatedIndex>,
+    pub indices: Vec<LogicalIndex>,
     pub indexed: bool,
     pub bounds: Vec<TraitApplication>,
     pub value: Option<Ty>,
 }
 
-/// A logical parameter of an associated type member.
+/// A logical parameter of a permission record or associated type member.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct AssociatedIndex {
+pub struct LogicalIndex {
     pub name: String,
     /// the token that declares it
     pub decl: u32,
@@ -192,7 +204,23 @@ pub struct TraitSig {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct NeedSlot {
+    pub label: Option<String>,
+    pub span: Span,
+    pub proof: bool,
+    pub conditional: bool,
+    /// Index in FnSig::contract_tys. Absent for proof entries and for
+    /// entries whose type could not be lowered by this stage.
+    pub permission: Option<usize>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FnSig {
+    /// Prefix supplied by a trait or impl. Only the remaining parameters
+    /// can be written at a call of this function.
+    pub inherited_generics: usize,
+    /// Call interface, including named and positional proof slots.
+    pub needs: Vec<NeedSlot>,
     pub name: String,
     pub file: FileId,
     /// the declaration in the file's tree
@@ -240,6 +268,11 @@ pub struct FnSig {
     pub ret_span: Option<Span>,
     pub logic: bool,
     pub permission_step: bool,
+    /// A permission step only because it borrows a record holding a
+    /// permission. The chapter 13 path reads a borrowed record as its
+    /// snapshot, which lends no permission, so there it is a logic fn
+    /// (`fn.erase`). The legacy path still lowers it as a step.
+    pub snapshot_step: bool,
     pub owner: Option<ImplId>,
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
@@ -261,6 +294,21 @@ pub struct FnSig {
     /// `restated_by`.
     #[serde(default)]
     pub restates: Option<FnId>,
+}
+
+impl FnSig {
+    /// A permission step on the chapter 13 path: called as a step, with
+    /// its `needs` and `gives` (`fn.erase`). See [`FnSig::snapshot_step`].
+    pub fn step(&self) -> bool {
+        self.permission_step && !self.snapshot_step
+    }
+
+    /// The non-proof entries in `gives`, with their slot in the
+    /// instantiated contract. Entry.position includes preceding proofs.
+    pub(crate) fn permission_outputs(&self) -> impl Iterator<Item = (usize, &RecordEntry)> {
+        let inputs = self.needs.iter().filter(|q| q.permission.is_some()).count();
+        self.contract_tys.iter().enumerate().skip(inputs)
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -356,9 +404,33 @@ pub struct ImplSig {
     pub equalities: Vec<Equality>,
     pub methods: Vec<FnId>,
     pub associated: Vec<AssociatedSig>,
+    /// Ordinary associated defaults in this implementation's parameter
+    /// space. Derived after merging files, never given fake syntax nodes.
+    #[serde(default)]
+    pub inherited: Vec<(String, Ty)>,
+}
+
+impl TraitSig {
+    /// Substitution of the receiver followed by the ordinary type
+    /// arguments covers every parameter, without logical index holes.
+    pub fn ordinary_parameters(&self) -> bool {
+        self.generics
+            .iter()
+            .all(|p| p.kind == GenericKind::Type && p.opaque_index.is_none())
+    }
 }
 
 impl ImplSig {
+    pub(crate) fn associated_value(&self, name: &str) -> Option<Ty> {
+        if let Some(own) = self.associated.iter().find(|a| a.name == name) {
+            return own.value;
+        }
+        self.inherited
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, t)| *t)
+    }
+
     pub(crate) fn application(&self) -> Option<TraitApplication> {
         let (Def::Item(interface), _) = self.interface.as_ref()? else {
             return None;
@@ -413,6 +485,10 @@ pub struct Sigs {
     /// contents
     #[serde(skip)]
     pub list_adt: Option<ItemId>,
+    /// std's `Drop` (lang item `drop`): what runs when a value goes out
+    /// of scope (`values.drop`)
+    #[serde(skip)]
+    pub drop_trait: Option<ItemId>,
     /// std's `unreachable(p: @False) -> !` (lang item `unreachable`), the
     /// one run-time function logical code may call
     /// (`logic.unreachable.logic`)
@@ -464,6 +540,17 @@ pub struct Sigs {
 }
 
 impl Sigs {
+    /// A type's implementation of std's `Drop`, if it has one.
+    pub(crate) fn drop_impl(&self, item: ItemId) -> Option<&ImplSig> {
+        let drop = self.drop_trait?;
+        self.impls_of
+            .get(&item)
+            .into_iter()
+            .flatten()
+            .map(|i| &self.impls[i.0 as usize])
+            .find(|imp| matches!(imp.interface, Some((Def::Item(id), _)) if id == drop))
+    }
+
     /// Whether a value of this kind is a logical value (`types.logical`):
     /// a logical primitive, a model `ModelOf<T>` (the `Model` trait's
     /// projection) or a logical struct or enum. A field of such a type
@@ -524,12 +611,7 @@ impl Sigs {
             let Kind::Param(parameter) = self.interner.global_kind(bound.receiver) else {
                 return false;
             };
-            if !bound.arguments.is_empty()
-                || !resolved
-                    .world
-                    .is_std_item(bound.interface, "perm", "Charter")
-                || parameter as usize >= adt.generics.len()
-            {
+            if !bound.is_charter(resolved) || parameter as usize >= adt.generics.len() {
                 return false;
             }
             parameters.insert(parameter);
@@ -631,6 +713,33 @@ impl<'r> Reader<'r> {
         &self.resolved.world
     }
 
+    /// Both the identity being tested (possibly a user declaration)
+    /// and the standard library determine this answer.
+    pub fn is_lang(&self, id: ItemId, name: &str) -> bool {
+        crate::record::record(crate::record::Dep::Item(id));
+        self.std().is_lang(id, name)
+    }
+
+    /// A structural model or a derive fully represented by generated
+    /// impls. Neither imposes an extra class requirement on the data.
+    pub fn represented_derive(
+        &self,
+        sigs: &Sigs,
+        file: FileId,
+        bound: Node<'_>,
+        interface: ItemId,
+    ) -> bool {
+        crate::record::record(crate::record::Dep::At(file, bound.index()));
+        (Some(interface) == sigs.model_trait && bound.child(K::DeriveArgs).is_none())
+            || self
+                .resolved
+                .world
+                .file(file)
+                .expanded_derives
+                .binary_search(&bound.index())
+                .is_ok()
+    }
+
     /// Whether a trait is in scope at a place of a file.
     pub fn trait_in_scope(&self, file: FileId, at: Span, id: ItemId) -> bool {
         // the block imports around `at` are in the body's own text
@@ -727,6 +836,22 @@ impl<'r> Reader<'r> {
             .ok()
             .map(|i| uses[i].def)
     }
+}
+
+/// Recognize the logical width by the resolved primitive (ops.by.prop).
+pub(crate) fn pointer_width_path<'a>(
+    path: Node<'a>,
+    text: &str,
+    resolve: impl FnOnce(Node<'a>) -> Option<Def>,
+) -> bool {
+    let mut parts = path.children().filter(|c| c.kind() == K::PathSeg);
+    let (Some(root), Some(member), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    member.text(text) == "BITS"
+        && root.child(K::GenericArgs).is_none()
+        && matches!(root.child(K::Ident).and_then(resolve), Some(Def::Builtin(i))
+            if matches!(BUILTIN[i as usize].0, "usize" | "isize"))
 }
 
 /// The name token of each segment of a path.
@@ -1179,29 +1304,31 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     fn args(&mut self, path: Node<'r>) -> Vec<Ty> {
-        self.generic_arguments(last_args(path))
+        self.generic_arguments(last_args(path), &[])
     }
 
-    fn generic_arguments(&mut self, written: Option<Node<'r>>) -> Vec<Ty> {
+    fn generic_arguments(&mut self, written: Option<Node<'r>>, parameters: &[Generic]) -> Vec<Ty> {
         match written {
             Some(args) => args
                 .children()
                 // a binding `N = U` is not an argument
                 .filter(|c| !c.is_token() && c.kind() != K::TypeBinding)
-                .map(|c| match c.kind() {
-                    K::PathType
-                    | K::NeverType
-                    | K::TupleType
-                    | K::ArrayType
-                    | K::SliceType
-                    | K::RefType
-                    | K::ProofType
-                    | K::FnType
-                    | K::ClosureType
-                    | K::ArrowType
-                    | K::QualifiedType => self.ty(c),
-                    // a literal or an expression: a const or logical argument
-                    _ => self.unknown(),
+                .enumerate()
+                .map(|(i, arg)| {
+                    if let Some(p) = parameters.get(i) {
+                        if let Some(expected) = p.opaque_index {
+                            return self.index_argument(arg, expected);
+                        }
+                        if let Some(error) = p.logical_argument_error(self.reader, self.file, arg) {
+                            return self.error(error);
+                        }
+                    }
+                    if is_type_node(arg.kind()) {
+                        self.ty(arg)
+                    } else {
+                        // A literal or an expression is a const or logical argument.
+                        self.unknown()
+                    }
                 })
                 .collect(),
             None => Vec::new(),
@@ -1317,23 +1444,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
         let item = self.reader.item(id);
         let parameters = generics_of(self.reader, id);
-        let args = if parameters.iter().any(|p| p.opaque_index.is_some()) {
-            written
-                .into_iter()
-                .flat_map(|l| l.children())
-                .filter(|c| !c.is_token())
-                .enumerate()
-                .map(|(i, arg)| {
-                    if let Some(expected) = parameters.get(i).and_then(|p| p.opaque_index) {
-                        self.index_argument(arg, expected)
-                    } else {
-                        self.ty(arg)
-                    }
-                })
-                .collect()
-        } else {
-            self.generic_arguments(written)
-        };
+        let args = self.generic_arguments(written, &parameters);
         let wanted = parameters.len();
         let mut args = args;
         let given = args.len();
@@ -1431,18 +1542,13 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 continue;
             }
             let parameters = generics_of(self.reader, interface);
-            let mut arguments = if let Some(written) = last_args(path)
-                && self.generics.iter().any(|p| p.kind == GenericKind::Logical)
-            {
-                written
-                    .children()
-                    .filter(|argument| !argument.is_token() && argument.kind() != K::TypeBinding)
-                    .enumerate()
-                    .map(|(i, argument)| self.trait_argument(argument, parameters.get(i)))
-                    .collect()
-            } else {
-                self.args(path)
-            };
+            let mut arguments = last_args(path)
+                .into_iter()
+                .flat_map(|written| written.children())
+                .filter(|argument| !argument.is_token() && argument.kind() != K::TypeBinding)
+                .enumerate()
+                .map(|(i, argument)| self.trait_argument(argument, parameters.get(i)))
+                .collect::<Vec<_>>();
             self.trait_defaults(interface, &parameters, &mut arguments, receiver);
             if let Some(written) = last_args(path) {
                 self.bindings(interface, receiver, &arguments, written);
@@ -1544,6 +1650,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     pub(crate) fn trait_argument(&mut self, node: Node<'r>, parameter: Option<&Generic>) -> Ty {
+        if let Some(error) =
+            parameter.and_then(|p| p.logical_argument_error(self.reader, self.file, node))
+        {
+            return self.error(error);
+        }
         if parameter.is_some_and(|p| p.kind == GenericKind::Logical) {
             if matches!(node.kind(), K::PathType | K::PathExpr)
                 && node.children().filter(|n| n.kind() == K::PathSeg).count() == 1
@@ -1668,7 +1779,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                         Some(bound) => self.ty(bound),
                         None => self.unknown(),
                     };
-                    Some(AssociatedIndex {
+                    Some(LogicalIndex {
                         name: name.text(self.reader.text(self.file)).into(),
                         decl: name.index(),
                         ty,
@@ -1920,12 +2031,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let Some(Def::Item(lifetime)) = self.reader.def(declaration.file, parameter.index()) else {
             return self.unknown();
         };
-        if !self
-            .reader
-            .resolved
-            .world
-            .is_std_item(lifetime, "lifetime", "Lifetime")
-        {
+        if !self.reader.std().is_lang(lifetime, "lifetime") {
             return self.unknown();
         }
         let args: Vec<_> = use_site
@@ -1952,13 +2058,32 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.unknown();
         };
         let def = self.reader.def(self.file, last.index());
+        // These types are already fully applied. Once lowered, a primitive
+        // or parameter carries no place to retain arguments for a later check.
+        if let Some(args) = last_args(n).or_else(|| n.child(K::ValueArgs))
+            && match def {
+                Some(Def::Builtin(i)) => {
+                    let (name, class, _) = BUILTIN[i as usize];
+                    class == "prim" || matches!(name, "Nat" | "Int" | "Prop")
+                }
+                Some(Def::Local(local)) => matches!(
+                    local.kind,
+                    LocalKind::Generic | LocalKind::Hidden | LocalKind::Binder
+                ),
+                Some(Def::SelfType) => true,
+                _ => false,
+            }
+        {
+            return self.error(Diagnostic::new(
+                codes::WRONG_COUNT,
+                "this type does not take arguments",
+                args.span(),
+                "remove these arguments",
+            ));
+        }
         if let Some(Def::Item(id)) = def
             && self.reader.item(id).kind == ItemKind::Perm
-            && self
-                .reader
-                .resolved
-                .world
-                .is_std_item(id, "lifetime", "Alive")
+            && self.reader.std().is_lang(id, "alive")
         {
             return self.alive_type(id, n);
         }
@@ -2590,7 +2715,7 @@ fn derive_list_arguments(
         let name = last.text(text);
         let generates = matches!(
             reader.def(file, last.index()),
-            Some(Def::Item(id)) if reader.resolved().world.is_std_item(id, "logical", "Model")
+            Some(Def::Item(id)) if reader.is_lang(id, "model")
         );
         if !generates {
             diags.push((
@@ -2662,6 +2787,54 @@ pub(crate) fn mode_of(n: Node<'_>) -> (Mode, Option<Node<'_>>) {
 
 pub(crate) fn is_type_node(k: K) -> bool {
     k.is_type_node()
+}
+
+impl Generic {
+    pub(crate) fn logical_argument_error(
+        &self,
+        reader: &Reader<'_>,
+        file: FileId,
+        node: Node<'_>,
+    ) -> Option<Diagnostic> {
+        if self.kind != GenericKind::Type
+            || !self.logical
+            || !written_runtime_type(reader, file, node)
+        {
+            return None;
+        }
+        Some(
+            Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("`{}` requires a logical type", self.name),
+                node.span(),
+                "this is a runtime type argument",
+            )
+            .help("use a logical type, such as the model of the runtime type"),
+        )
+    }
+}
+
+/// Recognize a runtime type in an explicit argument before lowering
+/// erases the distinction between a scalar and its logical image. A
+/// projection or alias with no known class is left to type checking.
+fn written_runtime_type(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
+    match n.kind() {
+        K::TupleType => n.children().any(|c| written_runtime_type(reader, file, c)),
+        K::ArrayType | K::SliceType | K::RefType | K::FnType | K::ClosureType => true,
+        K::PathType => match last_segment(n).and_then(|tok| reader.def(file, tok.index())) {
+            Some(d @ Def::Builtin(i)) => {
+                BUILTIN[i as usize].2 == Standing::Type && !logical_std(Some(d))
+            }
+            Some(Def::Item(id)) => {
+                matches!(
+                    reader.item(id).kind,
+                    ItemKind::Struct | ItemKind::Enum | ItemKind::Union
+                ) && !logical_type_node(reader, file, n)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// Whether a type node is logical: a proof, or a name of a logical type.
@@ -2861,6 +3034,37 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     if crate::specs::fold(&mut sigs, resolved) {
         index_impls(&mut sigs);
     }
+    // The trait and implementation can come from independent shards.
+    // Instantiate after folding module specs, before any body projection,
+    // query or export. A written definition always wins, even if malformed.
+    for imp in sigs
+        .impls
+        .iter_mut()
+        .filter(|i| i.file.0 >= sigs.done_files)
+    {
+        let Some((Def::Item(id), _)) = &imp.interface else {
+            continue;
+        };
+        let (Some(tr), Some(args)) = (sigs.traits.get(id), &imp.interface_args) else {
+            continue;
+        };
+        if !tr.ordinary_parameters() || args.len() != tr.generics.len() {
+            continue;
+        }
+        let mut head = Vec::new();
+        for a in &tr.associated {
+            let Some(value) = a.value else { continue };
+            if a.logical || a.indexed || imp.associated.iter().any(|own| own.name == a.name) {
+                continue;
+            }
+            if head.is_empty() {
+                head.push(imp.self_ty);
+                head.extend_from_slice(args);
+            }
+            imp.inherited
+                .push((a.name.clone(), sigs.interner.subst(value, &head)));
+        }
+    }
     let reader = Reader::new(resolved);
     let mut ids: Vec<_> = sigs.aliases.keys().copied().collect();
     ids.sort_by_key(|id| id.0);
@@ -2920,15 +3124,137 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
                 .any(has_deed_record),
             _ => has_deed_record(f.ret),
         };
-        f.permission_step = returns_record
+        let takes = |by_value: bool| {
+            f.params
+                .iter()
+                .any(|p| (p.mode == Mode::Val) == by_value && has_deed_record(p.ty))
+        };
+        let step = returns_record
             || !f.record_needs.is_empty()
             || !f.record_gives.is_empty()
-            || f.params.iter().any(|p| has_deed_record(p.ty));
+            || takes(true);
+        let borrows = takes(false);
+        f.permission_step = step || borrows;
+        f.snapshot_step = borrows && !step;
+        // A standalone logic definition is a closed kernel term. Unlike a
+        // runtime body it has no Core scope to supply the dictionaries of
+        // supertraits. Make simple inherited bounds explicit here, after
+        // merging shards, so calls and definitions agree on the binders.
+        if !f.permission_step && f.owner.is_none() && f.trait_owner.is_none() {
+            let mut i = 0;
+            while i < f.bounds.len() {
+                let b = &f.bounds[i];
+                i += 1;
+                let receiver = b.receiver;
+                if !matches!(sigs.interner.global_kind(receiver), Kind::Param(_)) {
+                    continue;
+                }
+                let Some(tr) = sigs.traits.get(&b.interface) else {
+                    continue;
+                };
+                for parent in &tr.bounds {
+                    if !parent.arguments.is_empty()
+                        || !matches!(sigs.interner.global_kind(parent.receiver), Kind::Param(0))
+                        || Some(parent.interface) == resolved.world.lang_item("model")
+                    {
+                        continue;
+                    }
+                    let bound = TraitApplication {
+                        receiver,
+                        ..parent.clone()
+                    };
+                    if !f.bounds.contains(&bound) {
+                        f.bounds.insert(i, bound);
+                    }
+                }
+            }
+        }
     }
     sigs.model_trait = resolved.world.lang_item("model");
+    runtime_parameters_in_logic(&mut sigs, done);
     sigs.list_adt = resolved.world.lang_item("list");
+    sigs.drop_trait = resolved.world.lang_item("drop");
     sigs.unreachable = resolved.world.lang_item("unreachable");
     sigs
+}
+
+/// A logical signature names a run-time type parameter only through its
+/// model (`types.logical.model`): a by-value parameter or result whose
+/// type is the parameter itself, or a logical type built from it, needs
+/// the parameter to be `Logical`. A borrowed parameter is a place, read
+/// through its model or snapshot where it is used (`logic.capture`).
+fn runtime_parameters_in_logic(sigs: &mut Sigs, done: u32) {
+    let mut found = Vec::new();
+    for f in sigs.fns.iter().filter(|f| f.file.0 >= done && f.logic) {
+        let logical = |i: u32| -> bool {
+            let Some(g) = f.generics.get(i as usize) else {
+                return true;
+            };
+            g.kind != GenericKind::Type
+                || g.logical
+                || f.bounds.iter().any(|b| {
+                    matches!(sigs.interner.global_kind(b.receiver), Kind::Param(p) if p == i)
+                        && sigs
+                            .traits
+                            .get(&b.interface)
+                            .and_then(|t| t.generics.first())
+                            .is_some_and(|s| s.logical)
+                })
+        };
+        let written = f
+            .params
+            .iter()
+            .filter(|p| p.mode == Mode::Val)
+            .map(|p| (p.ty, p.span))
+            .chain(f.ret_span.map(|s| (f.ret, s)));
+        let mut reported = Vec::new();
+        for (ty, span) in written {
+            // one error for each parameter of a declaration
+            if let Some(i) = bare_parameter(sigs, ty, &logical)
+                && !reported.contains(&i)
+            {
+                reported.push(i);
+                found.push((f.file, f.generics[i as usize].name.clone(), span));
+            }
+        }
+    }
+    for (file, name, span) in found {
+        sigs.diags.push((
+            file,
+            Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("`{name}` is a run-time type parameter in a logical signature"),
+                span,
+                format!("logic sees `{name}` only through its model"),
+            )
+            .help(format!(
+                "write `ModelOf<{name}>`, or require `{name}: Logical` if it is a logical type"
+            )),
+        ));
+    }
+}
+
+/// The first run-time type parameter reached through logical type
+/// constructors only: tuples, logical functions and logical structs and
+/// enums. A model, a snapshot, a borrow or a run-time type stops the walk.
+fn bare_parameter(sigs: &Sigs, ty: Ty, logical: &impl Fn(u32) -> bool) -> Option<u32> {
+    match sigs.interner.global_kind(ty) {
+        Kind::Param(i) => (!logical(i)).then_some(i),
+        Kind::Tuple(items) => sigs
+            .interner
+            .global_list(items)
+            .iter()
+            .find_map(|&t| bare_parameter(sigs, t, logical)),
+        Kind::Arrow(a, b) => {
+            bare_parameter(sigs, a, logical).or_else(|| bare_parameter(sigs, b, logical))
+        }
+        Kind::Adt(id, args) if sigs.adts.get(&id).is_some_and(|d| d.logical) => sigs
+            .interner
+            .global_list(args)
+            .iter()
+            .find_map(|&t| bare_parameter(sigs, t, logical)),
+        _ => None,
+    }
 }
 
 fn check_class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId) {
@@ -3202,6 +3528,23 @@ fn collect_file(
                 _ => {}
             }
         }
+        let mut indices = Vec::new();
+        if proverb_resolve::package::is_perm_record(decl)
+            && let Some(params) = decl.child(K::Params)
+        {
+            for p in params.children().filter(|p| p.kind() == K::Param) {
+                if let (Some(name), Some(written)) = (
+                    p.child(K::Ident),
+                    p.children().find(|c| is_type_node(c.kind())),
+                ) {
+                    indices.push(LogicalIndex {
+                        decl: name.index(),
+                        name: name.text(text).to_owned(),
+                        ty: lower.ty(written),
+                    });
+                }
+            }
+        }
         let bounds = lower.bounds(decl);
         sigs.adts.insert(
             id,
@@ -3214,6 +3557,7 @@ fn collect_file(
                 file,
                 generics,
                 bounds,
+                indices,
                 fields,
                 variants,
                 copy,
@@ -3365,18 +3709,36 @@ fn collect_file(
                 .equalities
                 .extend(equalities.iter().copied());
         }
-        sigs.traits.insert(
-            id,
-            TraitSig {
-                file: item.file,
-                node: item.node,
-                generics,
-                bounds,
-                equalities,
-                methods,
-                associated,
-            },
-        );
+        let declaration = TraitSig {
+            file: item.file,
+            node: item.node,
+            generics,
+            bounds,
+            equalities,
+            methods,
+            associated,
+        };
+        // Reject an unrepresented prerequisite even on an unused trait.
+        // Otherwise a class such as Copy disappears from the interface
+        // and an implementation never has to supply that evidence.
+        if !inherited.is_empty()
+            && let Some(span) = crate::queries::unsupported_supertrait(
+                reader.unrecorded(),
+                &declaration,
+                outer[0].logical,
+            )
+        {
+            sigs.diags.push((
+                item.file,
+                Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    "this supertrait prerequisite is not supported",
+                    span,
+                    "this requirement cannot be checked on implementations",
+                ),
+            ));
+        }
+        sigs.traits.insert(id, declaration);
     }
 
     // constants and statics
@@ -3545,6 +3907,9 @@ fn merge(
                     for t in &mut b.arguments {
                         *t = mv(*t);
                     }
+                }
+                for index in &mut adt.indices {
+                    index.ty = mv(index.ty);
                 }
                 for f in &mut adt.fields {
                     f.ty = mv(f.ty);
@@ -3856,8 +4221,8 @@ fn implementation(
                     .map(|p| p.kind)
                     .collect()
             });
-            let mut args = lower.args(path);
             let declared = generics_of(reader, *id);
+            let mut args = lower.generic_arguments(last_args(path), &declared);
             if let Some(written) = last_args(path) {
                 let written = written
                     .children()
@@ -3935,6 +4300,7 @@ fn implementation(
         equalities,
         methods: Vec::new(),
         associated,
+        inherited: Vec::new(),
     });
     let Some(list) = n.child(K::ItemList) else {
         return;
@@ -4274,7 +4640,7 @@ fn function(
     let record_gives = record_entries(K::Gives);
     // every permission entry's type; what is wrong with one is reported
     // where it is checked, not here
-    let contract_tys = [K::Needs, K::Gives]
+    let contract_tys: Vec<_> = [K::Needs, K::Gives]
         .into_iter()
         .flat_map(|clause| contract_entries(n, clause).enumerate())
         .filter_map(|(position, entry)| {
@@ -4295,6 +4661,15 @@ fn function(
             })
         })
         .collect();
+    let needs = contract_entries(n, K::Needs)
+        .map(|entry| NeedSlot {
+            label: entry.child(K::Ident).map(|l| l.text(text).to_owned()),
+            span: entry.span(),
+            proof: entry.child(K::ProofType).is_some(),
+            conditional: entry.child(K::If).is_some(),
+            permission: contract_tys.iter().position(|e| e.node == entry.index()),
+        })
+        .collect();
     let unit_needs = contract_entries(n, K::Needs)
         .enumerate()
         .filter_map(|(position, entry)| {
@@ -4308,6 +4683,8 @@ fn function(
     let logical_tys = logical_tys(&mut lower, file, &generics);
     let id = FnId(sigs.fns.unrecorded().len() as u32);
     sigs.fns.push(FnSig {
+        inherited_generics: outer.len(),
+        needs,
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),
         file,
         node: n.index(),
@@ -4331,6 +4708,7 @@ fn function(
         ret_span,
         logic,
         permission_step,
+        snapshot_step: false,
         owner,
         self_ty,
         trait_owner: None,

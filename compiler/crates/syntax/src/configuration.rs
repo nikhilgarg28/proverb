@@ -684,9 +684,14 @@ impl Selector<'_> {
                     || parent == Some(Kind::ItemList)
                         && grandparent.is_some_and(Kind::is_module_declaration)))
         {
-            self.error(
-                marker,
-                "#[test] requires a named module-level function".into(),
+            self.diags.push(
+                Diagnostic::new(
+                    BAD_CONFIGURATION,
+                    "a test must be a module-level function",
+                    marker,
+                    "invalid `#[test]` placement",
+                )
+                .help("Place `#[test]` on a function declared directly in a module."),
             );
         }
         if !selected {

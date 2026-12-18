@@ -4,7 +4,7 @@
 //! every use, written or found. A binder of the same name inside a term
 //! counts as a use: a warning is then left out, never given wrongly.
 
-use super::{Arg, LArg, LogicalTy, Operand, Place, RVal, Stmt, Tm};
+use super::{Arg, LArg, Listed, LogicalTy, Operand, Place, RVal, Stmt, Tm};
 use proverb_store::terms::Store;
 
 /// The test for a variable's name, and the store the body's terms are in.
@@ -78,9 +78,14 @@ fn params(ps: &[(String, LogicalTy)], p: Is<'_>) -> bool {
     ps.iter().any(|(_, a)| p.lt(a))
 }
 
+fn listed(ls: &[Listed], p: Is<'_>) -> bool {
+    ls.iter().filter_map(|l| l.value.as_ref()).any(|t| p.tm(t))
+}
+
 impl RVal {
     fn mentions(&self, p: Is<'_>) -> bool {
         match self {
+            RVal::Term { value } => p.tm(value),
             RVal::Use { o } | RVal::Repeated { o, .. } => o.mentions(p),
             RVal::Call {
                 f,
@@ -192,25 +197,30 @@ impl Stmt {
                     rest
                 }
                 Stmt::Join {
+                    listed: ls,
                     params: ps,
                     body,
                     rest,
                     ..
                 } => {
-                    if params(ps, p) || body.mentions_in(p) {
+                    if listed(ls, p) || params(ps, p) || body.mentions_in(p) {
                         return true;
                     }
                     rest
                 }
                 Stmt::Loop {
+                    listed: ls,
                     params: ps,
+                    exit_listed,
                     exit_params,
                     inits,
                     body,
                     rest,
                     ..
                 } => {
-                    if params(ps, p)
+                    if listed(ls, p)
+                        || listed(exit_listed, p)
+                        || params(ps, p)
                         || params(exit_params, p)
                         || largs(inits, p)
                         || body.mentions_in(p)

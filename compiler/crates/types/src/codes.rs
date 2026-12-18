@@ -53,6 +53,9 @@ pub const LINEAR_UNBOUND: Code = Code(245);
 /// a pattern `matches!` does not take in logical code (`logic.matches`)
 pub const LOGICAL_PATTERN: Code = Code(246);
 pub const TRAIT_REQUIRES_ITSELF: Code = Code(247);
+/// a logical struct or enum mentions itself where it cannot
+/// (`types.logical.recursive`, RFC 0031)
+pub const RECURSIVE_LOGICAL: Code = Code(239);
 pub const INFINITE_SIZE: Code = Code(248);
 pub const UNFOLD_NOT_OPENABLE: Code = Code(249);
 pub const UNFOLD_ACCESS: Code = Code(250);
@@ -67,6 +70,8 @@ pub const SPEC_INCOMPLETE: Code = Code(253);
 /// A trait value type written against `gen.any.type` or
 /// `gen.any.layout`
 pub const TRAIT_VALUE_TYPE: Code = Code(254);
+/// `ops.reachable`: a statement after one that cannot finish
+pub const UNREACHABLE_STATEMENT: Code = Code(255);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -121,6 +126,7 @@ pub const ALL: &[Code] = &[
     LINEAR_UNBOUND,
     LOGICAL_PATTERN,
     TRAIT_REQUIRES_ITSELF,
+    RECURSIVE_LOGICAL,
     INFINITE_SIZE,
     UNFOLD_NOT_OPENABLE,
     UNFOLD_ACCESS,
@@ -131,4 +137,5 @@ pub const ALL: &[Code] = &[
     UNUSED_LOCAL,
     BINDING_NAMED_AS_VARIANT,
     TRAIT_VALUE_TYPE,
+    UNREACHABLE_STATEMENT,
 ];

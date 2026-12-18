@@ -1,0 +1,5 @@
+use std::logical::PartialEquiv;
+
+logic fn apart<T: Logical + Copy + PartialEquiv>(a: T, b: T) -> Prop { a != b }
+
+logic fn mixed<T: Logical + Copy + PartialEquiv>(a: T, b: T, c: T) -> Prop { a === b == c }

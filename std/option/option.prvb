@@ -1,7 +1,9 @@
 // `Option`: a value, or none (`types.class.discard.param`).
 
+use std::logical::{False, ModelOf, PartialEquiv, Equiv};
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
+#[attr(Lang { item: "option" })]
 pub enum Option<T: ?Discard> {
     Some(T),
     None,
@@ -33,6 +35,15 @@ impl<T: ?Discard> Option<T> {
     }
 }
 
+impl<T: ?Discard + PartialEq> PartialEquiv for ModelOf<Option<T>> {
+    logic fn equiv(a: Self, b: Self) -> Prop {
+        match a {
+            None => match b { None => true === true, Some(_) => False },
+            Some(x) => match b { None => False, Some(y) => x == y },
+        }
+    }
+}
+
 impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@(r <==> self == other))
@@ -43,6 +54,8 @@ impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
         }
     }
 }
+
+impl<T: ?Discard + Eq> Equiv for ModelOf<Option<T>> {}
 
 impl<T: ?Discard + Eq> Eq for Option<T> {
 }

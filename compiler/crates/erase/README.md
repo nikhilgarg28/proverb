@@ -57,3 +57,182 @@ read and write the original storage, including across calls.
 Bindings use an undo journal across branches and loops. Only changes are
 saved for a control-flow exit; the local table is not copied at branches.
 The output order is the declaration order regardless of thread scheduling.
+
+## Chapter 13 item requests
+
+`chapter13::Erasure::new` takes a checked program, target and specialization
+policy. It builds the declaration and specialization indexes once. A
+non-generic runtime declaration can be requested with `root(name)`. Its
+`Request::lower` returns a `LocalBody` without lowering callees. Following a
+callee yields another request pinned to this environment. Callers can key
+work by `Request::identity`. The `InstanceKey` distinguishes functions,
+shared bodies, thunks and cleanup routines even if their display names
+coincide. A specialized function and its adapter implement one symbol.
+Thunks use trait and method names, the runtime receiver and the exact
+type arguments used in dispatch, even if an argument itself erases. A key alone gives no assurance that the defining inputs match.
+For priority requests, `InstanceKey::scheduling_key` groups specializations
+and adapters with the originating declaration. Thunks and cleanup routines
+use their generated symbols directly.
+
+The local function's types, constructor indices, calls and static operands
+address its own tables. A data slot describes a named static, member table
+or type record. The batch collector uses the same lowering function and
+assigns program-wide numbers only at link time. It also expands witness
+tables and checks the whole erasure. For a linked subset, `Request::collect`
+places the requested instance at function slot zero and follows calls,
+table entries and named data imports. It gives reachable statics dense
+slots in discovery order. Neither this subset nor a single local body
+authorizes execution. The driver still requires whole-target validation.
+
+Chapter 13 uses the same lowering for a single checked request and eager
+collection. The [scheduler](../work/src/lib.rs) publishes results in input
+order. On publication, the collector assigns each newly referenced instance
+its permanent index for this build. Workers can pick it up while earlier
+siblings finish. A recursive edge only records the existing index. No worker
+waits on its own dependency. Relocation runs as each result is published.
+Discovery errors still take precedence over relocation errors.
+
+Follow a local static operand through `LocalBody::data_requests`. Its
+`DataRequest::identity` distinguishes named statics, type records and member
+tables. A table key includes the complete bound in Core tree form, so it
+preserves logical indices across stores. The batch linker compares bounds
+directly in the revision and skips this serialization.
+`DataRequest::lower` returns a local initializer, runtime types and function
+imports. Size and alignment operands use that initializer's type slots.
+Function address operands refer to its imports, including witness thunks
+and record drop glue. Reading a table does not lower the functions it
+names. The batch collector consumes the same initializers and relocates
+them into its single data address space. Exact bounds distinguish member
+tables even when their rendered names coincide.
+
+### Trait values
+
+In a runtime trait value the first field is the payload. Each hidden type
+then contributes a pointer to its static type record and a pointer to each
+member table in shared-ABI order, including supertraits. Both kinds of
+static use the ordinary local data requests. Opening a value loads those
+addresses at the open site. Nested opens may read outer witnesses. Hiding
+an opened type again forwards the same addresses. A payload projection is
+a place, so borrowing it keeps the original storage. Only the payload
+needs cleanup. Logical trait values contribute no runtime fields.
+
+This path covers concrete payload types with argument-free bounds.
+Payload types that still name a hidden parameter, parameterized bounds
+and general calls at opened type arguments need further lowering. The
+checked Core fixtures exercise a subset of the source language.
+
+### Live edits
+
+For fully filled Core, keep a `LiveSession` and call `update` with the
+current store, program, target, specialization policy and worker count.
+A successful `Revision` exposes checked Core and an immutable linked program.
+Clone the latter's `Arc` to keep a running image pinned across edits.
+
+For elaborated source with proof holes, use
+`LiveSession::with_search(search, library)` and call `update_and_fill`
+with each revision's unfilled program. Use deterministic search such as
+`proverb_elab::from_typed::FactSearch`. The session fixes the search and
+library for its lifetime. Start another session to change either. Each
+update validates the library prefix. Cached solutions belong to a specific
+declaration, its unfilled body and the store holding the terms. They are
+applied to the current body slots only after all checks succeed. On a
+check error the caller's program is unchanged. An erasure error leaves
+the checked solutions in the program. A strict session cannot see these
+cached results.
+
+Core rebuilds the namespace on each revision. Within one store lineage
+and fixed library, the session can fork the admitted logic if the generated
+and written inductives, reserved names and full definitions still match.
+A runtime signature change alone can retain this result even when it
+invalidates all body checks.
+A successful live check can retain the erased call graph verdict when the
+declaration environment, body membership and all erased bodies match.
+This includes erased steps in ordinary body storage. Scalar values and
+logical definitions alone cannot add an edge. A changed graph is checked
+in full, expanding each requested trait member across implementations and
+defaults, then removing leaves through reverse edges. Diagnostics retain
+the original order of all remaining callers.
+
+The session can retain other declaration checks when store ancestry,
+generated and written declarations,
+static initializers and the set of functions with bodies all match.
+Admission checks a changed opaque value even when its type and opacity
+are unchanged. Clients can then retain their judgments. An explicit
+opening exports a separate equation. A changed equation, transparent
+body, statement or opacity flag requires fresh declaration and body checks.
+Erasure does not consult these equations. After a successful check it can
+keep the linked program if the runtime environment, bodies and all newly
+filled terms match. A rejected edit publishes neither checks nor IR.
+
+A no-op retains the linked program. In sharing profiles each generic declaration
+records whether it requires specialization or depends on the availability
+of shared callees. A Closed type parameter, a missing body or an unavailable
+member table forces specialization. A body edit refreshes only the edited
+declarations' constraints. When an edge changes, walk reverse edges to the
+affected callers. Clear their decisions, then propagate concrete requirements
+and constraints from unaffected callees. A cycle can lose its last reason to
+specialize without revisiting unrelated components. Fully specialized builds skip that analysis. Changing the
+runtime declaration environment, store ancestry, target or profile prevents reuse
+of local instances. Within one profile a change in forced specialization
+invalidates only definitions entering or leaving the forced set, including
+dependent callers. If any have live instances, rediscover their imports
+and keep unrelated local bodies. Otherwise ordinary patching still works.
+The threshold decision depends on the instance's own definition.
+
+For a compatible edit, an index maps each changed definition to its
+previous instances, including adapters and shared bodies. Lower them on
+the usual workers. If every ordered list of types, callees, data and
+witness requests still matches, discovery would assign the same numbers.
+Apply the saved relocations only to changed functions. A proof edit that
+produces identical local IR can keep the linked image. `linked_instances`
+counts the functions relocated, independently of how many were lowered.
+For a successful local patch, `Revision::patch_since` supplies
+the ordered function and scalar initializer slots to a consumer holding
+a weak reference to the exact previous IR. A copied or unrelated
+base, or a full relink, gives no such list. An empty function list means
+that the functions survived unchanged. The patch owns the function rows
+displaced by relocation for the lifetime of the revision. This lets the
+verifier check old signatures even after the old arena has been released.
+
+All batch roots have fixed positions before discovery starts. A caller
+may add, remove or redirect calls to those roots if its remaining callees
+keep their exact inputs and order and its other imports still match.
+Rebuild the caller's call relocations even when its local instructions
+are identical. A different generic instance can change discovery order,
+so changing those imports still triggers a full relink. An instance with exactly matching inputs can supply its current
+local body. If speculative lowering failed, discard that attempt and run
+the ordinary collector. This preserves diagnostic order and avoids
+reporting failures in instances no longer required. A new image always
+requires interface verification.
+
+An initializer edit to an immutable scalar with the same name, type and
+position causes a fresh check of its readers. Proof search has the
+admitted logic and records any initializer it consults through
+`SearchContext::static_decl`. Workers share an immutable name index.
+The checker records positions only within the matched declaration
+environment. A rename, insertion or reorder discards those positions.
+A proof unrelated to a scalar value edit stays reusable.
+Unchanged bodies with identical filled terms can retain their lowering.
+If only scalar data changed, look up the changed source positions in the
+sorted relocation list and refresh only their linked slots,
+including any unused declarations. The existing function arena can stay
+in place when there is no other owner. Pinned readers keep their old
+revision, and the new data still requires interface verification.
+A change to string storage can affect the length in a function and therefore
+still invalidates the environment.
+
+A rejected check leaves the last successful pair intact. If erasure fails
+after checking advances, discard the old IR before the next edit.
+
+This opt-in path retains local and linked bodies plus relocation maps.
+Relocation borrows the local type, callee, data and witness tables. Live
+workers copy only the function for patching. One-shot workers move both
+the function and its tables to the collector. A one-shot CLI invocation
+fills fresh holes against the selected library and uses the ordinary collector.
+
+A caller that needs to report warnings or inspect checked signatures before
+lowering can use `check_and_fill` followed by `PendingRevision::erase`.
+A failed check preserves the previous revision. Dropping a successful
+admission before erasing it discards the previous IR because the next body
+delta will be relative to the newly admitted program. The ordinary
+`update_and_fill` entry performs both operations together.

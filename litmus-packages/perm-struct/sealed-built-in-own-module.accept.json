@@ -1,0 +1,12 @@
+{
+  "question": "May the module that declares a sealed permission build one, and other modules use it through that module's functions?",
+  "spec": [
+    "perm.struct"
+  ],
+  "rfc": "0080",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod ticket {\n    #[derive(Phantom, !Discard)]\n    pub struct Ticket { _seal: () }\n    pub fn issue() -> Ticket { Ticket { _seal: () } }\n    pub fn redeem(t: Ticket) { let Ticket { _seal } = t; }\n}\n\nfn use_one() { let t = ticket::issue(); ticket::redeem(t); }\n"
+  }
+}

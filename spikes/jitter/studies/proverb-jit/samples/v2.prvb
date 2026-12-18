@@ -1,0 +1,6 @@
+fn double(x: u32) -> u32 { x * 3 }
+fn cold(x: u32) -> u32 { x + 99 }
+fn choose(x: u32) -> u32 {
+    if x == 0 { cold(x) } else { double(x) + 1 }
+}
+fn main() -> u32 { choose(20) }

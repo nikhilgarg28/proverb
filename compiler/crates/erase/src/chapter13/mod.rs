@@ -26,11 +26,17 @@
 //! Generic functions are specialized: every function with no type
 //! parameters is a root, and each call, function address or trait member
 //! call at closed type arguments asks for an instance. Instances are
-//! lowered one per work item, in rounds, and linked in the order they were
+//! lowered concurrently as discovered and linked in the order they were
 //! first asked for, so the output does not depend on the thread count.
 
 mod body;
+mod data;
 mod link;
+mod live;
+pub use live::{LinkedPatch, LiveSession, PendingRevision, Revision};
+mod request;
+pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
+pub use ty::RTy as RuntimeType;
 mod ty;
 
 use proverb_core::chapter13 as c;
@@ -47,6 +53,15 @@ pub(crate) fn unsupported(what: &str) -> Error {
     }
 }
 
+fn rejected(e: c::error::CoreError) -> Error {
+    Error {
+        kind: ErrorKind::Rejected,
+        function: (!e.decl.is_empty()).then(|| e.decl.clone()),
+        message: e.to_string(),
+        path: e.path.clone(),
+    }
+}
+
 /// A chapter 13 program the chapter 13 checker accepted. The constructor is
 /// the checking boundary: erasure reads only checked programs.
 pub struct Checked13<'p> {
@@ -55,14 +70,33 @@ pub struct Checked13<'p> {
 }
 
 impl<'p> Checked13<'p> {
+    /// Recheck a fully filled revision in a live session. Return the
+    /// number of local judgments retained from its last successful check.
+    pub fn in_session(
+        st: &'p mut proverb_store::terms::Store,
+        program: &'p c::Program,
+        session: &mut c::check::Session,
+        threads: usize,
+    ) -> std::result::Result<(Self, usize), c::error::CoreError> {
+        let reused = session.check(st, program, threads)?;
+        Ok((Self { st, program }, reused))
+    }
+
     pub fn new(st: &'p mut proverb_store::terms::Store, program: &'p c::Program) -> Result<Self> {
-        c::check::check_program(st, program).map_err(|e| Error {
-            kind: ErrorKind::Rejected,
-            function: (!e.decl.is_empty()).then(|| e.decl.clone()),
-            message: e.to_string(),
-            path: e.path.clone(),
-        })?;
+        c::check::check_program(st, program).map_err(rejected)?;
         Ok(Checked13 { st, program })
+    }
+
+    /// Recheck a serialized program. Supplied proofs must stand on
+    /// their own, without elaboration or a search for missing terms.
+    pub fn verifying_parallel(
+        st: &'p mut proverb_store::terms::Store,
+        program: &'p c::Program,
+        library: Option<&c::kernel::LibraryKernel>,
+        threads: usize,
+    ) -> std::result::Result<Self, c::error::CoreError> {
+        c::check::check_parallel(st, program, None, library, threads)?;
+        Ok(Self { st, program })
     }
 
     /// Check a program whose holes elaboration's `search` fills, in one
@@ -73,9 +107,7 @@ impl<'p> Checked13<'p> {
         program: &'p mut c::Program,
         search: &dyn c::check::Search,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        let fills = c::check::check_program_with(st, program, Some(search))?;
-        *program = std::mem::take(program).filled(st, &fills);
-        Ok(Checked13 { st, program })
+        Self::filling_parallel(st, program, search, None, 1)
     }
 
     /// [`Checked13::filling`] on a program after a library checked
@@ -88,11 +120,18 @@ impl<'p> Checked13<'p> {
         search: &dyn c::check::Search,
         library: Option<&c::kernel::LibraryKernel>,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        let fills = match library {
-            Some(l) => c::check::check_program_over(st, program, Some(search), l)?,
-            None => c::check::check_program_with(st, program, Some(search))?,
-        };
-        *program = std::mem::take(program).filled(st, &fills);
+        Self::filling_parallel(st, program, search, library, 1)
+    }
+
+    /// As filling_after, with a bounded worker count for body checks.
+    pub fn filling_parallel(
+        st: &'p mut proverb_store::terms::Store,
+        program: &'p mut c::Program,
+        search: &dyn c::check::Search,
+        library: Option<&c::kernel::LibraryKernel>,
+        threads: usize,
+    ) -> std::result::Result<Self, c::error::CoreError> {
+        c::check::check_and_fill(st, program, search, library, threads)?;
         Ok(Checked13 { st, program })
     }
 
@@ -122,10 +161,8 @@ pub(crate) struct Cx<'p> {
     /// its position here.
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
     pub(crate) static_ids: FxMap<&'p str, usize>,
-    /// The generic functions compiled once per argument whatever the
-    /// policy: a shared body could not make a member table one of their
-    /// calls needs ([`body::forced_specialize`]).
-    pub(crate) forced: std::collections::HashSet<String>,
+    /// Concrete ABI requirements and their dynamic callers.
+    pub(crate) constraints: body::Constraints,
     /// The target the program is erased for: its pointer width sizes
     /// pointers, `usize` and every size and offset.
     pub(crate) target: proverb_target::Target,
@@ -180,7 +217,7 @@ impl<'p> Cx<'p> {
             bodies: p.bodies.iter().map(|(n, b)| (n.as_str(), b)).collect(),
             statics: vec![],
             static_ids: FxMap::default(),
-            forced: Default::default(),
+            constraints: Default::default(),
         };
         for decl in &p.statics {
             let storage = match &decl.init {
@@ -198,47 +235,83 @@ impl<'p> Cx<'p> {
                 cx.statics.push(RuntimeStatic { decl, storage });
             }
         }
-        cx.forced = body::forced_specialize(&cx);
         Ok(cx)
     }
 }
 
 /// A runtime function at closed type arguments.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Instance {
     pub(crate) name: String,
     pub(crate) types: Vec<c::Ty>,
-    /// The identity of the instance: its name and the runtime types of its
-    /// arguments.
-    pub(crate) key: (String, Vec<ty::RTy>),
-    pub(crate) kind: Kind,
+    pub(crate) key: InstanceKey,
 }
 
-/// What an instance is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Kind {
-    /// A function at its type arguments: the generic body specialized, or
-    /// an adapter to the shared body, as the policy says.
-    Instance,
-    /// The shared body of a generic function (`name`, no types).
-    Shared,
-    /// The entry of the member table of `trait` at the concrete type
-    /// `types[0]` for its `member`th runtime member: the member's
-    /// implementation, called through the shared ABI.
-    Thunk { r#trait: String, member: usize },
-    /// The drop glue of the concrete type `types[0]`: a function of one
-    /// `&mut` parameter that ends the value it points to
-    /// (`core.ctx.drop`).
-    Glue,
-    /// The drop entry of the type record of the concrete type `types[0]`,
-    /// `fn(record: *u8, value: *u8)`: its drop glue on the value; with no
-    /// types, the entry of every type with no cleanup, which does nothing.
-    RecordDrop,
-    /// The shared glue of the constructor of the struct, enum or tuple type
-    /// `types[0]`, its arguments type parameters: the drop entry of the
-    /// records a shared body makes for its dynamic types
-    /// (`body::shared::lower_shared_glue`).
-    SharedGlue,
+/// A runtime symbol, independent of display syntax, discovery order,
+/// store IDs and the position of a method in its table. An adapter and
+/// a specialized definition implement the same externally callable symbol.
+/// Artifact validity also depends on policy, layout and the checked inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+pub enum InstanceKey {
+    Function {
+        name: String,
+        arguments: Vec<RuntimeType>,
+    },
+    Shared(String),
+    /// A closed receiver and the exact type arguments used in dispatch.
+    /// The bound's logical indices do not select a runtime implementation.
+    Thunk {
+        r#trait: String,
+        member: String,
+        receiver: Box<RuntimeType>,
+        arguments: Vec<u8>,
+    },
+    Glue(RuntimeType),
+    /// None is the common entry of records with no cleanup.
+    RecordDrop(Option<RuntimeType>),
+    SharedNamedGlue(String),
+    SharedTupleGlue(usize),
+}
+
+impl InstanceKey {
+    fn root(name: &str) -> Self {
+        Self::Function {
+            name: name.into(),
+            arguments: vec![],
+        }
+    }
+    /// Source bodies and their adapters follow declaration priorities.
+    /// Synthetic jobs have no declaration and use their portable symbol.
+    pub fn scheduling_key(&self, plan: c::check::BodySchedule<'_>) -> [u8; 32] {
+        match self {
+            Self::Function { name, .. } | Self::Shared(name) => plan.key(name),
+            _ => self.symbol(),
+        }
+    }
+
+    /// The same identity before discovery, after linking and in packed IR.
+    pub fn symbol(&self) -> [u8; 32] {
+        if let Self::Function { name, arguments } = self
+            && arguments.is_empty()
+        {
+            return crate::ir::source_symbol(name);
+        }
+        // A tagged tree of ordered fields, with neither arena indices nor
+        // maps. Stream into the digest without allocating a second copy.
+        let mut hash = blake3::Hasher::new_derive_key("proverb generated instance v1");
+        serde_json::to_writer(&mut hash, self).expect("an instance key is a serializable tree");
+        *hash.finalize().as_bytes()
+    }
+
+    fn displayed_arguments(&self) -> &[RuntimeType] {
+        match self {
+            Self::Function { arguments, .. } => arguments,
+            // Trait arguments already appear in the display label.
+            Self::Thunk { receiver, .. } => std::slice::from_ref(receiver),
+            Self::Glue(t) | Self::RecordDrop(Some(t)) => std::slice::from_ref(t),
+            _ => &[],
+        }
+    }
 }
 
 /// A static the lowered function refers to by the key the linker makes it
@@ -349,9 +422,9 @@ pub enum Compile {
 pub enum Specialization {
     /// Every instance is specialized.
     AlwaysSpecialize,
-    /// Every instance goes through the shared body.
+    /// Every instance that admits sharing goes through the shared body.
     AlwaysShare,
-    /// An instance is specialized when its generic function's body has at
+    /// A shareable instance is specialized when its generic body has at
     /// most this many statements ([`statement_count`]), and goes through
     /// the shared body otherwise.
     Threshold(usize),
@@ -359,10 +432,10 @@ pub enum Specialization {
 
 impl Specialization {
     /// How an instance of the generic function `name` is compiled.
-    /// A function in [`Cx::forced`] is compiled once per argument whatever
+    /// A function forced by [`Cx::constraints`] is compiled once per argument whatever
     /// the policy.
     pub(crate) fn compile(self, cx: &Cx<'_>, name: &str) -> Compile {
-        if cx.forced.contains(name) {
+        if cx.constraints.contains(name) {
             return Compile::Specialized;
         }
         match self {
@@ -379,39 +452,9 @@ impl Specialization {
 /// The number of statements in a body: every statement form counts one,
 /// with the statements nested in it.
 pub fn statement_count(s: &c::Stmt) -> usize {
-    use c::Stmt as S;
-    1 + match s {
-        S::Var { rest, .. }
-        | S::Assign { rest, .. }
-        | S::LetE { rest, .. }
-        | S::Take { rest, .. }
-        | S::Put { rest, .. }
-        | S::Unpack { rest, .. }
-        | S::Destruct { rest, .. }
-        | S::Pack { rest, .. }
-        | S::Select { rest, .. }
-        | S::SelectVal { rest, .. }
-        | S::EndE { rest, .. }
-        | S::Clear { rest, .. }
-        | S::Hold { rest, .. }
-        | S::HoldCall { rest, .. }
-        | S::Release { rest, .. }
-        | S::Enter { rest, .. }
-        | S::OpenAny { body: rest, .. }
-        | S::AnyHold { rest, .. } => statement_count(rest),
-        S::Case { arms, .. } => arms.iter().map(|(_, (_, b))| statement_count(b)).sum(),
-        S::CasePlace { arms, .. } => arms.iter().map(|(_, b)| statement_count(b)).sum(),
-        S::Join { body, rest, .. } | S::Loop { body, rest, .. } => {
-            statement_count(body) + statement_count(rest)
-        }
-        S::Jump { .. }
-        | S::Continue { .. }
-        | S::Break { .. }
-        | S::Ret { .. }
-        | S::RetPlaces { .. }
-        | S::Abort { .. }
-        | S::Absurd { .. } => 0,
-    }
+    let mut count = 0;
+    c::erase::statements(s, |_, _| count += 1);
+    count
 }
 
 /// Erase a checked chapter 13 program for `target`, specializing every
@@ -435,17 +478,19 @@ pub fn erase_with(
     policy: Specialization,
     threads: usize,
 ) -> Result<Program> {
-    if checked
-        .program
-        .pointer_width
-        .is_some_and(|w| w != target.pointer_width.bits())
-    {
-        return Err(unsupported(
-            "a program checked for a different pointer width",
-        ));
-    }
-    let cx = Cx::new(checked.st, checked.program, target)?;
-    link::link(&cx, policy, threads)
+    Erasure::new(checked, target, policy)?.collect(threads)
+}
+
+/// Source publication is a link decision. Neither the kernel nor an
+/// independently lowered body needs the public name of a declaration.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Foreign {
+    /// Canonical names of C functions and their external spellings.
+    pub functions: std::collections::BTreeMap<String, String>,
+    /// C layouts, including ones reachable only through a header.
+    pub structs: Vec<(String, Option<String>)>,
+    pub aliases: Vec<(String, c::Ty)>,
 }
 
 #[cfg(test)]
