@@ -701,11 +701,15 @@ impl P<'_> {
                 RParen,
                 NamedRet,
                 "the results",
-                |p| p.at(Ident),
+                P::at_tuple_component,
                 |p| {
+                    // a part may be left unnamed after the first, as in
+                    // any tuple type (`syntax.type.tuple.dependent`)
                     let m = p.open();
-                    p.bump();
-                    p.expect(Colon, "`:` and the result's type");
+                    if p.at(Ident) && p.nth(1) == Colon {
+                        p.bump();
+                        p.bump();
+                    }
                     p.ty();
                     p.close(m, Param);
                 },
