@@ -354,10 +354,20 @@ impl Lower<'_, '_> {
                 .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, n, 0);
             self.require(nonnegative, 13);
         }
-        let n = if self.b.func.dfg.value_type(n) == types::I64 {
-            n
-        } else {
-            self.b.ins().uextend(types::I64, n)
+        let n = match self.b.func.dfg.value_type(n) {
+            types::I64 => n,
+            // A 128-bit count past 64 bits is past every width: it shifts
+            // like `bits`.
+            types::I128 => {
+                let wide =
+                    self.b
+                        .ins()
+                        .icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, n, i64::from(bits));
+                let low = self.b.ins().ireduce(types::I64, n);
+                let all = self.b.ins().iconst(types::I64, i64::from(bits));
+                self.b.ins().select(wide, all, low)
+            }
+            _ => self.b.ins().uextend(types::I64, n),
         };
         let big = self
             .b

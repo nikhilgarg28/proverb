@@ -3,6 +3,11 @@ Writes the chapter 13 programs (`CoreSpec.Export`), each with its text
 (`CoreSpec.Print`): a prelude and one file per program.
 
   export chapter13 <dir>
+  export fuzz <first seed> <count> <dir>
+
+`export fuzz` writes the random programs of `CoreSpec.Kernel.Fuzz`, one
+per seed. Each is meant to be accepted: one the checker rejects is written
+as a `.reject.json` with its error, a bug in the generator.
 
 This is tooling. It is not part of what is proved, and its functions need
 not be total.
@@ -27,6 +32,7 @@ import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.Lists
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
+import Proverb.CoreSpec.Fuzz
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Export
@@ -46,13 +52,40 @@ def slug (s : String) : String :=
 
 end Export
 
+/-- The prelude every exported program is checked against. -/
+def Export.base (env : Lean.Environment) : CoreSpec.Kernel.Program :=
+  CoreSpec.Kernel.Lists.withLists (CoreSpec.Kernel.Integers.withIntegers (CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.DeedLitmus.withWitnesses (CoreSpec.Kernel.Deeds.withDeeds {env}))))
+
 def main (args : List String) : IO UInt32 := do
   match args with
+  | ["fuzz", first, count, dir] =>
+      let (some first, some count) := (first.toNat?, count.toNat?)
+        | IO.eprintln "usage: export fuzz <first seed> <count> <dir>"; pure 1
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
+      IO.FS.createDirAll dir
+      let base := Export.base env
+      let prelude := base.exported
+      IO.FS.writeFile s!"{dir}/prelude.json" ((Lean.toJson prelude).compress ++ "\n")
+      let mut rejected := 0
+      for seed in List.range' first count do
+        let name := s!"fuzz-{seed}"
+        let f ← match CoreSpec.Kernel.fixture prelude name (CoreSpec.Kernel.Fuzz.program base seed) with
+          | .ok f => pure f
+          | .error e => throw (IO.userError s!"{name}: {e}")
+        let kind := if f.accept then "accept" else "reject"
+        if !f.accept then
+          rejected := rejected + 1
+          IO.eprintln s!"{name}: rejected: {f.error}"
+        IO.FS.writeFile s!"{dir}/{name}.{kind}.json" ((Lean.toJson f).compress ++ "\n")
+        IO.FS.writeFile s!"{dir}/{name}.{kind}.core" (CoreSpec.Print.program f.program)
+      IO.println s!"wrote {count} programs to {dir}, {rejected} rejected"
+      pure (if rejected == 0 then 0 else 1)
   | ["chapter13", dir] =>
       Lean.initSearchPath (← Lean.findSysroot)
       let env ← Lean.importModules #[{module := `Init}] {}
       IO.FS.createDirAll dir
-      let base := CoreSpec.Kernel.Lists.withLists (CoreSpec.Kernel.Integers.withIntegers (CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.DeedLitmus.withWitnesses (CoreSpec.Kernel.Deeds.withDeeds {env}))))
+      let base := Export.base env
       let prelude := base.exported
       IO.FS.writeFile s!"{dir}/prelude.json" ((Lean.toJson prelude).compress ++ "\n")
       let programs := CoreSpec.Kernel.DeedLitmus.programs base ++ CoreSpec.Kernel.KernelLitmus.programs base
@@ -77,5 +110,5 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"wrote {programs.length + fills.length} programs to {dir}"
       pure 0
   | _ =>
-      IO.eprintln "usage: export chapter13 <dir>"
+      IO.eprintln "usage: export chapter13 <dir> | export fuzz <first seed> <count> <dir>"
       pure 1
