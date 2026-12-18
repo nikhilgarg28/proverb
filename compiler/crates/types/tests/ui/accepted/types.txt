@@ -457,8 +457,14 @@ std/option/option.prvb:
   129:18 a: T, held by `&`
   131:22 b: T, held by `&`
 std/perm/perm.prvb:
-  12:19 a: (), held by `&`
-  12:29 b: (), held by `&`
+  33:19 a: Snap<()>
+  33:34 b: Snap<()>
+  37:19 a: Snap<Abort>
+  37:34 b: Snap<Abort>
+  41:19 a: Snap<Heap>
+  41:34 b: Snap<Heap>
+  45:19 a: Snap<Globals>
+  45:34 b: Snap<Globals>
 std/prim/i128.prvb:
   338:24 self: i128
   338:30 n: u32
