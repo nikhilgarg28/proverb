@@ -10912,6 +10912,8 @@ impl<'a> Body<'a> {
             },
             K::Tuple(es) => c::RVal::Tuple {
                 elems: self.operands(es)?,
+                ty: None,
+                logical: vec![],
             },
             K::Array(es) => {
                 let c::Ty::Array { elem, .. } = self.ty(e)? else {
