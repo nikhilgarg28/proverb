@@ -3,5 +3,6 @@
 //~ rfc: 0005
 
 use std::lifetime::{Lifetime, Alive};
-struct Holder<k: Lifetime> { alive: Alive(k) }
-fn pack<k: Lifetime>(alive: Alive(k)) -> Holder<k> { Holder { alive } }
+#[derive(!Discard)]
+struct Holder<k: Lifetime> { alive: Alive<k> }
+fn pack<k: Lifetime>(alive: Alive<k>) -> Holder<k> { Holder { alive } }
