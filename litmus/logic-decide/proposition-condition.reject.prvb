@@ -1,0 +1,7 @@
+//~ question: Is a proposition rejected as the condition of a logical `if`?
+//~ spec: logic.if
+//~ rfc: 0079
+
+logic fn is_zero(n: Nat) -> bool { if n === 0 { true } else { false } } //~ error[P0200]: the condition of `if` is a `bool`, and this is a proposition
+
+fn main() {}

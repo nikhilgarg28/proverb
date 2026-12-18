@@ -51,12 +51,16 @@ gen-recursion/interface-argument-grows.reject.prvb:1 P0301 [word: core] the core
 gen-recursion/member-argument-grows.reject.prvb:1 P0301 [word: core] the core checker rejects this program: recursive instantiation can grow an ordinary type parameter
 life-alive/lifetime-opaque-type-variant-4.reject.prvb:4 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 life-alive/lifetime-opaque-type-variant-4.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+logic-decide/proposition-condition.reject.prvb:5 P0300 [word: core] the compiler cannot translate a proposition-valued logical condition to the core yet
+logic-decide/proposition-condition.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate a proposition-valued logical condition to the core yet
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb:4 P0300 [word: core] the compiler cannot translate the declared equivalence of this logical type to the core yet
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate the declared equivalence of this logical type to the core yet
 logic-eq/equivalence-builtin-scalars-variant-4.reject.prvb:4 P0300 [word: core] the compiler cannot translate the declared equivalence of this logical type to the core yet
 logic-eq/equivalence-builtin-scalars-variant-4.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate the declared equivalence of this logical type to the core yet
 logic-facts/negated-condition-after-break.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 logic-facts/negated-condition-after-break.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0300 [word: core] the compiler cannot translate this logical local to the core yet
+logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate this logical local to the core yet
 logic-hole-length/index-past-length.reject.prvb:6 P0300 [word: core] the compiler cannot translate this runtime snapshot type to the core yet
 logic-hole-length/index-past-length.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate this runtime snapshot type to the core yet
 logic-hole/hole-does-not-instantiate.reject.prvb:4 P0300 [word: core] the compiler cannot translate this runtime snapshot type to the core yet
@@ -85,6 +89,8 @@ ops-for/for-lend-holds.reject.prvb:4 P0300 [word: core] the compiler cannot tran
 ops-for/for-lend-holds.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 ops-int/as-narrowing-fact.reject.prvb:4 P0300 [word: core] the compiler cannot translate this operation in a proposition to the core yet
 ops-int/as-narrowing-fact.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate this operation in a proposition to the core yet
+ops-pat/slice-unknown-index.reject.prvb:5 P0300 [word: core] the compiler cannot translate a `match` on a value other than an enum to the core yet
+ops-pat/slice-unknown-index.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate a `match` on a value other than an enum to the core yet
 ops-using/deed-hidden-in-struct.reject.prvb:6 P0300 [word: core] the compiler cannot translate a field of a type the core cannot hold yet to the core yet
 ops-using/deed-hidden-in-struct.reject.prvb:6 P0300 [word: core] the compiler cannot translate an Alive field outside a runtime struct declared `!Discard` to the core yet
 ops-using/deed-hidden-in-struct.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a field of a type the core cannot hold yet to the core yet
@@ -175,6 +181,8 @@ static-read/static-written.reject.prvb:7 P0300 [word: core] the compiler cannot 
 static-read/static-written.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a place that is not a local or a field of one to the core yet
 trust-conditional/conditional-result-perm-unmatched.reject.prvb:7 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 trust-conditional/conditional-result-perm-unmatched.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+trust-import/fixed-width-for-c-name.reject.prvb:6 P0300 [word: core] the compiler cannot translate a trusted declaration without a validated runtime binding to the core yet
+trust-import/fixed-width-for-c-name.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a trusted declaration without a validated runtime binding to the core yet
 trust-import/import-without-trusted.reject.prvb:5 P0300 [word: core] the compiler cannot translate a function whose body is not checked to the core yet
 trust-import/import-without-trusted.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate a function whose body is not checked to the core yet
 type-numeric/accessor-dependent-parent.reject.prvb:5 P0300 [word: core] the compiler cannot translate proof or permission fields in a source struct to the core yet
