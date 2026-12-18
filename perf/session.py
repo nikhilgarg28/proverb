@@ -12,14 +12,17 @@ import tempfile
 import time
 
 
-def launch(stack, compiler, root, jobs, jitter):
+def launch(stack, compiler, root, jobs, jitter, sysroot=None):
+    env = dict(os.environ, PROVERB_KV_DIR=str(root / "kv"))
+    if sysroot is not None:
+        env["PROVERB_SYSROOT"] = str(sysroot)
     log = stack.enter_context((root / "stderr").open("w"))
     args = [compiler, "test", "--session", "--timings", "-j", str(jobs)]
     if jitter:
         args.append("--jitter")
     process = stack.enter_context(subprocess.Popen(
         args + ["report"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=log, text=True, env=dict(os.environ, PROVERB_KV_DIR=str(root / "kv")),
+        stderr=log, text=True, env=env,
     ))
     return process
 
@@ -120,7 +123,7 @@ def edits(args):
         yield source, value, None
 
 
-def measure(args, root, jitter):
+def measure(args, root, jitter, compiler, sysroot=None):
     (root / "src").mkdir(parents=True)
     (root / "Proverb.toml").write_text('[package]\nname = "suite"\n')
     mode = "jitter" if jitter else "aot"
@@ -130,7 +133,7 @@ def measure(args, root, jitter):
             (root / "src/lib.prvb").write_text(source)
             start = time.perf_counter_ns()
             if process is None:
-                process = launch(stack, args.compiler, root, args.jobs, jitter)
+                process = launch(stack, compiler, root, args.jobs, jitter, sysroot)
             row = request(process, 1 if args.fresh else i+1, start, value, jitter)
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
@@ -152,7 +155,6 @@ def measure(args, root, jitter):
                 for line in status.read_text().splitlines():
                     if line.startswith("VmHWM:"):
                         row["driver_peak_kib"] = int(line.split()[1])
-            print(json.dumps(row), flush=True)
             if args.fresh or i == args.samples:
                 process.stdin.close()
                 # The guest deliberately returns the edited value via Err.
@@ -160,13 +162,51 @@ def measure(args, root, jitter):
                     raise RuntimeError("driver did not report the expected failing test")
                 stack.close()
                 process = None
-            if i:
-                yield row["result_ms"]
+            yield row
+
+
+def compare(args, root, jitter):
+    mode = "jitter" if jitter else "aot"
+    versions = {"candidate": (args.compiler, None)}
+    if args.baseline:
+        versions["baseline"] = (args.baseline, args.baseline_sysroot)
+    times = {name: [] for name in versions}
+    with contextlib.ExitStack() as stack:
+        runs = {}
+        for name, (compiler, sysroot) in versions.items():
+            run = measure(args, root / name, jitter, compiler, sysroot)
+            runs[name] = stack.enter_context(contextlib.closing(run))
+        for sample in range(args.samples + 1):
+            # Alternate the first driver. Never time concurrent requests.
+            for name in (reversed(runs) if sample % 2 else runs):
+                try:
+                    row = next(runs[name])
+                except Exception:
+                    log = root / name / "stderr"
+                    if log.exists():
+                        print(log.read_text()[-2000:], file=sys.stderr)
+                    raise
+                if args.baseline:
+                    row["version"] = name
+                print(json.dumps(row), flush=True)
+                if sample:
+                    times[name].append(row["result_ms"])
+    for name, values in times.items():
+        p95 = sorted(values)[math.ceil(0.95 * len(values))-1]
+        label = f"{mode} {name}" if args.baseline else mode
+        print(label, f"median {statistics.median(values):.2f} ms",
+              f"p95 {p95:.2f} ms", file=sys.stderr)
+    if args.baseline:
+        deltas = [a - b for a, b in zip(times["candidate"], times["baseline"], strict=True)]
+        print(mode, f"median paired difference {statistics.median(deltas):+.2f} ms",
+              f"candidate faster in {sum(d < 0 for d in deltas)}/{len(deltas)}", file=sys.stderr)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
+    parser.add_argument("--baseline", type=Path, help="alternate edits with this compiler")
+    parser.add_argument("--baseline-sysroot", type=Path, help="override PROVERB_SYSROOT for the baseline")
     parser.add_argument("--functions", type=int, default=10000)
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
@@ -190,6 +230,12 @@ def main():
     parser.add_argument("--fresh", action="store_true")
     args = parser.parse_args()
     args.compiler = args.compiler.resolve(strict=True)
+    if args.baseline:
+        args.baseline = args.baseline.resolve(strict=True)
+    if args.baseline_sysroot:
+        if not args.baseline:
+            parser.error("--baseline-sysroot requires --baseline")
+        args.baseline_sysroot = args.baseline_sysroot.resolve()
     if args.functions < 3 or args.samples < 1 or args.jobs < 1:
         parser.error("need at least three functions, one sample and one job")
     if args.edit_generic_edge and args.functions < 4:
@@ -200,16 +246,7 @@ def main():
         parser.error("the untaken calls plus four functions must fit in --functions")
     for jitter in [False, True]:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            try:
-                times = sorted(measure(args, root, jitter))
-            except Exception:
-                if (root / "stderr").exists():
-                    print((root / "stderr").read_text()[-2000:], file=sys.stderr)
-                raise
-            p95 = times[math.ceil(0.95 * len(times))-1]
-            print("jitter" if jitter else "aot", f"median {statistics.median(times):.2f} ms",
-                  f"p95 {p95:.2f} ms", file=sys.stderr)
+            compare(args, Path(directory), jitter)
 
 
 if __name__ == "__main__":

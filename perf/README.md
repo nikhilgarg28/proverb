@@ -467,6 +467,24 @@ python3 perf/session.py /path/to/proverb > resident.jsonl
 python3 perf/session.py /path/to/proverb --fresh > fresh.jsonl
 ```
 
+To compare two compilers, keep both sessions open and give them the
+same sequence of edits. Each has a separate package and KV directory.
+Use separate prepared sysroots if the compilers package different
+standard libraries.
+
+```sh
+PROVERB_SYSROOT=/path/to/new-std python3 perf/session.py /path/to/new/proverb \
+  --baseline /path/to/old/proverb --baseline-sysroot /path/to/old-std \
+  --jobs 1 --samples 50 > paired.jsonl
+```
+
+The harness waits for each request to finish before timing the other
+compiler and alternates which goes first. Group the JSON rows by
+`mode` and `sample`, using `version` to identify the candidate and
+baseline. The paired difference is the median of candidate minus
+baseline for each warm pair. Negative values mean a faster candidate.
+Both processes occupy memory during a resident comparison.
+
 The generated package has 10,000 functions including a leaf, caller and
 one test. Each save changes a fixed-width literal in the leaf. The test
 returns that exact value through its error report. The harness checks it

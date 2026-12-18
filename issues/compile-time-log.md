@@ -1017,3 +1017,11 @@ Across 50 warm pairs, each version won 25. First-result medians were
 Typing medians were 140.62 and 141.42 ms. Median driver high-water
 marks were 386,368 and 372,776 KiB. The earlier 8.5% slowdown did
 not reproduce. Neither run establishes a latency gain at this size.
+
+The paired procedure is now available via `perf/session.py --baseline`.
+A separate 20-pair run at 10,000 functions with one worker measured
+median paired differences of +11.46 ms for AOT and +5.53 ms for Jitter
+(8 of 20 faster in each mode). First-result medians were 298.40 vs
+322.67 ms AOT and 327.08 vs 330.47 ms Jitter. Retain both results
+when evaluating scheduling changes. All 84 reports including warmups
+gave the expected edited values and execution mode.
