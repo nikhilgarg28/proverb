@@ -3597,6 +3597,19 @@ impl Types<'_> {
         };
         let name = match &self.d.kind {
             t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => local_name(f, l.0 as usize),
+            // a run-time sibling field is its snapshot; an index of a
+            // logical type takes its model (`types.param.index`), as the
+            // checker types the field of a place (`core.check.place`)
+            t::DeclKind::Struct(s)
+                if l.0 as usize >= s.indices.len()
+                    && !self.env.logical(self.d, s.locals[l.0 as usize].ty) =>
+            {
+                let local = &s.locals[l.0 as usize];
+                let at = c::TmTree::Var {
+                    x: local.name.clone(),
+                };
+                return self.model_of(node, local.ty, at);
+            }
             t::DeclKind::Struct(s) => s.locals[l.0 as usize].name.clone(),
             t::DeclKind::Impl(i) => i.locals[l.0 as usize].name.clone(),
             t::DeclKind::Trait(tr) => tr.locals[l.0 as usize].name.clone(),
