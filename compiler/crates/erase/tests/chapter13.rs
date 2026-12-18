@@ -574,6 +574,71 @@ fn prioritize_discovered_adapter_and_shared_body_without_reordering_ir() {
 }
 
 #[test]
+fn proof_edits_preserve_ir_but_row_and_abi_changes_relink() {
+    use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysSpecialize, erase_with};
+    use proverb_target::Target;
+    use std::sync::Arc;
+
+    let mut st = c::new_store();
+    let text = include_str!(
+        "../../../../litmus-chapter13/holes-a-current-value-is-the-local-s-content.accept.json"
+    );
+    let source: Fixture = c::terms::with_store(&mut st, || serde_json::from_str(text).unwrap());
+    let mut session = LiveSession::with_search(NoFacts, None);
+    let mut previous = None;
+    let target = Target::LITTLE_64;
+    for (prop, c_abi) in [
+        (Some("True"), false),
+        (Some("True"), true), // Invalid edit must not replace the previous image.
+        (Some("False"), false),
+        (None, false),
+        (None, true),
+    ] {
+        let mut input = source.program.clone().after(c::prelude());
+        let (_, sig) = input.fns.iter_mut().find(|(n, _)| n == "main").unwrap();
+        sig.c_abi = c_abi;
+        if let Some(prop) = prop {
+            sig.needs.push(c::NeedsParam {
+                name: "h".into(),
+                mode: c::Mode::Val,
+                perm: false,
+                after: None,
+                ty: c::LogicalTy::Ty {
+                    r#type: c::tree::id(&mut st, &c::tree::c(prop, &[])),
+                },
+            });
+        }
+        let mut clean = input.clone();
+        let fresh = Checked13::filling_after(&mut st, &mut clean, &NoFacts, None);
+        if c_abi && prop.is_some() {
+            assert_eq!(fresh.err().unwrap().rule, c::check::Rule::CheckForeign);
+            let before = input.clone();
+            assert!(
+                session
+                    .update_and_fill(&mut st, &mut input, target, AlwaysSpecialize, 2)
+                    .is_err()
+            );
+            assert_eq!(input, before);
+            continue;
+        }
+        let fresh = fresh.unwrap();
+        let reference = erase_with(&fresh, target, AlwaysSpecialize, 1).unwrap();
+        let live = session
+            .update_and_fill(&mut st, &mut input, target, AlwaysSpecialize, 2)
+            .unwrap();
+        assert_eq!(live.retained_checks, 0);
+        assert_eq!(live.checked().program(), &clean);
+        assert_eq!(**live.ir(), reference);
+        if let Some(ir) = &previous {
+            assert_eq!(Arc::ptr_eq(ir, live.ir()), prop.is_some());
+            assert_eq!(live.lowered_instances == 0, prop.is_some());
+            assert_eq!(live.linked_instances == 0, prop.is_some());
+        }
+        previous = Some(live.ir().clone());
+    }
+}
+
+#[test]
 fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
     use c::tree::{c as constant, lower_closed};
     use proverb_core::proof_kernel::Definition;

@@ -869,7 +869,9 @@ mod tests {
                     0 => assert_eq!(reused, 0),
                     1 | 2 | 4 => {
                         assert_eq!(reused, total - 2);
-                        assert!(checker.changes().is_none());
+                        let delta = checker.changes().unwrap();
+                        assert!(!delta.declarations_reused);
+                        assert_eq!(delta.previous_signatures.len(), 1);
                     }
                     3 | 7 => assert_eq!(reused, total),
                     _ => unreachable!(),
@@ -1696,10 +1698,9 @@ impl Get for S {
                 3 => assert_eq!(result.unwrap(), total),
                 4 => {
                     assert_eq!(result.unwrap(), total - 2);
-                    assert!(
-                        live.changes().is_none(),
-                        "signature edit must invalidate erasure"
-                    );
+                    let delta = live.changes().unwrap();
+                    assert!(!delta.declarations_reused);
+                    assert_eq!(delta.previous_signatures.len(), 1);
                 }
                 _ => unreachable!(),
             }

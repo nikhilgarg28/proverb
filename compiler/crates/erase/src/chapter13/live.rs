@@ -267,6 +267,64 @@ pub struct PendingRevision<'s, 'p> {
     publish: &'s mut Option<Snapshot>,
 }
 
+/// Only logical term payloads may differ. Keep every permission, ABI,
+/// binder and logical result exactly as written. In particular, the
+/// lifetime operations inspect the permission rows of their contracts.
+/// Core has already rechecked the changed signatures and their readers.
+fn same_runtime_signature(old: &c::FnSig, new: &c::FnSig) -> bool {
+    macro_rules! same {
+        ($($field:ident),+ $(,)?) => {{
+            let c::FnSig { needs: _, gives: _, $($field),+ } = old;
+            true $(&& $field == &new.$field)+
+        }};
+    }
+    if !same!(
+        type_params,
+        generic,
+        params,
+        ret,
+        result,
+        results,
+        scope_enter,
+        scope_exit,
+        c_abi,
+        drop_def,
+        erased,
+        intrinsic,
+        closed,
+        held,
+        module
+    ) || old.needs.len() != new.needs.len()
+        || old.gives.len() != new.gives.len()
+    {
+        return false;
+    }
+    let terms = |x: &c::LogicalTy, y: &c::LogicalTy| {
+        matches!((x, y), (c::LogicalTy::Ty { .. }, c::LogicalTy::Ty { .. }))
+    };
+    old.needs.iter().zip(&new.needs).all(|(a, b)| {
+        let c::NeedsParam {
+            name,
+            mode,
+            ty,
+            perm,
+            after,
+        } = a;
+        a == b
+            || (!perm
+                && !b.perm
+                && name == &b.name
+                && mode == &b.mode
+                && after == &b.after
+                && terms(ty, &b.ty))
+    }) && old
+        .gives
+        .iter()
+        .zip(&new.gives)
+        .enumerate()
+        .all(|(i, (a, b))| a == b || (i >= old.results && a.0 == b.0 && terms(&a.1, &b.1)))
+}
+
 impl LinkSession {
     fn prepare<'s, 'p>(
         &'s mut self,
@@ -275,6 +333,12 @@ impl LinkSession {
         admission_reused: bool,
         edits: Option<&'s c::check::Changes>,
     ) -> PendingRevision<'s, 'p> {
+        let edits = edits.filter(|delta| {
+            delta
+                .previous_signatures
+                .iter()
+                .all(|(i, old)| same_runtime_signature(old, &checked.program.fns[*i].1))
+        });
         // Checking has advanced. Even dropping the request before erasure
         // must prevent applying the next delta to an older IR snapshot.
         PendingRevision {

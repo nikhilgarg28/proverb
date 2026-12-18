@@ -7622,6 +7622,10 @@ pub struct Session {
 /// Proof definitions can invalidate checks without changing any filled body.
 #[derive(Default)]
 pub struct Changes {
+    /// Previous ordinary signatures at the listed positions. Only supplied
+    /// when the ordered namespace agrees. Consumers must validate the
+    /// projections they use before retaining any runtime product.
+    pub previous_signatures: Vec<(usize, FnSig)>,
     pub bodies: std::collections::HashSet<String>,
     /// Changed scalar positions, in source order. Valid only for the
     /// paired snapshots whose static identities and types matched.
@@ -7729,7 +7733,8 @@ impl Session {
     }
 
     /// Changes since the last successful check. None requires full
-    /// invalidation, including on an interface or store ancestry change.
+    /// invalidation, including on a namespace or store ancestry change.
+    /// A delta can include modified signatures even with no changed bodies.
     pub fn changes(&self) -> Option<&Changes> {
         self.changed.as_ref()
     }
@@ -8254,9 +8259,14 @@ fn check_program_bodies(
                 old.admission = logic;
                 old.environment.definitions = p.definitions.clone();
             }
-            if !delta.signatures.is_empty() {
-                old.environment.fns = p.fns.clone();
-            }
+            let previous_signatures = delta
+                .signatures
+                .iter()
+                .map(|&i| {
+                    let old_sig = &mut old.environment.fns[i].1;
+                    (i, std::mem::replace(old_sig, p.fns[i].1.clone()))
+                })
+                .collect();
             if !delta.initializers.is_empty() {
                 old.environment.statics = p.statics.clone();
             }
@@ -8302,9 +8312,8 @@ fn check_program_bodies(
                 old.solutions.remove(name);
                 old.reads.remove(name);
             }
-            // Signature readers suffice for checking. Erasure and linking
-            // also use the interface directly, so force their cold path.
-            session.changed = delta.signatures.is_empty().then_some(Changes {
+            session.changed = Some(Changes {
+                previous_signatures,
                 bodies: edits,
                 initializers: delta.initializers,
                 declarations_reused,

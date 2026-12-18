@@ -164,6 +164,14 @@ Erasure does not consult these equations. After a successful check it can
 keep the linked program if the runtime environment, bodies and all newly
 filled terms match. A rejected edit publishes neither checks nor IR.
 
+For an unchanged ordered namespace, Core reports the previous signatures
+at the positions that changed. Core rechecks declarations and affected
+readers. Erasure can retain instances if only ordinary proof terms in
+requirements or guarantees changed. It compares the binders, modes,
+logical results, permission rows (including lifetime operations), calling
+convention and all other signature fields exactly. Changed bodies or new
+proof solutions still take the usual edit path.
+
 A no-op retains the linked program. In sharing profiles each generic declaration
 records whether it requires specialization or depends on the availability
 of shared callees. A Closed type parameter, a missing body or an unavailable

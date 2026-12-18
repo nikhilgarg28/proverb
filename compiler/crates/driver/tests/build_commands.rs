@@ -6443,7 +6443,8 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
     let mut objects = 0;
     // A changed signature invalidates the proof in an uncalled function.
     // A repair by revert should see the last good judgments, even though
-    // the previous request could not run. The final request passes.
+    // the previous request could not run. The final two requests pass.
+    // The last changes just the contract and its uncalled reader.
     for (i, (value, needs, arg)) in [
         (37, true, true),
         (37, true, true),
@@ -6452,11 +6453,12 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         (42, true, true),
         (37, true, true),
         (37, false, false),
+        (37, true, true),
     ]
     .into_iter()
     .enumerate()
     {
-        let result = if i == 6 { "Ok(())" } else { "Err(caller())" };
+        let result = if i >= 6 { "Ok(())" } else { "Err(caller())" };
         w.write(
             "src/lib.prvb",
             format!(
@@ -6469,7 +6471,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         );
         let (events, done) = request();
         assert_eq!(done["revision"], i + 1);
-        assert_eq!(done["success"], i == 6, "{events:?}");
+        assert_eq!(done["success"], i >= 6, "{events:?}");
         let stages = done["stages"].as_array().unwrap();
         if i == 3 {
             comparisons(stages, 1, 1, 0);
@@ -6512,7 +6514,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         // elaborated the rejected contract and must rebuild its view.
         let mut expected = vec![matches!(i, 1 | 2 | 5)];
         if i != 3 {
-            expected.push(i != 0 && i != 6);
+            expected.push(i != 0 && i < 6);
         }
         assert_eq!(environments, expected, "request {i}");
         let prepared = stages
@@ -6531,6 +6533,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             2 | 5 => assert_eq!(raw, [(3, 1), (5, 1)]),
             3 => assert_eq!(raw, [(3, 1)]),
             4 => assert_eq!(raw, [(3, 1), (6, 0)]),
+            7 => assert_eq!(raw, [(2, 2), (4, 2)]),
             6 => assert_eq!(raw, [(2, 2), (2, 4)]),
             _ => unreachable!(),
         }
@@ -6544,7 +6547,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             );
             continue;
         }
-        if i != 6 {
+        if i < 6 {
             assert!(events.iter().any(|e| e["code"] == value), "{events:?}");
         }
         // Even the last edit only changes runtime signatures and bodies.
@@ -6558,6 +6561,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         assert_eq!(copies[0].1, 0);
         match i {
             0 | 6 => assert_eq!(copies[1].0, 0),
+            7 => assert!(copies[1].0 > 0 && copies[1].1 == 1, "{copies:?}"),
             1 | 4 => assert_eq!(copies[1].1, 0),
             2 | 5 => assert_eq!(copies[1].1, 1, "revision {i}"),
             _ => unreachable!(),
@@ -6568,7 +6572,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             match i {
                 0 => assert!(hits == 0 && work > 0),
                 1 | 4 => assert!(hits > 0 && work == 0),
-                2 | 5 => assert!(hits > 0 && work == 1),
+                2 | 5 | 7 => assert!(hits > 0 && work == 1),
                 _ => {}
             }
         }
@@ -6580,14 +6584,25 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         ] {
             let both = counts(name);
             assert_eq!(both.len(), 2, "{name} {both:?}");
-            for (hits, work) in both {
+            for (expected, (hits, work)) in [1, 2].into_iter().zip(both) {
                 match i {
-                    6 if name == "checked-body" => {
+                    6 if name == "linked-instance" && expected == 2 => {
+                        // Switching the report from Err(caller()) to Ok(())
+                        // also changes local slots, forcing rediscovery.
+                        assert!(hits == 0 && work > 0);
+                    }
+                    6 if matches!(name, "erased-instance" | "linked-instance") => {
+                        // The proof changed, but the ABI did not. Only the
+                        // caller and the test's report function changed code.
+                        assert!(hits > 0 && work == expected, "{i} {name} {hits} {work}");
+                    }
+                    6 | 7 if name == "checked-body" => {
                         // The edited requirement invalidates its own body
                         // and its caller. The independent leaf still hits.
                         assert!(hits > 0 && work >= 2, "{i} {name} {hits} {work}");
                     }
-                    0 | 6 => assert!(hits == 0 && work > 0, "{i} {name} {hits} {work}"),
+                    7 if name != "verified-interface" => assert!(hits > 0 && work == 1),
+                    0 | 6 | 7 => assert!(hits == 0 && work > 0, "{i} {name} {hits} {work}"),
                     1 | 4 => assert!(hits > 0 && work == 0, "{i} {name} {hits} {work}"),
                     _ => assert_eq!(work, 1, "{i} {name}"),
                 }
