@@ -2096,7 +2096,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       return t
     let t ← expr parts[0]! exp
     if let some (c, s) := (← get).lastCall then
-      if c == parts[0]! then contractArgs n s
+      if c == parts[0]! then contractArgs n c s
     return t
   | k =>
     unsupported k
@@ -2380,7 +2380,7 @@ partial def letStmt (n : Nat) : B Bool := do
   let init := init.filter (fun c => !((f.children n).toList.dropWhile (fun x => f.kind x != "Else")).contains c)
   let annTy := ann.map (readTy cx.w (← scope) ·)
   if let some a := ann then
-    for tok in notTypes cx.w cx.fi a do report "P0209" tok
+    for (code, pos) in typeErrors cx.w cx.fi a (some (← scope)) do report code pos
     propositions a
   let mut t := Ty.unknown
   let mut mode := Mode.val
@@ -3185,6 +3185,20 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
   expect n unit exp
   return unit
 
+/-- One argument against a parameter of mode `m` and type `t`
+(`values.modes.call-site`). -/
+partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
+  let f ← file
+  let (written, inner) :=
+    if f.kind g == "RefExpr" then
+      (if f.has g "Mut" then Mode.mut else .shr, (f.nodes g)[0]!)
+    else if m == .shr && t == .str && f.kind g == "Lit" && (f.child g "Str").isSome then
+      (.shr, g)
+    else (.val, g)
+  if written != m then report "P0202" g
+  if written == .mut then changeable inner g
+  let _ ← expr inner (some t)
+
 /-- The arguments of a call against the parameters, each with its mode
 (`values.modes.call-site`). -/
 partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
@@ -3195,24 +3209,16 @@ partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
   for i in [0:given.size] do
     let g := given[i]!
     match params[i]? with
-    | some (m, t) =>
-      let (written, inner) :=
-        if f.kind g == "RefExpr" then
-          (if f.has g "Mut" then Mode.mut else .shr, (f.nodes g)[0]!)
-        else if m == .shr && t == .str && f.kind g == "Lit" && (f.child g "Str").isSome then
-          (.shr, g)
-        else (.val, g)
-      if written != m then report "P0202" g
-      if written == .mut then changeable inner g
-      let _ ← expr inner (some t)
+    | some (m, t) => paramArg g m t
     | none =>
       let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
       let _ ← expr inner (some .unknown)
 
 /-- `f(..) # (..)`: what is written for each entry of `f`'s `needs`, in
 order or by label. A proof entry takes a proof; which proposition it proves
-is the kernel's (`fn.contract`). -/
-partial def contractArgs (n : Nat) (s : FnSig) : B Unit := do
+is the kernel's (`fn.contract`). A `()` entry and a permission entry take an
+argument in the entry's mode (`fn.contract.unit`, `fn.contract.modes`). -/
+partial def contractArgs (n call : Nat) (s : FnSig) : B Unit := do
   let f ← file
   let df := (← read).w.files[s.file]!.src
   let some needs := df.child s.node "Needs" | return
@@ -3234,6 +3240,20 @@ partial def contractArgs (n : Nat) (s : FnSig) : B Unit := do
     else return
   for (entry, slot) in entries.toList.zip slots.toList do
     let some g := slot | continue
+    -- a `()` entry takes a value or a borrow in its mode (`fn.contract.unit`)
+    if let some m := unitNeed df entry then
+      paramArg g m (.tuple [])
+      continue
+    -- a permission entry takes a value or a borrow of its type, at the
+    -- call's type arguments; `_` is left to lookup
+    if !df.has entry "ProofType" && !df.has entry "If" then
+      let some written := (df.child entry "RefType").orElse (fun _ => df.child entry "PathType") | continue
+      if f.kind g == "Hole" then continue
+      let vs := (((← get).requirements.reverse.find? (·.1 == call)).map (·.2.2)).getD #[]
+      let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
+      let (m, t) := modeTy (← read).w sc written
+      paramArg g m (t.subst vs)
+      continue
     if !df.has entry "ProofType" then continue
     let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
     if f.kind g == "RefExpr" then report "P0202" g
@@ -4904,14 +4924,21 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
       for item in f.nodes needs do
         if f.kind item != "ContractItem" then continue
         let some name := f.child item "Ident" | continue
+        if let some mode := unitNeed f item then
+          modify fun st => { st with locals := st.locals.insert name { ty := .tuple [], mode, mutable := mode == .mut, origin := .exempt } }
+          continue
         if f.has item "ProofType" then
           modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false, origin := .exempt } }
           continue
         let some written := (f.child item "RefType").orElse (fun _ => f.child item "PathType") | continue
+        -- a permission the reference represents, by its declaration: its
+        -- type, even when the written type is in error
+        let some path := if f.kind written == "PathType" then some written else f.child written "PathType" | continue
+        let declaration := ((segments f path).1.back?.bind (w.files[s.file]!.names[·]?)).getD .unresolved
+        if !(isLang w declaration "alive" || isLang w declaration "deed") then continue
         let (mode, ty) := modeTy w sc written
-        if (match ty with | .adt "Alive" [_] | .adt "Deed" [_] => true | _ => false) then
-          let l : Local := { ty, mode, mutable := mode == .mut, origin := .exempt }
-          modify fun st => { st with locals := st.locals.insert name l }
+        let l : Local := { ty, mode, mutable := mode == .mut, origin := .exempt }
+        modify fun st => { st with locals := st.locals.insert name l }
     if let some (m, tok) := s.receiver then
       let l : Local := { ty := (s.writtenReceiver <|> s.owner).getD .unknown, mode := m, mutable := m == .mut, origin := .exempt }
       modify fun st => { st with locals := st.locals.insert tok l }
@@ -6050,6 +6077,14 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         st.locals.toArray.map (fun (d, l) =>
           (d, "local " ++ (if l.mutable then "mut " else "") ++ l.mode.text ++ l.ty.text))
       out := out.modify s.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
+  -- the written field types of structs (`P0201`, `P0209`)
+  for (_, a) in w.adts.toList do
+    if skipped a.file || a.kind != "StructItem" then continue
+    let f := w.files[a.file]!.src
+    let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}
+    for (_, t) in namedFields f a.node do
+      let errs := (typeErrors w a.file t (some sc)).map fun (c, tok) => (c, f.line tok)
+      out := out.modify a.file fun r => { r with errors := r.errors ++ errs }
   -- the logical code of struct field types
   for (_, a) in w.adts.toList do
     if skipped a.file then continue
