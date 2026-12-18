@@ -3081,10 +3081,10 @@ fn collect_merged(
             ..Default::default()
         };
         // with a cache, each run is one file (`per` is 1), filed by the
-        // file's text and what collecting it read (RFC 0056)
+        // file's signature inputs and what collecting it read (RFC 0056)
         if let Some((cache, current)) = cache.zip(current.as_ref()) {
             let file = FileId(start as u32);
-            let shard = crate::replay::Shard::new(resolved, current, file);
+            let shard = crate::replay::Shard::new(current, file);
             if let Some(mut previous) = shard.lookup(cache)
                 && previous.interner.standalone()
             {

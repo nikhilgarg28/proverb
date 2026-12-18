@@ -2456,14 +2456,42 @@ fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
         "src/other.prvb",
         "pub fn value() -> u32 { let value = 170u32; value }",
     );
-    // a module's signatures are filed by its text (RFC 0056): an edited
-    // body collects its own module again, and only that one
+    // Changed tree positions invalidate only the edited file's signatures.
     assert_reuse(
         &success(check()),
         "module-signatures",
         modules_already_cached + modules_recomputed - 1,
         1,
     );
+}
+
+#[test]
+fn warm_signatures_reuse_only_body_edits_that_preserve_positions() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"headers\"\n");
+    let check = |source: &str| {
+        w.write("src/lib.prvb", source);
+        success(w.run(&["check", "--verify-incremental", "--timings"]))
+    };
+    let first = check("fn value() -> u32 { 1u32 } fn next() {}");
+    assert_reuse(&first, "module-signatures", 0, 1);
+    let edited = check("fn value() -> u32 { 2u32 } fn next() {}");
+    assert_reuse(&edited, "module-signatures", 1, 0);
+    assert_reuse(&edited, "typed-body", 1, 1);
+    for source in [
+        "fn value() -> u32 { 22u32 } fn next() {}",
+        "fn value() -> u64 { 22u64 } fn next() {}",
+        "fn outer() -> u32 { fn nested() -> u32 { 1u32 } nested() }",
+        "fn outer() -> u32 { fn nested() -> u32 { 2u32 } nested() }",
+    ] {
+        assert_reuse(&check(source), "module-signatures", 0, 1);
+    }
+    w.write("src/lib.prvb", "fn value() -> u32 { 2u64 } fn next() {}");
+    let bad = w.run(&["check", "--verify-incremental", "--timings"]);
+    assert!(!bad.status.success());
+    assert!(text(&bad).contains("P0200"), "{}", text(&bad));
+    assert_reuse(&bad, "module-signatures", 1, 0);
 }
 
 #[test]

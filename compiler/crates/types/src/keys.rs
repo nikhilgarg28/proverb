@@ -92,6 +92,10 @@ impl<'a> Current<'a> {
         self.revisions.content(self.resolved, file, decl)
     }
 
+    pub(crate) fn signature_content(&self, file: FileId) -> Revision {
+        self.revisions.signature_content(self.resolved, file)
+    }
+
     /// The function a key names, if it names one now.
     pub fn function(&self, key: &Key) -> Option<FnId> {
         let Key::Fn(identity) = key else { return None };

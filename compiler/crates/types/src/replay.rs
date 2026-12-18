@@ -619,12 +619,67 @@ impl Revisions {
     /// shape and what each name in it resolves to, by identity, with
     /// nothing that depends on numbering or on where it is in its file.
     pub(crate) fn content(&self, resolved: &Resolved, file_id: FileId, decl: Node<'_>) -> Revision {
+        let mut hash = Hasher::new();
+        bytes(
+            &mut hash,
+            decl.text(&resolved.world.file(file_id).text).as_bytes(),
+        );
+        self.finish_content(resolved, file_id, decl, hash)
+    }
+
+    /// File signatures store absolute positions and syntax indices. Keep
+    /// those, the entire selected tree shape and all name resolutions.
+    /// Only the spelling inside ordinary top-level blocks is irrelevant to
+    /// collect_file. A local function contributes its own signature there.
+    pub(crate) fn signature_content(&self, resolved: &Resolved, file_id: FileId) -> Revision {
+        let file = resolved.world.file(file_id);
+        let root = file.parsed.tree.root();
+        let full = || self.content(resolved, file_id, root);
+        if !resolved.files[file_id.0 as usize]
+            .local_functions
+            .is_empty()
+        {
+            return full();
+        }
+        let mut hash = Hasher::new();
+        hash.update(b"file signatures v1");
+        let mut start = 0;
+        for unit in self.units_of(file_id) {
+            let [(block, _, owner)] = self.units.bodies[unit].as_slice() else {
+                continue;
+            };
+            if *owner != self.units.root[unit] {
+                continue;
+            }
+            let span = file.parsed.tree.node(*block).span();
+            // Synthetic or overlapping ranges need the complete text.
+            let Some(chunk) = file.text.get(start..span.start as usize) else {
+                return full();
+            };
+            hash.update(&[1]);
+            bytes(&mut hash, chunk.as_bytes());
+            hash.update(&span.end.to_le_bytes());
+            start = span.end as usize;
+        }
+        let Some(rest) = file.text.get(start..) else {
+            return full();
+        };
+        hash.update(&[0]);
+        bytes(&mut hash, rest.as_bytes());
+        self.finish_content(resolved, file_id, root, hash)
+    }
+
+    fn finish_content(
+        &self,
+        resolved: &Resolved,
+        file_id: FileId,
+        decl: Node<'_>,
+        mut hash: Hasher,
+    ) -> Revision {
         let world = &resolved.world;
         let names = Names::Identities(&self.identities, world);
-        let mut hash = Hasher::new();
         let file = world.file(file_id);
         let root = decl.span().start;
-        bytes(&mut hash, decl.text(&file.text).as_bytes());
         // The tree may contain synthesized/selected cfg forms. Hash relative
         // shape and spans as used by cached node references.
         hash.update(&(u64::from(decl.end_index() - decl.index()) * 13).to_le_bytes());
@@ -1243,19 +1298,14 @@ pub(crate) struct Shard<'a> {
 const STAGE: &str = "module-signatures";
 
 impl<'a> Shard<'a> {
-    pub(crate) fn new(
-        resolved: &Resolved,
-        current: &'a crate::keys::Current<'a>,
-        file: FileId,
-    ) -> Self {
+    pub(crate) fn new(current: &'a crate::keys::Current<'a>, file: FileId) -> Self {
         let identities = current.shared_identities();
-        let root = resolved.world.file(file).parsed.tree.root();
         Self {
             current,
             archive: identities.file(file),
             identities,
             file,
-            content: current.content(file, root),
+            content: current.signature_content(file),
         }
     }
 

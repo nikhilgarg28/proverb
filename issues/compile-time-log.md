@@ -231,3 +231,18 @@ The serial route is unchanged. Its variation and outliers up to 708 ms
 in the short runs limit the conclusions, especially for four workers.
 Two workers still trail one on this workload. Measurements are sequential
 wall times on a shared host, not a general recommendation on job count.
+
+### Signature storage on fixed-position edits
+
+All 40 measured resident revisions (perf/session.py defaults) reused
+the file signatures in both targets. Median / p95 first report in ms
+was 520 / 794 AOT and 509 / 793 Jitter versus 528 / 823 and 520 / 594
+at 5f210e234. The median differences are small and Jitter's tail grew.
+This is a storage win. No general latency improvement established.
+
+In separate empty KV directories, measured lmdb-v1/data.mdb file
+length after edit 1 and edit 11 of the same workload. At d20f59ea5
+(before the read, sibling and worker changes as well), both AOT and
+Jitter grew from 10,047,488 to 28,971,008 bytes. With signature reuse
+both stayed at 8,110,080 bytes. Other entries can still consume free
+pages. This measures file growth over ten edits, not live record size.
