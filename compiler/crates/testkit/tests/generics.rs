@@ -323,8 +323,8 @@ fn associated_type_trait_requirements_are_preserved() {
 fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};
-        fn touch<k: Lifetime>() needs(&Alive(k)) {}
-        fn multiple<k: Lifetime>() needs(first: &Alive(k), &Alive(k), last: &Alive(k)) {
+        fn touch<k: Lifetime>() needs(&Alive<k>) {}
+        fn multiple<k: Lifetime>() needs(first: &Alive<k>, &Alive<k>, last: &Alive<k>) {
             touch<k>();
         }
         fn example(n: u32) {
@@ -334,14 +334,15 @@ fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
         }
     "#;
     for (requirements, index) in [
-        ("first: &Alive(k), &Alive(k), last: &Alive(k)", 1),
-        ("first: &Alive(k), second: &Alive(k), last: &Alive(k)", 2),
-        ("&Alive(k), &Alive(k), last: &Alive(k)", 1),
+        ("first: &Alive<k>, &Alive<k>, last: &Alive<k>", 1),
+        ("first: &Alive<k>, second: &Alive<k>, last: &Alive<k>", 2),
+        ("&Alive<k>, &Alive<k>, last: &Alive<k>", 1),
     ] {
-        let variant = source.replace("first: &Alive(k), &Alive(k), last: &Alive(k)", requirements);
+        let variant = source.replace("first: &Alive<k>, &Alive<k>, last: &Alive<k>", requirements);
         inspect(&variant, |p, root| {
             let name = format!("{root}::multiple");
-            // a value entry is an ordinary parameter (`fn.contract.entries`)
+            // `needs` entries are ordinary parameters (RFC 0080 D3), so
+            // the lookup lends one of them as an ordinary argument.
             let selected = &signature(p, &name).params[index].0;
             let body = &p.bodies.iter().find(|(n, _)| n == &name).unwrap().1;
             let mut stmt = body;
@@ -381,15 +382,15 @@ fn a_reference_argument_determines_a_key_but_does_not_grant_permission() {
         report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
         ["P0224"]
     );
-    accepted(&source.replace("u32 { r.get()", "u32 needs(&Alive(k)) { r.get()"));
+    accepted(&source.replace("u32 { r.get()", "u32 needs(&Alive<k>) { r.get()"));
 }
 
 #[test]
 fn an_expected_result_cannot_choose_the_lifetime_in_needs() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime, Ref};
-        fn keep<k: Lifetime>() -> Ref<k, u32> needs(&Alive(k)) { keep<k>() }
-        fn caller<k: Lifetime>() -> Ref<k, u32> needs(&Alive(k)) { keep() }
+        fn keep<k: Lifetime>() -> Ref<k, u32> needs(&Alive<k>) { keep<k>() }
+        fn caller<k: Lifetime>() -> Ref<k, u32> needs(&Alive<k>) { keep() }
     "#;
     rejected(source, "explicit argument for k");
     rejected(source, "P0201");
@@ -400,14 +401,14 @@ fn an_expected_result_cannot_choose_the_lifetime_in_needs() {
 fn an_owned_permission_taken_on_every_path_is_no_longer_a_candidate() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};
-        trait Sink { fn take<k: Lifetime>() needs(Alive(k)); }
-        fn both<S: Sink, k: Lifetime>(choose: bool) needs(first: Alive(k), last: Alive(k)) {
+        trait Sink { fn take<k: Lifetime>() needs(Alive<k>); }
+        fn both<S: Sink, k: Lifetime>(choose: bool) needs(first: Alive<k>, last: Alive<k>) {
             if choose { <S as Sink>::take<k>(); } else { <S as Sink>::take<k>(); }
             <S as Sink>::take<k>();
         }
     "#;
     accepted(source);
-    let missing = source.replace("first: Alive(k), ", "");
+    let missing = source.replace("first: Alive<k>, ", "");
     let report = proverb_testkit::litmus::report(&missing);
     assert_eq!(
         report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
@@ -418,14 +419,14 @@ fn an_owned_permission_taken_on_every_path_is_no_longer_a_candidate() {
 #[test]
 fn returning_a_permission_requires_ownership_on_each_exit() {
     for definition in [
-        "fn relay<k: Lifetime>(b: bool) -> u32 needs(own: Alive(k)) gives(Alive(k)) { if b { return 1; } 2 }",
-        "logic fn relay<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {}",
+        "fn relay<k: Lifetime>(b: bool) -> u32 needs(own: Alive<k>) gives(Alive<k>) { if b { return 1; } 2 }",
+        "#[attr(Erase)] fn relay<k: Lifetime>() needs(own: Alive<k>) gives(Alive<k>) {}",
     ] {
         let source = format!("use std::lifetime::{{Alive, Lifetime}};\n{definition}");
         accepted(&source);
         for invalid in [
             source.replace("own: Alive", "own: &Alive"),
-            source.replace("gives(Alive(k))", "gives(Alive(k), Alive(k))"),
+            source.replace("gives(Alive<k>)", "gives(Alive<k>, Alive<k>)"),
         ] {
             let report = proverb_testkit::litmus::report(&invalid);
             assert_eq!(
@@ -441,23 +442,27 @@ fn returning_a_permission_requires_ownership_on_each_exit() {
 fn permissions_must_agree_only_on_paths_that_continue() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};
-        trait Sink { fn take<k: Lifetime>() needs(Alive(k)); }
-        fn branch<S: Sink, k: Lifetime>(b: bool) needs(Alive(k)) {
+        trait Sink { fn take<k: Lifetime>() needs(Alive<k>); }
+        fn branch<S: Sink, k: Lifetime>(b: bool) needs(Alive<k>) {
             if b { <S as Sink>::take<k>(); return; }
             <S as Sink>::take<k>();
         }
     "#;
     accepted(source);
-    for body in [
-        "if b { <S as Sink>::take<k>(); }",
-        "while b { <S as Sink>::take<k>(); continue; }",
-        "loop { if b { break; } <S as Sink>::take<k>(); break; }",
+    // P0322 retires with RFC 0080 (D23). An Alive left on one path only
+    // would be dropped at the `if`'s join, and it is !Discard (P0311); a
+    // later call finds no Alive available on every path (P0224).
+    for (body, code) in [
+        ("if b { <S as Sink>::take<k>(); }", "P0311"),
+        ("while b { <S as Sink>::take<k>(); continue; }", "P0224"),
+        ("loop { if b { break; } <S as Sink>::take<k>(); break; }", "P0224"),
     ] {
         let variant = source.replace("if b { <S as Sink>::take<k>(); return; }", body);
+        assert_ne!(variant, source);
         let report = proverb_testkit::litmus::report(&variant);
         assert_eq!(
             report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
-            ["P0322"],
+            [code],
             "{variant}"
         );
     }
@@ -467,8 +472,8 @@ fn permissions_must_agree_only_on_paths_that_continue() {
 fn live_permissions_are_passed_through_nested_control_flow() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};
-        fn read<k: Lifetime>() needs(&Alive(k)) {}
-        fn preserve<k: Lifetime>(b: bool) needs(Alive(k)) gives(Alive(k)) {
+        fn read<k: Lifetime>() needs(&Alive<k>) {}
+        fn preserve<k: Lifetime>(b: bool) needs(Alive<k>) gives(Alive<k>) {
             while b {
                 if b { read<k>(); } else { read<k>(); }
                 if b { continue; }
@@ -484,13 +489,13 @@ fn live_permissions_are_passed_through_nested_control_flow() {
 fn a_permission_moved_through_a_step_keeps_its_index() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};
-        logic fn relay<k: Lifetime>(own: Alive(k)) -> Alive(k) { own }
-        fn example<k: Lifetime, j: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {
+        #[attr(Erase)] fn relay<k: Lifetime>(own: Alive<k>) -> Alive<k> { own }
+        fn example<k: Lifetime, j: Lifetime>() needs(own: Alive<k>) gives(Alive<k>) {
             let carried = relay(own);
         }
     "#;
     accepted(source);
-    let wrong = source.replace("gives(Alive(k))", "gives(Alive(j))");
+    let wrong = source.replace("gives(Alive<k>)", "gives(Alive<j>)");
     let report = proverb_testkit::litmus::report(&wrong);
     assert_eq!(
         report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
@@ -503,21 +508,21 @@ fn steps_and_runtime_calls_transfer_named_and_unnamed_permissions() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};
 
-        logic fn relay<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {}
-        logic fn observe_mut<k: Lifetime>() needs(&mut Alive(k)) {}
+        #[attr(Erase)] fn relay<k: Lifetime>() needs(own: Alive<k>) gives(Alive<k>) {}
+        #[attr(Erase)] fn observe_mut<k: Lifetime>() needs(&mut Alive<k>) {}
 
-        logic fn forward<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {
+        #[attr(Erase)] fn forward<k: Lifetime>() needs(own: Alive<k>) gives(Alive<k>) {
             let _ # mut returned = relay<k>() # (own);
             observe_mut<k>() # (&mut returned);
             relay<k>();
         }
 
-        fn from_runtime<k: Lifetime>(value: u32) -> u32 needs(Alive(k)) gives(Alive(k)) {
+        fn from_runtime<k: Lifetime>(value: u32) -> u32 needs(Alive<k>) gives(Alive<k>) {
             forward<k>();
             value
         }
 
-        fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: Alive(k)) gives(Alive(k)) {
+        fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: Alive<k>) gives(Alive<k>) {
             let result # (mut returned) = from_runtime<k>(value) # (own);
             observe_mut<k>() # (&mut returned);
             result
@@ -531,8 +536,8 @@ fn steps_and_runtime_calls_transfer_named_and_unnamed_permissions() {
         .replace("observe_mut<k>() # (&mut returned);", "observe_mut<k>();");
     accepted(&unnamed);
     let shared = source.replace(
-        "fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: Alive(k))",
-        "fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: &Alive(k))",
+        "fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: Alive<k>)",
+        "fn through_runtime<k: Lifetime>(value: u32) -> u32 needs(own: &Alive<k>)",
     );
     let report = proverb_testkit::litmus::report(&shared);
     assert!(report.all().any(|d| d.code == "P0224"));
@@ -555,8 +560,8 @@ fn steps_and_runtime_calls_transfer_named_and_unnamed_permissions() {
     );
     let needs = source
         .replace(
-            "logic fn forward<k: Lifetime>() needs(own: Alive(k))",
-            "logic fn forward<k: Lifetime>() needs(mut own: Alive(k))",
+            "#[attr(Erase)] fn forward<k: Lifetime>() needs(own: Alive<k>)",
+            "#[attr(Erase)] fn forward<k: Lifetime>() needs(mut own: Alive<k>)",
         )
         .replace(
             "let _ # mut returned = relay<k>() # (own);\n            observe_mut<k>() # (&mut returned);",
@@ -572,37 +577,44 @@ fn steps_and_runtime_calls_transfer_named_and_unnamed_permissions() {
 fn explicit_permissions_are_reserved_before_implicit_lookup() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime};
-        trait Sink { fn pair<k: Lifetime>() needs(left: Alive(k), right: Alive(k)); }
-        fn both<S: Sink, k: Lifetime>() needs(first: Alive(k), last: Alive(k)) {
+        trait Sink { fn pair<k: Lifetime>() needs(left: Alive<k>, right: Alive<k>); }
+        fn both<S: Sink, k: Lifetime>() needs(first: Alive<k>, last: Alive<k>) {
             <S as Sink>::pair<k>() # {right: last};
         }
     "#;
     accepted(source);
-    let duplicate = source.replace("{right: last}", "(last, last)");
+    // Passing `last` twice moves it twice (P0310, RFC 0080 D23); `first`
+    // is left out so that nothing else is wrong.
+    let duplicate = source
+        .replace("needs(first: Alive<k>, last: Alive<k>)", "needs(last: Alive<k>)")
+        .replace("{right: last}", "(last, last)");
+    assert!(duplicate.contains("needs(last: Alive<k>)"));
     let report = proverb_testkit::litmus::report(&duplicate);
-    assert!(report.all().any(|d| d.code == "P0224"));
+    assert!(report.all().any(|d| d.code == "P0310"), "{duplicate}");
 }
 
 #[test]
 fn an_accessor_reserves_its_permission_only_until_release() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime, Ref};
-        logic fn relay<k: Lifetime>() needs(Alive(k)) gives(Alive(k)) {}
-        fn read<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Alive(k)) gives(Alive(k)) {
+        #[attr(Erase)] fn relay<k: Lifetime>() needs(Alive<k>) gives(Alive<k>) {}
+        fn read<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Alive<k>) gives(Alive<k>) {
             let view = &r.deref();
             relay<k>();
             view
         }
     "#;
+    // `view` lends the Alive that `relay` takes: a place used while an
+    // alias of it lasts (Alive is an ordinary value, RFC 0080).
     let report = proverb_testkit::litmus::report(source);
     assert_eq!(
         report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
-        ["P0224"]
+        ["P0307"]
     );
     accepted(&source.replace("let view = &r.deref();", "let view = r.deref();"));
     accepted(&source.replace(
-        "needs(Alive(k)) gives(Alive(k)) {\n            let",
-        "needs(Alive(k), Alive(k)) gives(Alive(k), Alive(k)) {\n            let",
+        "needs(Alive<k>) gives(Alive<k>) {\n            let",
+        "needs(Alive<k>, Alive<k>) gives(Alive<k>, Alive<k>) {\n            let",
     ));
 }
 
@@ -665,18 +677,19 @@ fn permission_cycles_through_a_trait_member_report_the_source_helper() {
 
 #[test]
 fn owned_alive_must_be_consumed_or_returned_but_a_loan_can_end() {
-    for kind in ["fn", "logic fn"] {
+    // An erased fn stands where a logic fn over Alive stood (RFC 0080 D22).
+    for kind in ["fn", "#[attr(Erase)] fn"] {
         let source = format!(
             "use std::lifetime::{{Alive, Lifetime}};\n\
-             {kind} relay<k: Lifetime>() needs(owned: Alive(k)) {{}}"
+             {kind} relay<k: Lifetime>() needs(owned: Alive<k>) {{}}"
         );
         let report = proverb_testkit::litmus::report(&source);
-        let error = report.core.expect("an owned Alive left at return");
+        let error = report.all().next().expect("an owned Alive left at return");
         assert_eq!(error.code, "P0311", "{}", error.rendered);
         assert_eq!(error.line, Some(2), "{}", error.rendered);
 
         accepted(&source.replace("owned: Alive", "owned: &Alive"));
-        accepted(&source.replace(" {}", " gives(Alive(k)) {}"));
+        accepted(&source.replace(" {}", " gives(Alive<k>) {}"));
     }
 }
 
