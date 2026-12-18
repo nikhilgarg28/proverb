@@ -1,0 +1,21 @@
+//~ question: Must owned permissions agree on loop back edges and exits?
+//~ spec: elab.join, ops.loop
+//~ rfc: 0080
+
+
+        use std::lifetime::{Alive, Lifetime};
+        #[attr(Erase)] fn inspect<k: Lifetime>(own: &Alive<k>) {}
+        fn run<k: Lifetime>(again: bool) -> u32 needs(own: Alive<k>) gives(Alive<k>) {
+            while again {
+                inspect(&own);
+                if again { continue; }
+                break;
+            }
+            loop {
+                if again { return 42; }
+                break;
+            }
+            inspect(&own);
+            7
+        }
+    
