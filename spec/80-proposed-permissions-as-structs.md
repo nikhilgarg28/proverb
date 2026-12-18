@@ -11,12 +11,12 @@ current chapters stay in force.
 r[perm.struct]
 A permission is an ordinary struct. Its identity is its logical generic
 parameters (`Alive<k>`), its state is its logical fields, it is linear when
-it is not `Discard`, and it is sealed by private fields: outside the file
-that declares it, a program cannot build a value of it, take one apart, or
+it is not `Discard`, and it is sealed by private fields: outside the module
+that declares it and its descendants, a program cannot build a value of it, take one apart, or
 move a field out of one (`mod.vis.default`). A permission with nothing else
 to keep private has one private field of type `()`. The core enforces the
 same visibility, so a sealed value reaches other code only through
-functions of the declaring file. That file is trusted not to forge one;
+functions of the declaring module. That module is trusted not to forge one;
 [deed-forging-in-defining-module](../issues/deed-forging-in-defining-module.md)
 records the gap.
 

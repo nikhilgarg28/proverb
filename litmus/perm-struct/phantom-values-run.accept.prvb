@@ -5,12 +5,12 @@
 #[derive(Phantom, !Discard)]
 struct Token { _seal: () }
 
-fn add(t: Token, x: u32) -> (Token, u32) { (t, x + 1) }
+fn add(t: Token, x: u32) -> (Token, u32) needs(@(x < 10)) { (t, x + 1) }
 
 fn main() -> u32 {
     let t = Token { _seal: () };
-    let (t, x) = add(t, 1);
-    let (t, y) = add(t, x);
+    let (t, _x) = add(t, 1);
+    let (t, y) = add(t, 2);
     let Token { _seal } = t;
     y
 }
