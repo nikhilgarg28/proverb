@@ -483,3 +483,16 @@ compiler stages, and on Linux the driver's peak resident memory so far
 runs. They do not measure the instant of guest entry. The resident run
 keeps one compiler and sends a new request for each edit. Both modes
 leave the driver's compiler installation and sysroot cache in place.
+
+To separate qualification from demand, run a set of selected calls
+behind a branch the edited leaf never takes.
+
+```sh
+python3 perf/session.py /path/to/proverb --functions 132 --untaken 128 --samples 3
+```
+
+The function count includes the leaf, caller, test and skipped helper.
+Compare `jitter-qualification` with `jitter-plan` and `jitter-object`.
+The first counts all selected bodies. The latter two count only functions
+requested for execution. After the cold sample, only the changed leaf
+should need a fresh qualification and native plan in this workload.

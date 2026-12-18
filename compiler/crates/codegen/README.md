@@ -78,7 +78,13 @@ A new request binds it to the new arena on demand. The compiler moves
 the index in the single-owner case, visits the preceding image's requested
 slots and removes every edited function. Concurrent readers keep their
 old arena and index. In-flight localization never blocks publication.
-Every new selection checks its own closure, bindings and entry ABI.
+Every new selection checks its own closure, data, bindings and entry ABI.
+The revision also remembers successful instruction and type checks for
+each selected body, including bodies that never ran. Under the same
+verified patch conditions it retains literal types and slot-stack usage
+for unchanged bodies. A changed body must qualify again before launch.
+A changed import discards both tables. The driver reports this separately
+as `jitter-qualification`. A hit here does not create a plan or emit code.
 
 A packed unit retains integer widths through 128 bits, including types
 used only by literals. For example, a comparison of two `i16` constants

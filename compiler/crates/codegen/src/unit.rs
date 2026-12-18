@@ -63,6 +63,9 @@ type Slot = Arc<OnceLock<Option<UnitPlan>>>;
 #[derive(Default)]
 pub(super) struct Plans {
     current: Mutex<HashMap<usize, Slot>>,
+    // Selected bodies may never be demanded. Their qualification contains
+    // neither a plan nor references into the previous arena.
+    qualified: Mutex<HashMap<usize, Arc<Qualification>>>,
     prior: HashMap<usize, Arc<Recipe>>,
 }
 
@@ -99,9 +102,15 @@ impl Plans {
         // Move the historical index in the usual single-owner case.
         // Only visit slots demanded in the last image. Pinned readers keep
         // their own index and their own arena. Skip in-flight work.
-        let mut prior = match Arc::get_mut(&mut self) {
-            Some(owner) => std::mem::take(&mut owner.prior),
-            None => self.prior.clone(),
+        let (mut prior, mut qualified) = match Arc::get_mut(&mut self) {
+            Some(owner) => (
+                std::mem::take(&mut owner.prior),
+                std::mem::take(owner.qualified.get_mut().expect("qualifications")),
+            ),
+            None => (
+                self.prior.clone(),
+                self.qualified.lock().expect("qualifications").clone(),
+            ),
         };
         for (&id, slot) in self.current.lock().expect("plan table").iter() {
             if let Some(Some(plan)) = slot.get() {
@@ -110,9 +119,11 @@ impl Plans {
         }
         for id in &patch.functions {
             prior.remove(id);
+            qualified.remove(id);
         }
         Self {
             prior,
+            qualified: Mutex::new(qualified),
             ..Default::default()
         }
     }
@@ -149,12 +160,17 @@ impl Plans {
 pub struct UnitRequest {
     source: Arc<Program>,
     root: usize,
+    qualification: Arc<Qualification>,
+    reused_qualification: bool,
+    plans: Arc<Plans>,
+    local: OnceLock<Resolution>,
+}
+
+struct Qualification {
     // Integer literals and function addresses can require types absent
     // from all locals and signatures, e.g. an immediate indirect call.
     literal_types: Box<[Type]>,
     uses_slots: bool,
-    plans: Arc<Plans>,
-    local: OnceLock<Resolution>,
 }
 
 /// One qualified definition, pinned to its source and the layouts used
@@ -210,20 +226,39 @@ impl UnitRequest {
         }
         let mut requests = Vec::new();
         for root in input.emitted_functions() {
-            let source = &p.functions[root];
-            source.body?;
-            // The closure includes every direct callee. Check each signature
-            // once, even for mutually recursive functions.
-            for ty in std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty)) {
-                eligible_type(ty, p, &mut layouts)?;
-            }
-            let (literal_types, uses_slots) = eligible_body(root, p, &mut layouts)?;
+            let table = &verified.plans.qualified;
+            let old = table.lock().expect("qualifications").get(&root).cloned();
+            let reused_qualification = old.is_some();
+            let qualification = match old {
+                Some(q) => q,
+                None => {
+                    // Qualify outside the table lock. All referenced functions
+                    // still have to be selected and all data checked above.
+                    let source = &p.functions[root];
+                    source.body?;
+                    for ty in
+                        std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty))
+                    {
+                        eligible_type(ty, p, &mut layouts)?;
+                    }
+                    let (literal_types, uses_slots) = eligible_body(root, p, &mut layouts)?;
+                    let q = Arc::new(Qualification {
+                        literal_types,
+                        uses_slots,
+                    });
+                    table
+                        .lock()
+                        .expect("qualifications")
+                        .insert(root, q.clone());
+                    q
+                }
+            };
             requests.push(Self {
                 source: verified.program.clone(),
                 plans: verified.plans.clone(),
                 root,
-                literal_types,
-                uses_slots,
+                qualification,
+                reused_qualification,
                 local: OnceLock::new(),
             });
         }
@@ -246,7 +281,12 @@ impl UnitRequest {
     /// Collected during qualification so an image can provision storage
     /// without materializing plans for unexecuted functions.
     pub fn uses_slot_stack(&self) -> bool {
-        self.uses_slots
+        self.qualification.uses_slots
+    }
+
+    /// This selection skipped the instruction walk for an unchanged body.
+    pub fn reused_qualification(&self) -> bool {
+        self.reused_qualification
     }
 
     pub fn function(&self) -> &Function {
@@ -484,7 +524,7 @@ impl UnitPlan {
             statics: HashMap::new(),
         };
         cx.relocate_symbol(root, 0);
-        for t in &request.literal_types {
+        for t in &request.qualification.literal_types {
             cx.intern_literal(t)?;
         }
         cx.signature(&mut f)?;
@@ -907,6 +947,20 @@ mod tests {
     }
 
     #[test]
+    fn qualification_moves_only_for_unchanged_bodies_and_does_not_create_plans() {
+        let (caller, leaf) = plans(false, 42);
+        let mut patch = chapter13::LinkedPatch::default();
+        patch.functions.push(leaf.root);
+        let next = caller.plans.clone().after_patch(&patch, &caller.source);
+        let saved = next.qualified.lock().unwrap();
+        assert_eq!(saved.len(), 1);
+        assert!(Arc::ptr_eq(&saved[&caller.root], &caller.qualification));
+        assert!(next.prior.is_empty());
+        assert!(next.current.lock().unwrap().is_empty());
+        assert_eq!(caller.plans.qualified.lock().unwrap().len(), 2);
+    }
+
+    #[test]
     fn only_an_unchanged_import_can_keep_caller_recipes() {
         let (_, leaf) = plans(false, 42);
         let mut old = leaf.function().clone();
@@ -951,6 +1005,9 @@ mod tests {
         };
         let left = select(&program);
         let right = select(&program.clone());
+        assert!(!left.reused_qualification());
+        assert!(right.reused_qualification());
+        assert!(Arc::ptr_eq(&left.qualification, &right.qualification));
         assert!(program.plans.current.lock().unwrap().is_empty());
         let barrier = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {

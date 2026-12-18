@@ -48,15 +48,21 @@ def request(process, revision, start, expected, jitter):
 def measure(args, root, jitter):
     (root / "src").mkdir(parents=True)
     (root / "Proverb.toml").write_text('[package]\nname = "suite"\n')
+    extras = args.functions - 3 - int(bool(args.untaken))
     prefix = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
-                     for i in range(args.functions - 3))
+                     for i in range(extras))
+    caller = "leaf()"
+    if args.untaken:
+        calls = "".join(f"let _ = unused_{i}(); " for i in range(args.untaken))
+        prefix += f"fn skipped() -> u32 {{ {calls}0u32 }}\n"
+        caller = "if leaf() == 0u32 { skipped() } else { leaf() }"
     mode = "jitter" if jitter else "aot"
     with contextlib.ExitStack() as stack:
         process = None
         for i in range(args.samples + 1):
             value = 10000 + i
             source = (prefix + f"fn leaf() -> u32 {{ {value}u32 }}\n"
-                      "fn caller() -> u32 { leaf() }\n"
+                      f"fn caller() -> u32 {{ {caller} }}\n"
                       "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
             (root / "src/lib.prvb").write_text(source)
             start = time.perf_counter_ns()
@@ -64,7 +70,7 @@ def measure(args, root, jitter):
                 process = launch(stack, args.compiler, root, args.jobs, jitter)
             row = request(process, 1 if args.fresh else i+1, start, value, jitter)
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
-                       jobs=args.jobs, sample=i, expected=value)
+                       jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
             status = Path(f"/proc/{process.pid}/status")
             if status.is_file():
                 for line in status.read_text().splitlines():
@@ -88,11 +94,15 @@ def main():
     parser.add_argument("--functions", type=int, default=10000)
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--untaken", type=int, default=0,
+                        help="call this many functions behind an untaken branch")
     parser.add_argument("--fresh", action="store_true")
     args = parser.parse_args()
     args.compiler = args.compiler.resolve(strict=True)
     if args.functions < 3 or args.samples < 1 or args.jobs < 1:
         parser.error("need at least three functions, one sample and one job")
+    if args.untaken < 0 or (args.untaken and args.untaken + 4 > args.functions):
+        parser.error("the untaken calls plus four functions must fit in --functions")
     for jitter in [False, True]:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

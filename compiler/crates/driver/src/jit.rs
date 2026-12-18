@@ -304,12 +304,19 @@ impl Runner {
                 count(&stats.emits),
             );
             timings.reuse("jitter-ir", count(&stats.ir_hits), count(&stats.compiles));
+            let mut qualified = 0;
             let mut demanded = 0;
             let mut reused = 0;
             for item in self.compiler.items.values() {
+                qualified += usize::from(item.request.reused_qualification());
                 demanded += usize::from(item.request.is_materialized());
                 reused += usize::from(item.request.reused_plan());
             }
+            timings.reuse(
+                "jitter-qualification",
+                qualified,
+                self.compiler.items.len() - qualified,
+            );
             timings.reuse("jitter-plan", reused, demanded - reused);
             let (mut plain, mut ready, mut relocations) = (0usize, 0usize, 0usize);
             let mut tables_ready = 0;

@@ -6656,6 +6656,16 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         }
         if jitter {
             let native = counts("jitter-object");
+            let qualification = counts("jitter-qualification");
+            assert_eq!(qualification.len(), 1);
+            let (saved, scanned) = qualification[0];
+            match i {
+                0 => assert!(saved == 0 && scanned > 0),
+                1 | 4 | 7 => assert!(saved > 0 && scanned == 0, "{i} {qualification:?}"),
+                2 | 5 => assert!(saved > 0 && scanned == 1, "{i} {qualification:?}"),
+                6 => assert!(scanned > 0),
+                _ => unreachable!(),
+            }
             let plans = counts("jitter-plan");
             assert_eq!(plans.len(), 1);
             match i {

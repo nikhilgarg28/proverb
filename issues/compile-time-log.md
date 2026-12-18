@@ -282,3 +282,14 @@ Median driver high water in KiB went from 369,044 to 374,712 AOT and
 381,454 to 374,828 Jitter. An intermediate implementation that copied
 dependency lists measured 380,148 and 395,620 respectively. These
 process peaks include other stages. No claim about memory savings.
+
+### Jitter qualification versus execution
+
+At 42283b5bd each selection walked the statements of every eligible
+function. With qualification reuse, perf/session.py --functions 132
+--untaken 128 --samples 3 checked all 141 selected bodies at cold launch,
+localized nine and emitted nine objects. Each following revision qualified
+one new body, retained 140, reused eight native plans and objects, and
+made one of each. AOT and Jitter returned the four current leaf values.
+Closure selection, data, bindings and ABI checks still run. The counts do
+not measure timing or eliminated upstream erasure.
