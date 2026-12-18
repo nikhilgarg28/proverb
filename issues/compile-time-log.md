@@ -168,3 +168,23 @@ Median typecheck across production and test targets costs 965 and
 Loading modules costs another 334 and 354 ms. These wall times include
 the test report and all admission work. Each result carries the
 current edited value.
+
+### Compiler reads on blocking workers
+
+Same perf/session.py workload and release settings as d20f59ea5,
+sequential runs on the shared host. Each typed hit normally reads two
+records. Removing the Tokio round trip and intermediate Arc copy on
+synchronous reads reduced resident typecheck medians from 965 to 445 ms
+for AOT and 906 to 412 ms for Jitter. LMDB still verifies the same size
+and digest under a short read transaction. Jitter still uses async batches.
+
+| First result in ms, median / p95 | Before | Direct read |
+| --- | --- | --- |
+| Resident AOT | 1525 / 1711 | 1103 / 1370 |
+| Resident Jitter | 1487 / 1632 | 1055 / 1187 |
+| Fresh AOT | 2556 / 2840 | 2084 / 2218 |
+| Fresh Jitter | 2492 / 2674 | 2010 / 2177 |
+
+All 168 reports (including warmups) matched the edited leaf and
+requested execution mode. These are end-to-end elapsed times, subject
+to host load. The compiler instruction gate runs separately.

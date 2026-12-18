@@ -47,8 +47,7 @@ pub(crate) fn key(context: &Key, stage: &str, archive: &Key, slot: &Key, revisio
 
 impl Database {
     pub fn read(&self, key: Key) -> Option<Vec<u8>> {
-        let rows = self.runtime.block_on(self.store.read_many(&[key])).ok()?;
-        rows.into_iter().next().flatten().map(|b| b.to_vec())
+        self.store.read_blocking(&key).ok().flatten()
     }
 
     pub fn publish(&self, puts: Vec<(Key, Bytes)>) {
