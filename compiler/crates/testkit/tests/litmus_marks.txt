@@ -138,6 +138,7 @@ fn-pointer/fn-pointer-result-fact.reject.prvb:8 P0312: wrong: reports P0224
 gen-assoc/abstract-in-generic.reject.prvb:11 P0200: reported
 gen-assoc/assoc-copy-and-discard-evidence-variant-2.reject.prvb:6 P0311: reported
 gen-assoc/assoc-outputs-logical-witness.reject.prvb:21 P0312: reported
+gen-assoc/copy-item-not-copy.reject.prvb:15 P0225: reported
 gen-assoc/definition-names-itself.reject.prvb:10 P0236: reported
 gen-assoc/definitions-name-each-other.reject.prvb:11 P0236: reported
 gen-assoc/linear-item-undeclared.reject.prvb:18 P0225: reported
@@ -257,6 +258,7 @@ life-lend/shared-scope-key-variant-2.reject.prvb:4 P0234: reported
 life-lend/shared-scope-key-variant-3.reject.prvb:4 P0234: reported
 life-lend/shared-scope-key-variant-4.reject.prvb:4 P0307: reported
 life-lend/shared-scope-key.reject.prvb:4 P0234: reported
+logic-decide/proposition-condition.reject.prvb:5 P0200: reported
 logic-eq/equivalence-builtin-scalars-variant-10.reject.prvb:6 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb:4 P0206: reported
 logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb:4 P0206: reported
@@ -364,6 +366,7 @@ logic-fn/pure-logic-shared-inputs-variant-5.reject.prvb:18 P0220: reported
 logic-fn/runtime-predicate-unused-body.reject.prvb:8 P0312: reported
 logic-fn/value-arguments-binders-variant-2.reject.prvb:14 P0200: stopped: P0907 on line 11
 logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0907 on line 11
+logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0225: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:4 P0312: reported
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: wrong: reported on line 7
 logic-hole/hole-no-value-or-proposition-variant-2.reject.prvb:4 P0200: not yet: this type
@@ -450,6 +453,7 @@ logic-prop/recursive-props-positive.reject.prvb:4 P0200: not yet: a proposition 
 logic-prop/std-propositions.reject.prvb:4 P0103: reported
 logic-prop/visible-proposition-arms-variant-2.reject.prvb:8 P0102: reported
 logic-prop/witness-leaves-proof.reject.prvb:11 P0232: not yet: a proposition with its ways to prove it
+logic-rewrite/different-value.reject.prvb:9 P0312: reported
 logic-rewrite/equation-wrong-rewrite-variant-2.reject.prvb:4 P0312: reported
 logic-rewrite/equation-wrong-rewrite-variant-3.reject.prvb:4 P0200: wrong: reports P0312
 logic-rewrite/equation-wrong-rewrite-variant-4.reject.prvb:4 P0312: reported
@@ -565,7 +569,10 @@ ops-loop/loops-mutable-finals-variant-5.reject.prvb:22 P0312: reported
 ops-loop/while-false-exit-variant-2.reject.prvb:46 P0312: reported
 ops-loop/while-false-exit-variant-5.reject.prvb:46 P0312: reported
 ops-loop/while-false-exit-variant-6.reject.prvb:46 P0312: reported
+ops-pat/move-out-of-borrow.reject.prvb:9 P0308: reported
+ops-pat/slice-unknown-index.reject.prvb:5 P0312: not yet: a slice pattern on a slice
 ops-precedence/subtraction-groups-left.reject.prvb:5 P0312: reported
+ops-reachable/after-return.reject.prvb:5 P0255: reported
 ops-split/divide-without-fact.reject.prvb:5 P0312: reported
 ops-split/index-without-fact.reject.prvb:5 P0312: reported
 ops-try/try-past-linear.reject.prvb:8 P0311: wrong: reports P0100
@@ -785,6 +792,7 @@ trust-assume/trust-marker-keeps-obligations-variant-3.reject.prvb:7 P0312: repor
 trust-conditional/conditional-result-perm-unmatched.reject.prvb:11 P0312: not yet: this type
 trust-import/const-mark-not-pointer.reject.prvb:7 P0131: reported
 trust-import/const-mark-outside-import.reject.prvb:6 P0131: reported
+trust-import/fixed-width-for-c-name.reject.prvb:6 P0909: reported
 trust-import/header-trust-no-binding.reject.prvb:5 P0908: reported
 trust-import/import-without-trusted.reject.prvb:5 P0231: wrong: reported on line 8
 type-numeric/accessor-dependent-parent.reject.prvb:7 P0313: reported
