@@ -915,7 +915,12 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     let arguments := (argNodes f (segments f traitPath).2).toList
     if arguments.length != parameters.size then return .unknown
     return .assoc key member (readTy w sc receiver busy :: arguments.map (readTy w sc · busy))
-  | "TupleType" => .tuple ((f.nodes n).toList.map (readTy w sc · busy))
+  -- a named component `x: T` is a component of type `T`
+  -- (`types.tuple.dependent`)
+  | "TupleType" => .tuple ((f.nodes n).toList.map fun c =>
+      if f.kind c == "Param" then
+        (((f.nodes c).find? (fun t => isType (f.kind t))).map (readTy w sc · busy)).getD .unknown
+      else readTy w sc c busy)
   | "ArrayType" =>
     let parts := f.nodes n
     let elem := readTy w sc parts[0]! busy
