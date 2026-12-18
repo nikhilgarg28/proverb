@@ -5018,6 +5018,23 @@ fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
         }
         assert_reuse(&success(gap("b < c", cache, second)), "linear-plan", 1, 0);
     }
+    // A required conjunct shares the standalone plan. The other one
+    // uses an existing premise without reading the store.
+    let both = "a < b && a + 2 <= c";
+    assert_reuse(
+        &success(check("b < c", "plans", both, "")),
+        "linear-plan",
+        1,
+        0,
+    );
+    for cache in ["plans", "fresh"] {
+        let bad = check("c < b", cache, both, "");
+        assert!(
+            !bad.status.success() && text(&bad).contains("P0312"),
+            "{}",
+            text(&bad)
+        );
+    }
     for cache in ["plans", "fresh"] {
         let bad = check("c < b", cache, "a < c", " by linear");
         assert!(

@@ -2480,17 +2480,23 @@ fn derive_with(
     {
         return Some(proof);
     }
+    // Preserve the plan store on mandatory subgoals. Keep speculative
+    // alternatives (including either side of Or) on ordinary derive.
+    let required = |st: &mut Store, t: &c::TmTree| {
+        let ty = prop(st, t);
+        derive_with(k, st, l, &ty, plans)
+    };
     // A goal under a `let` is its body at the value.
     if let c::TmTree::LetE { value, body, .. } = goal {
         let goal = super::holes::instantiate(body, value);
-        return derive_t(k, st, l, &goal);
+        return required(st, &goal);
     }
     // A `match` goal on a known value is its arm: the recursor reduces by
     // iota, unfolding no definition.
     if spine(goal).is_some_and(|(h, _, _)| h.ends_with(".rec"))
         && let Some(arm) = reduce_head(k, st, l, goal)
     {
-        return derive_t(k, st, l, &arm);
+        return required(st, &arm);
     }
     if let Some(t) = fact(k, st, l, a)
         .or_else(|| equation(k, st, l, goal))
@@ -2546,8 +2552,8 @@ fn derive_with(
         ("Int.le" | "Int.lt", [_, _]) => linear(st),
         ("Nat.le", [x, y]) => order(k, st, l, x, y, ORDER_DEPTH).or_else(|| linear(st)),
         ("And", [p, q]) => {
-            let hp = derive_t(k, st, l, p)?;
-            let hq = derive_t(k, st, l, q)?;
+            let hp = required(st, p)?;
+            let hq = required(st, q)?;
             Some(apps(
                 konst("And.intro"),
                 [(*p).clone(), (*q).clone(), hp, hq],

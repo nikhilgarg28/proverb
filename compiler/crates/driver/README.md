@@ -287,7 +287,9 @@ uses in-memory storage for Jitter. A failed cache open emits a warning.
 
 Package checks with the shared store can reuse cancellation plans for
 `by linear` and the automatic linear arithmetic fallback at a proof hole.
-Earlier rules such as transitivity still run first in automatic search.
+The fallback includes required conjuncts, instantiated let bodies and
+the selected arm of a reducible match. Earlier rules such as transitivity
+still run first in automatic search.
 Speculative subgoals and diagnostic retries skip the store. The key
 includes the compiler and target context
 and the normalized signed rows. Each saved step identifies two rows,
