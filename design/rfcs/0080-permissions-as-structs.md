@@ -142,6 +142,8 @@ accepted with the RFC as a whole.
 | D20 | Type indices stay variables (`types.param.logical`): an index that would be an expression is bound as a logical parameter or field with an equality proof; only that rule's "opaque type only" clause is lifted, so `Deed<C, asset, stake: C>` is allowed. Literals may be written directly (`Right<7>`); nullary calls such as `R::empty()` are expressions and are bound the same way (Nikhil 2026-12-17 17:01Z, 18:00Z) |
 | D22 | Logic fn signatures take logical types only; receivers are typed (`self` = `ModelOf<Self>`, `self: Snap<Self>`; `&self` rejected); `Fungible` drops `Logical` and its law is `same(a: Snap<Self>, b: Snap<Self>) -> @(a === b)`, over every value; D10 needs no rule of its own. Reverses M1-304's `&R` logic parameters (Nikhil 2026-12-17 17:08Z-17:15Z) |
 | D23 | P0230 is reworded "a runtime function called from logical code" (erased functions included) and enforces `logic.fn`; P0322's programs become P0310 (a place used after its value is moved out); P0322 retires with the build (Nikhil 2026-12-17 17:58Z) |
+| D24 | `std`'s deed functions: no expression index even in trusted functions (`split` takes a proof `ab === C::join(a, b)`; `join` returns the joined stake with that proof and the deed); `Deed` and `Alive<k>` are `Phantom` and `!Discard`, the roots `Abort`, `Heap`, `Globals` are `Phantom` and not `!Discard`; `abort` is a trusted `abort(&Abort) -> !` that Core treats as a primitive (Nikhil 2026-12-17 23:58Z) |
+| D25 | `Deed` is `Phantom` but not `!Discard` (affine): dropping a deed loses that stake for good, which is safe; a protocol that needs its deed back wraps it in its own `!Discard` type. Supersedes the `Deed` half of D24's linearity; `Alive<k>` stays `!Discard` (Nikhil 2026-12-18 04:56Z) |
 | D21 | No partial type-argument lists: the deed functions are called as `Deed::create(..)`, `Deed::split(d, ..)`, all arguments inferred as for `Vec::new()`; where inference cannot fix them, all are written (Nikhil 2026-12-17 17:02Z) |
 
 ## Rules
@@ -154,7 +156,7 @@ rejected by it alone.
 
 | Rule | Examples |
 |---|---|
-| `perm.struct` | `litmus/perm-struct/sealed-built-in-own-file.accept.prvb`, `litmus/perm-struct/sealed-built-elsewhere.reject.prvb` |
+| `perm.struct` | `litmus-packages/perm-struct/sealed-built-in-own-module.accept.json`, `litmus-packages/perm-struct/sealed-built-elsewhere.reject.json` |
 | `logic.transport` | `litmus/perm-struct/transport-by-equality.accept.prvb`, `litmus/perm-struct/transport-not-equality.reject.prvb` |
 | `types.class.phantom` | `litmus/perm-struct/phantom-fields-phantom.accept.prvb`, `litmus/perm-struct/phantom-runtime-field.reject.prvb` |
 | `erase.phantom` | `litmus/perm-struct/phantom-values-run.accept.prvb` |
@@ -229,6 +231,22 @@ the build PR that replaces it, and their examples migrated:
 | Modules, compilation and caching | Core records each declaration's module for sealing; `#[attr(Erase)]` appears in module specs (RFC 0051) |
 | C interoperability | None |
 | Earlier RFCs | RFC 0071 withdrawn; RFC 0003, 0017 and 0023 (E6) revised as above; M1-302 (`Deed::cast`) and M1-303 (record flattening) become temporary |
+
+A user function whose later result names an earlier one in its type, such
+as `-> (at: Asset<R>, deed: Deed<R, at, value>)`, returns a dependent pair,
+which is RFC 0081's (dependent tuples), not this RFC's. `std`'s trusted
+`Deed::create` keeps today's binding of a trusted function's logical
+results. These examples of the converted corpus use such user functions and
+are gaps until RFC 0081 is built, each with its variants: in `perm-charter`,
+`charter-calls-before-erasure`, `charter-result-tuples`,
+`charter-results-scope`, `charter-steps-construct-records`,
+`charter-steps-shared-state`, `methods-charter-impl-bound`,
+`opaque-keys-asset` and `snapshots-with-charter-actions`; in `perm-deed`,
+`deed-calls-dependent-results`, `deed-create-fresh-asset`,
+`deed-operands-scalar-snapshots` and `deed-primitives-stake`; in
+`perm-fungible`, `opaque-permission-contract`; in `perm-record`,
+`mixed-results-transfer`, `owned-record-transfer` and
+`packed-permissions-opaque-index`.
 
 ## Alternatives
 

@@ -998,7 +998,6 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "proverb-store",
- "proverb-target",
  "proverb-unify",
  "proverb-work",
  "serde",

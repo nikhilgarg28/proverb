@@ -459,6 +459,14 @@ static inline pv_i128 pv_shl_i128(pv_i128 a, uint32_t b) {
     if (pv_shl_o_i128(a, b)) pv_abort("integer shift overflow");
     return pv_shl_w_i128(a, b);
 }
+/* A 128-bit shift count, clamped to 255 like every other count. */
+static inline uint32_t pv_count_u128(pv_u128 b) {
+    return pv_u128_hi(b) != 0 || pv_u128_lo(b) > 255 ? 255 : (uint32_t)pv_u128_lo(b);
+}
+static inline uint32_t pv_count_i128(pv_i128 b) {
+    if (pv_u128_hi(pv_i128_bits(b)) >> 63) pv_abort("negative shift count");
+    return pv_count_u128(pv_i128_bits(b));
+}
 "#;
 
 /// Complement and negation of 128-bit integers, over the bits of
