@@ -52,7 +52,7 @@ fn inspect_across_regions<R: ?Discard + Charter>(record: Wrapped<R>, repeat: boo
 }
 
 fn main() -> u32 needs(Abort) {
-    let wrapped = make_wrapped<Piece>(42, Piece::Empty);
+    let wrapped = make_wrapped<Piece>(42, Piece::empty()) # (concrete());
     let observed = {
         let view = &wrapped;
         let other = &view;
