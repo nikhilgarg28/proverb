@@ -260,6 +260,7 @@ pub enum Cause {
     LogicalBinding(usize),
     NestedBinding(Box<crate::proof_kernel::Term>),
     JoinProof,
+    ReturnGuarantee,
     PermissionType,
     RecordIndices,
     /// An erased function that can reach a cycle, possibly indirectly.

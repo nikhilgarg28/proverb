@@ -2,7 +2,7 @@
 //! The driver and corpus tools supply their own source files and rendering.
 use crate::from_typed::{FnOrigins, SourceError};
 use proverb_core::chapter13::error::{Cause, CoreError, Rule};
-use proverb_syntax::{Code, Diagnostic, Node, Tree};
+use proverb_syntax::{Code, Diagnostic, Kind, Node, Tree};
 
 /// An error that may have no source site, e.g. a missing declaration.
 pub struct Failure {
@@ -36,7 +36,12 @@ impl Failure {
             }
             _ => failure.message,
         };
-        let mut d = Diagnostic::new(Code(failure.code), message, at.span(), "here");
+        Self { message, ..failure }.render(at)
+    }
+
+    fn render(self, at: Node<'_>) -> Diagnostic {
+        let failure = self;
+        let mut d = Diagnostic::new(Code(failure.code), failure.message, at.span(), "here");
         for note in failure.notes {
             d = d.note(note);
         }
@@ -163,6 +168,23 @@ pub fn rejection<'a>(
     }
     let node = f.origins.node_at(&e.path).unwrap_or(f.decl);
     let at = tree.node(node.0);
+    // The call producing the returned value may have no preconditions.
+    // The obligation here belongs to the enclosing function.
+    if matches!(e.cause, Some(Cause::ReturnGuarantee)) {
+        if let Some(gives) = tree.node(f.decl.0).child(Kind::Gives) {
+            failure
+                .notes
+                .insert(0, format!("the function promises `{}`", gives.text(text)));
+        }
+        // An empty block only returns. Otherwise the body as a whole
+        // establishes the final state, including writes before the exit.
+        let site = if at.kind() == Kind::Block && at.children().all(|n| n.is_token()) {
+            at.child(Kind::RBrace).unwrap_or(at)
+        } else {
+            at
+        };
+        return Ok((f.file, failure.render(site)));
+    }
     // Other absurd statements can be generated, for example at the exit
     // of a loop without breaks. Only blame a written empty proof match.
     if e.rule == Rule::CheckAbsurd
@@ -262,6 +284,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             312,
             "a bounds proof is missing in this function",
             "Establish the bounds before this point or supply their proof with `by`.",
+        ),
+        Some(Cause::ReturnGuarantee) => Failure::new(
+            312,
+            "cannot prove the function's guarantee at this return",
+            "Prove the guarantee before returning or supply its proof at the return.",
         ),
         Some(Cause::JoinProof) => Failure::new(
             312,

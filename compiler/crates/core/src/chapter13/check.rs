@@ -3744,16 +3744,24 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             .map_err(|e| e.because(Cause::IncompleteReturn))?;
         let mut terms = inst0.terms;
         terms.extend(inst.terms);
-        let s2 = self.jump_args(
-            s.clone(),
-            Inst {
-                types: inst.types,
-                terms,
-                params: inst.params,
-            },
-            gs,
-            &sig.gives,
-        )?;
+        let s2 = self
+            .jump_args(
+                s.clone(),
+                Inst {
+                    types: inst.types,
+                    terms,
+                    params: inst.params,
+                },
+                gs,
+                &sig.gives,
+            )
+            .map_err(|e| {
+                if e.rule == Rule::ElabHole && e.cause.is_none() {
+                    e.because(Cause::ReturnGuarantee)
+                } else {
+                    e
+                }
+            })?;
         need!(
             self.no_linear(&s2),
             Rule::CheckReturn,

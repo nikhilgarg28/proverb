@@ -1,0 +1,4 @@
+fn missing(n: u32)
+    gives(@(n === 0))
+{
+}

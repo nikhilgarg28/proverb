@@ -1,0 +1,11 @@
+exit: 1
+error[P0312]: cannot prove the function's guarantee at this return
+ --> app/main.prvb:6:5
+  |
+6 |     identity(n)
+  |     ^^^^^^^^^^^ here
+  |
+  = the function promises `gives(@(r === 0))`
+  = the facts in scope do not imply it; state the step with `by` or as a named fact
+help: Prove the guarantee before returning or supply its proof at the return.
+

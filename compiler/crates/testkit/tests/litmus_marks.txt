@@ -368,7 +368,7 @@ logic-fn/value-arguments-binders-variant-2.reject.prvb:14 P0200: stopped: P0907 
 logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0907 on line 11
 logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0225: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:4 P0312: reported
-logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: wrong: reported on line 7
+logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: reported
 logic-hole/hole-no-value-or-proposition-variant-2.reject.prvb:4 P0200: not yet: this type
 logic-hole/hole-no-value-or-proposition.reject.prvb:4 P0200: not yet: this type
 logic-hole/irrelevant-implications.reject.prvb:4 P0312: reported
