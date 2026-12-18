@@ -24,7 +24,7 @@ fn main() -> u32 needs(Heap, Abort) {
     let pin = Pinned { g };
     let opened = prove!(<Pinned<u32, a> as Place<u32, a>>::ready(snap!(pin))
                         === unfold!(<Pinned<u32, a> as Place<u32, a>>::ready(snap!(pin))));
-    let n = *p.via(&pin);                       // ready: `opened` and what `init` gives
+    let n = p.via(&pin);                        // ready: `opened` and what `init` gives
     let Pinned { g } = pin;
     let (_v, g) = take(p, g);
     free(p, g, b);

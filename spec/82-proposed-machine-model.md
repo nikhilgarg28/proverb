@@ -50,8 +50,10 @@ stakes it has handed out. Those stakes are held as Shares at the Corp's own
 asset, which `create` never returns. An implementation proves that its
 books accept the empty memory with the empty stake, that any stake they
 accept is valid in its charter, that they still hold when part of the stake
-is dropped, that a birth keeps them with the born stake added, and that a
-retire keeps them with that stake removed. At a Corp's asset, a Share is created only by a birth, given up
+is dropped, that a birth keeps them with the born stake (which names the
+block's size and alignment) added, that a retire keeps them with that stake
+removed, and that books holding a block's born stake know the block is
+live. At a Corp's asset, a Share is created only by a birth, given up
 only by a retire, and otherwise split, joined, or changed by an access the
 books allow or by an exchange that keeps the books for every rest; `update`
 is refused there. `reads<C, T>(x, a, v)` holds when `a` is in a block of

@@ -154,19 +154,21 @@ are the second slice.
 pub trait Corp {
     type Stake: Charter;                          // what its Shares hold
     logic fn books(m: Snap<Mem<Self>>, x: Self::Stake) -> Prop;
-    logic fn born(a: Addr, n: Nat) -> Self::Stake;
+    logic fn born(a: Addr, n: Nat, al: Nat) -> Self::Stake;
 
     logic fn books_empty() -> @(Self::books(Mem::empty(), Self::Stake::empty()));
     logic fn books_valid(m: Snap<Mem<Self>>, x: Self::Stake)
         -> @(Self::books(m, x) ==> Self::Stake::valid(x));
     logic fn books_drop(m: Snap<Mem<Self>>, x: Self::Stake, y: Self::Stake)
         -> @(Self::books(m, Self::Stake::join(x, y)) ==> Self::books(m, x));
-    logic fn born_ok(m: Snap<Mem<Self>>, x: Self::Stake, a: Addr, n: Nat)
-        -> @(Self::books(m, x) && m.fresh(a, n)
-             ==> Self::books(m.birth(a, n), Self::Stake::join(x, Self::born(a, n))));
-    logic fn retire_ok(m: Snap<Mem<Self>>, x: Self::Stake, a: Addr, n: Nat)
-        -> @(Self::books(m, Self::Stake::join(x, Self::born(a, n)))
+    logic fn born_ok(m: Snap<Mem<Self>>, x: Self::Stake, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, x) && m.fresh(a, n, al)
+             ==> Self::books(m.birth(a, n, al), Self::Stake::join(x, Self::born(a, n, al))));
+    logic fn retire_ok(m: Snap<Mem<Self>>, x: Self::Stake, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, Self::Stake::join(x, Self::born(a, n, al)))
              ==> Self::books(m.retire(a), x));
+    logic fn born_live(m: Snap<Mem<Self>>, x: Self::Stake, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, Self::Stake::join(x, Self::born(a, n, al))) ==> m.live(a));
 }
 ```
 
@@ -180,7 +182,11 @@ when part of the stake is gone, because a `Share` is affine (RFC 0080 D25)
 and its holder may let it go: a dropped stake is memory nobody can reach
 again, which is a leak and never unsafe. A Corp that must get every stake
 back, as the Heap does for its cells, wraps its Shares in a `!Discard`
-permission.
+permission. `born` takes the block's alignment `al` as well as its size,
+so that books can promise that a cell placed in the block is aligned.
+`born_live` says that books holding a block's born stake know the block is
+live: without it nothing shows that the retire which takes that stake back
+cannot fault. The Lean model (step 1a) found both.
 
 **Shares.** A Corp's stakes are held as Shares of RFC 0080 (`Deed`,
 renamed) at one asset per Corp, `corp_asset<C>()`, which `Share::create`
@@ -448,9 +454,9 @@ gives its own register permissions; no other module can make a `Grant`, or
 any Share of the Heap, out of a C pointer, whether bare or wrapped in a
 struct of its own. When the sealed
 value owns Shares of a Corp (`stakes`), the declaration's memory is born
-into that Corp and the declaration must state the stake `born(a, n)`. A
+into that Corp and the declaration must state the stake `born(a, n, al)`. A
 declaration that takes such Shares by value retires the block, and must
-take the whole `born(a, n)` back.
+take the whole `born(a, n, al)` back.
 
 ### What is trusted
 
