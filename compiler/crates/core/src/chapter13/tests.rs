@@ -1356,3 +1356,27 @@ fn a_bound_field_moves_a_later_field_to_its_name() {
     let p = bind_index_program(&mut st, vec![serde_json::json!("refl")]);
     assert_eq!(super::check::check_program(&mut st, &p), Ok(()));
 }
+
+#[test]
+fn abort_takes_one_lent_authority_and_returns_never() {
+    use super::Intrinsic;
+    let sig = |mode: &str, ret: serde_json::Value| {
+        let mut st = super::new_store();
+        let json = serde_json::json!({
+            "typeParams": [], "generic": [],
+            "params": [["a", [mode, {"tuple": {"elems": []}}]]], "needs": [],
+            "ret": {"owned": {"ty": ret}},
+            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": false, "intrinsic": "abort",
+        });
+        from_json::<super::FnSig>(&mut st, json)
+    };
+    let never = serde_json::json!("never");
+    let ok = |s: &super::FnSig| super::check::intrinsic_ok(Intrinsic::Abort, s);
+    assert!(ok(&sig("shr", never.clone())));
+    assert!(!ok(&sig("val", never)));
+    assert!(!ok(&sig(
+        "shr",
+        serde_json::json!({"tuple": {"elems": []}})
+    )));
+}
