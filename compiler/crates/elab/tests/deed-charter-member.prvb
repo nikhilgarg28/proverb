@@ -1,22 +1,23 @@
 use std::perm::{Asset, Deed};
 
 trait CertifyDeed {
-    logic fn observe<R: ?Discard + Charter, key: Asset<R>>(
-        deed: &Deed<R>(key, R::empty())
-    ) -> @(R::valid(R::empty()));
+    #[attr(Erase)] fn observe<R: ?Discard + Charter, key: Asset<R>, stake: R>(
+        deed: &Deed<R, key, stake>
+    ) -> @(R::valid(stake));
 }
 
 impl CertifyDeed for bool {
-    logic fn observe<R: ?Discard + Charter, key: Asset<R>>(
-        deed: &Deed<R>(key, R::empty())
-    ) -> @(R::valid(R::empty())) {
-        Deed<R>::validate(&deed)
+    #[attr(Erase)] fn observe<R: ?Discard + Charter, key: Asset<R>, stake: R>(
+        deed: &Deed<R, key, stake>
+    ) -> @(R::valid(stake)) {
+        Deed::validate(&deed)
     }
 }
 
 fn main() -> u32 {
-    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let proof = <bool as CertifyDeed>::observe<Piece, key>(&deed);
-    let (other, checked) = Deed<Piece>::create(Piece::empty(), proof);
+    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let e: Piece = Piece::empty();
+    let proof = <bool as CertifyDeed>::observe<Piece, key, e>(&deed);
+    let (other, checked) = Deed::create(Piece::empty(), proof);
     42
 }

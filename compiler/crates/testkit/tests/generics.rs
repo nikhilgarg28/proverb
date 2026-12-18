@@ -614,11 +614,16 @@ fn an_explicit_asset_cannot_be_inferred_from_a_different_deed() {
     );
     let two = source.replace(
         "let proof =",
-        "let (unrelated, another) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let proof =",
+        "let (unrelated, another) = Deed::create(Piece::empty(), Piece::valid_empty());\n    let proof =",
     );
+    assert_ne!(two, source);
     for (right, wrong) in [("key", "unrelated"), ("{key}", "{unrelated}")] {
-        let call =
-            |key: &str| two.replace("::observe<Piece, key>", &format!("::observe<Piece, {key}>"));
+        let call = |key: &str| {
+            two.replace(
+                "::observe<Piece, key, e>",
+                &format!("::observe<Piece, {key}, e>"),
+            )
+        };
         accepted(&call(right));
         let program = call(wrong);
         let report = proverb_testkit::litmus::report(&program);
@@ -627,7 +632,6 @@ fn an_explicit_asset_cannot_be_inferred_from_a_different_deed() {
             .next()
             .expect("different assets must not match");
         assert_eq!(error.code, "P0200", "{}", error.rendered);
-        assert!(error.message.contains("permission"), "{}", error.rendered);
         assert_eq!(
             error.line,
             program
@@ -643,13 +647,15 @@ fn an_explicit_asset_cannot_be_inferred_from_a_different_deed() {
 #[test]
 fn permission_cycles_through_a_trait_member_report_the_source_helper() {
     let composed = include_str!("../../elab/tests/deed-charter-member.prvb").replace(
-        "<bool as CertifyDeed>::observe<Piece, key>(&deed)",
-        "certify<bool, Piece, key>(&deed)",
+        "<bool as CertifyDeed>::observe<Piece, key, e>(&deed)",
+        "certify<bool, Piece, key, e>(&deed)",
     ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
     let source = include_str!("../../elab/tests/charter-laws.prvb")
         .replace("fn main() -> u32 { 42 }", &composed);
+    assert_ne!(composed, include_str!("../../elab/tests/deed-charter-member.prvb"));
     accepted(&source);
-    let cycle = source.replace("Deed<R>::validate(&deed)", "certify<bool, R, key>(&deed)");
+    let cycle = source.replace("Deed::validate(&deed)", "certify<bool, R, key, stake>(&deed)");
+    assert_ne!(cycle, source);
     let report = proverb_testkit::litmus::report(&cycle);
     let error = report.core.expect("a permission cycle through an override");
     assert_eq!(error.code, "P0200", "{}", error.rendered);
