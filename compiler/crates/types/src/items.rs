@@ -930,10 +930,12 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     /// In a struct's field types, the declarations of its fields lowered
     /// so far: one written as a logical type argument is `FieldParam`.
     pub field_params: Vec<u32>,
-    /// In a function's result type, the declarations of its named results
-    /// lowered so far: one written as a logical type argument is
-    /// `ResultParam`.
-    pub result_params: Vec<u32>,
+    /// The tuple types being lowered, innermost last, each with the
+    /// declarations of its components lowered so far (`u32::MAX` for one
+    /// without a name); a function's named results are one. A component
+    /// written as a logical type argument is `Component`
+    /// (`types.tuple.dependent`).
+    pub components: Vec<Vec<u32>>,
     pub self_ty: Option<Ty>,
     pub trait_context: Option<TraitApplication>,
     pub short_queries: Vec<(FileId, u32)>,
@@ -990,11 +992,27 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             K::PathType => self.path(n),
             K::QualifiedType => self.qualified_type(n),
             K::TupleType => {
-                let parts: Vec<Ty> = n
-                    .children()
-                    .filter(|c| !c.is_token())
-                    .map(|c| self.ty(c))
-                    .collect();
+                // each component's type sees the components before it
+                // (`types.tuple.dependent`)
+                self.components.push(Vec::new());
+                let mut parts = Vec::new();
+                for c in n.children().filter(|c| !c.is_token()) {
+                    let (name, written) = match c.kind() {
+                        K::Param => (
+                            c.child(K::Ident).map_or(u32::MAX, |name| name.index()),
+                            c.children().find(|t| is_type_node(t.kind())),
+                        ),
+                        _ => (u32::MAX, Some(c)),
+                    };
+                    parts.push(match written {
+                        Some(t) => self.ty(t),
+                        None => self.unknown(),
+                    });
+                    if let Some(frame) = self.components.last_mut() {
+                        frame.push(name);
+                    }
+                }
+                self.components.pop();
                 let l = self.interner.mk_list(&parts);
                 self.mk(Kind::Tuple(l))
             }
@@ -1158,6 +1176,19 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
 
     /// The binder a token declares among those around: how many trait
     /// value types out, its position, and its `Hidden` once lowered.
+    /// The tuple type naming the component declared at `decl`, counted
+    /// from the innermost, and the component's position in it.
+    fn component(&self, decl: u32) -> Option<(u32, u32)> {
+        self.components
+            .iter()
+            .rev()
+            .enumerate()
+            .find_map(|(depth, names)| {
+                let i = names.iter().position(|&d| d == decl)?;
+                Some((depth as u32, i as u32))
+            })
+    }
+
     fn binder(&self, decl: u32) -> Option<(u32, u32, Option<Ty>)> {
         self.binders
             .iter()
@@ -1406,7 +1437,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 value_params: Vec::new(),
                 body_locals: false,
                 field_params: Vec::new(),
-                result_params: Vec::new(),
+                components: Vec::new(),
                 self_ty: self_param,
                 diags: &mut scratch,
                 aliases: self.aliases,
@@ -1586,8 +1617,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             if let Some(i) = self.field_params.iter().position(|&p| p == decl) {
                 return self.mk(Kind::FieldParam(i as u32));
             }
-            if let Some(i) = self.result_params.iter().position(|&p| p == decl) {
-                return self.mk(Kind::ResultParam(i as u32));
+            if let Some((depth, i)) = self.component(decl) {
+                return self.mk(Kind::Component(depth, i));
             }
             if self.body_locals && self.generics.iter().all(|p| p.decl != decl) {
                 return self.mk(Kind::LocalTerm(decl));
@@ -2380,7 +2411,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             value_params: Vec::new(),
             body_locals: false,
             field_params: Vec::new(),
-            result_params: Vec::new(),
+            components: Vec::new(),
             self_ty: None,
             diags: &mut *self.diags,
             aliases: self.aliases,
@@ -2538,7 +2569,7 @@ pub(crate) fn index_parameters<S: Store>(
         value_params: Vec::new(),
         body_locals: false,
         field_params: Vec::new(),
-        result_params: Vec::new(),
+        components: Vec::new(),
         self_ty: None,
         diags: &mut scratch,
         aliases: lower.aliases,
@@ -3212,7 +3243,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
             value_params: Vec::new(),
             body_locals: false,
             field_params: Vec::new(),
-            result_params: Vec::new(),
+            components: Vec::new(),
             self_ty: None,
             diags: &mut sigs.diags,
             aliases: &sigs.aliases,
@@ -3451,7 +3482,7 @@ pub(crate) fn spec_struct(
         value_params: Vec::new(),
         body_locals: false,
         field_params: Vec::new(),
-        result_params: Vec::new(),
+        components: Vec::new(),
         self_ty: Some(self_ty),
         diags: &mut diags,
         aliases: &sigs.aliases,
@@ -3511,7 +3542,7 @@ pub(crate) fn lower_in_file(reader: &Reader<'_>, sigs: &mut Sigs, file: FileId, 
         value_params: Vec::new(),
         body_locals: false,
         field_params: Vec::new(),
-        result_params: Vec::new(),
+        components: Vec::new(),
         self_ty: None,
         diags: &mut diags,
         aliases: &sigs.aliases,
@@ -3589,7 +3620,7 @@ fn collect_file(
             value_params: Vec::new(),
             body_locals: false,
             field_params: Vec::new(),
-            result_params: Vec::new(),
+            components: Vec::new(),
             self_ty: Some(self_ty),
             diags: &mut sigs.diags,
             aliases,
@@ -3828,7 +3859,7 @@ fn collect_file(
             value_params: Vec::new(),
             body_locals: false,
             field_params: Vec::new(),
-            result_params: Vec::new(),
+            components: Vec::new(),
             self_ty: Some(self_ty),
             diags: &mut sigs.diags,
             aliases,
@@ -3915,7 +3946,7 @@ fn collect_file(
             value_params: Vec::new(),
             body_locals: false,
             field_params: Vec::new(),
-            result_params: Vec::new(),
+            components: Vec::new(),
             self_ty: None,
             diags: &mut sigs.diags,
             aliases,
@@ -3954,7 +3985,7 @@ fn collect_file(
             value_params: Vec::new(),
             body_locals: false,
             field_params: Vec::new(),
-            result_params: Vec::new(),
+            components: Vec::new(),
             self_ty: None,
             diags: &mut sigs.diags,
             aliases,
@@ -4361,7 +4392,7 @@ fn implementation(
         value_params: Vec::new(),
         body_locals: false,
         field_params: Vec::new(),
-        result_params: Vec::new(),
+        components: Vec::new(),
         self_ty: None,
         diags: &mut sigs.diags,
         aliases,
@@ -4612,7 +4643,7 @@ fn function(
         value_params: Vec::new(),
         body_locals: false,
         field_params: Vec::new(),
-        result_params: Vec::new(),
+        components: Vec::new(),
         self_ty,
         diags: &mut sigs.diags,
         aliases,
@@ -4695,6 +4726,8 @@ fn function(
                 // and stakes.
                 let mut tys = Vec::new();
                 let mut modes = Vec::new();
+                // the results are one tuple's components
+                lower.components.push(Vec::new());
                 for p in named.children().filter(|c| c.kind() == K::Param) {
                     let Some(tnode) = p.children().find(|c| is_type_node(c.kind())) else {
                         continue;
@@ -4722,10 +4755,11 @@ fn function(
                     // later results may take it as a logical type argument
                     // (`types.tuple.dependent`); a part without a name keeps
                     // its position
-                    lower
-                        .result_params
-                        .push(p.child(K::Ident).map_or(u32::MAX, |name| name.index()));
+                    if let Some(frame) = lower.components.last_mut() {
+                        frame.push(p.child(K::Ident).map_or(u32::MAX, |name| name.index()));
+                    }
                 }
+                lower.components.pop();
                 if tys.len() == 1 {
                     (tys[0], modes[0], Vec::new(), Some(named.span()))
                 } else {

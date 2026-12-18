@@ -1838,7 +1838,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map_or_else(|| "a logical value".into(), |local| local.name.clone()),
             Kind::ValueParam(_) => "a parameter".into(),
             Kind::FieldParam(_) => "a field".into(),
-            Kind::ResultParam(_) => "a result".into(),
+            Kind::Component(..) => "a tuple component".into(),
             Kind::ArgTerm(n) => {
                 let text = self.cx.reader.text(self.file);
                 self.cx.reader.node(self.file, n).text(text).to_string()
@@ -4884,7 +4884,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             value_params: Vec::new(),
             body_locals: true,
             field_params: Vec::new(),
-            result_params: Vec::new(),
+            components: Vec::new(),
             self_ty,
             trait_context: self
                 .f
@@ -5245,12 +5245,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let dependent;
                 let mut stated = None;
                 let exp = match exp {
-                    Some(e) if Self::mentions(&self.tys, e.ty, Named::Result) => {
+                    Some(e) if Self::mentions(&self.tys, e.ty, Named::Component) => {
                         stated = Some(e.ty);
                         let values: Vec<Ty> =
                             parts.iter().map(|&p| self.value_argument(p)).collect();
                         dependent = Exp {
-                            ty: self.tys.subst_results(e.ty, &values),
+                            ty: self.tys.subst_components(e.ty, &values),
                             why: e.why.clone(),
                         };
                         Some(&dependent)
@@ -7812,7 +7812,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let ret = self.tys.subst(f.ret, &targs);
         // a named result written as a later one's logical type argument
-        // stays `ResultParam`: that part of this same value
+        // stays `Component`: that part of this same value
         // (`types.tuple.dependent`)
         self.tys.subst_values(ret, &values)
     }
@@ -7879,7 +7879,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match tys.kind(t) {
             Kind::ValueParam(_) => named == Named::Value,
             Kind::FieldParam(_) => named == Named::Field,
-            Kind::ResultParam(_) => named == Named::Result,
+            Kind::Component(..) => named == Named::Component,
             Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
                 tys.list(l).iter().any(|&t| Self::mentions(tys, t, named))
             }
@@ -9330,7 +9330,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::Numeral(_)
             | Kind::ValueParam(_)
             | Kind::FieldParam(_)
-            | Kind::ResultParam(_)
+            | Kind::Component(..)
             | Kind::ArgTerm(_)
             | Kind::LocalTerm(_) => false,
             Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
@@ -11053,7 +11053,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // type argument is the local this pattern binds it to
                 // (`types.tuple.dependent`)
                 let ty = self.shallow(ty);
-                let ty = if Self::mentions(&self.tys, ty, Named::Result) {
+                let ty = if Self::mentions(&self.tys, ty, Named::Component) {
                     let values: Vec<Ty> = subs
                         .iter()
                         .map(|s| match s.child(K::Ident) {
@@ -11063,7 +11063,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             _ => self.fresh(VarKind::Any),
                         })
                         .collect();
-                    self.tys.subst_results(ty, &values)
+                    self.tys.subst_components(ty, &values)
                 } else {
                     ty
                 };

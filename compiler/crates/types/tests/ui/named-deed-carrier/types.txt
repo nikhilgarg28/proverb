@@ -113,7 +113,7 @@ std/lifetime/lifetime.prvb:
   589:44 live: Deed<State, asset, s>
   589:73 is_live: @(..)
   590:9 e: State
-  590:19 ended: Deed<State, asset, a result>
+  590:19 ended: Deed<State, asset, a tuple component>
   592:9 ended: Deed<State, asset, State::Ended>
 std/logical/mod.prvb:
   21:44 a: Nat
