@@ -237,6 +237,9 @@ inductive Stmt (Tm LT : Type) where
   | assign (p : Place Tm LT) (r : RVal Tm LT) (rest : Stmt Tm LT)
   /-- `let x := t; s`, with the type the kernel checks `t` against. -/
   | letE (x : String) (ty : LT) (value : Tm) (rest : Stmt Tm LT)
+  /-- `bind x := p; s`: `x` names the logical value at the place `p`
+  (`core.check.bind`). -/
+  | bind (x : String) (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `take k := p; s` -/
   | take (k : String) (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `put p := k; s` -/
