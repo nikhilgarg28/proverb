@@ -186,3 +186,26 @@ fn inference_reuse_keeps_the_complete_binder_context() {
         .is_err()
     );
 }
+
+#[test]
+fn explicit_unfolding_reads_a_checked_body_on_first_use_and_respects_opacity() {
+    for opaque_body in [false, true] {
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let definition = Definition {
+            name: "predicate".into(),
+            r#type: Term::Sort { level: 0 },
+            value: c("True"),
+            opaque_body,
+        };
+        CheckedLogicEnv::new(vec![definition.clone()]).unwrap();
+        env.admit_checked(definition).unwrap();
+        for _ in 0..2 {
+            let result = env.whnf_unfolding_here(&c("predicate"), "predicate");
+            if opaque_body {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap(), c("True"));
+            }
+        }
+    }
+}

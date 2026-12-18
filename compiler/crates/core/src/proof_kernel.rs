@@ -2305,6 +2305,7 @@ impl CheckedLogicEnv {
     pub fn whnf_unfolding_here(&mut self, term: &Term, name: &str) -> Result<Term> {
         self.own();
         self.in_telescope(&[], |k, c| {
+            k.read_in(name)?;
             let value = match k.definitions.get(name) {
                 Some(a) if !a.opaque => k.output(a.value),
                 _ => return Err(format!("`{name}` is not a definition to unfold")),
