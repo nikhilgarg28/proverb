@@ -1201,3 +1201,45 @@ pairs in each mode, Jitter won 31 (median −1.77 ms) and AOT 33
 (median −5.41 ms). The initial slowdown did not reproduce consistently.
 The launch orders have unequal sample counts and each session shares
 allocator and cache state. Treat the latency result as inconclusive.
+
+### M4-15 · Retain decoded file signatures
+
+Compared with the c3607ee02 driver used at 838448968. One AOT worker,
+10,000 functions and the same one-literal workload as M3-16. Start
+Callgrind just before sending the measured request in a fresh session
+after one or two earlier requests. Each run emitted a brk growth warning.
+Counts are inclusive and the columns overlap.
+
+| Edit | Version | Driver | Typing | Signature collection |
+| --- | --- | ---: | ---: | ---: |
+| First | Before | 1,185,603,015 | 506,259,297 | 134,039,243 |
+| First | After | 1,203,212,680 | 523,067,823 | 149,739,709 |
+| Second | Before | 1,189,161,348 | 508,487,559 | 135,112,601 |
+| Second | After | 1,132,105,224 | 451,672,087 | 76,998,950 |
+
+The first edit after an empty store decodes and retains the portable
+entry (+1.5% driver instructions). The second avoids decoding (−43.0%
+signature collection, −11.2% typing and −4.8% driver instructions).
+The session still copies each retained shard to merge its types and
+local indices. Changes in numbering can require portable decoding again.
+
+Used `perf/session.py --baseline` with separate sysroots. Each row
+covers 18 alternating warm pairs including the first edit. Times are
+milliseconds to the first result. Differences subtract within each pair
+before taking the median. Peak RSS counts the driver's high-water mark
+in KiB across one pair of processes for each row.
+
+| Workers | Mode | Before | After | Paired difference | Faster | Typing difference | Peak RSS difference |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | AOT | 287.84 | 291.48 | −9.11 | 10/18 | −6.70 | +6,332 |
+| 2 | Jitter | 269.49 | 270.28 | +3.10 | 9/18 | −6.19 | +9,422 |
+| 1 | AOT | 275.16 | 291.03 | +9.31 | 5/18 | −1.13 | +9,876 |
+| 1 | Jitter | 279.48 | 289.89 | −6.51 | 10/18 | −5.51 | +2,400 |
+
+Both targets hit the decoded cache on every edit after the first.
+For 998 changes in 1,000 functions with two workers, the paired
+difference over ten edits was −4.06 ms AOT and −0.92 ms Jitter.
+The improvement in instruction counts has a measurable memory cost.
+First-result latency shows no consistent improvement.
+
+Cold small Core used 655,411,184 instructions against 655,400,330 (+0.002%).
