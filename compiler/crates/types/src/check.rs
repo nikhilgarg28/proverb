@@ -7300,10 +7300,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .iter()
             .find(|f| self.cx.sigs.fns[f.0 as usize].name == name.text(self.text))
             .copied();
+        // Only overlapping heads need full selection. With no head,
+        // inherited bounds are the only possible evidence.
         let inherited = !explicit
             && candidates != 1
-            && !self.f.bounds.is_empty()
-            && crate::queries::inherited_bound(
+            && (candidates > 1 || !self.f.bounds.is_empty())
+            && crate::queries::qualified_evidence(
                 &self.cx.reader,
                 self.cx.sigs,
                 &self.tys,
@@ -7313,6 +7315,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     receiver,
                     arguments,
                 },
+                candidates > 1,
             )
             .unwrap_or(false);
         if member.is_none() || (!explicit && !inherited && candidates != 1) {

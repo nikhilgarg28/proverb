@@ -533,10 +533,11 @@ def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) 
     out := out.push {key := key.toString, receiver, arguments := arguments.toArray}
   return out
 
-/-- Look up the qualifier in the caller's validated abstract bounds. -/
-def inheritedBound (w : World) (scope : TyScope) (declared : Array TraitApplication)
-    (goal : TraitApplication) : Bool := Id.run do
+/-- Only overlapping heads need selection beyond inherited evidence. -/
+def qualifiedEvidence (w : World) (scope : TyScope) (declared : Array TraitApplication)
+    (goal : TraitApplication) (selectImpl : Bool) : Bool := Id.run do
   let .ok (program,s,_,[goal]) := build w [] scope declared #[goal] | return false
+  if selectImpl then return (Proverb.Generics.evidence program s goal).isOk
   return Proverb.Generics.boundEvidence program s goal
 
 inductive RequirementFailure where
