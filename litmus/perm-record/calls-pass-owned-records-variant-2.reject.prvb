@@ -54,8 +54,10 @@ struct Wrapped {
 logic fn same_asset(at: Asset<Piece>) -> @(at === at) { _ }
 
 fn use_record<e: Piece>(asset: Asset<Piece>, requested: Asset<Piece>, same: @(asset === requested),
-              owned: Deed<Piece, asset, e>, number: u32) -> u32 needs(@(e === Piece::empty())) {
-    let wrapped = Wrapped { value: Piece::empty(), asset: requested, owned, number }; //~ error[P0312]: the asset of `owned` does not match the record
+              owned: Deed<Piece, asset, e>, number: u32) -> u32 needs(empty: @(e === Piece::empty())) {
+    let v: Piece = Piece::empty();
+    let moved: Deed<Piece, requested, v> = owned by (same, empty);
+    let wrapped = Wrapped { value: Piece::empty(), asset: requested, owned: moved, number };
     let forwarded = forward_record(wrapped);
     let replaced = replace_record(forwarded, 42);
     read_record(replaced)
@@ -75,7 +77,7 @@ fn relay_record(record: Wrapped) -> Wrapped { record }
 fn replace_record(record: Wrapped, replacement: u32) -> Wrapped {
     let Wrapped { value: old_value, asset: old_asset, owned: old_deed, number } = record;
     let (fresh, new_deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let output = Wrapped { value: Piece::empty(), asset: fresh, owned: old_deed, number: replacement };
+    let output = Wrapped { value: Piece::empty(), asset: fresh, owned: old_deed, number: replacement }; //~ error[P0312]: the asset of `owned` does not match the record
     output
 }
 
