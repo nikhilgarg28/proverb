@@ -340,7 +340,10 @@ tables and fingerprints them with the instructions, without packing them. Jitter
 decodes one record on an IR hit or after a cold compile. A native hit
 skips both packing and decoding. The `jitter-unit` counters distinguish
 eligible functions from the subset requested, and show the bytes packed
-and decoded. The `jitter-plan` row separates reused and newly localized
+and decoded. `jitter-directory` counts reuse of the selected symbol
+index. `jitter-qualification` counts individual bodies whose eligibility
+survived verification. The driver creates request handles only for
+symbols resolved in this image. The `jitter-plan` row separates reused and newly localized
 functions on this request. Reusing the exact verified revision preserves
 the local signatures, relocations and fingerprints for previously requested
 functions. After a verified local patch, unchanged functions can reuse

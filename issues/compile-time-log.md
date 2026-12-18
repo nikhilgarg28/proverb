@@ -541,3 +541,19 @@ the edit. Edit 59 took 40.7 ms AOT and 45.8 ms Jitter. The earlier
 run overlapped a build, so the counts are the reliable comparison.
 The cold small benchmark measured 655,841,126 Core instructions
 versus 656,127,933 before (−0.044%).
+
+### M6-05 · Symbol lookup in a verified selection
+
+Run perf/session.py with eight samples and two jobs. For 128 and
+1,024 untaken calls use 132 and 1,028 functions respectively. All
+36 reports across AOT and Jitter matched the edited value. On every
+warm Jitter request the directory was reused, one body requalified,
+nine functions resolved and one object emitted. The two closures
+contained 141 and 1,037 eligible functions. Median jitter-prepare time,
+including worker startup, was 18.76 and 30.31 ms respectively. These
+counts establish which work was skipped. They do not establish constant
+startup latency. Static provisioning and export checks remain per image.
+
+The small cold benchmark measured 0.183 ms for serial backend
+preparation on both builds. Core instructions changed from 655,841,126
+to 655,986,342 (+0.022%). That benchmark does not run Jitter.

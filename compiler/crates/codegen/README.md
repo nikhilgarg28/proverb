@@ -91,6 +91,16 @@ for unchanged bodies. A changed body must qualify again before launch.
 A changed import discards both tables. The driver reports this separately
 as `jitter-qualification`. A hit here does not create a plan or emit code.
 
+[UnitCatalog::select](src/unit.rs) checks the same eligibility conditions
+for Jitter. It retains one symbol directory per exact selection. A verified
+patch preserving that selection marks edited members for requalification.
+The next selection checks them before exposing any request, including
+bodies on untaken paths. A changed root list or changed reachable edges
+require a fresh directory. A duplicate symbol prevents launch through
+Jitter. The directory stores indices and names only. Each catalog pins its
+own revision so a delayed request still sees the corresponding body.
+Static initializers and export roles are checked for each image.
+
 A packed unit retains integer widths through 128 bits, including types
 used only by literals. For example, a comparison of two `i16` constants
 can return a Boolean without any `i16` local, argument or result.

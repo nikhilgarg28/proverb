@@ -121,13 +121,26 @@ fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<Sel
         assert!(data.insert(name, def).is_none());
         Some(())
     });
+    let catalog = proverb_codegen::UnitCatalog::select(&verified, &input, |symbol, _| {
+        assert!(data.contains_key(&symbol));
+        Some(())
+    });
+    assert_eq!(selected.is_some(), catalog.is_some());
     let Some(requests) = selected else {
         return Ok(Selection::Aot);
     };
+    let catalog = catalog.unwrap();
+    assert_eq!(
+        catalog.uses_slot_stack(),
+        requests.iter().any(UnitRequest::uses_slot_stack)
+    );
     assert_eq!(requests.len(), input.emitted_functions().count());
     let mut packed = Vec::new();
     for request in &requests {
         let name = &request.function().name;
+        let lazy = catalog.request(&request.symbol()).unwrap();
+        assert!(std::ptr::eq(lazy.function(), request.function()));
+        assert!(!lazy.is_materialized());
         let plan = request
             .plan()
             .ok_or_else(|| format!("cannot localize {name}"))?;
@@ -345,6 +358,20 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
             .unwrap()
             .reused_selection()
     );
+    let catalog = |v: &VerifiedProgram| {
+        let input = proverb_codegen::Prepared::for_roots(v.interface(), &opts, &roots).unwrap();
+        proverb_codegen::UnitCatalog::select(v, &input, |_, _| Some(())).unwrap()
+    };
+    let old_catalog = catalog(&first);
+    assert!(!old_catalog.reused_directory());
+    let symbol = |name| {
+        blake3::Hash::from(cold.ir().function_symbol(root(cold.ir(), name)))
+            .to_hex()
+            .to_string()
+    };
+    let leaf_symbol = symbol("leaf");
+    assert!(old_catalog.contains(&leaf_symbol));
+    assert!(old_catalog.request(&symbol("alternate")).is_none());
     let pinned = cold.ir().clone();
     let warm = session
         .update(&mut st, &p, target, AlwaysSpecialize, 1)
@@ -402,6 +429,22 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
             .unwrap()
             .reused_selection()
     );
+    let patched_catalog = catalog(&current);
+    assert!(patched_catalog.reused_directory());
+    assert_eq!(patched_catalog.qualification_counts().1, 1);
+    // Both catalogs can resolve their first request after the patch.
+    let digest = |image: &proverb_codegen::UnitCatalog| {
+        image
+            .request(&leaf_symbol)
+            .unwrap()
+            .plan()
+            .unwrap()
+            .fingerprint()
+    };
+    let before = digest(&old_catalog);
+    assert_ne!(before, digest(&patched_catalog));
+    assert_eq!(digest(&old_catalog), before);
+    drop((old_catalog, patched_catalog));
     // The case fact is checked but erased. Both the shared generic
     // function and the adapter must agree with a clean build.
     let specialized = updated.ir().clone();

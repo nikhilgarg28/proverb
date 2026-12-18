@@ -6886,6 +6886,11 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         }
         if jitter {
             let native = counts("jitter-object");
+            assert_eq!(
+                counts("jitter-directory"),
+                closure,
+                "directory at revision {i}"
+            );
             let qualification = counts("jitter-qualification");
             assert_eq!(qualification.len(), 1);
             let (saved, scanned) = qualification[0];
