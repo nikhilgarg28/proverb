@@ -11843,6 +11843,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if !self.cx.sigs.adts.contains_key(&id) {
                     return;
                 }
+                // The structural model or snapshot of another type is
+                // known here: a runtime value would stand for it, but a
+                // variant of this type never matches it.
+                if let Some((of, _, _)) = self.model_view(ty)
+                    && of != id
+                {
+                    let n = self.cx.sigs.adts[&id].generics.len();
+                    let args = self.fresh_args(n);
+                    let l = self.tys.mk_list(&args);
+                    let found = self.mk(Kind::Adt(id, l));
+                    self.mismatch(p, &Exp { ty, why: None }, found);
+                    for s in subs {
+                        let u = self.unknown();
+                        self.pattern(s, u, mode);
+                    }
+                    return;
+                }
                 // a variant of a structural model holds its parts' models
                 let (args, model) = self.adt_arguments(id, Some(ty));
                 let adt = &self.cx.sigs.adts[&id];
