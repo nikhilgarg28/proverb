@@ -523,8 +523,13 @@ fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> 
         .iter()
         .map(|q| {
             let bounds = q.bounds.iter().map(|b| {
-                let fixed = b.bindings.iter().map(|(n, _)| n.clone());
-                (d.path_of(b.r#trait).to_string(), fixed.collect())
+                let mut fixed: Vec<String> = b.bindings.iter().map(|(n, _)| n.clone()).collect();
+                // a logical parameter's snapshot type is the parameter
+                // (`types.logical.snapshot`): no binder of its own
+                if q.logical {
+                    fixed.push(RECEIVER_SNAPSHOT.into());
+                }
+                (d.path_of(b.r#trait).to_string(), fixed)
             });
             (q.name.clone(), bounds.collect())
         })
@@ -7924,7 +7929,12 @@ impl<'a> Body<'a> {
                 let value = self.id(&value);
                 let defined = value.subst(self.st, &self.let_values);
                 self.let_values.retain(|(y, _)| *y != x);
-                self.let_values.push((x.clone(), defined));
+                // a value that reads a run-time place now (`now x`, as
+                // `snap!(x)` does) is no value of the local later, once
+                // `x` changes: the local stays a name of its own
+                if !self.st.info(defined.0).has_now() {
+                    self.let_values.push((x.clone(), defined));
+                }
                 self.push(Frame::LetE { x, ty, value });
                 self.contract.push(*local);
             }
