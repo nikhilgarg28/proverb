@@ -8,9 +8,11 @@ struct Wrapped<R: ?Discard + Charter> {
     value: u32,
 }
 
-fn make_wrapped<R: ?Discard + Charter>(value: u32) -> Wrapped<R> {
-    let (asset, owned) = Deed::create(R::empty(), R::valid_empty());
-    let wrapped = Wrapped { asset, stake: R::empty(), owned, value };
+fn make_wrapped<R: ?Discard + Charter>(value: u32, stake: R) -> Wrapped<R>
+    needs(valid: @(R::valid(stake)))
+{
+    let (asset, owned) = Deed::create(stake, valid);
+    let wrapped = Wrapped { asset, stake, owned, value };
     wrapped
 }
 
@@ -50,7 +52,7 @@ fn inspect_across_regions<R: ?Discard + Charter>(record: Wrapped<R>, repeat: boo
 }
 
 fn main() -> u32 needs(Abort) {
-    let wrapped = make_wrapped<Piece>(42);
+    let wrapped = make_wrapped<Piece>(42, Piece::Empty);
     let observed = {
         let view = &wrapped;
         let other = &view;
