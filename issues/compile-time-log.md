@@ -1307,3 +1307,47 @@ Positive first-result deltas mean the candidate was slower.
 Erasure consistently takes less time on the edit. First-result latency
 varies in both directions. The initial version and 35 mixed edits at
 128 functions passed differential verification in both modes.
+
+### M6-08 · Defer implicit operand types to first localization
+
+In 17b2dde21 qualification still visits each selected body and checks
+layouts and callback linkage before launch. It remembers slot use and
+the presence of implicit types. The first request for a body with such
+types makes another operand pass. The C layout walk also uses the shared
+visitor, avoiding a temporary vector per statement.
+
+A local optimized Rust probe counted system allocator calls during
+`UnitCatalog::select` after verification and preparation. Its 10,000
+internal callers each use an immediate function address to call the
+same u32 identity indirectly. All 10,001 functions qualified in both
+versions. Allocation calls fell from 50,044 to 10,043 and requested
+bytes from 4,734,256 to 2,574,216. In a separate run packing every
+unit, the demand phase added 20,000 calls relative to baseline. Total
+calls through packing fell from 260,091 to 240,090. The concatenated
+788,805 packed bytes compared equal. The small cold benchmark recorded
+655,397,478 instructions against 655,412,582 previously (−0.002%).
+
+Without allocation instrumentation the same selection took median
+8.10 → 6.45 ms of process CPU time over 40 alternating pairs (Linux
+`clock()`, paired median −1.71 ms). That isolates catalog construction.
+
+For end-to-end measurements use `perf/session.py --functions 1030
+--untaken 1024 --callbacks --fresh` with the two Jitter-enabled release
+drivers and matching sysroots. Jitter resolved 9 of 1,039 eligible
+functions. Two workers, alternating versions within each pair. The
+second run swapped the baseline and candidate arguments. Deltas below
+always mean new minus old, paired medians in ms.
+
+| Pairs | AOT first result | Jitter first result | Jitter preparation |
+|---:|---:|---:|---:|
+| 10 | −62.78 | +63.27 | +4.29 |
+| 16 | −38.36 | +43.22 | +4.22 |
+
+The unpinned Jitter slowdown warrants follow-up. Repeating the Jitter
+workload with fixed CPU affinity gave +7.98 ms to first result and
+−0.36 ms preparation on CPU 3 (one worker, 24 pairs), then −9.45 ms
+and +0.05 ms on CPUs 2 and 3 (two workers, 28 pairs). Peak driver
+memory changed by −178 and −174 KiB respectively. These runs establish
+a selection allocation saving. End-to-end performance remains uncertain.
+The 128-callback incremental workload passed all 18 AOT and Jitter
+requests with differential checking.
