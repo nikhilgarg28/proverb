@@ -697,6 +697,29 @@ impl Program {
         }
         visit(self, ty, &mut Vec::new())
     }
+    /// The one value with a runtime payload inside a value of `ty`, and the
+    /// path to it: `ty` itself unless it is a struct, else, when exactly one
+    /// of its fields is not zero-sized, that field's. A test harness
+    /// observes a result through it, as Lean's run reports a result whose
+    /// runtime payload is one value as that value.
+    pub fn sole_payload(&self, ty: TypeId) -> Option<(Vec<Proj>, TypeId)> {
+        let mut path = vec![];
+        let mut t = ty;
+        while let Type::Struct(s) = self.types[t.0] {
+            let mut live = self.structs[s]
+                .fields
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| !self.zero_sized(f.ty));
+            let (i, f) = live.next()?;
+            if live.next().is_some() || path.len() > self.structs.len() {
+                return None;
+            }
+            path.push(Proj::Field(i));
+            t = f.ty;
+        }
+        Some((path, t))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

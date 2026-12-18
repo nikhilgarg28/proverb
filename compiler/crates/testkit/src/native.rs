@@ -27,11 +27,20 @@ pub fn run_ir_native(ir: &Program, optimized: bool, llvm: bool) -> Result<String
         .position(|t| *t == Type::Unit)
         .map(TypeId)
         .ok_or("no unit type")?;
-    let wide = matches!(ir.types[result.0], Type::Integer { bits: 128, .. });
     // A result with no runtime payload, such as a struct whose fields are
-    // all erased, is observed as `()`, as Lean's run reports it.
+    // all erased, is observed as `()`, and a struct whose runtime payload is
+    // one value as that value, as Lean's run reports them.
     let empty = ir.zero_sized(result);
-    let observed_ty = if empty { unit } else { result };
+    let (path, leaf) = match ir.sole_payload(result) {
+        Some(sole) if !empty => sole,
+        _ => (vec![], result),
+    };
+    let observed_ty = if empty { unit } else { leaf };
+    let wide = matches!(ir.types[observed_ty.0], Type::Integer { bits: 128, .. });
+    let observed_place = Place {
+        root: proverb_erase::Root::Local(LocalId(0)),
+        path,
+    };
     let observe = match &ir.types[observed_ty.0] {
         Type::U32 => {
             "void test_observe(uint32_t x) { printf(\"returns %\" PRIu32 \"\\n\", x); }".to_string()
@@ -109,11 +118,11 @@ pub fn run_ir_native(ir: &Program, optimized: bool, llvm: bool) -> Result<String
                 Value::Call(
                     observer,
                     vec![if wide {
-                        Arg::Shared(Place::local(value))
+                        Arg::Shared(observed_place)
                     } else if empty {
                         Arg::Value(Operand::Unit)
                     } else {
-                        Arg::Value(Operand::Read(Place::local(value)))
+                        Arg::Value(Operand::Read(observed_place))
                     }],
                 ),
             ),
