@@ -1243,3 +1243,26 @@ The improvement in instruction counts has a measurable memory cost.
 First-result latency shows no consistent improvement.
 
 Cold small Core used 655,411,184 instructions against 655,400,330 (+0.002%).
+
+### M1-928 and M1-929 · Search by predicate shape
+
+Compared 2c284e0ab with the release Jitter driver containing dd5b35f67
+and f3720cc15. Ran Callgrind once per executable on
+`check --loose main.prvb --timings` with a populated sysroot and
+`RAYON_NUM_THREADS=1`. The file imported `std::logical::PartialEquiv`
+and contained 30 declarations like the following with distinct names.
+
+```prvb
+#[derive(Model, PartialEq)] #[model(derive(PartialEquiv))]
+struct Bits0 { enabled: bool, count: u32 }
+```
+
+Whole-command instructions went from 2,779,662,421 to 2,778,367,156
+(−0.05%). Both builds checked all 30 records. On a separate single
+predicate, only the new build accepted the explicit rewrite under both
+names. Without a rewrite the new build reported P0312 for both names.
+
+The small single-thread Core benchmark at 7c0642f12 used 655,424,009
+instructions versus 655,411,184 (+0.002%). Check time was 118.81 ms
+versus 94.64 ms. A repeat after the other jobs finished took 95.23 ms.
+These runs give no evidence of a sustained speedup.
