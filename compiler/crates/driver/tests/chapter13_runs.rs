@@ -759,4 +759,3 @@ fn named_logical_functions_erase_across_files() {
     let failures = run_files(id, &files, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
-
