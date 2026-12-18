@@ -1392,3 +1392,49 @@ M1-902 removes the empty rejection gap list. Of 1,106 rejection files,
 1,105 must reject and the historical generic enum match must succeed under
 the later move rule. This counts acceptance outcomes. The separate
 litmus mark report still tracks incorrect error codes and locations.
+
+### 2026-12-18, PR #273, audit after c0036c21c
+
+The checklist above predates removal. Treat the 80 legacy positives, the
+frozen sources and today's litmus inputs as separate populations. At this
+parent the driver tracks 258 single-file and two package positive gaps.
+Those counts include features neither path implemented. They cannot measure
+lost coverage without a legacy verdict and a still-applicable rule. Use
+M1-218 and M1-307 in the [ledger](chapter13-migration-expectations.md) for
+the frozen corpus and RFC 0080 boundary. Do not restore the old permission
+surface to satisfy a frozen spelling.
+
+#### Where to verify the twelve decisions
+
+The [source regressions](../compiler/crates/testkit/tests/chapter13_regressions.rs)
+now carry several tests formerly run by source_parity. The table names the
+current checks so removal of that harness does not hide the evidence.
+
+| Decision | Current evidence |
+| --- | --- |
+| 1. Boolean conditions | Source regression `logical_conditions_decide_their_propositions_explicitly` |
+| 2. Defaults | [Generic defaults UI](../compiler/crates/types/tests/ui/generic-defaults) plus `a_logical_default_is_checked_and_can_be_selected` and `logical_requirements_apply_to_defaults_and_nominal_arguments` |
+| 3. Receiver dispatch | Source regressions `a_constructed_receiver_can_break_default_dispatch_recursion` and `mutual_recursion_across_traits_names_its_chain` |
+| 4. Runtime models | Source regression `a_runtime_type_parameter_enters_a_logical_signature_through_its_model` and the M1-900 receiver cases |
+| 5. Header validation | [Runtime tests](../compiler/crates/driver/tests/chapter13_runs.rs) separate missing and incompatible headers, a missing definition and a linked call |
+| 6. Common facts | [Join tests](../compiler/crates/elab/src/from_source/tests/proof_join_review.rs) cover scope, versions, invalid proof search and independent checking after filling |
+| 7. Dead code | Source regression `unreachable_statements_are_rejected_before_their_proofs` and runtime test `diverging_initializers_preserve_the_runtime_returns` |
+| 8. Explicit equivalence | [Type tests](../compiler/crates/types/tests/types.rs) require abstract and component evidence. [Driver tests](../compiler/crates/driver/tests/build_commands.rs) check generated implementations |
+| 9. Borrowed bindings | Source regression `a_let_pattern_on_a_borrowed_place_binds_by_borrow` and [elaboration test](../compiler/crates/elab/src/from_source.rs) `a_borrowed_match_checks_access_even_without_pattern_bindings` |
+| 10. Explicit pow2 | Driver test `proof_slot_packages_reach_their_decided_verdicts`. M1-130 records the parser exclusions |
+| 11. Loop exits | Elaboration test `loop_exits_keep_what_every_exit_knows`. M1-500 uses ordinary joins, with scope and compound-condition limits in M1-501 and M1-502 |
+| 12. Origins and diagnostics | [Rendered messages](../compiler/crates/driver/tests/elab-ui), [mark outcomes](../compiler/crates/testkit/tests/litmus_marks.txt) and the vocabulary scan. Location gaps remain even with zero vocabulary leaks |
+
+#### Verification through ee317a94a
+
+The 67 Core tests include the 918-program sequential and parallel
+comparisons. All 137 elaboration tests and 26 selected driver tests for
+admission reuse, dependency edits, AOT and Jitter passed. These are
+selected runs, independent of the full workspace and Lean gates.
+
+Single-threaded Callgrind over `check_program_bodies` with a warm standard
+library counted 149,336,292 instructions for 200 joins and 1,031,846,093
+for seven mixed functions. The pre-M1-908 measurements were 155,705,937
+and 1,403,851,519. Both workloads include proof filling on the new path.
+The baseline predates the dependent tuple changes. Valgrind warned about
+heap growth. These samples cannot establish the package-wide timing gate.
