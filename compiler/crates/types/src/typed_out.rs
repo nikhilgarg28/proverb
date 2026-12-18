@@ -718,6 +718,12 @@ impl<'a> Emit<'a> {
                     .decl
             }
             Kind::ScopedIndex(scope, _) => scope,
+            // a call's logical argument that is no name: its term, which
+            // the call passes too
+            Kind::ArgTerm(n) => {
+                let node = self.resolved.world.file(self.file).parsed.tree.node(n);
+                return self.term(node);
+            }
             // a logical local written as the index (`keep<k>(..)` with `k`
             // a `Lifetime` parameter of a logic fn)
             Kind::LocalIndex(decl, _) | Kind::LocalTerm(decl) => decl,
@@ -793,7 +799,7 @@ impl<'a> Emit<'a> {
             Kind::Numeral(_) | Kind::ValueParam(_) | Kind::FieldParam(_) | Kind::LocalTerm(_) => {
                 return unsupported(at, "a logical value where a type is expected");
             }
-            Kind::ResultParam(_) => {
+            Kind::ResultParam(_) | Kind::ArgTerm(_) => {
                 return unsupported(at, "a logical value where a type is expected");
             }
             Kind::Proof => {
