@@ -3220,20 +3220,6 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
   expect n unit exp
   return unit
 
-/-- One argument against a parameter of mode `m` and type `t`
-(`values.modes.call-site`). -/
-partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
-  let f ← file
-  let (written, inner) :=
-    if f.kind g == "RefExpr" then
-      (if f.has g "Mut" then Mode.mut else .shr, (f.nodes g)[0]!)
-    else if m == .shr && t == .str && f.kind g == "Lit" && (f.child g "Str").isSome then
-      (.shr, g)
-    else (.val, g)
-  if written != m then report "P0202" g
-  if written == .mut then changeable inner g
-  let _ ← expr inner (some t)
-
 /-- The arguments of a call against the parameters, each with its mode
 (`values.modes.call-site`). -/
 partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
@@ -5068,9 +5054,6 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
       for item in f.nodes needs do
         if f.kind item != "ContractItem" then continue
         let some name := f.child item "Ident" | continue
-        if let some mode := unitNeed f item then
-          modify fun st => { st with locals := st.locals.insert name { ty := .tuple [], mode, mutable := mode == .mut, origin := .exempt } }
-          continue
         if f.has item "ProofType" then
           modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false, origin := .exempt } }
           continue
