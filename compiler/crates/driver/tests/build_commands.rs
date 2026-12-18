@@ -6287,9 +6287,8 @@ fn chapter13_test_entries_only_grant_explicit_roots() {
     let caller = w.run(&["test", "ok"]);
     assert!(!caller.status.success());
     assert!(
-        text(&caller)
-            .contains("error[P0224]: no permission of type Abort is in scope for this call")
-            && text(&caller).contains("Ask the caller for `Abort`")
+        text(&caller).contains("error[P0224]: no local of type `Abort` is in scope for this call")
+            && text(&caller).contains("add it to this function's `needs`")
             && caller.stdout.is_empty(),
         "{}",
         text(&caller)
