@@ -20,7 +20,7 @@ use super::{
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
 use crate::runtime_model;
-use crate::syntax::ModelOrigin;
+use crate::runtime_model::ModelOrigin;
 use proverb_store::terms::{Store, Sym};
 use std::cell::RefCell;
 use std::rc::Rc;
