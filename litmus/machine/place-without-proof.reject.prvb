@@ -6,9 +6,9 @@ use foundation::{Place, reads, stakes};
 use std::heap::Heap;
 
 #[derive(Phantom)]
-struct Claim<a: Addr> { _seal: () }             // owns no Share of the Heap
+struct Claim<a: Loc> { _seal: () }             // owns no Share of the Heap
 
-impl<a: Addr> Place<u32, a> for Claim<a> {
+impl<a: Loc> Place<u32, a> for Claim<a> {
     type C = Heap;
     logic fn ready(self: Snap<Self>) -> Prop { true }
     logic fn value(self: Snap<Self>) -> Snap<u32> { 0 }

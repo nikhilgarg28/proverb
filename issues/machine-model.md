@@ -95,3 +95,11 @@ only the Share and its struct's logical and proof fields; addresses keep
 chapter 9's cell identity and key the records; the machine has `load`
 (copy, record kept), `take` (move, record cleared) and `store` (needs an
 empty record).
+
+Codex's fourth review (`4463c94`) found that `reads`/`writes` still spoke
+of a plain load and store: a write into a full cell needs a replace, and a
+borrow of a value holding a Grant must not count as a copy. It also found
+that a location with a cell identity conflicted with chapter 9's `Addr`.
+Answered: `reads` uses the logical `observe`, `writes` the derived
+`replace`; `Addr` keeps chapter 9's meaning and `Loc` pairs it with the
+cell identity.

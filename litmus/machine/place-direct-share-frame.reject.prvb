@@ -26,15 +26,15 @@ impl Corp for Pool {
 }
 
 #[derive(!Discard)]
-pub struct Slot32<a: Addr> {
+pub struct Slot32<a: Loc> {
     c: Asset<Owned>, ct: @(c === corp_asset<Pool>()),
-    s: Owned,        st: @(s === Owned::cell<u32>(a, v)),
     v: Snap<u32>,
+    s: Owned,        st: @(s === Owned::cell<u32>(a, v)),
     share: Share<Owned, c, s>,
     count: u32,                                   // runtime state beside the Share
 }
 
-impl<a: Addr> Place<u32, a> for Slot32<a> {
+impl<a: Loc> Place<u32, a> for Slot32<a> {
     type C = Pool;
     logic fn ready(self: Snap<Self>) -> Prop { true }
     logic fn value(self: Snap<Self>) -> Snap<u32> { self.v }
@@ -43,7 +43,7 @@ impl<a: Addr> Place<u32, a> for Slot32<a> {
     { Owned::cell_reads(self.s, a, self.v) }
 }
 
-impl<a: Addr> PlaceMut<u32, a> for Slot32<a> {
+impl<a: Loc> PlaceMut<u32, a> for Slot32<a> {
     logic fn set(self: Snap<Self>, v: Snap<u32>) -> Snap<Self> {
         Slot32 { c: self.c, ct: self.ct, s: Owned::cell<u32>(a, v), st: _, v,
                  share: self.share, count: 999 }

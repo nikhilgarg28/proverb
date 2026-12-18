@@ -10,9 +10,11 @@ Memory is a set of blocks. A block has a size, an alignment, whether it is
 live, the Corp it belongs to, one abstract byte per offset (an
 uninitialized byte, a data byte, or the `i`-th byte of a pointer), and a
 ghost record holding, for each address where a value was stored, that
-value's logical part; the ghost record erases. An address is logical: a
-block, an offset and a cell identity (`mem.cell.identity`), so distinct
-zero-sized cells have distinct addresses and distinct records. The
+value's logical part; the ghost record erases. Records are keyed by
+location: `Loc` pairs an address (`mem.model`, a block and an offset) with
+the cell identity a pointer carries (`mem.cell.identity`), and `p.loc` is a
+pointer's location. Distinct zero-sized cells have equal addresses and
+distinct locations, so distinct records. The
 operations are loading and storing a value of a type, copying and moving a
 run of bytes, and `write_bytes`. An operation faults when its block is not
 live, its range leaves the block, its address is not aligned for its type,
@@ -54,10 +56,13 @@ only by a retire, and otherwise split, joined, or changed by an access the
 books allow or by an exchange that keeps the books for every rest; `update`
 is refused there. `reads<C, T>(x, a, v)` holds when `a` is in a block of
 `C` and, in every memory that `C`'s books accept with `x` joined to some
-rest, loading a `T` at `a` does not fault and gives `v`;
-`writes<C, T>(x, a, v, y)` holds when `a` is in a block of `C` and storing
-`v` at `a` turns every such memory into one that `C`'s books accept with
-`y` and the same rest.
+rest, observing a `T` at `a` gives `v`;
+`writes<C, T>(x, a, v, y)` holds when `a` is in a block of `C` and
+replacing the value at `a` by `v` turns every such memory into one that
+`C`'s books accept with `y` and the same rest; the old value and its
+holdings go to the writer. Both are stated with the logical `observe`,
+which reads a value's bytes and ghost record without moving or copying
+anything, and the derived `replace`, a take followed by a store.
 
 r[place.trait]
 `Place<T, a>` is implemented for a permission that lets its holder read a
@@ -79,7 +84,7 @@ r[ptr.via]
 A `Ptr<T>` does not implement `Deref`, so `*p` is rejected. `p.via(&c)`
 yields a read-only place of type `T` at `p`, and `p.via_mut(&mut c)` an
 exclusive one, where `c`'s type implements `Place<T, a>` or
-`PlaceMut<T, a>`. Each needs a proof that `p.addr === a` and one that `c`
+`PlaceMut<T, a>`. Each needs a proof that `p.loc === a` and one that `c`
 is ready, and the yielded place holds `c`'s value; when an exclusive
 place's use ends, `c` holds `set` of the value left in it. The place
 borrows `c` while it is in use.

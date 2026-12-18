@@ -6,9 +6,9 @@ use foundation::{Place, PlaceMut, reads, writes, stakes};
 use std::heap::{Grant, Heap};
 
 #[derive(Phantom)]
-struct Echo<T, a: Addr> { g: Snap<Grant<T, a, 1>> }   // a snapshot, not the Grant
+struct Echo<T, a: Loc> { g: Snap<Grant<T, a, 1>> }   // a snapshot, not the Grant
 
-impl<T, a: Addr> Place<T, a> for Echo<T, a> {
+impl<T, a: Loc> Place<T, a> for Echo<T, a> {
     type C = Heap;
     logic fn ready(self: Snap<Self>) -> Prop { <Grant<T, a, 1> as Place<T, a>>::ready(self.g) }
     logic fn value(self: Snap<Self>) -> Snap<T> { <Grant<T, a, 1> as Place<T, a>>::value(self.g) }

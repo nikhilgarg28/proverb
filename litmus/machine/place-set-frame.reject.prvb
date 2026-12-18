@@ -6,9 +6,9 @@ use foundation::{Place, PlaceMut, reads, writes, stakes, frame};
 use std::heap::{Grant, Heap};
 
 #[derive(!Discard)]
-struct Counted<a: Addr> { g: Grant<u32, a, 1>, count: u32 }
+struct Counted<a: Loc> { g: Grant<u32, a, 1>, count: u32 }
 
-impl<a: Addr> Place<u32, a> for Counted<a> {
+impl<a: Loc> Place<u32, a> for Counted<a> {
     type C = Heap;
     logic fn ready(self: Snap<Self>) -> Prop { <Grant<u32, a, 1> as Place<u32, a>>::ready(self.g) }
     logic fn value(self: Snap<Self>) -> Snap<u32> { <Grant<u32, a, 1> as Place<u32, a>>::value(self.g) }
@@ -17,7 +17,7 @@ impl<a: Addr> Place<u32, a> for Counted<a> {
     { <Grant<u32, a, 1> as Place<u32, a>>::load_ok(self.g) }
 }
 
-impl<a: Addr> PlaceMut<u32, a> for Counted<a> {
+impl<a: Loc> PlaceMut<u32, a> for Counted<a> {
     logic fn set(self: Snap<Self>, v: Snap<u32>) -> Snap<Self> {
         Counted { g: <Grant<u32, a, 1> as PlaceMut<u32, a>>::set(self.g, v), count: 999 }
     }

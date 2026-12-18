@@ -82,13 +82,17 @@ their offsets. An abstract byte is uninitialized, a data byte, or the
 `i`-th byte of a pointer. The ghost record exists only in the model and
 erases: it has no bytes and no runtime cost.
 
-An address (`Addr`) is logical, as `mem.model` and `mem.cell.identity` say
-today: a block, an offset, and a cell identity. Distinct cells have
-distinct addresses even when their physical placement is equal, as for two
-zero-sized cells side by side; pointer comparison observes physical
-placement only. Ghost records are keyed by the logical address, so each
-zero-sized cell has its own record although it has no bytes. Cell
-identities erase like the rest of a pointer's logical part. The model is
+An address (`Addr`) is a block and a byte offset, as `mem.model` says
+today, and pointer comparison observes physical placement only, as there. A
+pointer's logical description also carries a cell identity
+(`mem.cell.identity`), separate from its address. This RFC names the pair a
+*location*: `Loc`, the logical type of `(Addr, CellId)`, read from a
+pointer as `p.loc` (so `p.loc.addr === p.addr`). Two locations are equal
+when both parts are; distinct cells, such as two zero-sized cells side by
+side, have equal addresses and distinct locations. Ghost records, Grants
+and `Place` are keyed by location, so each zero-sized cell has its own
+record although it has no bytes. Locations erase like the rest of a
+pointer's logical part. The model is
 sequential: one thread, no atomics.
 
 The operations on values are:
@@ -97,7 +101,7 @@ The operations on values are:
   value, leaving both in place. It is a copy, so it faults unless `T`'s
   ghost part holds nothing linear and no Share (a `Copy` type, or a borrow
   through a place, which copies nothing);
-- `take<T>(a)`: reads both and returns the value, and clears the ghost
+- `take<T>(a)`: reads both, returns the value, and clears the ghost
   record at `a`. It is a move: the holdings in the record, Shares
   included, leave memory and are owned by the returned value, so the
   global invariant's count of live Shares does not change. A later `load`
@@ -200,12 +204,31 @@ because a change that keeps the charter valid need not keep the books.
 an access:
 
 - `reads<C, T>(x, a, v)`: `a` is in a block tagged `C`, and in every
-  memory `m` with `C::books(m, x · rest)` for some `rest`, the load of a
-  `T` at `a` does not fault and returns `v`, its runtime part decoded from
-  `m`'s bytes and its ghost part read from `m`'s ghost record;
-- `writes<C, T>(x, a, v, y)`: `a` is in a block tagged `C`, and the store
-  of `v` at `a` turns every such `m` into one with `C::books(m', y · rest)`
-  for the same `rest`.
+  memory `m` with `C::books(m, x · rest)` for some `rest`,
+  `observe<T>(m, a) === v`;
+- `writes<C, T>(x, a, v, y)`: `a` is in a block tagged `C`, and in every
+  such `m`, `observe<T>(m, a)` is defined and `replace<T>(m, a, v)` gives a
+  memory `m'` with `C::books(m', y · rest)` for the same `rest`. The old
+  value it returns, with its holdings, goes to the code that made the
+  write.
+
+The two are stated with logical operations, not with the machine's own:
+
+| Operation | Result | Ownership |
+|---|---|---|
+| `observe<T>(m, a)` (logic only) | `Snap<T>`: the bytes decoded with the ghost record | none |
+| `load<T>(a)` | `T` | a copy, for an eligible type |
+| `take<T>(a)` | `T` | moves out, clears the record |
+| `store<T>(a, v)` | `()` | moves in, needs an empty record |
+| `replace<T>(a, v)` | the old `T` | `take` then `store` |
+
+`observe` is a logical function of the model: it never runs, so it can see
+a value holding Shares or linear parts without copying them, which is what
+a borrow through `via` does. `replace` is derived: it is `take` followed by
+`store`, and lowers to the one store the target needs. So `via_mut`'s
+`*p.via_mut(&mut g) = 100` is a `replace` whose old value is dropped, and
+`store`'s refusal of a full cell still holds. Neither adds a trusted
+primitive.
 
 By the invariant, the real memory is among those `m`, so neither holds
 vacuously. This is the per-step rule of the spike (`Corp.lean`'s
@@ -217,14 +240,14 @@ A cell permission that can be dereferenced implements `Place`, and one that
 can be written implements `PlaceMut`:
 
 ```
-pub trait Place<T: ?Discard, a: Addr> {
+pub trait Place<T: ?Discard, a: Loc> {
     type C: Corp;
     logic fn ready(self: Snap<Self>) -> Prop;
     logic fn value(self: Snap<Self>) -> Snap<T>;
     logic fn load_ok(self: Snap<Self>)
         -> @(Self::ready(self) ==> reads<Self::C, T>(stakes<Self::C>(self), a, Self::value(self)));
 }
-pub trait PlaceMut<T: ?Discard, a: Addr>: Place<T, a> {
+pub trait PlaceMut<T: ?Discard, a: Loc>: Place<T, a> {
     logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self>;
     logic fn store_ok(self: Snap<Self>, v: Snap<T>)
         -> @(Self::ready(self) ==> writes<Self::C, T>(stakes<Self::C>(self), a, v,
@@ -276,11 +299,11 @@ permission:
 
 ```
 impl<T: ?Discard> Ptr<T> {
-    fn via<a: Addr, P: Place<T, a>>(self, c: &P) -> (e: &T)
-        needs(@(self.addr === a), @(P::ready(snap!(c))))
+    fn via<a: Loc, P: Place<T, a>>(self, c: &P) -> (e: &T)
+        needs(@(self.loc === a), @(P::ready(snap!(c))))
         gives(@(snap!(e) === P::value(snap!(c))))
-    fn via_mut<a: Addr, P: PlaceMut<T, a>>(self, c: &mut P) -> (e: &mut T)
-        needs(@(self.addr === a), @(P::ready(snap!(c))))
+    fn via_mut<a: Loc, P: PlaceMut<T, a>>(self, c: &mut P) -> (e: &mut T)
+        needs(@(self.loc === a), @(P::ready(snap!(c))))
         gives(@(snap!(e) === P::value(snap!(c))),
               @(snap!(final!(c)) === P::set(snap!(c), snap!(final!(e)))))
 }
@@ -308,7 +331,7 @@ a logical type argument is never an expression such as `p.addr`
 union Slot<T: ?Discard> { Uninit, Init(T) }       // replaces Empty/Full
 
 #[derive(Phantom, !Discard)]
-pub struct Grant<T: ?Discard, a: Addr, f: Frac> {
+pub struct Grant<T: ?Discard, a: Loc, f: Frac> {
     pub slot: Snap<Slot<T>>,
     c: Asset<<Heap as Corp>::Stake>, ct: @(c === corp_asset<Heap>()),
     s: <Heap as Corp>::Stake,        st: @(s === cell<T>(a, f, slot)),
@@ -334,17 +357,17 @@ the place without moving anything out of the record.
 std's Heap functions are checked code over `foundation`'s operations:
 
 ```
-fn init<T: ?Discard, a: Addr>(p: Ptr<T>, g: Grant<T, a, 1>, x: T) -> (h: Grant<T, a, 1>)
-    needs(@(p.addr === a), @(!ready(g)))
+fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, 1>, x: T) -> (h: Grant<T, a, 1>)
+    needs(@(p.loc === a), @(!ready(g)))
     gives(@(h.slot === Slot::Init(snap!(x))), @(ready(h)), @(value(h) === snap!(x)))
-fn take<T: ?Discard, a: Addr>(p: Ptr<T>, g: Grant<T, a, 1>) -> (x: T, h: Grant<T, a, 1>)
-    needs(@(p.addr === a), @(ready(g)))
+fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, 1>) -> (x: T, h: Grant<T, a, 1>)
+    needs(@(p.loc === a), @(ready(g)))
     gives(@(snap!(x) === value(g)), @(h.slot === Slot::Uninit), @(!ready(h)))
-fn halves<T: ?Discard, a: Addr>(g: Grant<T, a, 1>) -> (l: Grant<T, a, HALF>, r: Grant<T, a, HALF>)
+fn halves<T: ?Discard, a: Loc>(g: Grant<T, a, 1>) -> (l: Grant<T, a, HALF>, r: Grant<T, a, HALF>)
     gives(@(l.slot === g.slot), @(r.slot === g.slot),
           @(ready(l) === ready(g)), @(ready(r) === ready(g)),
           @(value(l) === value(g)), @(value(r) === value(g)))
-fn whole<T: ?Discard, a: Addr>(l: Grant<T, a, HALF>, r: Grant<T, a, HALF>) -> (h: Grant<T, a, 1>)
+fn whole<T: ?Discard, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, HALF>) -> (h: Grant<T, a, 1>)
     needs(@(l.slot === r.slot))
     gives(@(h.slot === l.slot), @(ready(h) === ready(l)), @(value(h) === value(l)))
 ```
@@ -362,15 +385,15 @@ books of what was allocated.
 ```
 #[derive(!Discard)]
 pub struct New<T: ?Discard> {
-    pub a: Addr,
-    pub ptr: Ptr<T>,          pub at: @(ptr.addr === a),
+    pub a: Loc,
+    pub ptr: Ptr<T>,          pub at: @(ptr.loc === a),
     pub grant: Grant<T, a, 1>, pub empty: @(!ready(grant)),
     pub block: Block<SYS, a>,
 }
 pub fn try_alloc<T: ?Discard>() -> Option<New<T>> needs(&Heap)
 pub fn alloc<T: ?Discard>() -> New<T> needs(&Heap, &Abort)      // aborts on failure
-pub fn free<T: ?Discard, a: Addr>(p: Ptr<T>, g: Grant<T, a, 1>, b: Block<SYS, a>)
-    needs(@(p.addr === a), @(!ready(g)))
+pub fn free<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, 1>, b: Block<SYS, a>)
+    needs(@(p.loc === a), @(!ready(g)))
 ```
 
 The system allocator's trusted C binding lives in `std::heap` and births
@@ -522,11 +545,13 @@ force until then):
   today); `mem.class.param` (kept: every type parameter above is
   `?Discard`); `mem.alloc.block`, `mem.alloc.sys` and `mem.alloc.trait`
   (renamed permissions, size as a field); `mem.cell.identity` and
-  `mem.cell.origin` (kept: a logical address carries the cell identity,
-  and ghost records are keyed by it; a fresh zero-sized cell gets a fresh
-  identity from the Heap's allocation);
+  `mem.cell.origin` (kept as they are: the location `Loc` pairs an address
+  with the cell identity a pointer already carries, and keys ghost records,
+  Grants and `Place`; a fresh zero-sized cell gets a fresh identity from
+  the Heap's allocation; `Block` is indexed by its base location);
   `mem.inline` (variant names);
-- unchanged: `mem.model` (including pointer comparison), `mem.layout`,
+- unchanged: `mem.model` (`Addr` is a block and an offset; pointer
+  comparison observes placement), `mem.layout`,
   `mem.no-local-ptr`, `mem.lend` and `with_cell` (locals stay Core's until
   a stack Corp, a later step), `mem.containers`, `mem.alloc.failure`;
 - waiting for the range permission and phase 2: `mem.retype`,

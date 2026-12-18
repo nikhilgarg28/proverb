@@ -4,11 +4,11 @@
 
 use std::heap::Grant;
 
-pub struct Wrapped<a: Addr> { pub g: Grant<u32, a, 1> }
+pub struct Wrapped<a: Loc> { pub g: Grant<u32, a, 1> }
 
 use "pool.h" {
     trusted "hands out a slot from a C pool"
-    fn pool_get() -> (a: Addr, p: Ptr<u32>, w: Wrapped<a>) gives(@(p.addr === a)); //~ error[P0290]: `Grant`
+    fn pool_get() -> (a: Loc, p: Ptr<u32>, w: Wrapped<a>) gives(@(p.loc === a)); //~ error[P0290]: `Grant`
 }
 
 fn main() -> u32 { 0 }

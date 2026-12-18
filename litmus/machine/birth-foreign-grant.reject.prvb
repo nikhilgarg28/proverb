@@ -6,7 +6,7 @@ use std::heap::Grant;
 
 use "pool.h" {
     trusted "hands out a slot from a C pool"
-    fn pool_get() -> (a: Addr, p: Ptr<u32>, g: Grant<u32, a, 1>) gives(@(p.addr === a)); //~ error[P0290]: `Grant`
+    fn pool_get() -> (a: Loc, p: Ptr<u32>, g: Grant<u32, a, 1>) gives(@(p.loc === a)); //~ error[P0290]: `Grant`
 }
 
 fn main() -> u32 { 0 }
