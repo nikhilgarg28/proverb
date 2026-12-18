@@ -12,6 +12,11 @@ impl Corp for Liar {
     logic fn born(a: Addr, n: Nat) -> Owned { Owned::range(a, n) }
     logic fn books_empty() -> @(Self::books(Mem::empty(), Owned::empty()))
     { _ } //~ error[P0312]: cannot prove
+    logic fn books_valid(m: Snap<Mem<Self>>, x: Owned) -> @(Self::books(m, x) ==> Owned::valid(x))
+    { _ }
+    logic fn books_drop(m: Snap<Mem<Self>>, x: Owned, y: Owned)
+        -> @(Self::books(m, Owned::join(x, y)) ==> Self::books(m, x))
+    { _ }
     logic fn born_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat)
         -> @(Self::books(m, x) && m.fresh(a, n)
              ==> Self::books(m.birth(a, n), Owned::join(x, Self::born(a, n))))

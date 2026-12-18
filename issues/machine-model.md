@@ -44,9 +44,12 @@ Order: up to Heap first, then transmute, then threads.
   with state `Seq<Snap<Slot<T>>>`, split and joined by index. Blocks step 1h.
 - **Q5. What a Corp's Shares are.** Recommended: RFC 0080's `Share` at one
   reserved asset per Corp (`corp_asset<C>()`), where `create` never lands
-  and `update` is replaced by a books-preserving `exchange`. Alternative: a
-  separate sealed `foundation` type, which keeps `Share` untouched but adds
-  a second family of split/join rules. Blocks step 1c.
+  and `update` is replaced by a books-preserving `exchange`. Shares stay
+  affine (RFC 0080 D25), so books must hold when part of the stake is
+  dropped (`books_drop`); a Corp that needs its stakes back wraps them in a
+  `!Discard` permission, as `Grant` does. Alternative: a separate sealed
+  `foundation` type, which could be linear, but adds a second family of
+  split/join rules. Blocks step 1c.
 - **Q6. The root `Heap` and the Heap Corp as one type.** Recommended: yes;
   the root already means "may obtain a block from the system allocator".
   Alternative: keep the root and name the Corp differently. Blocks step 1f.
@@ -67,3 +70,11 @@ provable outside `std::heap`; `halves`/`whole` had no contracts; `1/2` was
 an expression index; allocation needed a retyping deferred to phase 2; and
 `alloc` dropped chapter 9's allocator shape. The RFC was revised for all of
 them; Q5 and Q6 are new.
+
+Codex reviewed `c03c139` (2026-12-18, relayed by the owner) and found four
+more soundness holes and one conflict: books did not imply charter
+validity; `PlaceMut::set` could change unrelated state; the round-trip law
+ignored logical fields; the birth rule rejected the Heap's own allocator
+binding (`Share` is declared in `foundation`); and dropping an affine Share
+broke the books. Answered by `books_valid`, `set_frame`, a ghost part in
+`decode`, Corp-module authority for Shares, and `books_drop`.

@@ -20,10 +20,12 @@ its trusted declarations are true.
 r[mach.value]
 A load or a store moves a whole value. Layout is opaque:
 `size_of<T>()` and `align_of<T>()` are constants of the target, and the
-compiler generates for every type an encoding into abstract bytes and a
-decoding back. Decoding also takes the logical tags of the unions inside the
-value, and decoding an encoded value with its own tags gives the value. A
-load takes those tags from the permission it is made through. No other fact
+compiler generates for every type an encoding of its runtime part into
+abstract bytes and a decoding back. A value's ghost part (the tags of its
+unions, its logical and proof fields, and its `Phantom` parts) has no
+bytes; decoding takes it as a second argument, and decoding an encoded
+value with its own ghost part gives the value. A load takes the ghost part
+from the permission it is made through. No other fact
 about a type's bytes is available.
 
 r[corp.trait]
@@ -32,9 +34,10 @@ its stakes and its books: a logical relation between the memory of the
 blocks tagged with it, which is all its books can see, and the join of the
 stakes it has handed out. Those stakes are held as Shares at the Corp's own
 asset, which `create` never returns. An implementation proves that its
-books accept the empty memory with the empty stake, that a birth keeps them
-with the born stake added, and that a retire keeps them with that stake
-removed. At a Corp's asset, a Share is created only by a birth, given up
+books accept the empty memory with the empty stake, that any stake they
+accept is valid in its charter, that they still hold when part of the stake
+is dropped, that a birth keeps them with the born stake added, and that a
+retire keeps them with that stake removed. At a Corp's asset, a Share is created only by a birth, given up
 only by a retire, and otherwise split, joined, or changed by an access the
 books allow or by an exchange that keeps the books for every rest; `update`
 is refused there. `reads<C, T>(x, a, v)` holds when `a` is in a block of
@@ -49,11 +52,14 @@ r[place.trait]
 `T` at address `a`, and `PlaceMut<T, a>` for one that lets it write. An
 implementation names its Corp and gives `ready`, `value` and the proof
 `load_ok`, and for `PlaceMut` also `set` and the proofs `store_ok`,
-`set_ready` and `set_value`, stated against `stakes<C>(self)`: the join of
+`set_ready`, `set_value` and `set_frame` (a write changes nothing outside
+the Corp's own stakes), stated against `stakes<C>(self)`: the join of
 the stakes of the Shares at `C`'s asset that the value owns. The compiler
 computes `stakes` as it computes `Held`: through fields of runtime and
-`Phantom` types and the active variant of an enum, never inside a `Snap`, a
-logical field or a proof field.
+`Phantom` types and the active variant of an enum, and into the value of a
+cell the permission describes, never inside any other `Snap`, logical field
+or proof field. `frame<C>(self)` is the value with those stakes and cells
+replaced by a placeholder.
 
 r[ptr.via]
 A `Ptr<T>` does not implement `Deref`, so `*p` is rejected. `p.via(&c)`
@@ -78,10 +84,11 @@ ready with the value; `take` needs a ready one and leaves it not ready;
 Allocation needs the root permission `Heap`, which is the Heap Corp's type.
 
 r[env.birth]
-A trusted declaration whose results or `gives` contain a value of a sealed
-type (`perm.struct`), at any depth that `Held` counts, or that takes one by
-`&mut`, is accepted only in the module that declares that type or one of
-its descendants. When that value owns a Corp's Shares, the declaration's
+A trusted declaration whose results, `gives` or `&mut` parameters contain,
+at any depth that `Held` counts, a `Share` at a Corp's asset is accepted
+only in the module that implements `Corp` for that Corp, or a descendant;
+one that so contains a value of any other sealed type (`perm.struct`) is
+accepted only in the module that declares that type, or a descendant. When that value owns a Corp's Shares, the declaration's
 memory is born into that Corp with the stake `born`; a declaration that
 takes such Shares by value retires the block and takes back its whole
 `born` stake.

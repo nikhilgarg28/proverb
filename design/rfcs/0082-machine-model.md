@@ -98,11 +98,16 @@ already makes).
 
 A load or a store moves a whole `T`. Layout is opaque: `size_of<T>()` and
 `align_of<T>()` are constants, and the compiler generates `encode` and
-`decode` for every type. A union's tag is logical (`types.union`), so its
-bytes do not say which variant it holds: `decode` takes the logical tags of
-the unions inside the value as a second argument, and the law is
-`decode(encode(v), tags(v)) == v`. A load takes those tags from the
-permission it is made through (below). A program cannot observe a value's
+`decode` for every type. Bytes hold only a value's runtime part. Its
+logical part, `ghost(v)`, has no bytes: the tags of its unions
+(`types.union`), its logical and proof fields, and its `Phantom` parts,
+permissions included. So `decode` takes the ghost part as a second
+argument, and the law is `decode(encode(v), ghost(v)) == v`: two values that
+differ only in logical fields encode alike and are told apart by their
+ghost parts. A load takes the ghost part from the permission it is made
+through: a Grant's `slot` is a snapshot of the whole value, so it supplies
+it, and the permissions in that ghost part are the ones the cell holds
+(`mem.cell.owns`), moved in by `init` and out by `take`. A program cannot observe a value's
 bytes in this slice. Exact layout under `repr(C)`, byte views and transmute
 are the second slice.
 
@@ -115,6 +120,10 @@ pub trait Corp {
     logic fn born(a: Addr, n: Nat) -> Self::Stake;
 
     logic fn books_empty() -> @(Self::books(Mem::empty(), Self::Stake::empty()));
+    logic fn books_valid(m: Snap<Mem<Self>>, x: Self::Stake)
+        -> @(Self::books(m, x) ==> Self::Stake::valid(x));
+    logic fn books_drop(m: Snap<Mem<Self>>, x: Self::Stake, y: Self::Stake)
+        -> @(Self::books(m, Self::Stake::join(x, y)) ==> Self::books(m, x));
     logic fn born_ok(m: Snap<Mem<Self>>, x: Self::Stake, a: Addr, n: Nat)
         -> @(Self::books(m, x) && m.fresh(a, n)
              ==> Self::books(m.birth(a, n), Self::Stake::join(x, Self::born(a, n))));
@@ -127,13 +136,23 @@ pub trait Corp {
 `Mem<C>` is the memory restricted to the blocks tagged `C`: `books` cannot
 see, and so cannot constrain, any other Corp's blocks. `books(m, x)` says
 that `m` is a state the Corp's blocks may be in when the stakes it has
-handed out join to `x`.
+handed out join to `x`. `books_valid` ties the books to the charter: a
+stake the books accept is valid, so `Share::validate` (RFC 0080) never
+proves an invalid stake valid. `books_drop` says that the books still hold
+when part of the stake is gone, because a `Share` is affine (RFC 0080 D25)
+and its holder may let it go: a dropped stake is memory nobody can reach
+again, which is a leak and never unsafe. A Corp that must get every stake
+back, as the Heap does for its cells, wraps its Shares in a `!Discard`
+permission.
 
 **Shares.** A Corp's stakes are held as Shares of RFC 0080 (`Deed`,
 renamed) at one asset per Corp, `corp_asset<C>()`, which `Share::create`
 never returns. The global invariant, for every Corp `C` at every step, is
 that `C::books` holds of `C`'s blocks and the join of the stakes of every
-live `Share` at `corp_asset<C>()`. It holds at the start by `books_empty`.
+live `Share` at `corp_asset<C>()`. A Share is live while something owns it:
+a local, a field, or the value in a live cell (a cell holds what its value
+holds, `mem.cell.owns`). It holds at the start by `books_empty`, and still
+holds after a Share is dropped by `books_drop`.
 At that asset a Share is created only by a birth (`born`, kept by
 `born_ok`), given up only by a retire (`retire_ok`), and otherwise only
 split, joined, validated, or changed by a load or store that `reads` or
@@ -147,7 +166,7 @@ an access:
 
 - `reads<C, T>(x, a, v)`: `a` is in a block tagged `C`, and in every
   memory `m` with `C::books(m, x · rest)` for some `rest`, the load of a
-  `T` at `a`, with `v`'s union tags, does not fault and returns `v`;
+  `T` at `a`, with `ghost(v)`, does not fault and returns `v`;
 - `writes<C, T>(x, a, v, y)`: `a` is in a block tagged `C`, and the store
   of `v` at `a` turns every such `m` into one with `C::books(m', y · rest)`
   for the same `rest`.
@@ -176,6 +195,8 @@ pub trait PlaceMut<T: ?Discard, a: Addr>: Place<T, a> {
                                                        stakes<Self::C>(Self::set(self, v))));
     logic fn set_ready(self: Snap<Self>, v: Snap<T>) -> @(Self::ready(Self::set(self, v)));
     logic fn set_value(self: Snap<Self>, v: Snap<T>) -> @(Self::value(Self::set(self, v)) === v);
+    logic fn set_frame(self: Snap<Self>, v: Snap<T>)
+        -> @(frame<Self::C>(Self::set(self, v)) === frame<Self::C>(self));
 }
 ```
 
@@ -185,8 +206,20 @@ declaration, as it computes `Held<T>`: it adds a field whose type is such a
 Share, recurses into fields of runtime and `Phantom` types, takes an enum
 or `Option` by its active variant, and never looks inside a `Snap`, a
 logical field or a proof field, since a snapshot of a Share is not the
-Share. So an implementation cannot claim more than it owns: a type that
+Share. Where a Place type's value is the content of a cell (a Grant),
+`stakes` also counts the Shares that value holds, since the cell holds
+them. So an implementation cannot claim more than it owns: a type that
 owns no Share has the empty stake, and its `load_ok` cannot be proved.
+
+`frame<C>(s)` is the rest of `s`: the same value with the Shares at
+`corp_asset<C>()`, and the slots of the cells they describe, replaced by a
+fixed placeholder. The compiler computes it beside `stakes`. `set_frame`
+says that a write changes nothing else: no runtime field, no other
+permission, no Share of another Corp. Without it a wrapper holding a Grant
+and a `u32` could return, from `set`, a snapshot whose `u32` is 999 while
+the generated code writes only through the pointer. What `set` does to the
+stakes of `C` itself is bounded by `store_ok`: `writes` holds only if
+`C`'s books accept the new stakes with the memory after the store.
 
 ### Pointers (`ptr.via`)
 
@@ -311,13 +344,22 @@ by lending a Grant (or a fraction of it) for `k` and getting it back when
 ### The environment (`env.birth`)
 
 Memory enters and leaves through trusted C declarations, as `mem.alloc.sys`
-has them today. A declaration whose results or `gives` contain a value of a
-sealed type (`perm.struct`), at any depth that `Held` would count, or that
-takes a value of a sealed type by `&mut`, is accepted only in the module
-that declares that type or one of its descendants. So std's allocator
-binding gives the Heap's Shares from `std::heap`; a device driver gives its
-own register permissions; no other module can make a `Grant` out of a C
-pointer, whether bare or wrapped in a struct of its own. When the sealed
+has them today. Two kinds of sealed value can appear in such a declaration,
+and each has its own authority:
+
+- a `Share` at `corp_asset<C>()`: accepted only in the module that
+  implements `Corp` for `C` (or a descendant). The module that declares
+  `Share` itself, `foundation`, plays no part: a Corp's module, not
+  `foundation`, issues that Corp's Shares;
+- a value of any other sealed type (`perm.struct`): accepted only in the
+  module that declares that type (or a descendant).
+
+The check covers results, `gives` and `&mut` parameters, at any depth that
+`Held` counts. So std's allocator binding in `std::heap`, the module that
+implements `Corp` for `Heap`, may give the Heap's Shares; a device driver
+gives its own register permissions; no other module can make a `Grant`, or
+any Share of the Heap, out of a C pointer, whether bare or wrapped in a
+struct of its own. When the sealed
 value owns Shares of a Corp (`stakes`), the declaration's memory is born
 into that Corp and the declaration must state the stake `born(a, n)`. A
 declaration that takes such Shares by value retires the block, and must
@@ -329,7 +371,7 @@ take the whole `born(a, n)` back.
 |---|---|
 | The machine model and its operations' lowering (load, store, `memcpy`, `memmove`, `memset`) | codegen tests and the differential tests against the Lean interpreter |
 | `via`/`via_mut` | one Lean theorem: any `Place`/`PlaceMut` whose obligations hold is safe to use as a place |
-| `stakes<C>`, computed by the compiler | its definition in Lean and differential tests, as for `Held<T>` |
+| `stakes<C>` and `frame<C>`, computed by the compiler | their definitions in Lean and differential tests, as for `Held<T>` |
 | The module restriction of `env.birth` | the Lean model of the check; litmus |
 | The generated `encode`/`decode` and `size_of`/`align_of` | the round-trip law in Lean; codegen tests |
 | `offset` (stays in its block) | the machine model's fault on leaving a block |
@@ -398,11 +440,11 @@ the weak-memory proofs of the spike (`Protocol.lean`, `Lend.lean`,
 |---|---|
 | `mach.model` | `litmus/machine/heap-cycle.accept.prvb` |
 | `mach.value` | `litmus/machine/struct-roundtrip.accept.prvb` |
-| `corp.trait` | `litmus/machine/heap-cycle.accept.prvb`, `litmus/machine/place-own-wrapper.accept.prvb`, `litmus/machine/corp-empty-books.reject.prvb` |
-| `place.trait` | `litmus/machine/place-own-wrapper.accept.prvb`, `litmus/machine/place-without-proof.reject.prvb`, `litmus/machine/place-snapshot-stake.reject.prvb` |
+| `corp.trait` | `litmus/machine/heap-cycle.accept.prvb`, `litmus/machine/place-own-wrapper.accept.prvb`, `litmus/machine/corp-empty-books.reject.prvb`, `litmus/machine/corp-invalid-born.reject.prvb` |
+| `place.trait` | `litmus/machine/place-own-wrapper.accept.prvb`, `litmus/machine/place-without-proof.reject.prvb`, `litmus/machine/place-snapshot-stake.reject.prvb`, `litmus/machine/place-set-frame.reject.prvb` |
 | `ptr.via` | `litmus/machine/via-read-write.accept.prvb`, `litmus/machine/star-on-ptr.reject.prvb`, `litmus/machine/via-mut-half.reject.prvb` |
 | `heap.grant` | `litmus/machine/heap-cycle.accept.prvb`, `litmus/machine/halves-read.accept.prvb`, `litmus/machine/read-after-take.reject.prvb`, `litmus/machine/free-while-init.reject.prvb` |
-| `env.birth` | `litmus/machine/birth-own-permission.accept.prvb`, `litmus/machine/birth-foreign-grant.reject.prvb`, `litmus/machine/birth-wrapped-grant.reject.prvb` |
+| `env.birth` | `litmus/machine/birth-own-permission.accept.prvb`, `litmus/machine/birth-foreign-grant.reject.prvb`, `litmus/machine/birth-wrapped-grant.reject.prvb`, `litmus/machine/birth-corp-binding.accept.prvb` |
 
 `mach.model` and `mach.value` describe meaning rather than draw a line
 between programs, so they have accepting examples only. One new code:
@@ -415,7 +457,7 @@ without `Deref` (P0225); an unprovable `Place` or `Corp` law uses P0312.
 | Area | Effect |
 |---|---|
 | Types and interfaces | `Slot<T>`'s variants become `Uninit` and `Init(T)` (the example in `types.union`, `mem.inline`, `examples/array_vec.prvb`). `Ptr<T>` gains `via`/`via_mut` and has no `*`. |
-| Contracts, logic and proofs | `stakes<C>` is a new compiler-computed logic fn, like `Held<T>`. `reads`/`writes`/`corp_asset` are logic fns of `foundation`. `decode` takes union tags. |
+| Contracts, logic and proofs | `stakes<C>` and `frame<C>` are new compiler-computed logic fns, like `Held<T>`. `reads`/`writes`/`corp_asset` are logic fns of `foundation`. `decode` takes a value's ghost part. |
 | Ownership and permissions | `Grant<T, a, f>` replaces `PointsTo` and `Uninit`, including RFC 0080's `PointsTo<T, p: Ptr<T>, frac>`, whose runtime index the owner has since ruled out. `Share::update` is refused at a Corp's asset (replaced there by `exchange`). The root `Heap` becomes the Heap Corp. `Range`, `UninitRange` and `UninitCells` wait for the range permission (Q4). `Block` keeps its meaning, with its size as a field. |
 | Erasure and runtime behavior | Grants are `Phantom` and erase. `via` lowers to the pointer. Loads and stores lower to the target's loads and stores. |
 | Modules, compilation and caching | A new crate, `foundation`, under std; `Charter` and `Share` move into it. |
@@ -486,7 +528,8 @@ The decision issue lists them with recommendations:
 - **Q4.** The range permission `Vec` needs (a `Grant` over `n` cells, with
   `Seq` state). Blocks 1h.
 - **Q5.** Whether a Corp's Shares are RFC 0080's `Share` at a reserved
-  asset, with `update` refused there (as above), or a separate sealed type
-  of `foundation`. Blocks 1c.
+  asset, with `update` refused there and books that survive a dropped
+  stake (as above), or a separate sealed type of `foundation`, which could
+  be linear. Blocks 1c.
 - **Q6.** Whether the root permission `Heap` and the Heap Corp are one type
   (as above). Blocks 1f.
