@@ -71,8 +71,23 @@ fn harness(p: &Program) -> Result<String> {
         return Err("the test entry needs runtime arguments".into());
     }
     out.push_str("int main(void) {\n");
-    let call = format!("{}()", c_function(id));
-    match p.types[f.result.0] {
+    let mut call = format!("{}()", c_function(id));
+    // A struct whose runtime payload is one value is observed as that
+    // value, as Lean's run reports it.
+    let mut result = f.result;
+    if !p.zero_sized(result)
+        && let Some((path, leaf)) = p.sole_payload(result)
+    {
+        let mut ty = result;
+        for proj in path {
+            if let (Type::Struct(s), proverb_erase::Proj::Field(i)) = (&p.types[ty.0], proj) {
+                call = format!("({call}).{}", proverb_backend_c::field_name(p, *s, i));
+            }
+            ty = p.project(ty, proj).expect("a field of the struct");
+        }
+        result = leaf;
+    }
+    match p.types[result.0] {
         Type::Integer { bits: 128, signed } => {
             // Print the actual result bits. Rust formats the result afterward;
             // the C observer neither requires __int128 nor divides using the
@@ -100,7 +115,7 @@ fn harness(p: &Program) -> Result<String> {
         Type::Unit => out.push_str(&format!("  (void){call}; puts(\"returns ()\");\n")),
         // No runtime payload, such as a struct of erased fields: Lean's run
         // reports it as `()`.
-        _ if p.zero_sized(f.result) => {
+        _ if p.zero_sized(result) => {
             out.push_str(&format!("  (void){call}; puts(\"returns ()\");\n"))
         }
         _ => return Err("the test harness observes only scalar and unit entry results".into()),
