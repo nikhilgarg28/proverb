@@ -55,13 +55,13 @@ fn forward<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
     needs(@(e === R::empty()), held: Deed<R, k, e>)
     gives(Deed<R, k, e>)
 {
-    let value # _ = relay(data) # (_, held);
+    let value # _ = relay(data) # (held);
     value
 }
 
 fn main() -> u32 {
     let (key, original) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let data # returned = forward(42) # (_, original);
+    let data # returned = forward(42) # (original);
     let validity = Deed::validate(&returned);
     data
 }

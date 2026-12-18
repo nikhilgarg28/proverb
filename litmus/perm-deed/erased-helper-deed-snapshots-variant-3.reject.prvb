@@ -60,7 +60,7 @@ use std::perm::{Asset, Deed};
 
 fn main() -> u32 { //~ error[P0200]: this function uses a deed after transferring it
     let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let spent = spend(0) # (_, deed);
+    let spent = spend(0) # (deed);
     let equality = snapshots_agree(&deed, &deed);
     let checked = replay(&deed, &deed, equality);
     42

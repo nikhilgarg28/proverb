@@ -86,11 +86,11 @@ fn main() -> u32 {
         Piece::join(Piece::empty(), Piece::empty()),
         Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
     );
-    let (older, newer) = Deed::split(Piece::empty(), Piece::empty(), deed, _);
+    let (older, newer) = Deed::split(Piece::empty(), Piece::empty(), deed);
     let value # returned = relay(42) # {newer: newer, older: &older};
     let (other_key, other) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let result # {first: back, second: kept} = pair(value) # {right: other, left: returned}; //~ error[P0224]: no available permission matches the required type and passing mode
-    let answer = consume(result) # (_, back);
+    let result # {second: kept} = pair(value) # {right: other, left: returned}; //~ error[P0224]: no available permission matches the required type and passing mode
+    let answer = consume(result);
     let proof = inspect(&kept);
     answer
 }

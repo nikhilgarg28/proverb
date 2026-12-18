@@ -62,7 +62,7 @@ fn main() -> u32 {
         Piece::join(Piece::empty(), Piece::empty()),
         Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
     );
-    let (older, later) = Deed::split(Piece::empty(), Piece::empty(), deed, _);
+    let (older, later) = Deed::split(Piece::empty(), Piece::empty(), deed);
     inspect() # { write: &mut later }; //~ error[P0210]: `later` is not declared `mut`, so `later` cannot be borrowed by `&mut`
     let first = Deed::validate(&older);
     let second = Deed::validate(&later);

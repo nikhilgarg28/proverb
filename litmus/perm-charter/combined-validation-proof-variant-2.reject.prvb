@@ -113,7 +113,7 @@ fn main() -> u32 {
     let (at, whole) = Deed::create(
         Flag::join(Flag::Off, Flag::On), Flag::any_valid(Flag::join(Flag::Off, Flag::On))
     );
-    let (left, right) = Deed::split(Flag::Off, Flag::On, whole, _);
+    let (left, right) = Deed::split(Flag::Off, Flag::On, whole);
     let valid = Deed::validate_two(&left, &right, distinct);
     prove(0 === 1) by valid; //~ error[P0200]: this logical expression does not have the required type
     let (again, new_deed) = Deed::create(Flag::join(Flag::Off, Flag::On), valid);

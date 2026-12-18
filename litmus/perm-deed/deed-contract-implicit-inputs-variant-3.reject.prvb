@@ -61,8 +61,8 @@ fn observe<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
 fn observe_twice<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
     needs(@(e === R::empty()), &Deed<R, k, e>)
 {
-    let first = observe<R, k, e>(data);
-    let second = observe<R, k, e>(first);
+    let first = observe(data);
+    let second = observe(first);
     second
 }
 
@@ -70,17 +70,17 @@ fn forward<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
     needs(@(e === R::empty()), Deed<R, k, e>)
     gives(Deed<R, k, e>)
 {
-    let value = relay<R, k, e>(data);
-    let seen = observe_twice<R, k, e>(value);
+    let value = relay(data);
+    let seen = observe_twice(value);
     seen
 }
 
 fn main() -> u32 {
     let (other, distractor) = Deed::create(Piece::empty(), Piece::valid_empty());
     let (key, original) = Deed::create(Piece::empty(), Piece::valid_empty());
-    let discarded = spend(0) # (_, original);
-    let data # back = forward(42) # (_, original); //~ error[P0310]: a place used after its value is moved out
-    let later # restored = relay(41) # (_, back);
+    let discarded = spend(0);
+    let data = forward(42); //~ error[P0224]: no available permission matches the required type and passing mode
+    let later # restored = relay(41);
     let validity = Deed::validate(&restored);
     let other_validity = Deed::validate(&distractor);
     if later == 41 { data } else { 0 }

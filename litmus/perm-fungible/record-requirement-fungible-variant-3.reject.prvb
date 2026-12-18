@@ -64,7 +64,7 @@ fn main() -> u32 {
     let (key, owned) = Deed::create(
         Piece::join(Piece::empty(), Piece::empty()), Piece::valid_split()
     );
-    let (owned, second) = Deed::split(Piece::empty(), Piece::empty(), owned, _);
+    let (owned, second) = Deed::split(Piece::empty(), Piece::empty(), owned);
     let value: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned, evidence: count_is_42() };
     let other: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned: second, evidence: count_is_42() };
     let checked = checked_count<Piece, key>() #(&value);
