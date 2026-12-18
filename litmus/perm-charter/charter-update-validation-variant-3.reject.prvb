@@ -1,4 +1,4 @@
-//~ question: Do charter update and combined validation use checked proofs, and is it rejected when `!` is written as `=` and `On) by distinct` is written as `Off)`?
+//~ question: Do charter update and combined validation use checked proofs, and is it rejected when `!` is written as `=` and `On) by |s| distinct(s)` is written as `Off)`?
 //~ spec: perm.rules, perm.rules.validate-two
 //~ rfc: 0080
 
