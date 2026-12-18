@@ -860,10 +860,22 @@ fn runtime_calls_instantiate_the_callees_deed_indices() {
     }
     // A passed deed is an ordinary argument of the instantiated type.
     for (wrong, code) in [
-        (source.replace(call, "relay<C, other, part>(data) # (first)"), "P0200"),
-        (source.replace(call, "relay<C, chosen, different>(data) # (first)"), "P0200"),
-        (source.replace(call, "relay<C, chosen, part>(data) # (second)"), "P0200"),
-        (source.replace(call, "relay<C, chosen, different>(data)"), "P0224"),
+        (
+            source.replace(call, "relay<C, other, part>(data) # (first)"),
+            "P0200",
+        ),
+        (
+            source.replace(call, "relay<C, chosen, different>(data) # (first)"),
+            "P0200",
+        ),
+        (
+            source.replace(call, "relay<C, chosen, part>(data) # (second)"),
+            "P0200",
+        ),
+        (
+            source.replace(call, "relay<C, chosen, different>(data)"),
+            "P0224",
+        ),
     ] {
         assert_ne!(wrong, source);
         let report = litmus::report(&wrong);
