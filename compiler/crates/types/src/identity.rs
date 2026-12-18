@@ -11,7 +11,7 @@ use crate::ty::FastMap;
 use blake3::Hasher;
 use proverb_resolve::{FileId, ItemId, World};
 use proverb_syntax::Node;
-use proverb_syntax::identity::{head, is_declaration, ordinal, ordinals};
+use proverb_syntax::identity::{head, ordinal, ordinals};
 
 pub type Identity = [u8; 32];
 
@@ -224,11 +224,7 @@ struct FileIndex<'a> {
 
 impl FileIndex<'_> {
     fn walk(&mut self, parent: Node<'_>, within: &Identity, top: bool) {
-        for child in parent.children().filter(|n| !n.is_token()) {
-            if !is_declaration(child.kind()) {
-                self.walk(child, within, top);
-                continue;
-            }
+        for child in parent.declarations() {
             let head = head(child, self.text);
             let ordinal = ordinal(self.table, child.span().start);
             // The two keys have identical suffixes. Encode that suffix

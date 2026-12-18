@@ -936,3 +936,26 @@ typing measurement with one worker moved from 2,621,640,424 to
 2,592,560,745 instructions, down 1.1%. Valgrind reported brk growth
 warnings on both versions. The small Core check executed 655,405,092
 instructions versus 655,409,055.
+
+### M3-12 · Skip configuration traversal of ordinary declarations
+
+Measured the selector with the previous ordinal counter, switching
+between forced traversal and the shortcut on one optimized binary.
+10,000 ordinary functions, parsed once, clone before timing. Medians
+of 20 calls each after two warmups under concurrent builds.
+
+| Source | Full walk | Skip ordinary syntax |
+| --- | ---: | ---: |
+| Ordinary file | 4.143 ms | 2.478 ms |
+| With one trailing test | 4.078 ms | 2.604 ms |
+
+Compared the same selector variants on 2,019 inputs under litmus,
+litmus-packages and the type UI suite, each with test enabled and
+disabled. All 4,038 comparisons agreed on tree elements, diagnostics,
+comments and ordinals. The separate shared declaration iterator has
+nested-scope coverage.
+
+With both changes, the 1,000-function warm AOT edit from M3-11 used
+220,682,908 driver instructions versus 227,258,287 on f3b812db9,
+down 2.9%. One Callgrind dump per version, with brk growth warnings.
+The cold small Core check used 655,390,452 versus 655,405,092.

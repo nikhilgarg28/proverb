@@ -81,24 +81,13 @@ fn walk(parent: Node<'_>, text: &str, out: &mut Vec<(u32, u32)>) {
     // Source order determines the ordinals. Only look up the current head,
     // never iterate the map or scan unrelated siblings.
     let mut seen = HashMap::new();
-    let mut stack: Vec<Node<'_>> = parent.children().collect();
-    stack.reverse();
-    while let Some(node) = stack.pop() {
-        if node.is_token() {
-            continue;
+    for node in parent.declarations() {
+        let next = seen.entry((node.kind(), head(node, text))).or_insert(0);
+        if *next != 0 {
+            out.push((node.span().start, *next));
         }
-        if is_declaration(node.kind()) {
-            let next = seen.entry((node.kind(), head(node, text))).or_insert(0);
-            if *next != 0 {
-                out.push((node.span().start, *next));
-            }
-            *next += 1;
-            walk(node, text, out);
-        } else {
-            let at = stack.len();
-            stack.extend(node.children());
-            stack[at..].reverse();
-        }
+        *next += 1;
+        walk(node, text, out);
     }
 }
 
@@ -128,6 +117,16 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn blocks_share_their_parents_ordinals_but_nested_functions_do_not() {
+        let source = "fn f() { { fn f() { fn f() {} } } { fn f() {} } } fn f() {}";
+        let got = table(source);
+        assert_eq!(
+            got.iter().map(|(_, n)| *n).collect::<Vec<_>>(),
+            [0, 0, 0, 1, 1]
+        );
     }
 
     #[test]
