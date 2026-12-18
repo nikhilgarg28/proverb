@@ -20,7 +20,7 @@ fn main() -> u32 {
         Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
     );
     let e: Piece = Piece::empty();
-    let (older, mut later) = Deed::split(e, e, deed, _);
+    let (older, mut later) = Deed::split(e, e, deed);
     inspect<key, e>() # { write: &mut later };
     let first = Deed::validate(&older);
     let second = Deed::validate(&later);

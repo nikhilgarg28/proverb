@@ -7468,11 +7468,23 @@ impl<'a> Body<'a> {
                     .ty(self.st, self.at, self.locals[l.0 as usize].ty)?,
             );
         }
+        let reference_ty = elems[0].clone();
         self.owned.insert(v.clone(), c::Ty::tuple(elems));
         self.seg.flow.scope.push(v.clone());
         self.tuples.insert(v.clone());
         self.seg.flow.open.insert(v.clone(), Opened::new());
-        self.aliases.insert(reference, part("0"));
+        // the reference is a whole local of its own, so a term reads its
+        // current value while the `Alive` beside it stays pinned (`now`
+        // reads a whole local); only the pin is a name of a part
+        let name = self.local(reference);
+        self.declare(name.clone(), reference_ty.clone());
+        let o = if self.copy(&reference_ty) {
+            c::Operand::Copy { p: part("0") }
+        } else {
+            self.moved(self.at, &part("0"))?;
+            c::Operand::Move { p: part("0") }
+        };
+        self.write(c::Place::Loc { x: name }, c::RVal::Use { o });
         self.aliases.insert(pin, part("1"));
         self.alias_holds.push((self.level + 1, x.clone()));
         self.exits.insert(
@@ -7489,7 +7501,6 @@ impl<'a> Body<'a> {
         let result = self.block(body, dest);
         self.contract.truncate(outer);
         self.exits.remove(&x);
-        self.aliases.remove(&reference);
         self.aliases.remove(&pin);
         result?;
         if !self.ended() {
