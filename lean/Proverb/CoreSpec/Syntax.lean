@@ -211,7 +211,9 @@ inductive RVal (Tm LT : Type) where
   | struct (ty : CTy Tm LT) (fields : List (String × Operand Tm LT)) (logical : List (String × Tm))
   /-- `S::V(o..; t..)` -/
   | variant (ty : CTy Tm LT) (v : String) (fields : List (Operand Tm LT)) (logical : List Tm)
-  | tuple (elems : List (Operand Tm LT))
+  /-- `(o, ..)`, or a dependent tuple (RFC 0081) with its type and its
+  logical components: not checked yet (`core.syntax.terms`). -/
+  | tuple (elems : List (Operand Tm LT)) (ty : Option (CTy Tm LT) := none) (logical : List Tm := [])
   /-- `[o, ..]`, with the element type, which an empty array does not show. -/
   | array (elem : CTy Tm LT) (elems : List (Operand Tm LT))
   /-- `[o; n]` -/
