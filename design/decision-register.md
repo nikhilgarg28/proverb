@@ -104,7 +104,7 @@ Rows D1-D113 were seeded on 2026-12-16 from [the consistency audit](../issues/co
 | D76 | 12-13 07:4xZ | RFC 0074 ledger accepted, with L2 (by-value union select moves the payload) | Core | RFC 0074 | P9 | RFC | — |
 | D77 | 12-13 | Scope: `lend` via trusted bodyless accessors; Core finds `Scope` by language item; smallest Core, then fewest trusted fns | ch32, Core | notes | P2, P6 | **notes only** | B6, B9 |
 | D78 | 12-13 17:34Z | Std tuple `partial_cmp` impls carry written proofs; **search not extended**; keep search simple and fast | search, std | notes | P5 | **notes only** | **B4** |
-| D79 | 12-13 23:45Z | RFC 0002 try blocks and `?` built together; char snapshot carries `n <= 0x10FFFF` (RFC 0078) | ch18, ch02 | RFC 0002 accepted 12-14 (PR #249 open); 0078 not in repo | — | **PR only** | C1 |
+| D79 | 12-13 23:45Z | RFC 0002 try blocks and `?` built together; char snapshot carries `n <= 0x10FFFF` (RFC 0078) | ch18, ch02 | RFC 0002 accepted 12-14 (#249); 0078 not in repo | — | RFC 0002, ch18; char in #248 | C1 |
 | D80 | 12-14 01:10Z | Try's view is `ModelOf<Self> -> ModelOf<Branch<..>>`; logic reads values as models, no snapshot constructors | ch18, ch05 | PR #249 | P1 | **PR only** | **B2** |
 | D81 | 12-15 17:29Z | Decision 4 reading A (uniform); `&T` non-receiver params allowed; by-value `self` like `&self` | ch05 | RFC 0079 (partly) | P1 | PR #255 | **B10** |
 | D82 | 12-15 19:05Z | Derived model relations opaque, like handwritten ones (drop `structural_comparison`) (superseded by D83) | derive, search | notes | P2 | — | — |
@@ -159,7 +159,7 @@ Rows D1-D113 were seeded on 2026-12-16 from [the consistency audit](../issues/co
 | D131 | 12-18 06:34Z | RFC 0079 (rules for the M1 owner decisions) accepted, confirming D126 | ch05, ch10, ch11, ch31 | lead thread card | — | RFC 0079 | — |
 | D132 | 12-12 07:30Z | Use the exact IEEE model in proofs and keep it in std. | `types.float.model` | PR #187, owner log in `issues/floats.md` F1 | P4 | RFC 0060 (proposed) | — |
 | D133 | 12-12 07:30Z | Keep every bit in the snapshot, including NaN payloads. | `types.float.model` | PR #187, owner log in `issues/floats.md` F3 | P1 | RFC 0060 (proposed) | CORE-17 |
-| D134 | 12-12 07:44Z | An arithmetic NaN may have any NaN encoding on each execution. | `ops.float.nan` | PR #187, owner log in `issues/floats.md` F2 | P8 | RFC 0060 (proposed) | — |
+| D134 | 12-18 09:08Z | A let binds only the outermost operation’s outputs, so `let x # known = f()?;` names the continuing proof from `Try::branch` and a separate let can name what `f` gives. | `fn.contract.explicit`, `ops.try.fact`, `elab.table` | PR review thread on nested proof bindings, 12-18 09:08Z | — | RFC 0002, PR #249 | — |
 | D135 | 12-12 08:53Z | Use IEEE partial comparison on floats and bitwise equality with totalOrder on Total. | `gen.std.float` | PR #187, owner log in `issues/floats.md` F4 | P6 | RFC 0060 (proposed) | — |
 | D136 | 12-12 09:09Z | Supply the core primitive set in F5 and implement the remaining methods in std. | `ops.float.prims` | PR #187, owner log in `issues/floats.md` F5 | P6 | RFC 0060 (proposed) | — |
 | D137 | 12-12 09:32Z | Start with f32 and f64 only (confirmed 18:15Z). | `core.syntax.float` | PR #187, owner log in `issues/floats.md` F6 | P8 | RFC 0060 (proposed) | — |
@@ -172,3 +172,4 @@ Rows D1-D113 were seeded on 2026-12-16 from [the consistency audit](../issues/co
 | D144 | 12-12 18:15Z | Use proved Proverb routines wherever hardware cannot supply the exact operation. | `ops.float.routines` | PR #187, owner log in `issues/floats.md` F14 | P8 | RFC 0060 (proposed) | — |
 | D145 | 12-12 18:17Z | Put the bit definitions in the core prelude and define Ieee in std over them. | `core.check.float` | PR #187, owner log in `issues/floats.md` F11 | P4 | RFC 0060 (proposed) | — |
 | D146 | 12-12 18:53Z | On foreign entry check, set and restore control settings, including callbacks. Trust external callees to preserve controls (refined 18:57Z). | `ops.float.env` | PR #187, owner log in `issues/floats.md` F15 | P8 | RFC 0060 (proposed) | — |
+| D147 | 12-12 07:44Z | An arithmetic NaN may have any NaN encoding on each execution. | `ops.float.nan` | PR #187, owner log in `issues/floats.md` F2 | P8 | RFC 0060 (proposed) | — |
