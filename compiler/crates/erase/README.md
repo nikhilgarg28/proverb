@@ -210,19 +210,21 @@ that the functions survived unchanged. The patch owns the function rows
 displaced by relocation for the lifetime of the revision. This lets the
 verifier check old signatures even after the old arena has been released.
 
-All batch roots have fixed positions before discovery starts. Types
-already numbered before a body also have fixed positions there. The
-session keeps the linker's runtime type index and records the type count
-before each body. A type found in the finished image but first numbered
-at or after that point is still subject to discovery.
+The batch collector reserves source statics and roots before discovery.
+Keep the instance and type indices and record their sizes immediately
+before each body. A previously discovered instance, including one
+registered by a witness table, already has a fixed slot. A later caller
+can add, remove or reorder references to that slot. Only the first
+request chooses the full lowering input. References to source statics
+can change independently of table discovery.
 
-A body may add, remove or reorder references to fixed slots. All other
-type and callee imports must keep their exact inputs and order. Static
-and witness requests must match. Rebuild relocations on a changed import
-even when the local instructions are identical. A new generic instance
-or an earlier first use of a type requires a full relink. An instance
-with exactly matching inputs can supply its current local body. If speculative lowering failed, discard that attempt and run
-the ordinary collector. This preserves diagnostic order and avoids
+Every other type and callee import must keep its exact input and order.
+Table requests must match. Apply the new relocations even when local
+instructions are identical. Adding a first caller or moving the first use
+of a type requires a full relink. During rediscovery, look up each request
+in the retained index as it arrives. An instance with exactly matching
+inputs can supply its current local body. If speculative lowering failed,
+discard that attempt and run the ordinary collector. This preserves diagnostic order and avoids
 reporting failures in instances no longer required. A new image always
 requires interface verification.
 

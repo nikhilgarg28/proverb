@@ -623,3 +623,26 @@ run variation. Nested calls reduced typecheck time by 25.7% and first
 report latency by 8.0% and 6.9%. The namespace comparison and tree
 retention have costs even for trivial bodies. The cold small Core count
 was 655,999,259 instructions versus 655,820,330 before this change.
+
+### M5-09 · Edges to existing specializations
+
+Run `perf/session.py --edit-generic-edge --functions 12 --samples 25`
+with two workers, first on d9b30ce23, twice on the candidate and again
+on d9b30ce23. Each process gets a new KV directory and a warm standard
+library. An unselected root requests identity<u32> before the edited body
+alternately adds and removes a call to that specialization. All 208
+reports matched, including eight initial launches.
+
+| Median over warm edits | Before | After |
+|---|---:|---:|
+| First AOT report, ms | 55.11 | 43.79 |
+| First Jitter report, ms | 56.74 | 44.47 |
+| Erasure and link for both targets, ms | 8.347 | 0.305 |
+| Interface verification for both targets, ms | 1.075 | 0.031 |
+
+Each build lowered one instance per target on all 100 warm edits.
+The original relocated 572 production and 578 test functions each time.
+The candidate relocated one per target. Peak driver memory was 159,412
+and 158,996 KiB. The cold small Core check measured 656,017,014
+instructions versus 655,999,259. Changing a first discovery can still
+require full linking. Cold erasure still validates all batch roots.

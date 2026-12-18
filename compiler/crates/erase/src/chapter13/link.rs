@@ -83,7 +83,7 @@ pub(super) fn link_with<M: Send>(
     produce: impl Fn(Instance) -> Result<(Function, M)> + Sync,
     slots_of: impl Fn(&M) -> &LocalSlots,
     mut retain: impl FnMut(M, Relocations),
-) -> Result<(Program, TypeIndex)> {
+) -> Result<(Program, Discovery)> {
     let mut instances: Vec<Instance> = vec![];
     let mut ids: FxMap<InstanceKey, usize> = FxMap::default();
     if let Roots::One(root) = roots {
@@ -124,6 +124,9 @@ pub(super) fn link_with<M: Send>(
         |_, result, instances| {
             let (function, metadata) = result?;
             let l = slots_of(&metadata);
+            // Only earlier publications can own fixed slots for this body.
+            // Count before registering calls and witness-table methods.
+            let function_prefix = ids.len();
             let mut register = |inst: &Instance| {
                 *ids.entry(inst.key.clone())
                     .or_insert_with(|| instances.push(inst.clone()))
@@ -177,7 +180,7 @@ pub(super) fn link_with<M: Send>(
                         slot
                     }),
                 };
-                match types.function(function, l, map, &table_map, source_slot) {
+                match types.function(function, l, function_prefix, map, &table_map, source_slot) {
                     Ok((f, slots)) => {
                         retain(metadata, slots);
                         types.program.functions.push(f);
@@ -208,7 +211,13 @@ pub(super) fn link_with<M: Send>(
     if let Roots::All(Some(foreign)) = roots {
         types.publish(foreign)?;
     }
-    Ok((types.program, TypeIndex(types.ids)))
+    Ok((
+        types.program,
+        Discovery {
+            types: types.ids,
+            functions: ids,
+        },
+    ))
 }
 
 /// The program's types, interned in the order they are first met.
@@ -628,6 +637,7 @@ impl<'a, 'p> Types<'a, 'p> {
         &mut self,
         function: Function,
         l: &LocalSlots,
+        function_prefix: usize,
         callees: Vec<usize>,
         tables: &[usize],
         mut source_slot: impl FnMut(usize) -> usize,
@@ -647,6 +657,7 @@ impl<'a, 'p> Types<'a, 'p> {
             types.push(self.id(t)?);
         }
         let slots = Relocations {
+            function_prefix,
             type_prefix,
             types,
             callees,
@@ -657,21 +668,24 @@ impl<'a, 'p> Types<'a, 'p> {
     }
 }
 
-/// Keep the existing interner after a live link. Only a type already
-/// numbered *before* a function may come or go freely in that function.
-/// Using the complete final set would allow an earlier first occurrence
-/// to silently renumber types in other bodies.
-pub(super) struct TypeIndex(FxMap<RTy, TypeId>);
+/// Reuse the collector's own indices. A key in the final image can
+/// still be new at an earlier point in discovery.
+#[derive(Default)]
+pub(super) struct Discovery {
+    types: FxMap<RTy, TypeId>,
+    pub(super) functions: FxMap<InstanceKey, usize>,
+}
 
-impl TypeIndex {
+impl Discovery {
     fn prior(&self, ty: &RTy, prefix: usize) -> Option<TypeId> {
-        self.0.get(ty).copied().filter(|id| id.0 < prefix)
+        self.types.get(ty).copied().filter(|id| id.0 < prefix)
     }
 }
 
 /// Dense indices assigned to a local body's ordered imports. Valid only
 /// while the entire discovery order and type environment are unchanged.
 pub(super) struct Relocations {
+    function_prefix: usize,
     type_prefix: usize,
     types: Vec<Option<TypeId>>,
     callees: Vec<usize>,
@@ -714,15 +728,16 @@ fn remap<T: Eq, I: Copy>(
 }
 
 impl Relocations {
-    /// Batch discovery registers every root before opening any body.
-    /// Adding or dropping references to those roots cannot enqueue work.
-    /// All other calls must retain their exact inputs and discovery order.
+    /// Batch discovery reserves every source static and root. Previously
+    /// discovered callees are fixed too. A key suffices for those references
+    /// because register ignores subsequent requests for the same key.
+    /// First discoveries must still match the entire instance input.
     pub(super) fn retarget(
         &mut self,
         old: &LocalSlots,
         new: &LocalSlots,
-        index: &TypeIndex,
-        root: impl Fn(&Instance) -> Option<usize>,
+        index: &Discovery,
+        cx: &Cx<'_>,
     ) -> bool {
         let LocalSlots {
             generated_symbol,
@@ -731,13 +746,26 @@ impl Relocations {
             data,
             callees,
         } = old;
-        if *generated_symbol != new.generated_symbol || *tables != new.tables || *data != new.data {
+        if *generated_symbol != new.generated_symbol || *tables != new.tables {
             return false;
         }
+        let functions = self.function_prefix;
+        let fixed = |instance: &Instance| {
+            index
+                .functions
+                .get(&instance.key)
+                .copied()
+                .filter(|&id| id < functions)
+        };
+        let static_slot = |item: &super::body::Data| match item {
+            super::body::Data::Static(name) => cx.static_ids.get(name.as_str()).copied(),
+            super::body::Data::Table(_) => None,
+        };
         let prefix = self.type_prefix;
         remap(&mut self.types, types, &new.types, |ty| {
             index.prior(ty, prefix).map(Some)
-        }) && remap(&mut self.callees, callees, &new.callees, root)
+        }) && remap(&mut self.callees, callees, &new.callees, fixed)
+            && remap(&mut self.data, data, &new.data, static_slot)
     }
 
     pub(super) fn apply(&self, globals: &[Type], mut f: Function) -> Result<Function> {
@@ -825,7 +853,10 @@ fn unbounded(f: &str) -> crate::Error {
 #[test]
 fn type_imports_cannot_move_a_later_discovery_into_an_earlier_body() {
     let ty = |n| RTy::Array(Box::new(RTy::Bool), n);
-    let index = TypeIndex((0..5).map(|i| (ty(i), TypeId(i as usize))).collect());
+    let index = Discovery {
+        types: (0..5).map(|i| (ty(i), TypeId(i as usize))).collect(),
+        ..Default::default()
+    };
     let fixed = |t: &RTy| index.prior(t, 2).map(Some);
     let mut slots = vec![Some(TypeId(0)), Some(TypeId(2)), Some(TypeId(3))];
     let old = [ty(0), ty(2), ty(3)];

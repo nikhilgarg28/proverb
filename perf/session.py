@@ -56,10 +56,20 @@ def edits(args):
                              for k, n in enumerate(bounds))
             yield source + "#[test] fn report() -> Result<(),u32> { Err(73u32) }\n", 73, pos
         return
-    extras = args.functions - 3 - int(bool(args.untaken))
+    extras = args.functions - 3 - int(bool(args.untaken)) - int(args.edit_generic_edge)
     before, after = "identity(" * args.call_depth, ")" * args.call_depth
     prefix = "".join(f"fn unused_{i}() -> u32 {{ {before}{i}u32{after} }}\n"
                      for i in range(extras))
+    if args.edit_generic_edge:
+        # A previous root already requested this exact specialization.
+        prefix += ("fn identity<T>(x:T) -> T { x }\n"
+                   "fn anchor() -> u32 { identity(1u32) }\n")
+        for i in range(args.samples + 1):
+            value = 10000 + i
+            expr = f"identity({value}u32)" if i % 2 else f"{value}u32"
+            yield (prefix + f"fn leaf() -> u32 {{ {expr} }}\n"
+                   "#[test] fn report() -> Result<(),u32> { Err(leaf()) }\n"), value, None
+        return
     if args.edit_caller:
         for i in range(args.samples + 1):
             value = 10000 + i
@@ -95,6 +105,8 @@ def measure(args, root, jitter):
             row = request(process, 1 if args.fresh else i+1, start, value, jitter)
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
+            if args.edit_generic_edge:
+                row["edit_generic_edge"] = True
             if args.edit_caller:
                 row["edit_caller"] = True
                 row["call_depth"] = args.call_depth
@@ -126,6 +138,8 @@ def main():
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--edit-predicates", action="store_true",
                           help="alternate first and last predicate edits with a fixed test")
+    workload.add_argument("--edit-generic-edge", action="store_true",
+                          help="add and remove a call to an already requested specialization")
     workload.add_argument("--edit-caller", action="store_true",
                           help="edit the argument passed to a separate function")
     workload.add_argument("--untaken", type=int, default=0,
@@ -137,6 +151,8 @@ def main():
     args.compiler = args.compiler.resolve(strict=True)
     if args.functions < 3 or args.samples < 1 or args.jobs < 1:
         parser.error("need at least three functions, one sample and one job")
+    if args.edit_generic_edge and args.functions < 4:
+        parser.error("--edit-generic-edge needs at least four functions")
     if args.call_depth < 0 or (args.call_depth and not args.edit_caller):
         parser.error("--call-depth requires --edit-caller and a nonnegative depth")
     if args.untaken < 0 or (args.untaken and args.untaken + 4 > args.functions):

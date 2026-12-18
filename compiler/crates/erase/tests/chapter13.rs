@@ -927,6 +927,132 @@ fn live_fills_are_local_to_a_declaration_and_its_unfilled_body() {
 }
 
 #[test]
+fn later_generic_callers_patch_without_changing_first_discovery() {
+    use proverb_erase::chapter13::{LiveSession, Specialization::*, erase_with};
+    use proverb_target::Target;
+    use std::sync::Arc;
+
+    let mut st = c::new_store();
+    let fixture: Fixture = read(
+        &mut st,
+        &corpus().join("generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json"),
+    );
+    let base = fixture.whole(&mut st, c::prelude());
+    let sig = base
+        .fns
+        .iter()
+        .find(|(n, _)| n == "main")
+        .unwrap()
+        .1
+        .clone();
+    let main = base.bodies.iter().position(|(n, _)| n == "main").unwrap();
+    let call = base.bodies[main].1.clone();
+    let constant = c::Stmt::Ret {
+        o: c::Operand::Const {
+            c: c::Const::Int {
+                size: false,
+                value: "1".parse().unwrap(),
+                width: 64,
+                signed: true,
+            },
+        },
+        gives: vec![],
+    };
+    let target = Target::LITTLE_64;
+    for policy in [AlwaysSpecialize, AlwaysShare, Threshold(3)] {
+        let mut session = LiveSession::default();
+        let mut p = base.clone();
+        let later = p.bodies.len();
+        p.fns.push(("later".into(), sig.clone()));
+        p.bodies.push(("later".into(), constant.clone()));
+        let cold = session.update(&mut st, &p, target, policy, 1).unwrap();
+        let pinned = cold.ir().clone();
+        let mut previous = pinned.clone();
+        for (pos, body, local) in [
+            (later, &call, true),
+            (later, &constant, true),
+            (later, &call, true),
+            // The other caller still needs the same instance. Its first
+            // discovery has moved, so all following prefixes need rebuilding.
+            (main, &constant, false),
+            (main, &call, false),
+            (later, &constant, true),
+        ] {
+            p.bodies[pos].1 = body.clone();
+            let rev = session.update(&mut st, &p, target, policy, 3).unwrap();
+            assert_eq!(rev.lowered_instances, 1);
+            assert_eq!(rev.patch_since(&Arc::downgrade(&previous)).is_some(), local);
+            assert_eq!(
+                rev.linked_instances,
+                if local { 1 } else { rev.ir().functions.len() }
+            );
+            assert_eq!(
+                **rev.ir(),
+                erase_with(rev.checked(), target, policy, 1).unwrap()
+            );
+            previous = rev.ir().clone();
+        }
+        assert_eq!(pinned, previous);
+    }
+}
+
+#[test]
+fn static_redirects_relocate_even_when_local_operands_match() {
+    use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysSpecialize, erase_with};
+    use proverb_target::Target;
+    use std::sync::Arc;
+
+    let mut st = c::new_store();
+    let fixture: Fixture = read(
+        &mut st,
+        &corpus().join("statics-a-string-literal-s-static-held-shared.accept.json"),
+    );
+    let mut p = fixture.whole(&mut st, c::prelude());
+    let mut other = p
+        .statics
+        .iter()
+        .find(|d| d.name == "%str0")
+        .unwrap()
+        .clone();
+    other.name = "%str1".into();
+    other.init = c::Const::Str {
+        value: "world".into(),
+    };
+    p.statics.push(other);
+    let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
+    let target = Target::LITTLE_64;
+    let mut session = LiveSession::default();
+    let cold = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 1)
+        .unwrap();
+    let pinned = cold.ir().clone();
+    let mut previous = pinned.clone();
+    for name in ["%str1", "%str0"] {
+        let c::Stmt::Hold {
+            p: c::Place::Stat { x },
+            ..
+        } = &mut p.bodies[main].1
+        else {
+            unreachable!()
+        };
+        *x = name.into();
+        let rev = session
+            .update(&mut st, &p, target, AlwaysSpecialize, 2)
+            .unwrap();
+        let patch = rev.patch_since(&Arc::downgrade(&previous)).unwrap();
+        assert_eq!(patch.functions.len(), 1);
+        assert!(patch.statics.is_empty());
+        assert_ne!(rev.ir(), &previous);
+        assert_eq!(
+            **rev.ir(),
+            erase_with(rev.checked(), target, AlwaysSpecialize, 1).unwrap()
+        );
+        previous = rev.ir().clone();
+    }
+    assert_eq!(pinned, previous);
+}
+
+#[test]
 fn live_static_edits_recheck_readers_and_refresh_linked_data() {
     use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysSpecialize, erase_with};
     use proverb_target::Target;

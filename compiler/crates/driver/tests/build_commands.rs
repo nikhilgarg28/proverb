@@ -6424,6 +6424,56 @@ fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
     exercise_live_requests(true, false);
 }
 
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_live_second_generic_caller_relocates_only_itself() {
+    for jitter in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"edges\"\n");
+        let mut args = vec!["test", "--session", "--timings", "--verify-incremental"];
+        if jitter {
+            args.push("--jitter");
+        }
+        args.push("report");
+        let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+        for code in 10..14 {
+            let expr = if code % 2 == 1 {
+                format!("identity({code}u32)")
+            } else {
+                format!("{code}u32")
+            };
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "fn identity<T>(x:T)->T {{ x }}
+                fn anchor()->u32 {{ identity(1u32) }}
+                fn leaf()->u32 {{ {expr} }}
+                #[test] fn report() -> Result<(),u32> {{ Err(leaf()) }}"
+                ),
+            );
+            let (events, done) = request();
+            let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            assert_eq!(reports.len(), 1, "{events:?}");
+            assert_eq!(reports[0]["code"], code);
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(stages.iter().any(|s| s["stage"] == "jitter-unit"), jitter);
+            if code > 10 {
+                for name in ["erased-instance", "linked-instance"] {
+                    let counts = revision_counts(stages, name);
+                    assert_eq!(counts.len(), 2);
+                    assert!(
+                        counts.iter().all(|&(hits, work)| hits > 0 && work == 1),
+                        "{name} {counts:?}"
+                    );
+                }
+            }
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
 #[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_exports_require_current_positions_and_headers() {

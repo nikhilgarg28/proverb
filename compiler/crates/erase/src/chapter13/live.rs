@@ -29,7 +29,7 @@ struct Entry {
     body: Lowered,
 }
 struct Snapshot {
-    types: link::TypeIndex,
+    index: link::Discovery,
     target: Target,
     policy: Specialization,
     constraints: super::body::Constraints,
@@ -96,20 +96,11 @@ impl Snapshot {
                 Ok::<_, crate::Error>(())
             },
         )?;
-        // Every root precedes all derived instances. Its first slot by
-        // name is fixed by the unchanged batch declaration environment.
-        let root = |inst: &Instance| {
-            let sig = cx.signature(&inst.name)?;
-            if Instance::root(&inst.name, sig)? != *inst {
-                return None;
-            }
-            self.by_name.get(&inst.name)?.first().copied()
-        };
         // On any miss all dense relocations are discarded together.
         let stable = updates.iter().all(|(i, body)| {
             let slot = &mut self.slots[*i];
             slot.relocations
-                .retarget(&slot.entry.body.slots, &body.slots, &self.types, root)
+                .retarget(&slot.entry.body.slots, &body.slots, &self.index, cx)
         });
         let lowered = updates.len();
         let mut linked = LinkedPatch::default();
@@ -120,6 +111,7 @@ impl Snapshot {
                 if slot.entry.body.function == body.function
                     && slot.entry.body.slots.callees == body.slots.callees
                     && slot.entry.body.slots.types == body.slots.types
+                    && slot.entry.body.slots.data == body.slots.data
                 {
                     // An erased call can change without changing any IR slot.
                     Arc::get_mut(&mut slot.entry)
@@ -454,35 +446,32 @@ impl<'p> PendingRevision<'_, 'p> {
         // Only a completed patch refreshed the edited entries. In every
         // case check the full input too: the same runtime key may now
         // carry different logical arguments.
-        let prior: FxMap<_, _> = last
-            .iter()
-            .flat_map(|snapshot| {
-                let signatures = &signatures;
-                snapshot.slots.iter().filter(move |slot| {
-                    if signatures.is_empty() {
-                        return true;
-                    }
-                    let entry = &slot.entry;
-                    let name = entry.input.name.as_str();
-                    !cx.fn_ids.get(name).is_some_and(|i| signatures.contains(i))
-                        && !entry.body.reads.iter().any(|i| signatures.contains(i))
-                        && snapshot.constraints.contains(name) == cx.constraints.contains(name)
-                })
-            })
-            .map(|slot| (&slot.entry.input.key, &slot.entry))
-            .collect();
+        let prior = |input: &Instance| {
+            let snapshot = last.as_ref()?;
+            let slot = *snapshot.index.functions.get(&input.key)?;
+            let entry = &snapshot.slots[slot].entry;
+            if entry.input != *input || changed.contains(&input.name) {
+                return None;
+            }
+            let name = input.name.as_str();
+            if !signatures.is_empty()
+                && (cx.fn_ids.get(name).is_some_and(|i| signatures.contains(i))
+                    || entry.body.reads.iter().any(|i| signatures.contains(i))
+                    || snapshot.constraints.contains(name) != cx.constraints.contains(name))
+            {
+                return None;
+            }
+            Some(entry)
+        };
         let mut slots = vec![];
         let mut by_name = FxMap::<String, Vec<usize>>::default();
         let mut retained_instances = 0;
-        let (ir, types) = link::link_with(
+        let (ir, index) = link::link_with(
             cx,
             link::Roots::All(None),
             schedule,
             |input| {
-                if let Some(&old) = prior.get(&input.key)
-                    && old.input == input
-                    && !changed.contains(&input.name)
-                {
+                if let Some(old) = prior(&input) {
                     let hit = edits.is_some_and(|c| !c.bodies.contains(&input.name));
                     if hit || patched {
                         return Ok((old.body.function.clone(), (old.clone(), hit)));
@@ -515,7 +504,7 @@ impl<'p> PendingRevision<'_, 'p> {
             .filter_map(|(src, decl)| Some((src, *cx.static_ids.get(decl.name.as_str())?)))
             .collect();
         *publish = Some(Snapshot {
-            types,
+            index,
             scalars,
             target,
             policy,
