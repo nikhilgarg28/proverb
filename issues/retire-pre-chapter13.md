@@ -1438,3 +1438,32 @@ for seven mixed functions. The pre-M1-908 measurements were 155,705,937
 and 1,403,851,519. Both workloads include proof filling on the new path.
 The baseline predates the dependent tuple changes. Valgrind warned about
 heap growth. These samples cannot establish the package-wide timing gate.
+
+#### Same-parent comparison
+
+The release driver from c0036c21c checked the same inputs with the same
+target and one worker. Each binary first checked the input outside
+Valgrind to populate its own standard library. The measured command used
+`valgrind --tool=callgrind '--toggle-collect=*::check::check_program_bodies'`
+followed by `proverb check --loose --threads 1 --timings main.prvb`.
+
+| Input | c0036c21c | ee317a94a | Change in instructions |
+| --- | ---: | ---: | ---: |
+| 200 joins | 155,753,720 | 149,336,292 | −4.12% |
+| Seven mixed functions | 1,397,395,828 | 1,031,846,093 | −26.16% |
+
+The first input starts with `PRELUDE` from the join tests, followed by
+200 copies of the following function, numbering the names 0 through 199.
+
+```proverb
+fn example0(b: bool, n: u32) -> u32 {
+    let x = if b { keep(n) } else { keep(n) };
+    prove(x === model(n));
+    x
+}
+```
+
+The second uses `source_program(UNITS.len(), &SPECS[1])` from
+[the benchmark generator](../compiler/xtask/src/bench.rs). These are
+instruction counts from one run of each input and binary. They exclude
+parsing, type checking, erasure, native compilation and execution.
