@@ -5,10 +5,6 @@ defaultTargets = ["Proverb"]
 name = "Proverb"
 
 [[lean_exe]]
-name = "litmus"
-root = "Main"
-
-[[lean_exe]]
 name = "export"
 root = "Export"
 
@@ -35,25 +31,6 @@ root = "ProofKernelMain"
 name = "term-store"
 root = "TermStoreMain"
 
-[[lean_exe]]
-name = "proof-plan"
-root = "ProofPlanMain"
-
-[[lean_exe]]
-name = "proof-control"
-root = "ProofControlMain"
-
-[[lean_exe]]
-name = "source-fact-scope"
-root = "SourceFactScopeMain"
-
-[[lean_exe]]
-name = "proof-loop"
-root = "ProofLoopMain"
-
-# The model's tests. `python3 run-tests.py` builds and runs them all.
-
-# Executable roots some tests import (they use their adapters).
 [[lean_lib]]
 name = "ExeRoots"
 roots = ["Export", "ReferenceMain"]
@@ -62,7 +39,7 @@ roots = ["Export", "ReferenceMain"]
 # running them, and lake rebuilds one only when it or an import changed.
 [[lean_lib]]
 name = "ElabTests"
-roots = ["ProofPlanAdapterTests", "ProofControlAdapterTests", "SourceFactScopeTests", "SourceFactScopeAdapterTests", "SourceFactScopeGenericTests", "ProofLoopAdapterTests", "PropositionFixedPointTests", "IntegerSnapshotTests", "Reference.LetDivergenceTests", "Reference.TypeDecisionsTests", "Reference.GenericCallsTests"]
+roots = ["PropositionFixedPointTests", "IntegerSnapshotTests", "Reference.LetDivergenceTests", "Reference.TypeDecisionsTests", "Reference.GenericCallsTests"]
 
 # Tests with a `main`, compiled rather than interpreted (`lean --run`).
 # Every executable named `test-*` is one; run-tests.py finds them here.
