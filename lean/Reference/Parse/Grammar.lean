@@ -282,6 +282,11 @@ def atTypeStart : P Bool := do
 
 def atTypeElement : P Bool := return (← atTypeStart) || (← atAttribute)
 
+/-- Whether a component of a tuple type begins here: a type element, or
+`name:` (`syntax.type.tuple.dependent`). -/
+def atTupleComponent : P Bool := do
+  return (← atTypeElement) || ((← at_ "Ident") && (← nth 1) == "Colon")
+
 /-- Whether the token `n` ahead can begin the end of a range pattern
 (`ops.pat.range`). -/
 def atRangeEndStart (n : Nat) : P Bool := do
@@ -1042,6 +1047,18 @@ partial def typeElement : P Unit := do
     discard <| close a "AttributedForm"
   else ty
 
+/-- A component of a tuple type: a type, or `name: type`, whose name the
+later components' types may mention (`syntax.type.tuple.dependent`). The
+named form is a `Param`. -/
+partial def tupleComponent : P Unit := do
+  if (← at_ "Ident") && (← nth 1) == "Colon" then
+    let m ← openN
+    bump
+    bump
+    typeElement
+    discard <| close m "Param"
+  else typeElement
+
 /-- A type. `A -> B` binds loosest. -/
 partial def ty : P Unit := do
   let start := (← get).pos
@@ -1108,7 +1125,7 @@ partial def tyNoArrow : P Nat := do
       if !(← eat "RBracket") then unclosed o
       pure kind
     | "LParen" =>
-      listHere "RParen" atTypeElement typeElement
+      listHere "RParen" atTupleComponent tupleComponent
       pure "TupleType"
     | "Fn" | "Extern" =>
       discard <| eat "Extern"
