@@ -7819,9 +7819,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn mentions_value_param(tys: &Types<'r>, t: Ty) -> bool {
         match tys.kind(t) {
             Kind::ValueParam(_) => true,
-            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
-                tys.list(l).iter().any(|&t| Self::mentions_value_param(tys, t))
-            }
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => tys
+                .list(l)
+                .iter()
+                .any(|&t| Self::mentions_value_param(tys, t)),
             Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
                 Self::mentions_value_param(tys, e)
             }
