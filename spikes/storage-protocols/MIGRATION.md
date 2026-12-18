@@ -97,10 +97,12 @@ Heap. `Box` is at most an optional experiment; `Vec` and everything above
 Heap are out. No threads or atomics.
 
 - **L5. Names.** `union Slot<T> { Uninit, Init(T) }` (renames today's
-  `Empty`/`Full`). Heap has ONE cell Share, `Title<T, a: Addr, f: Frac>`,
-  with the logical state `slot: Snap<Slot<T>>`. "Uninitialized" is
-  `matches!(t.slot, Slot::Uninit)`. `PointsTo`/`Uninit` permissions go away.
-- **L6. Fractions stay in Heap.** A Title splits into fractions for
+  `Empty`/`Full`). Heap has ONE cell Share, `Grant<T, a: Addr, f: Frac>`
+  (variable `g`), with the logical state `slot: Snap<Slot<T>>`.
+  "Uninitialized" is `matches!(g.slot, Slot::Uninit)`. `PointsTo`/`Uninit`
+  permissions go away. The machine's memset op is `write_bytes` (not
+  `fill`, which is the Partial trait `Fill`).
+- **L6. Fractions stay in Heap.** A Grant splits into fractions for
   unscoped sharing (Arc, threads, frozen data, reclamation pieces).
   Lifetime-scoped borrows are `Ref<k, T>`/`RefMut<k, T>` built on top:
   `as_ref` lends a fraction for `k` and gets it back when `k` ends. Plain
@@ -137,7 +139,7 @@ Heap are out. No threads or atomics.
   Both are accessors (`fn.accessor`): the yielded place borrows `c`. The
   proofs are `needs` holes, filled by search or passed with `#`. A Corp
   implements `Place` for a Share only with proofs of its load and store
-  Triples. Heap implements `Place<T, a>` for `Title<T, a, f>` when the slot
+  Triples. Heap implements `Place<T, a>` for `Grant<T, a, f>` when the slot
   is `Init` (any fraction), `PlaceMut<T, a>` at fraction 1, and
   `PlaceMut<Slot<T>, a>` at fraction 1 for writing uninitialized memory.
   Other implementers: the Stack Corp (lent locals), a statics Corp, Corps
@@ -145,8 +147,8 @@ Heap are out. No threads or atomics.
   Corps.
 
   ```rust
-  p.via(&t).norm();
-  p.via_mut(&mut t).x = 5;
+  p.via(&g).norm();
+  p.via_mut(&mut g).x = 5;
   impl<T> Deref for Box<T> {
       type Target = T;
       fn deref(&self) -> &T { self.ptr.via(&self.title) }
