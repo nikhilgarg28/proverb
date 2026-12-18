@@ -701,6 +701,10 @@ impl Fx<'_, '_> {
                     }
                 }
             }
+            // an erased function's result has no bytes to write
+            // (`fn.erase`, `erase.phantom`)
+            c::RVal::Call { f, .. } if matches!(&f.callee, Callee::Fn { g } if !self.cx.fns.contains_key(g.as_str())) =>
+                {}
             c::RVal::Call { f, args, .. } => {
                 let dest = Operand::Read(Place::local(l));
                 let Some(v) = self.call_shared(f, args, Some(dest))? else {

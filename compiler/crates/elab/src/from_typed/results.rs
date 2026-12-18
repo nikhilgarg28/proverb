@@ -5,6 +5,13 @@
 
 use super::*;
 
+/// What a call's checked result is bound to: a local of the source, or
+/// a name of its own for a call returned as the caller's checked result.
+pub(super) enum Output {
+    Local(t::LocalId),
+    Fresh(String),
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Split {
     pub output: t::TyId,
@@ -81,6 +88,14 @@ impl Types<'_> {
 }
 
 impl Body<'_> {
+    /// The run-time component's type of a split result, in the body.
+    fn split_type(&mut self, layout: Split, node: t::NodeId) -> R<c::Ty> {
+        match layout.data {
+            Some((_, ty)) => self.body_ty(node, ty),
+            None => Ok(c::Ty::Tuple { elems: vec![] }),
+        }
+    }
+
     pub(super) fn return_split(&mut self, layout: Split, e: &t::Expr) -> R<()> {
         let (runtime, checked) = match &e.kind {
             t::ExprKind::Tuple(parts) => {
@@ -107,6 +122,21 @@ impl Body<'_> {
                 return unsupported(checked.node, "a permission step without an owned result");
             };
             output
+        } else if t::is_evidence(&self.tys.d.tys, layout.output)
+            && matches!(checked.kind, t::ExprKind::Call { .. })
+            && checked.role == t::Role::Runtime
+        {
+            // a call's proof returned as the caller's: bound by the call
+            let name = self.fresh("result");
+            let r = self.rval_with_result(checked, Some(Output::Fresh(name.clone())))?;
+            if self.ended() {
+                return Ok(());
+            }
+            let x = self.temp(c::Ty::Tuple { elems: vec![] });
+            self.write_at(checked.node, c::Place::Loc { x }, r);
+            c::LArg::Term {
+                t: self.id(&c::TmTree::Var { x: name }),
+            }
         } else if t::is_evidence(&self.tys.d.tys, layout.output) {
             c::LArg::Term {
                 t: self.logic_id(checked)?,
@@ -126,7 +156,7 @@ impl Body<'_> {
             let exact: Vec<_> = self.returned.clone().map(|a| (0, a)).into_iter().collect();
             self.entries(checked.node, &[entry], &exact)?.remove(0)
         };
-        let ty = layout.runtime_type(&self.tys, self.st, e.node)?;
+        let ty = self.split_type(layout, e.node)?;
         self.ret(operand, Some(ty), Some(output))
     }
 
@@ -144,9 +174,9 @@ impl Body<'_> {
             _ => unsupported(p.node, "a checked pair without two bindings"),
         };
         let x = self.local(binding(data)?);
-        let ty = layout.runtime_type(&self.tys, self.st, pat.node)?;
+        let ty = self.split_type(layout, pat.node)?;
         let output = binding(checked)?;
-        let r = self.rval_with_result(e, Some(output))?;
+        let r = self.rval_with_result(e, Some(Output::Local(output)))?;
         if !self.ended() {
             self.declare(x.clone(), ty);
             self.write_at(e.node, c::Place::Loc { x }, r);
@@ -197,7 +227,7 @@ impl Body<'_> {
             return self.bind_output(local, e);
         }
         let x = self.local(local);
-        let ty = self.tys.ty(self.st, part.node, part.ty)?;
+        let ty = self.body_ty(part.node, part.ty)?;
         let r = self.rval_with_result(e, None)?;
         if !self.ended() {
             self.declare(x.clone(), ty);
@@ -235,7 +265,7 @@ impl Body<'_> {
     /// `let h = f(..)` where `f` returns a proof alone: the call's
     /// checked output is `h`, and its run-time result is `()`.
     pub(super) fn bind_output(&mut self, local: t::LocalId, e: &t::Expr) -> R<()> {
-        let r = self.rval_with_result(e, Some(local))?;
+        let r = self.rval_with_result(e, Some(Output::Local(local)))?;
         if !self.ended() {
             let x = self.temp(c::Ty::unit());
             self.write_at(e.node, c::Place::Loc { x }, r);
@@ -263,15 +293,21 @@ impl Body<'_> {
     pub(super) fn bind_checked_output(
         &mut self,
         node: t::NodeId,
-        result: Option<t::LocalId>,
+        result: Option<Output>,
         entry: Option<c::LogicalTy>,
         binds: &mut Vec<String>,
     ) -> R<()> {
-        let Some(local) = result else {
-            if entry.is_some() {
-                return unsupported(node, "an unbound permission result");
+        let local = match result {
+            None if entry.is_some() => return unsupported(node, "an unbound permission result"),
+            None => return Ok(()),
+            Some(Output::Fresh(_)) if entry.is_some() => {
+                return unsupported(node, "a returned permission result");
             }
-            return Ok(());
+            Some(Output::Fresh(name)) => {
+                binds.push(name);
+                return Ok(());
+            }
+            Some(Output::Local(local)) => local,
         };
         let name = self.local(local);
         let binding = &self.locals[local.0 as usize];
