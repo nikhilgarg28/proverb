@@ -976,9 +976,12 @@ partial def itype : RTy → RM (Option IType)
       -- its witnesses alone
       let fields := (if payload.isRuntime then [payload] else []) ++
         groups.flatMap fun g => bytePtr :: g.map (fun i => .ptr (.table i))
+      -- fields keep their positions' names, the absent payload's slot `0`
+      -- included, as a tuple's erased components do
+      let first := if payload.isRuntime then 0 else 1
       let mut out := []
       for (e, i) in fields.zipIdx do
-        out := out ++ [(toString i, ← needed (← itype e))]
+        out := out ++ [(toString (i + first), ← needed (← itype e))]
       setStruct name out
     pure (some (.struct name))
   | t@(.tuple ts) => do
@@ -2582,7 +2585,16 @@ partial def step : Stmt KTm KTy → LM Unit
     let t ← liftM (closeTy P ty)
     let _ ← liftM (bindLocal P x t)
     next rest
-  | .assign p r rest => do assign P p r; next rest
+  | .assign p r rest => do
+    -- `abort` (RFC 0080 D24) has type `!`: the block ends there, since
+    -- nothing after it is reached
+    let aborts : Bool := match r with
+      | .call f .. => match f.callee with
+        | .fn g => (P.fns.lookup g).any (·.intrinsic == some .abort)
+        | _ => false
+      | _ => false
+    if aborts then return (← emit .abort)
+    assign P p r; next rest
   | .letE _ _ _ rest | .bind _ _ rest | .unpack _ rest | .destruct _ rest
   | .pack _ _ rest | .select _ _ _ rest | .clear _ rest => next rest
   | .release x _ rest => do
