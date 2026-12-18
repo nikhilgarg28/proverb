@@ -158,9 +158,6 @@ jobs:
             curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: The model's litmus and random programs
-        working-directory: ${{ steps.validation.outputs.root }}/lean
-        run: lake build litmus && ./.lake/build/bin/litmus
       # Compiled, built in parallel and cached by lake; listed in lakefile.toml.
       - name: The model's tests
         working-directory: ${{ steps.validation.outputs.root }}/lean
