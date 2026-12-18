@@ -3,9 +3,9 @@ pub mod checked;
 pub mod litmus;
 mod native;
 pub mod package_fixture;
-pub use native::{run_cranelift, run_ir_native, run_llvm};
+pub use native::run_ir_native;
 use proverb_backend_c::{Binding, Options, c_function, c_type};
-use proverb_erase::{Checked, Program, Type, erase};
+use proverb_erase::{Program, Type};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
@@ -14,20 +14,6 @@ use std::time::{Duration, Instant};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 pub type Result<T> = std::result::Result<T, String>;
-
-pub fn fixtures() -> Vec<(PathBuf, proverb_core::Fixture)> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-core");
-    let mut fixtures = Vec::new();
-    for e in fs::read_dir(root).unwrap() {
-        let path = e.unwrap().path();
-        if path.extension().is_some_and(|e| e == "json") {
-            let f = proverb_core::Fixture::from_json(&fs::read_to_string(&path).unwrap()).unwrap();
-            fixtures.push((path, f));
-        }
-    }
-    fixtures.sort_by(|a, b| a.0.cmp(&b.0));
-    fixtures
-}
 
 pub fn test_options() -> Options {
     let mut options = Options::model_memory();
@@ -304,49 +290,4 @@ fn run_ir_c_with_prefix(
         } => Ok(format!("returns {}", bits as i128)),
         _ => Err(format!("unexpected wide result: {output}")),
     }
-}
-
-pub fn run_program(p: &proverb_core::Program, optimized: bool, sanitize: bool) -> Result<String> {
-    run_program_c(p, optimized, sanitize, false)
-}
-
-/// Compile the same generated C with its portable wide representation forced.
-pub fn run_program_portable_int128(
-    p: &proverb_core::Program,
-    optimized: bool,
-    sanitize: bool,
-) -> Result<String> {
-    run_program_c(p, optimized, sanitize, true)
-}
-
-fn run_program_c(
-    p: &proverb_core::Program,
-    optimized: bool,
-    sanitize: bool,
-    portable_int128: bool,
-) -> Result<String> {
-    proverb_core::foreign::check_test_entry(p)?;
-    let checked = Checked::new(p).map_err(|e| e.to_string())?;
-    let erased = erase(&checked, 1).map_err(|e| e.to_string())?;
-    let mut source = String::new();
-    if portable_int128 {
-        source.push_str("#define PROVERB_FORCE_PORTABLE_INT128 1\n");
-    }
-    source.push_str(&proverb_backend_c::emit(&erased, &test_options())?);
-    source.push_str(&proverb_backend_c::namespace_types(
-        &erased,
-        &harness(&erased)?,
-    ));
-    let output = run_c(&source, optimized, sanitize)?;
-    if let Some(hex) = output.strip_prefix("wide ") {
-        let bits =
-            u128::from_str_radix(hex, 16).map_err(|_| format!("invalid wide result: {output}"))?;
-        let result = p.fn_("main").unwrap();
-        return match result.ret {
-            proverb_core::Ty::Int(128) => Ok(format!("returns {bits}")),
-            proverb_core::Ty::SInt(128) => Ok(format!("returns {}", bits as i128)),
-            _ => Err(format!("unexpected wide result: {output}")),
-        };
-    }
-    Ok(output)
 }
