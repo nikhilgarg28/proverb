@@ -409,6 +409,14 @@ that request before launch. The extra timings are `verify-elaboration`,
 paths share the term interner. The guest runs only once.
 
 With `--timings`, the completion event includes the ordered stage records.
+`finite-instantiation` counts successful generic growth checks reused
+across edits. This check runs before reaching any execution roots. A
+monomorphic body cannot contribute a source parameter to the graph.
+Retain the result when generic signatures and bodies, traits and
+implementations match, including the frozen library layers. Changing
+even an unreachable generic body requires checking the graph again.
+With `--verify-incremental`, `verify-growth` rebuilds it on each hit.
+
 `admitted-logic` counts whole environments. `admitted-definition` counts
 individual logical declarations outside the pinned library. A live check
 retains the exact ordered prefix from the last successful revision in the

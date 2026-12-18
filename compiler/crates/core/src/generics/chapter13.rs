@@ -3,6 +3,9 @@
 //! Each edge retains the call site that introduced it.
 use super::flow::{Query, growing_edge, variable};
 use crate::chapter13::{Arg, Callee, FnSig, Operand, Program, RVal, Stmt, Ty, TyParam, erase};
+use crate::chapter13::{Impl, TraitDecl};
+use crate::intern::FxSet;
+use crate::layered::LayeredVec;
 use proverb_unify::Pattern;
 use std::collections::HashMap;
 
@@ -63,6 +66,57 @@ struct Member<'a> {
     function: Function<'a>,
     // An implementation's receiver and trait arguments, or a default.
     head: Option<&'a crate::chapter13::Impl>,
+}
+
+/// Successful finite-instantiation check for a single live target.
+/// The graph below reads only generic signatures and their bodies, plus
+/// the member candidate tables. Even unreachable generic bodies matter.
+/// Keep complete rows, including address-taking, and their source order.
+/// No store is consulted by this check.
+#[derive(Default)]
+pub struct GrowthSession(Option<Finite>);
+
+struct Finite {
+    names: FxSet<String>,
+    functions: LayeredVec<(String, FnSig)>,
+    bodies: LayeredVec<(String, Stmt)>,
+    traits: LayeredVec<TraitDecl>,
+    impls: LayeredVec<Impl>,
+}
+
+impl GrowthSession {
+    /// Reuse only a negative result. A growing edge always has the current
+    /// function, parameter and path, and never replaces a successful entry.
+    pub fn check<'p>(&mut self, p: &'p Program) -> (Option<Growth<'p>>, bool) {
+        let generic = |row: &(String, FnSig)| !row.1.type_params.is_empty();
+        if let Some(old) = &self.0
+            && old.functions.matches_clients(&p.fns, generic)
+            && old.traits == p.traits
+            && old.impls == p.impls
+            && old
+                .bodies
+                .matches_clients(&p.bodies, |(name, _)| old.names.contains(name))
+        {
+            return (None, true);
+        }
+        if let Some(edge) = growing_call(p) {
+            return (Some(edge), false);
+        }
+        let names: FxSet<_> = p
+            .fns
+            .iter()
+            .filter(|row| generic(row))
+            .map(|(n, _)| n.clone())
+            .collect();
+        self.0 = Some(Finite {
+            functions: p.fns.select_clients(generic),
+            bodies: p.bodies.select_clients(|(name, _)| names.contains(name)),
+            names,
+            traits: p.traits.clone(),
+            impls: p.impls.clone(),
+        });
+        (None, false)
+    }
 }
 
 /// The two sides of a call have disjoint variables. Match member heads

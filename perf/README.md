@@ -496,3 +496,17 @@ Compare `jitter-qualification` with `jitter-plan` and `jitter-object`.
 The first counts all selected bodies. The latter two count only functions
 requested for execution. After the cold sample, only the changed leaf
 should need a fresh qualification and native plan in this workload.
+
+For logical admission, keep the executable test fixed and edit one
+predicate per request.
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-predicates --functions 201 --samples 16
+```
+
+This generates 200 predicates and one test returning 73. After warmup
+the bounds toggle between 10 and 11 at positions 0, 199, 199, 0 in
+each group of four edits. Group rows by `predicate_index` and mode.
+Sum `chapter13-check` and `generic-growth` separately across the two
+targets. Check `admitted-definition` for the length of the retained
+prefix and `finite-instantiation` for reuse of the unchanged graph.

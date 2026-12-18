@@ -6424,6 +6424,60 @@ fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
     exercise_live_requests(true, false);
 }
 
+#[test]
+fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"growth\"\n");
+    let command = w.command(&[
+        "test",
+        "--session",
+        "--verify-incremental",
+        "--timings",
+        "report",
+    ]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for (arg, code, expected) in [
+        ("x", 1, Some((0, 1))),
+        ("x", 2, Some((1, 0))),
+        ("Wrap { v: x }", 3, None),
+        ("x", 4, Some((1, 0))),
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "struct Wrap<T> {{ v: T }}
+             fn deep<T>(again: bool, x: T) -> u32 {{
+                 if again {{ deep(again, {arg}) }} else {{ 0 }}
+             }}
+             #[test] fn report() -> Result<(),u32> {{ Err({code}u32) }}"
+            ),
+        );
+        let (events, done) = request();
+        let stages = done["stages"].as_array().unwrap();
+        let counts = revision_counts(stages, "finite-instantiation");
+        let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+        if let Some(pair) = expected {
+            assert_eq!(reports.len(), 1, "{events:?}");
+            assert_eq!(reports[0]["code"], code);
+            assert_eq!(counts, [pair; 2]);
+            assert_eq!(
+                stages
+                    .iter()
+                    .filter(|s| s["stage"] == "verify-growth")
+                    .count(),
+                2 * pair.0 as usize
+            );
+        } else {
+            assert!(reports.is_empty(), "{events:?}");
+            assert!(events.iter().any(|e| e["code"] == "P0237"), "{events:?}");
+            assert_eq!(counts, [(0, 1)]);
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
 /// Counterpart to lean/ReplayTests.lean. The caller, imports and original
 /// method never change. Only the available implementations do.
 #[test]

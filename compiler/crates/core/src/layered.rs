@@ -412,6 +412,26 @@ impl<T: Clone> LayeredVec<T> {
         }
     }
 
+    /// Hold the frozen layer by identity and copy only selected client
+    /// rows. A different frozen layer conservatively misses even if equal.
+    pub(crate) fn select_clients(&self, select: impl Fn(&T) -> bool) -> Self {
+        Self {
+            base: self.base.clone(),
+            own: self.own.iter().filter(|row| select(row)).cloned().collect(),
+        }
+    }
+
+    pub(crate) fn matches_clients(&self, current: &Self, select: impl Fn(&T) -> bool) -> bool
+    where
+        T: Eq,
+    {
+        Arc::ptr_eq(&self.base, &current.base)
+            && self
+                .own
+                .iter()
+                .eq(current.own.iter().filter(|row| select(row)))
+    }
+
     /// Compare under an equivalence relation. As with exact equality,
     /// an immutable prefix shared by both revisions compares to itself.
     pub(crate) fn same_by(&self, other: &Self, same: impl Fn(&T, &T) -> bool) -> bool {

@@ -491,6 +491,7 @@ pub fn load(
 
 #[derive(Default)]
 pub struct FrontendSession {
+    growth: proverb_core::generics::chapter13::GrowthSession,
     bodies: crate::cache::SessionBodies,
     pub(super) terms: Option<proverb_store::terms::Store>,
     elaboration: proverb_elab::from_typed::ElaborationCache,
@@ -831,9 +832,9 @@ pub fn load_in(
         Some(timings.measure("std-load", || crate::sysroot::load(options.target))?)
     };
     let mut fresh = None;
-    let (terms, mut replay) = match session {
-        Some((_, s)) => (&mut s.terms, Some(&mut s.elaboration)),
-        None => (&mut fresh, None),
+    let (terms, mut replay, growth_session) = match session {
+        Some((_, s)) => (&mut s.terms, Some(&mut s.elaboration), Some(&mut s.growth)),
+        None => (&mut fresh, None, None),
     };
     let st = terms.get_or_insert_with(|| {
         library
@@ -916,9 +917,30 @@ pub fn load_in(
     }
     // The language rejects unbounded instantiation even for an
     // unreachable function or a profile using shared bodies.
-    if let Some(growth) = timings.measure("generic-growth", || {
-        proverb_core::generics::chapter13::growing_call(&program)
-    }) {
+    let live = growth_session.is_some();
+    let (growth, reused) = timings.measure("generic-growth", || match growth_session {
+        Some(session) => session.check(&program),
+        None => (
+            proverb_core::generics::chapter13::growing_call(&program),
+            false,
+        ),
+    });
+    if live {
+        timings.reuse(
+            "finite-instantiation",
+            usize::from(reused),
+            usize::from(!reused),
+        );
+    }
+    if reused
+        && options.verify_incremental
+        && timings.measure("verify-growth", || {
+            proverb_core::generics::chapter13::growing_call(&program).is_some()
+        })
+    {
+        return Err(Failure::mismatch("generic growth"));
+    }
+    if let Some(growth) = growth {
         let (file, d) = proverb_elab::diagnostics::growth(growth, &origins, &resolved)?;
         report_source(&resolved, file as usize, &d, options.json);
         return Err(Failure::reported());

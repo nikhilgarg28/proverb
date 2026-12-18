@@ -45,9 +45,17 @@ def request(process, revision, start, expected, jitter):
     raise RuntimeError(f"driver stopped with status {process.wait()}")
 
 
-def measure(args, root, jitter):
-    (root / "src").mkdir(parents=True)
-    (root / "Proverb.toml").write_text('[package]\nname = "suite"\n')
+def edits(args):
+    if args.edit_predicates:
+        bounds = [10] * (args.functions - 1)
+        last = len(bounds) - 1
+        for i in range(args.samples + 1):
+            pos = (0, last, last, 0)[(i - 1) % 4]
+            bounds[pos] = 11 if bounds[pos] == 10 else 10
+            source = "".join(f"logic fn p{k}(n: Nat) -> Prop {{ n < {n} }}\n"
+                             for k, n in enumerate(bounds))
+            yield source + "#[test] fn report() -> Result<(),u32> { Err(73u32) }\n", 73, pos
+        return
     extras = args.functions - 3 - int(bool(args.untaken))
     prefix = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
                      for i in range(extras))
@@ -56,14 +64,21 @@ def measure(args, root, jitter):
         calls = "".join(f"let _ = unused_{i}(); " for i in range(args.untaken))
         prefix += f"fn skipped() -> u32 {{ {calls}0u32 }}\n"
         caller = "if leaf() == 0u32 { skipped() } else { leaf() }"
+    for i in range(args.samples + 1):
+        value = 10000 + i
+        source = (prefix + f"fn leaf() -> u32 {{ {value}u32 }}\n"
+                  f"fn caller() -> u32 {{ {caller} }}\n"
+                  "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
+        yield source, value, None
+
+
+def measure(args, root, jitter):
+    (root / "src").mkdir(parents=True)
+    (root / "Proverb.toml").write_text('[package]\nname = "suite"\n')
     mode = "jitter" if jitter else "aot"
     with contextlib.ExitStack() as stack:
         process = None
-        for i in range(args.samples + 1):
-            value = 10000 + i
-            source = (prefix + f"fn leaf() -> u32 {{ {value}u32 }}\n"
-                      f"fn caller() -> u32 {{ {caller} }}\n"
-                      "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
+        for i, (source, value, pos) in enumerate(edits(args)):
             (root / "src/lib.prvb").write_text(source)
             start = time.perf_counter_ns()
             if process is None:
@@ -71,6 +86,8 @@ def measure(args, root, jitter):
             row = request(process, 1 if args.fresh else i+1, start, value, jitter)
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
+            if pos is not None:
+                row["predicate_index"] = pos
             status = Path(f"/proc/{process.pid}/status")
             if status.is_file():
                 for line in status.read_text().splitlines():
@@ -94,8 +111,11 @@ def main():
     parser.add_argument("--functions", type=int, default=10000)
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
-    parser.add_argument("--untaken", type=int, default=0,
-                        help="call this many functions behind an untaken branch")
+    workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--edit-predicates", action="store_true",
+                          help="alternate first and last predicate edits with a fixed test")
+    workload.add_argument("--untaken", type=int, default=0,
+                          help="call this many functions behind an untaken branch")
     parser.add_argument("--fresh", action="store_true")
     args = parser.parse_args()
     args.compiler = args.compiler.resolve(strict=True)

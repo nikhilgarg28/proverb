@@ -516,3 +516,15 @@ for AOT, 6.97 and 5.66 ms for Jitter. This compares two edit positions
 within one build. The end-to-end medians (56.59 and 57.26 ms for AOT,
 81.28 and 95.05 ms for Jitter) show no overall speedup. The generic growth
 pass alone took 12 to 15 ms across the two targets despite identical calls.
+
+### M3-06 · Generic growth in live targets
+
+Repeat the M4-06 workload with the command in perf/README.md. Both
+targets retained finite instantiation on all 32 warm revisions across
+the two runners. The median sum of generic-growth times across targets
+was 0.005 to 0.006 ms for each position and runner, down from 12 to
+15 ms. Completion medians for first and last edits were 52.72 and
+45.41 ms for AOT and 66.95 and 62.82 ms for Jitter. The runs include
+other variable costs, so only the stage measurement isolates the change.
+The small cold benchmark measured 656,127,933 Core instructions versus
+655,733,255 before (+0.06%). It does not exercise the live graph cache.
