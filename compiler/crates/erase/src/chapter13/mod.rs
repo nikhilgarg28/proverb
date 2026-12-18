@@ -154,8 +154,9 @@ pub(crate) struct Cx<'p> {
     pub(crate) st: &'p proverb_store::terms::Store,
     pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
     pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
-    /// The runtime functions: those of `fns` not marked erased.
-    pub(crate) fns: FxMap<&'p str, &'p c::FnSig>,
+    // Positions are meaningful only within a Core-validated ordered namespace.
+    fn_ids: FxMap<&'p str, usize>,
+    track_reads: bool,
     pub(crate) bodies: FxMap<&'p str, &'p c::Stmt>,
     /// The runtime statics, in declaration order: an IR static's index is
     /// its position here.
@@ -176,6 +177,15 @@ pub(crate) struct RuntimeStatic<'p> {
 }
 
 impl<'p> Cx<'p> {
+    fn signature(&self, name: &str) -> Option<&'p c::FnSig> {
+        self.runtime_signature(*self.fn_ids.get(name)?)
+    }
+
+    fn runtime_signature(&self, i: usize) -> Option<&'p c::FnSig> {
+        let sig = &self.p.fns[i].1;
+        (!sig.erased).then_some(sig)
+    }
+
     /// `usize` of the target: the type of sizes, offsets and indexes.
     pub(crate) fn usize_rty(&self) -> ty::RTy {
         ty::RTy::Size {
@@ -208,11 +218,12 @@ impl<'p> Cx<'p> {
             target,
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
-            fns: p
+            track_reads: false,
+            fn_ids: p
                 .fns
                 .iter()
-                .filter(|(_, s)| !s.erased)
-                .map(|(n, s)| (n.as_str(), s))
+                .enumerate()
+                .map(|(i, (n, _))| (n.as_str(), i))
                 .collect(),
             bodies: p.bodies.iter().map(|(n, b)| (n.as_str(), b)).collect(),
             statics: vec![],

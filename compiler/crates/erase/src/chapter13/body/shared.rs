@@ -29,12 +29,9 @@ pub(crate) use constraints::Constraints;
 /// Choose the shared ABI in the callee's declaration scope. Both
 /// callers and definitions must see the same fixed projections before
 /// deciding which arguments and results travel by address.
-fn shared_sig(cx: &Cx<'_>, name: &str) -> Result<c::FnSig> {
-    let sig = cx
-        .fns
-        .get(name)
-        .copied()
-        .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+fn shared_sig(cx: &Cx<'_>, sig: Option<&c::FnSig>) -> Result<c::FnSig> {
+    let sig =
+        sig.ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     Ok(close_sig_in(cx, sig, &Subst::new(), &sig.type_params))
 }
 
@@ -924,7 +921,7 @@ impl Fx<'_, '_> {
                 if self.shared.is_none() {
                     return Err(unsupported("a trait value"));
                 }
-                let sig = &shared_sig(self.cx, g)?;
+                let sig = &shared_sig(self.cx, self.read_sig(g))?;
                 if sig.intrinsic == Some(c::Intrinsic::Drop) {
                     // `drop<T>(move p)` (`core.ctx.drop`): the drop entry of
                     // `T`'s record on `p`.
@@ -1009,7 +1006,7 @@ impl Fx<'_, '_> {
             Callee::Fn { .. } => return Ok(false),
         };
         let start = self.stmts.len();
-        let sig = &shared_sig(self.cx, g)?;
+        let sig = &shared_sig(self.cx, self.read_sig(g))?;
         let FnResult::Places { components: decl } = &sig.ret else {
             return Err(unsupported("a hold of a call that yields no place"));
         };
@@ -1283,7 +1280,7 @@ impl Fx<'_, '_> {
 /// The shared body of a generic function: its type parameters stay
 /// parameters, each given by witnesses and member tables at run time.
 pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
-    let sig = &shared_sig(cx, &inst.name)?;
+    let sig = &shared_sig(cx, cx.signature(&inst.name))?;
     let mut fx = Fx::new(cx, vec![]);
     fx.scope = sig.type_params.clone();
     let u64t = cx.usize_rty();
@@ -1642,10 +1639,9 @@ impl Fx<'_, '_> {
             _ => None,
         };
         if let Some((f, args)) = decl_drop {
-            let sig =
-                self.cx.fns.get(f.as_str()).copied().ok_or_else(|| {
-                    unsupported("a call of a function the program does not declare")
-                })?;
+            let sig = self
+                .read_sig(&f)
+                .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
             let mut out = vec![];
             for u in &args {
                 let r = self.record(u)?;
@@ -1818,7 +1814,7 @@ impl Fx<'_, '_> {
 /// shared body: the witnesses of its type arguments, the member tables of
 /// its bounds and the addresses of its arguments of generic type.
 pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
-    let sig = &shared_sig(cx, &inst.name)?;
+    let sig = &shared_sig(cx, cx.signature(&inst.name))?;
     let s = bind(&sig.type_params, &inst.types)?;
     let closed = close_sig(cx, sig, &s);
     let mut fx = Fx::new(cx, s.clone());
@@ -2517,7 +2513,7 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
     let types: Vec<Ty> = f.types.iter().map(|t| cx.close(t, &vec![])).collect();
     match &f.callee {
         Callee::Fn { g } => {
-            let sig = cx.fns.get(g.as_str())?;
+            let sig = cx.signature(g)?;
             let subst = bind(&sig.type_params, &types).ok()?;
             Some(Called {
                 g: Some(g.clone()),
@@ -2546,7 +2542,7 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
                 })
             } else {
                 let (g, types) = member_fn(cx, r#trait, &args, m, types).ok()?;
-                let sig = cx.fns.get(g.as_str())?;
+                let sig = cx.signature(&g)?;
                 let subst = bind(&sig.type_params, &types).ok()?;
                 Some(Called {
                     g: Some(g),
@@ -2569,7 +2565,7 @@ enum Requirement {
 }
 
 fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
-    let sig = cx.fns.get(name)?;
+    let sig = cx.signature(name)?;
     if sig.type_params.is_empty() || sig.intrinsic.is_some() {
         return None;
     }

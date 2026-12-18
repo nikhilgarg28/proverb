@@ -172,6 +172,14 @@ logical results, permission rows (including lifetime operations), calling
 convention and all other signature fields exactly. Changed bodies or new
 proof solutions still take the usual edit path.
 
+Other ordinary signature edits force fresh discovery, sharing analysis and
+linking. Live lowering records the signature positions each instance reads,
+including erased calls and primitives that leave no callee slot. An edit
+can replace that list even if the IR stays identical. Keep a local body
+only when its full instance input, own declaration, signature reads, body
+and forced specialization still agree. These positions never leave the
+session. One-shot lowering skips read recording.
+
 A no-op retains the linked program. In sharing profiles each generic declaration
 records whether it requires specialization or depends on the availability
 of shared callees. A Closed type parameter, a missing body or an unavailable
@@ -180,7 +188,7 @@ declarations' constraints. When an edge changes, walk reverse edges to the
 affected callers. Clear their decisions, then propagate concrete requirements
 and constraints from unaffected callees. A cycle can lose its last reason to
 specialize without revisiting unrelated components. Fully specialized builds skip that analysis. Changing the
-runtime declaration environment, store ancestry, target or profile prevents reuse
+ordered namespace, type environment, store ancestry, target or profile prevents reuse
 of local instances. Within one profile a change in forced specialization
 invalidates only definitions entering or leaving the forced set, including
 dependent callers. If any have live instances, rediscover their imports

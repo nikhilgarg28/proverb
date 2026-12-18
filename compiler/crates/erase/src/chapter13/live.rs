@@ -99,7 +99,7 @@ impl Snapshot {
         // Every root precedes all derived instances. Its first slot by
         // name is fixed by the unchanged batch declaration environment.
         let root = |inst: &Instance| {
-            let sig = cx.fns.get(inst.name.as_str())?;
+            let sig = cx.signature(&inst.name)?;
             if Instance::root(&inst.name, sig)? != *inst {
                 return None;
             }
@@ -121,6 +121,11 @@ impl Snapshot {
                     && slot.entry.body.slots.callees == body.slots.callees
                     && slot.entry.body.slots.types == body.slots.types
                 {
+                    // An erased call can change without changing any IR slot.
+                    Arc::get_mut(&mut slot.entry)
+                        .expect("private lowering")
+                        .body
+                        .reads = body.reads;
                     continue;
                 }
                 let function = slot
@@ -335,12 +340,6 @@ impl LinkSession {
         admission_reused: bool,
         edits: Option<&'s c::check::Changes>,
     ) -> PendingRevision<'s, 'p> {
-        let edits = edits.filter(|delta| {
-            delta
-                .previous_signatures
-                .iter()
-                .all(|(i, old)| same_runtime_signature(old, &checked.program.fns[*i].1))
-        });
         // Checking has advanced. Even dropping the request before erasure
         // must prevent applying the next delta to an older IR snapshot.
         PendingRevision {
@@ -376,7 +375,18 @@ impl<'p> PendingRevision<'_, 'p> {
         } = self;
         let mut last =
             last.filter(|old| old.target == target && old.policy == policy && edits.is_some());
-        if let (Some(old), Some(delta)) = (last.as_mut(), edits)
+        // A changed runtime signature can change roots, sharing constraints
+        // and relocations. Rebuild those globally, retaining only local bodies
+        // whose declaration, signature reads and sharing choice still agree.
+        let signatures: std::collections::HashSet<_> = edits
+            .into_iter()
+            .flat_map(|delta| &delta.previous_signatures)
+            .filter_map(|(i, old)| {
+                (!same_runtime_signature(old, &checked.program.fns[*i].1)).then_some(*i)
+            })
+            .collect();
+        let local = edits.filter(|_| signatures.is_empty());
+        if let (Some(old), Some(delta)) = (last.as_mut(), local)
             && delta.bodies.is_empty()
         {
             let base = Arc::downgrade(&old.ir);
@@ -402,15 +412,16 @@ impl<'p> PendingRevision<'_, 'p> {
 
         let prior = last
             .as_mut()
-            .zip(edits)
+            .zip(local)
             .map(|(old, delta)| (std::mem::take(&mut old.constraints), delta));
-        let (plan, changed) = Erasure::prepare(&checked, target, policy, prior)?;
+        let (mut plan, changed) = Erasure::prepare(&checked, target, policy, prior)?;
+        plan.cx.track_reads = true;
         let cx = &plan.cx;
         // An adapter may become a direct implementation or vice versa.
         // Rediscover the graph in that case, without trying obsolete
         // shared instances. An unreachable change needs no rediscovery.
         let mut patched = false;
-        if let (Some(old), Some(delta)) = (last.as_mut(), edits)
+        if let (Some(old), Some(delta)) = (last.as_mut(), local)
             && !changed.iter().any(|name| old.by_name.contains_key(name))
         {
             let base = Arc::downgrade(&old.ir);
@@ -440,7 +451,19 @@ impl<'p> PendingRevision<'_, 'p> {
         // carry different logical arguments.
         let prior: FxMap<_, _> = last
             .iter()
-            .flat_map(|p| &p.slots)
+            .flat_map(|snapshot| {
+                let signatures = &signatures;
+                snapshot.slots.iter().filter(move |slot| {
+                    if signatures.is_empty() {
+                        return true;
+                    }
+                    let entry = &slot.entry;
+                    let name = entry.input.name.as_str();
+                    !cx.fn_ids.get(name).is_some_and(|i| signatures.contains(i))
+                        && !entry.body.reads.iter().any(|i| signatures.contains(i))
+                        && snapshot.constraints.contains(name) == cx.constraints.contains(name)
+                })
+            })
             .map(|slot| (&slot.entry.input.key, &slot.entry))
             .collect();
         let mut slots = vec![];

@@ -476,7 +476,25 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         erase_with(redirected.checked(), target, AlwaysShare, 1).unwrap()
     );
 
-    let redirected_base = Arc::downgrade(redirected.ir());
+    let redirected_ir = redirected.ir().clone();
+    // After retargeting, only alternate's ABI is a dependency of main.
+    // The unchanged generic and its adapter survive both edits and reverts.
+    for (name, work) in [("leaf", 1), ("alternate", 2)] {
+        for c_abi in [true, false] {
+            p.fns.iter_mut().find(|(n, _)| n == name).unwrap().1.c_abi = c_abi;
+            let abi = session.update(&mut st, &p, target, AlwaysShare, 3).unwrap();
+            assert_eq!(abi.lowered_instances, work, "{name} c_abi={c_abi}");
+            assert!(abi.retained_instances >= 2);
+            assert_eq!(abi.linked_instances, abi.ir().functions.len());
+            assert_eq!(
+                **abi.ir(),
+                erase_with(abi.checked(), target, AlwaysShare, 1).unwrap()
+            );
+        }
+    }
+    let restored = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
+    assert_eq!(restored.ir(), &redirected_ir);
+    let redirected_base = Arc::downgrade(restored.ir());
     // Replacing the root call by a generic import changes discovery.
     // Restore the full collector even if the old graph had another caller.
     let alternate = p.bodies.iter().position(|(n, _)| n == "alternate").unwrap();
@@ -519,6 +537,45 @@ impl c::check::Search for NoFacts {
         _: &c::LogicalTy,
     ) -> Option<c::Tm> {
         panic!("unexpected proof search")
+    }
+}
+
+#[test]
+fn live_threshold_crossings_match_clean_erasure() {
+    use proverb_erase::chapter13::{
+        LiveSession, Specialization::Threshold, erase_with, statement_count,
+    };
+    use proverb_target::Target;
+
+    let mut st = c::new_store();
+    let fixture: Fixture = read(
+        &mut st,
+        &corpus().join("generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json"),
+    );
+    let mut p = fixture.whole(&mut st, c::prelude());
+    let generic = p
+        .bodies
+        .iter()
+        .position(|(name, _)| name == "get_or")
+        .unwrap();
+    let short = p.bodies[generic].1.clone();
+    let policy = Threshold(statement_count(&short));
+    let long = c::Stmt::Var {
+        x: "scratch".into(),
+        ty: c::Ty::Bool,
+        rest: Box::new(short.clone()),
+    };
+    let target = Target::LITTLE_64;
+    let mut session = LiveSession::default();
+    for (body, shared) in [(&short, false), (&long, true), (&short, false)] {
+        p.bodies[generic].1 = body.clone();
+        let live = session.update(&mut st, &p, target, policy, 3).unwrap();
+        let clean = erase_with(live.checked(), target, policy, 1).unwrap();
+        assert_eq!(
+            clean.functions.iter().any(|f| f.name == "get_or<shared>"),
+            shared
+        );
+        assert_eq!(**live.ir(), clean);
     }
 }
 

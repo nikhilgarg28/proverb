@@ -113,7 +113,7 @@ impl<'p> Erasure<'p> {
     }
 
     pub fn root(&self, name: &str) -> Option<Request<'_, 'p>> {
-        let sig = self.cx.fns.get(name)?;
+        let sig = self.cx.signature(name)?;
         Some(Request {
             plan: self,
             instance: Instance::root(name, sig)?,
