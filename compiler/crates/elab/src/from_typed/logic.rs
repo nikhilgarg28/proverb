@@ -2132,6 +2132,14 @@ impl Types<'_> {
     /// bound `a: tr<.., N = U>` in scope fixes it (`core.ty.assoc`), else
     /// the variable Core gives the bound `a: tr` for it.
     fn assoc_term(&self, node: t::NodeId, a: &str, tr: &str, n: &str) -> R<c::TmTree> {
+        // a logical parameter is its own snapshot (`types.logical.snapshot`)
+        if n == super::RECEIVER_SNAPSHOT
+            && self.scope_params().iter().any(|q| q.name == a && q.logical)
+        {
+            return Ok(c::TmTree::Var {
+                x: self.model_var(a),
+            });
+        }
         let fixed = self
             .scope_params()
             .iter()
@@ -3451,6 +3459,9 @@ impl Types<'_> {
     /// parameter itself.
     pub(super) fn snapshot_type(&self, node: t::NodeId, ty: t::TyId) -> R<c::TmTree> {
         match self.d.ty(ty) {
+            // a logical type is its own snapshot (`types.logical.snapshot`)
+            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop => self.logical_type(node, ty),
+            t::Ty::Adt { .. } if self.env.logical(self.d, ty) => self.logical_type(node, ty),
             t::Ty::Int(i) => {
                 let (width, signed) = self.int(*i);
                 Ok(t_::int_ty(width, signed))
@@ -4849,6 +4860,12 @@ impl Types<'_> {
                     // image, and the fn takes no binder for it.
                     if let Some((_, u)) = b.bindings.iter().find(|(m, _)| m == n) {
                         args.push(self.image(node, *u)?);
+                        continue;
+                    }
+                    // nor for a logical parameter's snapshot type, which is
+                    // the parameter (`types.logical.snapshot`)
+                    if n == super::RECEIVER_SNAPSHOT && q.logical {
+                        args.push(c::TmTree::Var { x: q.name.clone() });
                         continue;
                     }
                     let x = k::assoc_name(&q.name, tr, n);
