@@ -488,7 +488,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
         lts (Us.filter fun U => U.isLogical) →
       RValOk S (.variant ty v os lts) ty (K.variant ty v (mergePayload Us ts lts)) S1
   | tuple {S S1 os Ts ts} :
-      OperandsOk K D S os Ts ts S1 → RValOk S (.tuple os) (.tuple Ts) (K.tuple (.tuple Ts) ts) S1
+      OperandsOk K D S os Ts ts S1 → RValOk S (.tuple os none []) (.tuple Ts) (K.tuple (.tuple Ts) ts) S1
   | array {S S1 U os Ts ts} :
       OperandsOk K D S os Ts ts S1 → (∀ T ∈ Ts, K.convTy S.logic [] T U) →
       RValOk S (.array U os) (.array U (.lit os.length)) (K.array U ts) S1
@@ -631,7 +631,7 @@ inductive ErasedRVal : RVal Tm LT → Prop
       ErasedRVal (.call f args largs xs us)
   | struct {T fs ts} : (∀ e ∈ fs, e.2.noStatic = true) → ErasedRVal (.struct T fs ts)
   | variant {T v os ts} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.variant T v os ts)
-  | tuple {os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.tuple os)
+  | tuple {os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.tuple os none [])
   | array {T os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.array T os)
   | repeated {o n} : o.noStatic = true → ErasedRVal (.repeated o n)
   | len {p} : p.noStatic = true → ErasedRVal (.len p)

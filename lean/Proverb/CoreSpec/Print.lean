@@ -236,7 +236,7 @@ def rval : RVal KTm KTy → String
         | _ => " " ++ commas rt ++ "; " ++ commas lt) ++ " }"
   | .variant t v fs ls => ty t ++ "::" ++ v ++ groups (fs.map operand) (ls.map term)
   | .tuple [o] => "(" ++ operand o ++ ",)"
-  | .tuple os => "(" ++ commas (os.map operand) ++ ")"
+  | .tuple os .. => "(" ++ commas (os.map operand) ++ ")"
   | .array t os => "array<" ++ ty t ++ ">[" ++ commas (os.map operand) ++ "]"
   | .repeated o n => "[" ++ operand o ++ "; " ++ toString n ++ "]"
   | .len p => "len(&" ++ place p ++ ")"

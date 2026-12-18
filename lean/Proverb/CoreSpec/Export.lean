@@ -82,7 +82,32 @@ instance {Tm : Type} [FromJson Tm] : FromJson (Listed Tm) where
     | _ => throw "a listed place is not a pair or a triple"
 
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
-  Target, RVal, Stmt, NeedsParam, TyParam, Result
+  Target, RVal
+
+/-- A tuple with no type and no logical components (not a dependent tuple,
+RFC 0081) is written without those fields, so other programs keep their
+form. -/
+instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (RVal Tm L) where
+  toJson r := match r, instToJsonRVal.toJson r with
+    | .tuple _ ty logical, .obj kvs => match kvs.get? "tuple" with
+      | some (.obj fs) =>
+        let fs := if ty.isNone then fs.erase "ty" else fs
+        let fs := if logical.isEmpty then fs.erase "logical" else fs
+        .obj (kvs.insert "tuple" (.obj fs))
+      | _ => .obj kvs
+    | _, j => j
+
+instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (RVal Tm L) where
+  fromJson? j := match j with
+    | .obj kvs => match kvs.get? "tuple" with
+      | some (.obj fs) =>
+        let fs := if fs.contains "ty" then fs else fs.insert "ty" .null
+        let fs := if fs.contains "logical" then fs else fs.insert "logical" (.arr #[])
+        instFromJsonRVal.fromJson? (.obj (kvs.insert "tuple" (.obj fs)))
+      | _ => instFromJsonRVal.fromJson? j
+    | _ => instFromJsonRVal.fromJson? j
+
+deriving instance ToJson, FromJson for Stmt, NeedsParam, TyParam, Result
 
 /-- A type parameter not bounded `Phantom` is written without the field,
 so programs that do not use Phantom keep their form. -/
