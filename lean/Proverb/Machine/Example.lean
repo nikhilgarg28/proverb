@@ -64,7 +64,12 @@ def EVs : Values where
     | .holder i s _ => .grant i s
   decode := EV.decode
   copyable g := g = .none
+  plain t := match t with
+    | .byte => some .none
+    | .holder => none
+  plain_copyable t g h := by cases t <;> simp_all
   align_pos _ := by decide
+  align_dvd_size _ := by decide
   encode_len v t h := by cases v <;> cases t <;> simp_all
   roundtrip v t h := by cases v <;> cases t <;> simp_all [EV.decode]
   decode_ty t bs g v h := by

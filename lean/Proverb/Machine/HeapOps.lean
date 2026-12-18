@@ -72,7 +72,7 @@ theorem read_write {b b2 : Block Vs} {off : Nat} {bs : List AByte}
 theorem observe_store {b b2 : Block Vs} {t : Vs.Ty} {a : Loc} {v : Vs.V}
     (hf : fits b t a.addr.off) (ht : Vs.hasTy v t)
     (hby : b2.bytes = b.write a.addr.off (Vs.encode v))
-    (hrc : b2.recs = ⟨a.addr.off, a.cell, t, Vs.ghost v⟩ :: b.recs)
+    {L : List (Rec Vs)} (hrc : b2.recs = ⟨a.addr.off, a.cell, t, Vs.ghost v⟩ :: L)
     (hs : b2.size = b.size) (hal : b2.align = b.align) :
     b2.observe t a = some v := by
   have hf2 : fits b2 t a.addr.off := by unfold fits at hf ⊢; rw [hs, hal]; exact hf
@@ -245,7 +245,14 @@ noncomputable def grantPlaceMut (P : HeapParams Vs R) (t : Vs.Ty) (a : Loc) :
     | some x =>
       obtain ⟨a0, a1, b, hv, hf, hok⟩ := cell_at hb
       obtain ⟨hl, tg⟩ := view_some hv
-      refine ⟨⟨b, hv⟩, ⟨x, by unfold observe; rw [hl]; exact hok⟩, fun old m2 r => ?_⟩
+      -- every record of a Heap block is at the cell's location, so the
+      -- store hits no other
+      have hroom : room (S := heapSetting P) m t a := by
+        intro b' hb' r hr _ hi
+        rw [hl] at hb'; cases hb'
+        obtain ⟨r0, r1⟩ := hb.2.1 _ b hv r hr
+        simp [Block.isAt, r0, r1, a0, a1] at hi
+      refine ⟨⟨b, hv⟩, ⟨x, by unfold observe; rw [hl]; exact hok⟩, hroom, fun old m2 r => ?_⟩
       obtain ⟨m1, s1, s2⟩ := r
       cases s1 with
       | take _ _ _ b' hl' _ =>
@@ -266,7 +273,7 @@ noncomputable def grantPlaceMut (P : HeapParams Vs R) (t : Vs.Ty) (a : Loc) :
           · intro r hr
             rcases List.mem_cons.mp hr with e | e
             · subst e; exact ⟨a0, a1⟩
-            · exact recs_unrec hb hv _ _ r e
+            · exact recs_unrec hb hv _ _ r (List.mem_filter.mp e).1
           · exact observe_store hf1 ht rfl rfl rfl rfl
   set_ready _ _ := rfl
   set_value _ _ := rfl
@@ -282,7 +289,15 @@ theorem init_triple (P : HeapParams Vs R) (t : Vs.Ty) (a : Loc) (v : Vs.V)
   intro m rest hm hb
   obtain ⟨a0, a1, b, hv, hf, hok⟩ := cell_at hb
   obtain ⟨hl, tg⟩ := view_some hv
-  refine ⟨fun hfault => hfault ⟨_, _, Step.store m t a v b ht hl (fits_at a0 hf) hok⟩,
+  -- the cell is empty and every record of a Heap block is at its location,
+  -- so the store hits nothing
+  have hcl : b.clearable a (Vs.size t) 1 := by
+    intro r hr _
+    exfalso
+    obtain ⟨r0, r1⟩ := hb.2.1 _ b hv r hr
+    have := List.find?_eq_none.mp hok r hr
+    simp [Block.isAt, r0, r1, a0, a1] at this
+  refine ⟨fun hfault => hfault ⟨_, _, Step.store m t a v b ht hl (fits_at a0 hf) hcl⟩,
     fun r m' s => ?_⟩
   cases s with
   | store _ _ _ b' _ hl' hf' _ =>
@@ -300,7 +315,7 @@ theorem init_triple (P : HeapParams Vs R) (t : Vs.Ty) (a : Loc) (v : Vs.V)
     intro r hr
     rcases List.mem_cons.mp hr with e | e
     · subst e; exact ⟨a0, a1⟩
-    · exact hb.2.1 _ b hv r e
+    · exact hb.2.1 _ b hv r (List.mem_filter.mp e).1
 
 /-- `take`: moving the value out of a whole cell, which is left empty. -/
 theorem take_triple (P : HeapParams Vs R) (t : Vs.Ty) (a : Loc) (x : Vs.V) :

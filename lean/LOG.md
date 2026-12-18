@@ -1663,3 +1663,25 @@ environment's births and retires. It knows no types, ghost data or Corps.
 Corp and its ghost record, and the typed operations. `Step.lowers` proves
 that every typed step is a layer-0 step on the memory with tags and ghost
 records forgotten. The Corp, Place and Heap theorems keep their statements.
+
+## 2026-12-18: bulk operations in typed memory (Codex's review of the split)
+
+- Typed `copy` and `write_bytes` take `T` and count values (D145); lowering
+  multiplies by `size_of<T>()`, and layer 0 counts bytes. Element `i` of a
+  run at `a` is at `Loc.elem a size i`: offset `a + i * size`, cell
+  `a.cell + i`, so zero-sized elements stay distinct.
+- An empty byte range covers no record (`Block.over` needs `0 < n`); a bulk
+  operation on zero values changes nothing (`Step.copy_zero`,
+  `Step.writeBytes_zero`).
+- A typed `copy` carries each source element's record (copyable only) to
+  the matching destination element, so the copy reads back
+  (`Step.copy_observe`). `write_bytes` gives each element the type's plain
+  ghost part (`Values.plain`) when it has one.
+- Every write (store, copy, write_bytes) replaces the records it hits and
+  faults unless they are copyable (D147). `writes` now also promises room
+  around the cell (`room`); the Heap meets it because every record of a
+  Heap block is at its one cell.
+- `Step.lowers` also ties replies: a load's raw bytes decode to its value
+  with its record, and a birth returns the same block at both layers.
+- `Values` gains `align_dvd_size`; typed bulk operations need their runs
+  aligned for `T`.

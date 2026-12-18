@@ -25,13 +25,19 @@ def reads (S : Setting) (c : Nat) (t : S.Vs.Ty) (x : S.F.S c) (a : Loc) (v : S.V
 def Replace (m : Mem S.Vs) (t : S.Vs.Ty) (a : Loc) (v old : S.Vs.V) (m2 : Mem S.Vs) : Prop :=
   ∃ m1, Step m (.take t a) (.val old) m1 ∧ Step m1 (.store t a v) .unit m2
 
+/-- Room to store a `t` at `a` once its value is taken out: every other
+    record the store would hit is copyable (D147). -/
+def room (m : Mem S.Vs) (t : S.Vs.Ty) (a : Loc) : Prop :=
+  ∀ b, m.live a.addr.blk = some b → ∀ r ∈ b.recs, Block.hit a (S.Vs.size t) 1 r = true →
+    Block.isAt a.addr.off a.cell r = false → S.Vs.copyable r.g
+
 /-- `writes<C, T>(x, a, v, y)`: in every memory the books accept with `x`,
-    the cell holds a value, and replacing it by `v` leaves memory the
-    books accept with `y` and the same rest. -/
+    the cell holds a value with room around it, and replacing it by `v`
+    leaves memory the books accept with `y` and the same rest. -/
 def writes (S : Setting) (c : Nat) (t : S.Vs.Ty) (x : S.F.S c) (a : Loc) (v : S.Vs.V)
     (y : S.F.S c) : Prop :=
   ∀ m rest, m.wf → (S.C c).books (m.view c) (join x rest) →
-    inCorp m c a ∧ (∃ old, observe m t a = some old) ∧
+    inCorp m c a ∧ (∃ old, observe m t a = some old) ∧ room m t a ∧
     ∀ old m2, Replace m t a v old m2 → (S.C c).books (m2.view c) (join y rest)
 
 /-! ### Facts about `replace` -/
@@ -60,7 +66,8 @@ theorem observe_fits {b : Block S.Vs} {t : S.Vs.Ty} {a : Loc} {v : S.Vs.V}
 
 /-- A cell that holds a value can be replaced by any value of its type. -/
 theorem replace_exists {m : Mem S.Vs} {t : S.Vs.Ty} {a : Loc} {v old : S.Vs.V}
-    (h : observe m t a = some old) (ht : S.Vs.hasTy v t) : ∃ m2, Replace m t a v old m2 := by
+    (h : observe m t a = some old) (hroom : room m t a) (ht : S.Vs.hasTy v t) :
+    ∃ m2, Replace m t a v old m2 := by
   obtain ⟨b, hl, ho⟩ := observe_live h
   let b1 : Block S.Vs := { b with recs := b.unrec a.addr.off a.cell }
   have hl1 : (m.set a.addr.blk b1).live a.addr.blk = some b1 := by
@@ -68,7 +75,11 @@ theorem replace_exists {m : Mem S.Vs} {t : S.Vs.Ty} {a : Loc} {v old : S.Vs.V}
     simp [Mem.live, Mem.set_blocks, b1, lv]
   have hf0 : fits b t a.addr.off := observe_fits ho
   have hf : fits b1 t a.addr.off := hf0
-  exact ⟨_, _, Step.take m t a old b hl ho, Step.store _ t a v b1 ht hl1 hf (find_unrec b _ _)⟩
+  have hcl : b1.clearable a (S.Vs.size t) 1 := by
+    intro r hr hh
+    have hr' := List.mem_filter.mp hr
+    exact hroom b hl r hr'.1 hh (by simpa using hr'.2)
+  exact ⟨_, _, Step.take m t a old b hl ho, Step.store _ t a v b1 ht hl1 hf hcl⟩
 
 /-- The value a `take` returns is the one `observe` sees. -/
 theorem take_val {m m1 : Mem S.Vs} {t : S.Vs.Ty} {a : Loc} {old v : S.Vs.V}
@@ -135,15 +146,15 @@ theorem replace_step {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : L
     {v : S.Vs.V} {X X' o : Holding S.F} (W : writes S c t (X c) a v (X' c))
     (same : ∀ d, d ≠ c → X' d = X d) (ht : S.Vs.hasTy v t)
     (ho : w.own = join X (join (S.gst (S.Vs.ghost v)) o)) :
-    (∃ old m2, Replace w.mem t a v old m2) ∧
+    room w.mem t a ∧
     ∀ old m2, Replace w.mem t a v old m2 →
       Inv S ⟨m2, join X' (join (S.gst (S.Vs.ghost old)) o)⟩ := by
   obtain ⟨hm, hb⟩ := hw
   have hc := hb c
   simp only [ho, Holding.join_apply] at hc
   rw [assoc] at hc
-  obtain ⟨inc, ⟨old0, hold⟩, ok⟩ := W w.mem _ hm hc
-  refine ⟨⟨old0, replace_exists hold ht⟩, fun old m2 r => ?_⟩
+  obtain ⟨inc, _, hroom, ok⟩ := W w.mem _ hm hc
+  refine ⟨hroom, fun old m2 r => ?_⟩
   have wf2 : m2.wf := by
     obtain ⟨m1, s1, s2⟩ := r; exact s2.wf (s1.wf hm)
   refine ⟨wf2, fun d => ?_⟩
@@ -224,8 +235,8 @@ theorem via_write {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : Loc}
   have same : ∀ d, d ≠ c → I.stakes (I.set s v) d = I.stakes s d :=
     I.frame_keeps _ _ (I.set_frame s v)
   have rd := via_read hw I.toPlaceImpl hr (o := join (S.gst (S.Vs.ghost v)) o) ho
-  obtain ⟨ex, ok⟩ := replace_step hw (I.store_ok s v hr ht) same ht ho
-  refine ⟨replace_exists rd ht, fun old m2 r => ⟨?_, ok old m2 r⟩,
+  obtain ⟨hroom, ok⟩ := replace_step hw (I.store_ok s v hr ht) same ht ho
+  refine ⟨replace_exists rd hroom ht, fun old m2 r => ⟨?_, ok old m2 r⟩,
     I.set_ready s v, I.set_value s v, same⟩
   obtain ⟨m1, s1, _⟩ := r
   exact take_val s1 rd
