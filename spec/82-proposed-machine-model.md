@@ -63,8 +63,10 @@ replacing the value at `a` by `v` turns every such memory into one that
 holdings go to the writer. Both are stated with the logical `observe`,
 which reads a value's bytes and ghost record without moving or copying
 anything, and the derived `replace`, a take followed by a store. Assigning
-to a place yielded by `via_mut`, or a field of one, replaces the value and
-then drops the old one, as for an array element (`values.element.move`).
+to a place reached through a reference, such as one yielded by `via_mut`,
+or a field of one, replaces the value and then drops the old one, as for an
+array element (`values.element.move`); this order is question Q7 of the
+RFC.
 
 r[place.trait]
 `Place<T, a>` is implemented for a permission that lets its holder read a

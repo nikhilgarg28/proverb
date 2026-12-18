@@ -229,18 +229,22 @@ a borrow through `via` does. `replace` is derived: it is `take` followed by
 it needs: the load of the old value is left out when nothing uses its
 runtime part (no destructor runs and the old value is not returned), so
 overwriting a `u32` is one store; replacing a `Box` loads the old pointer
-for its destructor; replacing a part that is all erased state needs no
-instruction.
+for its destructor; replacing a part that is all erased state moves no
+data, though its old value's destructor, if it has one, still runs
+(RFC 0080 lets a `Phantom` type implement `Drop`).
 
-**Assignment through a place in memory.** `e1 = e2` where `e1` is a place
-yielded by `via_mut`, or a field of one, is a `replace` of that place
-followed by dropping the old value: the new value is installed first, then
-the old one's destructor runs. This is the order `values.element.move`
-already gives an array element, and for the same reason: the place never
-lacks a value, so the Corp's books hold, with the new value, while the
-destructor runs arbitrary code. It differs from `values.open.assign`, which
-drops first, because that rule is for a local's fields, which the checker
-tracks as open; a place in memory is never open. If the old value is
+**Assignment through a borrowed place.** A function that receives `x:
+&mut Container` cannot tell whether `x` points into a local or into a heap
+cell through `via_mut`, so the order of assignment must follow the
+reference, not the memory. Proposed (question Q7): `e1 = e2` where `e1` is
+reached through a reference (`*r`, `r.f`, a place yielded by `via_mut`, or
+a field of one) installs the new value first and then drops the old one,
+as `values.element.move` already does for array elements; for memory this
+is a `replace` followed by the drop, so the Corp's books hold, with the new
+value, while the destructor runs arbitrary code. Assignment to a field of
+an owned local keeps chapter 14's order (drop, then store), since the
+checker tracks such a local as open (`values.open.assign`). Chapter 14's
+row for `p = e` gains the borrowed case beside its element case. If the old value is
 linear, the assignment is an error, as for a field or an element.
 `replace(&mut place, new)` returns the old value instead of dropping it.
 
@@ -621,3 +625,7 @@ The decision issue lists them with recommendations:
   be linear. Blocks 1c.
 - **Q6.** Whether the root permission `Heap` and the Heap Corp are one type
   (as above). Blocks 1f.
+- **Q7.** The order of assignment through a reference: replace then drop
+  for every borrowed place (as above), the same for every assignment, or
+  drop then store everywhere with books that tolerate an empty cell during
+  the destructor. Blocks 1b and 1f.

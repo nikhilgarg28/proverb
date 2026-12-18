@@ -54,6 +54,14 @@ Order: up to Heap first, then transmute, then threads.
   the root already means "may obtain a block from the system allocator".
   Alternative: keep the root and name the Corp differently. Blocks step 1f.
 
+- **Q7. Order of assignment through a reference.** Recommended: `*r = e`
+  and `r.f = e` through any `&mut` install `e`, then drop the old value (as
+  for array elements), so a Corp's books hold while the destructor runs;
+  owned locals keep chapter 14's drop-then-store. Alternatives: one order,
+  replace-then-drop, for every assignment; or drop-then-store everywhere,
+  with books that allow an empty cell during the destructor. Raised by
+  Codex's sixth review. Blocks steps 1b and 1f.
+
 ## Log
 
 ### 2026-12-18, project thread "Brainstorm storage protocols for the resource algebra"
