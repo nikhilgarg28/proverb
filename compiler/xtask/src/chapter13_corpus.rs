@@ -144,6 +144,47 @@ impl Model {
     }
 }
 
+/// Check every rejected program of `corpus` with the compiler's checker,
+/// which must reject it with the model's error. Returns how many were
+/// checked, and a line for each disagreement.
+pub fn check_rejects(corpus: &Path) -> Result<(usize, Vec<String>), String> {
+    use proverb_core::chapter13::{Fixture, Program, check, terms};
+    use proverb_store::terms::Store;
+    use std::sync::Arc;
+
+    let read =
+        |path: &Path| fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
+    let mut base = Store::new();
+    let prelude = read(&corpus.join("prelude.json"))?;
+    let mut prelude: Program = terms::with_store(&mut base, || from_json(&prelude))
+        .map_err(|e| format!("prelude.json: {e}"))?;
+    prelude.freeze();
+    let base = Arc::new(base);
+    let mut paths = fs::read_dir(corpus)
+        .and_then(|dir| {
+            dir.map(|entry| entry.map(|e| e.path()))
+                .collect::<std::io::Result<Vec<_>>>()
+        })
+        .map_err(|e| format!("{}: {e}", corpus.display()))?;
+    paths.retain(|p| p.to_string_lossy().ends_with(".reject.json"));
+    paths.sort();
+    let mut disagreements = vec![];
+    for path in &paths {
+        let mut st = Store::over_sealed(base.clone());
+        let text = read(path)?;
+        let f: Fixture = terms::with_store(&mut st, || from_json(&text))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let name = f.name.clone();
+        let want = f.error.clone();
+        let program = f.whole(&mut st, &prelude);
+        let got = check::check_program(&mut st, &program).err();
+        if want.is_none() || got != want {
+            disagreements.push(format!("{name}: model {want:?}, compiler {got:?}"));
+        }
+    }
+    Ok((paths.len(), disagreements))
+}
+
 /// Parse JSON with no nesting limit: a program's statements nest, one
 /// inside the next, as deep as the program is long.
 fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
