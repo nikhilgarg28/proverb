@@ -176,7 +176,15 @@ already makes).
 ### Values in memory (`mach.value`)
 
 A load or a store moves a whole `T`. Layout is opaque: `size_of<T>()` and
-`align_of<T>()` are constants, and the compiler generates `encode` and
+`align_of<T>()` are constants (Core intrinsics returning `usize`). In
+proofs they are `Layout.size` and `Layout.align` of `T`'s snapshot type,
+prelude definitions over an opaque `Layout.of A`, a pair `(k, m)`, that
+unfold to `m * 2^k` and `2^k`: the alignment is a power of two and divides
+the size by construction, and nothing else is known (D167). The query is
+keyed by the snapshot type, so runtime types with the same snapshot type
+must have the same layout (`usize` and `u64` on a 64-bit target do); the
+Lean model and the differential runs check the query against the
+machine's layout. The compiler generates `encode` and
 `decode` for every type. Bytes hold only a value's runtime part. Its
 logical part, `ghost(v)`, has no bytes: the tags of its unions
 (`types.union`), its logical and proof fields, and its `Phantom` parts,
@@ -679,7 +687,7 @@ The decision issue lists them with recommendations:
   claiming stakes it does not own, or whether `Place` should name a field.
   Decided 2026-12-18 (D166): as above.
 - **Q3.** How a program names its allocator (the `Allocator` trait with
-  Heap, or a `#[global_allocator]`-style item). Blocks 1e.
+  Heap, or a `#[global_allocator]`-style item). Decided 2026-12-18 (D168): both, the trait and a global item.
 - **Q4.** The range permission `Vec` needs (a `Grant` over `n` cells, with
   `Seq` state). Blocks 1h.
 - **Q5.** Whether a Corp's Shares are RFC 0080's `Share` at a reserved
@@ -687,6 +695,6 @@ The decision issue lists them with recommendations:
   stake (as above), or a separate sealed type of `foundation`, which could
   be linear. Decided 2026-12-18 (D164): as above.
 - **Q6.** Whether the root permission `Heap` and the Heap Corp are one type
-  (as above). Blocks 1f.
+  (as above). Decided 2026-12-18 (D169): one type.
 - **Q7.** Decided 2026-12-18: every assignment installs the new value,
   then drops the old one (`mach.assign`).
