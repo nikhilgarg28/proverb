@@ -442,7 +442,8 @@ fn reviewed_extern_type_examples_fail_for_one_reason() {
 
 #[test]
 fn permissions_remain_non_copyable() {
-    let source = "perm Deed; #[derive(Copy)] struct Bad { deed: Deed }";
+    let source = "#[derive(Phantom)] struct Deed { _seal: () }
+                  #[derive(Copy)] struct Bad { deed: Deed }";
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = check(&resolved, 1);
@@ -767,7 +768,7 @@ fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
          trait Value { type T; fn value(&self) -> u32; }
          impl Value for Pair { type T = u32; fn value(&self) -> u32 { self.first } }
          prop Fact(n: Nat);
-         perm Token(n: Nat);
+         #[derive(Phantom)] struct Token<n: Nat> { _seal: () }
          fn first() -> u32 { 1u32 }
          fn last() -> u32 { 2u32 }",
     );
