@@ -12,7 +12,7 @@
 
 <script defer src="../../assets/site.js"></script>
 </head>
-<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<body data-root="../../" data-page="article" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
 <symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
@@ -31,7 +31,7 @@
 <button class="hamb" aria-label="Menu and search">☰</button>
 </nav></header>
 <main class="lesson">
-<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/std-library-gaps.md">View source ↗</a></div>
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/std-library-gaps.md">View source ↗</a></div>
 <h1>What the standard library cannot be written without</h1>
 <article><ul>
 <li><strong>Kind:</strong> decision</li>
@@ -57,7 +57,7 @@ RFC 0003 F3/F7/F8; do not decide them again here. That RFC is still draft.</li>
 <li><strong><code>%</code> on <code>Int</code> in the logic.</strong> The signed wrapping methods are stated
 as <code>(x + pow2(W - 1)) % pow2(W) - pow2(W - 1)</code>, which is two's
 complement only if <code>%</code> is Euclidean: never negative for a positive
-divisor. <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md#t15-signed-division-and-remainder-in-code-and-logic">T15</a>
+divisor. <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/type-checking-choices.md#t15-signed-division-and-remainder-in-code-and-logic">T15</a>
 now accepts truncating <code>/</code> and <code>%</code> in both runtime and logical code.
 The wrapping contracts must use an explicit named Euclidean remainder
 instead. The convention is settled; library and proof reconciliation
@@ -65,7 +65,7 @@ remain pending.</li>
 <li><strong>The width of <code>usize</code> and <code>isize</code> in contracts.</strong> The generated files
 take 64 bits, as type checking does for literals. On a 32-bit target
 the contracts would be false. The width choice is now accepted in
-<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md#t12-target-widths-for-usize-and-isize">T12</a>:
+<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/type-checking-choices.md#t12-target-widths-for-usize-and-isize">T12</a>:
 use the compilation target's pointer width. Reconciliation remains
 pending. T12a accepts selected-target proof checking, and T12b requires
 concrete-width lowering and emission for that target.</li>
@@ -75,15 +75,15 @@ operation four non-aborting forms, shifts included, and a shift has no
 obvious bound to saturate to); the bit methods, over which logic
 functions; the byte conversions for widths other than <code>u32</code>'s example;
 <code>PartialOrd::partial_cmp</code>; and the order <code>Ord::cmp</code> agrees with, which
-needs <code>TotalOrder</code>'s <code>le</code>. <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md#t17-whether-to-provide-saturating-shift-methods">T17</a>
+needs <code>TotalOrder</code>'s <code>le</code>. <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/type-checking-choices.md#t17-whether-to-provide-saturating-shift-methods">T17</a>
 now accepts omission of the saturating shift pair; removal remains for
-reconciliation. <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md#t18-results-and-flags-of-the-retained-shift-methods">T18</a>
+reconciliation. <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/type-checking-choices.md#t18-results-and-flags-of-the-retained-shift-methods">T18</a>
 accepts count-only checked/overflowing shifts, wrapping counts and the
 signed bit contracts, preserving <code>ops.int.bits</code> sign extension.
-<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md#t19-zero-inputs-to-leading_zeros-and-trailing_zeros">T19</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/type-checking-choices.md#t19-zero-inputs-to-leading_zeros-and-trailing_zeros">T19</a>
 accepts both leading/trailing zero counts on zero, returning the width.
 Their logical definitions and implementations remain to be reconciled.
-<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md#t21-rotation-counts-at-or-beyond-the-integer-width">T21</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/type-checking-choices.md#t21-rotation-counts-at-or-beyond-the-integer-width">T21</a>
 accepts every <code>u32</code> rotation count modulo the integer width. These
 numeric decisions are complete; their contracts and pipeline coverage
 continue in <a href="../../issues/type-checking-reconciliation/index.html">type-checking-reconciliation</a>.
@@ -97,7 +97,7 @@ pair of types; neither exists. RFC 0003 owns the assurance-based
 <code>narrow</code> method and <code>as</code> policy. Pair coverage and the contracts of
 <code>try_from</code>/<code>truncate</code> still need reconciliation without introducing a
 competing conversion/assurance trait.
-<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/type-checking-choices.md#t20-signed-sources-and-wider-destinations-in-truncate">T20</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/type-checking-choices.md#t20-signed-sources-and-wider-destinations-in-truncate">T20</a>
 now accepts <code>truncate</code> as the source mathematical value modulo the
 destination width, with the destination signedness interpretation.
 Reconcile the signed contracts and pair declarations accordingly.</li>
@@ -193,8 +193,8 @@ This completes the library definition in item 6.</p>
 </article>
 </main>
 <footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
-<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
-<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
 <dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
 <div id="toast" role="status"></div>
 </body></html>

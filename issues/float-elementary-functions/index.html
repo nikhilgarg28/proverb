@@ -1,0 +1,77 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Correctly rounded elementary functions in std · Proverb</title>
+<meta name="description" content="Correctly rounded elementary functions in std · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/float-elementary-functions.md">View source ↗</a></div>
+<h1>Correctly rounded elementary functions in std</h1>
+<article><ul>
+<li><strong>Kind:</strong> design</li>
+<li><strong>Status:</strong> later</li>
+<li><strong>Blocks:</strong> <code>sin</code>, <code>cos</code>, <code>tan</code>, <code>exp</code>, <code>exp2</code>, <code>ln</code>, <code>log2</code>, <code>log10</code>, <code>powf</code>, <code>cbrt</code>, <code>hypot</code> and kin on <code>f32</code> and <code>f64</code></li>
+<li><strong>Rules:</strong> <code>types.primitive</code></li>
+</ul>
+<h2>Scope</h2>
+<p>Decision F10 of <a href="../../issues/floats/index.html">floats</a> (owner, 2026-12-12): std does not
+call the C math library, whose results differ by platform. Elementary
+functions come only as correctly rounded implementations written in
+Proverb, proved against the <code>Ieee</code> model, so each is exact and the same on
+every target and in constants.</p>
+<p>Questions for the RFC that adds them:</p>
+<ol>
+<li><strong>Logical definition of the exact value.</strong> The logic has no reals. A
+correctly rounded <code>exp(x)</code> needs a statement of &quot;the float nearest
+e^x&quot;. Options: rational interval bounds computed by series in the
+logic (the function's value is the unique float whose rounding interval
+contains e^x, shown by computable bounds), or a real-number theory in
+the logic.</li>
+<li><strong>Algorithms.</strong> CORE-MATH (correctly rounded, open source) gives
+algorithms with proven error bounds for binary32 and binary64; port and
+prove, or derive our own.</li>
+<li><strong>Proof cost and compile time.</strong> The proofs are std's, checked once at
+compiler build; users pay nothing.</li>
+<li><strong>Performance.</strong> CORE-MATH reports speeds comparable to glibc for
+many functions; to be measured on our backends before committing.</li>
+<li><strong>Order.</strong> Likely <code>sqrt</code>-adjacent first (<code>cbrt</code>, <code>hypot</code>), then <code>exp</code>,
+<code>ln</code>, <code>sin</code>/<code>cos</code>, then <code>powf</code>.</li>
+</ol>
+<h2>Log</h2>
+<h3>2026-12-12, RFC 0060</h3>
+<p>The owner chose F10 (b): only correctly rounded Proverb code, no C math
+library, not even as an interim with opaque results.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

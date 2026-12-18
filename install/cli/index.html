@@ -12,7 +12,7 @@
 
 <script defer src="../../assets/site.js"></script>
 </head>
-<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<body data-root="../../" data-page="article" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
 <symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
@@ -31,7 +31,7 @@
 <button class="hamb" aria-label="Menu and search">☰</button>
 </nav></header>
 <main class="lesson">
-<div class="spread"><a href="../../reference/index.html">Reference</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/compiler/crates/driver/README.md">View source ↗</a></div>
+<div class="spread"><a href="../../reference/index.html">Reference</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/compiler/crates/driver/README.md">View source ↗</a></div>
 <h1>Proverb command</h1>
 <article><p><code>build</code>, <code>check</code> and <code>run</code> search for the nearest <code>Proverb.toml</code> from the
 current directory or the supplied directory. <code>--manifest-path</code> selects a
@@ -285,7 +285,7 @@ cargo build --release -p proverb-driver --features jitter</pre><div class="copyt
 <button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
 </div></div>
 </details>
-<p>The first enables the <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/store/src/lib.rs">shared KV store</a>
+<p>The first enables the <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/jitter/store/src/lib.rs">shared KV store</a>
 without LLVM. The second also includes the <a href="../../reference/jitter/index.html">Jitter runtime</a>
 on Linux x86-64 with LLVM 19. Set <code>PROVERB_KV_DIR</code> to a trusted, private
 directory on a local filesystem to persist intermediate and native artifacts.
@@ -317,7 +317,7 @@ static has one address across readers in a process. The driver validates
 the selected initializers up front. A plain initializer retains the verified
 program and shared layouts. Its first reader triggers the AOT byte writer.
 Tables with function pointers install lazy call gates before prelinking. The image provides the
-three <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/README.md#embedding">memory helpers</a> used for bulk
+three <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/jitter/README.md#embedding">memory helpers</a> used for bulk
 operations. The isolated image also supplies the slot stack and abort
 handler. A target with an external runtime binding or an unsupported
 instruction uses AOT. So does
@@ -328,7 +328,7 @@ hit skips the IR lookup. Checking and batch erasure still precede launch.
 The compiler supplies a pinned revision. Import checks use its declaration
 index. Only first demand constructs the local signature, type and import
 tables and fingerprints them with the instructions, without packing them. Jitter owns publication of the
-<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/compiler/crates/codegen/README.md#packed-ir">packed IR</a> in the shared store. Codegen
+<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/compiler/crates/codegen/README.md#packed-ir">packed IR</a> in the shared store. Codegen
 decodes one record on an IR hit or after a cold compile. A native hit
 skips both packing and decoding. The <code>jitter-unit</code> counters distinguish
 eligible functions from the subset requested, and show the bytes packed
@@ -409,8 +409,8 @@ the same mapping from generated report functions to exported names.</p>
 </article>
 </main>
 <footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
-<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
-<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
 <dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
 <div id="toast" role="status"></div>
 </body></html>

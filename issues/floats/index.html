@@ -1,0 +1,279 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Floating-point numbers, end to end · Proverb</title>
+<meta name="description" content="Floating-point numbers, end to end · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/floats.md">View source ↗</a></div>
+<h1>Floating-point numbers, end to end</h1>
+<article><ul>
+<li><strong>Kind:</strong> decision</li>
+<li><strong>Status:</strong> open</li>
+<li><strong>Blocks:</strong> RFC 0060; every float operation past type checking (elaboration refuses float literals today); proofs about floats; float support in the three backends and the evaluator</li>
+<li><strong>Rules:</strong> <code>types.primitive</code>, <code>logic.eq.equiv</code>, <code>gen.std.logical</code>, <code>ops.split</code>, <code>types.float.opaque</code>, <code>ops.float.bits</code>, <code>ops.int.convert</code>, <code>gen.std</code>, <code>core.syntax.types</code>, <code>core.check.prim</code>, <code>core.check.literal</code></li>
+</ul>
+<h2>Scope</h2>
+<p>The owner asked on 2026-12-11 for floats through the whole language:
+<code>f16</code> and the other widths, the core, proofs, traits, elaboration,
+erasure, the three backends and the evaluator, starting with an RFC.
+<a href="../../rfcs/0060-floats/index.html">RFC 0060</a> proposes it. It must agree with
+RFC 0058's decision C10 (<code>ops.float.exact</code>: exact IEEE 754 <code>+ - * /</code>,
+negation and comparison at run time and in constants; a NaN result in a
+constant is a compile error). It answers
+<a href="../../issues/floating-point-runtime-semantics/index.html">floating-point-runtime-semantics</a>.</p>
+<h2>Decision</h2>
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Question</th>
+  <th>Options</th>
+  <th>Recommended</th>
+  <th>State</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>F1</td>
+  <td>What can a proof know about a float?</td>
+  <td>(a) nothing but bits and snapshot identity, as today (<code>types.float.opaque</code>); (b) its IEEE 754 value: the logic defines every operation exactly and computes it, so a proof reasons about NaN, infinities, zeros and order; (c) a real-number reading of float arithmetic</td>
+  <td>(b): (a) cannot state <code>clamp01</code>'s contract; (c) is unsound (<code>(1e20 + 1.0) - 1e20</code> is <code>0.0</code>)</td>
+  <td>Decided (b), 2026-12-12</td>
+</tr>
+<tr>
+  <td>F2</td>
+  <td>Which NaN does an operation that gives a NaN give at run time?</td>
+  <td>(a) any NaN, chosen per execution; a proof knows only that it is a NaN; (b) Rust's set: a quiet NaN that is the preferred NaN or a propagated input payload, sign arbitrary; (c) one canonical NaN, enforced at run time</td>
+  <td>(a): no run-time cost, true of every target and of constant folding; (b) promises a little more that no proof seems to need; (c) costs a test after every operation</td>
+  <td>Decided (a), 2026-12-12</td>
+</tr>
+<tr>
+  <td>F3</td>
+  <td>Does a float's snapshot keep a NaN's payload?</td>
+  <td>(a) yes: the snapshot is the bits; moves, <code>to_bits</code>, <code>from_bits</code>, negation, <code>abs</code>, <code>copysign</code> are exact on bits; an arithmetic result is <code>encode(value, n)</code> with a fresh NaN <code>n</code> per operation; (b) no: the snapshot is the IEEE value with one NaN, <code>to_bits</code> of a NaN gives an unknown NaN pattern</td>
+  <td>(a): NaN boxing can be proved, and the round trip of <code>ops.float.bits</code> stays true. Its cost is one fresh logical variable per float arithmetic operation in the core</td>
+  <td>Decided (a), 2026-12-12</td>
+</tr>
+<tr>
+  <td>F4</td>
+  <td>Which comparison traits do floats implement?</td>
+  <td>(a) <code>PartialEq</code>, <code>PartialOrd</code> by IEEE; no <code>Eq</code>, <code>Ord</code>, <code>Hash</code>; <code>total_cmp</code>; a std wrapper <code>Total&lt;F&gt;</code> with <code>Eq</code>, <code>Ord</code>, <code>Hash</code>, <code>Structural</code> by IEEE totalOrder; (b) as (a) without the wrapper; (c) floats themselves <code>Eq</code> and <code>Ord</code> by totalOrder, with <code>==</code> still IEEE</td>
+  <td>(a): IEEE <code>==</code> is a partial equivalence, so it fits <code>PartialEq</code>'s law exactly; (c) makes <code>==</code> and <code>Eq</code> disagree</td>
+  <td>Decided (a), 2026-12-12: pure totalOrder (equal = same bits); the order also defined on <code>Ieee</code></td>
+</tr>
+<tr>
+  <td>F5</td>
+  <td>Which float operations are core primitives?</td>
+  <td>(a) the operations IEEE requires correctly rounded and the hardware has: <code>+ - * / %</code>, <code>sqrt</code>, <code>mul_add</code>, negation, comparisons, round to integral, conversions, bits; everything else std over them; (b) only <code>+ - * /</code>, negation, comparisons, conversions, bits; <code>sqrt</code>, <code>mul_add</code>, <code>%</code>, rounding in std code over bits; (c) (a) plus <code>min</code>, <code>max</code>, <code>abs</code>, <code>copysign</code></td>
+  <td>(a): (b) makes <code>sqrt</code> and <code>floor</code> software loops, many times slower than one instruction; <code>abs</code> and <code>copysign</code> are bit masks the backends compile to one instruction anyway</td>
+  <td>Decided (a), 2026-12-12; std offers Rust's full method list over the primitives</td>
+</tr>
+<tr>
+  <td>F6</td>
+  <td>Which widths?</td>
+  <td>(a) <code>f16</code>, <code>f32</code>, <code>f64</code>, <code>f128</code> now; <code>bf16</code> later; (b) those and <code>bf16</code> now; (c) <code>f32</code>, <code>f64</code> now, the rest later</td>
+  <td>(a): one format-generic definition in the logic covers all; backends use software routines where needed. <code>bf16</code> is not an IEEE interchange format and has no C type on most compilers yet</td>
+  <td>Decided (c), 2026-12-12: <code>f32</code> and <code>f64</code> now; <code>f16</code>, <code>f128</code>, <code>bf16</code> in <a href="../../issues/float-extra-widths/index.html">float-extra-widths</a></td>
+</tr>
+<tr>
+  <td>F7</td>
+  <td>What does <code>as</code> do between floats and integers?</td>
+  <td>(a) as for integers, <code>as</code> keeps the value: int to float only when every value is exact (<code>i32 as f64</code>), float to float only widening, float to int proved (not NaN, truncation fits); <code>round_from</code>, <code>try_from</code>, <code>saturating_from</code> for the rest; (b) Rust's <code>as</code>: rounding and saturating, NaN to 0</td>
+  <td>(a): matches <code>ops.int.convert</code>, where <code>as</code> never changes a value silently</td>
+  <td>Decided (a) 2026-12-12; reopened 18:42Z; re-decided 18:53Z: <code>as</code> needs an integral value in range, <code>trunc_from</code> truncates</td>
+</tr>
+<tr>
+  <td>F8</td>
+  <td>What does a decimal literal that is not exact mean?</td>
+  <td>(a) the nearest float, ties to even; an error if it rounds to an infinity or a nonzero literal rounds to zero; (b) an error unless exact (hexadecimal literals for exact values); (c) the nearest float, never an error</td>
+  <td>(a): (b) rejects <code>0.1</code>; (c) lets <code>1e39f32</code> silently mean infinity</td>
+  <td>Decided (a), 2026-12-12</td>
+</tr>
+<tr>
+  <td>F9</td>
+  <td>Rounding modes and the floating-point environment?</td>
+  <td>(a) always round to nearest even; flags, traps and modes cannot be read or set; directed rounding later as explicit library operations; (b) expose the C environment</td>
+  <td>(a): the environment is global hidden state the optimizer and proofs cannot see</td>
+  <td>Decided (a), 2026-12-12</td>
+</tr>
+<tr>
+  <td>F10</td>
+  <td>Elementary functions (<code>sin</code>, <code>exp</code>, <code>ln</code>, <code>powf</code>)?</td>
+  <td>(a) now, from the C math library, with an opaque result (some float; nothing known; not in constants), trusted only to return; (b) later, as correctly rounded implementations in Proverb (CORE-MATH style), with exact models; (c) (a) now, replaced by (b) later</td>
+  <td>(c): users need them now; the trust is narrow; (b) makes them deterministic later without changing signatures</td>
+  <td>Decided (b), 2026-12-12: no C math library; <a href="../../issues/float-elementary-functions/index.html">float-elementary-functions</a></td>
+</tr>
+<tr>
+  <td>F11</td>
+  <td>Where are the IEEE definitions declared?</td>
+  <td>(a) the operations on bits (<code>Float.add_bits</code>, <code>Float.lt_bits</code>, <code>Float.is_nan_bits</code>, ...) in the core's prelude, written in Lean, checked by both kernels; the core states float primitives with them and names no std definition; <code>Ieee</code> and its operations in std, defined over the prelude's through <code>decode</code>/<code>encode</code>, with search facts relating the two; (b) the bit-level operations in std, named by the core through lang items</td>
+  <td>(a): the owner's direction of 2026-12-12 that the core names no std definition (the removal of the core's lookup of std's <code>pow</code>)</td>
+  <td>Decided (a) in discussion, 2026-12-12</td>
+</tr>
+<tr>
+  <td>F12</td>
+  <td>Which float operations may a constant evaluate?</td>
+  <td>(a) RFC 0058's narrow set (<code>+ - * /</code>, negation, comparisons, bits); (b) the whole primitive table of F5, all exact</td>
+  <td>(b): every primitive is deterministic except for NaN bits, which already make a constant an error. Changes one sentence of RFC 0058's <code>const.eval.supplied</code></td>
+  <td>Decided (b), 2026-12-12</td>
+</tr>
+<tr>
+  <td>F13</td>
+  <td>May a float literal be a pattern?</td>
+  <td>(a) no: compare with <code>==</code>; (b) yes, except NaN, matching by <code>==</code></td>
+  <td>(a): <code>-0.0</code> and <code>0.0</code> would match each other's arm, and NaN cannot be matched</td>
+  <td>Decided (a), 2026-12-12</td>
+</tr>
+<tr>
+  <td>F14</td>
+  <td>How is a float operation carried out on a target with no exact instruction for it (<code>%</code> everywhere; <code>mul_add</code> without FMA3; rounding without SSE4.1; every operation on FPU-less targets; i586)?</td>
+  <td>(a) by a routine written in Proverb, in std, proved against the prelude's definition; no C math library or soft-float runtime; (b) by the C math library and <code>compiler-rt</code>/<code>libgcc</code> soft-float, trusted (a TRUST row); (c) (b) now, (a) later</td>
+  <td>(a): keeps F10's &quot;no C math library&quot; true of the backends and adds no trust; the cost is writing and proving a soft-float library</td>
+  <td>Decided (a), 2026-12-12</td>
+</tr>
+<tr>
+  <td>F15</td>
+  <td>What may Proverb code assume about the floating-point environment at a foreign boundary (a C caller that set another rounding mode or flush-to-zero)?</td>
+  <td>(a) a trusted obligation of the boundary: callers and <code>extern</code> callees keep the default environment, as Rust assumes; (b) exported functions save, set and restore it; (c) (a) plus an opt-in attribute for (b)</td>
+  <td>(a): the boundary is already trusted; no per-call cost</td>
+  <td>Decided (b) 18:53Z, refined: check-then-set on every entry from foreign code (exports and callbacks), restore on return; extern callees keep a trusted obligation</td>
+</tr>
+</tbody>
+</table>
+<h2>Log</h2>
+<h3>2026-12-11, RFC 0060</h3>
+<p>The owner asked for floats end to end, starting with an RFC. Survey of
+the branches of the new pipeline: the core has <code>float(w)</code> and the bit
+conversions only; elaboration refuses float literals; the erase IR has the
+type but no operand; no backend has a chapter-13 float path; the
+evaluator is stuck on floats. RFC 0058's C10, decided earlier the same
+day, already fixes exact IEEE semantics for <code>+ - * /</code>, negation and
+comparison and leaves the NaN bits open; F2 and F3 answer that.</p>
+<h3>2026-12-12, owner</h3>
+<p>The owner agreed to the name <code>Ieee</code> with width aliases, generic over the
+format by const parameters (RFC 0058) where available, and asked that it
+follow the convention for logical twins of native types: defined in the
+core's prelude, declared in std with a lang item, checked identical.</p>
+<p>The owner then chose F1 (b), the exact IEEE model, and F3 (a), the
+snapshot is the bits (&quot;yep I like your approach&quot;, 2026-12-12 07:30Z, after
+the snapshot and NaN-variable form was explained). He observed that
+<code>Ieee</code> then needs no special status: it lives in std with a hand-written
+<code>Model</code> impl for each float type. Agreed: the core states float
+primitives through std's bit-level functions by lang item, and neither
+the core nor its prelude mentions <code>Ieee</code> (F11).</p>
+<p>Correction the same night: the coordinator pointed out that the owner had
+just removed the core's lang-item lookup of std's <code>pow</code> (06:30Z), so the
+bit-level operations belong to the core's prelude, with std's <code>Ieee</code>
+defined over them, not the reverse. F11 updated.</p>
+<p>The owner chose F2 (a): an operation that gives a NaN gives any NaN,
+chosen per execution; a proof knows only that it is a NaN (07:44Z).</p>
+<p>The owner chose F4 (a) (08:53Z), after asking why the wrapper is needed
+(f32 cannot be <code>Eq</code>: its one logical <code>==</code> is IEEE equality) and whether
+the order belongs on <code>Ieee</code> (yes, as <code>Ieee::total_le</code>, as well as on
+bits). <code>Total&lt;F&gt;</code> is a runtime type; its <code>cmp</code> runs the bit-flip
+algorithm of Rust's <code>total_cmp</code>, written in Proverb and proved once.</p>
+<p>The owner chose F5 (a) for the core (09:09Z), with std offering a method
+list as full as Rust's, written over the primitives. He asked whether
+methods could stay out of the core as with <code>List</code>; answer: they do, every
+method is std; only the bodies of machine operations are primitives,
+since a bodiless trusted std declaration would add trust per operation.</p>
+<p>The owner chose F6 (c) (09:32Z, &quot;only f16 and f32&quot;, read as <code>f32</code> and
+<code>f64</code>, the two widths the language has): the other widths wait for a
+later RFC, recorded in <a href="../../issues/float-extra-widths/index.html">float-extra-widths</a>. He
+also set a standing requirement: Proverb must run on any hardware Rust
+runs on.</p>
+<p>The owner chose F7 (a) (09:56Z): <code>as</code> keeps the value; lossy
+conversions are named methods.</p>
+<p>The owner chose F8 (a) (10:00Z): a decimal literal means the nearest
+float, ties to even; one that rounds to an infinity, or a nonzero one
+that rounds to zero, is an error; a hexadecimal literal must be exact.</p>
+<p>The owner chose F9 (a) (10:03Z): always round to nearest even; the
+floating-point environment cannot be read or set; directed rounding
+later as explicit library operations.</p>
+<p>The owner chose F10 (b) (10:04Z), against the recommendation: no
+elementary functions from the C math library; std gets them only as
+correctly rounded Proverb code proved against <code>Ieee</code>, recorded in
+<a href="../../issues/float-elementary-functions/index.html">float-elementary-functions</a>.</p>
+<p>The owner chose F12 (b) (16:02Z): constants evaluate every float
+primitive of F5; a NaN result stays a compile error. This changes one
+sentence of RFC 0058's <code>const.eval.supplied</code>.</p>
+<p>The owner chose F13 (a) (16:15Z): a float literal is not a pattern.
+Every decision of this issue is now taken.</p>
+<h3>2026-12-12, fresh review</h3>
+<p>A fresh adversarial review found 29 problems (4 high), none reopening a
+decision: <code>Total</code>'s model had to be a newtype with the totalOrder relation
+(not <code>Nat</code>), the core rule gave negation a fresh NaN, x87 targets were
+handled three different ways, and the backends silently relied on the C
+math library and soft-float runtimes. All fixed in the text except the
+last, which is new decision F14. The review also asked for the owner's
+explicit confirmation of two readings: F6 as <code>f32</code> and <code>f64</code> (he wrote
+&quot;f16 and f32&quot;), and F11 (a) as corrected after his lang-item answer.</p>
+<p>The owner confirmed F6 as <code>f32</code> and <code>f64</code> and chose F14 (a), Proverb
+routines (18:15Z). He agreed that <code>Ieee</code> lives in std and asked whether
+the core needs to know IEEE semantics at all; answered that the core
+needs only the bit-level definitions, as it needs <code>Nat.add</code> for integers
+(F11 (a)), with the alternatives (trusted std intrinsics, or the core
+naming std definitions) explained. F11 awaits his reply.</p>
+<p>The owner confirmed F11 (a) (18:17Z): the core's prelude holds the
+bit-level definitions, std holds <code>Ieee</code>. All decisions F1 to F14 are
+made; the RFC is proposed.</p>
+<p>Owner's review at bf38c890 (18:42Z), request changes. Fixed in text: a
+float named in logic is its model (<code>logic.capture</code>), so bare <code>a === b</code>
+compares models (two NaNs equal); bits are <code>as_nat(snap!(x))</code>, the
+snapshot being <code>Nat32</code>/<code>Nat64</code>; <code>%</code> keeps <code>a</code>'s sign on a zero and uses
+the exact quotient; <code>round_from</code> overflows to infinity only after
+rounding; alignment is the C ABI's (4 for <code>f64</code> on 32-bit x86 Linux);
+FMA fixture now detects an unfused product; <code>Total&lt;F&gt;</code> is <code>Copy</code>/<code>Clone</code>
+when <code>F</code> is. Two questions back to the owner: new F15 (environment at a
+foreign boundary) and F7 reopened (float-to-int <code>as</code> requires an integral
+value, rec, versus truncating as worded); the text follows both
+recommendations meanwhile.</p>
+<p>Owner 18:53Z: F7 integral <code>as</code> (the invariant: <code>as</code> loses nothing; other
+conversions are named). F15 (b), enforcement at entry, with the
+check-then-set and callback refinements proposed to him; text updated.</p>
+<p>Owner 18:57Z agreed to the F15 refinements (check-then-set; exports and callbacks; extern callees trusted). Threads need no change: the control register is per thread.</p>
+<p>Owner re-review at 6f1977ad (19:04Z): fixed: F15 restores control settings only (sticky flags unspecified after a call; extern callees may change flags), trust row names the new boundary obligation; <code>Total&lt;f32&gt;</code>/<code>Total&lt;f64&gt;</code> Clone is an explicit bit copy (field-wise Clone unprovable); <code>trunc_from</code> named among obligations; testing compares NaN bits exactly for bit-preserving operations and checks foreign entry; summary names F15 and the 42 examples.</p>
+<p>Owner review at 50f61bc4 (12-14 02:00Z): fixed: x87 quieting in both
+directions (exported functions and callbacks returning to C on 32-bit
+x86; postconditions hold of the returned value, C receives it quieted);
+<code>/</code> and <code>sqrt</code> round from an integer quotient or square root with two
+extra bits and a sticky bit, proved correct against integer statements
+(cross-multiplication, squares of midpoints); differential tests never
+observe a nondeterministic NaN's bits or anything computed from them,
+and test each NaN-giving operation by <code>is_nan_bits</code> alone. Merged main
+(spec/README.md conflict).</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

@@ -12,7 +12,7 @@
 
 <script defer src="../../assets/site.js"></script>
 </head>
-<body data-root="../../" data-page="spec" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<body data-root="../../" data-page="spec" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
 <symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
@@ -1160,6 +1160,37 @@
 </div></details>
 
 <details class="twig" >
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg><span class="tno">60</span><span class="tn">Proposed: floating-point numbers (RFC 0060)</span></summary><div class="branch">
+
+
+<details class="twig"><summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg><span class="tno">60.1</span><span class="tn">Types and literals</span></summary><div class="branch">
+<a data-id="types.float.literal" title="types.float.literal" href="../../spec/60-proposed-floats/index.html#types.float.literal"><span class="tno">60.1.1</span><span class="tn">Float literal</span></a><a data-id="types.float.model" title="types.float.model" href="../../spec/60-proposed-floats/index.html#types.float.model"><span class="tno">60.1.2</span><span class="tn">Float model</span></a>
+</div></details>
+
+
+<a class="plainsection" href="../../spec/60-proposed-floats/index.html#s60.2"><span class="tno">60.2</span><span class="tn">Logic</span></a>
+
+
+<details class="twig"><summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg><span class="tno">60.3</span><span class="tn">Operations</span></summary><div class="branch">
+<a data-id="ops.float.prims" title="ops.float.prims" href="../../spec/60-proposed-floats/index.html#ops.float.prims"><span class="tno">60.3.1</span><span class="tn">Float prims</span></a><a data-id="ops.float.nan" title="ops.float.nan" href="../../spec/60-proposed-floats/index.html#ops.float.nan"><span class="tno">60.3.2</span><span class="tn">Float nan</span></a><a data-id="ops.float.env" title="ops.float.env" href="../../spec/60-proposed-floats/index.html#ops.float.env"><span class="tno">60.3.3</span><span class="tn">Float env</span></a><a data-id="ops.float.routines" title="ops.float.routines" href="../../spec/60-proposed-floats/index.html#ops.float.routines"><span class="tno">60.3.4</span><span class="tn">Float routines</span></a><a data-id="ops.float.convert" title="ops.float.convert" href="../../spec/60-proposed-floats/index.html#ops.float.convert"><span class="tno">60.3.5</span><span class="tn">Float convert</span></a><a data-id="ops.float.pattern" title="ops.float.pattern" href="../../spec/60-proposed-floats/index.html#ops.float.pattern"><span class="tno">60.3.6</span><span class="tn">Float pattern</span></a>
+</div></details>
+
+
+
+<details class="twig"><summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg><span class="tno">60.4</span><span class="tn">Library</span></summary><div class="branch">
+<a data-id="gen.std.float" title="gen.std.float" href="../../spec/60-proposed-floats/index.html#gen.std.float"><span class="tno">60.4.1</span><span class="tn">Std float</span></a>
+</div></details>
+
+
+
+<details class="twig"><summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg><span class="tno">60.5</span><span class="tn">Core</span></summary><div class="branch">
+<a data-id="core.syntax.float" title="core.syntax.float" href="../../spec/60-proposed-floats/index.html#core.syntax.float"><span class="tno">60.5.1</span><span class="tn">Syntax float</span></a><a data-id="core.check.float" title="core.check.float" href="../../spec/60-proposed-floats/index.html#core.check.float"><span class="tno">60.5.2</span><span class="tn">Check float</span></a>
+</div></details>
+
+
+</div></details>
+
+<details class="twig" >
 <summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg><span class="tno">80</span><span class="tn">Proposed: permissions as ordinary structs (RFC 0080)</span></summary><div class="branch">
 
 
@@ -1182,7 +1213,7 @@
 </div></details>
 
 </nav>
-<div class="treeend"><button id="current">◎　Current rule</button><span>805 rules</span></div>
+<div class="treeend"><button id="current">◎　Current rule</button><span>816 rules</span></div>
 </aside>
 <button class="scrim" tabindex="-1" aria-label="Dismiss"></button>
 <div class="bookmain">
@@ -1272,7 +1303,7 @@ rule like any other.</p>
 trait Grow { type Next; }
 struct Wrap&lt;T&gt; { v: T }
 impl&lt;T&gt; Grow for Wrap&lt;T&gt; { type Next = Wrap&lt;Wrap&lt;T&gt;&gt;; }</pre><div class="copytools">
-<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/assoc-growing-value.accept.json">Source ↗</a>
+<a class="ln" href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/assoc-growing-value.accept.json">Source ↗</a>
 <button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
 <button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
 </div></div>
@@ -1280,9 +1311,9 @@ impl&lt;T&gt; Grow for Wrap&lt;T&gt; { type Next = Wrap&lt;Wrap&lt;T&gt;&gt;; }<
 
 
 <div class="meta">
-<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/spec/44-proposed-impl-termination.md#L56" class="source">View source ↗</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spec/44-proposed-impl-termination.md#L56" class="source">View source ↗</a>
 <a href="../../rfcs/0044-impl-termination/index.html">RFC 0044: Termination of implementations by their form</a>
-<details><summary>Cases (10)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/assoc-default-names-itself.reject.json">assoc-default-names-itself.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/assoc-growing-value.accept.json">assoc-growing-value.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/assoc-larger-projection.reject.json">assoc-larger-projection.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/assoc-loop-through-binding.reject.json">assoc-loop-through-binding.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/assoc-model-larger.reject.json">assoc-model-larger.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/assoc-model-structural.accept.json">assoc-model-structural.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/assoc-nested-projection.reject.json">assoc-nested-projection.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/assoc-smaller-projection.accept.json">assoc-smaller-projection.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/model-indexed-by-parameters.accept.json">model-indexed-by-parameters.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/model-recursive.accept.json">model-recursive.accept.json</a></details>
+<details><summary>Cases (10)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/assoc-default-names-itself.reject.json">assoc-default-names-itself.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/assoc-growing-value.accept.json">assoc-growing-value.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/assoc-larger-projection.reject.json">assoc-larger-projection.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/assoc-loop-through-binding.reject.json">assoc-loop-through-binding.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/assoc-model-larger.reject.json">assoc-model-larger.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/assoc-model-structural.accept.json">assoc-model-structural.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/assoc-nested-projection.reject.json">assoc-nested-projection.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/assoc-smaller-projection.accept.json">assoc-smaller-projection.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/model-indexed-by-parameters.accept.json">model-indexed-by-parameters.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/model-recursive.accept.json">model-recursive.accept.json</a></details>
 </div>
 </section>
 
@@ -1337,9 +1368,9 @@ struct List&lt;T&gt; { head: T, rest: Option&lt;Box&lt;List&lt;T&gt;&gt;&gt; }
 
 
 <div class="meta">
-<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/spec/44-proposed-impl-termination.md#L75" class="source">View source ↗</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spec/44-proposed-impl-termination.md#L75" class="source">View source ↗</a>
 <a href="../../rfcs/0044-impl-termination/index.html">RFC 0044: Termination of implementations by their form</a>
-<details><summary>Cases (5)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/trait-requirement-not-from-self.reject.json">trait-requirement-not-from-self.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/trait-super-cycle.reject.json">trait-super-cycle.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/trait-where-cycle.reject.json">trait-where-cycle.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/trait-where-on-model.accept.json">trait-where-on-model.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/impl-termination/trait-where-unmet.reject.json">trait-where-unmet.reject.json</a></details>
+<details><summary>Cases (5)</summary><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/trait-requirement-not-from-self.reject.json">trait-requirement-not-from-self.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/trait-super-cycle.reject.json">trait-super-cycle.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/trait-where-cycle.reject.json">trait-where-cycle.reject.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/trait-where-on-model.accept.json">trait-where-on-model.accept.json</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/impl-termination/trait-where-unmet.reject.json">trait-where-unmet.reject.json</a></details>
 </div>
 </section>
 
@@ -1347,12 +1378,12 @@ struct List&lt;T&gt; { head: T, rest: Option&lt;Box&lt;List&lt;T&gt;&gt;&gt; }
 <aside class="annotation"><div class="refnum"></div><div class="identifier"></div>
 <div class="sideactions"><button id="permalink">Copy link</button><button id="cite">Copy citation</button></div>
 <div class="margroup" id="related"></div>
-<div class="margroup"><small>Source edition</small><br><a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></aside>
+<div class="margroup"><small>Source edition</small><br><a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></aside>
 </div></main>
 
 <footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
-<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
-<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
 <dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
 <div id="toast" role="status"></div>
 </body></html>

@@ -12,7 +12,7 @@
 
 <script defer src="../../assets/site.js"></script>
 </head>
-<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<body data-root="../../" data-page="article" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
 <symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
@@ -31,7 +31,7 @@
 <button class="hamb" aria-label="Menu and search">☰</button>
 </nav></header>
 <main class="lesson">
-<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/chapter13-migration-expectations.md">View source ↗</a></div>
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/chapter13-migration-expectations.md">View source ↗</a></div>
 <h1>Align the Chapter 13 migration fixtures with the recorded decisions</h1>
 <article><ul>
 <li><strong>Kind:</strong> task</li>
@@ -80,8 +80,8 @@ separately. Add new rows here and append dated changes to the log.</p>
 <p>| ID | Review item | What PR #242 does | Remaining review |
 |---|---|---|---|
 | M1-01 | <a href="../../issues/alive-linearity/index.html">Owned Alive</a>. The old std declaration permitted discard despite P0311 and the legacy rejection. | 2dcacfd2 declares Alive linear and uses the general P0311 diagnostic. Three tests transfer through required trait methods. | <strong>Decided.</strong> New exit regressions passed in CI at 02c8ca05. Audit remaining consumers and align the chapter 10 listing separately. |
-| M1-02 | <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/chapter13-migration-expectations.md#loop-exits">Loop exits</a>. Chapter 5 and the later owner decision differ. | Reversed 5fb511b0. Only written loop contracts export facts. The original breakless example is a recorded P0312 gap. An explicit-contract variant exercises seven conditions. | <a href="../../issues/m1-owner-decisions/index.html">Decision 11</a> governs both examples. |
-| M1-03 | <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/chapter13-migration-expectations.md#matching-a-generic-enum">Generic enum match</a>. A decided rejection predates the move decision. | dcd36a2d consumes all arms. The driver explicitly expects acceptance and tests P0310 on subsequent use. | Align the example in design. Check exact payload drop counts. |
+| M1-02 | <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/chapter13-migration-expectations.md#loop-exits">Loop exits</a>. Chapter 5 and the later owner decision differ. | Reversed 5fb511b0. Only written loop contracts export facts. The original breakless example is a recorded P0312 gap. An explicit-contract variant exercises seven conditions. | <a href="../../issues/m1-owner-decisions/index.html">Decision 11</a> governs both examples. |
+| M1-03 | <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/chapter13-migration-expectations.md#matching-a-generic-enum">Generic enum match</a>. A decided rejection predates the move decision. | dcd36a2d consumes all arms. The driver explicitly expects acceptance and tests P0310 on subsequent use. | Align the example in design. Check exact payload drop counts. |
 | M1-04 | <a href="../../rfcs/0003-fungible-contracts/index.html">Permission selection</a>. Chapter 4 still requires uniqueness. | 5a1b894e follows chapter 18. Resolve the lifetime first, then prefer the newest available unnamed match before named matches. The old ambiguity example omits an index and still fails. | Align chapter 4 and the example's stated reason. |
 | M1-05 | <a href="../../issues/assurance-arithmetic/index.html">Arithmetic guarantees</a>. Two legacy positives depend on missing overflow evidence. | The driver previously added a guarantee in memory for a second check. Removed that substitution. Require exactly the two named gaps on untouched inputs, with P0312, line and width. | Review both contracts before changing decided inputs. |
 | M1-06 | Implicit opening of logical bodies in runtime tests. | 22b345b7 adds explicit proofs to four compiler fixtures with owner approval. Two related fixtures keep the selected Total operation explicit in their definitions and contracts. | Review the six fixture diffs. No implicit opening rule added. |
@@ -92,7 +92,7 @@ separately. Add new rows here and append dated changes to the log.</p>
 | M1-11 | <a href="../../issues/borrowed-pattern-spelling/index.html">Borrowed patterns</a>. Chapter 31 uses an explicit star where the place rules omit it. | Retained ordinary place syntax and P0206 for dereferencing a scalar. Tried the four examples without stars in scratch files. Only the guard passed in that probe. | <a href="../../issues/m1-owner-decisions/index.html">Decision 9</a> settled. Fixtures migrated in M1-131. |
 | M1-12 | <a href="../../issues/pow2-source-prelude/index.html">Source prelude</a>. Proof examples use unqualified pow2, absent from the fixed source prelude. | Left the prelude and target discovery unchanged. Explicit targets and imports in scratch copies passed 28 positives and located all 18 negatives in the expected file. | <a href="../../issues/m1-owner-decisions/index.html">Decision 10</a> settled. Fixtures migrated in M1-130. |
 | M1-13 | The new empty boolean case fixture expected a missing-arm error, but moved a Copy operand. | 2d745022 copies the boolean. The original target rule stays <code>core.check.case</code>. The generated example previously stopped at <code>core.check.move</code>. | Verify the Lean executable and both exports. |
-| M1-14 | The <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/rust-spellings/use-keyword.accept.json">use keyword package</a> expects acceptance, but adding two calls to one requires an overflow proof. | 4b662f6a checks P0312 at the addition. It gives one a result guarantee in a scratch package and requires the import to work. | Reconcile with the other arithmetic examples without making function bodies transparent. |
+| M1-14 | The <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/rust-spellings/use-keyword.accept.json">use keyword package</a> expects acceptance, but adding two calls to one requires an overflow proof. | 4b662f6a checks P0312 at the addition. It gives one a result guarantee in a scratch package and requires the import to work. | Reconcile with the other arithmetic examples without making function bodies transparent. |
 | M1-15 | A mixed model capture fixture stopped after a frontend error, masking two flow errors. | 8fc9d3ba separates P0220 from the P0310 and P0303 flow checks. bd6b9519 tests malformed Nat arguments at their P0201 diagnostic and expects one owner mismatch instead of two. | Verify the split cases and code locations under CI. |
 | M1-16 | A C struct was marked internal during direct Core erasure without a publication map. | a02e953a preserves the checked C layout even without an exported spelling. | Verify all three representation policies for Wire. |
 | M1-17 | Comparing the captured model of a reference to a reference against a number failed based on which side was written first. | 6d5ecdde projects an explicit capture of a runtime struct or enum to its declared model before establishing the other operand's expected type. | Verify the nested reference and unrelated-loan controls. |
@@ -285,9 +285,9 @@ separately. Add new rows here and append dated changes to the log.</p>
 <p><a href="../../issues/loop-exits/index.html">The last entry in the loop decision</a> and
 <a href="../../spec/40-proposed-loop-exits/index.html">chapter 40</a> require a loop to export
 its facts through <code>gives</code> even when it has no <code>break</code>.
-<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-packages/loop-exits/exit-fact-dropped.reject.json">The package rejection</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-packages/loop-exits/exit-fact-dropped.reject.json">The package rejection</a>
 checks that boundary. <a href="../../spec/05-logic/index.html">Chapter 5</a> and
-<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/logic-facts/negated-condition-no-break.accept.prvb">the single-file acceptance</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/logic-facts/negated-condition-no-break.accept.prvb">the single-file acceptance</a>
 still allow the negated condition to escape implicitly.</p>
 <p>First evaluate sharing ordinary join transport under decision 11. If it
 is practical, retain the breakless acceptance and make the negative case
@@ -296,10 +296,10 @@ positive and retain the original negative. In either case check the reason
 and location and retain the original bytes in the frozen corpus.</p>
 <h2>Matching a generic enum</h2>
 <p><a href="../../issues/core-case-consume/index.html">The original issue</a> left K2 open. The later
-<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/CHANGELOG.md#moves-on-some-paths-only-owner-decisions">owner decision</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/CHANGELOG.md#moves-on-some-paths-only-owner-decisions">owner decision</a>
 and <a href="../../spec/03-values-and-places/index.html">chapter 3</a> require every arm to
 consume the non-plain scrutinee if one arm moves it. The
-<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/core-case-consume/generic-enum-matched.reject.prvb">generic enum rejection</a>
+<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/core-case-consume/generic-enum-matched.reject.prvb">generic enum rejection</a>
 still requires P0305 at that join. Both checkers accept the program.</p>
 <p>Keep a positive case for the match. Add a negative control that tries
 to use the consumed value afterwards. Verify that the program rejects
@@ -311,7 +311,7 @@ the distinct Core rule for a bare tag pattern and an empty binder list.</p>
 does not change either decided example. The later enum decision was
 implemented in dcd36a2d69.</p>
 <h3>2026-12-14, PR #242</h3>
-<p>The <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/compiler/crates/driver/tests/chapter13_rejections.rs">driver gate</a>
+<p>The <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/compiler/crates/driver/tests/chapter13_rejections.rs">driver gate</a>
 now pins both outcomes directly. A compiler-only control checks P0310
 on the use after the match. The decided programs are unchanged. The
 remaining work is to reconcile them in a design PR and check drop counts.</p>
@@ -351,8 +351,8 @@ The remaining work is implementation, diagnostics and regression coverage.</p>
 </article>
 </main>
 <footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
-<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
-<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
 <dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
 <div id="toast" role="status"></div>
 </body></html>

@@ -1,0 +1,796 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFC 0060: Floating-point numbers, end to end · Proverb</title>
+<meta name="description" content="RFC 0060: Floating-point numbers, end to end · Roadmap · Proverb, a systems language with proofs.">
+<link rel="icon" href="../../assets/tape-mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+<script defer src="../../assets/proverbSearch.js"></script>
+
+<script defer src="../../assets/site.js"></script>
+</head>
+<body data-root="../../" data-page="article" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
+<symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="arrow"><path d="M2 8h12M9 3l5 5-5 5"/></symbol>
+<symbol id="terminal"><path d="m2 3 4.5 4.5L2 12m6.5.5h5.7"/></symbol>
+<symbol id="lens"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></symbol>
+<symbol id="chevron"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+<symbol id="doc"><path d="M9.5 1.4h-6v13h9v-10Z M9 1.5V5h3.3M6 8h4M6 11h3"/></symbol>
+</svg>
+
+<header><nav class="wide nav"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a>
+<a class="desktop " href="../../tour/index.html">Tour</a><a class="desktop " href="../../reference/index.html">Reference</a><a class="desktop " href="../../trust/index.html">Trust</a><a class="desktop " href="../../performance/index.html">Performance</a><a class="desktop " href="../../essays/index.html">Essays</a><a class="desktop active" href="../../roadmap/index.html">Roadmap</a>
+<button class="find" aria-label="Search Proverb"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#lens"/></svg></button>
+<a class="desktop" href="https://github.com/nikhilgarg28/proverb">GitHub ↗</a>
+<a class="go" href="../../playground/index.html">Playground <svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#arrow"/></svg></a>
+<button class="hamb" aria-label="Menu and search">☰</button>
+</nav></header>
+<main class="lesson">
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/design/rfcs/0060-floats.md">View source ↗</a></div>
+<h1>RFC 0060: Floating-point numbers, end to end</h1>
+<article><ul>
+<li><strong>Status:</strong> proposed</li>
+<li><strong>Issue:</strong> issues/floats.md</li>
+<li><strong>Supersedes:</strong> none</li>
+</ul>
+<h2>Summary</h2>
+<p>Floats become a full part of the language: written, computed, proved
+about, compiled and evaluated, with one meaning everywhere.</p>
+<ul>
+<li><strong>Types.</strong> <code>f32</code> and <code>f64</code>, IEEE 754 binary32 and binary64, which the
+language already has. <code>f16</code>, <code>f128</code> and <code>bf16</code> are left to a later RFC
+(<a href="../../issues/float-extra-widths/index.html">float-extra-widths</a>; F6); the
+logic is generic in the widths, so they add no new design here.</li>
+<li><strong>One exact semantics.</strong> Every arithmetic operation gives the IEEE 754
+result rounded to nearest, ties to even, on every target and backend and in
+the compiler's evaluator, except where a primitive specifies its own
+rounding direction. This extends RFC 0058's <code>ops.float.exact</code>
+(decided as C10 on 2026-12-11) to both widths and to the operations
+this RFC adds. The one thing left to the machine is which NaN an
+operation gives, and the proposal states exactly how little a proof may
+assume about it.</li>
+<li><strong>Proofs see floats.</strong> A float's model is its IEEE 754 value (a finite
+number, an infinity or NaN), and the logic computes every operation on
+it. A proof can state <code>0.0 &lt;= r &amp;&amp; r &lt;= 1.0</code>, and the checker finds the
+NaN case a function forgot. This replaces <code>types.float.opaque</code>.</li>
+<li><strong>The core has float operations.</strong> Constants, arithmetic, comparison,
+conversion, square root and fused multiply-add are core primitives, each
+stated by the IEEE definitions in the logic, so the core checker, the
+erasure, the three backends and the evaluator all implement one table.</li>
+<li><strong>The library.</strong> <code>PartialEq</code> and <code>PartialOrd</code> by IEEE comparison,
+<code>total_cmp</code>, a <code>Total&lt;F&gt;</code> wrapper with <code>Eq</code>, <code>Ord</code> and <code>Hash</code>, the
+operator traits, and the usual methods (<code>abs</code>, <code>copysign</code>, <code>min</code>,
+<code>floor</code>, <code>is_nan</code>, ...), written in Proverb over the core primitives.</li>
+</ul>
+<p>Accepting this RFC authorizes the proposed rules in
+<code>spec/60-proposed-floats.md</code> and
+a build in slices: logic and Lean model first, then the core, elaboration,
+erasure, backends and evaluator. It answers
+<a href="../../issues/floating-point-runtime-semantics/index.html">floating-point-runtime-semantics</a>.
+It revises the rules listed under <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/design/rfcs/0060-floats.md#rules">Rules</a>. Decisions F1 to F13 of
+<a href="../../issues/floats/index.html">issues/floats.md</a> were taken by the owner on
+2026-12-12 and the text states the chosen options; F14 (exact operations
+on targets without an instruction) and F15 (the environment at a foreign
+boundary) were raised by reviews and decided the same day, and F7 was
+revisited after review (<code>as</code> from a float needs an integral value). The
+rules have 59 package examples in <code>litmus-packages/floats/</code>.</p>
+<p>The starting point on main at <code>dcf111d4</code> is the Chapter 13 pipeline.
+The language has opaque floats and bit conversions. Elaboration in
+<code>from_typed.rs</code> rejects float literals. Core's <code>FloatBits</code>, erasure's
+<code>FloatBitConversion</code> and the backends carry bits. The C backend uses
+unsigned integer storage internally. Lean's <code>CoreSpec/Run.lean</code> and
+<code>IRRun.lean</code> preserve these bits. Arithmetic, the IEEE model and the
+constant evaluator described here remain proposed.</p>
+<p>The <a href="../../issues/consistency-audit/index.html">consistency audit</a> records the
+missing float snapshot in CORE-17. Before checking float contracts,
+give <code>float(w)</code> the unsigned width-<code>w</code> snapshot shape in Lean's
+<code>CoreSpec/Kernel.lean</code> and its Rust counterpart. This supplies the
+bits needed by <code>ops.float.bits</code> and keeps the IEEE model in std.
+The other types in CORE-17 are outside this proposal.</p>
+<h2>Motivation</h2>
+<p>A systems language without floats cannot be used for graphics, audio,
+simulation, statistics, machine learning, geometry or parsing of any
+common data format. Proverb has the types and nothing else.</p>
+<p>Proofs about floats matter more than in other languages, because the bug
+everyone writes is the NaN case:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn clamp01(x: f32) -&gt; (r: f32)
+    gives(@(0.0 &lt;= r &amp;&amp; r &lt;= 1.0))
+{
+    if x &lt; 0.0 { 0.0 } else if x &gt; 1.0 { 1.0 } else { x }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>When <code>x</code> is NaN, both comparisons are false and the function returns NaN,
+which is not between 0 and 1. Under this RFC the checker rejects the
+function and shows the case: <code>x</code> is NaN, <code>r</code> is <code>x</code>, and <code>0.0 &lt;= r</code> is
+false. Adding <code>else if x.is_nan() { 0.0 }</code> makes it check. Today the
+contract cannot even be written, since floats are opaque in the logic.</p>
+<h2>Design</h2>
+<h3>Types and literals</h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>let b = 2.5f32;
+let c = 1e-300f64;
+let e = 0x1.8p3f64;          // 12.0, written exactly
+let f = f64::INFINITY;
+let g = f64::NAN;            // one fixed bit pattern, 0x7FF8000000000000</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>f32</code> and <code>f64</code> are binary32 and binary64. Each is <code>Copy</code>, has the size
+of its width in bytes and the alignment the target's C ABI gives <code>float</code>
+and <code>double</code> (as in Rust, <code>f64</code> is 4-aligned on 32-bit x86 Linux), and
+is passed to C as <code>float</code> and <code>double</code>.</p>
+<p>A decimal literal denotes the float nearest its exact decimal value, ties
+to even: <code>0.1f32</code> is the binary32 nearest one tenth. A literal whose value
+rounds to an infinity is an error (<code>1e39f32</code>), as is a nonzero literal
+that rounds to zero (<code>1e-50f32</code>). A hexadecimal literal must be exact.
+There is no literal for an infinity or a NaN; the constants
+<code>INFINITY</code>, <code>NEG_INFINITY</code> and <code>NAN</code> are written with <code>from_bits</code>.
+This is decision F8, decided as written.</p>
+<h3>What a float means in a proof</h3>
+<p>Every float has two logical views (F1, F3):</p>
+<ul>
+<li>its <strong>snapshot</strong>, the bit pattern, of the bounded integer type <code>Nat32</code>
+or <code>Nat64</code>, as for <code>u32</code> and <code>u64</code>. <code>snap!(a) === snap!(b)</code> is equality
+of bits, so two NaNs with different payloads are different snapshots,
+and logical code reads the bits as <code>as_nat(snap!(x))</code>. A float named
+bare in logical code is its model (<code>logic.capture</code>), so there <code>a === b</code>
+holds for any two NaNs;</li>
+<li>its <strong>model</strong>, a value of the logical type <code>Ieee</code> at its format's widths:</li>
+</ul>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>#[derive(Logical)]
+pub enum Ieee&lt;const EXP: u32, const PREC: u32&gt; {
+    Nan,
+    Inf { neg: bool },
+    Fin { neg: bool, exp: Int, sig: Nat },   // (-1)^neg * sig * 2^exp, normalized for the format
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The model collapses every NaN into <code>Nan</code>, keeps both zeros, and is
+otherwise the number. <code>EXP</code> is the exponent width and <code>PREC</code> the precision
+counting the hidden bit (const parameters, RFC 0058, or the core's
+logical indices if the surface admits them on a logical enum); std names
+<code>Ieee32 = Ieee&lt;8, 24&gt;</code> and <code>Ieee64 = Ieee&lt;11, 53&gt;</code> (owner, 2026-12-12);
+a later width is one more alias. If RFC 0058 is not
+accepted when this is built, format marker types stand in for the two
+values.</p>
+<p><code>Ieee</code> is an ordinary std type, not a native twin. The native twin of a
+float is its snapshot's content, a <code>Nat</code>, which is already the prelude's
+(the owner's twin rule of 2026-12-12 is met by <code>Nat</code>). std implements
+<code>Model</code> for each float type by hand:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>impl Model for f32 {
+    type M = Ieee32;
+    logic fn model(s: Snap&lt;f32&gt;) -&gt; Ieee32 { Ieee32::decode(as_nat(s)) }
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The semantics live in the core's prelude (F11). Its bit-level
+definitions, <code>Float.add_bits(e, p, a, b)</code> (the bits of the IEEE sum, one
+fixed NaN pattern when the value is a NaN), <code>Float.lt_bits</code>,
+<code>Float.is_nan_bits</code>, <code>Float.total_le_bits</code> and the rest, are built on one
+<code>Float.round(neg, sig, exp, sticky)</code>, the rounding to the format of a
+finite magnitude that lies in <code>[sig * 2^exp, (sig + 1) * 2^exp)</code>, exactly at its
+bottom when <code>sticky</code> is false and strictly inside when it is true.
+The sign is separate. On finite inputs with a defined exact result, sums,
+differences, products, <code>%</code> and <code>mul_add</code> have exact dyadic results (an
+<code>Int</code> times a power of two), so they pass <code>sticky = false</code>. Division and
+square root need not: <code>1 / 3</code> is not dyadic and <code>sqrt(2)</code> is irrational.
+For nonzero finite quotients and positive finite roots it computes, from the operands' integer
+significands, an integer quotient or integer square root with at least
+<code>PREC + 2</code> bits, and sets <code>sticky</code> when a remainder is left (<code>r != 0</code>, or
+<code>s * s != m</code>). With a remainder the magnitude lies strictly inside one step of that
+value, and with two bits beyond the precision no rounding boundary (a
+representable value or a midpoint) lies strictly inside that step, so
+rounding the pair gives the correctly rounded result.</p>
+<p>The proof first classifies the inputs, then proves the result's sign,
+range and rounded magnitude separately (<code>core.check.float</code>). For example,
+<code>f32::MAX / 0.5</code> overflows even though both inputs are finite. A nearest
+finite value test alone would select <code>MAX</code>. Squaring midpoints alone
+cannot distinguish the two zeros, so <code>sqrt(-0.0)</code> has a bit identity
+proof. For an ordinary quotient the proof compares integer distances
+after clearing the denominator. For a positive finite root it compares
+the input with squared midpoints. Scaling by powers of two makes these
+integer comparisons exact. The definitions and proofs live in Lean
+and are exported like the prelude's other definitions, so both kernels check them. The core states
+each primitive's result with them and names no std definition (the
+owner's direction of 2026-12-12, as with <code>pow2</code>). The prelude never
+mentions <code>Ieee</code>.</p>
+<p>std's <code>Ieee</code> and its operations are defined over the prelude's through
+<code>decode</code> and <code>encode</code> (<code>Ieee32::add(x, y)</code> is
+<code>decode(Float.add_bits(8, 24, encode(x), encode(y)))</code>), so every one of
+them is total on every <code>Ieee</code> value, normalized or not, and the laws of
+<code>gen.std.logical</code> hold for all values. The facts that relate the two
+forms are std lemmas with checked proofs, which search is given; they
+add no trust.</p>
+<p>In contracts, <code>x == y</code> on floats is the model's equivalence, IEEE
+equality: <code>NaN == NaN</code> is false and <code>0.0 == -0.0</code> is true. It is a partial
+equivalence relation, as <code>PartialEq</code> requires (<code>gen.std</code>). <code>x &lt; y</code> is
+IEEE less-than, from a new logical trait <code>PartialOrder</code> that <code>Ieee</code>
+implements (<code>logic.eq.equiv</code> and <code>gen.std.logical</code>, revised: today <code>&lt;</code> in
+logic comes only from <code>TotalOrder</code>, which needs a reflexive <code>==</code>). Logic
+code may write <code>x + y</code> on models, meaning IEEE <code>add</code>, by RFC 0037's
+operator traits on models (<code>ops.trait.model</code>, accepted tentatively, on
+its own branch).</p>
+<p>Because the logic computes, a closed float expression is decided by
+evaluation:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>const HALF: f32 = 0.5;
+fn one() -&gt; (r: f32) gives(@(r == 1.0)) { HALF + HALF }   // accept: the kernel computes 0.5 + 0.5</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>and a proof over variables reasons through the definitions and the
+library's lemmas:</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn abs_nonneg(x: f64) -&gt; (r: f64)
+    gives(@(!x.is_nan() ==&gt; 0.0 &lt;= r))
+{ x.abs() }                                                 // accept</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>No real-number reading of float arithmetic is given: <code>x + y</code> is not the
+real sum, and no law of real arithmetic (associativity, <code>x + 0.0 === x</code>)
+holds by default. A later library may add lemmas relating a finite float
+to its exact dyadic value and bounding rounding error; they would be
+proved, not assumed.</p>
+<h3>Which NaN an operation gives</h3>
+<p>IEEE 754 fixes the value of every result but leaves the bits of a NaN
+result to the machine, and machines differ: x86 gives <code>0xFFC00000</code> for
+<code>0.0f32 / 0.0</code>, ARM gives <code>0x7FC00000</code>, and an optimizer folding the same
+expression may give a third. Proverb does not pay to canonicalize at run
+time (F2). Instead each arithmetic operation's result is defined in the
+core as</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>v := add_bits(a, b)
+r := if is_nan_bits(v) { n } else { v }       n : fresh, with @(is_nan_bits(n))</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>The result is the computed bits when they are not a NaN, and the
+operation's own unknown NaN <code>n</code> when they are. So a non-NaN result is known exactly and computes, and a NaN result
+is known to be a NaN and nothing more. Each operation has its own <code>n</code>,
+so two evaluations of <code>0.0 / 0.0</code> are not known to give the same bits,
+which is true of real machines and of constant folding.</p>
+<p>Moves, copies, <code>to_bits</code>, <code>from_bits</code>, negation, and std's <code>abs</code> and <code>copysign</code>
+keep or change exactly the bits they say (F3): NaN boxing can be proved.</p>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>use std::logical::pow2;
+fn boxed(tag: u64) -&gt; (r: f64)
+    needs(@(tag &lt; pow2(51)))
+    gives(@(as_nat(snap!(r)) === 0x7FF8_0000_0000_0000 + tag))
+{ f64::from_bits(0x7FF8_0000_0000_0000 + tag) }            // accept</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>fn nan_bits() -&gt; (r: u32) gives(@(r === 0x7FC0_0000)) {
+    let n = 0.0f32 / 0.0;
+    n.to_bits()                                             // reject: only that `r` is a NaN&#39;s bits is known
+}</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p>RFC 0058's constants keep their rule: an evaluated operation of this list
+that gives a NaN is a compile error, since the core could not name the
+constant's bits. Negation and <code>from_bits</code> are not in the list: they give
+known bits, so a constant may be a NaN through them (std's <code>NAN</code>).</p>
+<h3>Operations</h3>
+<p>The core primitives on a float format <code>F</code> (F5):</p>
+<table>
+<thead>
+<tr>
+  <th>Operation</th>
+  <th>Written</th>
+  <th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>+ - * /</code></td>
+  <td><code>a + b</code></td>
+  <td>IEEE, round to nearest even</td>
+</tr>
+<tr>
+  <td><code>%</code></td>
+  <td><code>a % b</code></td>
+  <td><code>a - n * b</code> exactly, <code>n</code> the exact quotient rounded toward zero; always representable; a zero result has <code>a</code>'s sign (<code>-4.0 % 2.0</code> is <code>-0.0</code>); C's <code>fmod</code>, not IEEE <code>remainder</code>; NaN for <code>x % 0</code> and <code>inf % y</code>; <code>x % inf</code> is <code>x</code> for finite <code>x</code></td>
+</tr>
+<tr>
+  <td><code>sqrt</code></td>
+  <td><code>x.sqrt()</code></td>
+  <td>correctly rounded; <code>sqrt(-0.0)</code> is <code>-0.0</code></td>
+</tr>
+<tr>
+  <td><code>mul_add</code></td>
+  <td><code>a.mul_add(b, c)</code></td>
+  <td><code>a * b + c</code> rounded once</td>
+</tr>
+<tr>
+  <td>negation</td>
+  <td><code>-a</code></td>
+  <td>flips the sign bit only</td>
+</tr>
+<tr>
+  <td>comparisons</td>
+  <td><code>== != &lt; &lt;= &gt; &gt;=</code></td>
+  <td>IEEE: NaN unordered, <code>-0.0 == 0.0</code></td>
+</tr>
+<tr>
+  <td>round to integral</td>
+  <td><code>floor ceil trunc round round_ties_even</code></td>
+  <td>exact</td>
+</tr>
+<tr>
+  <td>float to float</td>
+  <td><code>as</code> widening, <code>F::round_from(x)</code> narrowing</td>
+  <td>widening exact; narrowing rounds</td>
+</tr>
+<tr>
+  <td>int to float</td>
+  <td><code>as</code> when every value is exact, <code>F::round_from(i)</code> otherwise</td>
+  <td>see F7</td>
+</tr>
+<tr>
+  <td>float to int</td>
+  <td><code>as</code> proved (integral and in range), <code>T::trunc_from</code> proved (in range), <code>T::try_from</code>, <code>T::saturating_from</code></td>
+  <td>see F7</td>
+</tr>
+<tr>
+  <td>bits</td>
+  <td><code>to_bits</code>, <code>from_bits</code></td>
+  <td>every bit kept</td>
+</tr>
+</tbody>
+</table>
+<p>None aborts. Only <code>as</code> from a float to an integer, and std's <code>trunc_from</code>
+over it, have an obligation;
+division by zero gives an infinity or NaN, as IEEE says. Each is reached only through a std method or operator whose
+body is the primitive, as for integers.</p>
+<p>Everything else is std code with an ordinary checked body, and std offers
+Rust's full method list on each float type (owner, 2026-12-12): the
+constants (<code>MIN</code>, <code>MAX</code>, <code>MIN_POSITIVE</code>, <code>EPSILON</code>, <code>INFINITY</code>,
+<code>NEG_INFINITY</code>, <code>NAN</code>, <code>RADIX</code>, <code>MANTISSA_DIGITS</code>, <code>DIGITS</code>, <code>MIN_EXP</code>,
+<code>MAX_EXP</code>, <code>MIN_10_EXP</code>, <code>MAX_10_EXP</code>) and <code>consts</code> (<code>PI</code>, <code>E</code>, <code>LN_2</code>,
+...); <code>abs</code>, <code>copysign</code>, <code>signum</code>, <code>is_sign_positive</code>,
+<code>is_sign_negative</code> over the bits; <code>is_nan</code>, <code>is_infinite</code>, <code>is_finite</code>,
+<code>is_normal</code>, <code>is_subnormal</code>, <code>classify</code>; <code>min</code>, <code>max</code> (IEEE 754-2019
+<code>minimumNumber</code>/<code>maximumNumber</code>: a NaN operand is ignored, <code>-0.0</code> is below
+<code>0.0</code>), <code>minimum</code>, <code>maximum</code> (IEEE 754-2019, NaN-propagating), <code>clamp</code>,
+<code>total_cmp</code>; <code>recip</code>, <code>powi</code>, <code>to_degrees</code>, <code>to_radians</code>, <code>div_euclid</code>,
+<code>rem_euclid</code>, <code>fract</code>, written over the primitives; <code>next_up</code>, <code>next_down</code> over the bits;  the
+elementary functions (<code>sin</code>, <code>cos</code>, <code>tan</code>, <code>exp</code>, <code>exp2</code>, <code>ln</code>, <code>log2</code>,
+<code>log10</code>, <code>powf</code>, <code>cbrt</code>, <code>hypot</code>, ...) come later (F10).</p>
+<p>The run-time rules are RFC 0058's <code>ops.float.exact</code> and this RFC's
+<code>ops.float.env</code>: no operation is carried out at a wider precision, no
+multiply and add are fused unless written as <code>mul_add</code>, subnormal inputs
+and results are kept (no flush to zero), the rounding mode is always to
+nearest even, and the floating-point environment (rounding mode,
+exception flags, traps) cannot be read or changed (F9). Foreign code can
+change the hardware's environment (MXCSR, FPCR): audio and game code turn
+on flush-to-zero, and a library built with <code>-ffast-math</code> does so for the
+whole process when loaded. So every entry from foreign code (an exported
+function, or a callback passed to C) reads the control register and, only
+when its control settings (rounding mode, flush-to-zero, exception masks)
+differ from the default, sets the default and restores the caller's
+control settings on return (F15): a read of about a cycle in the common
+case. The sticky exception flags in the same register are not control
+settings: Proverb never reads them, and Proverb arithmetic may raise them,
+so after a call into Proverb they are unspecified. A C function Proverb
+calls must return with the control settings it was given, a trusted
+obligation like its contract; it may change the flags. Rust instead assumes the default
+everywhere and leaves a changed one undefined. Backends compile
+accordingly. LLVM uses no fast-math flags. For GCC and Clang the C
+backend uses <code>-fno-fast-math -ffp-contract=off -fno-math-errno</code> and
+requires <code>FLT_EVAL_METHOD == 0</code> for native arithmetic. Other compilers
+need equivalent guarantees. With math errno enabled, even a target with
+hardware square root can emit a call to <code>sqrt</code> on the negative input path.</p>
+<h3>Targets without an instruction</h3>
+<p>Proverb runs wherever Rust runs (owner, 2026-12-12), so some targets lack
+an exact instruction for some primitive:</p>
+<ul>
+<li><code>%</code> has no instruction anywhere; LLVM's <code>frem</code> and C's <code>fmod</code> call the C
+math library.</li>
+<li><code>mul_add</code> on x86-64 without FMA3, and the roundings to an integral value
+without SSE4.1, are library calls in LLVM.</li>
+<li>Cranelift has no <code>frem</code> and no round-ties-away instruction.</li>
+<li>Targets with no FPU (<code>thumbv6m</code>, <code>riscv32imac</code>, ...) have no float
+instruction at all, and LLVM calls <code>compiler-rt</code>/<code>libgcc</code> soft-float.</li>
+<li>i686 returns floats from C functions in x87 registers, which quiet a
+signalling NaN (<code>0x7f800001</code> comes back as <code>0x7fc00001</code>), in both
+directions: from a C function Proverb calls, and from an exported
+Proverb function or callback to its C caller. <code>ops.float.env</code> states
+it: a trusted <code>extern</code> contract cannot state a returned NaN's bits, and
+an exported function's proved postcondition holds of the value it
+returns, which C receives with the same quieting. Arguments go through
+memory and keep every bit. i586 has no SSE and computes in x87's wider
+precision.</li>
+</ul>
+<p>Decision F14 (<code>ops.float.routines</code>): every such operation is carried out
+by a routine written in Proverb, in std, proved against the prelude's
+definition, and never by the C math library or a C soft-float runtime.
+This keeps F10's &quot;no C math library&quot; true of the backends too, and adds no
+trust. Proverb's own calling convention never passes a float through x87
+registers, and i586 uses the routines for everything. A float returned
+from C through x87 registers may have had a signalling NaN quieted, so a
+trusted contract of an <code>extern fn</code> cannot state the bits of a NaN it
+returns there. The cost is the routines themselves: the arithmetic of a
+soft-float library, written once and proved, and slower than hardware on
+the targets that need it.</p>
+<h3>Elementary functions</h3>
+<p><code>sin</code>, <code>exp</code>, <code>ln</code>, <code>powf</code> and their kin are not correctly rounded by
+platform math libraries, so their results differ by target. Decision F10:
+std does not call the C math library. These functions come later, as
+correctly rounded implementations written in Proverb and proved against
+<code>Ieee</code>, so they are exact and the same on every target
+(<a href="../../issues/float-elementary-functions/index.html">float-elementary-functions</a>).
+This RFC adds none of them.</p>
+<h3>Library traits</h3>
+
+<details class="ex" open>
+<summary><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#chevron"/></svg>Example</summary>
+<div class="slip"><pre>impl PartialEq for f32 { .. }       // IEEE ==
+impl PartialOrd for f32 { .. }      // IEEE order; None when either is NaN
+// no Eq, no Ord, no Hash on f32
+
+#[derive(Copy, Literal)]
+pub struct Total&lt;F&gt;(pub F);         // same layout as F; model: TotalBits&lt;32&gt;, the bits
+impl Clone for Total&lt;f32&gt; { fn clone(&amp;self) -&gt; Self { *self } }  // a copy keeps every bit
+impl PartialEq for Total&lt;f32&gt; { .. }  impl Eq for Total&lt;f32&gt; {}
+impl PartialOrd for Total&lt;f32&gt; { .. } impl Ord for Total&lt;f32&gt; { .. }
+impl Hash for Total&lt;f32&gt; { .. }       impl Structural for Total&lt;f32&gt; { .. }</pre><div class="copytools">
+
+<button class="codeink" title="Switch code contrast" aria-label="Light code background" aria-pressed="false"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#contrast"/></svg></button>
+<button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
+</div></div>
+</details>
+<p><code>f32</code> implements <code>Add</code>, <code>Sub</code>, <code>Mul</code>, <code>Div</code>, <code>Rem</code> and <code>Neg</code> with no
+bound, so generic code over <code>T: Add</code> runs on floats.</p>
+<p><code>f32</code> cannot itself be <code>Eq</code>: a type has one <code>==</code> in the logic, its
+model's relation, and <code>PartialEq::eq</code> must agree with it. <code>a == b</code> on
+<code>f32</code> runs IEEE equality, so that relation is IEEE equality, which is not
+reflexive. A total order therefore needs a second type with another <code>==</code>,
+which is all <code>Total&lt;F&gt;</code> is.</p>
+<p>The order is IEEE <code>totalOrder</code>:
+<code>-NaN &lt; -inf &lt; ... &lt; -0.0 &lt; +0.0 &lt; ... &lt; +inf &lt; +NaN</code>, equal exactly when
+the bits are, so <code>Total(0.0) != Total(-0.0)</code>. It is defined in the
+prelude on bits (<code>Float.total_le_bits</code>). <code>Total&lt;F&gt;</code>'s model is the
+logical type <code>TotalBits&lt;W&gt;</code>, a newtype over the bits whose <code>Equiv</code> is
+<code>===</code> and whose <code>TotalOrder</code> is <code>Float.total_le_bits</code>, so <code>Ord</code>'s law in
+<code>gen.std</code> holds (the plain <code>Nat</code> order of the bits would not: <code>-1.0</code> has
+larger bits than <code>1.0</code>). <code>Ieee</code> has its own total order, <code>Ieee::total_le</code>,
+in which the one <code>Nan</code> sits above everything; it agrees with
+<code>total_le_bits</code> on non-NaN operands only, and std's lemma relating them
+says so. <code>x.total_cmp(&amp;y)</code> and <code>Total&lt;f32&gt;::cmp</code> run Rust's algorithm,
+written in Proverb: take the bits as an <code>i32</code>, flip the magnitude bits
+when the sign is set
+(<code>x ^ (x &gt;&gt; 31).cast_unsigned().wrapping_shr(1).cast_signed()</code>), and
+compare the integers; the body is proved against <code>total_le_bits</code> once in
+std. <code>Hash</code> feeds the bits,
+which agrees with <code>Eq</code>. <code>Total&lt;f32&gt;</code> is <code>Structural</code> and <code>Literal</code>, so it
+may be a const parameter's type under RFC 0058; <code>f32</code> may not.</p>
+<h3>Core</h3>
+<p><code>core.syntax.types</code> keeps <code>float(w)</code>, for <code>w</code> in 32 and 64. Added:</p>
+<ul>
+<li>a float constant <code>float(w, bits)</code>, validated like an integer constant;</li>
+<li>primitives <code>fadd</code>, <code>fsub</code>, <code>fmul</code>, <code>fdiv</code>, <code>frem</code>, <code>fsqrt</code>, <code>ffma</code>,
+<code>fneg</code>, the six comparisons, <code>fround(mode)</code>, <code>fconv(w)</code> between widths,
+<code>itof</code> and <code>ftoi</code> (proved: the operand is integral and fits; std's
+<code>trunc_from</code> is <code>fround(trunc)</code> then <code>ftoi</code>) with their declarations in <code>D</code> like other primitives
+(<code>core.check.prim</code>);</li>
+<li>the result rule above: a comparison's result is the decider applied to
+bits (<code>lt_bits(a, b)</code>), like integer comparisons, so a <code>case</code> arm knows
+the outcome; negation flips the sign bit; <code>to_bits</code> and <code>from_bits</code> are
+the identity on content; the result of every other operation that can
+give a NaN (<code>fadd fsub fmul fdiv frem fsqrt ffma fround fconv</code>) is the
+bits, or its own NaN variable. That variable is new in the core: an
+opaque variable with one fact, <code>is_nan_bits(n)</code> (and <code>n &lt; 2^w</code>), so
+<code>core.check.prim</code>'s &quot;a primitive's result is a definition&quot; is revised
+for these operations.</li>
+</ul>
+<p>The Lean model (<code>CoreSpec</code>) owns the prelude definitions above.</p>
+<h3>Erasure, backends and evaluator</h3>
+<p>The erase IR gets <code>Operand::Float { width, bits }</code> and the primitives
+above. LLVM maps them to <code>fadd</code>, <code>fcmp</code>, <code>llvm.sqrt</code>, <code>llvm.fma</code>, <code>fptrunc</code>
+and so on with no fast-math flags; Cranelift to its float instructions;
+C to operators and builtins such as <code>__builtin_sqrt</code> and <code>__builtin_fma</code>.
+These mappings are conditional on the compiler, target features and
+options producing the specified result without a library fallback.
+When this cannot be guaranteed, select the proved std routine before
+lowering (F14). Keep internal bit storage separate from the C ABI.
+Use bit-preserving transfers between storage and native operands and
+use C <code>float</code> and <code>double</code> at the boundary, including header checks.</p>
+<p>The proposed constant evaluator computes on bits using a Rust
+implementation of
+the prelude's definitions (or <code>rustc_apfloat</code>), as rustc's constant
+evaluation does. It may use a host instruction only for an operation that
+is exact on every supported compiler host (<code>+ - * / sqrt</code> on SSE2 and
+NEON hosts), and never the host's C math library, so a constant does not
+depend on the machine that compiled it. RFC 0058's <code>const.eval.supplied</code>
+already lists every primitive (F12).</p>
+<h3>Testing</h3>
+<p>Every stage gets the differential test the project requires, plus one
+more oracle that the integers never had, the hardware:</p>
+<ul>
+<li>the logic definitions computed by the Lean kernel against the Rust
+kernel, on edge and random operands of every width;</li>
+<li>the same operands against the host's <code>f32</code>/<code>f64</code> instructions and a
+software reference (<code>rustc_apfloat</code>, a port of LLVM's <code>APFloat</code>);</li>
+<li>the constant evaluator and Lean's Core and erased interpreters against
+each other and the kernel;</li>
+<li>for each supported backend configuration, compile probes with runtime
+operands at each supported optimization level. Inspect the emitted
+objects and final code after link-time optimization for calls to libm
+or foreign soft-float helpers, including on exceptional paths. Fail CI
+on such a dependency. Check square root with negative inputs, FMA with
+and without hardware support, remainder and targets without an FPU.
+A control object with a deliberate external <code>sqrt</code> call must fail the
+dependency check;</li>
+<li>programs compiled by the three backends and run by the evaluator,
+compared bit for bit. A NaN from an operation of <code>ops.float.nan</code> may
+differ between two conforming runs, and so may anything computed from
+it (<code>(0.0f32 / 0.0).to_bits()</code>, a branch on that integer), so the
+generated programs observe such a NaN only through operations that
+every choice gives alike (<code>is_nan</code>, comparisons, arithmetic that
+gives a NaN again); the generator
+tracks which values may hold such a NaN and never passes one to
+<code>to_bits</code>, <code>copysign</code>'s sign, <code>total_cmp</code> or <code>Total</code>. A NaN with known
+bits (from <code>from_bits</code>) is not tracked, and moves, copies, negation,
+<code>abs</code>, <code>copysign</code> and <code>to_bits</code> of it are compared bit for bit, payload
+and sign included;</li>
+<li>each operation of <code>ops.float.nan</code>, separately, on operands that give a
+NaN: every backend's result must satisfy <code>is_nan_bits</code>, whatever its
+payload;</li>
+<li>entry from C with a changed rounding mode and flush-to-zero, checking
+that the Proverb result is the default-environment one and that the
+caller's control settings are back on return.</li>
+</ul>
+<h2>Rules</h2>
+<p>All in <a href="../../spec/60-proposed-floats/index.html">chapter 60</a>. New:
+<code>types.float.literal</code>, <code>types.float.model</code>, <code>ops.float.prims</code>,
+<code>ops.float.nan</code>, <code>ops.float.env</code>, <code>ops.float.routines</code>,
+<code>ops.float.convert</code>, <code>ops.float.pattern</code>, <code>gen.std.float</code>,
+<code>core.syntax.float</code>, <code>core.check.float</code>. Revised: <code>types.primitive</code>,
+<code>types.float.opaque</code>, <code>logic.eq.equiv</code>, <code>gen.std.logical</code>, <code>gen.std</code>
+(its sentence on floats), <code>ops.float.bits</code>, <code>ops.int.convert</code>,
+<code>ops.as.value</code> (accepted RFC 0003), <code>ops.split</code>, <code>core.check.prim</code> and
+<code>core.check.literal</code>. RFC 0058 (proposed in PR #181) supplies
+<code>ops.float.exact</code> and <code>const.eval.supplied</code>. Its NaN error applies to
+the operations in <code>ops.float.nan</code> and exempts bit-preserving operations.</p>
+<p>RFC 0052 already makes floats <code>Literal</code>. The wrapper derives <code>Copy</code>
+and <code>Literal</code> subject to the field's classes. Its explicit <code>Structural</code>
+proof uses the fact that equality of <code>TotalBits</code> implies equality of
+the wrapped snapshots. The model comparisons here are propositions.
+The Core comparison primitive computes a boolean directly. This adds
+no float case to RFC 0079's source <code>decide!</code> and no implicit import.</p>
+<p>The package cases are proposed verdicts. Two await a hexadecimal float
+lexer. Bit-level postconditions also need the snapshot projection
+<code>as_nat</code> of <code>types.logical.snapshot.int</code> during elaboration.
+The three overflow cases add the binary32 values immediately
+below, at and above <code>2^103</code> to the largest finite binary32 value.
+The middle sum is exactly the overflow threshold. The subnormal
+division cases exercise both directions of ties to even.</p>
+<p><code>core.syntax.float</code> rejects only malformed core (a constant's bits
+out of range), which only a compiler defect produces; <code>ops.float.env</code> and
+<code>ops.float.routines</code> state how programs are compiled, and no source
+program is rejected by them; the revisions to <code>logic.eq.equiv</code> and
+<code>gen.std.logical</code> are exercised by the <code>types.float.model</code> cases.</p>
+<p>Existing decided examples: <code>litmus/types-float/float-arithmetic-fact.reject.prvb</code>
+keeps its verdict (<code>x + 0.0 === x</code> is false for <code>x = -0.0</code>), but its
+expected message, &quot;nothing is known about float arithmetic&quot;, becomes
+untrue; accepting this RFC is the owner's authorization to change that
+message in the build. <code>litmus/ops-float/float-bits-round-trip.accept.prvb</code>
+is unchanged. The lemma <code>bits_round_trip</code> keeps its name.
+<code>litmus/types-class/structural-bound-float.reject.prvb</code> still rejects
+plain floats under the <code>Structural</code> bound.</p>
+<table>
+<thead>
+<tr>
+  <th>Rule</th>
+  <th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>types.float.literal</code></td>
+  <td><code>litmus-packages/floats/literal-hex-exact.accept.json</code>, <code>litmus-packages/floats/literal-hex-inexact.reject.json</code>, <code>litmus-packages/floats/literal-nearest.accept.json</code>, <code>litmus-packages/floats/literal-overflow.reject.json</code>, <code>litmus-packages/floats/literal-underflow.reject.json</code>, <code>litmus-packages/floats/literal-zero.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>types.float.model</code></td>
+  <td><code>litmus-packages/floats/clamp-nan-forgotten.reject.json</code>, <code>litmus-packages/floats/clamp-nan-handled.accept.json</code>, <code>litmus-packages/floats/constant-sum.accept.json</code>, <code>litmus-packages/floats/models-identify-nans.accept.json</code>, <code>litmus-packages/floats/rounding-not-real.reject.json</code>, <code>litmus-packages/floats/signed-zeros-distinct.reject.json</code>, <code>litmus-packages/floats/signed-zeros-equal.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>logic.eq.equiv</code></td>
+  <td><code>litmus-packages/floats/clamp-nan-forgotten.reject.json</code>, <code>litmus-packages/floats/clamp-nan-handled.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.std.logical</code></td>
+  <td><code>litmus-packages/floats/clamp-nan-handled.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.float.prims</code></td>
+  <td><code>litmus-packages/floats/arithmetic.accept.json</code>, <code>litmus-packages/floats/divide-by-zero.accept.json</code>, <code>litmus-packages/floats/mul-add-every-target.accept.json</code>, <code>litmus-packages/floats/no-shift.reject.json</code>, <code>litmus-packages/floats/sqrt-mul-add.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.float.nan</code></td>
+  <td><code>litmus-packages/floats/nan-bits-unknown.reject.json</code>, <code>litmus-packages/floats/nan-boxing.accept.json</code>, <code>litmus-packages/floats/nan-is-nan.accept.json</code>, <code>litmus-packages/floats/neg-flips-sign.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.float.env</code></td>
+  <td><code>litmus-packages/floats/subnormal-kept.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.float.routines</code></td>
+  <td><code>litmus-packages/floats/mul-add-every-target.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.float.bits</code></td>
+  <td><code>litmus-packages/floats/bits-wrong-width.reject.json</code>, <code>litmus-packages/floats/nan-boxing.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.float.convert</code></td>
+  <td><code>litmus-packages/floats/float-narrow.reject.json</code>, <code>litmus-packages/floats/float-widen.accept.json</code>, <code>litmus-packages/floats/int-inexact.reject.json</code>, <code>litmus-packages/floats/int-widen.accept.json</code>, <code>litmus-packages/floats/round-from.accept.json</code>, <code>litmus-packages/floats/to-int-fraction.reject.json</code>, <code>litmus-packages/floats/to-int-proved.accept.json</code>, <code>litmus-packages/floats/to-int-unproved.reject.json</code>, <code>litmus-packages/floats/trunc-from.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>ops.float.pattern</code></td>
+  <td><code>litmus-packages/floats/compare-instead.accept.json</code>, <code>litmus-packages/floats/constant-pattern.reject.json</code>, <code>litmus-packages/floats/literal-pattern.reject.json</code></td>
+</tr>
+<tr>
+  <td><code>gen.std.float</code></td>
+  <td><code>litmus-packages/floats/not-eq.reject.json</code>, <code>litmus-packages/floats/not-ord.reject.json</code>, <code>litmus-packages/floats/partial-ord.accept.json</code>, <code>litmus-packages/floats/total-ord.accept.json</code>, <code>litmus-packages/floats/total-zeros-differ.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>core.syntax.float</code></td>
+  <td><code>litmus-packages/floats/literal-nearest.accept.json</code></td>
+</tr>
+<tr>
+  <td><code>core.check.float</code></td>
+  <td><code>litmus-packages/floats/comparison-arm.accept.json</code>, <code>litmus-packages/floats/constant-sum.accept.json</code>, <code>litmus-packages/floats/nan-bits-unknown.reject.json</code>, <code>litmus-packages/floats/nan-is-nan.accept.json</code>, <code>litmus-packages/floats/rounding-not-real.reject.json</code>, <code>litmus-packages/floats/subnormal-kept.accept.json</code>, <code>litmus-packages/floats/overflow-below.accept.json</code>, <code>litmus-packages/floats/overflow-at.accept.json</code>, <code>litmus-packages/floats/overflow-above.accept.json</code>, <code>litmus-packages/floats/division-overflow.accept.json</code>, <code>litmus-packages/floats/division-overflow-finite.reject.json</code>, <code>litmus-packages/floats/division-half-subnormal.accept.json</code>, <code>litmus-packages/floats/division-subnormal-even.accept.json</code>, <code>litmus-packages/floats/division-third.accept.json</code>, <code>litmus-packages/floats/division-zero-sign.accept.json</code>, <code>litmus-packages/floats/division-infinite-denominator.accept.json</code>, <code>litmus-packages/floats/division-two-infinities.accept.json</code>, <code>litmus-packages/floats/sqrt-negative-zero.accept.json</code>, <code>litmus-packages/floats/sqrt-lost-sign.reject.json</code>, <code>litmus-packages/floats/sqrt-negative.accept.json</code>, <code>litmus-packages/floats/sqrt-infinity.accept.json</code>, <code>litmus-packages/floats/sqrt-nan.accept.json</code>, <code>litmus-packages/floats/sqrt-two.accept.json</code></td>
+</tr>
+</tbody>
+</table>
+<h2>Interactions</h2>
+<table>
+<thead>
+<tr>
+  <th>Area</th>
+  <th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Types and interfaces</td>
+  <td>No new types; float literals checked for range; <code>as</code> gains float conversions</td>
+</tr>
+<tr>
+  <td>Contracts, logic and proofs</td>
+  <td><code>types.float.opaque</code> goes; floats have a computing IEEE model; <code>==</code> on floats is a partial equivalence</td>
+</tr>
+<tr>
+  <td>Ownership and permissions</td>
+  <td>None: floats are <code>Copy</code> plain data</td>
+</tr>
+<tr>
+  <td>Erasure and runtime behavior</td>
+  <td>New IR operand and primitives; exact IEEE on every backend; NaN bits per operation unspecified</td>
+</tr>
+<tr>
+  <td>Modules, compilation and caching</td>
+  <td>The IEEE library definitions are part of the std sysroot, checked once</td>
+</tr>
+<tr>
+  <td>C interoperability</td>
+  <td><code>float</code>, <code>double</code>; <code>long double</code> stays unsupported</td>
+</tr>
+<tr>
+  <td>Diagnostics</td>
+  <td>Literal overflow/underflow; proofs that fail on a NaN case show the NaN case; no core names in messages</td>
+</tr>
+<tr>
+  <td>Trust model and Lean model</td>
+  <td>No new trust in the checker: the bit-level definitions are the prelude's, checked by both kernels; no C math library (F10). One new obligation at the foreign boundary, trusted like an <code>extern</code> contract: a C function Proverb calls returns with the control settings it was given (F15)</td>
+</tr>
+</tbody>
+</table>
+<h2>Alternatives</h2>
+<ul>
+<li><strong>Keep floats opaque in the logic.</strong> Cheapest; no proof about a float
+is possible, and <code>clamp01</code> cannot be specified. Rejected in the
+decision F1.</li>
+<li><strong>Read floats as real numbers in proofs.</strong> What many verifiers do for
+convenience. Unsound: <code>(1e20 + 1.0) - 1e20</code> is <code>0.0</code>, not <code>1.0</code>.</li>
+<li><strong>Canonical NaN at run time.</strong> Makes every result's bits known, at the
+cost of a test after every operation that may give a NaN. F2.</li>
+<li><strong>Collapse NaNs in the snapshot.</strong> Simpler core (every result a closed
+function), but no proof about NaN boxing. F3.</li>
+</ul>
+<h2>Prior art</h2>
+<ul>
+<li>Rust <a href="https://rust-lang.github.io/rfcs/3514-float-semantics.html">RFC 3514</a>:
+IEEE results except NaN bits, which are chosen nondeterministically from
+a set (preferred NaN or a propagated input payload); <code>-</code>, <code>abs</code>,
+<code>copysign</code> are bitwise; no fast-math, no flush to zero, no environment.
+Proverb takes the same frame and promises less about NaN bits (any NaN).</li>
+<li>Rust <code>f16</code>/<code>f128</code> (<a href="https://rust-lang.github.io/rfcs/3453-f16-and-f128.html">RFC 3453</a>):
+<code>f16</code> stabilizing in 2026 (LLVM 22 clears its blockers, Cranelift still
+lacks builtins), <code>f128</code> further off, tied to <code>long double</code> interop
+(<a href="https://goals.rust-lang.org/2026/stabilizing-f16.html">project goal</a>).</li>
+<li>Flocq (Coq) and the IEEE model in Isabelle/HOL: floats as a format plus
+a rounding of exact values, with proofs relating it to IEEE's text. The
+<code>Ieee</code> model and <code>round</code> follow the same shape.</li>
+<li>Zig: <code>f16</code>, <code>f32</code>, <code>f64</code>, <code>f80</code>, <code>f128</code>, software where the target lacks
+them; <code>@setFloatMode</code> opts into fast math. Proverb has no fast mode.</li>
+<li>Why3, SPARK, Frama-C: an IEEE theory in the logic, with float values
+rounding exact reals; SMT float theory does the proving there.</li>
+</ul>
+<h2>Unresolved questions</h2>
+<p>None open in this RFC. Left to later RFCs, by
+decision: <code>f16</code>, <code>f128</code> and <code>bf16</code>
+(<a href="../../issues/float-extra-widths/index.html">float-extra-widths</a>); correctly
+rounded elementary functions
+(<a href="../../issues/float-elementary-functions/index.html">float-elementary-functions</a>);
+directed rounding as explicit library operations; lemmas bounding
+rounding error. The build depends on RFC 0058 for <code>Ieee&lt;EXP, PREC&gt;</code>'s
+const parameters (format marker types stand in if it is not accepted
+first) and for constant evaluation.</p>
+<p>Implementation sequence after acceptance: (1) the IEEE library
+definitions and their Lean proofs, kernel/kernel differential test;
+(2) core constants, primitives and the checker, Lean then Rust;
+(3) elaboration of literals, operators and conversions, std impls;
+(4) erasure IR and the three backends; (5) the evaluator and Lean interpreters.
+Owners: agent 4 for core, erasure and backends; the macros thread for the
+evaluator.</p>
+</article>
+</main>
+<footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
+<dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
+<div id="toast" role="status"></div>
+</body></html>

@@ -12,7 +12,7 @@
 
 <script defer src="../../assets/site.js"></script>
 </head>
-<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<body data-root="../../" data-page="article" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
 <symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
@@ -31,7 +31,7 @@
 <button class="hamb" aria-label="Menu and search">☰</button>
 </nav></header>
 <main class="lesson">
-<div class="spread"><a href="../../reference/index.html">Reference</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/README.md">View source ↗</a></div>
+<div class="spread"><a href="../../reference/index.html">Reference</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/jitter/README.md">View source ↗</a></div>
 <h1>Jitter</h1>
 <article><p>Jitter is a standalone Rust workspace for demand-driven native execution.
 The engine currently targets Linux x86-64 and LLVM 19. The store builds
@@ -51,19 +51,19 @@ cargo run --locked --features demo --example embed</pre><div class="copytools">
 <button class="grab" title="Copy code" aria-label="Copy code"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><use href="#duplicate"/></svg></button>
 </div></div>
 </details>
-<p>The <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/examples/embed.rs">embedding example</a> runs two isolated calls and
+<p>The <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/jitter/examples/embed.rs">embedding example</a> runs two isolated calls and
 prints <code>main(20) = 42</code> and <code>main(0) = 7</code>. It uses an in-memory store.</p>
-<p>The <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/spikes/jitter/README.md">fixture CLI</a> exercises the engine with a
+<p>The <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/spikes/jitter/README.md">fixture CLI</a> exercises the engine with a
 small unary language. Run its integration suite with
 <code>cargo test --locked --manifest-path ../spikes/jitter/Cargo.toml</code>.
 The optional <code>demo</code> feature provides the example compiler.</p>
 <h2>Embedding</h2>
 <ol>
-<li>Pin an immutable <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/src/revision.rs">Revision</a> or construct a
-<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/src/lib.rs">Program</a>. Supply a symbol name, immutable input and
+<li>Pin an immutable <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/jitter/src/revision.rs">Revision</a> or construct a
+<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/jitter/src/lib.rs">Program</a>. Supply a symbol name, immutable input and
 environment digest per function. Include all compilation dependencies,
 including imported ABIs, in that input or environment.</li>
-<li>Implement <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/src/lib.rs">Compiler and Codegen</a>. Give each a versioned
+<li>Implement <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/jitter/src/lib.rs">Compiler and Codegen</a>. Give each a versioned
 identity. Supply relocatable objects defining <code>jitter_body_NAME</code> and
 importing <code>jitter_call_NAME</code>. The image also binds the SysV functions
 <code>memcpy</code>, <code>memmove</code> and <code>memset</code> and the compiler runtime's 128-bit
@@ -101,28 +101,28 @@ and the inputs of dependent objects must cover each region's layout.
 Host entries take and return a single
 unsigned 64-bit value. The embedding compiler owns signature agreement
 for internal calls and must validate the revision before execution.</li>
-<li>Start a <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/src/engine.rs">Service</a> in a Tokio runtime. Pass its client
-to a <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/src/isolate/mod.rs">Pool</a> and supply an executable that dispatches
+<li>Start a <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/jitter/src/engine.rs">Service</a> in a Tokio runtime. Pass its client
+to a <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/jitter/src/isolate/mod.rs">Pool</a> and supply an executable that dispatches
 <code>--image-worker</code> immediately after exec. The worker runs single-threaded
 with a trusted host socket on stdin. Prepare an image, run individual
 entries, then drop images before shutting the service down.</li>
-<li>Use <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/store/src/lib.rs">jitter-store</a> for storage. Open one LMDB handle
+<li>Use <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/jitter/store/src/lib.rs">jitter-store</a> for storage. Open one LMDB handle
 per private local cache directory and share it across compiler queries
 and native requests. Give each stage a separate versioned namespace.
 Keep transactions short and revalidate inputs before using cached results.
-See the <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/store/README.md">storage contract</a>. The engine omits LMDB by
+See the <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/jitter/store/README.md">storage contract</a>. The engine omits LMDB by
 default. Enable its <code>lmdb</code> feature to use <code>jitter::store::Lmdb</code>.</li>
 </ol>
 <p>A test that exhausts its budget returns an error carrying
-<a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/src/isolate/mod.rs"><code>isolate::TestTimeout</code></a>. The budget starts after
+<a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/jitter/src/isolate/mod.rs"><code>isolate::TestTimeout</code></a>. The budget starts after
 the pool admits the request and includes work on demand. A timeout
 leaves the parent available for subsequent tests. Startup and linking
 errors have their own diagnostics.</p>
 <p>Language-specific checks, report encoding and decisions about AOT fallback
-belong to the embedding driver. See the <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/compiler/crates/driver/src/jit.rs">Proverb adapter</a>
+belong to the embedding driver. See the <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/compiler/crates/driver/src/jit.rs">Proverb adapter</a>
 for a second consumer.</p>
 <h2>Packing and cache ownership</h2>
-<p>On a native miss the host looks up the function's <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/jitter/store/README.md#publishing-erased-ir">IR slot</a>.
+<p>On a native miss the host looks up the function's <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/jitter/store/README.md#publishing-erased-ir">IR slot</a>.
 Return one complete record from <code>Compiler::compile</code>. The service publishes it
 to the same store as native objects. The compiler owns the record format and
 its identity. The store owns transactions and checksums. An eager producer
@@ -135,8 +135,8 @@ without retry.</p>
 </article>
 </main>
 <footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
-<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
-<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
 <dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
 <div id="toast" role="status"></div>
 </body></html>

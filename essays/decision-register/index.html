@@ -12,7 +12,7 @@
 
 <script defer src="../../assets/site.js"></script>
 </head>
-<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<body data-root="../../" data-page="article" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
 <symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
@@ -31,7 +31,7 @@
 <button class="hamb" aria-label="Menu and search">☰</button>
 </nav></header>
 <main class="lesson">
-<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/design/decision-register.md">View source ↗</a></div>
+<div class="spread"><a href="../../essays/index.html">Essays</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/design/decision-register.md">View source ↗</a></div>
 <h1>Decision register</h1>
 <article><ul>
 <li><strong>Status:</strong> accepted</li>
@@ -46,7 +46,7 @@
 <li><strong>Decision:</strong> one sentence, in the owner's terms.</li>
 <li><strong>Rules or area:</strong> the rule ids it affects (<code>ops.loop.gives</code>), or the area when no rule exists yet.</li>
 <li><strong>Source:</strong> where the owner said it: an accepted RFC, a closed <code>decision</code> issue, a pull request, or the project thread (name the thread and time).</li>
-<li><strong>Serves:</strong> the standing principle it serves (P1-P9 in <a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/consistency-audit.md#the-principles-checked-against">the consistency audit</a>), or <code>—</code>.</li>
+<li><strong>Serves:</strong> the standing principle it serves (P1-P9 in <a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/consistency-audit.md#the-principles-checked-against">the consistency audit</a>), or <code>—</code>.</li>
 <li><strong>Recorded in:</strong> where it binds in the repository: <code>spec</code>, <code>RFC nnnn</code>, <code>issue &lt;name&gt;</code>, <code>PR #n</code> while unmerged, or <code>notes only</code> when nothing in the repository records it yet. A <code>notes only</code> row is a debt: the next pull request in its area records it.</li>
 <li><strong>Audit:</strong> the conflict row in the consistency audit, if any, or another decision it conflicts with.</li>
 </ul>
@@ -190,12 +190,27 @@
 | D129 | 12-17 23:59Z | PROVISIONAL (agent): new Core form <code>bind x := p</code> (core.check.bind) names a place's logical value as a defined variable, so a pattern can bind a proof field of an opened struct | Core <code>core.check.bind</code>; RFC 0080 slice 5 | thread &quot;Build RFC 0080 in Core and erasure&quot; | P1 | PR #242 (M1-705) | — |
 | D130 | 12-18 00:09Z | PROVISIONAL (agent): Core functions with bodies may give logical results (core.check.logical-results no longer limited to bodiless fns), for RFC 0081 result tuples in std and user fns; RFC 0081 is a draft (PR #259) | Core <code>core.check.logical-results</code>; RFC 0081 | thread &quot;Build RFC 0080 in Core and erasure&quot; | P1 | PR #242 (M1-706) | — |
 | D131 | 12-18 06:34Z | RFC 0079 (rules for the M1 owner decisions) accepted, confirming D126 | ch05, ch10, ch11, ch31 | lead thread card | — | RFC 0079 | — |
-| D134 | 12-18 09:08Z | A let binds only the outermost operation’s outputs, so <code>let x # known = f()?;</code> names the continuing proof from <code>Try::branch</code> and a separate let can name what <code>f</code> gives. | <code>fn.contract.explicit</code>, <code>ops.try.fact</code>, <code>elab.table</code> | PR review thread on nested proof bindings, 12-18 09:08Z | — | RFC 0002, PR #249 | — |</p>
+| D132 | 12-12 07:30Z | Use the exact IEEE model in proofs and keep it in std. | <code>types.float.model</code> | PR #187, owner log in <code>issues/floats.md</code> F1 | P4 | RFC 0060 (proposed) | — |
+| D133 | 12-12 07:30Z | Keep every bit in the snapshot, including NaN payloads. | <code>types.float.model</code> | PR #187, owner log in <code>issues/floats.md</code> F3 | P1 | RFC 0060 (proposed) | CORE-17 |
+| D134 | 12-18 09:08Z | A let binds only the outermost operation’s outputs, so <code>let x # known = f()?;</code> names the continuing proof from <code>Try::branch</code> and a separate let can name what <code>f</code> gives. | <code>fn.contract.explicit</code>, <code>ops.try.fact</code>, <code>elab.table</code> | PR review thread on nested proof bindings, 12-18 09:08Z | — | RFC 0002, PR #249 | — |
+| D135 | 12-12 08:53Z | Use IEEE partial comparison on floats and bitwise equality with totalOrder on Total. | <code>gen.std.float</code> | PR #187, owner log in <code>issues/floats.md</code> F4 | P6 | RFC 0060 (proposed) | — |
+| D136 | 12-12 09:09Z | Supply the core primitive set in F5 and implement the remaining methods in std. | <code>ops.float.prims</code> | PR #187, owner log in <code>issues/floats.md</code> F5 | P6 | RFC 0060 (proposed) | — |
+| D137 | 12-12 09:32Z | Start with f32 and f64 only (confirmed 18:15Z). | <code>core.syntax.float</code> | PR #187, owner log in <code>issues/floats.md</code> F6 | P8 | RFC 0060 (proposed) | — |
+| D138 | 12-12 09:56Z | Keep as value-preserving. Float-to-integer as requires an integral value in range and trunc_from truncates (clarified 18:53Z). | <code>ops.float.convert</code> | PR #187, owner log in <code>issues/floats.md</code> F7 | P6 | RFC 0060 (proposed) | — |
+| D139 | 12-12 10:00Z | Round decimal literals to nearest even, reject overflow and nonzero values rounded to zero, and require exact hexadecimal literals. | <code>types.float.literal</code> | PR #187, owner log in <code>issues/floats.md</code> F8 | P1 | RFC 0060 (proposed) | — |
+| D140 | 12-12 10:03Z | Fix the default rounding mode to nearest even and hide the floating-point environment. | <code>ops.float.env</code> | PR #187, owner log in <code>issues/floats.md</code> F9 | P8 | RFC 0060 (proposed) | — |
+| D141 | 12-12 10:04Z | Defer elementary functions until proved correctly rounded in Proverb without libm. | <code>ops.float.routines</code> | PR #187, owner log in <code>issues/floats.md</code> F10 | P6 | RFC 0060 (proposed) | — |
+| D142 | 12-12 16:02Z | Evaluate every core float primitive in constants and reject NaNs produced by operations with unspecified NaN bits. | <code>const.eval.supplied</code> | PR #187, owner log in <code>issues/floats.md</code> F12 | P4 | RFC 0060 (proposed) | — |
+| D143 | 12-12 16:15Z | Exclude float values from patterns. | <code>ops.float.pattern</code> | PR #187, owner log in <code>issues/floats.md</code> F13 | P6 | RFC 0060 (proposed) | — |
+| D144 | 12-12 18:15Z | Use proved Proverb routines wherever hardware cannot supply the exact operation. | <code>ops.float.routines</code> | PR #187, owner log in <code>issues/floats.md</code> F14 | P8 | RFC 0060 (proposed) | — |
+| D145 | 12-12 18:17Z | Put the bit definitions in the core prelude and define Ieee in std over them. | <code>core.check.float</code> | PR #187, owner log in <code>issues/floats.md</code> F11 | P4 | RFC 0060 (proposed) | — |
+| D146 | 12-12 18:53Z | On foreign entry check, set and restore control settings, including callbacks. Trust external callees to preserve controls (refined 18:57Z). | <code>ops.float.env</code> | PR #187, owner log in <code>issues/floats.md</code> F15 | P8 | RFC 0060 (proposed) | — |
+| D147 | 12-12 07:44Z | An arithmetic NaN may have any NaN encoding on each execution. | <code>ops.float.nan</code> | PR #187, owner log in <code>issues/floats.md</code> F2 | P8 | RFC 0060 (proposed) | — |</p>
 </article>
 </main>
 <footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
-<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
-<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
 <dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
 <div id="toast" role="status"></div>
 </body></html>

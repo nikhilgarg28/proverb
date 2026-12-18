@@ -12,7 +12,7 @@
 
 <script defer src="../../assets/site.js"></script>
 </head>
-<body data-root="../../" data-page="article" data-rev="ad2c0cec6fa27ee4c68880a34e86f90849da6f44">
+<body data-root="../../" data-page="article" data-rev="5f9b7343c55d876353f7781f74bababaf5ab3450">
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="duplicate"><rect x="5.6" y="5.6" width="8.4" height="8.4" rx="1.7"/><path d="M10.5 3.2V3a1.3 1.3 0 0 0-1.3-1.3H3A1.3 1.3 0 0 0 1.7 3v6.1A1.3 1.3 0 0 0 3 10.4h.2"/></symbol>
 <symbol id="contrast"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor" stroke="none"/></symbol>
@@ -31,7 +31,7 @@
 <button class="hamb" aria-label="Menu and search">☰</button>
 </nav></header>
 <main class="lesson">
-<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/issues/assurance-arithmetic.md">View source ↗</a></div>
+<div class="spread"><a href="../../roadmap/index.html">Roadmap</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/issues/assurance-arithmetic.md">View source ↗</a></div>
 <h1>Reconcile the type batch with RFC 0003</h1>
 <article><ul>
 <li><strong>Kind:</strong> task</li>
@@ -230,68 +230,68 @@ signatures, not arbitrary inspection of the callee body.</p>
 </thead>
 <tbody>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/fn-closure/move-closure-stored.accept.prvb">fn-closure/move-closure-stored</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/fn-closure/move-closure-stored.accept.prvb">fn-closure/move-closure-stored</a></td>
   <td>The closure adds unconstrained <code>u32</code> inputs <code>n</code> and <code>k</code>; <code>k = MAX</code>, <code>n = 1</code> overflows.</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/fn-pointer/fn-pointer-table.accept.prvb">fn-pointer/fn-pointer-table</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/fn-pointer/fn-pointer-table.accept.prvb">fn-pointer/fn-pointer-table</a></td>
   <td><code>inc</code> and <code>dbl</code> have no upper-bound preconditions; both bodies admit overflowing inputs.</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/mod-prelude/prelude-name-hidden.accept.prvb">mod-prelude/prelude-name-hidden</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/mod-prelude/prelude-name-hidden.accept.prvb">mod-prelude/prelude-name-hidden</a></td>
   <td><code>width * height</code> has no product bound; both fields are arbitrary <code>u32</code>.</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/name-binding/module-and-member.accept.prvb">name-binding/module-and-member</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/name-binding/module-and-member.accept.prvb">name-binding/module-and-member</a></td>
   <td>Neither <code>one</code> signature promises its returned value. Their sum is not bounded by the contracts, even though both shown bodies return 1.</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/name-binding/module-value-coexist.accept.prvb">name-binding/module-value-coexist</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/name-binding/module-value-coexist.accept.prvb">name-binding/module-value-coexist</a></td>
   <td><code>flush</code> has no result contract; adding 7 cannot be proved safe from its signature, even though its shown body returns 0.</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/name-binding/pattern-unique.accept.prvb">name-binding/pattern-unique</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/name-binding/pattern-unique.accept.prvb">name-binding/pattern-unique</a></td>
   <td>The tuple can contain <code>(u32::MAX, 1)</code>.</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/ops-for/for-consume.accept.prvb">ops-for/for-consume</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/ops-for/for-consume.accept.prvb">ops-for/for-consume</a></td>
   <td>The sum has no bound on accumulated values.</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/ops-for/for-lend.accept.prvb">ops-for/for-lend</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/ops-for/for-lend.accept.prvb">ops-for/for-lend</a></td>
   <td>The sum has no bound on accumulated values.</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/ops-for/for-range-fact.accept.prvb">ops-for/for-range-fact</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/ops-for/for-range-fact.accept.prvb">ops-for/for-range-fact</a></td>
   <td>The index bound does not bound the sum of array elements.</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/ops-using/using-in-loop.accept.prvb">ops-using/using-in-loop</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/ops-using/using-in-loop.accept.prvb">ops-using/using-in-loop</a></td>
   <td>A <code>u32</code> count has neither an upper-bound invariant nor an input-length bound. On a 64-bit target the number of matches may exceed <code>u32::MAX</code>.</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/types-param/linear-elements-consumed.accept.prvb">types-param/linear-elements-consumed</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/types-param/linear-elements-consumed.accept.prvb">types-param/linear-elements-consumed</a></td>
   <td>The sum of redeemed ticket IDs has no bound.</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/values-alias/alias-read-keeps-root-readable.accept.prvb">values-alias/alias-read-keeps-root-readable</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/values-alias/alias-read-keeps-root-readable.accept.prvb">values-alias/alias-read-keeps-root-readable</a></td>
   <td>Length bounds do not bound the sum of the three <code>u32</code> elements.</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/values-alias/alias-root-after-block.accept.prvb">values-alias/alias-root-after-block</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/values-alias/alias-root-after-block.accept.prvb">values-alias/alias-root-after-block</a></td>
   <td>Setting <code>p.x</code> to 3 leaves <code>p.y</code> unrestricted; their sum can overflow.</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/values-exclusive/alias-disjoint-fields.accept.prvb">values-exclusive/alias-disjoint-fields</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/values-exclusive/alias-disjoint-fields.accept.prvb">values-exclusive/alias-disjoint-fields</a></td>
   <td><code>b + 1</code> has no upper bound on the borrowed <code>u32</code> field.</td>
 </tr>
 </tbody>
 </table>
 <p><strong>Two additional schematic examples need clarification:</strong></p>
 <ul>
-<li><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/fn-closure/for-filter-captures-ref.accept.prvb">for-filter-captures-ref</a>
+<li><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/fn-closure/for-filter-captures-ref.accept.prvb">for-filter-captures-ref</a>
 accumulates <code>u.score</code>, but omits the definition/invariants of <code>User</code>.</li>
-<li><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus/values-alias/alias-per-iteration.accept.prvb">alias-per-iteration</a>
+<li><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus/values-alias/alias-per-iteration.accept.prvb">alias-per-iteration</a>
 increments <code>cell.count</code>, but omits the definition/invariants of <code>Cell</code>.</li>
 </ul>
 <p>As written neither supplies a safety bound. If the omitted fields are
@@ -317,103 +317,103 @@ all declared bodies, not merely the inputs used by each run annotation.</p>
 </thead>
 <tbody>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-call-through-a-function-pointer.accept.json">a call through a function pointer</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/a-call-through-a-function-pointer.accept.json">a call through a function pointer</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-fact-about-the-version-before-a-change.accept.json">a fact about the version before a change</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/a-fact-about-the-version-before-a-change.accept.json">a fact about the version before a change</a></td>
   <td>Unbounded <code>bump</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-hold-of-mut-writes-back-at-its-release.accept.json">a hold of &amp;mut writes back at its release</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/a-hold-of-mut-writes-back-at-its-release.accept.json">a hold of &amp;mut writes back at its release</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-hold-that-spans-a-loop.accept.json">a hold that spans a loop</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/a-hold-that-spans-a-loop.accept.json">a hold that spans a loop</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-place-held-by-is-read.accept.json">a place held by &amp; is read</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/a-place-held-by-is-read.accept.json">a place held by &amp; is read</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-slice-reads-within-its-length.accept.json">a slice reads within its length</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/a-slice-reads-within-its-length.accept.json">a slice reads within its length</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-static-is-read.accept.json">a static is read</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/a-static-is-read.accept.json">a static is read</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-struct-literal-and-a-borrowed-field.accept.json">a struct literal and a borrowed field</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/a-struct-literal-and-a-borrowed-field.accept.json">a struct literal and a borrowed field</a></td>
   <td>Unbounded <code>bump</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/a-write-through-a-hold-of-a-part-of-a-hold.accept.json">a write through a hold of a part of a hold</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/a-write-through-a-hold-of-a-part-of-a-hold.accept.json">a write through a hold of a part of a hold</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/an-element-exchanged-by-replace.accept.json">an element exchanged by replace</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/an-element-exchanged-by-replace.accept.json">an element exchanged by replace</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/an-element-read-in-bounds.accept.json">an element read in bounds</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/an-element-read-in-bounds.accept.json">an element read in bounds</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/an-exchange-leaves-the-other-elements-known.accept.json">an exchange leaves the other elements known</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/an-exchange-leaves-the-other-elements-known.accept.json">an exchange leaves the other elements known</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/an-index-known-in-bounds-from-a-test.accept.json">an index known in bounds from a test</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/an-index-known-in-bounds-from-a-test.accept.json">an index known in bounds from a test</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/multiplication-overflow-aborts.accept.json">multiplication overflow aborts</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/multiplication-overflow-aborts.accept.json">multiplication overflow aborts</a></td>
   <td>Deliberate overflow/underflow</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/overflow-aborts.accept.json">overflow aborts</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/overflow-aborts.accept.json">overflow aborts</a></td>
   <td>Deliberate overflow/underflow</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/subtraction-underflow-aborts.accept.json">subtraction underflow aborts</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/subtraction-underflow-aborts.accept.json">subtraction underflow aborts</a></td>
   <td>Deliberate overflow/underflow</td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/the-caller-learns-a-field-s-new-value.accept.json">the caller learns a field's new value</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/the-caller-learns-a-field-s-new-value.accept.json">the caller learns a field's new value</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/the-caller-learns-what-mut-did.accept.json">the caller learns what &amp;mut did</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/the-caller-learns-what-mut-did.accept.json">the caller learns what &amp;mut did</a></td>
   <td>Unbounded <code>bump</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/the-length-of-a-range.accept.json">the length of a range</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/the-length-of-a-range.accept.json">the length of a range</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/the-other-fields-are-known-after-mut-of-one.accept.json">the other fields are known after &amp;mut of one</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/the-other-fields-are-known-after-mut-of-one.accept.json">the other fields are known after &amp;mut of one</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/two-elements-at-different-literal-indices-passed-by-mut.accept.json">two elements at different literal indices passed by &amp;mut</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/two-elements-at-different-literal-indices-passed-by-mut.accept.json">two elements at different literal indices passed by &amp;mut</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/two-elements-known-to-differ-passed-by-mut.accept.json">two elements known to differ passed by &amp;mut</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/two-elements-known-to-differ-passed-by-mut.accept.json">two elements known to differ passed by &amp;mut</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/two-fields-of-one-struct-passed-by-mut.accept.json">two fields of one struct passed by &amp;mut</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/two-fields-of-one-struct-passed-by-mut.accept.json">two fields of one struct passed by &amp;mut</a></td>
   <td>Unbounded <code>bump</code>, <code>double</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/write-through-mut.accept.json">write through &amp;mut</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/write-through-mut.accept.json">write through &amp;mut</a></td>
   <td>Unbounded <code>bump</code></td>
 </tr>
 <tr>
-  <td><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/litmus-core/zero-sized-call-results-retain-effects.accept.json">zero-sized call results retain effects</a></td>
+  <td><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/litmus-core/zero-sized-call-results-retain-effects.accept.json">zero-sized call results retain effects</a></td>
   <td>Unbounded <code>tick</code></td>
 </tr>
 </tbody>
@@ -638,8 +638,8 @@ finish this audit and a fresh review before RFC 0003 is accepted.</p>
 </article>
 </main>
 <footer><div class="wrap spread"><div class="row"><a href="../../index.html" class="brand"><img src="../../assets/tape-mark.svg" alt="">Proverb</a> <small>Developer preview</small></div><div class="links">
-<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/ad2c0cec6fa27ee4c68880a34e86f90849da6f44/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
-<a href="https://github.com/nikhilgarg28/proverb/commit/ad2c0cec6fa27ee4c68880a34e86f90849da6f44">ad2c0cec ↗</a></div></div></footer>
+<a href="../../install/index.html">Install</a><a href="https://github.com/nikhilgarg28/proverb/blob/5f9b7343c55d876353f7781f74bababaf5ab3450/LICENSE">MIT license</a><a href="../../reference/index.html">Reference</a>
+<a href="https://github.com/nikhilgarg28/proverb/commit/5f9b7343c55d876353f7781f74bababaf5ab3450">5f9b7343 ↗</a></div></div></footer>
 <dialog id="search" aria-label="Site search"><div class="spread"><input type="search" placeholder="Find a rule, issue or page…" aria-label="Search" autofocus><button aria-label="Close">×</button></div><nav></nav></dialog>
 <div id="toast" role="status"></div>
 </body></html>
