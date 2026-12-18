@@ -17,7 +17,12 @@ pub enum Binding {
     InitU32,
     ReadU32,
     TakeU32,
-    FreeU32,
+    /// `free(p)` from the C library, at any pointee (RFC 0082 `env.birth`).
+    Free,
+    /// `aligned_alloc(align, size)` from the C library: a fresh block of at
+    /// least `size` bytes at a power-of-two `align`; aborts when the
+    /// allocator has none (RFC 0082 `env.birth`).
+    AlignedAlloc,
     /// The supplied implementation must satisfy the original core contract.
     External(String),
 }
@@ -34,7 +39,8 @@ impl Options {
                 ("init", Binding::InitU32),
                 ("read", Binding::ReadU32),
                 ("take", Binding::TakeU32),
-                ("free", Binding::FreeU32),
+                ("free", Binding::Free),
+                ("aligned_alloc", Binding::AlignedAlloc),
             ]
             .into_iter()
             .map(|(n, b)| (n.to_string(), b))
@@ -461,13 +467,18 @@ fn validate_binding(p: &Program, f: &Function, binding: &Binding) -> Result<()> 
     let u32_ = |t: TypeId| p.types[t.0] == Type::U32;
     let unit = |t: TypeId| p.types[t.0] == Type::Unit;
     let ptr = |t: TypeId| matches!(p.types[t.0], Type::Pointer(t) if u32_(t));
+    let any_ptr = |t: TypeId| matches!(p.types[t.0], Type::Pointer(_));
+    let usize_ = |t: TypeId| p.types[t.0] == p.usize_type();
     let ts: Vec<_> = f.params.iter().map(|a| f.locals[a.local.0].ty).collect();
     let valid = f.params.iter().all(|a| a.mode == Mode::Value)
         && match binding {
             Binding::AllocU32 => ts.is_empty() && ptr(f.result),
             Binding::InitU32 => ts.len() == 2 && ptr(ts[0]) && u32_(ts[1]) && unit(f.result),
             Binding::ReadU32 | Binding::TakeU32 => ts.len() == 1 && ptr(ts[0]) && u32_(f.result),
-            Binding::FreeU32 => ts.len() == 1 && ptr(ts[0]) && unit(f.result),
+            Binding::Free => ts.len() == 1 && any_ptr(ts[0]) && unit(f.result),
+            Binding::AlignedAlloc => {
+                ts.len() == 2 && usize_(ts[0]) && usize_(ts[1]) && any_ptr(f.result)
+            }
             Binding::External(_) => true,
         };
     if !valid && !matches!(binding, Binding::External(_)) {

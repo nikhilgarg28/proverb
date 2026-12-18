@@ -443,6 +443,14 @@ pub enum Stmt {
     /// be null. This is how a shared generic body moves a
     /// value whose size it knows only from a witness.
     CopyBytes(Operand, Operand, Operand),
+    /// Copy a number of bytes (a `u64`) from the second pointer to the
+    /// first; the ranges may overlap (memmove, RFC 0082 `move`). At length
+    /// zero either pointer may be null.
+    MoveBytes(Operand, Operand, Operand),
+    /// Set a number of bytes (a `u64`) from the pointer to the byte (a
+    /// `u8`) (memset, RFC 0082 `write_bytes`). At length zero the pointer
+    /// may be null.
+    SetBytes(Operand, Operand, Operand),
     /// Free every slot made since the mark (a `u64` from
     /// [`Value::SlotMark`]) was taken.
     SlotRelease(Operand),
@@ -547,7 +555,7 @@ macro_rules! globals {
                 | Stmt::Assert(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
                     operand(o, &mut visit)?;
                 }
-                Stmt::CopyBytes(a, b, n) => {
+                Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
                     for o in [a, b, n] { operand(o, &mut visit)?; }
                 }
                 Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
@@ -607,7 +615,9 @@ impl Stmt {
             | Stmt::Store(_, o) => {
                 vec![o]
             }
-            Stmt::CopyBytes(a, b, n) => vec![a, b, n],
+            Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
+                vec![a, b, n]
+            }
             Stmt::SlotRelease(o) => vec![o],
             Stmt::Block(_)
             | Stmt::CasePlace(..)

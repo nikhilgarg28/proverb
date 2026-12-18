@@ -90,6 +90,7 @@ struct Job {
 struct Imports {
     fputs: Decl,
     malloc: Decl,
+    aligned_alloc: Decl,
     free: Decl,
     external: BTreeMap<usize, Decl>,
 }
@@ -629,6 +630,7 @@ fn emit_input(
             fputs: imported("fputs", &[I64, I64], Some(I32))?,
             malloc: imported("malloc", &[I64], Some(I64))?,
             free: imported("free", &[I64], None)?,
+            aligned_alloc: imported("aligned_alloc", &[I64, I64], Some(I64))?,
             external: BTreeMap::new(),
         };
         for &id in prepared.called() {

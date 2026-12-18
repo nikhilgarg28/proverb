@@ -1009,6 +1009,17 @@ fn intrinsic(i: Intrinsic) -> String {
             BytesOp::FromBe => "from_be_bytes",
         }
         .into(),
+        Intrinsic::Mem { op } => match op {
+            MemOp::Load => "load",
+            MemOp::Take => "take",
+            MemOp::Store => "store",
+            MemOp::Copy => "copy",
+            MemOp::Move => "move",
+            MemOp::WriteBytes => "write_bytes",
+            MemOp::Via => "via",
+            MemOp::ViaMut => "via_mut",
+        }
+        .into(),
     }
 }
 
