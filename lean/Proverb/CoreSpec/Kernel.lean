@@ -366,6 +366,38 @@ def Fields.drop (k c step : Nat) : Fields → Fields
 end
 
 mutual
+/-- The term with each bound variable free at binder depth `d`, `i` with
+`i ≥ d`, replaced by `f (i - d) d`: its index outside the term and the
+binders it stands under (`terms::map_free`). -/
+def KTm.mapFree (f : Nat → Nat → KTm) (d : Nat) : KTm → KTm
+  | .bound i => if i ≥ d then f (i - d) d else .bound i
+  | .app g a => .app (g.mapFree f d) (a.mapFree f d)
+  | .lam A b => .lam (A.mapFree f d) (b.mapFree f (d + 1))
+  | .pi A b => .pi (A.mapFree f d) (b.mapFree f (d + 1))
+  | .letE A v b => .letE (A.mapFree f d) (v.mapFree f d) (b.mapFree f (d + 1))
+  | .field t g => .field (t.mapFree f d) g
+  | .setField t g v => .setField (t.mapFree f d) g (v.mapFree f d)
+  | .record s vs => .record (s.mapFree f d) (vs.mapFree f d)
+  | .variant s v vs => .variant (s.mapFree f d) v (vs.mapFree f d)
+  | .isBool t b => .isBool (t.mapFree f d) b
+  | .shapeTy s => .shapeTy (s.mapFree f d)
+  | .cases s t R arms => .cases (s.mapFree f d) (t.mapFree f d) (R.mapFree f d) (arms.mapFree f d)
+  | .model t R => .model (t.mapFree f d) (R.mapFree f d)
+  | t => t
+def KTms.mapFree (f : Nat → Nat → KTm) (d : Nat) : KTms → KTms
+  | .nil => .nil
+  | .cons t rest => .cons (t.mapFree f d) (rest.mapFree f d)
+def Shape.mapFree (f : Nat → Nat → KTm) (d : Nat) : Shape → Shape
+  | .scalar A => .scalar (A.mapFree f d)
+  | .proof A => .proof (A.mapFree f d)
+  | .record n fs => .record n (fs.mapFree f d 1)
+  | .enum n vs => .enum n (vs.mapFree f d 0)
+def Fields.mapFree (f : Nat → Nat → KTm) (d step : Nat) : Fields → Fields
+  | .nil => .nil
+  | .cons g s rest => .cons g (s.mapFree f d) (rest.mapFree f (d + step) step)
+end
+
+mutual
 /-- Replace variables by terms written `d` binders out, each moved under
 the binders it enters: unlike `subst`, an image may have bound variables. -/
 def KTm.instNames (σ : List (String × KTm)) (d : Nat) : KTm → KTm
@@ -514,6 +546,15 @@ def KTy.instNames (σ : List (String × KTm)) (d : Nat) : KTy → KTy
   | .held m => .held (m.instNames σ d)
   | .none => .none
   | .defined A v => .defined (A.instNames σ d) (v.instNames σ d)
+
+def KTy.mapFree (f : Nat → Nat → KTm) (d : Nat) : KTy → KTy
+  | .ty A => .ty (A.mapFree f d)
+  | .snap s => .snap (s.mapFree f d)
+  | .perm n is => .perm n (is.mapFree f d)
+  | .root r => .root r
+  | .held m => .held (m.mapFree f d)
+  | .none => .none
+  | .defined A v => .defined (A.mapFree f d) (v.mapFree f d)
 
 def KTy.fill (σ : List (Nat × KTm)) : KTy → KTy
   | .ty A => .ty (A.fill σ)
@@ -1112,6 +1153,14 @@ def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy))
 
 abbrev Ty := CTy KTm KTy
 abbrev TyParam := CoreSpec.TyParam KTm KTy
+
+/-- Element `i` of the tuple `elems`, outside the tuple: each element before
+it that it mentions as a bound variable named by its position, as a
+struct's field names an earlier one (`types.tuple.dependent`). Inside
+element `i`, `bound k` is element `i - 1 - k`. -/
+def tupleElement (elems : List Ty) (i : Nat) : Ty :=
+  let f (j d : Nat) : KTm := if j < i then .var (toString (i - 1 - j)) else .bound (j - i + d)
+  (elems.getD i .never).mapAt (fun d t => t.mapFree f d) (fun d A => A.mapFree f d) 0
 abbrev Bound := CoreSpec.Bound KTm KTy
 
 
@@ -1370,7 +1419,7 @@ partial def matchTy (vars : List String) (σ : List (String × Ty)) : Ty → Ty 
     else if T == .param a then some σ else none
   | .ptr p, .ptr T | .slice p, .slice T => matchTy vars σ p T
   | .array p n, .array T m => if n == m then matchTy vars σ p T else none
-  | .tuple ps, .tuple Ts => matchTys vars σ ps Ts
+  | .tuple ps .., .tuple Ts .. => matchTys vars σ ps Ts
   -- indices are disregarded: an implementation is selected by types alone
   -- (`gen.impl.coherence`), its index constraints checked after
   | .named n ps _, .named m Ts _ => if n == m then matchTys vars σ ps Ts else none
@@ -1417,7 +1466,7 @@ structure, pairwise: each index of a struct, enum or union in `p` with the
 one at the same place in `T`. -/
 partial def indexPairs : Ty → Ty → List (KTm × KTm)
   | .ptr p, .ptr T | .slice p, .slice T | .array p _, .array T _ => indexPairs p T
-  | .tuple ps, .tuple Ts => (ps.zip Ts).flatMap fun (p, T) => indexPairs p T
+  | .tuple ps .., .tuple Ts .. => (ps.zip Ts).flatMap fun (p, T) => indexPairs p T
   | .named _ ps is, .named _ Ts js =>
     is.zip js ++ (ps.zip Ts).flatMap fun (p, T) => indexPairs p T
   | .fnPtr _ ps r, .fnPtr _ Ts R | .externFn ps r, .externFn Ts R =>
@@ -1535,7 +1584,7 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
   | .ptr T => .ptr (normTyIn P seen T)
   | .array T n => .array (normTyIn P seen T) n
   | .slice T => .slice (normTyIn P seen T)
-  | .tuple Ts => .tuple (Ts.map (normTyIn P seen))
+  | .tuple Ts ps => .tuple (Ts.map (normTyIn P seen)) ps
   | .named n ts is => .named n (ts.map (normTyIn P seen)) is
   | .fnPtr ms ps r => .fnPtr ms (ps.map (normTyIn P seen)) (normTyIn P seen r)
   | .externFn ps r => .externFn (ps.map (normTyIn P seen)) (normTyIn P seen r)
@@ -1672,7 +1721,7 @@ stands in (`lvl` more were entered inside it). -/
 partial def mentionsAnyBinder (k : Nat) (lvl : Nat) : Ty → Bool
   | .param n => (anyBinderDepth? n).any fun d => d ≥ lvl && d < lvl + k
   | .ptr t | .slice t | .array t _ => mentionsAnyBinder k lvl t
-  | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.any (mentionsAnyBinder k lvl)
+  | .tuple ts .. | .named _ ts _ | .assoc _ _ ts _ => ts.any (mentionsAnyBinder k lvl)
   | .fnPtr _ ps r | .externFn ps r => ps.any (mentionsAnyBinder k lvl) || mentionsAnyBinder k lvl r
   | .any bs _ body =>
     (bs.any fun b => b.1.any fun e => e.2.any (mentionsAnyBinder k (lvl + 1)))
@@ -1696,7 +1745,7 @@ partial def anySkeletonAt (k : Nat) (T : Ty) : StateT (List Ty) Option String :=
   | .ptr t => return s!"Ptr<{← anySkeletonAt k t}>"
   | .slice t => return s!"[{← anySkeletonAt k t}]"
   | .array t (.lit n) => return s!"[{← anySkeletonAt k t}; {n}]"
-  | .tuple ts => return s!"({← list ts})"
+  | .tuple ts .. => return s!"({← list ts})"
   | .named n ts [] => return s!"{n}<{← list ts}>"
   | .assoc I N ts [] => return s!"{I}::{N}<{← list ts}>"
   | .fnPtr ms ps r =>
@@ -1825,16 +1874,22 @@ here. -/
 def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .bool => some (.scalar boolTy)
   | _, .char => some (.scalar charTy)
-  | _, .tuple [] => some (.scalar unitTy)
+  | _, .tuple [] .. => some (.scalar unitTy)
   | _, .int w s _ => some (.scalar (intTy w s))
   | _, .logical (.ty A) => some (.scalar A)
   | _, .logical (.perm _ _) => some (.scalar unitTy)
   | _, .param a => some (.scalar (.var a))
   | fuel + 1, .ptr T =>
     some (.scalar (.app (.const "Ptr" []) (Shape.asType (shapeOfTy P fuel T))))
-  | fuel + 1, .tuple Us => do
+  -- the telescope of its elements: element `i`, already under the binders
+  -- of the elements before it, is not moved; a proof's snapshot is the
+  -- proof (`types.tuple.dependent`)
+  | fuel + 1, .tuple Us ps => do
     let shapes ← Us.mapM (shapeOfTy P fuel)
-    some (positional "()" shapes)
+    let proofAt (i : Nat) : Shape → Shape
+      | .scalar A => if ps.contains i then .proof A else .scalar A
+      | s => s
+    some (.record "()" (.ofList (shapes.mapIdx fun i s => (toString i, proofAt i s))))
   | fuel + 1, .named n ts is => do
     if let some e := P.enums.find? (·.name == n) then
       let vs ← e.variantsAt P (fun T => Shape.asType (shapeOfTy P fuel T)) ts
@@ -1885,7 +1940,7 @@ parameter's, and an associated type's of one, is its model variable. -/
 def modelOfTy (P : Program) : Nat → Ty → Option KTm
   | _, .char => some (c "Nat")
   | _, .bool => some boolTy
-  | _, .tuple [] => some unitTy
+  | _, .tuple [] .. => some unitTy
   | _, .int _ s _ => some (c (if s then "Int" else "Nat"))
   | _, .logical (.ty A) => some A
   -- a permission carries no value: its model is `()` (owner 2026-12-12)
@@ -1911,13 +1966,21 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
     | .assoc .. => none
     | T => modelOfTy P fuel T
   -- a tuple's is the tuple of its components' models, each a component's
-  -- snapshot type where it has no model of its own; none where no
-  -- component has one, the tuple then being seen by its snapshot type
-  | fuel + 1, .tuple Us => do
-    let ms := Us.map (modelOfTy P fuel)
+  -- snapshot type where it has no model of its own, its proofs left out,
+  -- each component named by its position; none where no component has
+  -- one, or where one mentions a component before it, the tuple then
+  -- being seen by its snapshot type (`types.tuple.dependent`)
+  | fuel + 1, .tuple Us ps => do
+    let kept := (List.range Us.length).filter (!ps.contains ·)
+    let ms := kept.map fun i => modelOfTy P fuel (Us.getD i .never)
     if ms.all Option.isNone then none
-    else some (.shapeTy (positional "()"
-      ((Us.zip ms).map fun (U, m) => .scalar (m.getD (Shape.asType (shapeOfTy P fuel U))))))
+    let parts ← (kept.zip ms).mapM fun (i, m) => do
+      let s := shapeOfTy P fuel (Us.getD i .never)
+      if s.any (·.boundBelow i 0) then none
+      let r := m.getD (Shape.asType s)
+      if r.boundBelow i 0 then none
+      pure (toString i, r.drop i 0)
+    some (.shapeTy (.record "()" (.ofList (parts.mapIdx fun j (f, r) => (f, .scalar (r.lift j 0))))))
   -- an array's or a slice's is the list of its elements' models
   -- (`types.logical.model.structural`)
   | _ + 1, .str => some (listTy (c "Nat"))
@@ -2004,7 +2067,7 @@ def typeModelTerms (P : Program) (image : Ty → KTm) (types : List (String × T
 
 /-- The fields of a struct type. -/
 def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
-  | .tuple Us => some (Us.mapIdx fun i U => (toString i, U))
+  | .tuple Us .. => some ((List.range Us.length).map fun i => (toString i, tupleElement Us i))
   | .named n ts is => do
     let d ← P.structs.find? (·.name == n)
     d.fieldsAt P (image P) (modelImage P) ts is
@@ -2167,13 +2230,17 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
   -- a component whose model type is its snapshot type kept as it is
   | .model t (.shapeTy s@(.record "()" fs)) => do
     let .record _ sfs ← shapeOf L bound t | throw "the model of a tuple of a value that is not a tuple"
-    unless sfs.toList.length == fs.toList.length do throw "the model of a tuple with another number of components"
     let mut values := []
-    for ((f, r), j) in (fs.toList.zip sfs.toList).zipIdx do
-      -- component `j` is under the binders of the `j` components before it
+    -- a proof component has no model: the model's components are found in
+    -- the value's by name (`types.tuple.dependent`)
+    for (f, j) in fs.toList.zipIdx do
+      let some i := sfs.toList.findIdx? (·.1 == f.1) | throw "the model of a tuple with another component"
+      let r := sfs.toList.getD i f
+      -- model component `j` is under the binders of the `j` components
+      -- before it, and the value's component `i` under `i`
       let .scalar R := f.2.drop j 0 | throw "a tuple model component that is not a type"
       let field := KTm.field t f.1
-      values := values ++ [if (← lowerShape inds L names bound (r.2.drop j 0)) == (← lower inds L names bound R)
+      values := values ++ [if (← lowerShape inds L names bound (r.2.drop i 0)) == (← lower inds L names bound R)
         then field else .model field R]
     lower inds L names bound (.record s (.ofList values))
   | .model t R => do
@@ -2685,7 +2752,7 @@ def isCopyF (P : Program) : Nat → Ty → Bool
   | n + 1, t =>
     match normTy P t with
     | .bool | .int _ _ _ | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. => true
-    | .tuple ts => ts.all (isCopyF P n)
+    | .tuple ts .. => ts.all (isCopyF P n)
     | .array e _ => isCopyF P n e
     | .any bs _ body => isCopyF (P.inAny bs) n body
     | .logical (.perm ..) => false
@@ -2720,7 +2787,7 @@ def isPlainF (P : Program) : Nat → Ty → Bool
   | n + 1, t =>
     match normTy P t with
     | .bool | .int _ _ _ | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. | .never => true
-    | .tuple ts => ts.all (isPlainF P n)
+    | .tuple ts .. => ts.all (isPlainF P n)
     | .array e _ => isPlainF P n e
     | .any bs _ body => isPlainF (P.inAny bs) n body
     | .logical (.perm ..) => false
@@ -2752,7 +2819,7 @@ def isDiscardF (P : Program) : Nat → Ty → Bool
     | .assoc I N _ _ =>
       (P.traits.find? (·.name == I)).any fun tr =>
         tr.assocs.contains N && !tr.maybeLinearAssocs.contains N
-    | .tuple ts => ts.all (isDiscardF P n)
+    | .tuple ts .. => ts.all (isDiscardF P n)
     | .array e _ => isDiscardF P n e
     | .any bs _ body => isDiscardF (P.inAny bs) n body
     | .logical (.perm k _) =>
@@ -2805,7 +2872,7 @@ def isPhantomF (P : Program) : Nat → Ty → Bool
   | n + 1, t =>
     match normTy P t with
     | .never | .logical _ => true
-    | .tuple ts => ts.all (isPhantomF P n)
+    | .tuple ts .. => ts.all (isPhantomF P n)
     | .array e _ => isPhantomF P n e
     | .param x => (P.scope.find? (·.name == x)).any (·.phantom)
     | .named nm args _ =>
@@ -2842,7 +2909,7 @@ def isSealedFrom (P : Program) (t : Ty) (m : Option String) : Bool :=
 /-- A value of the type exists only in checking (`fn.erase.body`): a
 Phantom type, or a struct whose fields all are. -/
 partial def isErasable (P : Program) : Ty → Bool
-  | .logical _ | .tuple [] => true
+  | .logical _ | .tuple [] .. => true
   | t@(.named n _ _) =>
     isPhantom P t ||
     match P.structs.find? (·.name == n) with
@@ -2860,7 +2927,7 @@ associated type left (`core.entry.held`). -/
 def tyKnown : Ty → Bool
   | .param _ | .assoc .. => false
   | .ptr T | .slice T | .array T _ => tyKnown T
-  | .tuple Ts | .named _ Ts _ => typesKnown Ts
+  | .tuple Ts .. | .named _ Ts _ => typesKnown Ts
   | .fnPtr _ Ts R | .externFn Ts R => tyKnown R && typesKnown Ts
   | _ => true
 
@@ -2952,7 +3019,7 @@ arguments for the parameters it holds inline (`held`), an associated type
 every part of its receiver and arguments. -/
 partial def holdsInline (held : List (String × List Bool)) : Ty → List String × List String
   | .param a => ([], [a])
-  | .tuple Ts => all held Ts
+  | .tuple Ts .. => all held Ts
   | .array T _ | .slice T => holdsInline held T
   | .named n Ts _ =>
     match held.lookup n with
@@ -3111,7 +3178,7 @@ def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Chk Unit
 partial def tyParamsOf : Ty → List String
   | .param a => [a]
   | .ptr T | .slice T | .array T _ => tyParamsOf T
-  | .tuple Ts | .named _ Ts _ | .assoc _ _ Ts _ => Ts.flatMap tyParamsOf
+  | .tuple Ts .. | .named _ Ts _ | .assoc _ _ Ts _ => Ts.flatMap tyParamsOf
   | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap tyParamsOf
   | _ => []
 
@@ -3135,7 +3202,7 @@ partial def unifyTy (vars : List String) (σ : List (String × Ty)) (a b : Ty) :
     else some ((σ.map fun (y, U) => (y, U.subst [(x, T)] id id)) ++ [(x, T)])
   | .ptr p, .ptr T | .slice p, .slice T => unifyTy vars σ p T
   | .array p n, .array T m => if n == m then unifyTy vars σ p T else none
-  | .tuple ps, .tuple Ts => unifyTys vars σ ps Ts
+  | .tuple ps .., .tuple Ts .. => unifyTys vars σ ps Ts
   | .named n ps _, .named m Ts _ => if n == m then unifyTys vars σ ps Ts else none
   | .fnPtr ms ps r, .fnPtr ns Ts R => if ms == ns then unifyTys vars σ (r :: ps) (R :: Ts) else none
   | .externFn ps r, .externFn Ts R => unifyTys vars σ (r :: ps) (R :: Ts)
@@ -3209,7 +3276,7 @@ slices, tuples and function types count as names; logical types and
 indices count nothing. -/
 partial def tySize : Ty → Nat
   | .ptr T | .slice T | .array T _ => 1 + tySize T
-  | .tuple Ts | .named _ Ts _ | .assoc _ _ Ts _ => 1 + (Ts.map tySize).sum
+  | .tuple Ts .. | .named _ Ts _ | .assoc _ _ Ts _ => 1 + (Ts.map tySize).sum
   | .fnPtr _ Ts R | .externFn Ts R => 1 + ((R :: Ts).map tySize).sum
   | .logical _ => 0
   | _ => 1
@@ -3232,7 +3299,7 @@ def goalBelow (goal head : List Ty) : Bool :=
 partial def namesAssoc : Ty → Bool
   | .assoc .. => true
   | .ptr T | .slice T | .array T _ => namesAssoc T
-  | .tuple Ts | .named _ Ts _ => Ts.any namesAssoc
+  | .tuple Ts .. | .named _ Ts _ => Ts.any namesAssoc
   | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).any namesAssoc
   | _ => false
 
@@ -3240,7 +3307,7 @@ partial def namesAssoc : Ty → Bool
 partial def assocGoals : Ty → List (List Ty)
   | .assoc _ _ Ts _ => [Ts]
   | .ptr T | .slice T | .array T _ => assocGoals T
-  | .tuple Ts | .named _ Ts _ => Ts.flatMap assocGoals
+  | .tuple Ts .. | .named _ Ts _ => Ts.flatMap assocGoals
   | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap assocGoals
   | _ => []
 
@@ -3460,7 +3527,7 @@ def Program.fill (P : Program) : Chk (List (String × List (Nat × KTm))) :=
 /-- Every trait value type inside a type, itself included. -/
 partial def anyNodes : Ty → List Ty
   | .ptr t | .slice t | .array t _ => anyNodes t
-  | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.flatMap anyNodes
+  | .tuple ts .. | .named _ ts _ | .assoc _ _ ts _ => ts.flatMap anyNodes
   | .fnPtr _ ps r | .externFn ps r => ps.flatMap anyNodes ++ anyNodes r
   | T@(.any bs _ body) =>
     T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap anyNodes) ++ anyNodes body

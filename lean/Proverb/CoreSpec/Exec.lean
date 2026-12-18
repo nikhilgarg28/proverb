@@ -319,14 +319,14 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
   let result (m : OpMode) (a r : CTy Tm LT) : Bool :=
     if m == .overflowing then
       match r with
-      | .tuple [v, .bool] => sameScalar v a
+      | .tuple [v, .bool] .. => sameScalar v a
       | _ => false
     else sameScalar r a
   let ins := sig.params.map (·.2)
   ins.all (·.1 == .val) && sig.needs.all (fun q => !q.perm && q.mode == .val) && !sig.erased &&
   sig.generic.isEmpty && sig.gives.isEmpty &&
   match i, sig.typeParams, ins.map (·.2), sig.ret with
-  | .drop, [T], [CTy.param a], .owned (.tuple []) =>
+  | .drop, [T], [CTy.param a], .owned (.tuple [] ..) =>
     a == T.name && T.bounds.isEmpty && sig.needs.isEmpty && sig.gives.isEmpty
   | _, _ :: _, _, _ => false
   | _, [], _, _ =>
@@ -353,7 +353,7 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
     sig.needs.isEmpty && w == v && (w == 32 || w == 64)
   | .convert m, [a], .owned r =>
     let v := if m == .overflowing then (match r with | .tuple [v, .bool] => v | _ => .bool) else r
-    a.intOf?.isSome && v.intOf?.isSome && (m != .overflowing || r matches .tuple [_, .bool]) &&
+    a.intOf?.isSome && v.intOf?.isSome && (m != .overflowing || r matches .tuple [_, .bool] ..) &&
       sig.needs.length == proofs m
   -- Total: counts give `u32`; a rotation takes a `u32` count.
   | .bits op, ins, .owned r => sig.needs.isEmpty &&
@@ -1113,11 +1113,46 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
         | _ => false)
       (err "core.syntax.statements" "the payload's logical fields do not match the variant")
     pure (ty, K.variant ty v (mergePayload Us ts lts), S1)
-  | .tuple _ (some _) _ | .tuple _ _ (_ :: _) =>
-    throw (err "core.syntax.terms" "a dependent tuple literal is not supported yet")
-  | .tuple os none [] => do
+  | .tuple os none ls => do
+    need ls.isEmpty
+      (err "types.tuple.dependent" "a tuple with logical components that does not give its type")
     let (Ts, ts, S1) ← operands K D O S os
     pure (.tuple Ts, K.tuple (.tuple Ts) ts, S1)
+  -- a dependent tuple (`types.tuple.dependent`): each component at its
+  -- type with the components before it in place of their names, as a
+  -- struct's fields
+  | .tuple os (some T) ls => do
+    let (Ts, ts, S1) ← operands K D O S os
+    let .tuple Us _ := T | throw (err "types.tuple.dependent" "the type given is not a tuple")
+    let runtime := (Us.filter fun U => !U.isLogical).length
+    need (Ts.length == runtime && ls.length + runtime == Us.length)
+      (err "types.tuple.dependent" "the components differ in number from the tuple's")
+    let some fs := D.fieldsOf T | throw (err "types.tuple.dependent" "the type given is not a tuple")
+    -- each component's type at the values before it; a hole in a logical
+    -- component is found there (`elab.hole`)
+    let mut σ : Inst Tm LT := {}
+    let mut rt := Ts.zip ts
+    let mut lg := ls
+    let mut values := []
+    for (f, U) in fs do
+      let W := K.substTy σ U
+      let v ← match W with
+        | .logical A => do
+          let e :: rest := lg | throw (err "types.tuple.dependent" s!"the component {f} is missing")
+          lg := rest
+          let e ← termHere K O S1 e A
+          need (O.hasType S1.logic e A)
+            (err "types.tuple.dependent" s!"the component {f}'s term does not check")
+          pure e
+        | _ => do
+          let (V, e) :: rest := rt | throw (err "types.tuple.dependent" s!"the component {f} is missing")
+          rt := rest
+          need (O.convTy S.logic [] V W)
+            (err "types.tuple.dependent" s!"the component {f}'s operand has another type")
+          pure e
+      σ := σ.bind f v
+      values := values ++ [v]
+    pure (T, K.tuple T values, S1)
   | .transport o ty proofs => do
     let (T, w, S1) ← operand K D O S o
     let src := (O.norm T).indicesOf
