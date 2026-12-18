@@ -5037,7 +5037,7 @@ enum Frame {
         f: c::Target,
         x: String,
         key: String,
-        pin: String,
+        pin: c::Place,
         facts: Vec<String>,
     },
     Hold {
@@ -5865,7 +5865,8 @@ const SHARED_END: &str = "std::lifetime::end_shared";
 #[derive(Clone)]
 struct ScopeExit {
     target: c::Target,
-    pin: String,
+    /// The place `enter` pinned, which the exit call moves.
+    pin: c::Place,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -8160,8 +8161,6 @@ impl<'a> Body<'a> {
         let ty = self.ty(place)?;
         let key_local = key;
         let key = self.names[key.0 as usize].clone();
-        let v = self.names[reference.0 as usize].clone();
-        let pin_name = self.names[pin.0 as usize].clone();
         let x = self.fresh(&HELD[1..]);
         let key_id = self.id(&c::TmTree::Var { x: key.clone() });
         let target = c::Target {
@@ -8176,6 +8175,15 @@ impl<'a> Body<'a> {
             exclusive: false,
             p,
         });
+        // `begin_shared` returns the reference and the `Alive` it is read
+        // under as one tuple: the `Alive` part is pinned until the exit
+        // call moves it, and the body's two names are its parts
+        // (`core.check.enter.pinned`).
+        let v = self.fresh("entered");
+        let part = |f: &str| c::Place::Field {
+            p: Box::new(c::Place::Loc { x: v.clone() }),
+            f: f.into(),
+        };
         let fact = self.fresh("captured");
         self.push(Frame::Enter {
             v: v.clone(),
@@ -8188,33 +8196,29 @@ impl<'a> Body<'a> {
             },
             x: x.clone(),
             key,
-            pin: pin_name.clone(),
+            pin: part("1"),
             facts: vec![fact],
         });
         let depth = self.seg.flow.scope.len();
-        let ref_ty = self
-            .tys
-            .ty(self.st, self.at, self.locals[reference.0 as usize].ty)?;
-        self.owned.insert(v.clone(), ref_ty);
+        let mut elems = vec![];
+        for l in [reference, pin] {
+            elems.push(
+                self.tys
+                    .ty(self.st, self.at, self.locals[l.0 as usize].ty)?,
+            );
+        }
+        self.owned.insert(v.clone(), c::Ty::Tuple { elems });
         self.seg.flow.scope.push(v.clone());
-        self.seg.flow.whole.insert(v);
-        self.seg.flow.perms.push(PermissionInput {
-            local: pin,
-            level: self.level + 1,
-            name: pin_name.clone(),
-            core: None,
-            ty: self.locals[pin.0 as usize].ty,
-            mode: t::Mode::Shr,
-            unnamed: true,
-            pinned: true,
-            holds: vec![],
-        });
+        self.tuples.insert(v.clone());
+        self.seg.flow.open.insert(v.clone(), Opened::new());
+        self.aliases.insert(reference, part("0"));
+        self.aliases.insert(pin, part("1"));
         self.alias_holds.push((self.level + 1, x.clone()));
         self.exits.insert(
             x.clone(),
             ScopeExit {
                 target,
-                pin: pin_name,
+                pin: part("1"),
             },
         );
         // The fresh index is a logical binder. Inferred call indices
@@ -8224,7 +8228,8 @@ impl<'a> Body<'a> {
         let result = self.block(body, dest);
         self.contract.truncate(outer);
         self.exits.remove(&x);
-        self.seg.flow.perms.retain(|p| p.local != pin);
+        self.aliases.remove(&reference);
+        self.aliases.remove(&pin);
         result?;
         if !self.ended() {
             self.end_to(depth)?;
@@ -8239,13 +8244,15 @@ impl<'a> Body<'a> {
             c::Place::Loc { x: result },
             c::RVal::Call {
                 f: exit.target,
-                args: vec![c::Arg::Shr {
-                    p: c::Place::Loc { x: x.into() },
-                }],
-                largs: vec![c::LArg::Perm {
-                    k: exit.pin,
-                    mode: c::Mode::Val,
-                }],
+                args: vec![
+                    c::Arg::Shr {
+                        p: c::Place::Loc { x: x.into() },
+                    },
+                    c::Arg::Val {
+                        o: c::Operand::Move { p: exit.pin },
+                    },
+                ],
+                largs: vec![],
                 binds: vec![dead],
                 apart: vec![],
             },
@@ -10993,11 +11000,14 @@ impl<'a> Body<'a> {
             tys.push(self.body_ty(self.at, give)?);
         }
         let x = self.temp(c::Ty::Tuple { elems: tys });
-        self.write(c::Place::Loc { x: x.clone() }, c::RVal::Tuple {
+        self.write(
+            c::Place::Loc { x: x.clone() },
+            c::RVal::Tuple {
                 elems,
                 ty: None,
                 logical: vec![],
-            });
+            },
+        );
         self.seg.flow.scope.retain(|y| *y != x);
         Ok(c::Operand::Move {
             p: c::Place::Loc { x },
