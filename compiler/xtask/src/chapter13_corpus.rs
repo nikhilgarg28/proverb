@@ -33,7 +33,10 @@ impl Model {
                 "this comparison requires `cd lean && lake build {model}`"
             ));
         }
+        // The model finds its Lean sysroot through `lean`, which elan
+        // resolves by lean/lean-toolchain: run it from there.
         let output = Command::new(binary)
+            .current_dir(root.join("lean"))
             .arg(corpus)
             .arg(crate::lean_erase::COMPARE_THRESHOLD.to_string())
             .output()
