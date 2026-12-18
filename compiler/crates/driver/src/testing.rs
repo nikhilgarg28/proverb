@@ -1169,7 +1169,6 @@ fn build(
         return Ok(Runner::Aot(cached));
     }
     let interface = checked.interface();
-    let ir = interface.program();
     let mut bindings = proverb_codegen::Options::model_memory();
     bindings.threads = options.threads;
     let wanted: std::collections::BTreeSet<_> = tests
@@ -1181,18 +1180,10 @@ fn build(
         .iter()
         .map(|test| test.bridge.as_str())
         .collect();
-    let roots: Vec<_> = ir
-        .functions
-        .iter()
-        .enumerate()
-        .filter_map(|(id, f)| {
-            if let proverb_erase::Linkage::Export(symbol) = &f.linkage
-                && (!bridges.contains(symbol.as_str()) || wanted.contains(symbol.as_str()))
-            {
-                Some(id)
-            } else {
-                None
-            }
+    let roots: Vec<_> = checked
+        .exported_functions()
+        .filter_map(|(id, symbol)| {
+            (!bridges.contains(symbol) || wanted.contains(symbol)).then_some(id)
         })
         .collect();
     let prepared = timings
@@ -1200,6 +1191,8 @@ fn build(
             proverb_codegen::Prepared::for_roots(interface, &bindings, &roots)
         })
         .map_err(|e| backend_error(e.to_string()))?;
+    let reused = prepared.reused_selection();
+    timings.reuse("runtime-closure", usize::from(reused), usize::from(!reused));
     #[cfg(feature = "jitter")]
     if _flags.jitter && !_flags.no_run && options.backend == Backend::Cranelift {
         let jobs = _flags

@@ -420,6 +420,16 @@ ordered reducer. They count as elaboration misses. Live targets stream
 exports even without launch requests. Only launch requests activate
 priority scheduling.
 
+When preparing a test executable, both AOT and Jitter use the verified
+image's export index. The `runtime-closure` row counts whether preparation
+reused the last traversal of calls, function addresses and static references.
+Reusing an entire AOT executable bypasses preparation and has no such row.
+The roots must match in order. A local patch can preserve the result if
+the publication and imports match, every changed selected body keeps
+the same outgoing references, and no selected static changed. A new
+binding is always checked against the current declaration, even on a hit.
+Pinned requests keep their own selection when a filter or revision changes.
+
 When a runtime header matches and the function names no other path, its
 type worker can elaborate the new body in a private store based on the
 last environment. Other functions wait for the complete current environment

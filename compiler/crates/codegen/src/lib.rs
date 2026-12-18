@@ -7,7 +7,7 @@ mod unit;
 mod verify;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 pub use unit::{ImageData, Unit, UnitPlan, UnitRequest, image_symbol};
 pub use verify::verify;
 
@@ -49,12 +49,16 @@ pub type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Copy)]
 pub struct Interface<'p> {
     program: &'p Program,
+    index: Option<&'p SelectionIndex>,
 }
 impl<'p> Interface<'p> {
     pub fn new(program: &'p Program, threads: usize) -> Result<Self> {
         verify(program, threads)?;
         foreign::validate_interface(program)?;
-        Ok(Self { program })
+        Ok(Self {
+            program,
+            index: None,
+        })
     }
     pub fn program(&self) -> &'p Program {
         self.program
@@ -261,9 +265,28 @@ impl VerifiedProgram {
             .map(|(verified, _)| verified)
     }
 
+    /// Exported function slots in program order, shared across selections.
+    pub fn exported_functions(&self) -> impl Iterator<Item = (usize, &str)> {
+        let functions = &self.program.functions;
+        let exports = self.plans.index.exports.get_or_init(|| {
+            functions
+                .iter()
+                .enumerate()
+                .filter_map(|(i, f)| matches!(f.linkage, Linkage::Export(_)).then_some(i))
+                .collect()
+        });
+        exports.iter().map(|&i| {
+            let Linkage::Export(name) = &functions[i].linkage else {
+                unreachable!("verified export index")
+            };
+            (i, name.as_str())
+        })
+    }
+
     pub fn interface(&self) -> Interface<'_> {
         Interface {
             program: &self.program,
+            index: Some(&self.plans.index),
         }
     }
 }
@@ -289,37 +312,70 @@ impl std::fmt::Display for PreparationError {
 }
 impl std::error::Error for PreparationError {}
 
-/// Immutable, verified IR and signature-checked runtime bindings. The borrow
-/// prevents either from changing between preparation and code generation.
-pub struct Prepared<'p> {
-    program: &'p Program,
-    options: &'p Options,
+/// One recent focused selection per verified image. Never retain bindings
+/// or an arena here. A different root list replaces only the cached handle.
+#[derive(Default)]
+struct SelectionIndex {
+    exports: OnceLock<Arc<[usize]>>,
+    last: Mutex<Option<Arc<Selection>>>,
+}
+
+impl SelectionIndex {
+    // Called only after checking the publication overrides and all edited
+    // import signatures. A patch leaves dense function and data IDs fixed.
+    fn after_patch(&self, patch: &chapter13::LinkedPatch, ir: &Program) -> Self {
+        if patch.replaced().count() != patch.functions.len() {
+            return Self::default();
+        }
+        let last = self
+            .last
+            .lock()
+            .expect("selection")
+            .clone()
+            .filter(|selection| {
+                let (Some(selected), Some(statics)) = (&selection.selected, &selection.statics)
+                else {
+                    return false;
+                };
+                if patch.statics.iter().any(|i| statics.contains(i)) {
+                    return false;
+                }
+                // The previous closure remains exact by induction on its paths
+                // if each reachable edited body still has the same outgoing edges.
+                patch.replaced().all(|(i, old)| {
+                    !selected.contains(&i) || same_references(old, &ir.functions[i])
+                })
+            });
+        Self {
+            exports: self.exports.clone(),
+            last: Mutex::new(last),
+        }
+    }
+}
+
+fn same_references(old: &Function, new: &Function) -> bool {
+    let mut prior = Vec::new();
+    references(old, |r| prior.push(r));
+    let mut prior = prior.into_iter();
+    let mut same = true;
+    references(new, |r| same &= prior.next() == Some(r));
+    same && prior.next().is_none()
+}
+
+struct Selection {
+    roots: Option<Box<[usize]>>,
     called: BTreeSet<usize>,
+    // same_import preserves whether each function has a body.
+    declarations: Box<[usize]>,
     selected: Option<BTreeSet<usize>>,
     statics: Option<BTreeSet<usize>>,
 }
-impl<'p> Prepared<'p> {
-    pub fn new(program: &'p Program, options: &'p Options) -> Result<Self> {
-        Self::prepare(Interface::new(program, options.threads)?, options, None)
-            .map_err(|e| e.to_string())
-    }
 
-    /// Verify the runtime program before selecting executable roots. Keep
-    /// original IDs so different selections can share backend artifacts.
-    pub fn for_roots(
-        interface: Interface<'p>,
-        options: &'p Options,
-        roots: &[usize],
-    ) -> std::result::Result<Self, PreparationError> {
-        Self::prepare(interface, options, Some(roots))
-    }
-
-    fn prepare(
-        interface: Interface<'p>,
-        options: &'p Options,
+impl Selection {
+    fn build(
+        program: &Program,
         roots: Option<&[usize]>,
     ) -> std::result::Result<Self, PreparationError> {
-        let program = interface.program();
         let mut called = BTreeSet::new();
         let mut statics = roots.map(|_| BTreeSet::new());
         let selected = if let Some(roots) = roots {
@@ -369,76 +425,145 @@ impl<'p> Prepared<'p> {
             }
             None
         };
+        Ok(Self {
+            roots: roots.map(Into::into),
+            declarations: called
+                .iter()
+                .copied()
+                .filter(|&id| program.functions[id].body.is_none())
+                .collect(),
+            called,
+            selected,
+            statics,
+        })
+    }
+}
+
+/// Immutable, verified IR and signature-checked runtime bindings. The borrow
+/// prevents either from changing between preparation and code generation.
+pub struct Prepared<'p> {
+    interface: Interface<'p>,
+    options: &'p Options,
+    selection: Arc<Selection>,
+    reused: bool,
+}
+impl<'p> Prepared<'p> {
+    pub fn new(program: &'p Program, options: &'p Options) -> Result<Self> {
+        Self::prepare(Interface::new(program, options.threads)?, options, None)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Verify the runtime program before selecting executable roots. Keep
+    /// original IDs so different selections can share backend artifacts.
+    pub fn for_roots(
+        interface: Interface<'p>,
+        options: &'p Options,
+        roots: &[usize],
+    ) -> std::result::Result<Self, PreparationError> {
+        Self::prepare(interface, options, Some(roots))
+    }
+
+    fn prepare(
+        interface: Interface<'p>,
+        options: &'p Options,
+        roots: Option<&[usize]>,
+    ) -> std::result::Result<Self, PreparationError> {
+        let program = interface.program();
+        let cache = interface.index.filter(|_| roots.is_some());
+        let prior = cache
+            .and_then(|index| index.last.lock().expect("selection").clone())
+            .filter(|s| s.roots.as_deref() == roots);
+        let reused = prior.is_some();
+        let selection = match prior {
+            Some(hit) => hit,
+            None => {
+                let fresh = Arc::new(Selection::build(program, roots)?);
+                if let Some(index) = cache {
+                    *index.last.lock().expect("selection") = Some(fresh.clone());
+                }
+                fresh
+            }
+        };
         // A missing body must not mask a supplied binding with the wrong ABI.
         let mut missing = None;
-        for &id in &called {
+        for &id in &selection.declarations {
             let f = &program.functions[id];
-            if f.body.is_none() {
-                if let Some(binding) = options.bindings.get(&f.name) {
-                    validate_binding(program, f, binding).map_err(PreparationError::Invalid)?;
-                } else {
-                    missing.get_or_insert(&f.name);
-                }
+            if let Some(binding) = options.bindings.get(&f.name) {
+                validate_binding(program, f, binding).map_err(PreparationError::Invalid)?;
+            } else {
+                missing.get_or_insert(&f.name);
             }
         }
         if let Some(name) = missing {
             return Err(PreparationError::MissingBinding(name.clone()));
         }
         Ok(Self {
-            program,
+            interface,
             options,
-            called,
-            selected,
-            statics,
+            selection,
+            reused,
         })
     }
+    /// True when this request skipped the runtime reference traversal.
+    pub fn reused_selection(&self) -> bool {
+        self.reused
+    }
     pub fn program(&self) -> &'p Program {
-        self.program
+        self.interface.program
     }
     pub fn options(&self) -> &'p Options {
         self.options
     }
     pub fn interface(&self) -> Interface<'p> {
-        Interface {
-            program: self.program,
-        }
+        self.interface
     }
     pub fn called(&self) -> &BTreeSet<usize> {
-        &self.called
+        &self.selection.called
     }
 
     /// Walk a selected closure directly, without scanning unrelated functions.
     pub fn emitted_functions(&self) -> impl Iterator<Item = usize> + '_ {
-        let all = if self.selected.is_none() {
-            self.program.functions.len()
+        let all = if self.selection.selected.is_none() {
+            self.interface.program.functions.len()
         } else {
             0
         };
         (0..all)
-            .chain(self.selected.iter().flatten().copied())
-            .filter(|&i| self.program.functions[i].body.is_some() || self.called.contains(&i))
+            .chain(self.selection.selected.iter().flatten().copied())
+            .filter(|&i| {
+                self.interface.program.functions[i].body.is_some()
+                    || self.selection.called.contains(&i)
+            })
     }
 
     pub fn emits(&self, id: usize) -> bool {
-        self.selected.as_ref().is_none_or(|ids| ids.contains(&id))
-            && (self.program.functions[id].body.is_some() || self.called.contains(&id))
+        self.selection
+            .selected
+            .as_ref()
+            .is_none_or(|ids| ids.contains(&id))
+            && (self.interface.program.functions[id].body.is_some()
+                || self.selection.called.contains(&id))
     }
 
     /// Like emitted_functions, walk only the selected closure for a focused run.
     fn emitted_statics(&self) -> impl Iterator<Item = usize> + '_ {
-        let all = if self.statics.is_none() {
-            self.program.statics.len()
+        let all = if self.selection.statics.is_none() {
+            self.interface.program.statics.len()
         } else {
             0
         };
-        (0..all).chain(self.statics.iter().flatten().copied())
+        (0..all).chain(self.selection.statics.iter().flatten().copied())
     }
 
     pub fn emits_static(&self, id: usize) -> bool {
-        self.statics.as_ref().is_none_or(|ids| ids.contains(&id))
+        self.selection
+            .statics
+            .as_ref()
+            .is_none_or(|ids| ids.contains(&id))
     }
 }
 
+#[derive(PartialEq, Eq)]
 pub enum Reference {
     Function(usize),
     Static(usize),

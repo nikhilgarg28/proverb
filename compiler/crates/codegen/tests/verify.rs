@@ -701,17 +701,47 @@ fn unbound_declarations_do_not_hide_bad_binding_signatures() {
         Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]),
     ];
     p.functions[0].body = Some(StmtId(3));
-    let interface = Interface::new(&p, 1).unwrap();
-    let mut options = Options::default();
-    assert!(matches!(
-        Prepared::for_roots(interface, &options, &[0]),
-        Err(PreparationError::MissingBinding(name)) if name == "missing"
-    ));
-    options.bindings.insert("supplied".into(), Binding::ReadU32);
-    assert!(matches!(
-        Prepared::for_roots(interface, &options, &[0]),
-        Err(PreparationError::Invalid(message)) if message.contains("supplied")
-    ));
+    let verified = proverb_codegen::VerifiedProgram::new(p.clone(), 1).unwrap();
+    for interface in [Interface::new(&p, 1).unwrap(), verified.interface()] {
+        let mut options = Options::default();
+        assert!(matches!(
+            Prepared::for_roots(interface, &options, &[0]),
+            Err(PreparationError::MissingBinding(name)) if name == "missing"
+        ));
+        options.bindings.insert("supplied".into(), Binding::ReadU32);
+        assert!(matches!(
+            Prepared::for_roots(interface, &options, &[0]),
+            Err(PreparationError::Invalid(message)) if message.contains("supplied")
+        ));
+    }
+}
+
+#[test]
+fn focused_selections_are_pinned_and_scoped_to_the_verified_image() {
+    use proverb_codegen::VerifiedProgram;
+    let mut p = program();
+    let mut other = p.functions[0].clone();
+    other.name = "other".into();
+    p.functions.push(other);
+    let verified = VerifiedProgram::new(p.clone(), 1).unwrap();
+    let opts = Options::default();
+    let select = |roots: &[usize]| Prepared::for_roots(verified.interface(), &opts, roots).unwrap();
+    let first = select(&[0]);
+    assert!(!first.reused_selection());
+    assert!(select(&[0]).reused_selection());
+    assert!(Prepared::for_roots(verified.interface(), &opts, &[2]).is_err());
+    let second = select(&[1]);
+    assert!(!second.reused_selection());
+    assert!(select(&[1]).reused_selection());
+    assert_eq!(first.emitted_functions().collect::<Vec<_>>(), [0]);
+    assert_eq!(second.emitted_functions().collect::<Vec<_>>(), [1]);
+    let (fresh, _) = VerifiedProgram::publish(p.into(), Some(&verified), 1).unwrap();
+    assert!(
+        !Prepared::for_roots(fresh.interface(), &opts, &[1])
+            .unwrap()
+            .reused_selection()
+    );
+    assert_eq!(select(&[]).emitted_functions().count(), 0);
 }
 
 #[test]

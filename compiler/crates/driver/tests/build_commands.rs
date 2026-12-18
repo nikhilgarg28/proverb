@@ -6752,6 +6752,15 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                 }
             }
         }
+        // AOT can skip preparation entirely on an executable cache hit.
+        let closure = counts("runtime-closure");
+        if jitter || !closure.is_empty() {
+            assert_eq!(
+                closure,
+                [if matches!(i, 0 | 6) { (0, 1) } else { (1, 0) }],
+                "request {i}"
+            );
+        }
         if jitter {
             let native = counts("jitter-object");
             let qualification = counts("jitter-qualification");

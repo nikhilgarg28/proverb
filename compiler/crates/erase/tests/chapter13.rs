@@ -335,6 +335,16 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     let total = cold.lowered_instances;
     assert_eq!(cold.linked_instances, total);
     let first = VerifiedProgram::for_revision(&cold, None, 2).unwrap();
+    let opts = proverb_codegen::Options::default();
+    let root = |ir: &proverb_erase::Program, name: &str| {
+        ir.functions.iter().position(|f| f.name == name).unwrap()
+    };
+    let roots = [root(cold.ir(), "main")];
+    assert!(
+        !proverb_codegen::Prepared::for_roots(first.interface(), &opts, &roots)
+            .unwrap()
+            .reused_selection()
+    );
     let pinned = cold.ir().clone();
     let warm = session
         .update(&mut st, &p, target, AlwaysSpecialize, 1)
@@ -387,6 +397,11 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     );
     let current = VerifiedProgram::for_revision(&updated, Some(&first), 2).unwrap();
     assert_ne!(current.interface().program(), first.interface().program());
+    assert!(
+        proverb_codegen::Prepared::for_roots(current.interface(), &opts, &roots)
+            .unwrap()
+            .reused_selection()
+    );
     // The case fact is checked but erased. Both the shared generic
     // function and the adapter must agree with a clean build.
     let specialized = updated.ir().clone();
@@ -459,6 +474,12 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         erase_with(renamed.checked(), target, AlwaysShare, 1).unwrap()
     );
 
+    let before = VerifiedProgram::for_revision(&renamed, None, 2).unwrap();
+    let roots = [root(renamed.ir(), "main")];
+    let old = proverb_codegen::Prepared::for_roots(before.interface(), &opts, &roots).unwrap();
+    let leaf_id = root(renamed.ir(), "leaf");
+    let alternate_id = root(renamed.ir(), "alternate");
+
     // Same number and types of imports, different target. Even the
     // local call operand is unchanged. Its old global number is wrong.
     let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
@@ -475,6 +496,12 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         **redirected.ir(),
         erase_with(redirected.checked(), target, AlwaysShare, 1).unwrap()
     );
+
+    let after = VerifiedProgram::for_revision(&redirected, Some(&before), 2).unwrap();
+    let new = proverb_codegen::Prepared::for_roots(after.interface(), &opts, &roots).unwrap();
+    assert!(!new.reused_selection());
+    assert!(new.emits(alternate_id) && !new.emits(leaf_id));
+    assert!(old.emits(leaf_id) && !old.emits(alternate_id));
 
     let redirected_ir = redirected.ir().clone();
     // After retargeting, only alternate's ABI is a dependency of main.
@@ -1201,6 +1228,11 @@ fn publication_recycles_only_unpinned_images_with_identical_exports() {
     let old = first();
     let renamed = first();
     assert_eq!(old.copied_functions, n);
+    assert!(
+        old.verified
+            .exported_functions()
+            .any(|e| e == (main, "report"))
+    );
     let original = old.verified.interface().program().clone();
     let (_, body) = p
         .bodies
@@ -1223,6 +1255,12 @@ fn publication_recycles_only_unpinned_images_with_identical_exports() {
     assert_eq!(old.verified.interface().program(), &original);
     let recycled = publish(old.verified, "report");
     assert_eq!(recycled.copied_functions, 1);
+    assert!(
+        recycled
+            .verified
+            .exported_functions()
+            .any(|e| e == (main, "report"))
+    );
     assert_eq!(recycled.retained_checks, n - 1);
     let mut clean = edited.ir().as_ref().clone();
     exports("report").apply(&mut clean).unwrap();
@@ -1231,6 +1269,12 @@ fn publication_recycles_only_unpinned_images_with_identical_exports() {
     assert_eq!(recycled.verified.interface().program(), &clean);
     let changed = publish(renamed.verified, "replacement");
     assert_eq!(changed.copied_functions, n);
+    assert!(
+        changed
+            .verified
+            .exported_functions()
+            .any(|e| e == (main, "replacement"))
+    );
     exports("replacement").apply(&mut clean).unwrap();
     assert_eq!(changed.verified.interface().program(), &clean);
 }

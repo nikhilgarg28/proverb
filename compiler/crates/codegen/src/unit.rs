@@ -62,6 +62,7 @@ type Slot = Arc<OnceLock<Option<UnitPlan>>>;
 
 #[derive(Default)]
 pub(super) struct Plans {
+    pub(super) index: super::SelectionIndex,
     current: Mutex<HashMap<usize, Slot>>,
     // Selected bodies may never be demanded. Their qualification contains
     // neither a plan nor references into the previous arena.
@@ -122,6 +123,7 @@ impl Plans {
             qualified.remove(id);
         }
         Self {
+            index: self.index.after_patch(patch, ir),
             prior,
             qualified: Mutex::new(qualified),
             ..Default::default()
@@ -1350,6 +1352,26 @@ mod tests {
         .pop()
         .unwrap();
         (request, data)
+    }
+
+    #[test]
+    fn selection_depends_on_referenced_data_only() {
+        let (request, _) = data_plan(true, 22);
+        let index = &request.plans.index;
+        let mut patch = chapter13::LinkedPatch::default();
+        patch.statics.push(0); // unused
+        let kept = index.after_patch(&patch, &request.source);
+        assert!(kept.last.lock().unwrap().is_some());
+        patch.statics.push(2); // a referenced table may change its function addresses
+        let dropped = index.after_patch(&patch, &request.source);
+        assert!(dropped.last.lock().unwrap().is_none());
+
+        let (unshifted, _) = data_plan(false, 22);
+        let body = &request.source.functions[0];
+        assert!(!crate::same_references(
+            body,
+            &unshifted.source.functions[0]
+        ));
     }
 
     #[test]

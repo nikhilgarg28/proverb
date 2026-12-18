@@ -382,3 +382,20 @@ Stage times are medians of the sum across the two targets. Type checking
 includes early elaboration. This measures where the work ran. It cannot
 isolate a latency benefit from overlapping the single small leaf. The
 remaining full-target work still dominates.
+
+### M5-04 · Test preparation after a literal edit
+
+Run `python3 perf/session.py /path/to/proverb --functions 132 --untaken 128 --samples 5`
+with the release driver and Jitter enabled. Each mode runs a cold test and
+five edits. The harness checks the reported value each time. Before this
+change each preparation unconditionally scanned exports and traversed the
+selected instructions. Both modes now reported one cold traversal and
+five `runtime-closure` hits. Each edit still checks references in changed
+selected bodies and validates the required runtime bindings.
+
+Jitter qualified 141 functions cold and one per edit. Nine resolved each
+time, with eight object hits and one new object on each edit. Median warm
+report latency was 74.76 ms for AOT and 80.92 ms for Jitter. The sample
+maxima were 80.76 and 638.70 ms respectively. This small run establishes
+the change in work counts only. The driver still enumerates selected
+requests and checks the entire target before launch.
