@@ -1,3 +1,7 @@
+//~ question: Does a packed permission record check and run (fields renamed in the pattern and reordered in the literal)?
+//~ spec: perm.record, perm.fields
+//~ rfc: 0080
+
 use std::perm::Charter;
 
 #[derive(Logical, Copy)]
@@ -39,29 +43,25 @@ logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::joi
 logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
 use std::perm::{Asset, Deed};
 
-logic fn carry<k: Asset<Piece>>()
-    needs(held: Deed<Piece>(k, Piece::empty()))
-    gives(valid: @(Piece::valid(Piece::empty())), returned: Deed<Piece>(k, Piece::empty()))
-{
-    let checked = Deed<Piece>::validate(&held);
+#[derive(Logical, !Discard)]
+struct PackedRight {
+    key: Asset<Piece>,
+    count: Nat,
+    check: @(count === 42),
+    e: Piece, et: @(e === Piece::empty()), deed: Deed<Piece, key, e>,
 }
 
-logic fn replay<k: Asset<Piece>>() -> @(Piece::valid(Piece::empty()))
-    needs(held: &Deed<Piece>(k, Piece::empty()), valid: @(Piece::valid(Piece::empty())))
-{
-    valid
-}
-
-logic fn relay<k: Asset<Piece>>() -> @(Piece::valid(Piece::empty()))
-    needs(held: Deed<Piece>(k, Piece::empty()))
-{
-    let _ # {returned: owned} = carry<k>() # {held: held};
-    replay<k>() # {held: &owned}
-}
+logic fn count_is_42() -> @(42 === 42) { _ }
 
 fn main() -> u32 {
-    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let checked = relay<key>() # {held: deed};
+    let (key, deed) = Deed::create(Piece::empty(), Piece::valid_empty());
+    let right = PackedRight { e: Piece::empty(), et: _, check: count_is_42(), count: 42, key, deed };
+    let valid = Deed::validate(&right.deed);
+    let PackedRight { e, et, key, count: n, check: proof, deed } = right;
+    prove(n === 42) by proof;
+    let still_valid = Deed::validate(&deed);
     42
 }
 
+
+//~ run: main() => 42
