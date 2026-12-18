@@ -680,7 +680,6 @@ fn generic_parameter_defaults_are_generic_arguments() {
 #[test]
 fn tuple_structs_are_declared_built_and_taken_apart() {
     let text = "struct P<T>(pub u16, T, @(true)) where T: Copy;\n\
-                perm Deed(asset: Asset, stake: u32);\n\
                 fn f(p: P<u8>) -> u16 { let P(a, .., c) = p; let q = P(1u16, 2u8, _); p.0 }";
     let parsed = parse(text);
     assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
@@ -697,7 +696,11 @@ fn tuple_structs_are_declared_built_and_taken_apart() {
     let old = "struct Deed(asset: Asset, stake: u32) {}";
     let parsed = parse(old);
     assert_eq!(parsed.diags.len(), 1, "{:?}", parsed.diags);
-    assert!(parsed.diags[0].message.contains("perm"));
+    assert!(parsed.diags[0].message.contains("generic parameters"));
+    // and so is a `perm` declaration (RFC 0080 D12)
+    let parsed = parse("perm Deed(asset: Asset, stake: u32);");
+    assert_eq!(parsed.diags.len(), 1, "{:?}", parsed.diags);
+    assert!(parsed.diags[0].message.contains("a permission is a struct"));
 }
 
 #[test]
