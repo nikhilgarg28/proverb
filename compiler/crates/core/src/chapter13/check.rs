@@ -495,7 +495,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// `perm.struct`: a struct with a field not visible everywhere is
     /// built, unpacked and destructed only by the bodies of the module
     /// that sees every field and of its descendants (`mod.vis.default`).
-    fn unsealed(&self, t: &Ty) -> Chk<()> {
+    fn unsealed(&self, t: &Ty, what: &str) -> Chk<()> {
         let Ty::Named { name, .. } = t else {
             return Ok(());
         };
@@ -510,11 +510,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 || b.strip_prefix(m.as_str())
                     .is_some_and(|rest| rest.starts_with("::"))
         });
-        need!(
-            inside,
-            Rule::PermStruct,
-            "{name} has fields private to {m}: it is built and taken apart only there"
-        );
+        need!(inside, Rule::PermStruct, "{}", what);
         Ok(())
     }
 
@@ -3060,7 +3056,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.fields_of(self.st, ty) else {
                     fail!(Rule::SyntaxStatements, "not a struct type")
                 };
-                self.unsealed(ty)?;
+                self.unsealed(
+                    ty,
+                    "the struct is sealed: it is built only in its own module",
+                )?;
                 need!(
                     fs.iter()
                         .filter(|e| !e.1.is_logical())
@@ -4022,7 +4021,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.fields_of(self.st, &t) else {
                     fail!(Rule::CheckUnpack, "not a struct")
                 };
-                self.unsealed(&t)?;
+                self.unsealed(&t, OPENED_SEALED)?;
                 need!(
                     self.can_write(&s, &rp),
                     Rule::CheckHold,
@@ -4068,7 +4067,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.fields_of(self.st, &t) else {
                     fail!(Rule::CheckDestruct, "not a struct")
                 };
-                self.unsealed(&t)?;
+                self.unsealed(&t, OPENED_SEALED)?;
                 need!(
                     k.destructible(&t),
                     Rule::CheckDestruct,
@@ -7084,28 +7083,41 @@ fn bound_ok(p: &Program, st: &mut Store) -> Chk<()> {
 /// fields, and an enum declared `Phantom` has at most one variant, whose
 /// payloads are Phantom (two variants need a tag at run time), each under
 /// the declaration's own type parameters.
+/// `perm.struct`: an unpack or destruct of a sealed struct outside its
+/// module.
+const OPENED_SEALED: &str = "the struct is sealed: its fields are opened only in its own module";
+
 fn phantom_decls_ok(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
     let p = k.program;
-    let structs = p.structs.iter().filter(|d| d.phantom).map(|d| {
-        (
-            &d.name,
-            &d.type_params,
-            1,
-            d.fields.iter().map(|f| &f.1).collect(),
-        )
-    });
-    let enums = p.enums.iter().filter(|d| d.phantom).map(|d| {
-        let payloads: Vec<&Ty> = d.variants.iter().flat_map(|v| &v.1).collect();
-        (&d.name, &d.type_params, d.variants.len(), payloads)
-    });
-    for (name, ps, variants, parts) in structs.chain(enums).collect::<Vec<(_, _, _, Vec<&Ty>)>>() {
-        let bad = |detail: &str| Err(CoreError::new(Rule::TypesClassPhantom, detail).in_decl(name));
-        if variants > 1 {
-            return bad("an enum of two or more variants is not Phantom: it has a tag at run time");
+    let bad = |name: &str, detail: &str| {
+        Err(CoreError::new(Rule::TypesClassPhantom, detail).in_decl(name))
+    };
+    for d in p.structs.iter().filter(|d| d.phantom) {
+        let under = k.scoped(d.type_params.clone());
+        if !d.fields.iter().all(|f| under.phantom(st, &f.1)) {
+            return bad(
+                &d.name,
+                "a field of a type declared Phantom has a runtime representation",
+            );
         }
-        let under = k.scoped(ps.clone());
-        if !parts.iter().all(|t| under.phantom(st, t)) {
-            return bad("a type declared Phantom has a part with a runtime representation");
+    }
+    for d in p.enums.iter().filter(|d| d.phantom) {
+        if d.union || d.variants.len() > 1 {
+            return bad(
+                &d.name,
+                "an enum declared Phantom has more than one variant",
+            );
+        }
+        let under = k.scoped(d.type_params.clone());
+        if !d
+            .variants
+            .iter()
+            .all(|v| v.1.iter().all(|t| under.phantom(st, t)))
+        {
+            return bad(
+                &d.name,
+                "a payload of a type declared Phantom has a runtime representation",
+            );
         }
     }
     Ok(())
