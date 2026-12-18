@@ -374,7 +374,9 @@ fn eligible_body(
                 uses_slots = true;
                 operand(o)?;
             }
-            Stmt::CopyBytes(dst, src, n) => {
+            Stmt::CopyBytes(dst, src, n)
+            | Stmt::MoveBytes(dst, src, n)
+            | Stmt::SetBytes(dst, src, n) => {
                 operand(dst)?;
                 operand(src)?;
                 operand(n)?;

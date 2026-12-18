@@ -5767,8 +5767,69 @@ fn same_scalar(a: &Ty, b: &Ty) -> bool {
 
 /// The signature has the shape of the primitive operation
 /// (`Exec.intrinsicOk`, `core.check.prim`).
+/// The signature has the runtime shape of the memory operation
+/// (`Exec.memOpOk`, `mach.model`); its contract is its declaration's.
+fn mem_op_ok(op: super::MemOp, sig: &FnSig) -> bool {
+    use super::MemOp as M;
+    let is_param = |t: &Ty, n: &str| matches!(t, Ty::Param { name } if name == n);
+    let ptr = |t: &Ty, n: &str| matches!(t, Ty::Ptr { target } if is_param(target, n));
+    let usize = |t: &Ty| {
+        matches!(
+            t,
+            Ty::Int {
+                signed: false,
+                size: true,
+                ..
+            }
+        )
+    };
+    let unit = matches!(&sig.ret, FnResult::Owned { ty } if *ty == Ty::unit());
+    let by_val = sig.params.iter().all(|q| q.1.0 == Mode::Val);
+    let tps: Vec<&str> = sig.type_params.iter().map(|t| t.name.as_str()).collect();
+    let ps: Vec<(Mode, &Ty)> = sig.params.iter().map(|q| (q.1.0, &q.1.1)).collect();
+    let place = |mutable: bool, t: &str| {
+        matches!(&sig.ret, FnResult::Places { components }
+            if matches!(components.as_slice(), [(m, r)] if *m == mutable && is_param(r, t)))
+    };
+    if sig.erased || sig.c_abi {
+        return false;
+    }
+    match (op, tps.as_slice(), ps.as_slice()) {
+        (M::Load | M::Take, [t], [(Mode::Val, p)]) => {
+            ptr(p, t) && matches!(&sig.ret, FnResult::Owned { ty } if is_param(ty, t))
+        }
+        (M::Store, [t], [(Mode::Val, p), (Mode::Val, v)]) => ptr(p, t) && is_param(v, t) && unit,
+        (M::Copy | M::Move, [t], [(_, s), (_, d), (_, n)]) => {
+            by_val && ptr(s, t) && ptr(d, t) && usize(n) && unit
+        }
+        (M::WriteBytes, [t], [(_, d), (_, b), (_, n)]) => {
+            by_val
+                && ptr(d, t)
+                && **b
+                    == Ty::Int {
+                        width: 8,
+                        signed: false,
+                        size: false,
+                    }
+                && usize(n)
+                && unit
+        }
+        (M::Via, [t, p], [(Mode::Val, q), (Mode::Shr, c)]) => {
+            ptr(q, t) && is_param(c, p) && place(false, t)
+        }
+        (M::ViaMut, [t, p], [(Mode::Val, q), (Mode::Mut, c)]) => {
+            ptr(q, t) && is_param(c, p) && place(true, t)
+        }
+        _ => false,
+    }
+}
+
 pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     use super::{ArithOp as A, BitsOp as B, BytesOp, Intrinsic as I, Len, OpMode};
+    // A memory operation (`mach.model`) is checked for its runtime shape.
+    if let I::Mem { op } = i {
+        return mem_op_ok(op, sig);
+    }
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
     let ins: Vec<&Ty> = sig.params.iter().map(|q| &q.1.1).collect();
     // A proved operation's proof is a `needs` entry, after the parameters

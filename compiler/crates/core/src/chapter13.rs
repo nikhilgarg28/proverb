@@ -1174,6 +1174,34 @@ pub enum OpMode {
     Overflowing,
 }
 
+/// A memory operation of RFC 0082's machine model (`mach.model`) at a type
+/// `T`, the first type parameter:
+///
+/// - `load<T>(p: Ptr<T>) -> T` copies the value at `p`;
+/// - `take<T>(p: Ptr<T>) -> T` moves it out;
+/// - `store<T>(p: Ptr<T>, v: T)` moves `v` in;
+/// - `copy<T>(src: Ptr<T>, dst: Ptr<T>, n: usize)`, ranges apart;
+/// - `move<T>(src: Ptr<T>, dst: Ptr<T>, n: usize)`, ranges may overlap;
+/// - `write_bytes<T>(dst: Ptr<T>, b: u8, n: usize)` sets every byte of `n`
+///   `T`s to `b`;
+/// - `via<T, P>(p: Ptr<T>, c: &P) -> &T` and `via_mut<T, P>(p: Ptr<T>,
+///   c: &mut P) -> &mut T` yield the place at `p` (`ptr.via`).
+///
+/// The core checks the runtime shape only; the contract is `foundation`'s
+/// declaration's, which the Lean machine model justifies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MemOp {
+    Load,
+    Take,
+    Store,
+    Copy,
+    Move,
+    WriteBytes,
+    Via,
+    ViaMut,
+}
+
 /// The primitive operation a bodyless function is (`core.check.prim`).
 /// Elaboration sets it from the standard library item's language
 /// attribute, and erasure maps it to the machine operation; nothing reads a
@@ -1210,6 +1238,10 @@ pub enum Intrinsic {
     /// An integer to or from its bytes (`ops.int.bytes`).
     Bytes {
         op: BytesOp,
+    },
+    /// A memory operation (`mach.model`).
+    Mem {
+        op: MemOp,
     },
 }
 

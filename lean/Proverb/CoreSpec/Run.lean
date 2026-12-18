@@ -315,12 +315,14 @@ partial def filled (P : Kernel.Program) (b : Nat) : Kernel.Ty → Except Stop (L
 
 /-- The environment's allocator (RFC 0082 `env.birth`), by C symbol: the
 functions of the C library that give and take back blocks.
-`aligned_alloc(align, size)` gives a fresh block; `free(p)` retires the
+`aligned_alloc(align, size)` gives a fresh block at a power-of-two `align`; `free(p)` retires the
 block `p` starts. -/
 def environment (g : String) (args : List (List Cell)) : M (Option (List Cell)) := do
   match g, args with
   | "aligned_alloc", [[.int al], [.int n]] =>
     if al ≤ 0 || n < 0 then stuck "aligned_alloc of a negative size or alignment"
+    -- C gives blocks only at a power-of-two alignment.
+    if al.toNat &&& (al.toNat - 1) != 0 then stuck "aligned_alloc at an alignment that is not a power of two"
     let l ← alloc (List.replicate n.toNat .empty)
     modify fun h => { h with machine := (l.block, al.toNat) :: h.machine }
     pure (some [.ptr l.block 0])
