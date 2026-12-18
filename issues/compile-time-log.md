@@ -108,3 +108,32 @@ access plans. That raised the loose median from 30.75 to 45.23 ms.
 Restricting plans to existing package caches gave loose medians of
 29.87 and 30.38 ms with KV off and on respectively, with no plan lookup
 in either run. This is a single synthetic proof, not a package-wide estimate.
+
+### 2026-12-18 · PR #273 · Contract edits and lazy tables
+
+The small single-thread Chapter 13 checker went from 655,851,305 to
+656,132,832 instructions (+0.04%) across 658cab17d. In the live driver
+fixture, changing a requirement and its uncalled reader retained 562 of
+563 production and 565 of 566 test instances through linking. Changing the
+test report in the same revision kept 564 test instances through erasure
+but required a full test relink. The old path discarded all instances
+on either edit. Serial checks compared all filled, erased and published
+results before execution.
+
+A local release harness at 969212fb9 measured worker setup plus the first
+import of one table with two pointers to the same target. Each pair used
+fresh ORC sessions with the same declared functions. Compare prebinding
+every target and patching one aligned allocation with loading the table
+object and resolving just its gate. Median microseconds across three runs
+pinned to CPU 1, twelve alternating pairs per run after two warmups.
+
+| Distinct targets in image | Prebind all | On import |
+| ---: | ---: | ---: |
+| 1 | 32.76 | 68.40 |
+| 128 | 881.63 | 71.92 |
+| 1024 | 7077.38 | 85.15 |
+
+This isolates the worker. It excludes session construction, host validation,
+IPC, guest execution and promotion. A single fully used table costs more.
+The intended saving is on images with many unused targets. No body was
+loaded in either case. Tables aligned beyond a page still prebind.
