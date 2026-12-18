@@ -325,7 +325,7 @@ logic-facts/mixed-proof-blocks-variant-15.reject.prvb:5 P0312: reported
 logic-facts/mixed-proof-blocks-variant-16.reject.prvb:5 P0312: reported
 logic-facts/mixed-proof-blocks-variant-7.reject.prvb:5 P0312: reported
 logic-facts/mixed-proof-blocks-variant-9.reject.prvb:5 P0200: reported
-logic-facts/negated-condition-after-break.reject.prvb:8 P0312: not yet: a proof in this position
+logic-facts/negated-condition-after-break.reject.prvb:8 P0312: not yet: a logical expression
 logic-facts/nested-guards-dependencies-variant-4.reject.prvb:9 P0312: reported
 logic-facts/nested-guards-dependencies-variant-5.reject.prvb:4 P0312: reported
 logic-facts/repeated-joins-private-variant-2.reject.prvb:4 P0312: reported
