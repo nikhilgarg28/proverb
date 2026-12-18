@@ -1269,6 +1269,48 @@ impl<'a> Emit<'a> {
 
     /// A field of a logical value that is not a place, as of `final!(x)`:
     /// the field of the term, at its model type.
+    /// Field `field` of the value at `base`, of type `ty` there, as a
+    /// term (`types.param.index`): another field of a value whose field
+    /// type writes it.
+    pub(super) fn field_of(
+        &mut self,
+        at: Node<'_>,
+        base: Node<'a>,
+        field: u32,
+        ty: crate::ty::Ty,
+    ) -> R<t::Expr> {
+        let name = match self
+            .body
+            .exprs
+            .get(&base.index())
+            .map(|&b| self.view.kind(b))
+        {
+            Some(Kind::Adt(item, _)) => self
+                .sigs
+                .adts
+                .get(&item)
+                .and_then(|a| a.fields.get(field as usize))
+                .map(|f| f.name.clone()),
+            _ => None,
+        };
+        let Some(name) = name else {
+            return unsupported(at, "a field of a value that is not a struct");
+        };
+        // the place itself, as a parameter or local written as an index
+        // is (`index_expr`)
+        let base_term = self.expr(base)?;
+        let ty = self.ty(base, ty)?;
+        Ok(t::Expr {
+            node: t::NodeId(base.index()),
+            ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Field {
+                base: Box::new(base_term),
+                field: name,
+            },
+        })
+    }
+
     fn logic_field(&mut self, n: Node<'a>) -> R<t::Expr> {
         let Some(base) = n.children().find(|c| !c.is_token()) else {
             return unsupported(n, "a field with no value");
