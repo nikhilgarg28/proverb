@@ -18,8 +18,6 @@ inductive Dependency where
   | data (key : String)
   | tuple (arity : Nat)
   | atom (name : String)
-  /-- a root permission: neither `Copy` nor `Discard` (`perm.root`) -/
-  | root (name : String)
   deriving BEq, Inhabited
 
 structure BuildState where
@@ -61,11 +59,6 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
       throw "source query contains a lent extern parameter"
     return .externFn (← ps.mapM (encode traitScope)) (← encode traitScope r)
   | .param i => return .param (parameter traitScope i)
-  | .adt key [] =>
-    if ["Abort", "Heap", "Globals"].contains key then
-      require (.root key); return .named s!"source root {key}"
-    require (.data key)
-    return .apply (dataName key) [] []
   | .adt key args =>
     require (.data key)
     return .apply (dataName key) (← args.mapM (encode traitScope)) []
@@ -148,7 +141,6 @@ and parameters would require evidence outside this query. -/
 private partial def logicalReceiver : Ty → Bool
   | .nat | .logicInt | .prop => true
   | .tuple ts => ts.all logicalReceiver
-  | .adt k [] => ["Abort", "Heap", "Globals"].contains k
   | _ => false
 
 private def readTrait (w : World) (key : String) : Build Unit := do
@@ -292,7 +284,13 @@ private def readData (w : World) (key : String) : Build Unit := do
         if owner == key then throw "unrepresented Drop implementation"
   let sc : TyScope := {file := a.file,generics := a.generics,selfTy := some (.adt key ((List.range a.generics.size).map Ty.param))}
   if (f.child a.node "WhereClause").isSome || (f.child a.node "Params").isSome then throw "unrepresented data requirements"
-  let written := (((f.child a.node "Bounds").map f.nodes).getD #[])
+  -- `Phantom` is a structural class checked on the declaration itself
+  -- (`types.class.phantom`): it asks nothing of the data's other classes
+  let written := (((f.child a.node "Bounds").map f.nodes).getD #[]).filter fun b =>
+    f.has b "Bang" || !(((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun t =>
+      match tf.names[t]? with
+      | some (.builtin _ "Phantom") | some (.planned _ "Phantom") => true
+      | _ => false)
   discard <| bounds w sc (sc.selfTy.getD .unknown) written false
   for b in written do
     let name := ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
@@ -319,8 +317,6 @@ private partial def finish (w : World) : Build Unit := do
     | .data key => readData w key
     | .atom name => modify fun s => {s with program := {s.program with structs :=
         s.program.structs ++ [{name := atomName name,fields := [],copy := true,plain := true}]}}
-    | .root name => modify fun s => {s with program := {s.program with structs :=
-        s.program.structs ++ [{name := s!"source root {name}",fields := [],linear := true}]}}
     | .tuple n =>
       let ps := (List.range n).map fun i => ({name := parameter false i,discard := false} : Proverb.TypeParameter)
       let fs := (List.range n).map fun i => (toString i,Proverb.Ty.param (parameter false i))
