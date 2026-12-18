@@ -3588,7 +3588,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
             | .adt key _ => (((w.methods[key]?).getD #[]), #[])
             | .int integer => (((w.intMethods[integer]?).getD #[]), ((w.intIfaceMethods[integer]?).getD #[]))
             | _ => (#[],#[])
-          let candidates ← concreteMembers receiver (f.text last) own legacy
+          let candidates ← concreteMembers receiver (f.text last) own legacy true
           if let some i := oneTraitMember w candidates then
             checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
             return ← callSig n w.fns[i]! true exp #[receiver]
@@ -3604,7 +3604,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
             let legacy := (w.intIfaceMethods[integer]?).getD #[]
             let named := (own ++ legacy).filter (fun i => w.fns[i]!.name == f.text last)
             if named.size > 1 then
-              let candidates ← concreteMembers (.int integer) (f.text last) own legacy
+              let candidates ← concreteMembers (.int integer) (f.text last) own legacy true
               if let some i := oneTraitMember w candidates then
                 checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
                 return ← callSig n w.fns[i]! true exp #[.int integer]
@@ -3752,9 +3752,11 @@ partial def oneTraitMember (w : World) (cands : Array (Nat × Option Nat)) : Opt
   return cands[0]!.1
 
 /-- A concrete call exposes the trait declaration, including default members.
-Ordinary methods and trait applications share one ambiguity check. -/
+Ordinary methods and trait applications share one ambiguity check, where an
+accessible ordinary method takes precedence over trait methods
+(`mod.method.clash`); a method call needs one with a receiver. -/
 partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
-    (legacy : Array Nat) : B (Array (Nat × Option Nat)) := do
+    (legacy : Array Nat) (associated : Bool := false) : B (Array (Nat × Option Nat)) := do
   let w := (← read).w
   let mut out := #[]
   for i in own ++ legacy do
@@ -3767,7 +3769,13 @@ partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
     if !receiverMayMatch w inst.application.receiver actual then continue
     for i in (w.traitMembers[inst.application.key]?).getD #[] do
       if w.fns[i]!.name == name then out := out.push (i,some j)
-  return out
+  let fi := (← read).fi
+  let ownVisible := out.filter fun (i, j) =>
+    let sig := w.fns[i]!
+    j.isNone && visibleFrom w sig.vis sig.visFile fi && (associated || sig.receiver.isSome)
+  if !ownVisible.isEmpty then return ownVisible
+  let traits := out.filter (·.2.isSome)
+  return if traits.isEmpty then out else traits
 
 /-- A type path fixes the implementation receiver without supplying a value
 receiver; any `self` parameter remains an explicit first call argument. -/
