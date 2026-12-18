@@ -1,0 +1,31 @@
+//~ question: May a type that holds a Grant implement `Place` by the Grant's own proof?
+//~ spec: place.trait, corp.trait
+//~ rfc: 0082
+
+use foundation::{Place, reads, held};
+use std::heap::{alloc, free, init, take, Grant, Heap};
+
+#[derive(Phantom, !Discard)]
+struct Pinned<T, a: Addr> { g: Grant<T, a, 1> }
+
+impl<T, a: Addr> Place<T, a> for Pinned<T, a> {
+    type C = Heap;
+    logic fn ready(self: Snap<Self>) -> Prop { <Grant<T, a, 1> as Place<T, a>>::ready(self.g) }
+    logic fn value(self: Snap<Self>) -> Snap<T> { <Grant<T, a, 1> as Place<T, a>>::value(self.g) }
+    logic fn load_ok(self: Snap<Self>)
+        -> @(Self::ready(self) ==> reads<Heap, T>(held<Heap>(self), a, Self::value(self)))
+    { <Grant<T, a, 1> as Place<T, a>>::load_ok(self.g) }
+}
+
+fn main() -> u32 {
+    let (a, p, g, b) = alloc<u32>();
+    let g = init(p, g, 6);
+    let pin = Pinned { g };
+    let n = p.via(&pin);
+    let Pinned { g } = pin;
+    let (_v, g) = take(p, g);
+    free(p, g, b);
+    n
+}
+
+//~ run: main() => 6

@@ -1,0 +1,19 @@
+//~ question: Is a `Place` implementation without its `load_ok` proof rejected?
+//~ spec: place.trait
+//~ rfc: 0082
+
+use foundation::Place;
+use std::heap::Heap;
+
+#[derive(Phantom)]
+struct Claim<a: Addr> { _seal: () }
+
+impl<a: Addr> Place<u32, a> for Claim<a> { //~ error[P0289]: `load_ok`
+    type C = Heap;
+    logic fn ready(self: Snap<Self>) -> Prop { true }
+    logic fn value(self: Snap<Self>) -> Snap<u32> { 0 }
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: any address could be read as a `u32` through a `Claim`, which holds no Share of the memory

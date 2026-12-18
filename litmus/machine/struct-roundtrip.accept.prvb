@@ -1,0 +1,17 @@
+//~ question: Does storing a whole struct and loading it back give the same value, without the program seeing its layout?
+//~ spec: mach.value
+//~ rfc: 0082
+
+use std::heap::{alloc, free, init, take, Grant};
+
+struct Pair { small: u8, big: u64 }
+
+fn main() -> u64 {
+    let (a, p, g, b) = alloc<Pair>();
+    let g = init(p, g, Pair { small: 2, big: 40 });
+    let (v, g) = take(p, g);
+    free(p, g, b);
+    v.big + (v.small as u64)
+}
+
+//~ run: main() => 42

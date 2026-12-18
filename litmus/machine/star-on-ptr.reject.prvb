@@ -1,0 +1,16 @@
+//~ question: Is `*` on a `Ptr` rejected, even with its Grant in scope?
+//~ spec: ptr.via
+//~ rfc: 0082
+
+use std::heap::{alloc, free, init, take, Grant};
+
+fn main() -> u32 {
+    let (a, p, g, b) = alloc<u32>();
+    let g = init(p, g, 7);
+    let n = *p; //~ error[P0288]: a `Ptr` is not dereferenced by `*`
+    let (_v, g) = take(p, g);
+    free(p, g, b);
+    n
+}
+
+//~ if-run: reads memory through a bare address, with no permission saying whose it is

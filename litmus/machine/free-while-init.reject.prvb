@@ -1,0 +1,16 @@
+//~ question: Is freeing a cell that still holds a value rejected?
+//~ spec: heap.grant
+//~ rfc: 0082
+
+use std::heap::{alloc, free, init, Grant};
+
+struct Point { x: u32, y: u32 }
+
+fn main() -> u32 {
+    let (a, p, g, b) = alloc<Point>();
+    let g = init(p, g, Point { x: 1, y: 2 });
+    free(p, g, b); //~ error[P0312]: cannot prove
+    0
+}
+
+//~ if-run: the value in the cell is lost without being dropped or taken
