@@ -115,12 +115,6 @@ end
 def kty : KTy → String
   | .ty A => term A
   | .snap s => "Snap(" ++ shape s ++ ")"
-  | .perm n .nil => n
-  | .perm n is => n ++ "(" ++ commas (is.toList.map term) ++ ")"
-  | .root .abort => "Abort"
-  | .root .heap => "Heap"
-  | .root .globals => "Globals"
-  | .held m => "held " ++ term m
   | .none => "none"
   | .defined A v => kty A ++ " := " ++ term v
 
@@ -199,9 +193,6 @@ def arg : Arg KTm KTy → String
 
 def larg : LArg KTm KTy → String
   | .term t => term t
-  | .perm k .val => "perm " ++ k
-  | .perm k m => mode m ++ k
-  | .place p x => (if x then "&mut " else "&") ++ place p
 
 def target (f : CoreSpec.Target KTm KTy) : String :=
   let head := match f.callee with
@@ -262,8 +253,6 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .assign p r s => line (place p ++ " := " ++ rval r ++ ";") s
   | .letE x A t s => line ("let " ++ x ++ ": " ++ kty A ++ " := " ++ term t ++ ";") s
   | .bind x p s => line ("bind " ++ x ++ " := " ++ place p ++ ";") s
-  | .take k p s => line ("take " ++ k ++ " := " ++ place p ++ ";") s
-  | .put p k s => line ("put " ++ place p ++ " := " ++ k ++ ";") s
   | .unpack p s => line ("unpack " ++ place p ++ ";") s
   | .destruct p s => line ("destruct " ++ place p ++ ";") s
   | .pack p [] s => line ("pack " ++ place p ++ ";") s
@@ -277,8 +266,6 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
       indent d ++ "case " ++ (if x then "&mut " else "&") ++ place p ++ " as " ++ h ++ " of {\n"
         ++ String.join (arms.map fun (v, s) => arm v s)
         ++ indent d ++ "}\n"
-  | .anyHold x t Cs ts k s =>
-      line (x ++ " := " ++ ty t ++ "[" ++ commas (Cs.map ty) ++ "; " ++ commas (ts.map term) ++ "](" ++ k ++ ");") s
   | .openAny p t xs ls body =>
       indent d ++ "open " ++ place p ++ ": " ++ ty t ++ " as <" ++ commas (xs ++ ls) ++ "> {\n"
         ++ stmt (d + 1) body ++ indent d ++ "}\n"
@@ -298,7 +285,6 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .break l as => indent d ++ "break " ++ l ++ "(" ++ commas (as.map larg) ++ ")\n"
   | .ret o gs => indent d ++ "return " ++ groups [operand o] (gs.map larg) ++ "\n"
   | .retPlaces ps gs => indent d ++ "return places " ++ groups (ps.map place) (gs.map larg) ++ "\n"
-  | .abort k => indent d ++ "abort &" ++ k ++ "\n"
   | .absurd t => indent d ++ "absurd " ++ term t ++ "\n"
   | .endE x s => line ("end " ++ x ++ ";") s
   | .clear p s => line ("clear " ++ place p ++ ";") s
@@ -308,7 +294,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
       line ("hold " ++ x ++ " = " ++ call f args largs bs ap ++ ";") s
   | .release x bs s => line ("release " ++ x ++ binds bs ++ ";") s
   | .enter v f x k p facts s =>
-      line ("enter " ++ v ++ " := " ++ target f ++ "(&" ++ x ++ ") -> (" ++ commas (k :: p :: facts) ++ ");") s
+      line ("enter " ++ v ++ " := " ++ target f ++ "(&" ++ x ++ ") -> (" ++ commas (k :: facts) ++ ") pin " ++
+        place p ++ ";") s
 where
   line (text : String) (s : Stmt KTm KTy) : String := indent d ++ text ++ "\n" ++ stmt d s
   arm (head : String) (s : Stmt KTm KTy) : String :=
@@ -327,10 +314,7 @@ def tyParam (p : Kernel.TyParam) : String :=
   | _ => p.name ++ ": " ++ " + ".intercalate bounds
 
 def needs (n : NeedsParam KTy) : String :=
-  if n.perm then
-    "perm " ++ n.name ++ ": " ++ mode n.mode ++ kty n.ty
-      ++ (match n.after with | some A => " -> " ++ kty A | none => "")
-  else n.name ++ ": " ++ kty n.ty
+  n.name ++ ": " ++ kty n.ty
 
 def result : CoreSpec.Result KTm KTy → String
   | .owned t => "val " ++ ty t
@@ -350,6 +334,7 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .eq => "eq" | .ne => "ne" | .lt => "lt" | .le => "le" | .gt => "gt" | .ge => "ge"
   | .charFrom => "char_from"
   | .charCode => "char_code"
+  | .abort => "abort"
   | .floatBits => "float_bits"
   | .not => "not"
   | .neg m => "neg " ++ opMode m
@@ -427,12 +412,6 @@ def implDecl (i : Kernel.Impl) : String :=
     ++ String.join (i.members.map fun (m, f) => indent 1 ++ m ++ " = " ++ f ++ ";\n")
     ++ "}\n"
 
-def record (r : Kernel.PermRecord) : String :=
-  (if r.linear then "linear " else "") ++ "perm record " ++ r.name ++ "("
-    ++ commas (r.indices.map fun (i, t) => i ++ ": " ++ term t) ++ ") { "
-    ++ commas (r.values.map fun (v, t) => v ++ ": " ++ term t) ++ "; "
-    ++ commas (r.fields.map fun (f, A) => f ++ ": " ++ kty A) ++ " }\n"
-
 def staticDecl (s : Kernel.StaticDecl) : String :=
   "static " ++ (if s.mutable then "mut " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ const s.init ++ ";\n"
 
@@ -468,22 +447,19 @@ def hashed (s : String) : String := Id.run do
   if table.isEmpty then text else text ++ "\n" ++ table
 
 /-- The program's declarations, one after another with a blank line
-between: definitions, permission types, records, roots, structs, enums,
-traits, implementations, statics, trusted declarations, erased functions,
+between: definitions, structs, enums,
+traits, implementations, statics, erased functions,
 then functions, each with its body when it has one and the bodies with no
 signature after them. -/
 def program (P : Kernel.Exported) : String :=
   let sigs := P.fns.map (·.1)
   let decls :=
     P.definitions.map definition
-    ++ P.perms.map (fun (n, l) => (if l then "linear " else "") ++ "perm " ++ n ++ ";\n")
-    ++ P.records.map record
     ++ P.structs.map structDecl
     ++ P.enums.map enumDecl
     ++ P.traits.map traitDecl
     ++ P.impls.map implDecl
     ++ P.statics.map staticDecl
-    ++ P.trusted.map (fun (n, s) => signature "trusted fn" n s ++ ";\n")
     ++ P.erasedFns.map (fun (n, s, b) => signature "erased fn" n s ++ body b)
     ++ P.fns.map (fun (n, s) => signature "fn" n s ++ body (P.bodies.lookup n))
     ++ (P.bodies.filter fun (n, _) => !sigs.contains n).map (fun (n, b) => "body " ++ n ++ body (some b))
