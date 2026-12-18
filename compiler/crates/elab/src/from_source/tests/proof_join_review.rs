@@ -98,10 +98,7 @@ fn unused_shared_proof_is_checked_at_the_join() {
     assert!(c::check::check_program(&mut st, &program).is_err());
 }
 
-#[test]
-fn shared_placeholder_cannot_turn_a_jump_proof_into_a_proposition() {
-    use super::c;
-    use c::terms::{Terms, View};
+fn join_with_common_fact() -> (super::Store, super::c::Program) {
     let source = format!(
         "{PRELUDE}
         fn example(b: bool, n: u32) -> u32 {{
@@ -109,7 +106,14 @@ fn shared_placeholder_cannot_turn_a_jump_proof_into_a_proposition() {
             prove(x === model(n)); x
         }}"
     );
-    let (mut st, mut program) = super::unfilled_example(&source);
+    super::unfilled_example(&source)
+}
+
+#[test]
+fn shared_placeholder_cannot_turn_a_jump_proof_into_a_proposition() {
+    use super::c;
+    use c::terms::{Terms, View};
+    let (mut st, mut program) = join_with_common_fact();
     let original = program.clone();
     let mut valid = program.clone();
     crate::from_typed::fill_holes(&mut st, &mut valid).unwrap();
@@ -162,4 +166,42 @@ fn shared_placeholder_cannot_turn_a_jump_proof_into_a_proposition() {
     let mut replay = original;
     assert!(live.check_and_fill(&mut st, &mut replay, 1).unwrap() > 0);
     assert_eq!(replay, valid);
+}
+
+#[test]
+fn a_search_cannot_supply_the_proposition_as_its_own_jump_proof() {
+    use super::{Store, c};
+    use crate::from_typed::FactSearch;
+    use c::check::{Common, CommonJoin, Search, SearchContext};
+
+    struct WrongProof;
+    impl Search for WrongProof {
+        fn solve(
+            &self,
+            context: SearchContext<'_, '_>,
+            st: &mut Store,
+            logic: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            FactSearch.solve(context, st, logic, goal)
+        }
+
+        fn common(
+            &self,
+            context: SearchContext<'_, '_>,
+            st: &mut Store,
+            join: &CommonJoin<'_>,
+        ) -> Common {
+            let mut result = FactSearch.common(context, st, join);
+            if let Some((prop, proofs)) = result.facts.first_mut() {
+                proofs[0] = *prop;
+            }
+            result
+        }
+    }
+
+    let (mut st, mut p) = join_with_common_fact();
+    let err = c::check::check_and_fill(&mut st, &mut p, &WrongProof, None, 1).unwrap_err();
+    assert_eq!(err.rule, c::error::Rule::CheckJoin);
+    crate::from_typed::fill_holes(&mut st, &mut p).unwrap();
 }

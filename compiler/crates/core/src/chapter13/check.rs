@@ -2451,11 +2451,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// The join point's listed places and parameters, with what its
     /// arrivals `jumps` share written for its placeholder
     /// (`elab.join.common`): elaboration finds the common facts and the
-    /// listed variables every arrival leaves one value. Each fact is checked
-    /// to name only what is in scope after the join and its proof at each
-    /// jump against the facts there; each value to name only what is in
-    /// scope at the join statement and to be what each jump's content
-    /// converts to. What is found is recorded for the placeholder's holes.
+    /// listed variables every arrival leaves one value. Check scope and
+    /// the proposed values here. Record the proposed proofs for checking
+    /// at the corresponding jumps in the materialized body.
     fn common_params(
         &mut self,
         base: &State,
@@ -2577,19 +2575,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Rule::ElabHole,
                 "a common fact names what is not in scope after the join"
             );
-            let a = LogicalTy::Ty { r#type: p };
-            for ((edge, q), out) in edges.iter().zip(&ps).zip(&mut proofs) {
-                let inst = edge
-                    .contents
-                    .iter()
-                    .fold(Inst::default(), |inst, (t, v)| inst.bind(v, *t));
-                let want = k.subst(self.st, &inst, &a);
-                need!(
-                    k.has_type(self.st, &edge.logic, q, &want),
-                    Rule::ElabHole,
-                    "the proof found for a common fact does not prove it"
-                );
-                out.push(*q);
+            // Search needs the proposition for the continuation, but
+            // never consumes the candidate jump proofs. Check them once
+            // at the actual jumps in the search-free pass (check_recorded).
+            for (out, proof) in proofs.iter_mut().zip(ps) {
+                out.push(proof);
             }
             facts.push(p);
         }
