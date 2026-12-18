@@ -572,6 +572,10 @@ struct Fcx<'c, 'r> {
     /// `Body::unwritten`
     unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    /// What each parameter of a call stands for in its signature's types,
+    /// by the call's node, where the call's `needs` entries mention one
+    /// (`types.param.index`, `fn.contract.entries`)
+    call_values: FastMap<u32, Vec<Ty>>,
     /// Only this call receives the written evidence. Calls nested in
     /// its arguments still have to determine their own contract indices.
     contract_call: Option<(u32, Node<'r>)>,
@@ -906,6 +910,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             pats: Vec::new(),
             unwritten: Vec::new(),
             calls: Vec::new(),
+            call_values: FastMap::default(),
             contract_call: None,
             for_iterator: None,
             exit_tails: Vec::new(),
@@ -3443,8 +3448,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let callee = &self.cx.sigs.fns[fid.0 as usize];
             let mut contract = Vec::new();
             if self.cx.locals {
+                let values = self.call_values.get(node).cloned().unwrap_or_default();
                 for e in &callee.contract_tys {
                     let t = self.tys.subst(e.ty, arguments);
+                    let t = self.tys.subst_values(t, &values);
                     contract.push(self.resolved_type(t));
                 }
             }
@@ -5761,7 +5768,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         let signature = &self.cx.sigs.fns[target.0 as usize];
                         if !signature.needs.is_empty() {
                             let types = types.clone();
-                            self.check_contract_arguments(n, *target, &types);
+                            let values = self.call_values.get(&e.index()).cloned();
+                            self.check_contract_arguments(
+                                n,
+                                *target,
+                                &types,
+                                values.as_deref().unwrap_or_default(),
+                            );
                             self.record_input_indices(e, signature, &types);
                         }
                     }
@@ -7585,6 +7598,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // is its argument there (`types.param.index`)
         let first = usize::from(receiver.is_none() && f.receiver.is_some());
         let values = self.value_arguments(f, args.get(first..).unwrap_or_default());
+        if f.contract_tys
+            .iter()
+            .any(|e| Self::mentions(&self.tys, e.ty, Named::Value))
+        {
+            self.call_values.insert(n.index(), values.clone());
+        }
         for p in &f.params {
             let ty = self.tys.subst(p.ty, &targs);
             let ty = self.tys.subst_values(ty, &values);
@@ -7639,7 +7658,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// parameter is written as one.
     fn value_arguments(&mut self, f: &FnSig, args: &[Node<'r>]) -> Vec<Ty> {
         let used = |tys: &Types<'r>, t: Ty| Self::mentions(tys, t, Named::Value);
-        if !f.params.iter().any(|p| used(&self.tys, p.ty)) && !used(&self.tys, f.ret) {
+        if !f.params.iter().any(|p| used(&self.tys, p.ty))
+            && !used(&self.tys, f.ret)
+            && !f.contract_tys.iter().any(|e| used(&self.tys, e.ty))
+        {
             return Vec::new();
         }
         (0..f.params.len())
@@ -7720,7 +7742,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    fn check_contract_arguments(&mut self, call: Node<'r>, target: FnId, types: &[Ty]) {
+    fn check_contract_arguments(
+        &mut self,
+        call: Node<'r>,
+        target: FnId,
+        types: &[Ty],
+        values: &[Ty],
+    ) {
         let f = &self.cx.sigs.fns[target.0 as usize];
         let Ok(arguments) = contract_inputs(call, self.text, f) else {
             // The common contract elaborator reports invalid labels.
@@ -7787,6 +7815,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let entry = &f.needs[need.position];
             let label = entry.label.as_deref().unwrap_or("permission");
             let ty = self.tys.subst(need.ty, types);
+            let ty = self.tys.subst_values(ty, values);
             self.check_parameter_argument(arg, &f.name, (label, need.mode, ty, entry.span, f.file));
         }
     }
