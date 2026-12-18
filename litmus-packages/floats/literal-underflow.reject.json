@@ -1,0 +1,16 @@
+{
+  "question": "Is a nonzero literal that rounds to zero an error?",
+  "spec": [
+    "types.float.literal"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn tiny() -> f32 { 1e-50f32 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "rounds to zero"
+  }
+}

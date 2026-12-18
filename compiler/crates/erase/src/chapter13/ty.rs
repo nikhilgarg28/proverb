@@ -22,7 +22,7 @@ pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
         || match t {
             Ty::Ptr { target } => visit(target),
             Ty::Array { elem, .. } | Ty::Slice { elem } => visit(elem),
-            Ty::Tuple { elems } => elems.iter().any(visit),
+            Ty::Tuple { elems, .. } => elems.iter().any(visit),
             Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().any(visit),
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
                 params.iter().any(visit) || visit(ret)
@@ -198,7 +198,10 @@ impl Cx<'_> {
             Ty::Slice { elem } => Ty::Slice {
                 elem: Box::new(self.norm(elem, scope, seen)),
             },
-            Ty::Tuple { elems } => Ty::Tuple { elems: all(elems) },
+            Ty::Tuple { elems, proofs } => Ty::Tuple {
+                elems: all(elems),
+                proofs: proofs.clone(),
+            },
             Ty::Named {
                 name,
                 args,
@@ -356,7 +359,7 @@ impl Cx<'_> {
             },
             Ty::Slice { elem } => RTy::Slice(Box::new(self.rty(elem)?)),
             Ty::Str => RTy::Str,
-            Ty::Tuple { elems } => RTy::Tuple(all(elems)?),
+            Ty::Tuple { elems, .. } => RTy::Tuple(all(elems)?),
             Ty::Named { name, args, .. } => {
                 let phantom = match (
                     self.structs.get(name.as_str()),

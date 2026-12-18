@@ -6,7 +6,31 @@ model's own checker on the same programs in its own syntax.
 
   lake env lean --run CoreSpecKernelTests.lean
 -/
-import Proverb
+import Proverb.CoreSpec.Syntax
+import Proverb.CoreSpec.Context
+import Proverb.CoreSpec.Rules
+import Proverb.CoreSpec.Lemmas
+import Proverb.CoreSpec.Examples
+import Proverb.CoreSpec.Exec
+import Proverb.CoreSpec.ExecExamples
+import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.Prim
+import Proverb.CoreSpec.Run
+import Proverb.CoreSpec.Erase
+import Proverb.CoreSpec.Layout
+import Proverb.CoreSpec.IRRun
+import Proverb.CoreSpec.Deeds
+import Proverb.CoreSpec.DeedLitmus
+import Proverb.CoreSpec.Pointers
+import Proverb.CoreSpec.Integers
+import Proverb.CoreSpec.Lists
+import Proverb.CoreSpec.KernelLitmus
+import Proverb.CoreSpec.PrimRunLitmus
+import Proverb.CoreSpec.GenericRunLitmus
+import Proverb.CoreSpec.TraitValueLitmus
+import Proverb.CoreSpec.Export
+import Proverb.CoreSpec.Print
+import Proverb.CoreSpec.TermStore
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
 
 -- Float bit conversion has no proof parameter and never changes width.
@@ -133,7 +157,7 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} trait members, {t.name}: {got}"
-  for t in staticCases ++ primCases ++ joinCases ++ keepCases ++ dropCases ++ foreignCases ++ scopeCases ++ clearCases ++ consumeCases ++ copyCases ++ permStructCases ++ transportCases ++ erasedPhantomCases ++ bindCases ++ returnedResultCases ++ dropDefCases ++ listCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases do
+  for t in staticCases ++ primCases ++ joinCases ++ keepCases ++ dropCases ++ foreignCases ++ scopeCases ++ clearCases ++ consumeCases ++ copyCases ++ permStructCases ++ transportCases ++ erasedPhantomCases ++ bindCases ++ returnedResultCases ++ depTupleCases ++ dropDefCases ++ listCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
@@ -250,10 +274,38 @@ def main : IO UInt32 := do
     ("model of a variable", (check Pm [("o", .snap pair)] (.model (.var "o") pairM) (.ty pairM)).toBool),
     ("model under a binder", (check Pm [] (.lam (.shapeTy pair) (.model (.bound 0) pairM)) (.ty (.pi (.shapeTy pair) pairM))).toBool),
     ("model at the wrong type", !(check Pm [("o", .snap pair)] (.model (.var "o") optNat) (.ty optNat)).toBool)]
+  -- a record with a proof field that mentions the field before it, as a
+  -- bound variable: the snapshot is a dependent product, the proof in
+  -- `Prop` (`types.logical.snapshot`)
+  let eqNat (a b : KTm) := KTm.app (.app (.app (.const "Eq" [1]) nat) a) b
+  let checked := Shape.record "Checked"
+    (.cons "count" (.scalar nat) (.cons "check" (.proof (eqNat (.bound 0) (.nat 42))) .nil))
+  let checkedV (n : Nat) := KTm.record checked (.cons (.nat n) (.cons (refl (.nat 42)) .nil))
+  let r := KTm.var "r"
+  let casesChecks := casesChecks ++ [
+    ("a record with a proof field", (check P [] (checkedV 42) (.snap checked)).toBool),
+    ("a record whose proof is of another value", !(check P [] (checkedV 41) (.snap checked)).toBool),
+    ("a proof field proves its proposition at the record's fields",
+      (check P [("r", .snap checked)] (.field r "check") (eqTy (.field r "count") (.nat 42))).toBool),
+    ("a proof field under a binder", (check P [] (.lam (.shapeTy checked) (.field (.bound 0) "check"))
+      (.ty (.pi (.shapeTy checked) (eqNat (.field (.bound 0) "count") (.nat 42))))).toBool),
+    ("a field's name is its record's, not a variable's",
+      (check P [("count", .ty nat), ("r", .snap checked)] (.field r "check") (eqTy (.field r "count") (.nat 42))).toBool),
+    ("a field's name does not prove a variable's proposition",
+      !(check P [("count", .ty nat), ("r", .snap checked)] (.field r "check") (eqTy (.var "count") (.nat 42))).toBool),
+    ("a variable named as a field is not the field",
+      let near := Shape.record "Near"
+        (.cons "count" (.scalar nat) (.cons "check" (.proof (eqNat (.bound 0) (.var "count"))) .nil))
+      (check P [("count", .ty nat), ("r", .snap near)] (.field r "check")
+        (eqTy (.field r "count") (.var "count"))).toBool),
+    ("a record with a proof field is its fields rebuilt",
+      (check P [("r", .snap checked)] (.app (.app (.const "Eq.refl" [1]) (.shapeTy checked)) r)
+        (.ty (.app (.app (.app (.const "Eq" [1]) (.shapeTy checked)) r)
+          (.record checked (.cons (.field r "count") (.cons (.field r "check") .nil)))))).toBool)]
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 12
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 12
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.
@@ -361,4 +413,4 @@ def main : IO UInt32 := do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
   IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
-  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)
+  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)

@@ -2147,6 +2147,48 @@ def returnedResultCases : List TraitCase :=
     -- the result's type names another value than the one given
     case_ "c" "core.check.return" ]
 
+/-- Dependent tuples (`types.tuple.dependent`, RFC 0081): `struct Tag<; i>
+{ b: bool }` and the tuple type `(k: Nat, Tag<; k>)`, with `@(k = k)`
+appended when `proof`: inside element `i`, `bound j` is element `i-1-j`.
+`fn main<; a: Nat, c: Nat>(x: Tag<; a>) -> ty { r := (move x; given) as
+ty; return move r }` builds one; `fn main<; a: Nat>(p: ty) { destruct p;
+bind k := p.0; t := move p.1 by (refl k) as Moved<; k>; clear t; return
+() }` opens one. -/
+def depTupleCases : List TraitCase :=
+  let nat := c "Nat"
+  let tag : StructDecl := { name := "Tag", indices := ["i"], fields := [("b", .bool)], plain := true }
+  let other : StructDecl := { tag with name := "Other" }
+  let tup (proof : Bool) : Ty :=
+    .tuple ([.logical (.ty nat), .named "Tag" [] [.bound 0]] ++
+      (if proof then [.logical (.ty (eq nat (.bound 1) (.bound 1)))] else []))
+      (if proof then [2] else [])
+  let refl (x : String) : KTm := apps (c "Eq.refl" [1]) [nat, .var x]
+  let generic := [("a", KTy.ty nat), ("c", .ty nat)]
+  let make (name : String) (proof : Bool) (given : String) (typed : Bool) (expect : String) : TraitCase :=
+    { name, structs := [tag, other], expect
+      sig := { generic, params := [("x", .val, .named "Tag" [] [.var "a"])], ret := .owned (tup proof) }
+      body := .var "r" (tup proof) (.assign (loc "r")
+        (.tuple [.move (loc "x")] (if typed then some (tup proof) else none)
+          ([.var given] ++ (if proof then [refl given] else [])))
+        (.ret (.move (loc "r")) [])) }
+  let take (name : String) (proof : Bool) (moved : String) (expect : String) : TraitCase :=
+    let to : Ty := .named moved [] [.var "k"]
+    { name, structs := [tag, other], expect
+      sig := { generic := [("a", .ty nat)], params := [("p", .val, tup proof)] }
+      body := .destruct (loc "p") (.bind "k" (.field (loc "p") "0") (.var "t" to
+        (.assign (loc "t") (.transport (.move (.field (loc "p") "1")) to [refl "k"])
+          (.clear (loc "t") (.ret (.const .unit) []))))) }
+  [ make "a dependent tuple built at its type" false "a" true "ok",
+    make "a dependent tuple with a proof built at its type" true "a" true "ok",
+    -- the tag's index is not the logical component given
+    make "a component's operand is not at the type the components before it give" false "c" true
+      "types.tuple.dependent",
+    make "logical components without the literal's type" false "a" false "types.tuple.dependent",
+    take "a dependent tuple opened, its second component at the first" false "Tag" "ok",
+    take "a dependent tuple with a proof opened" true "Tag" "ok",
+    -- an opened component keeps its type
+    take "an opened component moved to another type" false "Other" "logic.transport" ]
+
 /-- A `Drop` implementation's `drop` (`core.check.drop-def`):
 `struct Hold<T: Flag> { v: T }` with `impl<T: Flag> Drop for Hold<T>`,
 whose `drop` must take the type's own parameters with the bounds the
@@ -2194,7 +2236,7 @@ def dependentInit (name : String) (first correct change : Bool) (expect : String
   let init : S := .assign (.field p "check") (.term proof) finish
   let body := if first then .assign x (.use (.const (.bool true))) init else init
   { name, structs := [{name := "Holder", fields := [("x", .bool),
-      ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true}],
+      ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true, proofs := ["check"]}],
     sig := { params := [("x", .val, .bool)], ret := .owned .bool },
     body := .var "h" (.named "Holder" [] []) (.unpack p body), expect }
 
@@ -2205,12 +2247,22 @@ would go stale without the struct being opened. -/
 def dependentWrite (name f : String) (expect : String) : TraitCase :=
   let holder : Ty := .named "Holder" [] []
   { name, structs := [{name := "Holder", fields := [("x", .bool), ("y", .bool),
-      ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true}],
+      ("check", .logical (.ty (eq boolTy (v "x") (v "x"))))], plain := true, proofs := ["check"]}],
     fns := [("pair_get", pairGetSig), ("flip", { params := [("r", .mut, .bool)], ret := .owned (.tuple []) })],
     sig := { params := [("h", .mut, holder)], ret := .owned .bool },
     body := .var "u" (.tuple []) (.assign (loc "u")
       (.call { callee := .fn "flip" } [.mut (.field (loc "h") f)] [] [] [])
       (.ret (.const (.bool true)) [])), expect }
+
+/-- `struct Holder { x: bool, check: <prop of x> }` with `check` a proof
+field, so its snapshot is a dependent product: `fn read(h: Holder) -> (bool;
+pf: <claim>) { return true [h.check] }` reads the proof through the snapshot. -/
+def proofFieldRead (name : String) (prop claim : KTm) (expect : String) : TraitCase :=
+  let holder : Ty := .named "Holder" [] []
+  { name, structs := [{name := "Holder", fields := [("x", .bool),
+      ("check", .logical (.ty prop))], plain := true, proofs := ["check"]}],
+    sig := { params := [("h", .val, holder)], ret := .owned .bool, gives := [("pf", .ty claim)] },
+    body := .ret (.const (.bool true)) [.term (.field (v "h") "check")], expect }
 
 /-- The declared stake reduces to true. Packing should agree with putting
 the deed into a permission local, including rejection of a different stake. -/
@@ -2260,6 +2312,12 @@ def clearCases : List TraitCase :=
     dependentInit "proof of another sibling value" true false false "core.check.construct",
     dependentInit "proof before its sibling is initialized" false true false "core.check.construct",
     dependentInit "sibling changed after its proof" true true true "core.check.pack",
+    proofFieldRead "a proof field read through the snapshot"
+      (eq boolTy (v "x") (v "x")) (eq boolTy (.field (v "h") "x") (.field (v "h") "x")) "ok",
+    proofFieldRead "a proof field naming an earlier field"
+      (eq boolTy (v "x") (c "Bool.true")) (eq boolTy (.field (v "h") "x") (c "Bool.true")) "ok",
+    proofFieldRead "a proof field claimed at another proposition"
+      (eq boolTy (v "x") (c "Bool.true")) (eq boolTy (.field (v "h") "x") (c "Bool.false")) "core.check.join",
     dependentWrite "a call writes a field no sibling mentions" "y" "ok",
     dependentWrite "a call writes a field a sibling's type mentions" "x" "core.check.call.part",
     logicalInit "construct a logical field" (.logical (.ty boolTy)) (c "Bool.true") "ok",
@@ -2343,7 +2401,7 @@ def splitBody (j : String) : S :=
 relating two others. -/
 def sameDecl : StructDecl :=
   { name := "Same", fields := [("a", .bool), ("b", .bool), ("c", .bool),
-      ("same", .logical (.ty (eq boolTy (v "a") (v "b"))))] }
+      ("same", .logical (.ty (eq boolTy (v "a") (v "b"))))], proofs := ["same"] }
 
 /-- `fn part(t: &mut Same) -> &mut bool` (or `&bool`), yielding `t.<f>`. -/
 def fieldPartSig (ex : Bool) : Sig :=
@@ -3050,6 +3108,7 @@ def programs (base : Program) : List (String × Program) :=
   erasedPhantomCases.map (fun t => (s!"erased Phantom values, {t.name}", traitProgram P t)) ++
   bindCases.map (fun t => (s!"binds, {t.name}", traitProgram P t)) ++
   returnedResultCases.map (fun t => (s!"returned logical results, {t.name}", traitProgram P t)) ++
+  depTupleCases.map (fun t => (s!"dependent tuples, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++

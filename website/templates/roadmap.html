@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block content %}<main class="lesson"><h1>Roadmap</h1>
+<p>These are the questions and engineering tasks tracked in <a href="{{repo}}/tree/{{rev}}/issues">the repository</a>. The list follows their recorded status. Dates and release order remain open.</p>
+<h2>Requests for comments</h2>
+<div class="directory">{% for d in rfcs|reverse %}<a href="{{root}}{{routes[d.path]}}">{{d.title}} <small>{{d.status}}</small></a>{% endfor %}</div>
+<h2>Issues</h2>
+{% for status,docs in issues|groupby("status") %}
+<details class="group" {% if status=='open' %}open{% endif %}><summary>{{status|capitalize}} · {{docs|length}}</summary>
+<div class="directory">{% for d in docs %}<a href="{{root}}{{routes[d.path]}}">{{d.title}} <small>{{d.kind}}</small></a>{% endfor %}</div></details>
+{% endfor %}</main>{% endblock %}

@@ -146,6 +146,10 @@ pub enum ShapeTree {
     Scalar {
         r#type: Box<TmTree>,
     },
+    /// A proof field's snapshot: the proof of the proposition, in `Prop`.
+    Proof {
+        prop: Box<TmTree>,
+    },
     Record {
         name: String,
         fields: Vec<(String, ShapeTree)>,
@@ -222,8 +226,15 @@ pub enum Ty {
         elem: Box<Ty>,
     },
     Str,
+    /// A tuple. A dependent one (RFC 0081) names earlier elements in a
+    /// later one's type as bound variables: inside element `i`, `bound k`
+    /// is element `i - 1 - k`. `proofs` are the positions of the elements
+    /// whose types are propositions, ascending, which elaboration knows
+    /// from the source, as a struct's `proofs` (`types.tuple.dependent`).
     Tuple {
         elems: Vec<Ty>,
+        #[serde(default, skip_serializing_if = "terms::omit_empty")]
+        proofs: Vec<usize>,
     },
     Named {
         name: String,
@@ -1247,6 +1258,11 @@ pub struct StructDecl {
     pub type_params: Vec<TyParam>,
     pub indices: Vec<String>,
     pub fields: Vec<(String, Ty)>,
+    /// The fields whose types are propositions, which elaboration knows
+    /// from the source: a proof field's snapshot is the proof
+    /// (`types.logical.snapshot`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub proofs: Vec<String>,
     /// Declared with no cleanup: not `!Discard` and no `Drop`. The struct is
     /// plain when this holds and every field is plain.
     pub plain: bool,

@@ -42,7 +42,7 @@ impl<'a, 'p> EntrySource13<'a, 'p> {
         validate_entry_roots(sig, "an entry")?;
         let unit_or_u32 = match &sig.ret {
             c::FnResult::Owned {
-                ty: c::Ty::Tuple { elems },
+                ty: c::Ty::Tuple { elems, .. },
             } => elems.is_empty(),
             c::FnResult::Owned {
                 ty:

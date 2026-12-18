@@ -1,0 +1,12 @@
+{
+  "question": "Is f64 PartialOrd?",
+  "spec": [
+    "gen.std.float"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn less<T: PartialOrd>(a: &T, b: &T) -> bool { a < b }\nfn f(x: f64, y: f64) -> bool { less(&x, &y) }\n"
+  }
+}
