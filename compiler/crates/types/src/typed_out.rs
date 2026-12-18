@@ -42,6 +42,8 @@ pub struct Unsupported {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceProblem {
     PermissionStepAsTerm,
+    /// A runtime function called from logical code (`logic.fn`).
+    RuntimeCallInLogic,
     UnrestrictedLogicalCarrier,
     UndeterminedLifetime,
     MissingRecordIndices,

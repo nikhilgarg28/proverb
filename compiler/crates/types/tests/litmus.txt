@@ -28,7 +28,6 @@ fn-contract/contract-lookup-order-variant-3.reject.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order.accept.prvb: P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201 P0201
 fn-contract/data-and-permissions-order-variant-2.reject.prvb: P0201 P0201 P0201 P0201 P0201
 fn-contract/data-and-permissions-order.accept.prvb: P0201 P0201 P0201 P0201 P0201
-fn-contract/logical-context-own-candidates.reject.prvb: P0219
 fn-contract/logical-context-runtime-candidates-variant-2.reject.prvb: P0219
 fn-contract/logical-requirements-kept.reject.prvb: P0225
 fn-contract/mutable-primitive-requirements-variant-2.reject.prvb: P0201 P0201
