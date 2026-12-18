@@ -1159,7 +1159,6 @@ impl Solver<'_> {
         store: &mut crate::ty::Types<'_>,
         goal: &TraitApplication,
     ) -> bool {
-        use crate::ty::Std;
         if self.holds(store, goal, 0) {
             return true;
         }
@@ -1171,7 +1170,7 @@ impl Solver<'_> {
         }
         let goal = self.normal(store, goal);
         match store.kind(goal.receiver) {
-            Kind::Proof | Kind::Std(Std::Abort | Std::Globals | Std::Heap, _) => true,
+            Kind::Proof => true,
             Kind::Tuple(parts) => (0..store.len(parts)).all(|i| {
                 let receiver = store.at(parts, i);
                 self.requirement(

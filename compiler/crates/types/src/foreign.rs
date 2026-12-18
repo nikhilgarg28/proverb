@@ -279,9 +279,16 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
 
 /// A trusted signature cannot supply a root on its own
 /// (`trust.import.roots.give`). Check the resolved declarations even when
-/// nobody calls them. A shared or exclusive borrow is not a transfer.
+/// nobody calls them. A shared or exclusive borrow is not a transfer. The
+/// roots are `std::perm`'s sealed structs, and that module, which builds
+/// them for the entry, is trusted to (RFC 0080 D7, D19).
 pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
-    use crate::ty::Std;
+    let world = &reader.resolved().world;
+    let roots: Vec<(ItemId, &crate::AdtSig)> = ["root.abort", "root.heap", "root.globals"]
+        .into_iter()
+        .filter_map(|lang| world.lang_item(lang))
+        .filter_map(|id| Some((id, sigs.adts.get(&id)?)))
+        .collect();
     let mut errors = vec![];
     let mut held = FastMap::default();
     for f in &sigs.fns {
@@ -292,27 +299,31 @@ pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Di
         if decl.child(K::TrustedNote).is_none() || decl.child(K::Block).is_some() {
             continue;
         }
-        // FnSig records the typed permissions of needs, then gives.
+        // FnSig records the typed entries of needs, then gives.
         let count = f.needs.iter().filter_map(|q| q.permission).count();
         let (needs, gives) = f.contract_tys.split_at(count);
-        let taken = |root| {
-            needs.iter().any(|entry| {
-                entry.mode == Mode::Val
-                    && matches!(sigs.interner.global_kind(entry.ty), Kind::Std(s, _) if s == root)
-            })
+        let by_value = |ty: Ty, mode: Mode, root: ItemId| {
+            mode == Mode::Val
+                && matches!(sigs.interner.global_kind(ty), Kind::Adt(id, _) if id == root)
+        };
+        let taken = |root: ItemId| {
+            f.params.iter().any(|p| by_value(p.ty, p.mode, root))
+                || needs.iter().any(|e| by_value(e.ty, e.mode, root))
         };
         let outputs = std::iter::once((f.ret, f.ret_span.unwrap_or(f.name_span))).chain(
             gives
                 .iter()
                 .map(|q| (q.ty, reader.node(f.file, q.node).span())),
         );
-        for root in [Std::Abort, Std::Heap, Std::Globals] {
-            if !taken(root)
-                && let Some((_, span)) = outputs
-                    .clone()
-                    .find(|(ty, _)| holds_root(sigs, root, *ty, &[], &mut held))
+        for &(root, adt) in &roots {
+            if adt.file == f.file || taken(root) {
+                continue;
+            }
+            if let Some((_, span)) = outputs
+                .clone()
+                .find(|(ty, _)| holds_root(sigs, root, *ty, &[], &mut held))
             {
-                let name = root.name();
+                let name = &adt.name;
                 errors.push((
                     f.file,
                     Diagnostic::new(
@@ -337,20 +348,20 @@ pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Di
 /// declarations have finitely many states. A pointer never owns its target.
 fn holds_root(
     sigs: &Sigs,
-    root: crate::ty::Std,
+    root: ItemId,
     ty: Ty,
     params: &[bool],
-    held: &mut FastMap<(crate::ty::Std, ItemId, Vec<bool>), bool>,
+    held: &mut FastMap<(ItemId, ItemId, Vec<bool>), bool>,
 ) -> bool {
     let types = &sigs.interner;
     match types.global_kind(ty) {
-        Kind::Std(s, _) => s == root,
         Kind::Param(i) => params.get(i as usize).copied().unwrap_or(false),
         Kind::Tuple(fields) => types
             .global_list(fields)
             .iter()
             .any(|&t| holds_root(sigs, root, t, params, held)),
         Kind::Array(t, _) | Kind::Slice(t) => holds_root(sigs, root, t, params, held),
+        Kind::Adt(id, _) if id == root => true,
         Kind::Adt(id, args) => {
             let Some(adt) = sigs.adts.get(&id) else {
                 return false;
