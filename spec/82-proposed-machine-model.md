@@ -45,7 +45,12 @@ trusted declarations are true.
 
 r[mach.value]
 A load or a store moves a whole value. Layout is opaque:
-`size_of<T>()` and `align_of<T>()` are constants of the target, and the
+`size_of<T>()` and `align_of<T>()` are constants of the target. Proofs
+see them through `Layout.size` and `Layout.align` of `T`'s snapshot type,
+which unfold to `m * 2^k` and `2^k` for a pair `(k, m)` the opaque
+`Layout.of` gives: the alignment is a power of two and divides the size,
+and nothing else about a layout is known. Runtime types with the same
+snapshot type have the same layout. The
 compiler generates for every type an encoding of its runtime part into
 abstract bytes and a decoding back. A value's ghost part (the tags of its
 unions, its logical and proof fields, and its `Phantom` parts) has no
