@@ -1065,7 +1065,7 @@ values-match/mutable-field-arms-access-variant-2.reject.prvb:9 P0307: reported
 values-match/mutable-field-arms-access.reject.prvb:9 P0243: reported
 values-match/named-arm-proofs-variant-2.reject.prvb:9 P0101: reported
 values-match/named-arm-proofs-variant-3.reject.prvb:8 P0100: reported
-values-match/named-arm-proofs-variant-4.reject.prvb:9 P0200: core rejects
+values-match/named-arm-proofs-variant-4.reject.prvb:9 P0200: reported
 values-match/named-arm-proofs-variant-5.reject.prvb:17 P0200: reported
 values-match/nested-arm-equation-variant-2.reject.prvb:47 P0200: reported
 values-match/nested-arm-equation-variant-3.reject.prvb:47 P0200: reported

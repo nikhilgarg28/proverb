@@ -2935,3 +2935,21 @@ fn snapshot_bindings_stay_logical_through_copies() {
     expect_source_error(&make("saved"), "P0300");
     expect_source_error(&make("if saved { true } else { false }"), "P0300");
 }
+
+/// An unrelated definition with a hole moves admission into elaboration.
+/// Both routes must blame the same explicit proof in the second arm.
+#[test]
+fn nested_proof_location_does_not_depend_on_admission_order() {
+    let bad = include_str!("../../driver/tests/elab-ui/nested-proof/example/main.prvb");
+    for extra in ["", "logic fn refl(n: Nat) -> @(n === n) { _ }"] {
+        let source = format!("{bad}\n{extra}");
+        let report = litmus::report(&source);
+        let error = report.all().next().expect("accepted the wrong arm proof");
+        assert_eq!(error.code, "P0200", "{}", error.rendered);
+        assert_eq!(error.line, Some(10), "{}", error.rendered);
+        expect_accepted(&source.replace(
+            "prove(x === Reading::Empty) by h;\n",
+            "prove(x === Reading::Sample(n)) by h;\n",
+        ));
+    }
+}

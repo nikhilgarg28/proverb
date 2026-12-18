@@ -29,6 +29,14 @@ pub const WRONG_ARGUMENT: &str = "logical argument has the wrong type";
 /// error, since the typer checks every type but a proof's proposition.
 pub const WRONG_PROOF: &str = "proof argument proves another proposition";
 
+/// Diagnostic evidence from a failed annotation. A nested let has no
+/// index in the leading chain. Export it only when admission fails.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FailedBinding {
+    Leading(usize),
+    Nested(Box<Term>),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Term {
@@ -1514,7 +1522,7 @@ impl Kernel {
     fn admit(&mut self, d: &Definition) -> Result<()> {
         self.admit_located(d, &mut None)
     }
-    fn admit_located(&mut self, d: &Definition, binding: &mut Option<usize>) -> Result<()> {
+    fn admit_located(&mut self, d: &Definition, binding: &mut Option<FailedBinding>) -> Result<()> {
         if self.definitions.contains_key(&d.name)
             || self.checked_defs.contains_key(&d.name)
             || prelude::arity(&d.name).is_some()
@@ -1534,11 +1542,14 @@ impl Kernel {
                 let mut index = 0;
                 while let Node::Let(_, _, inner) = self.node(body) {
                     if body == failed {
-                        *binding = Some(index);
+                        *binding = Some(FailedBinding::Leading(index));
                         break;
                     }
                     body = inner;
                     index += 1;
+                }
+                if binding.is_none() {
+                    *binding = Some(FailedBinding::Nested(Box::new(self.output(failed))));
                 }
             }
             return Err(why);
@@ -1804,7 +1815,7 @@ impl CheckedLogicEnv {
     pub(crate) fn admit_located(
         &mut self,
         definition: Definition,
-        binding: &mut Option<usize>,
+        binding: &mut Option<FailedBinding>,
     ) -> Result<()> {
         self.own();
         self.kernel.admit_located(&definition, binding)?;

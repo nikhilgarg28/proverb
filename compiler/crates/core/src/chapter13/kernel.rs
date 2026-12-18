@@ -1006,7 +1006,7 @@ const FUEL: u32 = 64;
 pub struct Unadmitted {
     pub decl: String,
     pub why: String,
-    pub binding: Option<usize>,
+    pub binding: Option<crate::proof_kernel::FailedBinding>,
 }
 
 fn admit_definition(
@@ -2239,11 +2239,24 @@ impl<'p> Admission<'p> {
     /// as it was. The checker's admission of the program stays independent
     /// of this one.
     pub fn admit_definition(&mut self, st: &mut Store, d: Definition) -> Result<(), String> {
+        self.admit_definition_located(st, d).map_err(|e| e.why)
+    }
+
+    /// The same admission with source diagnostic evidence retained.
+    pub fn admit_definition_located(
+        &mut self,
+        st: &mut Store,
+        d: Definition,
+    ) -> Result<(), Unadmitted> {
         let name = d.name.clone();
-        self.0.with_env(st, |e| {
-            e.admit(d)
-                .map_err(|e| format!("`{name}` is not admitted: {e}"))
-        })
+        let mut binding = None;
+        self.0
+            .with_env(st, |env| env.admit_located(d, &mut binding))
+            .map_err(|e| Unadmitted {
+                why: format!("`{name}` is not admitted: {e}"),
+                decl: name,
+                binding,
+            })
     }
 
     pub fn view(&self) -> &Kernel<'p> {

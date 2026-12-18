@@ -1210,6 +1210,8 @@ pub struct LogicDef {
     pub value: c::TmTree,
     pub holes: Vec<holes::Hole>,
     #[serde(skip)]
+    proof_sites: ProofSites,
+    #[serde(skip)]
     adapter: Option<Box<(c::TmTree, c::TmTree)>>,
     /// A fn with a measure: `value` is its functional, `f.body`
     /// (`logic.fn.total`).
@@ -2259,6 +2261,7 @@ pub struct FnOrigins {
     /// What the body may leave unused (RFC 0050 U2).
     pub unwritten: Vec<Unwritten>,
     proof_result: Option<t::NodeId>,
+    proof_sites: ProofSites,
     /// Initial simple lets correspond in order to kernel LetE nodes.
     pub(crate) logical_bindings: Vec<t::NodeId>,
     pub(crate) contract: Option<Box<ContractOrigins>>,
@@ -2272,7 +2275,41 @@ pub(crate) struct ContractOrigins {
     pub statements: Vec<Option<usize>>,
 }
 
+/// Explicit proof annotations before admission. Only use an exact,
+/// unique match. Abstraction and hole filling may change the term.
+type ProofSites = Option<std::sync::Arc<[(t::NodeId, c::TmTree)]>>;
+
+fn failed_annotation(
+    file: u32,
+    sites: &ProofSites,
+    failed: &proverb_core::proof_kernel::Term,
+) -> Option<(SourceError, t::NodeId)> {
+    let mut matching = sites.as_ref()?.iter().filter_map(|(node, term)| {
+        (c::tree::lower_closed(term).ok().as_ref() == Some(failed)).then_some(*node)
+    });
+    let node = matching.next()?;
+    if matching.any(|other| other != node) {
+        return None;
+    }
+    Some((
+        SourceError {
+            file,
+            code: proverb_types::codes::MISMATCH.0,
+            message: SourceMessage::Plain("this proof does not establish the stated proposition"),
+            help: "Check that the proof after `by` proves the proposition inside `prove`.".into(),
+        },
+        node,
+    ))
+}
+
 impl FnOrigins {
+    pub(crate) fn failed_annotation(
+        &self,
+        term: &proverb_core::proof_kernel::Term,
+    ) -> Option<(SourceError, t::NodeId)> {
+        failed_annotation(self.file, &self.proof_sites, term)
+    }
+
     /// Point at the submitted proof without guessing which premise was missing.
     pub fn rejected_proof(&self) -> Option<(SourceError, t::NodeId)> {
         Some((
@@ -2426,7 +2463,7 @@ fn elaborate_program_over(
                     _ => None,
                 })
                 .collect();
-            if proof_result.is_some() || !logical_bindings.is_empty() {
+            if proof_result.is_some() || !logical_bindings.is_empty() || def.proof_sites.is_some() {
                 origins.push(FnOrigins {
                     identity: ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0)),
                     name: path,
@@ -2434,6 +2471,7 @@ fn elaborate_program_over(
                     decl: d.node,
                     origins: Origins::default(),
                     proof_result,
+                    proof_sites: def.proof_sites.clone(),
                     logical_bindings,
                     contract: None,
                     unwritten: vec![],
@@ -2482,6 +2520,7 @@ fn elaborate_program_over(
                     decl: d.node,
                     origins: o,
                     proof_result: None,
+                    proof_sites: None,
                     logical_bindings: vec![],
                     contract,
                     unwritten,
@@ -2518,15 +2557,7 @@ fn elaborate_program_over(
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     logical_cycles(st, &p, &pending, &sites)?;
     if !pending.is_empty() || !sigs.is_empty() {
-        fill_definitions(
-            st,
-            &mut p,
-            pending,
-            sigs,
-            base,
-            env.pow_fn.as_deref(),
-            &sites,
-        )?;
+        fill_definitions(st, &mut p, pending, sigs, base, env, &sites)?;
     }
     p.definitions = in_dependency_order(mem::take(p.definitions.make_mut())).into();
     // Each published trait has one source, in the same order. Language
@@ -2615,7 +2646,7 @@ fn fill_definitions(
     pending: Vec<Pending>,
     sigs: Vec<PendingSig>,
     base: &c::Program,
-    pow: Option<&str>,
+    env: &Env,
     sites: &BTreeMap<String, (u32, t::NodeId)>,
 ) -> R<()> {
     // Admission reads the data and logic declarations. Keep client
@@ -2676,8 +2707,8 @@ fn fill_definitions(
         let Some(i) = order.next() else { break };
         if i < ready.len() {
             let d = ready[i].take().unwrap();
-            k.admit_definition(st, d.clone())
-                .map_err(|why| not_admitted(&d.name, why, sites.get(&d.name).copied()))?;
+            k.admit_definition_located(st, d.clone())
+                .map_err(|error| not_admitted(env, error, sites.get(&d.name).copied()))?;
             p.definitions.push(d);
             continue;
         }
@@ -2733,8 +2764,8 @@ fn fill_definitions(
                 });
             }
             for d in defs {
-                k.admit_definition(st, d.clone())
-                    .map_err(|why| not_admitted(&d.name, why, Some((file, decl))))?;
+                k.admit_definition_located(st, d.clone())
+                    .map_err(|error| not_admitted(env, error, Some((file, decl))))?;
                 p.definitions.push(d);
             }
             if shape.level == 1 {
@@ -2765,7 +2796,7 @@ fn fill_definitions(
                 // and from them `pow(2, n) = pow2(n)` ([`pow2_lemma`]), by
                 // which the search moves between the library's statements
                 // and Core's shifts, stated with the prelude's `pow2`.
-                if pow == Some(name.as_str()) {
+                if env.pow_fn.as_deref() == Some(name.as_str()) {
                     let named = equation.then(|| pow_equations(&name)).and_then(|ds| {
                         ds.into_iter()
                             .map(|(n, ty, v)| {
@@ -2804,8 +2835,8 @@ fn fill_definitions(
             name,
             opaque_body: def.opaque,
         };
-        k.admit_definition(st, d.clone())
-            .map_err(|why| not_admitted(&d.name, why, Some((file, decl))))?;
+        k.admit_definition_located(st, d.clone())
+            .map_err(|error| not_admitted(env, error, Some((file, decl))))?;
         p.definitions.push(d);
     }
     // Then the contracts, with every definition admitted.
@@ -2986,7 +3017,30 @@ pub fn pow2_lemma(pow: &str) -> String {
 
 /// The proof checker rejected a definition the compiler built: the
 /// compiler's fault (`design/diagnostics.md`), located where known.
-fn not_admitted(name: &str, why: String, at: Option<(u32, t::NodeId)>) -> Unsupported {
+fn not_admitted(
+    env: &Env,
+    error: c::kernel::Unadmitted,
+    at: Option<(u32, t::NodeId)>,
+) -> Unsupported {
+    let c::kernel::Unadmitted {
+        decl: name,
+        why,
+        binding,
+    } = error;
+    if let Some((file, _)) = at
+        && let Some(proverb_core::proof_kernel::FailedBinding::Nested(term)) = binding
+        && let Some(def) = env.logic_fns.get(&name)
+        && let Some((diagnostic, node)) = failed_annotation(file, &def.proof_sites, &term)
+    {
+        return Unsupported {
+            node,
+            construct: "a proof".into(),
+            internal: false,
+            file: Some(file),
+            diagnostic: Some(diagnostic),
+        };
+    }
+
     // The typer checks every logical type but a proof's proposition, so
     // a proof of another proposition in a definition from source is the
     // program's error (`logic.prop`).

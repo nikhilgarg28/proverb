@@ -126,6 +126,12 @@ pub fn rejection<'a>(
         }
         return Err(failure);
     };
+    if let Some(Cause::NestedBinding(term)) = &e.cause
+        && let Some((error, node)) = f.failed_annotation(term)
+        && let Some((tree, text)) = file(error.file)
+    {
+        return Ok((error.file, source_error(&error, tree.node(node.0), text)));
+    }
     if let Some(Cause::LogicalBinding(index)) = &e.cause
         && let Some(node) = f.logical_bindings.get(*index)
         && let Some((tree, text)) = file(f.file)
@@ -304,6 +310,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "the permission does not have the required type",
             "Check that the permission and all its indices match the required permission.",
         ),
+        Some(Cause::NestedBinding(_)) => compiler_bug(e),
         Some(Cause::BindingType | Cause::LogicalBinding(_)) => Failure::new(
             200,
             "the term does not have the expected logical type",

@@ -46,6 +46,7 @@ fn marked(name: &str) -> bool {
             | "values-alias/alias-left-moved-out.reject.prvb"
             | "values-alias/alias-shared-moved-out.reject.prvb"
             | "values-local/read-before-assigned.reject.prvb"
+            | "values-match/named-arm-proofs-variant-4.reject.prvb"
     )
 }
 

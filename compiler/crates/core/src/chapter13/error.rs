@@ -258,6 +258,7 @@ pub enum Cause {
     OverlappingResults,
     BindingType,
     LogicalBinding(usize),
+    NestedBinding(Box<crate::proof_kernel::Term>),
     JoinProof,
     PermissionType,
     RecordIndices,

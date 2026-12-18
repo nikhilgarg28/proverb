@@ -8059,8 +8059,12 @@ fn check_program_bodies(
     let k = Kernel::new_over(st, p, library, retained);
     if let Some(e) = k.admission_error() {
         let mut error = CoreError::new(Rule::SyntaxDecls, e.why).in_decl(&e.decl);
-        if let Some(index) = e.binding {
-            error = error.because(Cause::LogicalBinding(index));
+        if let Some(binding) = e.binding {
+            use crate::proof_kernel::FailedBinding;
+            error = error.because(match binding {
+                FailedBinding::Leading(index) => Cause::LogicalBinding(index),
+                FailedBinding::Nested(term) => Cause::NestedBinding(term),
+            });
         }
         return Err(error);
     }

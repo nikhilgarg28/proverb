@@ -1,0 +1,14 @@
+use std::logical::ModelOf;
+
+#[derive(Copy)]
+enum Reading { Empty, Sample(u32) }
+
+logic fn view(x: ModelOf<Reading>) -> Nat {
+    match x {
+        h: Reading::Empty => { prove(x === Reading::Empty) by h; 0 },
+        h: Reading::Sample(n) => {
+            prove(x === Reading::Empty) by h;
+            n
+        }
+    }
+}
