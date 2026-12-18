@@ -1,0 +1,9 @@
+//~ question: When a qualified member call's qualifier names no trait, are its arguments still checked, also inside a `prove!`/`unfold!` step?
+//~ spec: gen.member.qualified
+
+fn main() -> u32 {
+    let x: u32 = 6;
+    let opened = prove!(<u32 as Missing>::ready(snap!(x))   //~ error[P0100]: nothing named `Missing` is in scope
+                        === unfold!(<u32 as Missing>::ready(snap!(x))));
+    x
+}
