@@ -2854,11 +2854,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 ))
             }
             RVal::Tuple { elems, ty, logical } => {
-                need!(
-                    ty.is_none() && logical.is_empty(),
-                    Rule::SyntaxTerms,
-                    "a dependent tuple literal is not supported yet"
-                );
                 let (types, ts, s1) = self.operands(s, elems)?;
                 let Some(t) = ty else {
                     need!(

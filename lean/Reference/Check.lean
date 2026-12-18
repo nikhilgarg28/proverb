@@ -3601,7 +3601,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
             | .adt key _ => (((w.methods[key]?).getD #[]), #[])
             | .int integer => (((w.intMethods[integer]?).getD #[]), ((w.intIfaceMethods[integer]?).getD #[]))
             | _ => (#[],#[])
-          let candidates ← concreteMembers receiver (f.text last) own legacy
+          let candidates ← concreteMembers receiver (f.text last) own legacy true
           let here := (← read).fi
           let candidates := match receiver with
             | .adt .. => preferInherent w here true candidates

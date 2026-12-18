@@ -56,14 +56,13 @@ impl Split {
     ) -> R<c::Ty> {
         let data = self.data(&tys.d.tys);
         Ok(match data.as_slice() {
-            [] => c::Ty::Tuple { elems: vec![] },
+            [] => c::Ty::unit(),
             [(_, ty)] => tys.ty(st, node, *ty)?,
-            _ => c::Ty::Tuple {
-                elems: data
-                    .iter()
+            _ => c::Ty::tuple(
+                data.iter()
                     .map(|(_, ty)| tys.ty(st, node, *ty))
                     .collect::<R<_>>()?,
-            },
+            ),
         })
     }
 
@@ -129,14 +128,13 @@ impl Body<'_> {
     fn split_type(&mut self, layout: Split, node: t::NodeId) -> R<c::Ty> {
         let data = layout.data(&self.tys.d.tys);
         Ok(match data.as_slice() {
-            [] => c::Ty::Tuple { elems: vec![] },
+            [] => c::Ty::unit(),
             [(_, ty)] => self.body_ty(node, *ty)?,
-            _ => c::Ty::Tuple {
-                elems: data
-                    .iter()
+            _ => c::Ty::tuple(
+                data.iter()
                     .map(|(_, ty)| self.body_ty(node, *ty))
                     .collect::<R<_>>()?,
-            },
+            ),
         })
     }
 
@@ -255,7 +253,7 @@ impl Body<'_> {
             if self.ended() {
                 return Ok(());
             }
-            let x = self.temp(c::Ty::Tuple { elems: vec![] });
+            let x = self.temp(c::Ty::unit());
             self.write_at(checked.node, c::Place::Loc { x }, r);
             c::LArg::Term {
                 t: self.id(&c::TmTree::Var { x: name }),
@@ -308,7 +306,7 @@ impl Body<'_> {
         }
         match (&locals[..], &tys[..]) {
             ([], _) => {
-                let x = self.temp(c::Ty::Tuple { elems: vec![] });
+                let x = self.temp(c::Ty::unit());
                 self.write_at(e.node, c::Place::Loc { x }, r);
             }
             ([local], [ty]) => {
@@ -318,7 +316,7 @@ impl Body<'_> {
             }
             _ => {
                 // several run-time parts: the call's tuple, then each part
-                let whole = self.temp(c::Ty::Tuple { elems: tys.clone() });
+                let whole = self.temp(c::Ty::tuple(tys.clone()));
                 self.write_at(e.node, c::Place::Loc { x: whole.clone() }, r);
                 for (j, (local, ty)) in locals.iter().zip(tys).enumerate() {
                     let x = self.local(*local);

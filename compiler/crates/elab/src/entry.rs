@@ -28,7 +28,7 @@ pub fn host_entry(program: &c::Program, main: &str, start: &str) -> Option<(c::F
         return None;
     }
     let c::FnResult::Owned {
-        ty: c::Ty::Tuple { elems: roots },
+        ty: c::Ty::Tuple { elems: roots, .. },
     } = &sig(start)?.ret
     else {
         return None;
@@ -60,7 +60,7 @@ pub fn host_entry(program: &c::Program, main: &str, start: &str) -> Option<(c::F
     else {
         return None;
     };
-    if matches!(out, c::Ty::Tuple { elems } if !elems.is_empty()) {
+    if matches!(out, c::Ty::Tuple { elems, .. } if !elems.is_empty()) {
         return None;
     }
     let call = |g: &str, args| c::RVal::Call {
@@ -77,9 +77,7 @@ pub fn host_entry(program: &c::Program, main: &str, start: &str) -> Option<(c::F
     let result = c::Place::Loc { x: "out".into() };
     let body = c::Stmt::Var {
         x: "roots".into(),
-        ty: c::Ty::Tuple {
-            elems: roots.clone(),
-        },
+        ty: c::Ty::tuple(roots.clone()),
         rest: Box::new(c::Stmt::Assign {
             p: granted,
             r: call(start, vec![]),

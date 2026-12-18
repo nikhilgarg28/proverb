@@ -2154,14 +2154,14 @@ impl Fx<'_, '_> {
             (END, [(CMode::Shr, _), (CMode::Val, a)])
                 if sig.scope_exit
                     && alive(a)
-                    && matches!(output, Ty::Tuple { elems } if elems.is_empty()) =>
+                    && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
             {
                 return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
             }
             (BEGIN, [(CMode::Shr, input)])
                 if sig.scope_enter.as_deref() == Some(END) && sig.results == 1 =>
             {
-                let Ty::Tuple { elems } = output else {
+                let Ty::Tuple { elems, .. } = output else {
                     return Err(invalid());
                 };
                 let [reference, a] = elems.as_slice() else {

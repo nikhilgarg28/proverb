@@ -4152,7 +4152,7 @@ impl Types<'_> {
                         elems.push(self.ty(st, node, g.ty)?);
                     }
                     c::FnResult::Owned {
-                        ty: c::Ty::Tuple { elems },
+                        ty: c::Ty::tuple(elems),
                     }
                 }
                 t::Mode::Val => c::FnResult::Owned {
@@ -7379,7 +7379,7 @@ impl<'a> Body<'a> {
                     .ty(self.st, self.at, self.locals[l.0 as usize].ty)?,
             );
         }
-        self.owned.insert(v.clone(), c::Ty::Tuple { elems });
+        self.owned.insert(v.clone(), c::Ty::tuple(elems));
         self.seg.flow.scope.push(v.clone());
         self.tuples.insert(v.clone());
         self.seg.flow.open.insert(v.clone(), Opened::new());
@@ -7414,7 +7414,7 @@ impl<'a> Body<'a> {
         // tuple drops as usual (`core.check.enter.pinned`)
         let pinned = self.moved(self.at, &exit.pin);
         debug_assert!(pinned.is_ok(), "a pin is a part of a local");
-        let result = self.temp(c::Ty::Tuple { elems: vec![] });
+        let result = self.temp(c::Ty::unit());
         let dead = self.fresh("dead");
         self.write(
             c::Place::Loc { x: result },
@@ -9748,7 +9748,7 @@ impl<'a> Body<'a> {
                 out[slot] = Some(match m {
                     t::Mode::Val => c::Arg::Val { o: unit },
                     t::Mode::Shr | t::Mode::Mut => {
-                        let u = self.temp(c::Ty::Tuple { elems: vec![] });
+                        let u = self.temp(c::Ty::unit());
                         let p = c::Place::Loc { x: u };
                         self.write(p.clone(), c::RVal::Use { o: unit });
                         if *m == t::Mode::Shr {
@@ -9982,7 +9982,7 @@ impl<'a> Body<'a> {
             elems.push(self.body_ty(e.node, g.ty)?);
         }
         let tys = elems.clone();
-        let whole = self.temp(c::Ty::Tuple { elems });
+        let whole = self.temp(c::Ty::tuple(elems));
         let at = c::Place::Loc { x: whole.clone() };
         self.write(at.clone(), call);
         for (i, g) in values.iter().enumerate() {
@@ -10029,7 +10029,7 @@ impl<'a> Body<'a> {
         }
         let written = self.giving.clone().unwrap_or_default();
         let mut elems = vec![o];
-        let mut tys = vec![ty.unwrap_or(c::Ty::Tuple { elems: vec![] })];
+        let mut tys = vec![ty.unwrap_or(c::Ty::unit())];
         for (i, give) in slots {
             let entry = match written.get(i) {
                 Some(e @ t::Entry::Perm { .. }) => e.clone(),
@@ -10046,7 +10046,7 @@ impl<'a> Body<'a> {
             elems.push(o.clone());
             tys.push(self.body_ty(self.at, give)?);
         }
-        let x = self.temp(c::Ty::Tuple { elems: tys });
+        let x = self.temp(c::Ty::tuple(tys));
         self.write(
             c::Place::Loc { x: x.clone() },
             c::RVal::Tuple {

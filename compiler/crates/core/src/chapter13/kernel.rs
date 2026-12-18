@@ -591,18 +591,11 @@ impl LogicalTy {
             LogicalTy::Snap { s } => LogicalTy::Snap {
                 s: map_free_shape(st, *s, d, f),
             },
-            LogicalTy::Perm { name, indices } => LogicalTy::Perm {
-                name: name.clone(),
-                indices: indices.iter().map(|t| map_free(st, *t, d, f)).collect(),
-            },
-            LogicalTy::Held { model } => LogicalTy::Held {
-                model: map_free(st, *model, d, f),
-            },
             LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
                 r#type: std::sync::Arc::new(r#type.map_free(st, d, f)),
                 value: map_free(st, *value, d, f),
             },
-            LogicalTy::Root { .. } | LogicalTy::None => self.clone(),
+            LogicalTy::None => self.clone(),
         }
     }
 
