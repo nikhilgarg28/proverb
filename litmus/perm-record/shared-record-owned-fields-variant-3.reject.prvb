@@ -84,7 +84,7 @@ fn inspect_across_regions<R: ?Discard + Charter>(record: Wrapped<R>, repeat: boo
     loop {
         let held = &record.owned;
         let taken = unpack<R>(record);
-        if !repeat { abort!(); } //~ error[P0224]: no permission of type Abort is in scope for this call
+        if !repeat { abort!(); } //~ error[P0224]: no local of type `Abort` is in scope for this call
         if again { again = false; continue; }
         break;
     }
