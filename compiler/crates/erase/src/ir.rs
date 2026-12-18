@@ -640,26 +640,6 @@ pub enum Index {
     Literal(u64),
 }
 
-impl Operand {
-    pub fn as_place(&self) -> Option<&Place> {
-        match self {
-            Operand::Read(p) => Some(p),
-            _ => None,
-        }
-    }
-}
-
-impl Index {
-    /// The index read from place `p`, where the index forms can name it.
-    pub fn of_place(p: &Place) -> Option<Index> {
-        match (p.root, p.path.as_slice()) {
-            (Root::Local(l), []) => Some(Index::Local(l)),
-            (Root::Local(l), [Proj::Deref]) => Some(Index::Deref(l)),
-            _ => None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Static {
     pub name: String,
