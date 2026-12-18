@@ -839,6 +839,7 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
             | Stmt::Select { rest, .. }
+            | Stmt::SelectVal { rest, .. }
             | Stmt::EndE { rest, .. }
             | Stmt::Clear { rest, .. }
             | Stmt::Bind { rest, .. }
@@ -874,7 +875,13 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
                 collect(witnesses, out);
                 rest
             }
-            _ => return,
+            Stmt::Jump { .. }
+            | Stmt::Continue { .. }
+            | Stmt::Break { .. }
+            | Stmt::Ret { .. }
+            | Stmt::RetPlaces { .. }
+            | Stmt::Abort { .. }
+            | Stmt::Absurd { .. } => return,
         };
     }
 }
@@ -1006,6 +1013,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
             | Stmt::Select { rest, .. }
+            | Stmt::SelectVal { rest, .. }
             | Stmt::EndE { rest, .. }
             | Stmt::Clear { rest, .. }
             | Stmt::Bind { rest, .. }
@@ -1050,7 +1058,13 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                 }
                 body
             }
-            _ => return,
+            Stmt::Jump { .. }
+            | Stmt::Continue { .. }
+            | Stmt::Break { .. }
+            | Stmt::Ret { .. }
+            | Stmt::RetPlaces { .. }
+            | Stmt::Abort { .. }
+            | Stmt::Absurd { .. } => return,
         };
     }
 }

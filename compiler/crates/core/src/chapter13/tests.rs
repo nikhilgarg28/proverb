@@ -1467,6 +1467,47 @@ fn a_dependent_tuple_is_built_and_opened() {
 }
 
 #[test]
+fn select_by_value_preserves_following_types_and_openings() {
+    use serde_json::json;
+    let mut st = super::new_store();
+    let mut input: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../litmus-chapter13/unions-a-union-s-payload-moved-out-by-a-select-by-value.accept.json"
+    )).unwrap();
+    let main = input["program"]["bodies"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry[0] == "main")
+        .unwrap();
+    let rest = &mut main[1]["selectVal"]["rest"];
+    let ret = rest.take();
+    *rest = json!({"var": {
+        "x": "bad", "ty": {"tuple": {"elems": ["bool"], "proofs": [0]}}, "rest": ret
+    }});
+    let p = from_json::<Program>(&mut st, input["program"].take()).after(super::prelude());
+    let result = super::check::check_program(&mut st, &p);
+    assert_eq!(
+        result.as_ref().err().map(|e| &e.rule),
+        Some(&super::error::Rule::TypesTupleDependent),
+        "{result:?}"
+    );
+
+    let sig = &p.fns.iter().find(|(name, _)| name == "main").unwrap().1;
+    let body = from_json(
+        &mut st,
+        json!({"selectVal": {
+            "o": {"move": {"p": {"loc": {"x": "s"}}}}, "v": "Full", "binds": ["x"],
+            "proof": {"var": {"x":"h"}}, "h": "g",
+            "rest": {"openAny": {"p": {"loc": {"x": "w"}}, "types": ["S"], "logicals": [],
+                "ty": {"any": {"binders": [[[],false]], "body": "bool", "logicals": []}},
+                "body": ret}}
+        }}),
+    );
+    let scope = super::any::fn_scope(&mut st, sig, &body);
+    assert_eq!(scope.last().map(|p| p.name.as_str()), Some("S"));
+}
+
+#[test]
 fn an_unused_tuple_parameter_checks_its_proof_positions() {
     let plain = || serde_json::json!({"tuple": {"elems": ["bool"]}});
     for (mut tup, positions, valid) in [
