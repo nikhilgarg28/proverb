@@ -415,15 +415,15 @@ mutual
 /-- The number of statements in a body: every statement form counts one,
 with the statements nested in it. -/
 def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
-  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .take _ _ s | .put _ _ s
+  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
   | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
-  | .enter _ _ _ _ _ _ s | .openAny _ _ _ _ s | .anyHold _ _ _ _ _ s => 1 + statementCount s
+  | .enter _ _ _ _ _ _ s | .openAny _ _ _ _ s => 1 + statementCount s
   | .case _ _ arms => 1 + armsCount arms
   | .casePlace _ _ _ arms => 1 + placeArmsCount arms
   | .join _ _ _ body rest | .loop _ _ _ _ _ _ body rest =>
     1 + statementCount body + statementCount rest
-  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .abort .. | .absurd .. => 1
+  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => 1
 def armsCount {Tm LT : Type} : List (String × Option (List String) × Stmt Tm LT) → Nat
   | [] => 0
   | (_, _, b) :: r => statementCount b + armsCount r
@@ -436,14 +436,14 @@ mutual
 /-- The call targets of a body, in order. -/
 def bodyTargets {Tm LT : Type} : Stmt Tm LT → List (Target Tm LT)
   | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ _ s => f :: bodyTargets s
-  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .take _ _ s | .put _ _ s
+  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
   | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .release _ _ s
-  | .openAny _ _ _ _ s | .anyHold _ _ _ _ _ s => bodyTargets s
+  | .openAny _ _ _ _ s => bodyTargets s
   | .case _ _ arms => armsTargets arms
   | .casePlace _ _ _ arms => placeArmsTargets arms
   | .join _ _ _ body rest | .loop _ _ _ _ _ _ body rest => bodyTargets body ++ bodyTargets rest
-  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .abort .. | .absurd .. => []
+  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
 def armsTargets {Tm LT : Type} : List (String × Option (List String) × Stmt Tm LT) → List (Target Tm LT)
   | [] => []
   | (_, _, b) :: r => bodyTargets b ++ armsTargets r
@@ -2574,7 +2574,7 @@ partial def step : Stmt KTm KTy → LM Unit
     let _ ← liftM (bindLocal P x t)
     next rest
   | .assign p r rest => do assign P p r; next rest
-  | .letE _ _ _ rest | .bind _ _ rest | .take _ _ rest | .put _ _ rest | .unpack _ rest | .destruct _ rest
+  | .letE _ _ _ rest | .bind _ _ rest | .unpack _ rest | .destruct _ rest
   | .pack _ _ rest | .select _ _ _ rest | .clear _ rest => next rest
   | .release x _ rest => do
     setNames ((← names).filter (·.1 != x))
@@ -2705,10 +2705,8 @@ partial def step : Stmt KTm KTy → LM Unit
     let o := (← operand P o).getD .unit
     emit (.ret o)
   | .retPlaces ps _ => returnPlaces P ps
-  -- The permission it borrows is logical.
   -- Unreachable (its proof of `False`): it runs as an abort would, which
   -- no run reaches.
-  | .abort _ => emit .abort
   | .absurd _ => emit .abort
   -- A logical trait value has no witness data at runtime. Its
   -- continuation may still contain ordinary computations.
@@ -2731,7 +2729,6 @@ partial def step : Stmt KTm KTy → LM Unit
       modifyThe Fx fun fx => { fx with opened := (name, { record, tables }) :: fx.opened }
     next body
   -- a step: nothing at run time
-  | .anyHold _ _ _ _ _ rest => chain rest
 
 /-- `case o of ..` where `o` is dynamic, its address in `l`: an `if` on its
 tag per arm, each arm's names bound to its payload's places. The arms are
