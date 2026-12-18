@@ -12,7 +12,7 @@ exit actually leaves. Standard and user-defined carriers use the same
 nominal `Try` implementation. Success is wrapped automatically; residuals
 are transferred without implicit conversion.
 
-This revises `ops.try`, `ops.try.linear`, `ops.try.fact` and the `?` row of
+This clarifies `fn.contract.explicit` and revises `ops.try`, `ops.try.linear`, `ops.try.fact` and the `?` row of
 `elab.table`. It preserves ordinary ownership, join, scope and trust rules.
 The blanket ban on a live linear value becomes an exit-sensitive check;
 this partially addresses [cleanup on early exit](../../issues/cleanup-on-early-exit.md),
@@ -249,6 +249,34 @@ Stop inside view, not a runtime call. This is specification-level source;
 the precise model elaboration and these proofs must be tested in the
 implementation work, and unsupported diagnostics are not passing tests.
 
+### Naming the continuing proof
+
+A let binds contract results of the outermost operation only
+(`fn.contract.explicit`). For example, in `let x # known = f()?;` the
+outermost operation is `?`. It exposes one proof (`ops.try.fact`).
+Changing the number of entries in the contract of `f` cannot change
+which proof `known` names. To name both, write:
+
+```proverb
+let carrier # from_f = f();
+let x # known = carrier?;
+```
+
+Here `f` gives one proof about its result. Let `before` denote the model
+of that same carrier at entry to `branch`. Lowering evaluates the operand
+once and binds the result of the call as `let b # h = carrier.branch();`.
+The declared postcondition gives `h: @(view(before) === b)`. In the
+`Continue(x)` case, substitute the constructor for `b` using the case
+equality. Bind the resulting proof of `@(view(before) === Branch::Continue(x))`
+directly to `known`. This uses ordinary case reasoning without a proof
+hole, a second call or an additional law. Omitting `# known` leaves the
+same fact unnamed. The carrier's model suffices even when branching
+consumes a linear value.
+
+The `Break` arm exits before either `x` or `known` is bound. Neither name
+escapes the continuing scope. For a concrete `Some` or `Ok` fact use the
+standard mapping lemma with the view equality.
+
 ### Linear cleanup and joining
 
 Every nonlocal exit has a lexical destination. For a breaking `?`, first
@@ -315,7 +343,8 @@ change in this PR.
 |---|---|
 | `ops.try` | `litmus-packages/try-blocks/function-propagation.accept.json`, `litmus-packages/try-blocks/plain-operand.reject.json` |
 | `ops.try.linear` | `litmus-packages/try-blocks/continue-skips-cleanup.reject.json`, `litmus-packages/try-blocks/custom-linear-output.accept.json`, `litmus-packages/try-blocks/generic-inner-leak.reject.json`, `litmus-packages/try-blocks/generic-outer-linear.accept.json`, `litmus-packages/try-blocks/inner-linear-leak.reject.json`, `litmus-packages/try-blocks/linear-residual-transfer.accept.json`, `litmus-packages/try-blocks/linear-success-transfer.accept.json`, `litmus-packages/try-blocks/outer-linear.accept.json`, `litmus-packages/try-blocks/return-skips-continuation.reject.json` |
-| `ops.try.fact` | `litmus-packages/try-blocks/false-failure-fact.reject.json`, `litmus-packages/try-blocks/success-fact.accept.json` |
+| `fn.contract.explicit` | `litmus-packages/try-blocks/outer-proof.accept.json`, `litmus-packages/try-blocks/outer-proof.reject.json`, `litmus-packages/try-blocks/split-proof.accept.json`, `litmus-packages/try-blocks/split-proof.reject.json` |
+| `ops.try.fact` | `litmus-packages/try-blocks/outer-proof.accept.json`, `litmus-packages/try-blocks/outer-proof.reject.json`, `litmus-packages/try-blocks/split-proof.accept.json`, `litmus-packages/try-blocks/split-proof.reject.json`, `litmus-packages/try-blocks/false-failure-fact.reject.json`, `litmus-packages/try-blocks/success-fact.accept.json` |
 | `ops.try.block` | `litmus-packages/try-blocks/double-wrap.reject.json`, `litmus-packages/try-blocks/empty-success.accept.json`, `litmus-packages/try-blocks/reserved-keyword.reject.json`, `litmus-packages/try-blocks/success-wrap.accept.json` |
 | `ops.try.target` | `litmus-packages/try-blocks/missing-carrier.reject.json`, `litmus-packages/try-blocks/success-wrap.accept.json` |
 | `ops.try.residual` | `litmus-packages/try-blocks/nearest-residual.accept.json`, `litmus-packages/try-blocks/nearest-residual.reject.json`, `litmus-packages/try-blocks/different-error.reject.json`, `litmus-packages/try-blocks/explicit-error-map.accept.json`, `litmus-packages/try-blocks/option-into-result.reject.json`, `litmus-packages/try-blocks/same-residual.accept.json` |

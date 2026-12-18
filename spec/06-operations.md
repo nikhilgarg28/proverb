@@ -338,8 +338,13 @@ Returning a failure must also establish the function's declared postcondition.
 r[ops.try.fact]
 After `let x = e?;`, the continuing path knows that Try::view of the
 operand's captured entry model equals Continue of x's model.
-This describes the evaluated value, not a re-evaluation of e; it supplies
-no permission and does not survive a join unless the ordinary rules carry it.
+The single proof exposed by `?` is the `gives` proof of `Try::branch`
+specialized by the case on its result. In `let x # known = e?;` the
+continuing arm binds that proof to `known` directly (fn.contract.explicit).
+With no binder the fact remains available unnamed. The breaking arm
+transfers control without binding either name. The proof concerns the
+operand already evaluated, grants no permission and survives a join only
+under the ordinary rules.
 
 ## Loops
 

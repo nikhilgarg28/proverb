@@ -77,3 +77,9 @@ The std declarations check through Core in this form.
 
 The owner accepted RFC 0002 (PR #249) with `view` over models. The build
 follows: Lean model first, then parser, type checker and lowering.
+
+### 2026-12-18, binding the success proof (D134)
+
+The owner chose outermost binding. In `let x # known = f()?;`, the
+continuing arm names the proof from `Try::branch` specialized to
+`Continue(x)`. Bind the carrier first to name proofs from `f` too.
