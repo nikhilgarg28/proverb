@@ -2149,16 +2149,6 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let l = self.interner.mk_list(&args);
                 self.mk(Kind::Std(s, l))
             }
-            Some(Def::Builtin(i)) if BUILTIN[i as usize].1 == "perm" => {
-                let s = match BUILTIN[i as usize].0 {
-                    "Abort" => Std::Abort,
-                    "Heap" => Std::Heap,
-                    _ => Std::Globals,
-                };
-                self.args(n);
-                let l = self.interner.mk_list(&[]);
-                self.mk(Kind::Std(s, l))
-            }
             Some(Def::Builtin(i))
                 if (BUILTIN[i as usize].0, BUILTIN[i as usize].1)
                     == proverb_resolve::names::ANY =>

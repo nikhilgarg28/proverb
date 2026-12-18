@@ -810,6 +810,12 @@ pub fn load_in(
     let foreign = foreign_interface(&resolved, &checked.sigs, options.json)?;
     let main = root_main(&resolved, &checked)
         .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
+    // std's grant of the roots to the entry (`fn.entry.roots`)
+    let start = resolved
+        .world
+        .lang_item("start")
+        .and_then(|item| checked.sigs.fn_of_item.get(&item))
+        .map(|&id| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
     let width = options.target.pointer_width.bits();
     // An override was resolved and type checked together with the
     // user package. Elaborate those same trees, including their bodies.
@@ -885,16 +891,29 @@ pub fn load_in(
             Ok(())
         })?;
     }
-    let (program, origins) =
-        elaborated.map_err(|stop| {
-            match proverb_elab::diagnostics::elaboration(&stop, &resolved) {
-                Ok((file, d)) => {
-                    report_source(&resolved, file as usize, &d, options.json);
-                    Failure::reported()
-                }
-                Err(failure) => failure.into(),
+    let (mut program, origins) = elaborated.map_err(|stop| {
+        match proverb_elab::diagnostics::elaboration(&stop, &resolved) {
+            Ok((file, d)) => {
+                report_source(&resolved, file as usize, &d, options.json);
+                Failure::reported()
             }
-        })?;
+            Err(failure) => failure.into(),
+        }
+    })?;
+    // When `main` takes roots, the host calls an entry that has `start`
+    // grant them (RFC 0080 D7)
+    let main = match (&main, &start) {
+        (Some(m), Some(s)) => match proverb_elab::entry::host_entry(&program, m, s) {
+            Some((sig, body)) => {
+                let entry = proverb_elab::entry::HOST_ENTRY.to_string();
+                program.fns.push((entry.clone(), sig));
+                program.bodies.push((entry.clone(), body));
+                Some(entry)
+            }
+            None => main,
+        },
+        _ => main,
+    };
     if let (Some(cache), Some(_)) = (replay, &library) {
         let (hits, misses) = cache.counts();
         timings.reuse("elaborated-decl", hits, misses);
