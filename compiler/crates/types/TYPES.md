@@ -67,12 +67,12 @@ the same dependencies. Serialization writes one sequence in declaration
 order, independent of how it was assembled. The shared collection lives
 in `proverb-layered`, so typing can use it independently of Core.
 
-With a checked standard library, `check_for_export` exports each client
-declaration on its worker. An implementation checks and exports its
+With a checked standard library, `check_for_export` checks and exports
+client declarations together. An implementation checks and exports its
 associated type values together. Each method has its own job. An aggregate
 checks its fields before exporting their logical evidence. Statics, traits,
 propositions and opaque permissions can proceed from sealed signatures.
-`ExportRequests::check` lets a consumer receive each provisional tree there. The
+`ExportRequests::check` lets a consumer receive each provisional tree. The
 `indexed` callback sees the revision's declaration identities before
 dispatch. A consumer can request a declaration by its RFC 0056 identity
 and pass the same `proverb_work::Requests` to elaboration and Core
@@ -92,6 +92,15 @@ another declaration. Its exported path includes the full 32-byte identity
 as hexadecimal. This path is used for linking and cache keys. A module
 declaration keeps its path across moves between files when its head is
 unique in the module.
+
+After priority selection, the dispatcher can fill a publication slot
+directly from a live export. This requires an unchanged numbered
+namespace, matching declaration content and a valid read set. A hit
+still delivers the provisional tree and all summaries for diagnostics.
+A miss goes to the worker, as do portable decoding, storage access and
+differential checking. Hits count against the same speculation limit as
+worker results. The reducer can drain a full window of hits without
+waiting for a worker message.
 
 Callbacks can enqueue more work. Waiting for that work inside a callback
 could block the only worker. The ordered collector still checks the whole

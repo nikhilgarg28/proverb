@@ -205,25 +205,53 @@ impl Schedule<'_> {
         Init: FnOnce() -> Worker + Send,
         Worker: FnMut(usize) -> T,
     {
+        self.ordered_with_replay(count, key, locate, |_| None, fork, publish)
+    }
+
+    /// Probe a cheap, resident result on the dispatcher after priority
+    /// selection. Hits occupy the same bounded publication slots as worker
+    /// results. The probe must never wait for a worker or perform I/O.
+    pub fn ordered_with_replay<T: Send, E, Init, Worker>(
+        self,
+        count: usize,
+        key: impl Fn(usize) -> Key,
+        locate: Option<Locate<'_>>,
+        mut replay: impl FnMut(usize) -> Option<T>,
+        fork: impl FnMut() -> Init,
+        mut publish: impl FnMut(usize, T) -> Result<(), E>,
+    ) -> Result<(), E>
+    where
+        Init: FnOnce() -> Worker + Send,
+        Worker: FnMut(usize) -> T,
+    {
         match self.requests {
-            None => super::ordered_with(count, self.threads, key, fork, publish),
-            Some(requests) => {
-                let mut publish = publish;
-                requested(
+            None => {
+                let mut indices = 0..count;
+                super::drain(
                     count,
                     self.threads,
-                    requests,
-                    |picker, _: &mut Pending<()>| {
-                        let (i, lane) = match locate {
-                            Some(at) => picker.indexed(count, &key, at),
-                            None => picker.next(count, &key),
-                        };
-                        (i, lane, i)
-                    },
+                    |_: &mut Pending<()>| indices.next().unwrap(),
+                    |i| super::owner(&key(*i)),
+                    |i| replay(*i),
                     fork,
                     |i, t, _| publish(i, t),
                 )
             }
+            Some(requests) => requested(
+                count,
+                self.threads,
+                requests,
+                |picker, _: &mut Pending<()>| {
+                    let (i, lane) = match locate {
+                        Some(at) => picker.indexed(count, &key, at),
+                        None => picker.next(count, &key),
+                    };
+                    (i, lane, i)
+                },
+                |i| replay(*i),
+                fork,
+                |i, t, _| publish(i, t),
+            ),
         }
     }
 
@@ -257,6 +285,7 @@ impl Schedule<'_> {
                 }
                 (i, lane, job)
             },
+            |_| None,
             || || &work,
             publish,
         )
@@ -526,6 +555,7 @@ fn requested<J, Job: Send, T: Send, E, Init, Worker>(
     threads: usize,
     requests: &Requests,
     mut take: impl FnMut(&mut Picker<'_>, &mut Pending<J>) -> (usize, u8, Job),
+    mut replay: impl FnMut(&Job) -> Option<T>,
     mut fork: impl FnMut() -> Init,
     mut publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
 ) -> Result<(), E>
@@ -559,6 +589,7 @@ where
         threads,
         |pending| take(&mut picker, pending),
         |(_, lane, _)| *lane,
+        |(i, _, job)| replay(job).map(|result| (*i, result)),
         || {
             let init = fork();
             move || {
@@ -589,6 +620,82 @@ mod tests {
         let mut k = [0; 32];
         k[..8].copy_from_slice(&(i as u64).to_be_bytes());
         k
+    }
+
+    #[test]
+    fn replay_respects_priority_and_order_across_full_windows() {
+        for threads in [1, 2, 4] {
+            for prioritized in [false, true] {
+                let queue = Requests::default();
+                let _ticket = queue.request(key(96), Priority::Launch);
+                let mut probes = vec![];
+                let mut results = vec![];
+                let calls = Mutex::new(vec![]);
+                Schedule {
+                    threads,
+                    requests: prioritized.then_some(&queue),
+                }
+                .ordered_with_replay(
+                    97,
+                    key,
+                    None,
+                    |i| {
+                        probes.push(i);
+                        (!matches!(i, 17 | 18 | 54)).then_some(i)
+                    },
+                    || {
+                        || {
+                            |i| {
+                                calls.lock().unwrap().push(i);
+                                i
+                            }
+                        }
+                    },
+                    |i, result| {
+                        assert_eq!(results.len(), i);
+                        results.push(result);
+                        Ok::<_, ()>(())
+                    },
+                )
+                .unwrap();
+                assert_eq!(probes[0], if prioritized { 96 } else { 0 });
+                probes.sort_unstable();
+                assert_eq!(probes, (0..97).collect::<Vec<_>>());
+                assert_eq!(results, probes);
+                let mut calls = calls.into_inner().unwrap();
+                calls.sort_unstable();
+                assert_eq!(calls, [17, 18, 54]);
+            }
+        }
+    }
+
+    #[test]
+    fn replay_only_pass_stops_at_first_error_without_waiting_for_workers() {
+        for threads in [1, 2] {
+            let mut probes = 0;
+            let mut published = vec![];
+            let result = Schedule {
+                threads,
+                requests: None,
+            }
+            .ordered_with_replay(
+                100,
+                key,
+                None,
+                |i| {
+                    probes += 1;
+                    Some(i)
+                },
+                || || -> fn(usize) -> usize { panic!("worker initialized on a hit") },
+                |_, result| {
+                    published.push(result);
+                    if result == 1 { Err(result) } else { Ok(()) }
+                },
+            );
+            assert_eq!(result, Err(1));
+            assert_eq!(published, [0, 1]);
+            assert!(probes <= 4 * threads);
+        }
     }
 
     #[test]

@@ -1025,3 +1025,37 @@ median paired differences of +11.46 ms for AOT and +5.53 ms for Jitter
 322.67 ms AOT and 327.08 vs 330.47 ms Jitter. Retain both results
 when evaluating scheduling changes. All 84 reports including warmups
 gave the expected edited values and execution mode.
+
+### M3-14 · Replay validated exports at dispatch
+
+Measured against the M3-13 release driver using `perf/session.py
+--baseline`, 10,000 functions, 20 alternating pairs per mode and worker
+count. Changed one literal per edit. Both versions produced the requested
+results using the requested execution mode. Each time is in milliseconds.
+The difference column takes a median after subtracting within each pair.
+
+| Workers | Mode | Before | After | Paired difference | Faster pairs |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 2 | AOT | 402.37 | 305.13 | −70.89 | 18/20 |
+| 2 | Jitter | 404.76 | 289.80 | −129.86 | 20/20 |
+| 1 | AOT | 304.59 | 307.63 | −0.67 | 10/20 |
+| 1 | Jitter | 309.17 | 316.89 | −1.82 | 10/20 |
+
+Two-worker typing fell from 238.46 to 139.58 ms for AOT and 246.99
+to 135.75 ms for Jitter. AOT p95 rose from 449.69 to 507.30 ms with
+two workers. The small sample cannot establish a tail improvement.
+The one-worker comparison was inconclusive. This change saves queue
+traffic. It still visits the declaration list and validates content
+and dependencies on every live hit.
+
+The opposite workload, now reproducible with `--edit-many --functions
+1000 --samples 10`, changed 998 bodies per edit with two workers.
+Median AOT time went from 151.48 to 152.72 ms and Jitter from 152.58
+to 152.05 ms. The paired differences were −1.36 and −4.52 ms.
+Both versions saw large outliers. All 100 warm pairs across the three
+experiments had identical counts for body reuse, typed exports, logical
+admission, finite instantiation and priority dispatch. All 212 results
+including warmups matched the expected value and execution mode.
+
+The small cold Core check used 655,412,717 instructions versus
+655,387,423 (+0.004%).

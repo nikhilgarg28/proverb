@@ -103,6 +103,7 @@ where
         threads,
         |p| roots.next().or_else(|| p.added.pop_front()).unwrap(),
         route,
+        |_| None,
         fork,
         publish,
     )
@@ -160,6 +161,7 @@ fn drain<Input, J: Send, T: Send, E, Init, Worker>(
     threads: usize,
     mut take: impl FnMut(&mut Pending<Input>) -> J,
     route: impl Fn(&J) -> u8,
+    mut replay: impl FnMut(&J) -> Option<T>,
     mut fork: impl FnMut() -> Init,
     mut publish: impl FnMut(usize, T, &mut Pending<Input>) -> Result<(), E>,
 ) -> Result<(), E>
@@ -176,10 +178,12 @@ where
     let limit = workers(threads);
     let mut start = 0;
     if start < pending.total && (limit == 1 || pending.total == 1) {
-        let mut work = fork()();
+        let mut worker = None;
         while start < pending.total && (limit == 1 || pending.total - start == 1) {
             let job = take(&mut pending);
-            publish(start, work(job), &mut pending)?;
+            let result =
+                replay(&job).unwrap_or_else(|| worker.get_or_insert_with(|| fork()())(job));
+            publish(start, result, &mut pending)?;
             start += 1;
         }
     }
@@ -221,12 +225,20 @@ where
         while start < pending.total {
             while next < pending.total && next - start < window {
                 let job = take(&mut pending);
-                lanes.push(usize::from(route(&job)) % n, next, job);
+                if let Some(result) = replay(&job) {
+                    ready[next % window] = Some(result);
+                } else {
+                    lanes.push(usize::from(route(&job)) % n, next, job);
+                }
                 next += 1;
             }
-            let (index, result) = done.recv().unwrap();
-            let result = result.unwrap_or_else(|payload| std::panic::resume_unwind(payload));
-            ready[index % window] = Some(result);
+            // The next slot may already be complete, including a full
+            // window of hits with no workers producing messages.
+            if ready[start % window].is_none() {
+                let (index, result) = done.recv().unwrap();
+                let result = result.unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+                ready[index % window] = Some(result);
+            }
             while let Some(result) = ready[start % window].take() {
                 publish(start, result, &mut pending)?;
                 start += 1;

@@ -312,8 +312,9 @@ pub struct ExportSlot {
 }
 
 /// A subscriber to this revision's declaration trees. The callback runs on
-/// the producing worker. It may request another item, but must not block
-/// the worker waiting for it. All outputs are provisional until validation
+/// the producing worker or on the dispatcher for a validated resident hit.
+/// It may request another item, but must return without waiting for it.
+/// All outputs are provisional until validation
 /// of the complete target, including non-function jobs and Core checking.
 #[derive(Clone, Copy)]
 pub struct ExportRequests<'a> {
@@ -325,8 +326,8 @@ pub struct ExportRequests<'a> {
     pub ready: &'a (dyn Fn(ExportSlot, &proverb_typed::TypedDecl) + Sync),
 }
 
-/// Finish each client declaration on its checking worker. An implementation
-/// owns its associated type values, but each method is a separate job.
+/// Check and export client declarations, replaying validated resident hits.
+/// An implementation owns its associated type values, but each method is a separate job.
 /// The library supplies its own bodies.
 /// Consume this result with [`typed_out::into_trees`].
 pub fn check_for_export(
@@ -595,6 +596,42 @@ fn run(
         .and(table.as_ref())
         .map(|table| table.export_namespace(resolved, &sigs));
     let previous = prior.filter(|p| namespace.is_some() && p.namespace == namespace);
+    // Only a fully validated live export avoids the worker. Portable
+    // decoding, storage and differential checks stay off the dispatcher.
+    let replay_export = |index: usize| {
+        let previous = previous.filter(|_| !verify)?;
+        let Job::Function(i) = jobs[index] else {
+            return None;
+        };
+        let signature = &sigs.fns[i];
+        let slot = identities.of(signature.file, signature.node)?;
+        let old = previous.exports.get(&slot)?;
+        let decl = resolved
+            .world
+            .file(signature.file)
+            .parsed
+            .tree
+            .node(signature.node);
+        decl.child(proverb_syntax::Kind::Block)?;
+        let content = table.as_ref()?.content(resolved, signature.file, decl);
+        let entry = previous.lookup(
+            identities.file(signature.file),
+            slot,
+            content,
+            current.as_ref()?,
+        )?;
+        let used = Some(BodyKeys::Resident(entry.clone(), true));
+        let tree = Some(Ok(old.tree.clone()));
+        notify(index, &tree, Some(old.end), used.as_ref());
+        Some((
+            old.summary(),
+            Some((content, Outcome::Reused)),
+            used,
+            Some(content),
+            tree,
+            Some((old.clone(), true)),
+        ))
+    };
     let work = |index: usize| {
         let i = match jobs[index] {
             Job::Header(header) => {
@@ -704,12 +741,10 @@ fn run(
             let hit = prior
                 .and_then(|p| p.lookup(archive, slot, content, current))
                 .and_then(|entry| {
-                    let candidate = previous.and_then(|p| p.exports.get(&slot));
-                    let body = match candidate {
-                        Some(old) if !verify => old.summary(),
-                        _ => decode(&entry.wire)?,
-                    };
-                    retained = candidate;
+                    let body = decode(&entry.wire)?;
+                    retained = previous
+                        .filter(|_| verify)
+                        .and_then(|p| p.exports.get(&slot));
                     Some((body, BodyKeys::Resident(entry.clone(), true)))
                 })
                 .or_else(|| {
@@ -801,33 +836,25 @@ fn run(
         // Keep export outside the recorded read set of type checking.
         // A typed result can be reused across a change to its consumer.
         let mut signature = None;
-        let tree = if let Some(old) = retained
-            && !verify
-        {
-            signature = Some(old.end);
-            Some(Ok(old.tree.clone()))
-        } else {
-            (emit
-                && sigs.fns[i].restated_by.is_none()
-                && result.diags.iter().all(|(_, d)| d.is_warning()))
-            .then(|| {
-                typed_out::function(
-                    resolved,
-                    &sigs,
-                    FnId(i as u32),
-                    result.body.as_ref().or(result.logical.as_ref()),
-                )
-                .map(|(tree, end)| {
-                    signature = Some(end);
-                    std::sync::Arc::new(tree)
-                })
+        let tree = (emit
+            && sigs.fns[i].restated_by.is_none()
+            && result.diags.iter().all(|(_, d)| d.is_warning()))
+        .then(|| {
+            typed_out::function(
+                resolved,
+                &sigs,
+                FnId(i as u32),
+                result.body.as_ref().or(result.logical.as_ref()),
+            )
+            .map(|(tree, end)| {
+                signature = Some(end);
+                std::sync::Arc::new(tree)
             })
-        };
+        });
         let output = if let Some(old) = retained {
-            if verify
-                && (!old.agrees(&result)
-                    || signature != Some(old.end)
-                    || tree.as_ref().and_then(|r| r.as_ref().ok()) != Some(&old.tree))
+            if !old.agrees(&result)
+                || signature != Some(old.end)
+                || tree.as_ref().and_then(|r| r.as_ref().ok()) != Some(&old.tree)
             {
                 status = text.map(|key| (key, Outcome::Differs));
             }
@@ -911,7 +938,7 @@ fn run(
         jobs.binary_search(&job).ok()
     };
     schedule
-        .ordered_indexed(
+        .ordered_with_replay(
             jobs.len(),
             route,
             if lookup.is_some() {
@@ -919,7 +946,8 @@ fn run(
             } else {
                 None
             },
-            work,
+            replay_export,
+            || || &work,
             |index, (r, status, used, text, tree, output)| {
                 if let (Some(memo), Some(BodyKeys::Resident(entry, hit))) = (&mut resident, &used) {
                     memo.hits += usize::from(*hit);
