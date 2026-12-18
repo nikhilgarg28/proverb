@@ -103,3 +103,11 @@ that a location with a cell identity conflicted with chapter 9's `Addr`.
 Answered: `reads` uses the logical `observe`, `writes` the derived
 `replace`; `Addr` keeps chapter 9's meaning and `Loc` pairs it with the
 cell identity.
+
+Codex's fifth review (`5de2cc4`) found that assignment's drop order was
+stated two ways and that `replace` cannot always lower to one store.
+Answered: assignment through a `via_mut` place replaces, then drops the old
+value (as `values.element.move` does for elements, so the books hold while
+the destructor runs); `replace` lowers to the loads and stores it needs.
+Codex suggests the first Lean proof replace a heap value that holds a
+Grant and has a destructor.

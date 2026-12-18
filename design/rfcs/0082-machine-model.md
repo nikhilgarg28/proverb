@@ -108,9 +108,9 @@ The operations on values are:
   or `take` at `a` faults until a `store`;
 - `store<T>(a, v)`: writes `v`'s bytes and sets the ghost record at `a` to
   `ghost(v)`. It faults when `a` already has a record, so a value in memory
-  is never overwritten silently: the language's assignment to a place
-  takes the old value out (and drops it) first. The holdings of `v` move
-  into the record.
+  is never overwritten silently. The holdings of `v` move into the record.
+  Writing a cell that holds a value is a `replace` (below), not a
+  `store`.
 
 And on byte runs: `copy` `n` bytes, `move` `n` bytes (overlapping), and
 `write_bytes` (memset). `move` carries the ghost records of the range with
@@ -225,10 +225,24 @@ The two are stated with logical operations, not with the machine's own:
 `observe` is a logical function of the model: it never runs, so it can see
 a value holding Shares or linear parts without copying them, which is what
 a borrow through `via` does. `replace` is derived: it is `take` followed by
-`store`, and lowers to the one store the target needs. So `via_mut`'s
-`*p.via_mut(&mut g) = 100` is a `replace` whose old value is dropped, and
-`store`'s refusal of a full cell still holds. Neither adds a trusted
-primitive.
+`store`, and adds no trusted primitive. It lowers to the loads and stores
+it needs: the load of the old value is left out when nothing uses its
+runtime part (no destructor runs and the old value is not returned), so
+overwriting a `u32` is one store; replacing a `Box` loads the old pointer
+for its destructor; replacing a part that is all erased state needs no
+instruction.
+
+**Assignment through a place in memory.** `e1 = e2` where `e1` is a place
+yielded by `via_mut`, or a field of one, is a `replace` of that place
+followed by dropping the old value: the new value is installed first, then
+the old one's destructor runs. This is the order `values.element.move`
+already gives an array element, and for the same reason: the place never
+lacks a value, so the Corp's books hold, with the new value, while the
+destructor runs arbitrary code. It differs from `values.open.assign`, which
+drops first, because that rule is for a local's fields, which the checker
+tracks as open; a place in memory is never open. If the old value is
+linear, the assignment is an error, as for a field or an element.
+`replace(&mut place, new)` returns the old value instead of dropping it.
 
 By the invariant, the real memory is among those `m`, so neither holds
 vacuously. This is the per-step rule of the spike (`Corp.lean`'s
@@ -466,7 +480,7 @@ Needs milestone M1 finished and RFC 0080 built (with `Deed` renamed
 
 | # | Step | Depends on | Agent-hours |
 |---|---|---|---|
-| 1a | Lean: move `Machine`, `Corp`, `Heap` from the spike into `lean/Proverb/Machine/`; `encode`/`decode` with union tags and the round-trip law; give `CoreSpec/Exec` a byte memory so the interpreter runs the operations; `stakes`; adequacy and the `via` theorem | this RFC | 12-18 |
+| 1a | Lean: move `Machine`, `Corp`, `Heap` from the spike into `lean/Proverb/Machine/`; `encode`/`decode` with union tags and the round-trip law; give `CoreSpec/Exec` a byte memory so the interpreter runs the operations; `stakes`; adequacy and the `via` theorem; first worked proof: replacing a heap value that holds a Grant and has a destructor | this RFC | 12-18 |
 | 1b | Core: intrinsics for the operations and `via`, their signature checks in Lean and Rust with differential tests; lowering in the C, Cranelift and LLVM backends | 1a | 15-25 |
 | 1c | `foundation` crate: `Charter` and `Share` moved in, `Mem`, `Corp`, `corp_asset`, `exchange`, `reads`/`writes`, `stakes`, `Place`/`PlaceMut`, `via` | RFC 0080 build, 1b | 10-15 |
 | 1d | Opaque layout in the compiler: `size_of`/`align_of`, generated `encode`/`decode` | 1a, 1b | 8-12 |

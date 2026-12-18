@@ -62,7 +62,9 @@ replacing the value at `a` by `v` turns every such memory into one that
 `C`'s books accept with `y` and the same rest; the old value and its
 holdings go to the writer. Both are stated with the logical `observe`,
 which reads a value's bytes and ghost record without moving or copying
-anything, and the derived `replace`, a take followed by a store.
+anything, and the derived `replace`, a take followed by a store. Assigning
+to a place yielded by `via_mut`, or a field of one, replaces the value and
+then drops the old one, as for an array element (`values.element.move`).
 
 r[place.trait]
 `Place<T, a>` is implemented for a permission that lets its holder read a
