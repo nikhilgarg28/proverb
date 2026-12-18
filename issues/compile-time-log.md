@@ -137,3 +137,14 @@ This isolates the worker. It excludes session construction, host validation,
 IPC, guest execution and promotion. A single fully used table costs more.
 The intended saving is on images with many unused targets. No body was
 loaded in either case. Tables aligned beyond a page still prebind.
+
+At 3d7284d59 the same combined edit relinks 2 of 566 test functions.
+The new local type imports were already numbered before the report.
+Type or call imports that would change discovery still need a full link.
+
+At 56d4f188f the live Jitter session reuses six of seven requested
+plans on a leaf edit. Reverting localizes the leaf again while all seven
+objects hit. Changing the report to take the success path reuses three
+plans and creates two. The final edit to the uncalled reader reuses
+all five. These counts cover requested functions only. They exclude
+whole-target admission, eligibility checks and interface publication.
