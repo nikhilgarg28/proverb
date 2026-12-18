@@ -5616,14 +5616,18 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                         .collect(),
                 }
             };
-            if !(tys(st, &fs) == tys(st, &exp)
+            let signature = if tys(st, &fs) == tys(st, &exp)
                 && ret(st, &fs) == ret(st, &exp)
                 && fs.type_params.len() == exp.type_params.len()
-                && entries_convert(&under, st, &i.indices, &fs, &exp))
             {
+                entries_convert(&under, st, &i.indices, &fs, &exp)
+            } else {
+                Err(Cause::TraitSignature)
+            };
+            if let Err(cause) = signature {
                 fail!(
                     Rule::CheckTrait,
-                    Cause::TraitSignature,
+                    cause,
                     "{f} does not have the signature of {}::{m}",
                     i.r#trait
                 )
@@ -5657,7 +5661,7 @@ fn entries_convert(
     lead: &[(String, LogicalTy)],
     sig: &FnSig,
     other: &FnSig,
-) -> bool {
+) -> Result<(), Cause> {
     let entry = |st: &mut Store, x: &str, a: &LogicalTy| {
         let a = if k.is_perm(a) {
             k.perm_snap(st, a)
@@ -5670,7 +5674,7 @@ fn entries_convert(
         || sig.needs.len() != other.needs.len()
         || sig.gives.len() != other.gives.len()
     {
-        return false;
+        return Err(Cause::TraitSignature);
     }
     // the implementation's indices are in scope
     let mut l: Vec<(String, LogicalTy)> = lead.to_vec();
@@ -5685,7 +5689,7 @@ fn entries_convert(
     for (g, h) in sig.generic.iter().zip(&other.generic) {
         let expected = h.1.subst(st, &rename);
         if !k.conv(st, &l, &g.1, &expected) {
-            return false;
+            return Err(Cause::TraitSignature);
         }
         l.push(g.clone());
         bind(st, &mut rename, &h.0, &g.0);
@@ -5697,7 +5701,7 @@ fn entries_convert(
     for (n, m) in sig.needs.iter().zip(&other.needs) {
         let expected = m.ty.subst(st, &rename);
         if n.mode != m.mode || n.perm != m.perm || !k.conv(st, &l, &n.ty, &expected) {
-            return false;
+            return Err(Cause::TraitSignature);
         }
         l.push(entry(st, &n.name, &n.ty));
         bind(st, &mut rename, &m.name, &n.name);
@@ -5717,15 +5721,15 @@ fn entries_convert(
             l.push((super::kernel::final_name(x), k.snap(st, t)));
         }
     }
-    for (g, h) in sig.gives.iter().zip(&other.gives) {
+    for (index, (g, h)) in sig.gives.iter().zip(&other.gives).enumerate() {
         let expected = h.1.subst(st, &rename);
         if !k.conv(st, &l, &g.1, &expected) {
-            return false;
+            return Err(Cause::TraitGuarantee(index));
         }
         l.push(entry(st, &g.0, &g.1));
         bind(st, &mut rename, &h.0, &g.0);
     }
-    true
+    Ok(())
 }
 
 /// Every erased function has a body unless it is trusted, the erased

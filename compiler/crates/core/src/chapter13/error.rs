@@ -275,6 +275,7 @@ pub enum Cause {
         size: bool,
     },
     TraitSignature,
+    TraitGuarantee(usize),
 }
 
 /// A rejection. `decl` names the function whose signature or body is

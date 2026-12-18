@@ -104,6 +104,26 @@ pub fn rejection<'a>(
         _ => &e.decl,
     };
     let Some(f) = origins.iter().find(|f| !decl.is_empty() && f.name == *decl) else {
+        for f in origins {
+            if let Some(contract) = &f.contract
+                && contract.name == *decl
+                && let Some((tree, text)) = file(f.file)
+            {
+                let give = match (&e.cause, e.path.as_slice()) {
+                    (Some(Cause::TraitGuarantee(i)), _) => Some(*i),
+                    (Some(Cause::BindingType), [n]) => {
+                        contract.statements.get(*n as usize).copied().flatten()
+                    }
+                    _ => None,
+                };
+                if let Some(node) = give.and_then(|i| contract.gives.get(i)) {
+                    failure.message = "the guarantee does not match the trait declaration".into();
+                    failure.help = "State the trait's guarantee or unfold the implementation's own logic member once.".into();
+                    return Ok((f.file, failure.at(tree.node(node.0), text)));
+                }
+                return Ok((f.file, failure.at(tree.node(f.decl.0), text)));
+            }
+        }
         return Err(failure);
     };
     if let Some(Cause::LogicalBinding(index)) = &e.cause
@@ -276,7 +296,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "the term does not have the expected logical type",
             "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
         ),
-        Some(Cause::TraitSignature) => Failure::new(
+        Some(Cause::TraitSignature | Cause::TraitGuarantee(_)) => Failure::new(
             200,
             "this method's `needs` and `gives` are not the contract its trait declares",
             "State the trait's contract, or the same with its logic fns unfolded. A different guarantee belongs in a separate method.",

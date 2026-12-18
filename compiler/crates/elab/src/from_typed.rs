@@ -1448,8 +1448,8 @@ impl Elaborated {
             Elaborated::Fn(f) => {
                 f.sig.ids(m);
                 if let Some(pair) = &mut f.adapter {
-                    pair.0.ids(m);
-                    pair.1.ids(m);
+                    pair.sig.ids(m);
+                    pair.body.ids(m);
                 }
                 if let Some(b) = &mut f.body {
                     b.ids(m);
@@ -1493,7 +1493,7 @@ pub struct Pending {
 /// statement of the body comes from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElabFn {
-    adapter: Option<Box<(c::FnSig, c::Stmt)>>,
+    adapter: Option<Box<restate::Adapter>>,
     pub name: String,
     pub sig: c::FnSig,
     pub body: Option<c::Stmt>,
@@ -1629,7 +1629,7 @@ fn elaborate_with_reads(
             }
             let adapter = if env.restated.contains(&name) {
                 Some(Box::new(restate::runtime(
-                    st, env, d.node, &name, &sig, &opened,
+                    st, env, d.node, f, &name, &sig, &opened,
                 )?))
             } else {
                 None
@@ -2261,6 +2261,15 @@ pub struct FnOrigins {
     proof_result: Option<t::NodeId>,
     /// Initial simple lets correspond in order to kernel LetE nodes.
     pub(crate) logical_bindings: Vec<t::NodeId>,
+    pub(crate) contract: Option<Box<ContractOrigins>>,
+}
+
+/// Source guarantees for the generated trait forwarding body.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ContractOrigins {
+    pub name: String,
+    pub gives: Vec<t::NodeId>,
+    pub statements: Vec<Option<usize>>,
 }
 
 impl FnOrigins {
@@ -2426,6 +2435,7 @@ fn elaborate_program_over(
                     origins: Origins::default(),
                     proof_result,
                     logical_bindings,
+                    contract: None,
                     unwritten: vec![],
                 });
             }
@@ -2459,6 +2469,12 @@ fn elaborate_program_over(
                         init: c::Const::Str { value },
                     });
                 }
+                let contract = adapter.map(|pair| {
+                    let restate::Adapter { sig, body, origins } = *pair;
+                    p.fns.push((origins.name.clone(), sig));
+                    p.bodies.push((origins.name.clone(), body));
+                    Box::new(origins)
+                });
                 origins.push(FnOrigins {
                     identity: ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0)),
                     name: name.clone(),
@@ -2467,15 +2483,11 @@ fn elaborate_program_over(
                     origins: o,
                     proof_result: None,
                     logical_bindings: vec![],
+                    contract,
                     unwritten,
                 });
                 if let Some(b) = body {
                     p.bodies.push((name.clone(), b));
-                }
-                if let Some(pair) = adapter {
-                    let (signature, body) = *pair;
-                    p.fns.push((restate::name(&name), signature));
-                    p.bodies.push((restate::name(&name), body));
                 }
                 p.fns.push((name, sig));
             }
