@@ -1467,10 +1467,19 @@ fn a_dependent_tuple_is_built_and_opened() {
 }
 
 #[test]
-fn an_unused_tuple_parameter_cannot_list_a_runtime_or_absent_proof() {
-    for positions in [vec![], vec![0], vec![1]] {
+fn an_unused_tuple_parameter_checks_its_proof_positions() {
+    let plain = || serde_json::json!({"tuple": {"elems": ["bool"]}});
+    for (mut tup, positions, valid) in [
+        (plain(), vec![], true),
+        (plain(), vec![0], false),
+        (plain(), vec![1], false),
+        (dep_tuple_json(true), vec![2], true),
+        (dep_tuple_json(true), vec![], false),
+        (dep_tuple_json(true), vec![0], false),
+        (dep_tuple_json(true), vec![0, 2], false),
+    ] {
         let mut st = super::new_store();
-        let tup = serde_json::json!({"tuple": {"elems": ["bool"], "proofs": positions}});
+        tup["tuple"]["proofs"] = serde_json::json!(positions);
         let mut p = tuple_program_at(&mut st, false, "a", true, "Tag", tup);
         p.fns.retain(|(name, _)| name != "make");
         p.bodies.retain(|(name, _)| name != "make");
@@ -1486,7 +1495,26 @@ fn an_unused_tuple_parameter_cannot_list_a_runtime_or_absent_proof() {
         let result = super::check::check_program(&mut st, &p);
         assert_eq!(
             result.as_ref().err().map(|e| &e.rule),
-            (!positions.is_empty()).then_some(&super::error::Rule::TypesTupleDependent),
+            (!valid).then_some(&super::error::Rule::TypesTupleDependent),
+            "{positions:?}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_dependent_tuple_result_is_checked_without_a_constructor() {
+    for positions in [vec![2], vec![], vec![0, 2]] {
+        let mut st = super::new_store();
+        let mut tup = dep_tuple_json(true);
+        tup["tuple"]["proofs"] = serde_json::json!(positions);
+        let mut p = tuple_program_at(&mut st, true, "a", true, "Tag", tup);
+        p.fns.retain(|(name, _)| name != "take");
+        p.bodies
+            .retain(|(name, _)| name != "take" && name != "make");
+        let result = super::check::check_program(&mut st, &p);
+        assert_eq!(
+            result.as_ref().err().map(|e| &e.rule),
+            (positions != [2]).then_some(&super::error::Rule::TypesTupleDependent),
             "{positions:?}: {result:?}"
         );
     }
@@ -1501,11 +1529,12 @@ fn a_dependent_tuple_literal_checks_its_proof_positions() {
         let mut st = super::new_store();
         let mut tup = dep_tuple_json(true);
         tup["tuple"]["proofs"] = serde_json::json!(positions);
-        let mut p = tuple_program_at(&mut st, true, "a", true, "Tag", tup);
-        // A later consumer could reject the malformed snapshot independently.
-        p.fns.retain(|(name, _)| name != "take");
-        p.bodies.retain(|(name, _)| name != "take");
-        let result = super::check::check_program(&mut st, &p);
+        let p = tuple_program_at(&mut st, true, "a", true, "Tag", tup);
+        // Exercise the constructor even when admission would reject the signature.
+        let k = super::kernel::Kernel::new(&mut st, &p);
+        let (_, sig) = p.fns.iter().find(|(n, _)| n == "make").unwrap();
+        let (_, body) = p.bodies.iter().find(|(n, _)| n == "make").unwrap();
+        let result = super::check::check_fn(&k, &mut st, sig, body);
         assert_eq!(
             result.as_ref().err().map(|e| &e.rule),
             Some(&super::error::Rule::TypesTupleDependent),

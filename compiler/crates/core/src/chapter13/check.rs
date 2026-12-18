@@ -5268,7 +5268,7 @@ fn check_pass<'k>(
 }
 
 /// The state a function body is checked from (`FnChecks`).
-fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
+fn entry_logic(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Vec<(String, LogicalTy)> {
     let mut logic = sig.generic.clone();
     logic.extend(sig.params.iter().map(|q| (q.0.clone(), k.snap(st, &q.1.1))));
     logic.extend(sig.needs.iter().map(|q| {
@@ -5281,6 +5281,11 @@ fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
             },
         )
     }));
+    logic
+}
+
+fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
+    let logic = entry_logic(k, st, sig);
     State {
         locals: sig
             .params
@@ -7953,6 +7958,44 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     Ok(())
 }
 
+/// A represented tuple's snapshot binds each component at the universe
+/// selected by its proof position. Check that telescope even for an unused
+/// parameter or a function without a body. Only preceding binders are in scope.
+fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
+    fn dependent(t: &Ty) -> bool {
+        matches!(t, Ty::Tuple { elems, .. } if elems.iter().any(|u| u.is_logical() || dependent(u)))
+    }
+    if !sig.signature_types().any(dependent) {
+        return Ok(());
+    }
+    let k = k.scoped(sig.type_params.clone());
+    let mut logic = entry_logic(&k, st, sig);
+    logic.extend(sig.gives.iter().take(sig.results).cloned());
+    let sort = LogicalTy::Ty {
+        r#type: mk::sort(st, 1),
+    };
+    for (i, t) in sig.signature_types().enumerate() {
+        if !dependent(t) {
+            continue;
+        }
+        let (ctx, snap) = if i < sig.params.len() {
+            let n = sig.generic.len() + i;
+            (&logic[..n], logic[n].1.clone())
+        } else {
+            (&logic[..], k.snap(st, t))
+        };
+        if let LogicalTy::Snap { s } = snap {
+            let image = mk::shape_ty(st, s);
+            need!(
+                k.has_type(st, ctx, &image, &sort),
+                Rule::TypesTupleDependent,
+                "the dependent tuple's snapshot is ill-typed at its listed proof positions"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Checks decided by the declaration environment, initializers and
 /// body-presence bits. Ordinary body contents must never be consulted
 /// here: their judgments and the erased call graph have separate inputs.
@@ -8031,6 +8074,15 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, defined: &[bool]) -> Chk<(
                 "the model definition does not read the struct's snapshot into its model type",
             );
         }
+    }
+    for (name, sig) in p
+        .fns
+        .iter()
+        .chain(&p.trusted)
+        .map(|(n, s)| (n, s))
+        .chain(p.erased_fns.iter().map(|(n, (s, _))| (n, s)))
+    {
+        check_tuple_signature(k, st, sig).map_err(|e| e.in_decl(name))?;
     }
     // `core.check.logical-results`: the logical results are among the gives
     for (slot, (name, sig)) in p.fns.iter().enumerate() {

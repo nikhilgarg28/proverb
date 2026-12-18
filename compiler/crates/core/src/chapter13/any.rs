@@ -871,11 +871,18 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
     }
 }
 
-fn sig_tys<'t>(sig: &'t FnSig, out: &mut Vec<&'t Ty>) {
-    out.extend(sig.params.iter().map(|q| &q.1.1));
-    match &sig.ret {
-        FnResult::Owned { ty } => out.push(ty),
-        FnResult::Places { components } => out.extend(components.iter().map(|c| &c.1)),
+impl FnSig {
+    /// Parameter types followed by the owned result or each place result.
+    pub(super) fn signature_types(&self) -> impl Iterator<Item = &Ty> {
+        let (owned, places): (_, &[(bool, Ty)]) = match &self.ret {
+            FnResult::Owned { ty } => (Some(ty), &[]),
+            FnResult::Places { components } => (None, components),
+        };
+        self.params
+            .iter()
+            .map(|q| &q.1.1)
+            .chain(owned)
+            .chain(places.iter().map(|c| &c.1))
     }
 }
 
@@ -900,7 +907,7 @@ pub(super) fn prepare_types<'p>(
         .map(|e| &e.1)
         .chain(p.erased_fns.iter().map(|e| &e.1.0));
     for sig in sigs {
-        sig_tys(sig, &mut tys);
+        tys.extend(sig.signature_types());
     }
     for d in &p.structs {
         tys.extend(d.fields.iter().map(|f| &f.1));
@@ -910,7 +917,7 @@ pub(super) fn prepare_types<'p>(
     }
     for t in &p.traits {
         for m in &t.members {
-            sig_tys(&m.1, &mut tys);
+            tys.extend(m.1.signature_types());
         }
     }
     tys.extend(p.impls.iter().map(|i| &i.ty));
