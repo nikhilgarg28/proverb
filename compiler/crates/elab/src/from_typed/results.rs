@@ -5,12 +5,30 @@
 //! until both the expression and the receiving pattern have been read.
 
 use super::*;
+use proverb_core::chapter13::kernel as k;
 
 /// What a call's checked result is bound to: a local of the source, or
 /// a name of its own for a call returned as the caller's checked result.
 pub(super) enum Output {
     Local(t::LocalId),
     Fresh(String),
+}
+
+/// A function's whole result when it begins with logical results
+/// (`types.tuple.dependent`): the dependent tuple of the logical results,
+/// in order, then the result's parts, with the names a call substitutes.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ResultTuple {
+    /// the type parameters', then the logical generic parameters', Core
+    /// names, in the order a call's target gives them
+    pub types: Vec<String>,
+    /// each type parameter's bounds, by trait path, in declaration order
+    pub bounds: Vec<Vec<String>>,
+    pub generic: Vec<String>,
+    /// the run-time parameters' Core names, in the order of the arguments
+    pub params: Vec<String>,
+    /// the tuple's type, each component naming the earlier ones by position
+    pub whole: c::Ty,
 }
 
 #[derive(Clone, Copy)]
@@ -88,6 +106,161 @@ impl Types<'_> {
             t::ExprKind::Call { callee, .. } => self.gives_count(&self.path(callee.item)).results,
             _ => 0,
         }
+    }
+
+    /// The terms a call of a generic function gives its type parameters'
+    /// logical variables (`Kernel.typeTerms` with models): each one's
+    /// snapshot type and model type, and for each bound whose trait has
+    /// logical members, the witness that meets it. A model function or an
+    /// associated type is not given: a type that names one is not built
+    /// here.
+    pub(super) fn type_values(
+        &self,
+        node: t::NodeId,
+        r: &ResultTuple,
+        callee: &t::Callee,
+    ) -> R<Vec<(String, c::TmTree)>> {
+        if r.types.len() != callee.types.len() || r.bounds.len() != r.types.len() {
+            return unsupported(node, "a generic call with a dependent result");
+        }
+        let mut out = vec![];
+        let mut impls = callee.impls.iter();
+        for ((a, bounds), &u) in r.types.iter().zip(&r.bounds).zip(&callee.types) {
+            out.push((a.clone(), self.snapshot_type(node, u)?));
+            out.push((k::model_name(a), self.image(node, u)?));
+            for tr in bounds {
+                let Some(imp) = impls.next() else {
+                    return unsupported(node, "a generic call with a dependent result");
+                };
+                if !self.env.interfaces.contains_key(tr) {
+                    continue;
+                }
+                let w = match imp {
+                    t::ImplRef::Impl {
+                        path, args, impls, ..
+                    } => {
+                        self.witness_selected(node, self.d.path_of(*path), args, impls, None)?
+                            .0
+                    }
+                    t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr.as_str() => {
+                        self.bound_witness(node, by, *ty, None)?.1
+                    }
+                    _ => return unsupported(node, "a bound of a dependent result met this way"),
+                };
+                out.push((k::dict_name(a, &self.core_name(tr)), w));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The whole result of `f`, whose result begins with logical results
+    /// (`types.tuple.dependent`): from its Core signature, the logical
+    /// results' types, then the written parts with the checked proof at
+    /// its place among them. A proof that names a run-time part is not
+    /// yet a component.
+    pub(super) fn result_tuple(
+        &self,
+        st: &mut Store,
+        f: &t::FnDecl,
+        names: &[String],
+        contract: &[t::LocalId],
+    ) -> R<ResultTuple> {
+        let node = self.d.node;
+        let (sig, _) = self.sig(st, f, names, contract, &mut restate::Sites::new())?;
+        let k = f.logical_results.len();
+        let c::FnResult::Owned { ty: data } = &sig.ret else {
+            return unsupported(node, "a dependent result of places");
+        };
+        // the written parts after the logical results: one proof, or none,
+        // among the run-time ones Core returns
+        let layout = self.split_result(f);
+        let proof = match layout {
+            None => None,
+            Some(Split {
+                tuple: Some((_, at)),
+                ..
+            }) => Some(at),
+            Some(Split { tuple: None, .. }) => Some(0),
+        };
+        let parts = match layout {
+            None => 1,
+            Some(Split {
+                tuple: Some((ty, _)),
+                ..
+            }) => match self.d.ty(ty) {
+                t::Ty::Tuple(parts) => parts.len(),
+                _ => return unsupported(node, "a dependent result of this shape"),
+            },
+            Some(Split { tuple: None, .. }) => 1,
+        };
+        let data: Vec<c::Ty> = match (parts - proof.map_or(0, |_| 1), data) {
+            (0, _) => vec![],
+            (1, u) => vec![u.clone()],
+            (_, c::Ty::Tuple { elems, .. }) => elems.clone(),
+            _ => return unsupported(node, "a dependent result of this shape"),
+        };
+        // the logical results, then the checked proof, are Core's gives
+        if sig.gives.len() != k + proof.map_or(0, |_| 1) {
+            return unsupported(node, "a dependent result beside other gives");
+        }
+        let mut named: Vec<(String, c::Ty)> = sig.gives[..k]
+            .iter()
+            .map(|(x, a)| (x.clone(), c::Ty::Logical { ty: a.clone() }))
+            .collect();
+        let mut runtime = data.into_iter();
+        for j in 0..parts {
+            if Some(j) == proof {
+                let (x, a) = &sig.gives[k];
+                named.push((x.clone(), c::Ty::Logical { ty: a.clone() }));
+            } else {
+                let Some(u) = runtime.next() else {
+                    return unsupported(node, "a dependent result of this shape");
+                };
+                // a run-time part has no name a later part could use
+                named.push((format!("${j}"), u));
+            }
+        }
+        if proof.is_some()
+            && (c::Ty::Logical {
+                ty: sig.gives[k].1.clone(),
+            })
+            .mentions(st, &sig.result)
+        {
+            return unsupported(
+                node,
+                "a dependent result whose proof is about its run-time parts",
+            );
+        }
+        let mut elems = vec![];
+        let mut proofs = vec![];
+        for (i, (_, u)) in named.iter().enumerate() {
+            if Some(i) == proof.map(|p| p + k) {
+                proofs.push(i);
+            }
+            let before: Vec<(proverb_store::terms::Sym, u32)> = named[..i]
+                .iter()
+                .rev()
+                .enumerate()
+                .map(|(m, (x, _))| (st.sym(x), m as u32))
+                .collect();
+            elems.push(super::bind_ty(st, u.clone(), &before, 0));
+        }
+        Ok(ResultTuple {
+            types: sig.type_params.iter().map(|p| p.name.clone()).collect(),
+            bounds: f
+                .type_params
+                .iter()
+                .map(|q| {
+                    q.bounds
+                        .iter()
+                        .map(|b| self.d.path_of(b.r#trait).to_string())
+                        .collect()
+                })
+                .collect(),
+            generic: sig.generic.iter().map(|(x, _)| x.clone()).collect(),
+            params: sig.params.iter().map(|(x, _)| x.clone()).collect(),
+            whole: c::Ty::Tuple { elems, proofs },
+        })
     }
 
     pub(super) fn split_result(&self, f: &t::FnDecl) -> Option<Split> {
@@ -406,6 +579,134 @@ impl Body<'_> {
             self.declare(x.clone(), ty);
             self.write_at(e.node, c::Place::Loc { x }, r);
         }
+        Ok(())
+    }
+
+    /// `let r = f(..)` where `f`'s result begins with logical results that
+    /// later parts name (`types.tuple.dependent`): the call binds them to
+    /// fresh names, and its checked proof, if any, to another; `r` is the
+    /// dependent tuple of those values and the run-time parts, at the type
+    /// the typed tree gives it.
+    pub(super) fn bind_whole_results(
+        &mut self,
+        local: t::LocalId,
+        node: t::NodeId,
+        ty: t::TyId,
+        e: &t::Expr,
+    ) -> R<()> {
+        let _ = ty;
+        let t::ExprKind::Call { callee, .. } = &e.kind else {
+            return unsupported(node, "a dependent result that is not a call's");
+        };
+        let path = self.tys.d.path_of(callee.item).to_string();
+        let Some(r) = self.tys.env.result_tuples.get(&path).cloned() else {
+            return unsupported(node, "a call's dependent result bound as one value");
+        };
+        let k = self.tys.call_results(e);
+        let c::Ty::Tuple { elems, proofs } = &r.whole else {
+            return bug(node, "a dependent result that is not a tuple");
+        };
+        let checked: Vec<usize> = (k..elems.len()).filter(|i| proofs.contains(i)).collect();
+        let data: Vec<usize> = (k..elems.len()).filter(|i| !proofs.contains(i)).collect();
+        // as `let (a, .., r) = f(..)` takes it apart: one run-time part, or
+        // several with one proof about them
+        if data.is_empty() || checked.len() > 1 || (data.len() > 1 && checked.is_empty()) {
+            return unsupported(node, "a dependent result of this shape bound as one value");
+        }
+        let proof = checked.first().map(|_| self.fresh("given"));
+        let call = self.rval_with_result(e, proof.clone().map(Output::Fresh))?;
+        if self.ended() {
+            return Ok(());
+        }
+        // the whole result's type at the call's type arguments, logical
+        // arguments and arguments' values (`core.check.call`)
+        let c::RVal::Call {
+            f: target, args, ..
+        } = &call
+        else {
+            return unsupported(node, "a call with a dependent result of this form");
+        };
+        let sigma: Vec<(String, c::Ty)> =
+            r.types.iter().cloned().zip(target.types.clone()).collect();
+        let mut values: Vec<(String, c::Tm)> = r
+            .generic
+            .iter()
+            .cloned()
+            .zip(target.indices.clone())
+            .collect();
+        for (x, v) in self.tys.type_values(node, &r, callee)? {
+            values.push((x, self.id(&v)));
+        }
+        for (x, a) in r.params.iter().zip(args) {
+            let snapshot = match a {
+                c::Arg::Val { o } => self.integer_snapshot(o),
+                c::Arg::Shr { p } | c::Arg::Mut { p } => self.place_snapshot(p),
+                _ => None,
+            };
+            if let Some(v) = snapshot {
+                values.push((x.clone(), self.id(&v)));
+            }
+        }
+        let whole = r.whole.subst(self.st, &sigma, &values);
+        let c::Ty::Tuple { elems, .. } = &whole else {
+            return bug(node, "a dependent result that is not a tuple");
+        };
+        let elems = elems.clone();
+        let r = call;
+        let results = mem::take(&mut self.fresh_results);
+        if results.len() != k {
+            return unsupported(node, "a call's logical results bound to other parts");
+        }
+        // each logical component's value, by position, for the types of the
+        // components after it
+        let mut logical = vec![];
+        let mut at: Vec<(String, c::Tm)> = vec![];
+        for (i, x) in results.iter().chain(&proof).enumerate() {
+            let position = if i < k { i } else { checked[0] };
+            let v = self.id(&c::TmTree::Var { x: x.clone() });
+            logical.push(v);
+            at.push((position.to_string(), v));
+        }
+        let mut tys = vec![];
+        for &i in &data {
+            let u = c::Ty::tuple_element(self.st, &elems, i);
+            // a run-time part named by another has no value here yet
+            if data.iter().any(|j| u.mentions(self.st, &j.to_string())) {
+                return unsupported(
+                    node,
+                    "a dependent result whose run-time parts name one another",
+                );
+            }
+            tys.push(u.subst(self.st, &[], &at));
+        }
+        let mut operands = vec![];
+        if let [u] = &tys[..] {
+            let x = self.temp(u.clone());
+            self.write_at(e.node, c::Place::Loc { x: x.clone() }, r);
+            operands.push(self.take_part(node, c::Place::Loc { x }, u)?);
+        } else {
+            // several run-time parts: the call's tuple of them
+            let x = self.temp(c::Ty::tuple(tys.clone()));
+            self.write_at(e.node, c::Place::Loc { x: x.clone() }, r);
+            for (j, u) in tys.iter().enumerate() {
+                let p = c::Place::Field {
+                    p: Box::new(c::Place::Loc { x: x.clone() }),
+                    f: j.to_string(),
+                };
+                operands.push(self.take_part(node, p, u)?);
+            }
+        }
+        let x = self.local(local);
+        self.declare(x.clone(), whole.clone());
+        self.write_at(
+            e.node,
+            c::Place::Loc { x },
+            c::RVal::Tuple {
+                elems: operands,
+                ty: Some(whole),
+                logical,
+            },
+        );
         Ok(())
     }
 
