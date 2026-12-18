@@ -499,3 +499,20 @@ record after the suites finished measured 0.183 and 0.356 ms. In three
 quiet repeats the serial display read 0.18 ms each time and the parallel
 display read 0.36, 0.36 and 0.51 ms. Core instructions in the quiet
 record were 655,583,240 versus 656,132,832 in the earlier record.
+
+### M4-06 · Ordered logical admission
+
+On the small cold benchmark, Core went from 655,581,630 to 655,733,255
+instructions (+0.023%). The intervening record preceded the counter fix.
+
+Using the session runner with two workers and persistent KV, generate 200
+predicates of the form `logic fn p0(n: Nat) -> Prop { n < 10 }` with
+successive names and one test returning Err(73u32). After a warmup,
+toggle the bound between 10 and 11 at indices 0, 199, 199, 0 four times.
+Each runner returned 73 throughout. Both targets rechecked 200 definitions
+for the first edit position and one for the last. The median summed
+chapter13-check times for eight edits per position were 6.52 and 5.14 ms
+for AOT, 6.97 and 5.66 ms for Jitter. This compares two edit positions
+within one build. The end-to-end medians (56.59 and 57.26 ms for AOT,
+81.28 and 95.05 ms for Jitter) show no overall speedup. The generic growth
+pass alone took 12 to 15 ms across the two targets despite identical calls.

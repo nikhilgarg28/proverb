@@ -1794,36 +1794,59 @@ impl CheckedLogicEnv {
     /// own declarations after it; nothing a fork admits reaches another.
     /// The environment must not be in [`Self::with_store`].
     pub fn fork(&self) -> Self {
+        self.fork_prefix(self.definitions.len())
+    }
+
+    /// Restore the environment just after an ordered prefix. Only syntax
+    /// tables are independent of the discarded declarations. In particular
+    /// even an unchanged term may now have a different type or normal form.
+    /// The caller must use the same store or a descendant, as for fork.
+    pub(crate) fn fork_prefix(&self, count: usize) -> Self {
         let k = &self.kernel;
+        let mut kernel = Kernel {
+            names: k.names.clone(),
+            numerals: k.numerals.clone(),
+            contextual: k.contextual.clone(),
+            required_binders: k.required_binders.clone(),
+            inductives: k.inductives.clone(),
+            inductive_types: k.inductive_types.clone(),
+            ctor_of: k.ctor_of.clone(),
+            preserve_definitions: k.preserve_definitions,
+            unfold_quotients: k.unfold_quotients,
+            lineage: k.lineage.clone(),
+            reserved: k.reserved.clone(),
+            ..Kernel::default()
+        };
+        let definitions = if count == self.definitions.len() {
+            kernel.definitions = k.definitions.clone();
+            kernel.checked_defs = k.checked_defs.clone();
+            kernel.primitive_types = k.primitive_types.clone();
+            kernel.contexts = k.contexts.clone();
+            kernel.inferred = k.inferred.clone();
+            kernel.normalized = k.normalized.clone();
+            kernel.comparison_normalized = k.comparison_normalized.clone();
+            kernel.shifted = k.shifted.clone();
+            kernel.substituted = k.substituted.clone();
+            kernel.next_context = k.next_context;
+            self.definitions.clone()
+        } else {
+            let prefix = &self.definitions[..count];
+            for d in prefix {
+                if let Some(library) = k.checked_defs.get(&d.name) {
+                    kernel.checked_defs.insert(d.name.clone(), library.clone());
+                } else {
+                    kernel
+                        .definitions
+                        .insert(d.name.clone(), k.definitions[&d.name].clone());
+                }
+            }
+            Arc::new(prefix.to_vec())
+        };
         Self {
             inductives: self.inductives.clone(),
-            definitions: self.definitions.clone(),
+            definitions,
             reserved: self.reserved.clone(),
-            kernel: Kernel {
-                store: Store::default(),
-                names: k.names.clone(),
-                numerals: k.numerals.clone(),
-                contextual: k.contextual.clone(),
-                read_back: Vec::new(),
-                required_binders: k.required_binders.clone(),
-                definitions: k.definitions.clone(),
-                checked_defs: k.checked_defs.clone(),
-                inductives: k.inductives.clone(),
-                inductive_types: k.inductive_types.clone(),
-                ctor_of: k.ctor_of.clone(),
-                primitive_types: k.primitive_types.clone(),
-                contexts: k.contexts.clone(),
-                inferred: k.inferred.clone(),
-                normalized: k.normalized.clone(),
-                comparison_normalized: k.comparison_normalized.clone(),
-                preserve_definitions: k.preserve_definitions,
-                unfold_quotients: k.unfold_quotients,
-                shifted: k.shifted.clone(),
-                substituted: k.substituted.clone(),
-                lineage: k.lineage.clone(),
-                next_context: k.next_context,
-                reserved: k.reserved.clone(),
-            },
+            kernel,
             telescope: Context::default(),
         }
     }

@@ -6897,7 +6897,8 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         w.write(
             "src/lib.prvb",
             format!(
-                "logic fn p(n: Nat) -> Prop {{ n < {bound} }}
+                "logic fn fixed(n: Nat) -> Prop {{ n < 99 }}
+                 logic fn p(n: Nat) -> Prop {{ n < {bound} }}
                  fn open_p(n: u32) -> u32 needs(h: @(p(n))) {{
                      let _k: @(unfold!(p(n))) = h;
                      n
@@ -6917,6 +6918,15 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         // the final request has the same definitions as its predecessor.
         let admission = if i == 3 { (1, 0) } else { (0, 1) };
         assert_eq!(counts(stages, "admitted-logic"), [admission; 2]);
+        let definitions = counts(stages, "admitted-definition");
+        assert_eq!(definitions.len(), 2);
+        for (retained, checked) in definitions {
+            assert!(
+                retained > 0 || i == 0,
+                "revision {i} lost the fixed predicate"
+            );
+            assert_eq!(checked == 0, i == 3, "revision {i}");
+        }
         if i == 0 {
             continue;
         }

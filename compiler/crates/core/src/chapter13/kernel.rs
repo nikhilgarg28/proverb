@@ -1110,15 +1110,26 @@ impl LibraryKernel {
         {
             return admit_after(st, program, nd);
         }
-        let mut env = self.env.fork();
-        let admitted = env.with_store(st, |env| {
-            for d in program.definitions.iter().skip(nd) {
-                admit_definition(env, d, false)?;
-            }
-            Ok::<(), Unadmitted>(())
-        });
-        admitted.map(|()| env)
+        extend_definitions(st, program, self.env.fork(), nd)
     }
+}
+
+fn extend_definitions(
+    st: &mut Store,
+    program: &Program,
+    mut env: CheckedLogicEnv,
+    nd: usize,
+) -> Result<CheckedLogicEnv, Unadmitted> {
+    if nd == program.definitions.len() {
+        return Ok(env);
+    }
+    let admitted = env.with_store(st, |env| {
+        for d in program.definitions.iter().skip(nd) {
+            admit_definition(env, d, false)?;
+        }
+        Ok::<(), Unadmitted>(())
+    });
+    admitted.map(|()| env)
 }
 
 #[derive(Default)]
@@ -2283,15 +2294,18 @@ impl<'p> Kernel<'p> {
 
     /// The caller verified the library prefix before deriving any types.
     /// A live session may also supply a successful admission after matching
-    /// the store lineage, inductives, reserved names and all definition values.
+    /// the store lineage, inductives, reserved names and the exact ordered prefix of definitions.
     pub(super) fn new_over(
         st: &mut Store,
         program: &'p Program,
         library: Option<&LibraryKernel>,
-        retained: Option<&CheckedLogicEnv>,
+        retained: Option<(&CheckedLogicEnv, usize)>,
     ) -> Kernel<'p> {
-        if let Some(logic) = retained {
-            return Self::from_admission(program, Ok(logic.fork()));
+        if let Some((logic, count)) = retained {
+            return Self::from_admission(
+                program,
+                extend_definitions(st, program, logic.fork_prefix(count), count),
+            );
         }
         let env = match library {
             Some(l) => l.extended(st, program),

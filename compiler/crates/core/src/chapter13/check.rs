@@ -7614,6 +7614,7 @@ pub struct Session {
     previous: Option<Snapshot>,
     changed: Option<Changes>,
     admission_reused: bool,
+    definition_reuse: (usize, usize),
     reused: usize,
 }
 
@@ -7716,6 +7717,10 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         Ok(self.session.reused)
     }
 
+    pub fn definition_reuse(&self) -> (usize, usize) {
+        self.session.definition_reuse()
+    }
+
     pub fn admission_reused(&self) -> bool {
         self.session.admission_reused()
     }
@@ -7726,6 +7731,11 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
 }
 
 impl Session {
+    /// Retained and freshly checked definitions outside the pinned library.
+    pub fn definition_reuse(&self) -> (usize, usize) {
+        self.definition_reuse
+    }
+
     /// Whether the last successful check reused the exact admitted logic.
     /// This survives a change of runtime interface that invalidates bodies.
     pub fn admission_reused(&self) -> bool {
@@ -8158,10 +8168,19 @@ fn check_program_bodies(
         .filter(|old| old.same_base(st, p));
     // Admission reads even opaque proof values. Do not substitute the
     // weaker client visibility comparison in environment_changes here.
+    let pinned = base.map_or(0, |lib| lib.definitions.len());
+    let definition_prefix = old.map_or(pinned, |old| {
+        old.environment
+            .definitions
+            .common_prefix_len(&p.definitions)
+    });
+    let admission_reused = old.is_some_and(|old| {
+        definition_prefix == old.environment.definitions.len()
+            && definition_prefix == p.definitions.len()
+    });
     let retained = old
-        .filter(|old| old.environment.definitions == p.definitions)
-        .map(|old| &old.admission);
-    let admission_reused = retained.is_some();
+        .filter(|_| admission_reused || definition_prefix > pinned)
+        .map(|old| (&old.admission, definition_prefix));
     let k = Kernel::new_over(st, p, library, retained);
     if let Some(e) = k.admission_error() {
         let mut error = CoreError::new(Rule::SyntaxDecls, e.why).in_decl(&e.decl);
@@ -8343,6 +8362,10 @@ fn check_program_bodies(
                 .insert(slot.name(p).to_owned(), terms.clone());
         }
         session.admission_reused = admission_reused;
+        session.definition_reuse = (
+            definition_prefix - pinned,
+            p.definitions.len() - definition_prefix,
+        );
         session.reused = reused;
         fills.append(&mut replay);
         return Ok(fills);

@@ -212,6 +212,7 @@ impl LiveSession {
                 checked,
                 retained,
                 self.checker.admission_reused(),
+                self.checker.definition_reuse(),
                 self.checker.changes(),
             )
             .erase(target, policy, threads)
@@ -258,6 +259,7 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
             Checked13 { st, program },
             retained,
             self.checker.admission_reused(),
+            self.checker.definition_reuse(),
             self.checker.changes(),
         ))
     }
@@ -269,6 +271,7 @@ pub struct PendingRevision<'s, 'p> {
     checked: Checked13<'p>,
     pub retained_checks: usize,
     pub admission_reused: bool,
+    pub definition_reuse: (usize, usize),
     edits: Option<&'s c::check::Changes>,
     last: Option<Snapshot>,
     publish: &'s mut Option<Snapshot>,
@@ -338,6 +341,7 @@ impl LinkSession {
         checked: Checked13<'p>,
         retained_checks: usize,
         admission_reused: bool,
+        definition_reuse: (usize, usize),
         edits: Option<&'s c::check::Changes>,
     ) -> PendingRevision<'s, 'p> {
         // Checking has advanced. Even dropping the request before erasure
@@ -346,6 +350,7 @@ impl LinkSession {
             checked,
             retained_checks,
             admission_reused,
+            definition_reuse,
             edits,
             last: self.last.take(),
             publish: &mut self.last,

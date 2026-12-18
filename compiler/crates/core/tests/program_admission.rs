@@ -627,3 +627,54 @@ fn replay_observes_the_abi_of_a_function_used_only_by_address() {
         assert_eq!(live.map(|_| ()), fresh);
     }
 }
+
+#[test]
+fn only_an_exact_ordered_prefix_can_survive_a_logic_edit() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+
+    let mut st = c::new_store();
+    let local = read(&mut st, two_bool_functions());
+    let mut session = c::check::Session::default();
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let def = |name: &str, ty, value| Definition {
+        name: name.into(),
+        r#type: term(ty),
+        value: term(value),
+        opaque_body: false,
+    };
+    let first = def("first", "Bool", "Bool.true");
+    let next = def("next", "Bool", "first");
+    let last = def("last", "Bool", "next");
+    let changed = def("next", "True", "True.intro");
+    let mut run = |defs: &[&Definition], misses: Option<usize>| {
+        let mut p = local.clone();
+        for d in defs {
+            p.definitions.push((*d).clone());
+        }
+        let p = p.after(c::prelude());
+        let fresh = c::check::check_program(&mut st, &p);
+        let live = session.check(&mut st, &p, 2);
+        if let Some(n) = misses {
+            fresh.unwrap();
+            live.unwrap();
+            assert_eq!(session.definition_reuse(), (p.definitions.len() - n, n));
+        } else {
+            assert_eq!(live.unwrap_err(), fresh.unwrap_err());
+        }
+    };
+    run(
+        &[&first, &next, &last],
+        Some(local.clone().after(c::prelude()).definitions.len() + 3),
+    );
+    // An old inference for the very same constant cannot prove last.
+    run(&[&first, &changed, &last], None);
+    run(&[&first, &last, &next], None);
+    run(&[&first, &last], None);
+    run(&[&first, &next, &last], Some(0));
+    run(&[&first, &changed], Some(1));
+    run(&[&first, &changed, &last], None);
+    run(&[&first], Some(0));
+    run(&[&first, &next, &last], Some(2));
+    run(&[&first, &next, &def("last", "Bool", "first")], Some(1));
+}

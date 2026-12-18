@@ -425,6 +425,26 @@ impl<T: Clone> LayeredVec<T> {
         }
     }
 
+    pub(crate) fn common_prefix_len(&self, other: &Self) -> usize
+    where
+        T: Eq,
+    {
+        if Arc::ptr_eq(&self.base, &other.base) {
+            self.base.len()
+                + self
+                    .own
+                    .iter()
+                    .zip(&other.own)
+                    .take_while(|(a, b)| a == b)
+                    .count()
+        } else {
+            self.iter()
+                .zip(other.iter())
+                .take_while(|(a, b)| a == b)
+                .count()
+        }
+    }
+
     /// Compare the complete prefix. Frozen library tables normally share
     /// their allocation, even after appending program declarations.
     pub(crate) fn starts_with(&self, first: &Self) -> bool

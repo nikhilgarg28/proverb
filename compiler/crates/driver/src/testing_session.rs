@@ -193,6 +193,8 @@ impl Target<'_> {
         }
         let reused = usize::from(admitted.admission_reused);
         timings.reuse("admitted-logic", reused, 1 - reused);
+        let (kept, checked) = admitted.definition_reuse;
+        timings.reuse("admitted-definition", kept, checked);
         timings.reuse(
             "checked-body",
             admitted.retained_checks,

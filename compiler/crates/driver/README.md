@@ -409,6 +409,13 @@ that request before launch. The extra timings are `verify-elaboration`,
 paths share the term interner. The guest runs only once.
 
 With `--timings`, the completion event includes the ordered stage records.
+`admitted-logic` counts whole environments. `admitted-definition` counts
+individual logical declarations outside the pinned library. A live check
+retains the exact ordered prefix from the last successful revision in the
+same store lineage with the same inductives and reserved names. The first
+difference, including an opaque proof edit, requires checking the remaining
+suffix. A failed attempt leaves the previous admission intact.
+
 Look for `elaborated-decl` (client declarations), `checked-body` (client
 bodies), `erased-instance` (including library instances), `linked-instance`
 (functions relocated into the current image), `verified-type-table`
