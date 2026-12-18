@@ -8,10 +8,11 @@ python3 -m venv website/.venv
 python -m pip install -r website/requirements.txt
 python website/build.py
 python -m unittest discover -s website -v
-python -m http.server 8000 --directory website/dist --bind 127.0.0.1
 ```
 
-Open <http://127.0.0.1:8000/>. Each build replaces `website/dist/`. Serve the directory over HTTP so search and run selection can fetch JSON. All resources use relative paths, including when hosted under `/proverb/`. Source links pin the current Git revision. Commit local edits before sharing those links.
+Open `website/dist/index.html` directly, or unzip the CI artifact and open its `index.html`. Keep its directory structure intact. Search, benchmark history, fonts and illustrations load locally. Source links on GitHub require a connection and pin the build revision. Push local commits before sharing those links.
+
+Each build replaces `website/dist/`. All resources use relative paths, including when hosted under `/proverb/`. If your browser blocks local files, run `python -m http.server 8000 --directory website/dist --bind 127.0.0.1` and open <http://127.0.0.1:8000/>.
 
 ## Publishing
 
@@ -21,7 +22,7 @@ Open <http://127.0.0.1:8000/>. Each build replaces `website/dist/`. Serve the di
 
 - `spec/[0-9]*.md` supplies chapters, sections and rule identifiers. Headings and rules are numbered in source order. Duplicate chapter numbers receive letter suffixes. `content/titles.json` supplies optional display labels. Rule links use the chapter filename and named ID. The reader links to source lines and to related RFCs and issues.
 - Examples come from fenced blocks, explicitly cited `litmus/` and `litmus-packages/` cases, and the Tour. The reader links core fixtures as JSON. A case describes the design expectation. The website build does not run the compiler or certify an outcome. The homepage and Playground evaluate a fixed pair of integer predicates in JavaScript.
-- `design/TRUST.md`, `diagnostics/`, `issues/`, `design/rfcs/` and the CLI guide supply their own pages. The Roadmap lists file-backed issues. Add an essay under `website/content/` with a level-one heading. Each Markdown file there and each design study is public in the generated site.
+- `design/TRUST.md`, `diagnostics/`, `issues/`, `design/rfcs/` and the CLI guide supply their own pages. Reference includes standard library, package, Jitter, IR and backend guides from the respective READMEs. The Roadmap lists file-backed issues. Add an essay under `website/content/` with a level-one heading. Each Markdown file there and each design study is public in the generated site.
 - `perf/log.jsonl` supplies recorded stages with numeric `check_ms`. A local build reads `perf/runtime/log.jsonl`. In the upstream workflow, a separate checkout reads the latest published `runtime-results` log. Its revision is independent of the website commit. A benchmark still running during generation appears on the next build. Use manual dispatch to refresh it sooner.
 
 To reproduce a build with published history, run these commands from the repository root.
