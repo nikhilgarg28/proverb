@@ -1,4 +1,4 @@
-//~ question: Does a pure fungible implementation prove that snapshots are equal, and is it rejected when `&m` is written as `m`?
+//~ question: Does a pure fungible implementation prove that snapshots are equal, and is it rejected when `snap!(m)` is written as `&m`?
 //~ spec: perm.fungible, types.logical.snapshot
 //~ rfc: 0080
 
@@ -20,8 +20,8 @@ logic fn compare<T: Logical + Copy + Fungible>(a: Snap<T>, b: Snap<T>)
 }
 
 logic fn witness(m: Marker) -> @(m === m) {
-    let known = <Marker as Fungible>::same(m, &m); //~ error[P0202]: `same` takes `a` by `&`, and the argument is passed by value
-    compare<Marker>(&m, &m)
+    let known = <Marker as Fungible>::same(snap!(m), &m); //~ error[P0202]: `same` takes `b` by value, and the argument is passed by `&`
+    compare<Marker>(snap!(m), snap!(m))
 }
 
 fn main() -> u32 {
