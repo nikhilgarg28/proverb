@@ -2991,6 +2991,15 @@ impl Types<'_> {
                 Some(t) if self.logical_value(e.ty) => Ok(t),
                 Some(t) => self.model_of(e.node, e.ty, t),
                 None if self.logical_value(e.ty) => self.snapshot(e, s),
+                // a field of a logical value (a `bind` binder's) is that
+                // value's field; its model is no snapshot to take
+                None if logical_place(e, s) => match &e.kind {
+                    K::Field { base, field } => Ok(c::TmTree::Field {
+                        t: Box::new(self.term(base, s)?),
+                        f: field.clone(),
+                    }),
+                    _ => unreachable!("the arm matched a field"),
+                },
                 None => self.model(e, s),
             },
             _ => unsupported(e.node, "this logical form"),
