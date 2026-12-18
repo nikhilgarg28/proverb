@@ -3476,6 +3476,17 @@ impl<'p> Kernel<'p> {
 
     // -- `Logic` ----------------------------------------------------------
 
+    /// Does a value of this logical type prove a proposition in this context?
+    pub fn proof_type(&self, st: &mut Store, l: &[(String, LogicalTy)], a: &LogicalTy) -> bool {
+        let LogicalTy::Ty { r#type } = a else {
+            return false;
+        };
+        let prop = LogicalTy::Ty {
+            r#type: mk::sort(st, 0),
+        };
+        self.has_type(st, l, r#type, &prop)
+    }
+
     pub fn has_type(
         &self,
         st: &mut Store,

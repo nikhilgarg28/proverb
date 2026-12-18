@@ -3118,6 +3118,9 @@ def decls (P : Program) : Decls KTm KTy where
   norm := normTy P
 
 def oracle (P : Program) : Oracle KTm KTy where
+  proofType L
+    | .ty A => accepted (check P L A (.ty (.sort 0)))
+    | _ => false
   hasType L t A := accepted (check P L t A)
   conv L _ A B := accepted (convertible P L A B)
   same L a b := accepted (sameIn P L a b)

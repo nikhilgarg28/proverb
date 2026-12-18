@@ -2148,12 +2148,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             Rule::CheckJoin,
                             format!("the proof for {y} does not check"),
                         );
-                        let prop = LogicalTy::Ty {
-                            r#type: super::terms::mk::sort(self.st, 0),
-                        };
-                        if let LogicalTy::Ty { r#type } = &want
-                            && k.has_type(self.st, &s.logic, r#type, &prop)
-                        {
+                        if k.proof_type(self.st, &s.logic, &want) {
                             return Err(error.because(Cause::JoinProof));
                         }
                         return Err(error);
@@ -3184,7 +3179,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 // a dependent tuple (`types.tuple.dependent`): each component
                 // at its type with the components before it in place of
                 // their names, as a struct's fields
-                let Ty::Tuple { elems: us, .. } = t else {
+                let Ty::Tuple { elems: us, proofs } = t else {
                     fail!(Rule::TypesTupleDependent, "the type given is not a tuple")
                 };
                 let runtime = us.iter().filter(|u| !u.is_logical()).count();
@@ -3200,10 +3195,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 // logical component is found there (`elab.hole`)
                 let mut inst = Inst::default();
                 let (mut runtime, mut logic) = (types.iter().zip(ts), logical.iter());
-                for (f, u) in &fs {
+                // Compare the complete ordered list against the instantiated
+                // types. A destination carrying the same list is no evidence
+                // that a component can be omitted from the model.
+                let mut remaining = proofs.iter();
+                for (i, (f, u)) in fs.iter().enumerate() {
                     let w = k.subst_ty(self.st, &inst, u);
                     let v = match &w {
                         Ty::Logical { ty: a } => {
+                            if k.proof_type(self.st, &s1.logic, a) {
+                                need!(
+                                    remaining.next() == Some(&i),
+                                    Rule::TypesTupleDependent,
+                                    "the proof at component {f} is not listed in order"
+                                );
+                            }
                             let Some(e) = logic.next() else {
                                 fail!(Rule::TypesTupleDependent, "the component {f} is missing")
                             };
@@ -3229,6 +3235,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     };
                     inst.terms.push((f.clone(), v));
                 }
+                need!(
+                    remaining.next().is_none(),
+                    Rule::TypesTupleDependent,
+                    "the tuple lists an extra proof position"
+                );
                 let values = inst.terms.into_iter().map(|e| e.1).collect();
                 let v = k.tuple(self.st, t, values);
                 Ok((t.clone(), v, s1))

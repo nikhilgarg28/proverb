@@ -14,6 +14,9 @@ open Proverb.CoreSpec
 
 /-- The toy logic and declarations, decided. -/
 def oracle : Oracle String LTy where
+  proofType _
+    | .prop _ => true
+    | _ => false
   hasType L t A := L.lookup t == some A || A == .prop "true"
   conv _ _ A B := A == B
   convTy _ _ T U := T == U

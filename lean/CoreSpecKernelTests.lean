@@ -150,6 +150,15 @@ def main : IO UInt32 := do
         | .ok (.tuple [.erased, .bool]) => true | _ => false)] do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} erasure, {name}"
+  -- Mutate all uses of the tuple type together so ordinary type equality
+  -- cannot detect an omitted, misclassified, duplicate or out-of-range position.
+  for ps in [[], [0, 2], [1, 2], [2, 2], [2, 3]] do
+    let some t := (depTupleCasesAt ps)[1]? | throw (IO.userError "missing tuple proof case")
+    let ok := match (traitProgram P t).check with
+      | .error e => e.rule == "types.tuple.dependent"
+      | .ok _ => false
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} tuple proof positions {ps}"
   for t in traitCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")

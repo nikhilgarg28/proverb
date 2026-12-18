@@ -40,6 +40,8 @@ deriving instance BEq for Hold
 (`Logic.hasType`, `Logic.conv`, `Logic.convTy`, and the predicates of
 `Decls`). -/
 structure Oracle (Tm LT : Type) where
+  /-- Whether an instantiated logical component is a proof. -/
+  proofType : List (String × LT) → LT → Bool
   hasType : List (String × LT) → Tm → LT → Bool
   conv : List (String × LT) → List Tm → LT → LT → Bool
   convTy : List (String × LT) → List Tm → CTy Tm LT → CTy Tm LT → Bool
@@ -1124,7 +1126,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
   -- struct's fields
   | .tuple os (some T) ls => do
     let (Ts, ts, S1) ← operands K D O S os
-    let .tuple Us _ := T | throw (err "types.tuple.dependent" "the type given is not a tuple")
+    let .tuple Us proofs := T | throw (err "types.tuple.dependent" "the type given is not a tuple")
     let runtime := (Us.filter fun U => !U.isLogical).length
     need (Ts.length == runtime && ls.length + runtime == Us.length)
       (err "types.tuple.dependent" "the components differ in number from the tuple's")
@@ -1135,8 +1137,14 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let mut rt := Ts.zip ts
     let mut lg := ls
     let mut values := []
-    for (f, U) in fs do
+    let mut remaining := proofs
+    for (f, U) in fs, i in [:fs.length] do
       let W := K.substTy σ U
+      if let .logical A := W then
+        if O.proofType S1.logic A then
+          need (remaining.head? == some i)
+            (err "types.tuple.dependent" s!"the proof at component {f} is not listed in order")
+          remaining := remaining.drop 1
       let v ← match W with
         | .logical A => do
           let e :: rest := lg | throw (err "types.tuple.dependent" s!"the component {f} is missing")
@@ -1153,6 +1161,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
           pure e
       σ := σ.bind f v
       values := values ++ [v]
+    need remaining.isEmpty (err "types.tuple.dependent" "the tuple lists an extra proof position")
     pure (T, K.tuple T values, S1)
   | .transport o ty proofs => do
     let (T, w, S1) ← operand K D O S o

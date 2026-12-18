@@ -1390,7 +1390,17 @@ fn tuple_program(st: &mut Store, proof: bool, given: &str, ty: bool) -> Program 
 
 /// [`tuple_program`], `take` moving the second component to `moved<; k>`.
 fn tuple_program_with(st: &mut Store, proof: bool, given: &str, ty: bool, moved: &str) -> Program {
-    let tup = dep_tuple_json(proof);
+    tuple_program_at(st, proof, given, ty, moved, dep_tuple_json(proof))
+}
+
+fn tuple_program_at(
+    st: &mut Store,
+    proof: bool,
+    given: &str,
+    ty: bool,
+    moved: &str,
+    tup: serde_json::Value,
+) -> Program {
     let tag_k = named_json(moved, "k");
     let refl = |x: &str| {
         serde_json::json!({"app": {"f": {"app": {"f": {"const": {"levels": [1], "name": "Eq.refl"}},
@@ -1452,6 +1462,28 @@ fn a_dependent_tuple_is_built_and_opened() {
             super::check::check_program(&mut st, &p),
             Ok(()),
             "proof {proof}"
+        );
+    }
+}
+
+#[test]
+fn a_dependent_tuple_literal_checks_its_proof_positions() {
+    // Only the third component is a proof. The first holds a Nat and
+    // the second a runtime tag. Change every occurrence of the type so
+    // that comparison against the destination cannot catch the error.
+    for positions in [vec![], vec![0, 2], vec![1, 2], vec![2, 2], vec![2, 3]] {
+        let mut st = super::new_store();
+        let mut tup = dep_tuple_json(true);
+        tup["tuple"]["proofs"] = serde_json::json!(positions);
+        let mut p = tuple_program_at(&mut st, true, "a", true, "Tag", tup);
+        // A later consumer could reject the malformed snapshot independently.
+        p.fns.retain(|(name, _)| name != "take");
+        p.bodies.retain(|(name, _)| name != "take");
+        let result = super::check::check_program(&mut st, &p);
+        assert_eq!(
+            result.as_ref().err().map(|e| &e.rule),
+            Some(&super::error::Rule::TypesTupleDependent),
+            "{positions:?}: {result:?}"
         );
     }
 }
