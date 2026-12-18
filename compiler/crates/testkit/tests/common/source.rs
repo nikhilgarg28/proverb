@@ -20,6 +20,8 @@ pub fn compare_with(
     let target = Target::host();
     checked::with_program(source, target, |checked, main| {
         let p = checked.program();
+        // the host's root: `main`, or the entry that passes it its roots
+        let main = checked::host_root(p, &main);
         let (_, sig) = p.fns.iter().find(|(n, _)| *n == main).expect("root main");
         assert!(!sig.c_abi && !sig.erased && sig.intrinsic.is_none());
         assert!(p.bodies.iter().any(|(n, _)| *n == main));
