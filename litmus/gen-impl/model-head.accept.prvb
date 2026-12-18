@@ -1,0 +1,26 @@
+//~ question: May a trait be implemented for the structural model of a generic type?
+//~ spec: core.check.impl.founded, gen.impl.coherence
+//~ rfc: 0072
+
+enum Maybe<T> { Nothing, Just(T) }
+
+// an order on models
+trait Before { logic fn before(a: Self, b: Self) -> Prop; }
+impl Before for Nat { logic fn before(a: Nat, b: Nat) -> Prop { a < b } }
+
+// a run-time type whose model is ordered
+trait Ordered where ModelOf<Self>: Before {}
+impl Ordered for u8 {}
+
+// the order of the models of `Maybe<T>`, `Nothing` first; `T: Ordered`
+// gives `ModelOf<T>: Before`, and the head is keyed by `Maybe`
+impl<T: Ordered> Before for ModelOf<Maybe<T>> {
+    logic fn before(a: Self, b: Self) -> Prop {
+        match a {
+            Nothing => match b { Nothing => false, Just(_) => true },
+            Just(x) => match b { Nothing => false, Just(y) => Before::before(x, y) },
+        }
+    }
+}
+
+logic fn earlier(a: ModelOf<Maybe<u8>>, b: ModelOf<Maybe<u8>>) -> Prop { Before::before(a, b) }

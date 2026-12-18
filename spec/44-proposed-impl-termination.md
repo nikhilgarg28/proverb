@@ -32,7 +32,18 @@ implementations by types only, and a logical argument's equality is a
 proof obligation (`gen.trait.logical`), not a search step.
 
 An implementation's head, `H` and `A..` in `impl<..> Tr<A..> for H`,
-names no associated type.
+names no associated type, with one exception: `H` may be the structural
+model (`types.logical.model.structural`) of a struct or enum,
+`ModelOf<S<P..>>`, when `S` implements no `Model` and `P..` are distinct
+type parameters of the implementation. Such a *model head* is a type of
+its own, keyed by `S`: it is an instance of `ModelOf<S<A..>>` for every
+`A..`, and of no other type, so it overlaps another model head of `S`
+(`gen.impl.coherence`) and never a head that is not a model. Its size is
+that of `S<P..>` and one more. `impl<T: PartialOrd> PartialOrder for
+ModelOf<Option<T>>` orders the models of `Option<T>`; a head
+`ModelOf<Meters>` for a `Meters` with a written `impl Model` is an error,
+since its model is the written one, and `ModelOf<Pair<T, T>>` and
+`ModelOf<Wrap<u8>>` are errors.
 
 ## Rules
 
