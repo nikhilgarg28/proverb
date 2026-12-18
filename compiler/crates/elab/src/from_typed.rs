@@ -190,6 +190,11 @@ pub struct Env {
     /// path (`ParamIndices`). A snapshot has no indices, so a call checks
     /// them against its arguments' types here.
     pub param_indices: LayeredMap<String, Vec<Option<ParamIndices>>>,
+    /// The run-time functions whose result has proof parts
+    /// (`-> Option<(x: u32, @(x < limit))>`): their parameters' Core names
+    /// and their result's Core type, which a call's result has with the
+    /// arguments for the parameters (`types.tuple.dependent`).
+    pub dependent_results: LayeredMap<String, (Vec<String>, c::Ty)>,
     /// Ordinary client definitions. The flag requests a checked equation
     /// alongside the opaque body when a client explicitly opens it.
     #[serde(skip)]
@@ -281,6 +286,7 @@ impl Env {
         self.impl_members.freeze();
         self.member_indices.freeze();
         self.param_indices.freeze();
+        self.dependent_results.freeze();
         self.witnesses.freeze();
         self.fn_proofs.freeze();
         self.logic_generics.freeze();
@@ -601,6 +607,7 @@ impl Env {
             impl_members: LayeredMap::new(),
             member_indices: LayeredMap::new(),
             param_indices: LayeredMap::new(),
+            dependent_results: LayeredMap::new(),
             source_logic: BTreeMap::new(),
             restated: BTreeSet::new(),
             law_calls: BTreeMap::new(),
@@ -626,6 +633,7 @@ impl Env {
     pub fn with(self, st: &mut Store, decls: &[t::TypedDecl]) -> Env {
         let mut env = self;
         let mut inputs = DeclarationIndex::default();
+        let mut dependent: Vec<(&str, &t::TypedDecl, &t::FnDecl)> = vec![];
         // Preserve declaration order within each dependent pass. Ordinary
         // runtime functions without proof parameters leave no work here
         // after their header has been recorded.
@@ -656,6 +664,9 @@ impl Env {
                     }
                     if f.attrs.lang.as_deref() == Some(UNREACHABLE) {
                         env.unreachable_fns.insert(path.to_string());
+                    }
+                    if f.ret_mode == t::Mode::Val && f.body.is_some() && result_has_proof(d, f.ret) {
+                        dependent.push((path, d, f));
                     }
                     if f.ret_mode != t::Mode::Val {
                         env.accessors.insert(path.to_string());
@@ -930,6 +941,17 @@ impl Env {
             }
         };
         collect_witnesses(&mut env);
+        for &(path, d, f) in &dependent {
+            let names = local_names(f);
+            let (_, runtime) = proof_params(d, f);
+            let modeled: Vec<t::LocalId> = runtime.iter().map(|p| p.local).collect();
+            let contract = Bindings::new(d, f).contract;
+            let mut s = logic::Scope::new(&contract, &modeled, &names);
+            if let Ok(ty) = Types::new(&env, d).ty_in(st, d.node, f.ret, Some(&mut s)) {
+                let params = runtime.iter().map(|p| names[p.local.0 as usize].clone()).collect();
+                env.dependent_results.insert(path.to_string(), (params, ty));
+            }
+        }
         // Proof parameters for generic inference and folding written arguments.
         let mut fn_proofs = BTreeMap::new();
         for (d, f) in contracts {
@@ -3333,6 +3355,19 @@ fn lexical_name(name: &str, shadow: usize) -> String {
         out.push_str(&shadow.to_string());
     }
     out
+}
+
+/// Whether a result type has a proof part beside run-time ones, its
+/// proposition written in the signature (`types.tuple.dependent`).
+fn result_has_proof(d: &t::TypedDecl, ty: t::TyId) -> bool {
+    match d.ty(ty) {
+        t::Ty::Dependent { .. } => true,
+        t::Ty::Tuple(parts) => {
+            !t::is_evidence(&d.tys, ty) && parts.iter().any(|&p| result_has_proof(d, p))
+        }
+        t::Ty::Adt { args, .. } => args.iter().any(|&a| result_has_proof(d, a)),
+        _ => false,
+    }
 }
 
 /// Core names for the locals of a function: a source name stays as it is
@@ -8361,9 +8396,12 @@ impl<'a> Body<'a> {
                         if self.ended() {
                             return Ok(());
                         }
-                        self.seg.flow.scope.retain(|y| *y != x);
-                        self.seg.flow.whole.remove(&x);
-                        c::Operand::Move { p: q }
+                        if self.copy(&u) {
+                            c::Operand::Copy { p: q }
+                        } else {
+                            self.seg.flow.whole.remove(&x);
+                            c::Operand::Move { p: q }
+                        }
                     } else {
                         self.operand(v)?
                     });
@@ -9347,6 +9385,19 @@ impl<'a> Body<'a> {
                         unsupported(e.node, "a trait member as a function value")
                     }
                 }
+            }
+            // a call whose result has proof parts: its value, at the
+            // callee's result type with the arguments for its parameters
+            K::Call { .. } if self.dependent_call(e) => {
+                let Some(p) = self.dependent_call_temp(e)? else {
+                    return Ok(c::Operand::Const { c: c::Const::Unit });
+                };
+                Ok(if self.copy(&self.owned[root(&p).expect("a local")].clone()) {
+                    c::Operand::Copy { p }
+                } else {
+                    self.seg.flow.whole.remove(root(&p).expect("a local"));
+                    c::Operand::Move { p }
+                })
             }
             _ => {
                 let ty = self.ty(e)?;
@@ -10448,6 +10499,65 @@ impl<'a> Body<'a> {
         Ok(args)
     }
 
+    /// Whether `e` is a call of a function whose result has proof parts,
+    /// which [`Self::dependent_call_temp`] evaluates.
+    fn dependent_call(&self, e: &t::Expr) -> bool {
+        matches!(&e.kind, t::ExprKind::Call { callee, .. }
+            if self.tys.has_proof(e.ty)
+                && self.tys.env.dependent_results.contains_key(self.tys.d.path_of(callee.item)))
+    }
+
+    /// The call `e` ([`Self::dependent_call`]) into a fresh temporary at
+    /// its result's type, which the arguments fix: none if it does not
+    /// return.
+    fn dependent_call_temp(&mut self, e: &t::Expr) -> R<Option<c::Place>> {
+        let t::ExprKind::Call { callee, .. } = &e.kind else {
+            return bug(e.node, "a dependent call that is not a call");
+        };
+        let r = self.rval(e)?;
+        if self.ended() {
+            return Ok(None);
+        }
+        let ty = self.dependent_result(e.node, callee, &r)?;
+        let x = self.temp(ty);
+        let p = c::Place::Loc { x };
+        self.write_at(e.node, p.clone(), r);
+        Ok(Some(p))
+    }
+
+    /// The type of the result of the call `r` of `callee`, a function whose
+    /// result has proof parts: its declared result type with each
+    /// parameter's value the argument's, as Core instantiates it
+    /// (`core.check.call`, `types.tuple.dependent`).
+    fn dependent_result(
+        &mut self,
+        node: t::NodeId,
+        callee: &t::Callee,
+        r: &c::RVal,
+    ) -> R<c::Ty> {
+        let path = self.tys.d.path_of(callee.item);
+        let (params, ret) = self.tys.env.dependent_results[path].clone();
+        let c::RVal::Call { args, .. } = r else {
+            return unsupported(node, "a call with a dependent result of this form");
+        };
+        if !callee.types.is_empty() {
+            return unsupported(node, "a generic call with a dependent result");
+        }
+        let mut values = vec![];
+        for (x, a) in params.iter().zip(args) {
+            let snapshot = match a {
+                c::Arg::Val { o } => self.integer_snapshot(o),
+                c::Arg::Shr { p } | c::Arg::Mut { p } => self.place_snapshot(p),
+                _ => None,
+            };
+            let Some(v) = snapshot else {
+                return unsupported(node, "an argument a dependent result names");
+            };
+            values.push((x.clone(), self.id(&v)));
+        }
+        Ok(ret.subst(self.st, &[], &values))
+    }
+
     /// The tuple literal `es` at the tuple type `ty`, whose components may
     /// be logical (`types.tuple.dependent`): the run-time components'
     /// operands in order, and the logical ones' terms, `_` a hole that
@@ -11139,6 +11249,13 @@ impl<'a> Body<'a> {
             } if let K::Local(x) = &place.kind => {
                 let owned = self.owned.contains_key(&self.names[x.0 as usize]);
                 (self.place(place)?, owned)
+            }
+            K::Call { .. } if self.dependent_call(scrutinee) => {
+                match self.dependent_call_temp(scrutinee)? {
+                    Some(p) => (p, true),
+                    // the call does not return: nothing is matched
+                    None => (c::Place::Loc { x: self.temp(c::Ty::Never) }, true),
+                }
             }
             _ => {
                 let ty = self.ty(scrutinee)?;
@@ -11999,7 +12116,7 @@ impl<'a> Body<'a> {
             Step::Compare => match self.compare_split(&rows, &col)? {
                 Split::Matched(rows) => self.tree(rows, arms, exits, end, depth, dest, arrivals),
                 Split::Test { op, value, yes, no } => {
-                    let ty = self.body_ty(col.pat.node, col.ty)?;
+                    let ty = self.col_ty(&col)?;
                     let at = mem::replace(&mut self.at, col.pat.node);
                     let r = (|| {
                         let Some(k) = ranges::decode(&ty, value) else {
@@ -12063,7 +12180,7 @@ impl<'a> Body<'a> {
                 }
             },
             Step::Test(ctors) => {
-                let ty = self.body_ty(col.pat.node, col.ty)?;
+                let ty = self.col_ty(&col)?;
                 if self.is_union(&ty) {
                     return self
                         .union_test(rows, &col, &ctors, arms, exits, end, depth, dest, arrivals);
@@ -12228,7 +12345,7 @@ impl<'a> Body<'a> {
         dest: &Dest,
         arrivals: &mut Vec<(String, Flow)>,
     ) -> R<()> {
-        let ty = self.body_ty(col.pat.node, col.ty)?;
+        let ty = self.col_ty(col)?;
         let mut reachable = vec![];
         for (v, n) in ctors {
             let sub = self.specialize(&rows, col, v, *n, |i| payload_place(&col.place, v, i))?;
@@ -12860,7 +12977,7 @@ impl<'a> Body<'a> {
         Ok(match &col.pat.kind {
             t::PatKind::Tuple(ps) => Step::Product((0..ps.len()).map(|i| i.to_string()).collect()),
             t::PatKind::Struct { .. } => {
-                let c::Ty::Named { name, .. } = self.body_ty(col.pat.node, col.ty)? else {
+                let Some(name) = self.adt_name(col.ty) else {
                     return unsupported(col.pat.node, "a struct pattern of this type");
                 };
                 let Some(d) = self.tys.env.structs.get(&name) else {
@@ -12890,7 +13007,7 @@ impl<'a> Body<'a> {
             }
             t::PatKind::Lit(_) | t::PatKind::Range { .. } => Step::Compare,
             t::PatKind::Variant { .. } => {
-                let c::Ty::Named { name, .. } = self.body_ty(col.pat.node, col.ty)? else {
+                let Some(name) = self.adt_name(col.ty) else {
                     return unsupported(col.pat.node, "a variant pattern of this type");
                 };
                 let Some(vs) = self.tys.env.enums.get(&name) else {
@@ -12900,6 +13017,66 @@ impl<'a> Body<'a> {
             }
             _ => return unsupported(col.pat.node, "this pattern"),
         })
+    }
+
+    /// The Core type of the column's place. One with proof parts is the
+    /// type the place has, from the local it is in (`types.tuple.dependent`).
+    fn col_ty(&mut self, col: &Col) -> R<c::Ty> {
+        if self.tys.has_proof(col.ty)
+            && let Some(ty) = self.place_core_ty(&col.place)
+        {
+            return Ok(ty);
+        }
+        self.body_ty(col.pat.node, col.ty)
+    }
+
+    /// The Core type of a place within a local, as far as an enum's
+    /// payload and a tuple's components go.
+    fn place_core_ty(&self, p: &c::Place) -> Option<c::Ty> {
+        match p {
+            c::Place::Loc { x } => self.owned.get(x).cloned(),
+            c::Place::Field { p, f } => {
+                let i: usize = f.parse().ok()?;
+                match &**p {
+                    c::Place::Payload { p, variant } => {
+                        let ty = self.place_core_ty(p)?;
+                        let n = self.payload_count(&ty, variant)?;
+                        self.payload_tys(&ty, variant, n).ok()?.into_iter().nth(i)
+                    }
+                    p => match self.place_core_ty(p)? {
+                        // a later component that names an earlier one has
+                        // its type only at the place's values
+                        c::Ty::Tuple { elems, proofs } if proofs.is_empty() || i == 0 => {
+                            elems.into_iter().nth(i)
+                        }
+                        _ => None,
+                    },
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// How many run-time parts variant `v` of the enum type `ty` has.
+    fn payload_count(&self, ty: &c::Ty, v: &str) -> Option<usize> {
+        let c::Ty::Named { name, .. } = ty else {
+            return None;
+        };
+        let e = self.tys.env.adts.1.iter().find(|e| e.name == *name)?;
+        let (_, us) = e.variants.iter().find(|(w, _)| w == v)?;
+        Some(us.iter().filter(|u| !u.is_logical()).count())
+    }
+
+    /// The Core name of the struct or enum type `ty`, whose arguments a
+    /// pattern's shape does not need (they may have proof parts that only
+    /// the matched place's type states).
+    fn adt_name(&self, ty: t::TyId) -> Option<String> {
+        match self.tys.d.ty(ty) {
+            t::Ty::Adt { path, .. } if !self.tys.env.perms.contains(self.tys.d.path_of(*path)) => {
+                Some(self.tys.path(*path))
+            }
+            _ => None,
+        }
     }
 
     /// Split the place of `col` into its fields in every row.
