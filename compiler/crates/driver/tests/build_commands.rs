@@ -6444,14 +6444,14 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             .iter()
             .find(|s| s["stage"] == "priority-dispatch");
         if persistent && i != 3 {
-            // Every request types or replays the selected test. The cold
-            // request also dispatches elaboration, proof checking and erasure.
+            // Both the selected test and its report bridge are launch
+            // roots. Each passes through all four stages on a cold run.
             let stage = dispatch.unwrap();
             let jobs = stage["jobs"].as_u64().unwrap();
-            assert!(jobs >= 1);
+            assert!(jobs >= 2);
             if i == 0 {
-                assert_eq!(stage["erasure"], 1);
-                assert_eq!(jobs, 4);
+                assert_eq!(stage["erasure"], 2);
+                assert_eq!(jobs, 8);
             } else if i == 1 {
                 assert_eq!(stage["erasure"], 0);
             }

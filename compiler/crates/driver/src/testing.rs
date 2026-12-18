@@ -390,10 +390,22 @@ impl HarnessOptions {
             .enumerate()
             .filter(|(_, f)| world.module(f.module).package == world.root_package());
         for ((i, file), wrappers) in files.zip(wrappers) {
+            let module = world.module(file.module);
+            let file_id = proverb_resolve::FileId(i as u32);
             for wrapper in wrappers {
-                let name = test_name(&world.module(file.module).path, &wrapper.test_name);
-                if self.matches_name(&name) {
-                    roots.push((proverb_resolve::FileId(i as u32), wrapper.declaration));
+                let name = test_name(&module.path, &wrapper.test_name);
+                if !self.matches_name(&name) {
+                    continue;
+                }
+                roots.push((file_id, wrapper.declaration));
+                // Execution enters through the generated report function.
+                // Give it its own ticket under its actual declaration key.
+                if let Some(bridge) = module.names.get(&wrapper.name).and_then(|ids| {
+                    ids.iter()
+                        .map(|id| world.item(*id))
+                        .find(|item| item.file == file_id)
+                }) {
+                    roots.push((file_id, bridge.node));
                 }
             }
         }
