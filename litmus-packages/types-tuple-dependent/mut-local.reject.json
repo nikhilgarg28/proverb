@@ -8,9 +8,6 @@
   "files": {
     "app/main.prvb": "fn f() -> u32 {\n    let mut n: u32 = 5;\n    let (i, ok): (k: u32, @(k < n)) = (1, _);\n    n = 0;\n    i\n}\n"
   },
-  "unparsed": {
-    "app/main.prvb": "RFC 0081 dependent tuple type grammar is not implemented; this is paper source."
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "`n` may change"
