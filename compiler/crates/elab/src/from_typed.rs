@@ -7010,9 +7010,12 @@ impl<'a> Body<'a> {
                 None if self.plain(&u) => self.drop_value(fp, &u)?,
                 None => {
                     let t = self.temp(u);
-                    self.write(c::Place::Loc { x: t.clone() }, c::RVal::Use {
-                        o: c::Operand::Move { p: fp },
-                    });
+                    self.write(
+                        c::Place::Loc { x: t.clone() },
+                        c::RVal::Use {
+                            o: c::Operand::Move { p: fp },
+                        },
+                    );
                     out.push(t);
                 }
                 Some(Part::Moved) => {}
@@ -7118,7 +7121,11 @@ impl<'a> Body<'a> {
             }
             None => {
                 let t = self.temp(ty);
-                self.write_at(e.node, c::Place::Loc { x: t.clone() }, c::RVal::Replace { p, o });
+                self.write_at(
+                    e.node,
+                    c::Place::Loc { x: t.clone() },
+                    c::RVal::Replace { p, o },
+                );
                 olds.push(t);
             }
             Some(Part::Moved) => self.write_at(e.node, p, c::RVal::Use { o }),
