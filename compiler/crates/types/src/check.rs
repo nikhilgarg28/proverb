@@ -2283,11 +2283,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a logical result (`key: Lifetime` of a trusted std fn) is a
             // binder of the signature, not a part of its result type
             let logical = &self.f.logical_results;
-            let names: Vec<Node<'r>> = named
+            // each part, named or not, keeps its position
+            // (`types.tuple.dependent`)
+            let names: Vec<Option<Node<'r>>> = named
                 .children()
                 .filter(|c| c.kind() == K::Param)
-                .filter_map(|p| p.child(K::Ident))
-                .filter(|n| !logical.iter().any(|g| g.decl == n.index()))
+                .map(|p| p.child(K::Ident))
+                .filter(|n| !n.is_some_and(|n| logical.iter().any(|g| g.decl == n.index())))
                 .collect();
             let ret = self.f.ret;
             let parts: Vec<Ty> = match self.tys.kind(ret) {
@@ -2297,6 +2299,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a result the signature leaves out of its type is not known here
             let whole = parts.len() == names.len();
             for (k, name) in names.into_iter().enumerate() {
+                let Some(name) = name else {
+                    continue;
+                };
                 let ty = if whole { parts[k] } else { self.unknown() };
                 self.locals.insert(
                     name.index(),
@@ -2312,8 +2317,49 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 );
             }
         }
+        // the named components of tuple types in the signature
+        // (`types.tuple.dependent`)
+        for part in decl
+            .children()
+            .filter(|c| matches!(c.kind(), K::Params | K::Ret))
+        {
+            self.bind_components(part);
+        }
         for p in propositions {
             self.proposition(p);
+        }
+    }
+
+    /// The named components of the tuple types written in `ty`, as locals
+    /// of the propositions after them (`types.tuple.dependent`).
+    fn bind_components(&mut self, ty: Node<'r>) {
+        if ty.kind() == K::TupleType {
+            for p in ty.children().filter(|c| c.kind() == K::Param) {
+                let Some(t) = p.children().find(|c| crate::items::is_type_node(c.kind())) else {
+                    continue;
+                };
+                self.bind_components(t);
+                let Some(name) = p.child(K::Ident) else {
+                    continue;
+                };
+                let lowered = self.type_lowerer().ty(t);
+                self.locals.insert(
+                    name.index(),
+                    Local {
+                        name: name.text(self.text).to_owned(),
+                        ty: lowered,
+                        mutable: false,
+                        mode: Mode::Val,
+                        span: name.span(),
+                        deferred: false,
+                        origin: Origin::Result,
+                    },
+                );
+            }
+            return;
+        }
+        for c in ty.children().filter(|c| !c.is_token()) {
+            self.bind_components(c);
         }
     }
 
@@ -2544,6 +2590,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The propositions written in a type in a body.
     fn propositions(&mut self, ty: Node<'r>) {
+        self.bind_components(ty);
         let mut found = Vec::new();
         let (reader, file) = (&self.cx.reader, self.file);
         proposition_at(ty, &|tok| reader.def(file, tok), &mut found);
@@ -5373,6 +5420,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::Hole if exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) => {
                 exp.map_or_else(|| self.unknown(), |e| e.ty)
             }
+            // a hole where inference has not yet fixed what is expected, as
+            // a tuple's proof component in `Some((0, _))`: it is what is
+            // expected, a proof once that is known (`types.tuple.dependent`)
+            K::Hole
+                if let Some(e) = exp
+                    && matches!(self.kind(self.shallow(e.ty)), Kind::Var(_)) =>
+            {
+                e.ty
+            }
+            // a hole nothing yet says the type of, as a component of a tuple
+            // whose type inference has not reached: what it is unifies later,
+            // and elaboration rejects it unless that is a proof
+            K::Hole if exp.is_none() => self.fresh(VarKind::Any),
             // `unfold!(f(args))`: a logical term of `f`'s result type, one
             // layer of `f`'s body at `args` (`logic.unfold.application`)
             K::UnfoldExpr => self.unfold(n, exp),

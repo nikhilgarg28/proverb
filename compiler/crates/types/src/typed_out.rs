@@ -436,6 +436,10 @@ struct Emit<'a> {
     /// of later components; a function's named results are one
     /// (`types.tuple.dependent`)
     components: Vec<Vec<u32>>,
+    /// Where an expression's type is being lowered whose proof parts
+    /// take their proposition from where the value stands
+    /// ([`Self::expected_parts_ty`]).
+    proofs_at: Option<Node<'a>>,
     file: FileId,
     text: &'a str,
     view: View<'a>,
@@ -566,6 +570,7 @@ impl<'a> Emit<'a> {
             value_params: Vec::new(),
             field_params: Vec::new(),
             components: Vec::new(),
+            proofs_at: None,
             file,
             text: &resolved.world.file(file).text,
             view: View {
@@ -813,12 +818,15 @@ impl<'a> Emit<'a> {
             Kind::Component(..) | Kind::ArgTerm(_) => {
                 return unsupported(at, "a logical value where a type is expected");
             }
-            Kind::Proof => {
-                return unsupported(
-                    at,
-                    "a proof type whose proposition the compiler cannot type",
-                );
-            }
+            Kind::Proof => match self.proofs_at {
+                Some(n) => return Ok(self.proof_from_callee(n)),
+                None => {
+                    return unsupported(
+                        at,
+                        "a proof type whose proposition the compiler cannot type",
+                    );
+                }
+            },
             Kind::Arrow(a, b) => t::Ty::Arrow {
                 param: self.ty_in(at, a, args)?,
                 ret: self.ty_in(at, b, args)?,
@@ -1089,6 +1097,28 @@ impl<'a> Emit<'a> {
         }))
     }
 
+    /// Whether `ty` has a proof part: a tuple's or a type argument's, at
+    /// any depth.
+    fn has_proof_part(&self, ty: Ty) -> bool {
+        match self.view.kind(ty) {
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => self
+                .view
+                .list(l)
+                .iter()
+                .any(|&p| self.view.kind(p) == Kind::Proof || self.has_proof_part(p)),
+            _ => false,
+        }
+    }
+
+    /// `ty` with each proof part's proposition left to where the value
+    /// stands, as [`Self::proof_from_callee`].
+    fn expected_parts_ty(&mut self, n: Node<'a>, ty: Ty) -> R<t::TyId> {
+        let outer = self.proofs_at.replace(n);
+        let r = self.ty(n, ty);
+        self.proofs_at = outer;
+        r
+    }
+
     /// The type checking found for an expression.
     fn expr_ty(&mut self, n: Node<'a>) -> R<t::TyId> {
         match self.body.exprs.get(&n.index()) {
@@ -1096,6 +1126,9 @@ impl<'a> Emit<'a> {
             // `match` that proves one thing in every arm: the proposition
             // is the one expected where it stands, which elaboration knows
             Some(&ty) if self.view.kind(ty) == Kind::Proof => Ok(self.proof_from_callee(n)),
+            // a tuple with a proof component: likewise, its proposition is
+            // the one expected where the tuple stands (`types.tuple.dependent`)
+            Some(&ty) if self.has_proof_part(ty) => self.expected_parts_ty(n, ty),
             Some(&ty)
                 if matches!(self.view.kind(ty), Kind::Array(_, None))
                     && let Some(Def::Local(l)) = self.def_of_path(n)
@@ -1418,6 +1451,22 @@ impl<'a> Emit<'a> {
     /// rem: u32)`: locals the `gives` entries may use.
     fn result(&mut self, decl: Node<'a>, f: &'a FnSig, written: Option<Node<'a>>) -> R<Results> {
         let ret = f.ret;
+        // a result list with an unnamed part is one dependent tuple type,
+        // its names seen only by its later parts (`types.tuple.dependent`)
+        if let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet))
+            && named
+                .children()
+                .any(|p| p.kind() == K::Param && p.child(K::Ident).is_none())
+            && let Kind::Tuple(l) = self.view.kind(ret)
+        {
+            let ret = self.dependent_tuple_ty(named, l)?;
+            return Ok(Results {
+                logical: Vec::new(),
+                ret,
+                result: None,
+                parts: Vec::new(),
+            });
+        }
         let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet)) else {
             let ret = match written {
                 Some(w) => self.written_ty(w, ret)?,
@@ -2335,6 +2384,32 @@ impl<'a> Emit<'a> {
             }
             None => self.pattern(pattern)?,
         };
+        // a tuple type whose components have names (`types.tuple.dependent`):
+        // the value is built at it, and the pattern takes it apart at it
+        if let Some(w) = written.filter(|w| w.kind() == K::TupleType && w.child(K::Param).is_some())
+            && let Some(&raw) = self.body.pats.get(&pattern.index())
+        {
+            let ty = self.written_ty(w, raw)?;
+            pat.ty = ty;
+            if let t::PatKind::Bind { local, .. } = pat.kind {
+                self.locals[local.0 as usize].ty = ty;
+            }
+            if let (t::PatKind::Tuple(subs), t::Ty::Dependent { parts, .. }) =
+                (&mut pat.kind, self.tys[ty.0 as usize].clone())
+            {
+                for (sub, part) in subs.iter_mut().zip(parts) {
+                    if matches!(self.tys[part.0 as usize], t::Ty::Proof(_)) {
+                        sub.ty = part;
+                        if let t::PatKind::Bind { local, .. } = sub.kind {
+                            self.locals[local.0 as usize].ty = part;
+                        }
+                    }
+                }
+            }
+            if let Some(value) = &mut init {
+                value.ty = ty;
+            }
+        }
         // A written permission retains its indices. A binding without an
         // annotation gets them from the checked source of the permission.
         if let Some(&raw) = self.body.pats.get(&pattern.index())
