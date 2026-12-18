@@ -753,6 +753,22 @@ fn focused_selections_are_pinned_and_scoped_to_the_verified_image() {
 }
 
 #[test]
+fn a_new_image_with_equal_table_lengths_rechecks_types_before_bodies() {
+    use proverb_codegen::VerifiedProgram;
+    let mut p = program();
+    let old = VerifiedProgram::new(p.clone(), 1).unwrap();
+    // The type IDs and the reverse lookup table are identical. The field
+    // now embeds its own record, making the by-value layout infinite.
+    p.structs[0].fields[0].ty = TypeId(3);
+    let expected = verify(&p, 1).unwrap_err();
+    assert!(expected.contains("no finite layout"));
+    let actual = VerifiedProgram::publish(p.into(), Some(&old), 2)
+        .err()
+        .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
     use proverb_codegen::VerifiedProgram;
     let mut p = program();

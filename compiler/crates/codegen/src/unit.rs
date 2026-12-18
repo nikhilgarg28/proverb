@@ -1361,7 +1361,10 @@ mod tests {
         let mut patch = chapter13::LinkedPatch::default();
         patch.statics.push(2);
         p.statics[2].init = vec![Operand::Bool(true)];
-        let incremental = crate::verify::verify_after(&p, None, Some(&patch), 1).unwrap_err();
+        let verified = VerifiedProgram::new((*request.source).clone(), 1).unwrap();
+        let incremental =
+            crate::verify::verify_after(&p, None, Some((&patch, &verified.types.index)), 1)
+                .unwrap_err();
         assert!(incremental.contains("type mismatch"));
         assert_eq!(incremental, crate::verify(&p, 2).unwrap_err());
     }

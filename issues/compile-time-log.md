@@ -418,3 +418,14 @@ signature-preserving link patches the verifier checks only the written
 data slots. The live scalar regression compares a two-static patch with
 a clean check and retains every function check. The negative test changes
 one of three statics and compares the diagnostic with a full check.
+
+### M5-06 · Verified type tables
+
+Run `perf/session.py` with 1,000 functions and five edits in both modes.
+Before the change every edited image rebuilt its type index and traversed
+the aggregate layout graph. The four cold target publications each checked
+a table. All 20 warm target publications reported a `verified-type-table`
+hit, with one changed body per target still verified. All 12 guest results
+matched the edit. Only work counts are comparable during concurrent builds.
+Keeping the index owns one copy of the type keys per live namespace,
+including function pointer argument lists. It retains no body arenas.

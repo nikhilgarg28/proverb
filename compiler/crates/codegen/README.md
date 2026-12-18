@@ -173,9 +173,11 @@ arena per object job, leaving unrelated records untouched.
 A live consumer can pass the previous `VerifiedProgram` to
 `VerifiedProgram::for_revision`. To export test bridges, pass their
 function and struct names to `publish_revision`. It changes only linkage
-and keeps a weak reference to the original arena. Each new publication
-validates types, initializers and the foreign interface. A patch preserves
-type numbering, generated symbols and data declarations. A caller plan
+and keeps a weak reference to the original arena. An exact patch
+preserves the complete type namespace, generated symbols and data
+declarations. Reuse the checked reverse type index and layout cycle
+check only for this patch or the same image. A full link checks all
+types even if the numbering agrees. A caller plan
 can survive a change to a callee body or scalar initializer. A change to
 the export map, a function name, linkage, body presence, result type or
 parameter modes or types discards all prior recipes. Each launch checks
@@ -189,8 +191,8 @@ program and leaves the old one intact. Otherwise it copies just the
 relocated functions and updated scalar statics. Both paths reapply the
 exports and check the foreign interface. The `published-function` counter
 reports function copies for publication only. A target without exports
-shares the linked program directly. Its `DirectPublication` keeps only a
-weak reference to the last successful link. Without a reader, the linker
+shares the linked program directly. Its `DirectPublication` retains the
+type index and a weak reference to the last successful link. Without a reader, the linker
 can update the same function array while changing its allocation identity.
 The patch carries the displaced functions for signature comparison. If a
 revision was skipped or the link was rebuilt, a weak reference alone gives

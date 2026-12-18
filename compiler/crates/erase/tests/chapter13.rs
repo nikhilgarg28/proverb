@@ -1264,6 +1264,7 @@ fn publication_recycles_only_unpinned_images_with_identical_exports() {
     assert_eq!(pinned.copied_functions, n);
     assert_eq!(old.verified.interface().program(), &original);
     let recycled = publish(old.verified, "report");
+    assert!(recycled.reused_types);
     assert_eq!(recycled.copied_functions, 1);
     assert!(
         recycled
@@ -1278,6 +1279,7 @@ fn publication_recycles_only_unpinned_images_with_identical_exports() {
     assert_eq!(pinned.verified.interface().program(), &clean);
     assert_eq!(recycled.verified.interface().program(), &clean);
     let changed = publish(renamed.verified, "replacement");
+    assert!(changed.reused_types);
     assert_eq!(changed.copied_functions, n);
     assert!(
         changed
@@ -1334,6 +1336,7 @@ fn direct_publication_leaves_the_linker_as_sole_owner_until_a_reader_pins_it() {
     assert_eq!(edited.ir().functions.as_ptr(), storage);
     let (reader, hit) = live.publish(&edited, 2).unwrap();
     assert!(!hit);
+    assert!(reader.reused_types);
     assert_eq!(reader.retained_checks, count - 1);
     drop(edited);
 
@@ -1348,7 +1351,9 @@ fn direct_publication_leaves_the_linker_as_sole_owner_until_a_reader_pins_it() {
         count - 1
     );
     // Even a byte-identical revert cannot bridge an unobserved patch.
-    assert_eq!(skipped.publish(&revert, 1).unwrap().0.retained_checks, 0);
+    let missed = skipped.publish(&revert, 1).unwrap().0;
+    assert!(!missed.reused_types);
+    assert_eq!(missed.retained_checks, 0);
 }
 
 /// `erase.phantom`: a struct declared `Phantom` has no runtime

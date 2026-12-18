@@ -1,5 +1,9 @@
 use super::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+
+// The index owns its keys so keeping it cannot pin a previous linked image.
+pub(super) type TypeIndex = proverb_core::intern::FxMap<Type, TypeId>;
+type Patch<'a> = (&'a chapter13::LinkedPatch, &'a Arc<TypeIndex>);
 
 /// Check runtime types, IDs and structured control flow. This deliberately does
 /// not re-prove ownership, initialization, contracts or pointer validity: only
@@ -11,9 +15,9 @@ pub fn verify(p: &Program, threads: usize) -> Result<()> {
 pub(super) fn verify_after(
     p: &Program,
     previous: Option<&VerifiedProgram>,
-    patch: Option<&proverb_erase::chapter13::LinkedPatch>,
+    patch: Option<Patch<'_>>,
     threads: usize,
-) -> Result<usize> {
+) -> Result<(usize, Arc<TypeIndex>)> {
     verify_program(p, threads, false, previous, patch)
         .map_err(|e| format!("invalid runtime IR: {e}"))
 }
@@ -52,28 +56,10 @@ fn same_body_inputs(old: &Program, p: &Program) -> bool {
             .all(|(a, b)| same_signature(a, b))
 }
 
-fn verify_program(
-    p: &Program,
-    threads: usize,
-    imports: bool,
-    previous: Option<&VerifiedProgram>,
-    patch: Option<&proverb_erase::chapter13::LinkedPatch>,
-) -> Result<usize> {
-    if p.generated_symbols
-        .last_key_value()
-        .is_some_and(|(&id, _)| id >= p.functions.len())
-    {
-        return Err("generated symbol without a function".into());
-    }
-    if p.generated_data
-        .last_key_value()
-        .is_some_and(|(&id, _)| id >= p.statics.len())
-    {
-        return Err("generated symbol without a static".into());
-    }
-    let mut types = HashMap::with_capacity(p.types.len());
+fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<TypeIndex> {
+    let mut types = TypeIndex::with_capacity_and_hasher(p.types.len(), Default::default());
     for (i, t) in p.types.iter().enumerate() {
-        if types.insert(t, TypeId(i)).is_some() {
+        if types.insert(t.clone(), TypeId(i)).is_some() {
             return Err(format!("type {i}: duplicate interned type"));
         }
         match t {
@@ -108,13 +94,6 @@ fn verify_program(
             _ => (),
         }
     }
-    let valid_ty = |t: TypeId| -> Result<()> {
-        if t.0 >= p.types.len() {
-            Err(format!("unknown type {}", t.0))
-        } else {
-            Ok(())
-        }
-    };
     for t in [Type::U32, Type::Bool, Type::Unit] {
         if !types.contains_key(&t) {
             return Err(format!("missing primitive type {t:?}"));
@@ -149,8 +128,12 @@ fn verify_program(
     // By-value dependencies must be acyclic; pointers break layout recursion.
     // Use an explicit stack so malformed input cannot overflow the verifier's stack.
     let mut state = vec![0; p.types.len()];
+    let mut work = Vec::new();
     for root in 0..p.types.len() {
-        let mut work = vec![(TypeId(root), false)];
+        if state[root] == 2 {
+            continue;
+        }
+        work.push((TypeId(root), false));
         while let Some((t, exit)) = work.pop() {
             if exit {
                 state[t.0] = 2;
@@ -182,6 +165,41 @@ fn verify_program(
             }
         }
     }
+    Ok(types)
+}
+
+fn verify_program(
+    p: &Program,
+    threads: usize,
+    imports: bool,
+    previous: Option<&VerifiedProgram>,
+    patch: Option<Patch<'_>>,
+) -> Result<(usize, Arc<TypeIndex>)> {
+    if p.generated_symbols
+        .last_key_value()
+        .is_some_and(|(&id, _)| id >= p.functions.len())
+    {
+        return Err("generated symbol without a function".into());
+    }
+    if p.generated_data
+        .last_key_value()
+        .is_some_and(|(&id, _)| id >= p.statics.len())
+    {
+        return Err("generated symbol without a static".into());
+    }
+    let valid_ty = |t: TypeId| -> Result<()> {
+        if t.0 >= p.types.len() {
+            Err(format!("unknown type {}", t.0))
+        } else {
+            Ok(())
+        }
+    };
+    // Linker patches can update functions and scalar initializers only.
+    // A full link must check the complete table even if its length matches.
+    let (patch, types) = match patch {
+        Some((delta, prior)) => (Some(delta), prior.clone()),
+        None => (None, Arc::new(check_types(p, valid_ty)?)),
+    };
     // Static method tables and calls both refer to parameter slots.
     // A local patch retains all other declarations against the same
     // type table. Check every new signature before looking up addresses.
@@ -295,12 +313,12 @@ fn verify_program(
     }) {
         result?;
     }
-    Ok(p.functions.len() - jobs)
+    Ok((p.functions.len() - jobs, types))
 }
 struct Verify<'a> {
     p: &'a Program,
     f: &'a Function,
-    types: &'a HashMap<&'a Type, TypeId>,
+    types: &'a TypeIndex,
 }
 impl Verify<'_> {
     fn index(&self, i: Index) -> Result<()> {
