@@ -145,6 +145,8 @@ pub enum Rule {
     PermStruct,
     #[serde(rename = "types.class.phantom")]
     TypesClassPhantom,
+    #[serde(rename = "types.tuple.dependent")]
+    TypesTupleDependent,
 }
 
 impl Rule {
@@ -219,6 +221,7 @@ impl Rule {
             Rule::LogicTransport => "logic.transport",
             Rule::PermStruct => "perm.struct",
             Rule::TypesClassPhantom => "types.class.phantom",
+            Rule::TypesTupleDependent => "types.tuple.dependent",
         }
     }
 }
