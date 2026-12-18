@@ -3615,11 +3615,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fail!(Rule::CheckUnpack, "not a struct")
                 };
                 self.unsealed(&t, OPENED_SEALED)?;
-                need!(
-                    self.can_write(&s, &rp),
-                    Rule::CheckHold,
-                    "the place is held, or is not exclusive"
-                );
+                if !self.can_write(&s, &rp) {
+                    let error =
+                        CoreError::new(Rule::CheckHold, "the place is held, or is not exclusive");
+                    // opening a place a shared parameter or alias names is
+                    // moving out of it, as at a move
+                    if let Root::Loc(x) = &rp.root
+                        && s.lookup(x).is_some_and(|l| l.access == Access::Lent(false))
+                    {
+                        return Err(error.because(Cause::MoveFromShared));
+                    }
+                    return Err(error);
+                }
                 let opened = match c {
                     Content::Whole(w) => self.opened_whole(&w, &t, &fs),
                     Content::Moved => Content::Opened(
