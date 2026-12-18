@@ -3141,6 +3141,22 @@ impl<'p> Kernel<'p> {
         result
     }
 
+    /// The first entry of `l` the kernel cannot take into its context
+    /// after the ones before it, with why; `None` when `l` is well formed.
+    /// The prefixes are tried only once the whole context fails.
+    pub fn context_error(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+    ) -> Option<(String, String)> {
+        self.under(st, l, |_, _, _, _| Ok(())).err()?;
+        (0..l.len()).find_map(|i| {
+            self.under(st, &l[..=i], |_, _, _, _| Ok(()))
+                .err()
+                .map(|why| (l[i].0.clone(), why))
+        })
+    }
+
     /// `L |- t : A`, by the kernel.
     pub fn check(
         &self,

@@ -1279,3 +1279,36 @@ fn a_body_returns_its_logical_results_first() {
     let e = super::check::check_program(&mut st, &p).unwrap_err();
     assert_eq!(e.rule, Rule::CheckReturn, "{e:?}");
 }
+
+/// `fn g<; a: Nat>(; h: a a) { let e: Eq Nat a a := Eq.refl Nat a;
+/// return () }`: when a check fails under an entry context the kernel
+/// cannot take, the error names the entry.
+#[test]
+fn an_ill_formed_entry_is_named_in_the_error() {
+    let mut st = super::new_store();
+    let refl = serde_json::json!({"app": {"f": {"app": {"f": {"const": {"levels": [1], "name": "Eq.refl"}},
+                                  "a": nat_json()}}, "a": var_json("a")}});
+    let json = serde_json::json!({
+        "definitions": [], "enums": [], "traits": [], "impls": [], "perms": [],
+        "records": [], "trusted": [], "erasedFns": [], "structs": [],
+        "fns": [["g", {
+            "typeParams": [], "generic": [["a", {"ty": {"type": nat_json()}}]],
+            "params": [],
+            "needs": [{"name": "h", "mode": "val", "perm": false, "after": null,
+                       "ty": {"ty": {"type": {"app": {"f": var_json("a"), "a": var_json("a")}}}}}],
+            "ret": {"owned": {"ty": {"tuple": {"elems": []}}}},
+            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "cAbi": false, "dropDef": false, "erased": false,
+        }]],
+        "bodies": [["g", {"letE": {"x": "e",
+            "ty": {"ty": {"type": eq_json(nat_json(), var_json("a"), var_json("a"))}},
+            "value": refl,
+            "rest": {"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}}}]],
+    });
+    let p = from_json::<Program>(&mut st, json).after(super::prelude());
+    let e = super::check::check_program(&mut st, &p).unwrap_err();
+    assert!(
+        e.detail.contains("the context entry h does not check"),
+        "{e:?}"
+    );
+}
