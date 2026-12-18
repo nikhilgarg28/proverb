@@ -41,11 +41,9 @@ pub struct Unsupported {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceProblem {
-    PermissionStepAsTerm,
     /// A runtime function called from logical code (`logic.fn`).
     RuntimeCallInLogic,
     UnrestrictedLogicalCarrier,
-    UndeterminedLifetime,
     MissingRecordIndices,
 }
 
@@ -184,11 +182,11 @@ pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::
     e.equalities = &f.equalities;
     e.value_params = f.params.iter().map(|p| p.decl).collect();
     let path = e.path(fn_path(resolved, sigs, id));
-    if !f.logic || f.step() {
+    if !f.logic {
         e.returning = Some(decl);
     }
     let kind = e.fn_decl(decl, f)?;
-    let kind = if f.logic && !f.step() {
+    let kind = if f.logic {
         t::DeclKind::LogicFn(kind)
     } else {
         t::DeclKind::Fn(kind)
@@ -923,28 +921,6 @@ impl<'a> Emit<'a> {
                 args: Vec::new(),
                 indices: Vec::new(),
             },
-            // `Alive(k)` (`life.types`): its index, the lifetime key
-            Kind::Std(Std::Alive, l) => {
-                let key = self.view.list(l)[0];
-                let index = self.index_arg(at, key)?;
-                t::Ty::Adt {
-                    path: self.lang_path("alive"),
-                    args: Vec::new(),
-                    indices: vec![index],
-                }
-            }
-            // `Deed<C>(..)` where the checker infers the type: only
-            // parameters are index terms of its types, so it carries none.
-            // Elaboration takes a permission's Core type from the binding
-            // that introduced it, and refuses to lower this one.
-            Kind::Std(Std::Deed, l) => {
-                let charter = self.view.list(l)[0];
-                t::Ty::Adt {
-                    path: self.lang_path("deed"),
-                    args: vec![self.ty_in(at, charter, args)?],
-                    indices: Vec::new(),
-                }
-            }
             // `<T as Trait<..>>::Name`: the receiver first, then the trait's
             // arguments
             Kind::Associated(item, member, l) => {
@@ -1236,7 +1212,6 @@ impl<'a> Emit<'a> {
                 ty,
             });
         }
-        let mut permission_params = vec![];
         let written: Vec<Node<'a>> = decl
             .child(K::Params)
             .into_iter()
@@ -1258,15 +1233,6 @@ impl<'a> Emit<'a> {
             let local = self.declare(token, &p.name, ty, p.mutable);
             if self.logical_parameter(f, p.mode, p.ty) {
                 generic.push((local, None));
-                continue;
-            }
-            if self.permission_parameter(f, p.ty) {
-                permission_params.push(t::Need {
-                    local,
-                    mode: mode(p.mode),
-                    ty,
-                    after: None,
-                });
                 continue;
             }
             params.push(t::Param {
@@ -1297,9 +1263,8 @@ impl<'a> Emit<'a> {
             result,
             parts: result_parts,
         } = self.result(decl, f, written_ret)?;
-        let mut needs = self.needs(decl, f)?;
+        let needs = self.needs(decl, f)?;
         // Written contract slots retain their original numbering.
-        needs.extend(permission_params);
         let gives = self.gives(decl, f)?;
         // `#[decreases(e)]`: the measure, logical code over the parameters
         // (`logic.fn.total`)
@@ -1308,7 +1273,7 @@ impl<'a> Emit<'a> {
         // classified parametrically, require Copy or a stake witness
         // before export. Check the contract first so a permission
         // step used as a term is diagnosed at the offending expression.
-        if f.logic && !f.step() {
+        if f.logic {
             let inputs = f
                 .params
                 .iter()
@@ -1341,7 +1306,7 @@ impl<'a> Emit<'a> {
             None => None,
         };
         let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
-            Some(block) if !f.logic || f.step() => Some(self.block(block)?),
+            Some(block) if !f.logic => Some(self.block(block)?),
             // a logic fn's body is logical code: a term, or a proof
             Some(block) => {
                 let was = std::mem::replace(&mut self.logic, true);
@@ -1376,9 +1341,9 @@ impl<'a> Emit<'a> {
                         .is_some_and(|e| decl.span().start >= e.written),
                 lang: self.lang_item(decl),
                 trusted: decl.child(K::TrustedNote).is_some(),
-                // a logic fn with a permission in its signature is an
-                // erased action (`logic.fn.kinds`)
-                erased: f.logic && f.step(),
+                // permission steps are gone (RFC 0080): erased fns are
+                // marked `#[attr(Erase)]`
+                erased: false,
                 erase: f.erase,
                 c_abi: decl.child(K::Extern).is_some(),
             },
@@ -1833,7 +1798,7 @@ impl<'a> Emit<'a> {
     /// found for it.
     fn callee(&mut self, n: Node<'a>) -> R<(&'a FnSig, t::Callee)> {
         let (sig, callee) = self.any_callee(n)?;
-        if sig.logic && !sig.step() {
+        if sig.logic {
             return unsupported(n, "a call of a logic function");
         }
         Ok((sig, callee))
@@ -1846,7 +1811,7 @@ impl<'a> Emit<'a> {
     fn calls_logic_fn(&self, n: Node<'_>) -> bool {
         self.body.calls.get(&n.index()).is_some_and(|c| {
             let sig = &self.sigs.fns[c.function.0 as usize];
-            sig.logic && !sig.step()
+            sig.logic
         })
     }
 
@@ -1974,24 +1939,6 @@ impl<'a> Emit<'a> {
                 },
             ));
         }
-        if sig.step() {
-            for &(position, token) in &call.output_names {
-                if outputs.iter().any(|(slot, _)| *slot == position) {
-                    continue;
-                }
-                let name = self.node(token);
-                let ty = self.proof_from_callee(name);
-                let local = self.declare(name, name.text(self.text), ty, false);
-                outputs.push((
-                    position,
-                    t::Give {
-                        local,
-                        ty,
-                        at_release: false,
-                    },
-                ));
-            }
-        }
         Ok((
             sig,
             t::Callee {
@@ -2037,23 +1984,6 @@ impl<'a> Emit<'a> {
                 let e = &sig.contract_tys[slot];
                 if matches!(self.view.kind(e.ty), Kind::Unknown | Kind::Error) {
                     return unsupported(n, "a permission the compiler could not type");
-                }
-                // A call must determine the key from its arguments.
-                // Neither its result nor the permissions available to the
-                // caller may choose which lifetime to borrow.
-                if let Kind::Std(Std::Alive, keys) = self.view.kind(e.ty)
-                    && let Kind::Param(index) = self.view.kind(self.view.list(keys)[0])
-                    && !self
-                        .body
-                        .call_input_indices
-                        .get(&n.index())
-                        .is_some_and(|fixed| fixed.contains(&(index as usize)))
-                {
-                    return Err(Unsupported {
-                        node: n.index(),
-                        what: "an undetermined lifetime for a permission".into(),
-                        problem: Some(SourceProblem::UndeterminedLifetime),
-                    });
                 }
                 // Projected types are resolved in the caller's context.
                 let ty = match self
@@ -2400,7 +2330,7 @@ impl<'a> Emit<'a> {
             let indexed_record = matches!(self.view.kind(raw), Kind::Adt(item, _)
                 if self.sigs.adts.get(&item).is_some_and(|a| !a.indices.is_empty()));
             if let Some(w) = written
-                && (indexed_record || matches!(self.view.kind(raw), Kind::Std(Std::Deed, _)))
+                && indexed_record
             {
                 pat.ty = self.written_ty(w, raw)?;
                 self.locals[local.0 as usize].ty = pat.ty;
@@ -2433,7 +2363,7 @@ impl<'a> Emit<'a> {
                 .view
                 .list(items)
                 .iter()
-                .any(|&ty| matches!(self.view.kind(ty), Kind::Proof | Kind::Std(Std::Deed, _)))
+                .any(|&ty| matches!(self.view.kind(ty), Kind::Proof))
         {
             pat.ty = self.written_ty(w, raw)?;
             let t::Ty::Tuple(types) = &self.tys[pat.ty.0 as usize] else {
@@ -5240,14 +5170,6 @@ impl<'a> Emit<'a> {
         self.direct_call(n, sig, callee, written)
     }
 
-    // Ordinary permission parameters have no runtime slot. In the typed
-    // call they are explicit needs, using the same local and passing mode
-    // as a written contract argument. Erased steps already describe their
-    // own argument order, including logical values.
-    fn permission_parameter(&self, sig: &FnSig, ty: Ty) -> bool {
-        !sig.logic && matches!(self.view.kind(ty), Kind::Std(Std::Alive | Std::Deed, _))
-    }
-
     /// A by-value parameter of a logical type of a run-time function, as
     /// `place: Asset<C>` or `stake: C` with `C: Charter`: a logical value
     /// (`types.logical`), which holds nothing at run time. The typed tree
@@ -5270,13 +5192,11 @@ impl<'a> Emit<'a> {
             // logical struct declared `!Discard` or holding a permission,
             // which is passed and consumed as a value is.
             Kind::Adt(id, _)
-                if self.sigs.adts.get(&id).is_some_and(|a| {
-                    !a.indices.is_empty()
-                        || a.not_discard
-                        || a.fields.iter().any(|f| {
-                            matches!(self.view.kind(f.ty), Kind::Std(Std::Alive | Std::Deed, _))
-                        })
-                }) =>
+                if self
+                    .sigs
+                    .adts
+                    .get(&id)
+                    .is_some_and(|a| !a.indices.is_empty() || a.not_discard) =>
             {
                 false
             }
@@ -5297,7 +5217,6 @@ impl<'a> Emit<'a> {
         }
         let mut callee = callee;
         let mut args = Vec::with_capacity(written.len());
-        let mut permissions = vec![];
         for (i, (a, m)) in written.into_iter().zip(Self::modes(sig)).enumerate() {
             let logical = i >= offset && {
                 let p = &sig.params[i - offset];
@@ -5305,25 +5224,11 @@ impl<'a> Emit<'a> {
             };
             if logical {
                 callee.logical.push(self.term(a)?);
-            } else if i >= offset && self.permission_parameter(sig, sig.params[i - offset].ty) {
-                let local = self.permission_local(a)?;
-                permissions.push(t::Entry::Perm {
-                    ty: self.locals[local.0 as usize].ty,
-                    explicit: Some(local),
-                    mode: mode(m),
-                });
             } else {
-                let arg = self.argument(a, m)?;
-                // Needs are selected after runtime arguments have executed.
-                // Never move a permission use past a nested call or write.
-                if !permissions.is_empty() && arg.may_emit() {
-                    return unsupported(a, "an effectful argument after a permission argument");
-                }
-                args.push(arg);
+                args.push(self.argument(a, m)?);
             }
         }
-        let mut needs = self.call_needs(n, sig, &callee.types)?;
-        needs.extend(permissions);
+        let needs = self.call_needs(n, sig, &callee.types)?;
         Ok(t::ExprKind::Call {
             callee,
             args,
@@ -5926,7 +5831,7 @@ pub fn emit_adt(
                 // A record holding a deed needs a place for ownership and
                 // borrowing even though all its fields erase. A logical
                 // inductive would allow unrestricted projection and copying.
-                logical: adt.logical && !sigs.erased_permission_record(resolved, item),
+                logical: adt.logical,
                 copy: adt.copy,
                 linear: adt.not_discard,
                 drops: implements_drop(sigs, adt.item),

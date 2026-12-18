@@ -252,12 +252,6 @@ pub struct FnSig {
     pub params: Vec<ParamSig>,
     /// Unconditional unit entries in `needs`, in written contract order.
     pub unit_needs: Vec<UnitNeed>,
-    /// Deed record entries in `needs`, with types in this signature's scope.
-    #[serde(default)]
-    pub record_needs: Vec<RecordEntry>,
-    /// Deed record outputs, with types in this signature's scope.
-    #[serde(default)]
-    pub record_gives: Vec<RecordEntry>,
     /// The permission entries of `needs`, then of `gives`, each with its
     /// position in its clause and its type in this signature's scope
     /// (`fn.contract`).
@@ -276,11 +270,6 @@ pub struct FnSig {
     /// where the result type is written
     pub ret_span: Option<Span>,
     pub logic: bool,
-    pub permission_step: bool,
-    /// A permission step only because it borrows a record holding a
-    /// permission. Elaboration reads a borrowed record as its snapshot,
-    /// which lends no permission, so it is a logic fn (`fn.erase`).
-    pub snapshot_step: bool,
     /// `#[attr(Erase)]`: the function's calls are removed from the
     /// compiled program (`fn.erase`, RFC 0080).
     #[serde(default)]
@@ -309,12 +298,6 @@ pub struct FnSig {
 }
 
 impl FnSig {
-    /// A permission step on the chapter 13 path: called as a step, with
-    /// its `needs` and `gives` (`fn.erase`). See [`FnSig::snapshot_step`].
-    pub fn step(&self) -> bool {
-        self.permission_step && !self.snapshot_step
-    }
-
     /// The non-proof entries in `gives`, with their slot in the
     /// instantiated contract. Entry.position includes preceding proofs.
     pub(crate) fn permission_outputs(&self) -> impl Iterator<Item = (usize, &RecordEntry)> {
@@ -579,41 +562,6 @@ impl Sigs {
     /// Whether the passes over every declaration have been through `file`.
     pub(crate) fn done(&self, file: FileId) -> bool {
         file.0 < self.done_files
-    }
-
-    /// An erased record whose nominal head can be used by type queries.
-    pub fn erased_permission_head(&self, resolved: &Resolved, id: ItemId) -> bool {
-        if !self.erased_permission_record(resolved, id) {
-            return false;
-        }
-        let item = resolved.world.item(id);
-        let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
-        decl.child(K::Params).is_none()
-    }
-
-    /// A logical record with a Core permission layout. Indexed records
-    /// additionally need their checked source index terms at each use.
-    pub fn erased_permission_record(&self, resolved: &Resolved, id: ItemId) -> bool {
-        let Some(adt) = self.adts.get(&id) else {
-            return false;
-        };
-        if !(adt.kind == AdtKind::Struct
-            && adt.logical
-            && adt.not_discard
-            && !adt.copy
-            && !adt.foreign
-            && adt.generics.iter().all(|p| p.kind == GenericKind::Type)
-            && adt.fields.iter().all(|f| f.logical)
-            && adt
-                .fields
-                .iter()
-                .any(|f| matches!(self.interner.global_kind(f.ty), Kind::Std(Std::Deed, _))))
-        {
-            return false;
-        }
-        let item = resolved.world.item(id);
-        let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
-        decl.child(K::WhereClause).is_none()
     }
 
     /// The current deed record schema binds only Charter models and witnesses.
@@ -2087,43 +2035,6 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
     }
 
-    fn alive_type(&mut self, item: ItemId, use_site: Node<'r>) -> Ty {
-        let declaration = self.reader.item(item);
-        let tree = self.reader.tree(declaration.file);
-        let Some(parameter) = tree
-            .node(declaration.node)
-            .child(K::Params)
-            .and_then(|p| p.child(K::Param))
-            .and_then(|p| p.child(K::PathType))
-            .and_then(last_segment)
-        else {
-            return self.unknown();
-        };
-        let Some(Def::Item(lifetime)) = self.reader.def(declaration.file, parameter.index()) else {
-            return self.unknown();
-        };
-        if !self.reader.std().is_lang(lifetime, "lifetime") {
-            return self.unknown();
-        }
-        let args: Vec<_> = use_site
-            .child(K::ValueArgs)
-            .into_iter()
-            .flat_map(|args| args.children())
-            .filter(|arg| !arg.is_token())
-            .collect();
-        let [key] = args.as_slice() else {
-            return self.error(Diagnostic::new(
-                codes::WRONG_COUNT,
-                "`Alive` takes exactly one lifetime key",
-                use_site.span(),
-                "one key is required",
-            ));
-        };
-        let key = self.index_argument(*key, lifetime);
-        let list = self.interner.mk_list(&[key]);
-        self.mk(Kind::Std(Std::Alive, list))
-    }
-
     pub(crate) fn path(&mut self, n: Node<'r>) -> Ty {
         let Some(last) = last_segment(n) else {
             return self.unknown();
@@ -2151,32 +2062,6 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 args.span(),
                 "remove these arguments",
             ));
-        }
-        if let Some(Def::Item(id)) = def
-            && self.reader.item(id).kind == ItemKind::Perm
-            && self.reader.std().is_lang(id, "alive")
-        {
-            return self.alive_type(id, n);
-        }
-        if let Some(Def::Item(id)) = def
-            && self.reader.item(id).kind == ItemKind::Perm
-            // std's language item `deed` or not, by its identity
-            && self.reader.unrecorded().world.is_lang(id, "deed")
-        {
-            let args = self.args(n);
-            if args.len() != 1
-                || n.child(K::ValueArgs)
-                    .is_none_or(|args| args.children().filter(|arg| !arg.is_token()).count() != 2)
-            {
-                return self.error(Diagnostic::new(
-                    codes::WRONG_COUNT,
-                    "`Deed` takes one charter type and two value indices",
-                    n.span(),
-                    "write `Deed<R>(asset, stake)`",
-                ));
-            }
-            let args = self.interner.mk_list(&args);
-            return self.mk(Kind::Std(Std::Deed, args));
         }
         if let Some(arguments) = n.child(K::ValueArgs) {
             let Some(Def::Item(id)) = def else {
@@ -3227,46 +3112,16 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
     }
-    // Classify after merging the signature shards. The logical record may
-    // be declared in a different file from the helper which borrows it.
-    let has_deed_record = |ty| {
-        matches!(sigs.interner.global_kind(ty), Kind::Adt(item, _)
-            if sigs.adts.get(&item).is_some_and(|adt| adt.logical && adt.fields.iter().any(|field|
-                matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Deed, _)))))
-    };
     let done = sigs.done_files;
     for f in sigs.fns.iter_mut().filter(|f| f.file.0 >= done) {
-        f.record_needs.retain(|need| has_deed_record(need.ty));
-        f.record_gives.retain(|given| has_deed_record(given.ty));
-        if !f.logic || f.permission_step {
+        if !f.logic {
             continue;
         }
-        let returns_record = match sigs.interner.global_kind(f.ret) {
-            Kind::Tuple(items) => sigs
-                .interner
-                .global_list(items)
-                .iter()
-                .copied()
-                .any(has_deed_record),
-            _ => has_deed_record(f.ret),
-        };
-        let takes = |by_value: bool| {
-            f.params
-                .iter()
-                .any(|p| (p.mode == Mode::Val) == by_value && has_deed_record(p.ty))
-        };
-        let step = returns_record
-            || !f.record_needs.is_empty()
-            || !f.record_gives.is_empty()
-            || takes(true);
-        let borrows = takes(false);
-        f.permission_step = step || borrows;
-        f.snapshot_step = borrows && !step;
         // A standalone logic definition is a closed kernel term. Unlike a
         // runtime body it has no Core scope to supply the dictionaries of
         // supertraits. Make simple inherited bounds explicit here, after
         // merging shards, so calls and definitions agree on the binders.
-        if !f.permission_step && f.owner.is_none() && f.trait_owner.is_none() {
+        if f.owner.is_none() && f.trait_owner.is_none() {
             let mut i = 0;
             while i < f.bounds.len() {
                 let b = &f.bounds[i];
@@ -4090,12 +3945,7 @@ fn merge(
                 for p in &mut f.params {
                     p.ty = mv(p.ty);
                 }
-                for entry in f
-                    .record_needs
-                    .iter_mut()
-                    .chain(&mut f.record_gives)
-                    .chain(&mut f.contract_tys)
-                {
+                for entry in &mut f.contract_tys {
                     entry.ty = mv(entry.ty);
                 }
                 f.ret = mv(f.ret);
@@ -4287,22 +4137,9 @@ fn index_impls_from(out: &mut Sigs, from: usize) {
     }
     for (i, imp) in out.impls.iter().enumerate().skip(from) {
         let head = out.interner.global_kind(imp.self_ty);
-        // Associated operations on the Deed family dispatch by the
-        // declaration; inference still checks the member's full signature.
-        let head = if matches!(head, Kind::Std(Std::Deed, _)) {
-            Kind::Std(Std::Deed, out.interner.mk_list(&[]))
-        } else {
-            head
-        };
         let primitive = matches!(
             head,
-            Kind::Int(_)
-                | Kind::Bool
-                | Kind::Char
-                | Kind::Float(_)
-                | Kind::Str
-                | Kind::Never
-                | Kind::Std(Std::Deed, _)
+            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Str | Kind::Never
         ) || matches!(head,Kind::Tuple(l) if out.interner.global_list(l).is_empty());
         if primitive || matches!(head, Kind::Adt(..)) {
             let implementation = ImplId(i as u32);
@@ -4583,24 +4420,6 @@ fn function(
     };
     let name = n.child(K::Ident);
     let logic = n.child(K::Logic).is_some();
-    let permission_step = logic
-        && [K::Needs, K::Gives]
-            .into_iter()
-            .filter_map(|clause| n.child(clause))
-            .flat_map(|clause| {
-                clause
-                    .children()
-                    .filter(|entry| entry.kind() == K::ContractItem)
-            })
-            .filter_map(|item| {
-                item.child(K::PathType)
-                    .or_else(|| item.child(K::RefType)?.child(K::PathType))
-            })
-            .filter_map(last_segment)
-            .any(|token| {
-                matches!(reader.def(file, token.index()), Some(Def::Item(id))
-                if reader.item(id).kind == ItemKind::Perm)
-            });
     let mut filled = Vec::new();
     let mut lower = Lower {
         heads: &sigs.short_heads,
@@ -4677,7 +4496,6 @@ fn function(
             }
         }
     }
-    let mut returns_named_deed = false;
     let (ret, ret_mode, ret_places, ret_span) = match n.child(K::Ret) {
         None => {
             let unit = lower.interner.mk_list(&[]);
@@ -4704,15 +4522,6 @@ fn function(
                     {
                         continue;
                     }
-                    let declaration = if tnode.kind() == K::PathType {
-                        last_segment(tnode).and_then(|name| reader.def(file, name.index()))
-                    } else {
-                        None
-                    };
-                    let deed = matches!(declaration, Some(Def::Item(id))
-                        if reader.item(id).kind == ItemKind::Perm
-                            && reader.unrecorded().world.is_lang(id, "deed"));
-                    returns_named_deed |= logic && deed;
                     let (m, inner) = mode_of(tnode);
                     modes.push(m);
                     tys.push(match inner {
@@ -4779,47 +4588,8 @@ fn function(
             },
         },
     };
-    let permission_step = permission_step
-        || logic
-            && (matches!(
-                lower.interner.global_kind(ret),
-                Kind::Std(Std::Alive | Std::Deed, _)
-            ) || returns_named_deed
-                || params.iter().any(|p| {
-                    matches!(
-                        lower.interner.global_kind(p.ty),
-                        Kind::Std(Std::Alive | Std::Deed, _)
-                    )
-                }));
     let bounds = lower.bounds(n);
     let equalities = std::mem::take(&mut lower.equalities);
-    let mut record_entries = |clause| {
-        contract_entries(n, clause)
-            .enumerate()
-            .filter_map(|(position, entry)| {
-                let annotation = entry
-                    .child(K::RefType)
-                    .or_else(|| entry.child(K::PathType))?;
-                let (mode, path) = mode_of(annotation);
-                let path = path?;
-                let name = last_segment(path)?;
-                let Def::Item(item) = reader.def(file, name.index())? else {
-                    return None;
-                };
-                if !matches!(reader.item(item).kind, ItemKind::Struct | ItemKind::Type) {
-                    return None;
-                }
-                Some(RecordEntry {
-                    position,
-                    node: entry.index(),
-                    mode,
-                    ty: lower.ty(path),
-                })
-            })
-            .collect()
-    };
-    let record_needs = record_entries(K::Needs);
-    let record_gives = record_entries(K::Gives);
     // every permission entry's type; what is wrong with one is reported
     // where it is checked, not here
     let contract_tys: Vec<_> = [K::Needs, K::Gives]
@@ -4881,16 +4651,12 @@ fn function(
         written_receiver,
         params,
         unit_needs,
-        record_needs,
-        record_gives,
         contract_tys,
         ret,
         ret_mode,
         ret_places,
         ret_span,
         logic,
-        permission_step,
-        snapshot_step: false,
         erase: proverb_resolve::erase_attr(n, text),
         owner,
         self_ty,

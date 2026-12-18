@@ -882,6 +882,55 @@ fn reflexivity(
         .then(|| apps(c::tree::c("Eq.refl", levels), [(*ty).clone(), (*x).clone()]))
 }
 
+/// Two values of a type with one value are equal (`perm.fungible`): the
+/// snapshot of a struct whose fields are all `()`, or such structs. The
+/// proof is reflexivity at the type's one value, which the kernel converts
+/// to each side by record and unit eta; it never converts two variables of
+/// the type to each other directly, as Lean's kernel does not.
+fn singleton(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    let ("Eq", levels, args) = spine(goal)? else {
+        return None;
+    };
+    let [ty, _, _] = args.as_slice() else {
+        return None;
+    };
+    let c::TmTree::ShapeTy { s } = ty else {
+        return None;
+    };
+    let value = only_value(s)?;
+    let eq = apps(
+        c::tree::c("Eq", levels),
+        [(*ty).clone(), value.clone(), value.clone()],
+    );
+    let refl = prop(st, &eq);
+    let a = prop(st, goal);
+    k.conv(st, l, &a, &refl)
+        .then(|| apps(c::tree::c("Eq.refl", levels), [(*ty).clone(), value]))
+}
+
+/// The one value of a shape whose every field is `()` or such a record.
+fn only_value(s: &c::ShapeTree) -> Option<c::TmTree> {
+    match s {
+        c::ShapeTree::Scalar { r#type } => match spine(r#type)? {
+            ("PUnit", levels, args) if args.is_empty() => Some(c::tree::c("PUnit.unit", levels)),
+            _ => None,
+        },
+        c::ShapeTree::Record { fields, .. } => Some(c::TmTree::Record {
+            s: s.clone(),
+            values: fields
+                .iter()
+                .map(|(_, f)| only_value(f))
+                .collect::<Option<_>>()?,
+        }),
+        c::ShapeTree::Enum { .. } => None,
+    }
+}
+
 /// The equation of an opening, `f(xs) = unfold!(f(xs))` for a fn with a
 /// measure: its theorem `f.unfold` at the call's arguments
 /// (`logic.fn.total`). The right side names the fn's functional.
@@ -2492,6 +2541,7 @@ pub(super) fn derive(
     let (head, _, args) = spine(goal)?;
     match (head, args.as_slice()) {
         ("Eq", _) => reflexivity(k, st, l, goal)
+            .or_else(|| singleton(k, st, l, goal))
             .or_else(|| opening(k, st, l, goal))
             .or_else(|| super::linear::prove(k, st, l, goal).ok()),
         ("False", []) => super::linear::prove(k, st, l, goal).ok(),

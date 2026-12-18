@@ -180,11 +180,6 @@ fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::Typ
             use crate::from_typed::{SourceError, SourceMessage};
             use typed_out::SourceProblem;
             let (code, message, help) = match why.problem {
-                Some(SourceProblem::PermissionStepAsTerm) => (
-                    crate::codes::CHARTER_STEP_TERM.0,
-                    SourceMessage::Plain("a permission step cannot be used as a logical term"),
-                    "Call the permission step as an action outside this proposition.",
-                ),
                 Some(SourceProblem::RuntimeCallInLogic) => (
                     crate::codes::RUNTIME_CALL_IN_LOGIC.0,
                     SourceMessage::Plain("logical code cannot call a runtime function"),
@@ -199,11 +194,6 @@ fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::Typ
                     proverb_types::codes::WRONG_COUNT.0,
                     SourceMessage::Plain("this record type requires logical indices"),
                     "Write the index arguments in parentheses after the record type.",
-                ),
-                Some(SourceProblem::UndeterminedLifetime) => (
-                    crate::codes::UNDETERMINED_NEED.0,
-                    SourceMessage::Plain("the call does not determine which lifetime to borrow"),
-                    "Write the lifetime as a generic argument to the call.",
                 ),
                 None => (
                     crate::codes::NOT_YET.0,

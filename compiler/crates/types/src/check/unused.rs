@@ -117,11 +117,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         matches!(
             self.kind(ty),
             Kind::Std(
-                crate::ty::Std::Alive
-                    | crate::ty::Std::Deed
-                    | crate::ty::Std::Abort
-                    | crate::ty::Std::Heap
-                    | crate::ty::Std::Globals,
+                crate::ty::Std::Abort | crate::ty::Std::Heap | crate::ty::Std::Globals,
                 _
             )
         )

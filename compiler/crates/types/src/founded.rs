@@ -1171,7 +1171,7 @@ impl Solver<'_> {
         }
         let goal = self.normal(store, goal);
         match store.kind(goal.receiver) {
-            Kind::Proof | Kind::Std(Std::Abort | Std::Globals | Std::Heap | Std::Deed, _) => true,
+            Kind::Proof | Kind::Std(Std::Abort | Std::Globals | Std::Heap, _) => true,
             Kind::Tuple(parts) => (0..store.len(parts)).all(|i| {
                 let receiver = store.at(parts, i);
                 self.requirement(
