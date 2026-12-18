@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub mod view;
+
 pub struct Unit(Program);
 fn symbol(p: &Program, id: usize) -> String {
     blake3::Hash::from(p.function_symbol(id))
@@ -47,6 +49,7 @@ pub struct UnitPlan {
     header: Program,
     relocations: Vec<(usize, usize)>,
     digest: OnceLock<[u8; 32]>,
+    uses_slots: bool,
 }
 
 // A function index is meaningful only inside one immutable verified
@@ -467,6 +470,7 @@ impl UnitPlan {
             header: cx.output,
             relocations,
             digest: OnceLock::new(),
+            uses_slots: request.uses_slots,
         })
     }
 
@@ -506,7 +510,7 @@ impl UnitPlan {
             .get_or_init(|| fingerprint(&self.header, self.statements()))
     }
 
-    /// One versioned record per instance. The signature table precedes a
+    /// Encode the v4 Postcard reference format. The signature table precedes a
     /// counted stream of instructions. Neither global IDs nor another
     /// function's body occur in the record.
     pub fn pack(&self) -> Result<Vec<u8>, String> {
@@ -520,8 +524,8 @@ impl UnitPlan {
         Ok(bytes)
     }
 
-    /// The native backend needs owned arenas. Decode just the requested
-    /// instance and bind every field to the qualified revision before use.
+    /// Decode a v4 Postcard record into an owned unit for callers that
+    /// need a complete program. Jitter opens indexed records with [Self::view].
     pub fn unpack(&self, bytes: &[u8]) -> Result<Unit, String> {
         let wire = bytes
             .strip_prefix(MAGIC)
@@ -1461,6 +1465,63 @@ mod tests {
                 unit.program().structs[0].fields[0].ty,
                 unit.program().functions[0].locals[0].ty
             );
+        }
+    }
+
+    #[test]
+    fn indexed_view_binds_every_byte_before_following_offsets() {
+        let (caller, leaf) = plans(false, 19);
+        let shifted = plans(true, 19).0;
+        let plan = caller.plan().unwrap();
+        let mut bytes = plan.pack_indexed().unwrap();
+        assert_eq!(bytes, shifted.plan().unwrap().pack_indexed().unwrap());
+        assert!(leaf.plan().unwrap().view(&bytes).is_err());
+        assert!(plan.view(&plan.pack().unwrap()).is_err());
+        let mut unaligned = vec![0];
+        unaligned.extend(&bytes);
+        let view = shifted.plan().unwrap().view(&unaligned[1..]).unwrap();
+        assert!(matches!(
+            view.statement(StmtId(0)),
+            view::Stmt::Assign(_, view::Value::Call(1, _))
+        ));
+        for i in 0..bytes.len() {
+            assert!(plan.view(&bytes[..i]).is_err());
+            bytes[i] ^= 0x80;
+            assert!(plan.view(&bytes).is_err(), "byte {i}");
+            bytes[i] ^= 0x80;
+        }
+        bytes.push(0);
+        assert!(plan.view(&bytes).is_err());
+    }
+
+    #[test]
+    fn indexed_lists_widen_without_an_alignment_requirement() {
+        // One large list forces a retry even though there are only two
+        // statements. The block repeats a shared empty block (legal IR).
+        for (size, width) in [(200, 1), (256, 2), (65000, 2), (65536, 4)] {
+            let (_, leaf) = plans(false, 19);
+            let mut p = (*leaf.source).clone();
+            let f = &mut p.functions[leaf.root];
+            let children = vec![StmtId(0); size];
+            f.statements = vec![
+                Stmt::Block(vec![]),
+                Stmt::Block(children),
+                Stmt::Return(Operand::U32(19)),
+                Stmt::Block(vec![StmtId(1), StmtId(2)]),
+            ];
+            f.body = Some(StmtId(3));
+            let program = VerifiedProgram::new(p, 1).unwrap();
+            let opts = Options::default();
+            let input = Prepared::for_roots(program.interface(), &opts, &[leaf.root]).unwrap();
+            let requests = UnitRequest::selected(&program, &input).unwrap();
+            let plan = requests[0].plan().unwrap();
+            let bytes = plan.pack_indexed().unwrap();
+            let unit = plan.view(&bytes).unwrap();
+            assert_eq!(bytes[5], width);
+            let view::Stmt::Block(ids) = unit.statement(StmtId(1)) else {
+                panic!()
+            };
+            assert!(ids.iter().eq(std::iter::repeat_n(StmtId(0), size)));
         }
     }
 
