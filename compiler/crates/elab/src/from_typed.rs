@@ -2177,7 +2177,7 @@ fn build_interface(
         let mut fields = Vec::new();
         for (m, p) in &tr.members {
             if let Some(&(md, f)) = inputs.contracts.get(d.path_of(*p)) {
-                let calls = restate::contract_calls(md, f, tr, d);
+                let calls = restate::contract_calls(&Types::new(env, md), f, tr, d);
                 if calls.iter().any(Option::is_some) {
                     iface.contract_calls.insert(m.clone(), calls);
                 }
@@ -4476,7 +4476,7 @@ impl Types<'_> {
         // A proof parameter is a `needs` entry of Core's signature, before
         // the declared ones: proofs are erased (`types.proof`).
         let (proofs, runtime) = proof_params(self.d, f);
-        let params = runtime
+        let mut params = runtime
             .iter()
             .map(|p| {
                 Ok((
@@ -4486,6 +4486,18 @@ impl Types<'_> {
             })
             .collect::<R<Vec<_>>>()?;
         let mut modeled: Vec<t::LocalId> = runtime.iter().map(|p| p.local).collect();
+        // a value entry of `needs` is an ordinary parameter after the
+        // written ones (`fn.contract.entries`)
+        for q in f.needs.iter().filter(|q| self.value_entry(q.ty)) {
+            if q.after.is_some() {
+                return unsupported(node, "a value given back at another type");
+            }
+            params.push((
+                names[q.local.0 as usize].clone(),
+                (mode(q.mode), self.ty(st, node, q.ty)?),
+            ));
+            modeled.push(q.local);
+        }
         let result = match f.result {
             Some(l) => {
                 modeled.push(l);
@@ -4507,7 +4519,7 @@ impl Types<'_> {
             ));
         }
         // Each entry may mention the parameters; `gives` also the result.
-        let params_only = &modeled[..runtime.len()];
+        let params_only = &modeled[..params.len()];
         let mut needs = vec![];
         let mut held = vec![];
         let mut sig_holes = vec![];
@@ -4527,7 +4539,7 @@ impl Types<'_> {
                 after: None,
             });
         }
-        for q in &f.needs {
+        for q in f.needs.iter().filter(|q| !self.value_entry(q.ty)) {
             if q.after.is_some() {
                 return unsupported(node, "a permission given back at another type");
             }
@@ -5412,9 +5424,10 @@ struct PermissionRequest<'a> {
 
 impl Types<'_> {
     fn permission_inputs(&self, f: &t::FnDecl, sig: &c::FnSig) -> Vec<PermissionInput> {
-        f.needs
-            .iter()
-            .zip(&sig.needs[sig.needs.len() - f.needs.len()..])
+        let entries = self.contract_needs(f);
+        entries
+            .into_iter()
+            .zip(&sig.needs[sig.needs.len() - self.contract_needs(f).len()..])
             .filter(|(q, _)| !matches!(self.d.ty(q.ty), t::Ty::Proof(_)))
             .map(|(q, n)| PermissionInput {
                 name: n.name.clone(),
@@ -5591,6 +5604,23 @@ impl Types<'_> {
                 message: SourceMessage::Plain("the permission does not match its binding"),
                 help: "Check the permission type and its indices against the value being bound."
                     .into(),
+            }),
+        }
+    }
+
+    /// No local in scope gives a value entry of a call's `needs`
+    /// (`fn.contract.entries`).
+    fn missing_entry(&self, node: t::NodeId) -> Unsupported {
+        Unsupported {
+            node,
+            construct: "a missing entry".into(),
+            internal: false,
+            file: None,
+            diagnostic: Some(SourceError {
+                file: self.d.file,
+                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                message: SourceMessage::Plain("no local in scope has the type this call needs"),
+                help: "Pass the value with `# (..)`, or add it to this function's `needs`.".into(),
             }),
         }
     }
@@ -6713,7 +6743,8 @@ impl<'a> Body<'a> {
                 t: self.logic_id(a)?,
             });
         }
-        let args = self.args(&args)?;
+        let mut args = self.args(&args)?;
+        args.extend(self.value_args(e.node, needs)?);
         largs.extend(self.entries(e.node, needs, &contract.needs)?);
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
         let binds = (0..gives.immediate).map(|_| self.fresh("given")).collect();
@@ -10543,6 +10574,57 @@ impl<'a> Body<'a> {
     /// The logical arguments of a call, one per entry of the callee's
     /// `needs`: a written proof is its term; a permission is the caller's
     /// own entry of that exact type (`fn.contract.find`).
+    /// The arguments a call passes for the value entries of its callee's
+    /// `needs`, after the written ones (`fn.contract.entries`): the local
+    /// written with `#`, or else the latest local in scope of the entry's
+    /// type. Never a field of one.
+    fn value_args(&mut self, node: t::NodeId, needs: &[t::Entry]) -> R<Vec<c::Arg>> {
+        let mut out = vec![];
+        for q in needs {
+            let t::Entry::Perm { ty, mode: m, explicit } = q else {
+                continue;
+            };
+            if !self.tys.value_entry(*ty) {
+                continue;
+            }
+            let local = match explicit {
+                Some(x) => Some(*x),
+                None => self.find_entry(*ty),
+            };
+            let Some(local) = local else {
+                return Err(self.tys.missing_entry(node));
+            };
+            let p = c::Place::Loc {
+                x: self.local(local),
+            };
+            out.push(match m {
+                t::Mode::Val => {
+                    self.moved(node, &p)?;
+                    c::Arg::Val {
+                        o: c::Operand::Move { p },
+                    }
+                }
+                t::Mode::Shr => c::Arg::Shr { p },
+                t::Mode::Mut => {
+                    self.wrote(self.local(local));
+                    c::Arg::Mut { p }
+                }
+            });
+        }
+        Ok(out)
+    }
+
+    /// The latest local in scope, not moved out, of exactly the type `ty`.
+    fn find_entry(&self, ty: t::TyId) -> Option<t::LocalId> {
+        self.locals.iter().enumerate().rev().find_map(|(i, l)| {
+            let x = &self.names[i];
+            (self.seg.flow.scope.contains(x)
+                && self.seg.flow.whole.contains(x)
+                && self.tys.same_ty(l.ty, ty))
+            .then_some(t::LocalId(i as u32))
+        })
+    }
+
     fn entries(
         &mut self,
         node: t::NodeId,
@@ -10551,6 +10633,11 @@ impl<'a> Body<'a> {
     ) -> R<Vec<c::LArg>> {
         let mut out = vec![None; needs.len()];
         for (slot, q) in ordered_entries(needs) {
+            if let t::Entry::Perm { ty, .. } = q
+                && self.tys.value_entry(*ty)
+            {
+                continue;
+            }
             out[slot] = Some(match q {
                 t::Entry::Given(p) => c::LArg::Term {
                     t: self.logic_id(p)?,
@@ -10626,10 +10713,7 @@ impl<'a> Body<'a> {
                 }
             });
         }
-        Ok(out
-            .into_iter()
-            .map(|a| a.expect("each contract slot visited"))
-            .collect())
+        Ok(out.into_iter().flatten().collect())
     }
 
     /// A proof as a fact of the rest of the block: `prove!(P)` alone is a
@@ -11039,6 +11123,8 @@ impl<'a> Body<'a> {
                     }
                     Ok(())
                 })?;
+                let mut args = args;
+                args.extend(self.value_args(e.node, needs)?);
                 largs.extend(self.entries(e.node, needs, &contract.needs)?);
                 let counts = self.tys.gives_count(&target);
                 // the logical results come first: the locals a pattern
