@@ -536,6 +536,15 @@ The first counts all selected bodies. The latter two count only functions
 requested for execution. After the cold sample, only the changed leaf
 should need a fresh qualification and native plan in this workload.
 
+To stress implicit operand types during cold selection, give each
+skipped function a callback address and an i16 literal. Reserve two
+more functions for the callback and its helper. The harness checks that
+at least the skipped functions and their three helpers stay unresolved.
+
+```sh
+python3 perf/session.py /path/to/proverb --functions 1030 --untaken 1024 --callbacks --samples 10 --fresh
+```
+
 To measure a warm session where most exports miss, use
 `--edit-many --functions 1000`. This changes the literal in the leaf
 and 997 uncalled functions. The caller and test stay unchanged. Compare

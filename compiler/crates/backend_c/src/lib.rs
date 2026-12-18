@@ -1005,11 +1005,11 @@ fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
     let mut named = vec![false; p.types.len()];
     for f in &p.functions {
         for s in &f.statements {
-            for o in s.operands() {
+            s.for_each_operand(|o| {
                 if let Operand::SizeOf(t) | Operand::AlignOf(t) = *o {
                     named[t.0] = true;
                 }
-            }
+            });
         }
     }
     if !named.contains(&true) {

@@ -126,7 +126,13 @@ def edits(args):
         return "".join(f"fn unused_{i}() -> u32 {{ {before}{i if literal is None else literal}u32{after} }}\n"
                        for i in range(extras))
 
-    prefix = "" if args.edit_many else fillers()
+    if args.callbacks:
+        prefix = ("fn mask(x:i16) -> i16 { x | 1i16 }\n"
+                  "fn apply(f:fn(i16)->i16, x:i16) -> i16 { f(x) }\n")
+        prefix += "".join(f"fn unused_{i}() -> i16 {{ apply(mask, {i % 32768}i16) }}\n"
+                          for i in range(extras - 2))
+    else:
+        prefix = "" if args.edit_many else fillers()
     if args.edit_static:
         for i in range(args.samples + 1):
             value = 10000 + i
@@ -183,6 +189,12 @@ def measure(args, root, jitter, compiler, sysroot=None):
             row = request(process, 1 if args.fresh else i+1, start, value, jitter)
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
+            if args.callbacks:
+                row["callbacks"] = True
+                if jitter:
+                    unit = next(s for s in row["stages"] if s["stage"] == "jitter-unit")
+                    if unit["eligible"] - unit["resolved"] < args.untaken + 3:
+                        raise RuntimeError(f"untaken callbacks unexpectedly demanded: {unit}")
             if args.verify_incremental:
                 row["verify_incremental"] = True
             if args.edit_mixed:
@@ -283,6 +295,8 @@ def main():
                           help="edit the argument passed to a separate function")
     workload.add_argument("--untaken", type=int, default=0,
                           help="call this many functions behind an untaken branch")
+    parser.add_argument("--callbacks", action="store_true",
+                        help="give --untaken bodies a callback address and a signed literal")
     parser.add_argument("--call-depth", type=int, default=0,
                         help="nest calls in each unchanged function with --edit-caller")
     parser.add_argument("--verify-incremental", action="store_true",
@@ -306,6 +320,8 @@ def main():
         parser.error("--call-depth requires --edit-caller and a nonnegative depth")
     if args.untaken < 0 or (args.untaken and args.untaken + 4 > args.functions):
         parser.error("the untaken calls plus four functions must fit in --functions")
+    if args.callbacks and (not args.untaken or args.untaken + 6 > args.functions):
+        parser.error("--callbacks needs --untaken and room for two extra helpers")
     for jitter in [False, True]:
         with tempfile.TemporaryDirectory() as directory:
             compare(args, Path(directory), jitter)

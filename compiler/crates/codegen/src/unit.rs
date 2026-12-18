@@ -66,7 +66,7 @@ pub(super) struct Plans {
     current: Mutex<HashMap<usize, Slot>>,
     // Selected bodies may never be demanded. Their qualification contains
     // neither a plan nor references into the previous arena.
-    qualified: Mutex<HashMap<usize, Arc<Qualification>>>,
+    qualified: Mutex<HashMap<usize, Qualification>>,
     prior: HashMap<usize, Arc<Recipe>>,
     directory: Mutex<Option<Directory>>,
 }
@@ -170,16 +170,17 @@ impl Plans {
 pub struct UnitRequest {
     source: Arc<Program>,
     root: usize,
-    qualification: Arc<Qualification>,
+    qualification: Qualification,
     reused_qualification: bool,
     plans: Arc<Plans>,
     local: OnceLock<Resolution>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Qualification {
     // Integer literals and function addresses can require types absent
     // from all locals and signatures, e.g. an immediate indirect call.
-    literal_types: Box<[Type]>,
+    has_implicit_types: bool,
     uses_slots: bool,
 }
 
@@ -291,10 +292,10 @@ fn qualify(
     verified: &VerifiedProgram,
     root: usize,
     layouts: &mut native_layout::SelectedLayouts,
-) -> Option<(Arc<Qualification>, bool)> {
+) -> Option<(Qualification, bool)> {
     let p = &verified.program;
     let table = &verified.plans.qualified;
-    let old = table.lock().expect("qualifications").get(&root).cloned();
+    let old = table.lock().expect("qualifications").get(&root).copied();
     let reused_qualification = old.is_some();
     let qualification = match old {
         Some(q) => q,
@@ -306,15 +307,8 @@ fn qualify(
             for ty in std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty)) {
                 eligible_type(ty, p, layouts)?;
             }
-            let (literal_types, uses_slots) = eligible_body(root, p, layouts)?;
-            let q = Arc::new(Qualification {
-                literal_types,
-                uses_slots,
-            });
-            table
-                .lock()
-                .expect("qualifications")
-                .insert(root, q.clone());
+            let q = eligible_body(root, p, layouts)?;
+            table.lock().expect("qualifications").insert(root, q);
             q
         }
     };
@@ -335,7 +329,7 @@ struct Directory {
 impl Directory {
     // Several patches can land before the next image is requested.
     // Remove the old contribution only on the first invalidation.
-    fn invalidate(&mut self, id: usize, qualified: &HashMap<usize, Arc<Qualification>>) {
+    fn invalidate(&mut self, id: usize, qualified: &HashMap<usize, Qualification>) {
         if self
             .selection
             .selected
@@ -452,8 +446,7 @@ impl UnitCatalog {
             .plans
             .qualified
             .lock()
-            .expect("qualifications")[&root]
-            .clone();
+            .expect("qualifications")[&root];
         Some(UnitRequest::new(
             &self.verified,
             root,
@@ -501,7 +494,7 @@ impl UnitRequest {
     fn new(
         verified: &VerifiedProgram,
         root: usize,
-        qualification: Arc<Qualification>,
+        qualification: Qualification,
         reused_qualification: bool,
     ) -> Self {
         Self {
@@ -635,47 +628,20 @@ fn eligible_body(
     root: usize,
     p: &Program,
     layouts: &mut native_layout::SelectedLayouts,
-) -> Option<(Box<[Type]>, bool)> {
+) -> Option<Qualification> {
     let mut uses_slots = false;
-    let mut literals = Vec::new();
-    // The selected image
-    // has no foreign calls and its entry exchanges only a scalar report.
-    let mut operand = |o: &Operand| match o {
-        Operand::SizeOf(t) | Operand::AlignOf(t) => {
-            eligible_type(*t, p, layouts)?;
-            let word = p.usize_type();
-            if !literals.contains(&word) {
-                literals.push(word);
-            }
-            Some(())
+    let mut has_implicit_types = false;
+    // All eligibility decisions precede launch, even for untaken calls.
+    // Materializing a callback signature or a literal type can wait.
+    let mut operand = |o: &Operand| {
+        match o {
+            Operand::SizeOf(t) | Operand::AlignOf(t) => eligible_type(*t, p, layouts)?,
+            Operand::Function(id) => p.functions[*id].linkage.is_internal().then_some(())?,
+            Operand::Read(_) => {}
+            _ => literal(o).then_some(())?,
         }
-        Operand::Read(_) => Some(()),
-        Operand::Function(id) => {
-            let target = &p.functions[*id];
-            // Addressed functions are in the selected closure. Their
-            // arguments and result pass the same checks as direct calls.
-            if !target.linkage.is_internal() {
-                return None;
-            }
-            let ty = target.pointer_type();
-            if !literals.contains(&ty) {
-                literals.push(ty);
-            }
-            Some(())
-        }
-        Operand::Integer { bits, signed, .. } if literal(o) => {
-            if *bits != 32 || *signed {
-                let t = Type::Integer {
-                    bits: *bits,
-                    signed: *signed,
-                };
-                if !literals.contains(&t) {
-                    literals.push(t);
-                }
-            }
-            Some(())
-        }
-        _ => literal(o).then_some(()),
+        has_implicit_types |= implicit(o).is_some();
+        Some(())
     };
     let source = &p.functions[root];
     for stmt in &source.statements {
@@ -752,7 +718,34 @@ fn eligible_body(
             | Stmt::Unreachable => {}
         }
     }
-    Some((literals.into_boxed_slice(), uses_slots))
+    Some(Qualification {
+        has_implicit_types,
+        uses_slots,
+    })
+}
+
+// Only these operands can need a type absent from the unit's builtins,
+// locals and signatures. Keep qualification and localization in sync.
+enum Implicit {
+    Word,
+    Callback(usize),
+    Integer(u32, bool),
+}
+
+fn implicit(o: &Operand) -> Option<Implicit> {
+    match *o {
+        Operand::SizeOf(_) | Operand::AlignOf(_) => Some(Implicit::Word),
+        Operand::Function(id) => Some(Implicit::Callback(id)),
+        Operand::Integer { bits, signed, .. } if bits != 32 || signed => {
+            Some(Implicit::Integer(bits, signed))
+        }
+        Operand::Read(_)
+        | Operand::Integer { .. }
+        | Operand::U32(_)
+        | Operand::Char(_)
+        | Operand::Bool(_)
+        | Operand::Unit => None,
+    }
 }
 
 impl UnitPlan {
@@ -781,8 +774,25 @@ impl UnitPlan {
             statics: HashMap::new(),
         };
         cx.relocate_symbol(root, 0);
-        for t in &request.qualification.literal_types {
-            cx.intern_literal(t)?;
+        if request.qualification.has_implicit_types {
+            // Preserve first occurrence order before signature relocation.
+            let mut types = Vec::new();
+            for stmt in &source.statements {
+                stmt.for_each_operand(|o| {
+                    let ty = match implicit(o) {
+                        Some(Implicit::Callback(id)) => p.functions[id].pointer_type(),
+                        Some(Implicit::Word) => p.usize_type(),
+                        Some(Implicit::Integer(bits, signed)) => Type::Integer { bits, signed },
+                        None => return,
+                    };
+                    if !types.contains(&ty) {
+                        types.push(ty);
+                    }
+                });
+            }
+            for ty in &types {
+                cx.intern_literal(ty)?;
+            }
         }
         cx.signature(&mut f)?;
         let mut relocations = Vec::new();
@@ -1264,7 +1274,7 @@ mod tests {
         let next = caller.plans.clone().after_patch(&patch, &caller.source);
         let saved = next.qualified.lock().unwrap();
         assert_eq!(saved.len(), 1);
-        assert!(Arc::ptr_eq(&saved[&caller.root], &caller.qualification));
+        assert_eq!(saved[&caller.root], caller.qualification);
         assert!(next.prior.is_empty());
         assert!(next.current.lock().unwrap().is_empty());
         assert_eq!(caller.plans.qualified.lock().unwrap().len(), 2);
@@ -1317,7 +1327,7 @@ mod tests {
         let right = select(&program.clone());
         assert!(!left.reused_qualification());
         assert!(right.reused_qualification());
-        assert!(Arc::ptr_eq(&left.qualification, &right.qualification));
+        assert_eq!(left.qualification, right.qualification);
         assert!(program.plans.current.lock().unwrap().is_empty());
         let barrier = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {
@@ -1887,6 +1897,59 @@ mod tests {
         let mut requests = UnitRequest::selected(&program, &input).unwrap();
         assert_eq!(requests.len(), 2);
         requests.pop().unwrap()
+    }
+
+    #[test]
+    fn implicit_types_are_local_to_the_first_requested_body() {
+        let caller = indirect(false, 0);
+        let mut p = (*caller.source).clone();
+        let int = Type::Integer {
+            bits: 16,
+            signed: true,
+        };
+        p.types.push(int.clone());
+        let f = &mut p.functions[caller.root];
+        f.locals.push(Local {
+            name: "flag".into(),
+            ty: TypeId(1),
+        });
+        let literal = Operand::Integer {
+            bits: 16,
+            signed: true,
+            value: IntegerValue::Signed(-1),
+        };
+        f.statements.insert(
+            1,
+            Stmt::Assign(
+                Place::local(LocalId(1)),
+                Value::Prim(Op::Lt, Overflow::Checked, literal.clone(), literal),
+            ),
+        );
+        f.statements[3] = Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]);
+        f.body = Some(StmtId(3));
+
+        let verified = VerifiedProgram::new(p, 1).unwrap();
+        let opts = Options::default();
+        let input = Prepared::for_roots(verified.interface(), &opts, &[caller.root]).unwrap();
+        let catalog = UnitCatalog::select(&verified, &input, |_, _| Some(())).unwrap();
+        assert_eq!(catalog.qualification_counts(), (0, 2));
+        assert!(verified.plans.current.lock().unwrap().is_empty());
+        let request = catalog.request(&caller.symbol()).unwrap();
+        assert!(request.qualification.has_implicit_types);
+        assert!(!request.is_materialized());
+        let plan = request.plan().unwrap();
+        let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
+        unit.verify(1).unwrap();
+        // Address before integer in instruction order. No signature or
+        // local mentions either implicit type. Repeated literals share it.
+        assert_eq!(
+            &unit.program().types[4..],
+            &[Type::FnPtr(vec![], TypeId(2)), int]
+        );
+        assert_eq!(verified.plans.current.lock().unwrap().len(), 1);
+        let leaf = catalog.request(&symbol(&caller.source, 0)).unwrap();
+        assert!(!leaf.qualification.has_implicit_types);
+        assert!(!leaf.is_materialized());
     }
 
     #[test]

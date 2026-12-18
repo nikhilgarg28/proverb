@@ -89,8 +89,11 @@ old arena and index. In-flight localization never blocks publication.
 Every new selection checks its own closure, data, bindings and entry ABI.
 The revision also remembers successful instruction and type checks for
 each selected body, including bodies that never ran. Under the same
-verified patch conditions it retains literal types and slot-stack usage
-for unchanged bodies. A changed body must qualify again before launch.
+verified patch conditions it retains two flags for unchanged bodies.
+One records slot-stack usage. The other indicates whether operands can
+introduce types. Only in the latter case does first localization walk
+operands again to collect callback signatures, machine words and integer
+types in first-use order. A changed body must qualify again before launch.
 A changed import discards both tables. The driver reports this separately
 as `jitter-qualification`. A hit here does not create a plan or emit code.
 
