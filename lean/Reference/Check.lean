@@ -92,6 +92,10 @@ structure BSt where
   /-- integer literals of logical code, `Nat`s unless fixed (`Int`s if
   negative) -/
   logicLiterals : Array (Ty × Bool) := #[]
+  /-- each `_` that nothing expected to be a proof where it was checked,
+  with its type: reported when the function is done unless inference made
+  it a proof (`types.tuple.dependent`) -/
+  openHoles : Array (Nat × Ty) := #[]
   /-- the string and float literals of patterns, each by its spelling -/
   patternLiterals : Array String := #[]
   /-- the type each `let` link takes apart, by the link's node -/
@@ -1977,19 +1981,18 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     expect n .prop exp
     return .prop
   | "Hole" =>
-    match exp with
-    | some t => match ← shallow t with
-      -- a hole where a proof is expected: the proof is found later
-      | .proof => return .proof
-      -- a hole where inference has not yet fixed what is expected, as a
-      -- tuple's proof component in `Some((0, _))`: it is what is expected,
-      -- a proof once that is known (`types.tuple.dependent`)
-      | .var _ => return t
-      | _ => return .unknown
-    -- a hole nothing yet says the type of, as a component of a tuple whose
-    -- type inference has not reached: what it is unifies later, and
-    -- elaboration rejects it unless that is a proof
-    | none => fresh
+    -- a hole where a proof is expected: the proof is found later
+    if let some t := exp then
+      if (← shallow t) == .proof then return .proof
+    -- any other hole: what is expected, or a type inference may fix later,
+    -- as a tuple's proof component in `Some((0, _))`. Nothing is inferred
+    -- at a join, so a hole that inference does not make a proof is
+    -- reported when the function is done (`types.tuple.dependent`)
+    let t ← match exp with
+      | some t => pure t
+      | none => fresh
+    modify fun st => { st with openHoles := st.openHoles.push (n, t) }
+    return t
   -- `unfold!(f(args))`: a logical term of `f`'s result type, one layer
   -- of `f`'s body at `args` (`logic.unfold.application`)
   | "UnfoldExpr" =>
@@ -4831,6 +4834,16 @@ def relationEvidence (w : World) (tb : Founded.Tables) (caller callee : FnSig)
   let inherited := Founded.assume w tb caller [owner] assumed
   return some (inherited.contains (Founded.normalApp w caller goal))
 
+/-- Whether a type holds `error` anywhere. -/
+partial def holeTypeHasError : Ty → Bool
+  | .error => true
+  | .tuple ts | .adt _ ts | .trait _ ts | .hidden ts _ | .assoc _ _ ts => ts.any holeTypeHasError
+  | .array t _ | .slice t | .hiddenValue t | .ptr t | .snap t | .lent t _ => holeTypeHasError t
+  | .arrow a b | .equal a b => holeTypeHasError a || holeTypeHasError b
+  | .fnPtr ps r _ => ps.any holeTypeHasError || holeTypeHasError r
+  | .any bs body => bs.any holeTypeHasError || holeTypeHasError body
+  | _ => false
+
 /-- What checking a body does once the body is walked: defaults, numbers
 nothing fixed, comparisons, literals and call requirements. -/
 def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : B Unit := do
@@ -4873,6 +4886,19 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       | .int => bind i (.int "i32")
       | .float => bind i (.float 64)
       | .any => pure ()
+  -- `_` stands for a proof, or for the proposition expected, as in
+  -- `assume!(_)` (`logic.hole`); where nothing says that a proof is
+  -- expected, it stands for nothing (`types.tuple.dependent`)
+  for (n, t) in (← get).openHoles do
+    let t ← zonk t
+    -- a type in error is reported already; one type checking does not
+    -- compute is checked where the proof is found
+    if holeTypeHasError t || t == .unknown then continue
+    match t with
+    | .proof | .prop => pure ()
+    | .var _ => report "P0270" n
+    -- a value of another type (`logic.hole`)
+    | _ => report "P0200" n
   let exprs ← (← get).exprs.mapM fun (n, t) => do return (n, ← resolvedType t)
   let mut locals : Std.HashMap Nat Local := {}
   for (d, l) in (← get).locals.toList do
@@ -5168,7 +5194,7 @@ def checkStruct (w : World) (tb : Founded.Tables) (a : Adt) : Option (Except Str
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0270", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
