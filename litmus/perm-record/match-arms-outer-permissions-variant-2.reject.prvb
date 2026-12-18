@@ -7,7 +7,7 @@
         enum Choice { Early, Continue(u32), Other }
         #[attr(Erase)] fn relay<k: Lifetime>(own: Alive<k>) -> Alive<k> { own }
         #[attr(Erase)] fn inspect<k: Lifetime>(own: &Alive<k>) {}
-        fn consume<k: Lifetime>(own: Alive<k>) -> bool { abort!() } //~ error[P0224]: no permission of type Abort is in scope for this call
+        fn consume<k: Lifetime>(own: Alive<k>) -> bool { abort!() } //~ error[P0224]: no local of type `Abort` is in scope for this call
 
         fn by_tag<k: Lifetime>(choice: Choice) -> u32 needs(own: Alive<k>) gives(Alive<k>) {
             match choice {

@@ -3687,7 +3687,12 @@ impl Types<'_> {
     /// A value of `ty` is a logical value, its own snapshot and model, also
     /// where run-time code holds it (`types.logical.snapshot`).
     fn logical_value(&self, ty: t::TyId) -> bool {
-        matches!(self.d.ty(ty), t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop)
+        match self.d.ty(ty) {
+            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop => true,
+            // a value of a parameter bound `Logical` (`C: Charter`)
+            t::Ty::Param(_) => self.env.logical(self.d, ty),
+            _ => false,
+        }
     }
 
     /// The place `e` is a field path from a binder of the logic, whose
@@ -3721,7 +3726,7 @@ impl Types<'_> {
             // model; a run-time one's model is its model function at the
             // snapshot, which instantiating `a` at `u32` makes the
             // snapshot's `Nat` (`logic.model`, `core.check.trait`)
-            t::Ty::Param(a) if self.logic_generic(a) => at,
+            t::Ty::Param(a) if self.logic_generic(a) || self.env.logical(self.d, ty) => at,
             t::Ty::Param(a) => t_::app(
                 c::TmTree::Var {
                     x: k::model_fn_name(a),

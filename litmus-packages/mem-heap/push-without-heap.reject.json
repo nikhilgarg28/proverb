@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "no permission of type Heap"
+    "contains": "no local of type `Heap`"
   }
 }

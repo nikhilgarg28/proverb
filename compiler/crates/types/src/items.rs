@@ -2834,6 +2834,14 @@ fn written_runtime_type(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool 
     }
 }
 
+/// Whether a type is a parameter bound `Logical`, written or through a
+/// supertrait (`C: Charter`): it stands for a logical type
+/// (`types.logical`), so a field of the type is a logical field, as a
+/// function's parameter of the type is a logical parameter.
+fn logical_param(kind: Kind, generics: &[Generic]) -> bool {
+    matches!(kind, Kind::Param(i) if generics.get(i as usize).is_some_and(|g| g.logical))
+}
+
 /// Whether a type node is logical: a proof, or a name of a logical type.
 pub(crate) fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
     match n.kind() {
@@ -3459,10 +3467,12 @@ fn collect_file(
                         ) else {
                             continue;
                         };
-                        let logical = logical_type_node(lower.reader, file, tnode);
+                        let ty = lower.ty(tnode);
+                        let logical = logical_type_node(lower.reader, file, tnode)
+                            || logical_param(lower.interner.kind(ty), &generics);
                         fields.push(FieldSig {
                             name: name.text(text).to_string(),
-                            ty: lower.ty(tnode),
+                            ty,
                             vis: reader
                                 .unrecorded()
                                 .world
@@ -3487,10 +3497,12 @@ fn collect_file(
                         let Some(tnode) = f.children().find(|x| is_type_node(x.kind())) else {
                             continue;
                         };
-                        let logical = logical_type_node(lower.reader, file, tnode);
+                        let ty = lower.ty(tnode);
+                        let logical = logical_type_node(lower.reader, file, tnode)
+                            || logical_param(lower.interner.kind(ty), &generics);
                         fields.push(FieldSig {
                             name: i.to_string(),
-                            ty: lower.ty(tnode),
+                            ty,
                             vis: reader.resolved().world.visibility_of(file, f).min(item.vis),
                             span: f.span(),
                             logical,

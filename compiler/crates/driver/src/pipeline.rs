@@ -102,6 +102,9 @@ pub struct Chapter13Source {
     pub main: Option<String>,
     /// The name of std's `start`, which grants the roots to an entry.
     pub start: Option<String>,
+    /// The root package's own `main`, which `main` above calls when the
+    /// host calls a host entry: the function the roots are granted to.
+    pub granted: Option<String>,
 }
 pub struct Loaded {
     pub core: Chapter13,
@@ -289,6 +292,23 @@ fn source_entry(
             })
         })
     };
+    // `fn.entry.roots`: each root by value, at most once
+    let error = error.or_else(|| {
+        let entries: Vec<_> = f
+            .needs
+            .iter()
+            .filter_map(|slot| Some((slot.span, f.contract_tys.get(slot.permission?)?)))
+            .collect();
+        entries.iter().enumerate().find_map(|(i, (span, entry))| {
+            if entry.mode != proverb_types::items::Mode::Val {
+                Some((*span, "an entry takes its roots by value"))
+            } else if entries[..i].iter().any(|(_, e)| e.ty == entry.ty) {
+                Some((*span, "an entry may list each root once"))
+            } else {
+                None
+            }
+        })
+    });
     if let Some((span, message)) = error {
         let d = Diagnostic::new(Code(902),message,span,"the host calls this function without arguments or logical obligations")
             .help("Use an ordinary main returning unit or u32 and establish required facts inside its checked body.");
@@ -904,10 +924,11 @@ pub fn load_in(
     })?;
     // When `main` takes roots, the host calls an entry that has `start`
     // grant them (RFC 0080 D7)
+    let granted = main.clone();
     let main = match (&main, &start) {
         (Some(m), Some(s)) => {
             match proverb_elab::entry::host_entry(&program, m, s).map_err(|roots| {
-                Failure::new(904, roots.message("`main`"), crate::testing::ROOTS_HELP)
+                Failure::new(902, roots.message("an entry"), crate::testing::ROOTS_HELP)
             })? {
                 Some((sig, body)) => {
                     let entry = proverb_elab::entry::HOST_ENTRY.to_string();
@@ -972,6 +993,7 @@ pub fn load_in(
                 library_kernel: library.and_then(|l| l.kernel.clone()),
                 origins,
                 main,
+                granted,
                 start,
             },
         },

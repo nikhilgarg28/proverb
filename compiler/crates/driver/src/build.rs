@@ -412,11 +412,18 @@ fn chapter13_report(
     let signature = |sig: &proverb_core::chapter13::FnSig| {
         serde_json::to_string(sig).expect("a checked signature serializes in its store")
     };
+    // the roots std's `start` grants to the entry, which takes them as
+    // ordinary parameters (`fn.entry.roots`): the host entry calls the
+    // package's own `main` with them
+    let entry = match entry {
+        Some(proverb_elab::entry::HOST_ENTRY) => source.granted.as_deref(),
+        e => e,
+    };
     let mut assumptions = Vec::new();
     let mut grants = Vec::new();
     for (name, sig) in &program.fns {
         if Some(name.as_str()) == entry {
-            grants.extend(sig.needs.iter().map(|n| json!(n.ty)));
+            grants.extend(sig.params.iter().map(|(_, (_, ty))| json!(ty)));
         }
         if !defined.contains(name.as_str()) {
             let kind = if sig.intrinsic.is_some() {
