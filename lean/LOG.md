@@ -297,8 +297,12 @@ and four random programs divided by zero after being accepted.
 
 ```
 cd lean
-lake build litmus && ./.lake/build/bin/litmus
+lake build && python3 run-tests.py
 ```
+
+The old core's litmus runner and random programs (`Main.lean`, `Fuzz.lean`)
+were deleted with the pre-chapter-13 Core (M1-222); the entries below are
+its history.
 
 Lean 4.36.0, with no dependencies.
 

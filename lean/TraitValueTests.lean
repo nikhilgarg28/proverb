@@ -6,7 +6,31 @@ against the value it should return.
 
   lake env lean --run TraitValueTests.lean
 -/
-import Proverb
+import Proverb.CoreSpec.Syntax
+import Proverb.CoreSpec.Context
+import Proverb.CoreSpec.Rules
+import Proverb.CoreSpec.Lemmas
+import Proverb.CoreSpec.Examples
+import Proverb.CoreSpec.Exec
+import Proverb.CoreSpec.ExecExamples
+import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.Prim
+import Proverb.CoreSpec.Run
+import Proverb.CoreSpec.Erase
+import Proverb.CoreSpec.Layout
+import Proverb.CoreSpec.IRRun
+import Proverb.CoreSpec.Deeds
+import Proverb.CoreSpec.DeedLitmus
+import Proverb.CoreSpec.Pointers
+import Proverb.CoreSpec.Integers
+import Proverb.CoreSpec.Lists
+import Proverb.CoreSpec.KernelLitmus
+import Proverb.CoreSpec.PrimRunLitmus
+import Proverb.CoreSpec.GenericRunLitmus
+import Proverb.CoreSpec.TraitValueLitmus
+import Proverb.CoreSpec.Export
+import Proverb.CoreSpec.Print
+import Proverb.CoreSpec.TermStore
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.TraitValueLitmus
 open Proverb.CoreSpec.Run (Cell)
 
