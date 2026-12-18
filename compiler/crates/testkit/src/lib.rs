@@ -192,6 +192,11 @@ pub fn run_c_with_objects(
             "-Wall",
             "-Wextra",
             "-Werror",
+            // A program may compare a value with itself (`x < x`) or with a
+            // constant outside its type's range: C warns that the result is
+            // constant, which is right and harmless.
+            "-Wno-tautological-compare",
+            "-Wno-type-limits",
             if optimized { "-O2" } else { "-O0" },
         ]);
         if sanitize {
