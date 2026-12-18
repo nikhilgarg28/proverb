@@ -37,6 +37,7 @@ life-alive/alive-through-fields.accept.prvb P0100
 life-alive/alive-through-parameters.accept.prvb P0100
 life-alive/lifetime-arguments-binders.accept.prvb P0100
 life-alive/steps-borrow-alive.accept.prvb P0100
+life-final/smaller-mut.accept.prvb P0202
 life-lend/mut-lend-excludes-owner.accept.prvb P0300
 life-lend/mutable-scopes-restore-referent.accept.prvb P0100
 life-lend/shared-lending-runs.accept.prvb P0100
@@ -58,6 +59,7 @@ ops-for/for-consume.accept.prvb P0300
 ops-for/for-lend.accept.prvb P0300
 ops-for/for-range-fact.accept.prvb P0300
 ops-int/left-shift-overflow.accept.prvb P0312
+ops-pat/slice-ends.accept.prvb P0300
 ops-union/union-known-variant.accept.prvb P0312
 ops-using/deed-borrowed-by-helper.accept.prvb P0203
 ops-using/using-block-value.accept.prvb P0300
