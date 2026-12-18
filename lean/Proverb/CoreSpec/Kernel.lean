@@ -2009,17 +2009,22 @@ def dependedOnTy (P : Program) (T : Ty) (f : String) : Bool :=
   | some fs => fs.any fun (g, U) => g != f && U.mentions f (·.anyVar (· == f)) (·.anyVar (· == f))
   | none => false
 
-/-- The logical variables of the type parameters in scope. -/
+/-- The logical variables of the type parameters in scope. A bound's
+interface is at its associated types: the variables of each, or, where the
+bound binds it (`N = U`), `U`'s model type. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
     typeVarContext a.name ++ (broughtAt P a [] (.param a.name)).flatMap fun b =>
       match P.traits.find? (·.name == b.trait) with
       | some t =>
         let assocs := t.assocs.map (assocName a.name b.trait)
+        let models := t.assocs.map fun n =>
+          match b.bindings.lookup n with
+          | some u => modelImage P u
+          | none => .var (modelName (assocName a.name b.trait n))
         assocs.flatMap typeVarContext ++
           [(dictName a.name b.trait,
-            .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P))
-              (assocs.map (.var ∘ modelName))))]
+            .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P)) models))]
       | none => []
 
 /-! ## Lowering to the kernel -/

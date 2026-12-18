@@ -3131,7 +3131,17 @@ impl<'p> Kernel<'p> {
                         out.extend(type_var_context(st, n));
                     }
                     let args = b.args.iter().map(|u| self.model_image(st, u)).collect();
-                    let assocs = assocs.iter().map(|x| mk::var(st, &model_name(x))).collect();
+                    // at each associated type: its variables, or the
+                    // model type of the type the bound binds it to
+                    let assocs = t
+                        .assocs
+                        .iter()
+                        .zip(&assocs)
+                        .map(|(n, x)| match lookup(&b.bindings, n) {
+                            Some(u) => self.model_image(st, u),
+                            None => mk::var(st, &model_name(x)),
+                        })
+                        .collect();
                     let me = mk::var(st, &model_name(&a.name));
                     out.push((
                         dict_name(&a.name, i),
