@@ -4908,11 +4908,9 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       if !(← unify p v) then report "P0225" n
 
 /-- Whether a value of a type may be used without being named: a proof,
-which search may use, or a permission, which a call may take from scope
-(`names.unused`). -/
-def implicitTy (w : World) : Ty → Bool
-  | .proof | .adt "Alive" _ | .adt "Deed" _ => true
-  | .adt key _ => ["Abort", "Heap", "Globals"].any (standardItem w (.item key) "perm" "PermItem")
+which search may use (`names.unused`). -/
+def implicitTy (_w : World) : Ty → Bool
+  | .proof => true
   | _ => false
 
 /-- RFC 0050 U2 (`names.unused`): the parameters and body bindings of a

@@ -1101,8 +1101,6 @@ where
       | .builtin "logical" "Int" => .logicInt
       | .builtin "logical" "Prop" => .prop
       | .builtin "logical" "Snap" => snapOf w sc.file sc.generics ((fit 1).head!)
-      -- the root permissions (`perm.root`), by their bare names
-      | .builtin "perm" name => .adt name []
       | .builtin _ _ => .unknown
       -- `ModelOf<T>`, which std is still to declare as `<T as Model>::M`
       | .planned "logical" "ModelOf" => match args, w.lang.get? "model" with
