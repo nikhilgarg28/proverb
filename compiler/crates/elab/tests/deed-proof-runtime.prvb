@@ -1,14 +1,14 @@
 use std::perm::{Asset, Deed};
 
-logic fn observe<R: ?Discard + Charter>(
-    at: Asset<R>, deed: &Deed<R>(at, R::empty()), proof: @(R::valid(R::empty()))
+#[attr(Erase)] fn observe<R: ?Discard + Charter, e: R>(
+    at: Asset<R>, deed: &Deed<R, at, e>, proof: @(R::valid(e))
 ) {}
 
 fn worker<R: ?Discard + Charter>() -> u32 {
-    let (at, deed) = Deed<R>::create(R::empty(), R::valid_empty());
-    let valid = Deed<R>::validate(&deed);
+    let (at, deed) = Deed::create(R::empty(), R::valid_empty());
+    let valid = Deed::validate(&deed);
     prove(R::valid(R::empty())) by valid;
-    observe<R>(at, &deed, valid);
+    observe(at, &deed, valid);
     42
 }
 

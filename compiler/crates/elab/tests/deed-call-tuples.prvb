@@ -1,27 +1,27 @@
 use std::perm::{Asset, Charter, Deed as Permission};
 
-logic fn forward<R: ?Discard + Charter>(
-    asset: Asset<R>, value: R, deed: Permission<R>(asset, value)
-) -> (at: Asset<R>, number: Nat, share: Permission<R>(at, value), fixed: @(number === 7)) {
-    let (saved_asset, n, saved_deed, proof) = bundle<R>(asset, value, deed);
-    confirm<R>(saved_asset, value, &saved_deed, n, proof);
+#[attr(Erase)] fn forward<R: ?Discard + Charter, value: R>(
+    asset: Asset<R>, deed: Permission<R, asset, value>
+) -> (at: Asset<R>, number: Nat, share: Permission<R, at, value>, fixed: @(number === 7)) {
+    let (saved_asset, n, saved_deed, proof) = bundle(asset, deed);
+    confirm(saved_asset, &saved_deed, n, proof);
     (saved_asset, n, saved_deed, proof)
 }
 
-logic fn bundle<R: ?Discard + Charter>(
-    asset: Asset<R>, value: R, deed: Permission<R>(asset, value)
-) -> (at: Asset<R>, number: Nat, share: Permission<R>(at, value), fixed: @(number === 7)) {
+#[attr(Erase)] fn bundle<R: ?Discard + Charter, value: R>(
+    asset: Asset<R>, deed: Permission<R, asset, value>
+) -> (at: Asset<R>, number: Nat, share: Permission<R, at, value>, fixed: @(number === 7)) {
     (asset, 7, deed, _)
 }
 
-logic fn confirm<R: ?Discard + Charter>(
-    asset: Asset<R>, value: R, deed: &Permission<R>(asset, value), n: Nat, fixed: @(n === 7)
+#[attr(Erase)] fn confirm<R: ?Discard + Charter, value: R>(
+    asset: Asset<R>, deed: &Permission<R, asset, value>, n: Nat, fixed: @(n === 7)
 ) {}
 
-logic fn tail<R: ?Discard + Charter>(
-    asset: Asset<R>, value: R, deed: Permission<R>(asset, value)
-) -> (at: Asset<R>, number: Nat, share: Permission<R>(at, value), fixed: @(number === 7)) {
-    forward<R>(asset, value, deed)
+#[attr(Erase)] fn tail<R: ?Discard + Charter, value: R>(
+    asset: Asset<R>, deed: Permission<R, asset, value>
+) -> (at: Asset<R>, number: Nat, share: Permission<R, at, value>, fixed: @(number === 7)) {
+    forward(asset, deed)
 }
 
 fn main() -> u32 { 42 }

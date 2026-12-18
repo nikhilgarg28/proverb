@@ -918,7 +918,10 @@ impl Fx<'_, '_> {
                 .map(Some)
             }
             Callee::Fn { g } => {
-                if !types.iter().any(mentions_param) {
+                // A call of an erased function leaves nothing to lower,
+                // at any type arguments (`fn.erase`): the caller's
+                // `target` settles it.
+                if !types.iter().any(mentions_param) || !self.cx.fns.contains_key(g.as_str()) {
                     return Ok(None);
                 }
                 if self.shared.is_none() {

@@ -2241,29 +2241,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             {
                 self.require_fungible(need.ty, entry);
                 (need.mode, need.ty)
+            } else if let Some(need) = f.contract_tys.iter().find(|e| e.node == entry.index()) {
+                // any other typed entry is a parameter of its type
+                // (`fn.contract.entries`)
+                (need.mode, need.ty)
             } else {
-                let Some(path) = entry
-                    .child(K::PathType)
-                    .or_else(|| entry.child(K::RefType)?.child(K::PathType))
-                else {
-                    continue;
-                };
-                let represented_permission = last_segment(path)
-                    .and_then(|token| self.cx.reader.def(self.file, token.index()))
-                    .is_some_and(|def| {
-                        matches!(def, Def::Item(id)
-                        if self.cx.reader.is_lang(id, "alive")
-                            || self.cx.reader.is_lang(id, "deed"))
-                    });
-                if !represented_permission {
-                    continue;
-                }
-                let mode = match entry.child(K::RefType) {
-                    Some(reference) if reference.child(K::Mut).is_some() => Mode::Mut,
-                    Some(_) => Mode::Shr,
-                    None => Mode::Val,
-                };
-                (mode, self.lower(path))
+                continue;
             };
             self.locals.insert(
                 name.index(),

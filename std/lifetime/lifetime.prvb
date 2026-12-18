@@ -829,26 +829,32 @@ impl Charter for State {
     }
 }
 
-logic fn new_live() -> (key: Lifetime, live: Deed<State>(key.asset, State::Live)) {
-    let (asset, deed) = Deed<State>::create(State::Live, State::valid_live());
-    let key = Lifetime { asset };
-    // `key.asset` is `asset` by the projection of the record just built
-    let projection = prove(key.asset === asset);
-    let live: Deed<State>(key.asset, State::Live) = deed;
-    (key, live)
+
+// The lifetime's deed through its life: created live, updated to ended,
+// and then the witness of its death. Erased: the deed holds nothing at run
+// time (`fn.erase`).
+#[attr(Erase)]
+fn new_live() -> (asset: Asset<State>, s: State, live: Deed<State, asset, s>) {
+    let (asset, live) = Deed::create(State::Live, State::valid_live());
+    (asset, State::Live, live)
 }
 
-logic fn end_live(key: Lifetime, live: Deed<State>(key.asset, State::Live)) -> Deed<State>(
-    key.asset,
-    State::Ended,
-) {
-    Deed<State>::update(live, State::Ended, State::end_frame())
+logic fn end_frame_at(s: State, is_live: @(s === State::Live)) -> @(forall |f: State|
+    State::valid(State::join(s, f)) ==> State::valid(State::join(State::Ended, f))) {
+    rewrite s => State::Live using is_live;
+    State::end_frame()
 }
 
+#[attr(Erase)]
+fn end_live<asset: Asset<State>, s: State>(live: Deed<State, asset, s>, is_live: @(s === State::Live))
+    -> (e: State, ended: Deed<State, asset, e>)
+{
+    let ended = Deed::update(live, State::Ended, end_frame_at(s, is_live));
+    (State::Ended, ended)
+}
+
+#[attr(Erase)]
 trusted "End certifies death at the lifetime's issued resource location"
-logic fn certify_death(key: Lifetime, ended: Deed<State>(key.asset, State::Ended)) -> @Dead(key);
-
-logic fn end_with_proof(key: Lifetime, live: Deed<State>(key.asset, State::Live)) -> @Dead(key) {
-    let ended = end_live(key, live);
-    certify_death(key, ended)
-}
+fn certify_death<asset: Asset<State>, e: State>(
+    key: Lifetime, at: @(key.asset === asset), ended: Deed<State, asset, e>, is_ended: @(e === State::Ended)
+) -> @Dead(key);
