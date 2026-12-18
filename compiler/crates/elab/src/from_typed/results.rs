@@ -96,7 +96,7 @@ impl Types<'_> {
             return None;
         }
         // a proof alone (`-> @(C::valid(old))`): nothing at run time
-        if contracts::indexed(self.env, self.d, f.ret) || t::is_evidence(&self.d.tys, f.ret) {
+        if t::is_evidence(&self.d.tys, f.ret) {
             return Some(Split {
                 output: f.ret,
                 tuple: None,
@@ -105,13 +105,13 @@ impl Types<'_> {
         self.split_tuple(f.ret)
     }
 
-    /// A tuple with one checked part, a proof or a permission, among
+    /// A tuple with one checked part, a proof, among
     /// run-time parts.
     pub(super) fn split_tuple(&self, ty: t::TyId) -> Option<Split> {
         let t::Ty::Tuple(parts) = self.d.ty(ty) else {
             return None;
         };
-        let erased = |ty| t::is_evidence(&self.d.tys, ty) || self.is_permission(ty);
+        let erased = |ty| t::is_evidence(&self.d.tys, ty);
         let mut checked = parts.iter().enumerate().filter(|(_, p)| erased(**p));
         let (at, &output) = checked.next()?;
         if checked.next().is_some() || parts.len() < 2 {
@@ -147,7 +147,6 @@ impl Body<'_> {
         if (k > 0 || layout.tuple.is_some())
             && matches!(e.kind, t::ExprKind::Call { .. })
             && t::is_evidence(&self.tys.d.tys, layout.output)
-            && !self.tys.is_step_call(e)
         {
             let name = self.fresh("result");
             let r = self.rval_with_result(e, Some(Output::Fresh(name.clone())))?;
@@ -231,7 +230,11 @@ impl Body<'_> {
                 self.write_at(
                     e.node,
                     c::Place::Loc { x: x.clone() },
-                    c::RVal::Tuple { elems },
+                    c::RVal::Tuple {
+                        elems,
+                        ty: None,
+                        logical: vec![],
+                    },
                 );
                 c::Operand::Move {
                     p: c::Place::Loc { x },
@@ -242,13 +245,7 @@ impl Body<'_> {
             return Ok(());
         }
         // Reserve the explicit output before matching any implicit gives.
-        let output = if self.tys.is_step_call(checked) {
-            let mut outputs = self.emit_step(checked, vec![None])?;
-            let Some(output @ c::LArg::Perm { .. }) = outputs.pop() else {
-                return unsupported(checked.node, "a permission step without an owned result");
-            };
-            output
-        } else if t::is_evidence(&self.tys.d.tys, layout.output)
+        let output = if t::is_evidence(&self.tys.d.tys, layout.output)
             && matches!(checked.kind, t::ExprKind::Call { .. })
             && checked.role == t::Role::Runtime
         {
@@ -263,24 +260,10 @@ impl Body<'_> {
             c::LArg::Term {
                 t: self.id(&c::TmTree::Var { x: name }),
             }
-        } else if t::is_evidence(&self.tys.d.tys, layout.output) {
+        } else {
             c::LArg::Term {
                 t: self.logic_id(checked)?,
             }
-        } else {
-            let Some(local) = steps::read_local(checked) else {
-                return unsupported(checked.node, "a computed permission result");
-            };
-            let entry = t::Entry::Perm {
-                ty: layout.output,
-                explicit: Some(local),
-                mode: t::Mode::Val,
-            };
-            // The result is checked at the signature's type: an index
-            // naming a parameter, as `stake` in `Deed<R>(place, stake)`,
-            // is the parameter's model at entry there.
-            let exact: Vec<_> = self.returned.clone().map(|a| (0, a)).into_iter().collect();
-            self.entries(checked.node, &[entry], &exact)?.remove(0)
         };
         let ty = self.split_type(layout, e.node)?;
         self.ret(operand, Some(ty), Some(output))
@@ -469,44 +452,21 @@ impl Body<'_> {
         &mut self,
         node: t::NodeId,
         result: Option<Output>,
-        entry: Option<c::LogicalTy>,
         binds: &mut Vec<String>,
     ) -> R<()> {
         let local = match result {
-            None if entry.is_some() => return unsupported(node, "an unbound permission result"),
             None => return Ok(()),
-            Some(Output::Fresh(_)) if entry.is_some() => {
-                return unsupported(node, "a returned permission result");
-            }
             Some(Output::Fresh(name)) => {
                 binds.push(name);
                 return Ok(());
             }
             Some(Output::Local(local)) => local,
         };
-        let name = self.local(local);
-        let binding = &self.locals[local.0 as usize];
-        if t::is_evidence(&self.tys.d.tys, binding.ty) && entry.is_none() {
-            self.contract.push(local);
-        } else {
-            let Some(entry) = entry else {
-                return unsupported(node, "a call with no known permission result");
-            };
-            self.tys.check_permission_binding(
-                self.st,
-                binding,
-                &entry,
-                &mut logic::Scope::new(&self.contract, &[], &self.names),
-            )?;
-            self.seg.flow.perms.push(PermissionInput::owned(
-                local,
-                name.clone(),
-                binding.ty,
-                entry,
-                self.level,
-            ));
+        if !t::is_evidence(&self.tys.d.tys, self.locals[local.0 as usize].ty) {
+            return unsupported(node, "a call's checked result bound to a value");
         }
-        binds.push(name);
+        binds.push(self.local(local));
+        self.contract.push(local);
         Ok(())
     }
 }

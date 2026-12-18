@@ -1241,11 +1241,6 @@ pub fn program(st: &Store, p: &Program) -> String {
     decls.extend(p.impls.iter().map(|x| impl_decl(st, x)));
     decls.extend(p.statics.iter().map(|x| static_decl(st, x)));
     decls.extend(
-        p.trusted
-            .iter()
-            .map(|(n, s)| format!("{};\n", signature(st, "trusted fn", n, s))),
-    );
-    decls.extend(
         p.erased_fns
             .iter()
             .map(|(n, (s, b))| signature(st, "erased fn", n, s) + &body(st, b.as_ref())),
