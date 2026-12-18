@@ -81,8 +81,12 @@ def edits(args):
         return
     extras = args.functions - 3 - int(bool(args.untaken)) - int(args.edit_generic_edge)
     before, after = "identity(" * args.call_depth, ")" * args.call_depth
-    prefix = "".join(f"fn unused_{i}() -> u32 {{ {before}{i}u32{after} }}\n"
-                     for i in range(extras))
+
+    def fillers(literal=None):
+        return "".join(f"fn unused_{i}() -> u32 {{ {before}{i if literal is None else literal}u32{after} }}\n"
+                       for i in range(extras))
+
+    prefix = "" if args.edit_many else fillers()
     if args.edit_static:
         for i in range(args.samples + 1):
             value = 10000 + i
@@ -117,6 +121,8 @@ def edits(args):
         caller = "if leaf() == 0u32 { skipped() } else { leaf() }"
     for i in range(args.samples + 1):
         value = 10000 + i
+        if args.edit_many:
+            prefix = fillers(value)
         source = (prefix + f"fn leaf() -> u32 {{ {value}u32 }}\n"
                   f"fn caller() -> u32 {{ {caller} }}\n"
                   "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
@@ -137,6 +143,8 @@ def measure(args, root, jitter, compiler, sysroot=None):
             row = request(process, 1 if args.fresh else i+1, start, value, jitter)
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
+            if args.edit_many:
+                row["edit_many"] = True
             if args.call_chain:
                 row["call_chain"] = True
             if args.edit_static:
@@ -211,6 +219,8 @@ def main():
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
     workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--edit-many", action="store_true",
+                          help="edit the leaf and all uncalled literal functions")
     workload.add_argument("--edit-predicates", action="store_true",
                           help="alternate first and last predicate edits with a fixed test")
     workload.add_argument("--call-chain", action="store_true",

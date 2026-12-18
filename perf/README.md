@@ -515,6 +515,12 @@ The first counts all selected bodies. The latter two count only functions
 requested for execution. After the cold sample, only the changed leaf
 should need a fresh qualification and native plan in this workload.
 
+To measure a warm session where most exports miss, use
+`--edit-many --functions 1000`. This changes the literal in the leaf
+and 997 uncalled functions. The caller and test stay unchanged. Compare
+the `typed-export` counters and timing with a single leaf edit. This
+exercises the cost of checking for reuse before dispatching new work.
+
 For logical admission, keep the executable test fixed and edit one
 predicate per request.
 
