@@ -47,6 +47,27 @@ instance : FromJson Const where
 
 deriving instance ToJson, FromJson for RootPerm, ArithOp, CmpOp, OpMode, BitsOp, BytesOp, Intrinsic, Mode, Len, CTy
 
+/-- A tuple type's `proofs` (RFC 0081) is left out when empty, so other
+programs keep their form: `strip` removes an empty one throughout a
+written type, `withProofs` puts one back throughout a type being read. -/
+partial def tupleProofs (put : Bool) : Lean.Json → Lean.Json
+  | .arr xs => .arr (xs.map (tupleProofs put))
+  | .obj kvs =>
+    let kvs : Std.TreeMap.Raw String Lean.Json compare := kvs.foldl (init := kvs) fun acc k v => acc.insert k (tupleProofs put v)
+    match kvs.get? "tuple" with
+    | some (.obj fs) =>
+      let fs := if put then (if fs.contains "proofs" then fs else fs.insert "proofs" (.arr #[]))
+        else (if fs.get? "proofs" == some (.arr #[]) then fs.erase "proofs" else fs)
+      .obj (kvs.insert "tuple" (.obj fs))
+    | _ => .obj kvs
+  | j => j
+
+instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (CTy Tm L) where
+  toJson t := tupleProofs false (instToJsonCTy.toJson t)
+
+instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (CTy Tm L) where
+  fromJson? j := instFromJsonCTy.fromJson? (tupleProofs true j)
+
 /-- A bound with no arguments, indices or bindings is written as its trait's
 name; an empty list of any of them is left out. -/
 instance {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Bound Tm L) where
@@ -82,7 +103,32 @@ instance {Tm : Type} [FromJson Tm] : FromJson (Listed Tm) where
     | _ => throw "a listed place is not a pair or a triple"
 
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
-  Target, RVal, Stmt, NeedsParam, TyParam, Result
+  Target, RVal
+
+/-- A tuple with no type and no logical components (not a dependent tuple,
+RFC 0081) is written without those fields, so other programs keep their
+form. -/
+instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (RVal Tm L) where
+  toJson r := match r, instToJsonRVal.toJson r with
+    | .tuple _ ty logical, .obj kvs => match kvs.get? "tuple" with
+      | some (.obj fs) =>
+        let fs := if ty.isNone then fs.erase "ty" else fs
+        let fs := if logical.isEmpty then fs.erase "logical" else fs
+        .obj (kvs.insert "tuple" (.obj fs))
+      | _ => .obj kvs
+    | _, j => j
+
+instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (RVal Tm L) where
+  fromJson? j := match j with
+    | .obj kvs => match kvs.get? "tuple" with
+      | some (.obj fs) =>
+        let fs := if fs.contains "ty" then fs else fs.insert "ty" .null
+        let fs := if fs.contains "logical" then fs else fs.insert "logical" (.arr #[])
+        instFromJsonRVal.fromJson? (.obj (kvs.insert "tuple" (.obj fs)))
+      | _ => instFromJsonRVal.fromJson? j
+    | _ => instFromJsonRVal.fromJson? j
+
+deriving instance ToJson, FromJson for Stmt, NeedsParam, TyParam, Result
 
 /-- A type parameter not bounded `Phantom` is written without the field,
 so programs that do not use Phantom keep their form. -/
@@ -168,6 +214,7 @@ partial def KTm.toJson : KTm → Json
   | .now id x => tagged "now" [("id", id), ("x", x)]
 partial def Shape.toJson : Shape → Json
   | .scalar A => tagged "scalar" [("type", A.toJson)]
+  | .proof A => tagged "proof" [("prop", A.toJson)]
   | .record n fs =>
     tagged "record" [("name", n), ("fields", Json.arr
       (fs.toList.map fun e => Json.arr #[e.1, e.2.toJson]).toArray)]
@@ -216,6 +263,7 @@ partial def Shape.fromJson (j : Json) : Except String Shape := do
   let [(ctor, v)] := kvs.toList | throw "a shape has one constructor"
   match ctor with
   | "scalar" => return .scalar (← KTm.fromJson (← v.getObjVal? "type"))
+  | "proof" => return .proof (← KTm.fromJson (← v.getObjVal? "prop"))
   | "record" =>
     let fields ← (← v.getObjValAs? (Array Json) "fields").toList.mapM fun e => do
       let .arr #[f, s] := e | throw "a field is a pair"
@@ -254,10 +302,13 @@ instance (priority := high) : FromJson TraitDecl where
         (.obj (if kvs.contains "maybeLinearAssocs" then kvs else kvs.insert "maybeLinearAssocs" (.arr #[])))
     | _ => instFromJsonTraitDecl.fromJson? j
 
+/-- `proofs` is written only when a field is a proof, so other records'
+JSON is the same as before proof fields. -/
 instance (priority := high) : ToJson StructDecl where
   toJson s := match instToJsonStructDecl.toJson s with
     | .obj kvs =>
       let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
+      let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
       .obj (if s.sealed.isSome then kvs else kvs.erase "sealed")
     | j => j
@@ -266,11 +317,11 @@ instance (priority := high) : FromJson StructDecl where
   fromJson? j := match j with
     | .obj kvs =>
       let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
+      let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
       instFromJsonStructDecl.fromJson?
         (.obj (if kvs.contains "sealed" then kvs else kvs.insert "sealed" .null))
     | _ => instFromJsonStructDecl.fromJson? j
-
 
 /-- An enum; `union` is written only when it holds, so a plain enum's JSON
 is the same as before unions. -/

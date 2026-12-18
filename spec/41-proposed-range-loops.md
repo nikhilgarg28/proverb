@@ -78,7 +78,7 @@ impl Iterator for Range<u32> {
     ..
     fn next(&mut self) -> (item: Option<u32>)
         needs(&())
-        gives(@(if self.start < self.end {
+        gives(@(if decide!(self.start < self.end) {
             item === Some(self.start) && final!(self).start === self.start + 1
                 && final!(self).end === self.end
         } else {

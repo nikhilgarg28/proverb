@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<main class="wrap page">
+<h1>Reference</h1>
+<p class="sub">Read the language specification or <a href="{{root}}install/cli/">look up a compiler command</a>. Rule numbers follow the current reading order. Use the named identifier when citing a rule.</p>
+<h2>Library and tools</h2>
+<div class="columns">{% for guide in guides %}<a href="{{root}}{{routes[guide.path]}}">{{guide.title}}</a>{% endfor %}</div>
+<h2>Specification</h2>
+<p>Examples from the test corpus show the expected outcome. An open question or proposal can still change. Compiler support varies.</p>
+<div class="columns">
+{% for c in chapters %}<a href="{{root}}{{c.url}}"><small>{{c.num}}</small> {{c.title}}</a>{% endfor %}</div>
+<h2>Diagnostics</h2>
+<div class="directory">{% for doc in diagnostics %}<a href="{{root}}{{routes[doc.path]}}">{{doc.title}}</a>{% endfor %}</div>
+</main>{% endblock %}

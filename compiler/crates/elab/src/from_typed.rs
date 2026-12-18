@@ -434,9 +434,7 @@ pub fn drop_sig() -> c::FnSig {
             (c::Mode::Val, c::Ty::Param { name: "T".into() }),
         )],
         needs: vec![],
-        ret: c::FnResult::Owned {
-            ty: c::Ty::Tuple { elems: vec![] },
-        },
+        ret: c::FnResult::Owned { ty: c::Ty::unit() },
         result: "result".into(),
         gives: vec![],
         results: 0,
@@ -1764,6 +1762,12 @@ fn elaborate_with_reads(
                 linear: s.linear,
                 copy: s.copy,
                 fields,
+                proofs: s
+                    .fields
+                    .iter()
+                    .filter(|f| matches!(tys.d.ty(f.ty), t::Ty::Proof(_)))
+                    .map(|f| f.name.clone())
+                    .collect(),
                 drop: s.drop.map(|f| d.path_of(f).to_string()),
                 phantom: s.phantom,
                 sealed: s.sealed.clone(),
@@ -3676,9 +3680,7 @@ impl Types<'_> {
             t::Ty::Float { width } => c::Ty::Float { width: *width },
             t::Ty::Str => c::Ty::Str,
             t::Ty::Never => c::Ty::Never,
-            t::Ty::Tuple(es) => c::Ty::Tuple {
-                elems: self.tys(st, node, es)?,
-            },
+            t::Ty::Tuple(es) => c::Ty::tuple(self.tys(st, node, es)?),
             t::Ty::Array { elem, len } => c::Ty::Array {
                 elem: Box::new(self.ty(st, node, *elem)?),
                 len: match len {
@@ -4149,7 +4151,7 @@ impl Types<'_> {
                         elems.push(self.ty(st, node, g.ty)?);
                     }
                     c::FnResult::Owned {
-                        ty: c::Ty::Tuple { elems },
+                        ty: c::Ty::tuple(elems),
                     }
                 }
                 t::Mode::Val => c::FnResult::Owned {
@@ -6449,7 +6451,7 @@ impl<'a> Body<'a> {
     /// `drop<T>(move p)` (`core.ctx.drop`): the drop of a type parameter's
     /// class, or of a type's `Drop` implementation.
     fn drop_call(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
-        let u = self.temp(c::Ty::Tuple { elems: vec![] });
+        let u = self.temp(c::Ty::unit());
         let call = c::RVal::Call {
             f: c::Target {
                 callee: c::Callee::Fn { g: DROP.into() },
@@ -6563,7 +6565,7 @@ impl<'a> Body<'a> {
     /// The fields of a struct or tuple type, with their types.
     fn fields_of(&mut self, ty: &c::Ty) -> R<Vec<(String, c::Ty)>> {
         match ty {
-            c::Ty::Tuple { elems } => Ok(elems
+            c::Ty::Tuple { elems, .. } => Ok(elems
                 .iter()
                 .enumerate()
                 .map(|(i, u)| (i.to_string(), u.clone()))
@@ -7376,7 +7378,7 @@ impl<'a> Body<'a> {
                     .ty(self.st, self.at, self.locals[l.0 as usize].ty)?,
             );
         }
-        self.owned.insert(v.clone(), c::Ty::Tuple { elems });
+        self.owned.insert(v.clone(), c::Ty::tuple(elems));
         self.seg.flow.scope.push(v.clone());
         self.tuples.insert(v.clone());
         self.seg.flow.open.insert(v.clone(), Opened::new());
@@ -7411,7 +7413,7 @@ impl<'a> Body<'a> {
         // tuple drops as usual (`core.check.enter.pinned`)
         let pinned = self.moved(self.at, &exit.pin);
         debug_assert!(pinned.is_ok(), "a pin is a part of a local");
-        let result = self.temp(c::Ty::Tuple { elems: vec![] });
+        let result = self.temp(c::Ty::unit());
         let dead = self.fresh("dead");
         self.write(
             c::Place::Loc { x: result },
@@ -9745,7 +9747,7 @@ impl<'a> Body<'a> {
                 out[slot] = Some(match m {
                     t::Mode::Val => c::Arg::Val { o: unit },
                     t::Mode::Shr | t::Mode::Mut => {
-                        let u = self.temp(c::Ty::Tuple { elems: vec![] });
+                        let u = self.temp(c::Ty::unit());
                         let p = c::Place::Loc { x: u };
                         self.write(p.clone(), c::RVal::Use { o: unit });
                         if *m == t::Mode::Shr {
@@ -9979,7 +9981,7 @@ impl<'a> Body<'a> {
             elems.push(self.body_ty(e.node, g.ty)?);
         }
         let tys = elems.clone();
-        let whole = self.temp(c::Ty::Tuple { elems });
+        let whole = self.temp(c::Ty::tuple(elems));
         let at = c::Place::Loc { x: whole.clone() };
         self.write(at.clone(), call);
         for (i, g) in values.iter().enumerate() {
@@ -10026,7 +10028,7 @@ impl<'a> Body<'a> {
         }
         let written = self.giving.clone().unwrap_or_default();
         let mut elems = vec![o];
-        let mut tys = vec![ty.unwrap_or(c::Ty::Tuple { elems: vec![] })];
+        let mut tys = vec![ty.unwrap_or(c::Ty::unit())];
         for (i, give) in slots {
             let entry = match written.get(i) {
                 Some(e @ t::Entry::Perm { .. }) => e.clone(),
@@ -10043,7 +10045,7 @@ impl<'a> Body<'a> {
             elems.push(o.clone());
             tys.push(self.body_ty(self.at, give)?);
         }
-        let x = self.temp(c::Ty::Tuple { elems: tys });
+        let x = self.temp(c::Ty::tuple(tys));
         self.write(
             c::Place::Loc { x: x.clone() },
             c::RVal::Tuple {
@@ -12132,7 +12134,7 @@ impl<'a> Body<'a> {
                 c::Ty::Ptr { target: e }
                 | c::Ty::Array { elem: e, .. }
                 | c::Ty::Slice { elem: e } => indices(e, out),
-                c::Ty::Tuple { elems } => elems.iter().for_each(|e| indices(e, out)),
+                c::Ty::Tuple { elems, .. } => elems.iter().for_each(|e| indices(e, out)),
                 c::Ty::Named {
                     args, indices: is, ..
                 }
@@ -13108,6 +13110,9 @@ fn map_now(t: &c::TmTree, f: &mut dyn FnMut(u32, &str) -> Option<c::TmTree>) -> 
         match s {
             c::ShapeTree::Scalar { r#type } => c::ShapeTree::Scalar {
                 r#type: Box::new(map_now(r#type, f)),
+            },
+            c::ShapeTree::Proof { prop } => c::ShapeTree::Proof {
+                prop: Box::new(map_now(prop, f)),
             },
             c::ShapeTree::Record { name, fields } => c::ShapeTree::Record {
                 name: name.clone(),

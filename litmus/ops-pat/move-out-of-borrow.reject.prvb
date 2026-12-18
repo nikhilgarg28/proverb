@@ -1,0 +1,11 @@
+//~ question: Is moving a part out of a shared borrow through a pattern rejected?
+//~ spec: ops.pat.modes
+//~ rfc: 0079
+
+#[derive(!Discard)] struct Ticket { id: u32 }
+#[derive(!Discard)] struct Pair { a: u32, b: Ticket }
+
+fn eat(t: Ticket) { let Ticket { id } = t; }
+fn take(p: &Pair) -> u32 { match p { Pair { a, b } => { eat(b); a } } } //~ error[P0308]: a value cannot be moved through a shared borrow
+
+fn main() {}

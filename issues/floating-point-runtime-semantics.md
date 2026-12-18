@@ -25,3 +25,12 @@ bit, including signalling NaN payloads.
 
 Recorded the arithmetic questions while implementing float literals and bit
 conversions.
+
+### 2026-12-12, RFC 0060
+
+Answered by [RFC 0060](../design/rfcs/0060-floats.md) once accepted
+(decisions F2 and F3 of [floats](floats.md)): binary32 and binary64
+operations round to nearest even, keep subnormals and never contract; an
+operation that gives a NaN gives any NaN, chosen when it runs, and a
+proof knows only that it is a NaN; `to_bits`, `from_bits`, moves and
+negation keep every bit.

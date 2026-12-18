@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<main class="wrap page"><h1>Performance</h1>
+<p class="sub">Inspect one recorded run at a time. Machines, compiler revisions and workloads vary. Measurements from different hosts can’t establish a speedup.</p>
+{% for group,records in [('runtime',runs),('compile',compile_runs)] %}
+<section class="history" id="{{group}}">
+<h2>{{"Runtime" if group=="runtime" else "Compile time"}}</h2>
+{% if group=="runtime" %}
+<p>Median milliseconds per call. Lower is faster. Optimized programs can use different algorithms. Checked Rust enables overflow checks. <a href="{{history_url}}">Run log ↗</a> · <a href="{{blob}}perf/runtime/README.md">Method ↗</a></p>
+{% else %}
+<p>Recorded stage times in milliseconds, excluding rows without <code>check_ms</code>. Each row measures its named workload and thread count. <a href="{{blob}}perf/log.jsonl">Compile log ↗</a> · <a href="{{blob}}perf/README.md">Method ↗</a></p>
+{% endif %}
+<label>Run <select>{% for rec in records %}<option value="{{loop.index0}}">{{rec.date}} · {{rec.commit[:12]}}</option>{% endfor %}</select></label>
+{% set recent=records[0] %}
+<p class="provenance">{{recent.cpu}} · {{recent.commit}}{% if group=='runtime' %} · {{recent.rounds}} rounds{% endif %}</p>
+{% set configs=['c','rust','rust-checked','proverb-dev','proverb-release'] %}
+<div class="scroll"><table><thead><tr>
+{% for col in (['Workload','C','Rust','Rust checked','Proverb dev','Proverb release'] if group=='runtime' else ['Stage','Program','Threads','Time (ms)']) %}<th>{{col}}</th>{% endfor %}
+</tr></thead><tbody>
+{% if group=='runtime' %}
+{% for key,values in recent.rows.items() %}<tr><td>{{key}}</td>{% for config in configs %}<td>{{"%.4g"|format(values[config]) if config in values else '—'}}</td>{% endfor %}</tr>{% endfor %}
+{% else %}
+{% for row in recent.rows %}<tr>{% for cell in row %}<td>{{cell}}</td>{% endfor %}</tr>{% endfor %}
+{% endif %}
+</tbody></table></div></section>
+{% endfor %}</main>{% endblock %}

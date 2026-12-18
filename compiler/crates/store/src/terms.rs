@@ -89,6 +89,7 @@ pub mod tag {
     pub const SHAPE_RECORD: u32 = 49;
     pub const SHAPE_ENUM: u32 = 50;
     pub const SHAPE_PART: u32 = 51;
+    pub const SHAPE_PROOF: u32 = 52;
 }
 
 /// What a node is: a term, a shape, or a shape's named part.
@@ -103,7 +104,7 @@ pub enum Sort {
 pub fn sort(tag: u32) -> Option<Sort> {
     match tag {
         1..=8 | 32..=43 => Some(Sort::Term),
-        48..=50 => Some(Sort::Shape),
+        48..=50 | 52 => Some(Sort::Shape),
         51 => Some(Sort::Part),
         _ => None,
     }
@@ -147,7 +148,7 @@ fn ops(t: u32) -> Option<[Op; 3]> {
         tag::VARIANT => [S, Sym, Ids(Sort::Term)],
         tag::IS_BOOL => [T, Bool, Unused],
         tag::SHAPE_TY => [S, Unused, Unused],
-        tag::SHAPE_SCALAR => [T, Unused, Unused],
+        tag::SHAPE_SCALAR | tag::SHAPE_PROOF => [T, Unused, Unused],
         tag::CASES => [S, T, Ids(Sort::Term)],
         tag::MODEL => [T, T, Unused],
         tag::HOLE => [Num, Unused, Unused],
@@ -225,6 +226,10 @@ impl Info {
     fn under(self) -> Info {
         Info((self.0 & !Info::RANGE) | self.loose().saturating_sub(1))
     }
+    /// Under `n` binders.
+    fn under_n(self, n: u32) -> Info {
+        Info((self.0 & !Info::RANGE) | self.loose().saturating_sub(n))
+    }
 
     /// The information of node `n`, from that of its children.
     fn of(n: &Node, child: impl Fn(u32) -> Info, items: impl Fn(u32) -> Vec<u32>) -> Info {
@@ -245,6 +250,13 @@ impl Info {
             tag::NOW => Info(Info::NOW),
             tag::LAM | tag::PI => child(a).join(child(b).under()),
             tag::LET_E => child(a).join(child(b)).join(child(c).under()),
+            // a record's field is under a binder for each field before it
+            tag::SHAPE_RECORD => items(b)
+                .into_iter()
+                .enumerate()
+                .fold(Info::default(), |i, (j, x)| {
+                    i.join(child(x).under_n(j as u32))
+                }),
             t => {
                 let Some(kinds) = ops(t) else {
                     return Info::default();

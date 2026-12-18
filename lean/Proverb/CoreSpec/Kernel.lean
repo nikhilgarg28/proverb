@@ -87,9 +87,14 @@ inductive KTm where
 inductive KTms where
   | nil
   | cons (t : KTm) (rest : KTms)
-/-- The snapshot type of a runtime type. -/
+/-- The snapshot type of a runtime type. A record's field may mention the
+fields before it, its value's own fields (`types.logical.snapshot`): as
+bound variables, the field `j` under one binder for each field before it,
+the nearest innermost. A variable of the context is never one of them. -/
 inductive Shape where
   | scalar (type : KTm)
+  /-- A proof field's snapshot: the proof of the proposition, in `Prop`. -/
+  | proof (prop : KTm)
   | record (name : String) (fields : Fields)
   /-- An enum: each variant with the record shape of its payload. -/
   | enum (name : String) (variants : Fields)
@@ -151,6 +156,7 @@ def KTms.key : KTms → String
   | .cons t rest => " " ++ t.key ++ rest.key
 def Shape.key : Shape → String
   | .scalar A => s!"(scalar {A.key})"
+  | .proof A => s!"(proof {A.key})"
   | .record n fs => s!"(record {keyName n}{fs.key})"
   | .enum n fs => s!"(enum {keyName n}{fs.key})"
 def Fields.key : Fields → String
@@ -208,6 +214,7 @@ def KTms.subst (σ : List (String × KTm)) : KTms → KTms
   | .cons t rest => .cons (t.subst σ) (rest.subst σ)
 def Shape.subst (σ : List (String × KTm)) : Shape → Shape
   | .scalar A => .scalar (A.subst σ)
+  | .proof A => .proof (A.subst σ)
   | .record n fs => .record n (fs.subst σ)
   | .enum n vs => .enum n (vs.subst σ)
 def Fields.subst (σ : List (String × KTm)) : Fields → Fields
@@ -233,7 +240,7 @@ def KTms.anyVar (p : String → Bool) : KTms → Bool
   | .nil => false
   | .cons t rest => t.anyVar p || rest.anyVar p
 def Shape.anyVar (p : String → Bool) : Shape → Bool
-  | .scalar A => A.anyVar p
+  | .scalar A | .proof A => A.anyVar p
   | .record _ fs | .enum _ fs => fs.anyVar p
 def Fields.anyVar (p : String → Bool) : Fields → Bool
   | .nil => false
@@ -258,11 +265,40 @@ def KTms.loose (d : Nat) : KTms → Bool
   | .nil => false
   | .cons t rest => t.loose d || rest.loose d
 def Shape.loose (d : Nat) : Shape → Bool
-  | .scalar A => A.loose d
-  | .record _ fs | .enum _ fs => fs.loose d
-def Fields.loose (d : Nat) : Fields → Bool
+  | .scalar A | .proof A => A.loose d
+  | .record _ fs => fs.loose d 1
+  | .enum _ fs => fs.loose d 0
+/-- Each field of a record (`step` 1) is under the binders of those before. -/
+def Fields.loose (d step : Nat) : Fields → Bool
   | .nil => false
-  | .cons _ s rest => s.loose d || rest.loose d
+  | .cons _ s rest => s.loose d || rest.loose (d + step) step
+end
+
+mutual
+/-- A bound variable of the term, `d` binders in, is one of the `n`
+nearest outside it. -/
+def KTm.boundBelow (n d : Nat) : KTm → Bool
+  | .bound i => d ≤ i && i < d + n
+  | .app f a => f.boundBelow n d || a.boundBelow n d
+  | .lam A b | .pi A b => A.boundBelow n d || b.boundBelow n (d + 1)
+  | .letE A v b => A.boundBelow n d || v.boundBelow n d || b.boundBelow n (d + 1)
+  | .field t _ | .isBool t _ => t.boundBelow n d
+  | .setField t _ v => t.boundBelow n d || v.boundBelow n d
+  | .record s vs | .variant s _ vs => s.boundBelow n d || vs.boundBelow n d
+  | .shapeTy s => s.boundBelow n d
+  | .cases s t R arms => s.boundBelow n d || t.boundBelow n d || R.boundBelow n d || arms.boundBelow n d
+  | .model t R => t.boundBelow n d || R.boundBelow n d
+  | _ => false
+def KTms.boundBelow (n d : Nat) : KTms → Bool
+  | .nil => false
+  | .cons t rest => t.boundBelow n d || rest.boundBelow n d
+def Shape.boundBelow (n d : Nat) : Shape → Bool
+  | .scalar A | .proof A => A.boundBelow n d
+  | .record _ fs => fs.boundBelow n d 1
+  | .enum _ fs => fs.boundBelow n d 0
+def Fields.boundBelow (n d step : Nat) : Fields → Bool
+  | .nil => false
+  | .cons _ s rest => s.boundBelow n d || rest.boundBelow n (d + step) step
 end
 
 mutual
@@ -289,11 +325,109 @@ def KTms.lift (k c : Nat) : KTms → KTms
   | .cons t rest => .cons (t.lift k c) (rest.lift k c)
 def Shape.lift (k c : Nat) : Shape → Shape
   | .scalar A => .scalar (A.lift k c)
-  | .record n fs => .record n (fs.lift k c)
-  | .enum n vs => .enum n (vs.lift k c)
-def Fields.lift (k c : Nat) : Fields → Fields
+  | .proof A => .proof (A.lift k c)
+  | .record n fs => .record n (fs.lift k c 1)
+  | .enum n vs => .enum n (vs.lift k c 0)
+def Fields.lift (k c step : Nat) : Fields → Fields
   | .nil => .nil
-  | .cons f s rest => .cons f (s.lift k c) (rest.lift k c)
+  | .cons f s rest => .cons f (s.lift k c) (rest.lift k (c + step) step)
+end
+
+mutual
+/-- The term with every bound variable that points outside it, from `c`
+binders in, moved `k` binders further in: the same term read outside `k`
+binders it does not mention. -/
+def KTm.drop (k c : Nat) : KTm → KTm
+  | .bound i => .bound (if i ≥ c then i - k else i)
+  | .app f a => .app (f.drop k c) (a.drop k c)
+  | .lam A b => .lam (A.drop k c) (b.drop k (c + 1))
+  | .pi A b => .pi (A.drop k c) (b.drop k (c + 1))
+  | .letE A v b => .letE (A.drop k c) (v.drop k c) (b.drop k (c + 1))
+  | .field t f => .field (t.drop k c) f
+  | .setField t f v => .setField (t.drop k c) f (v.drop k c)
+  | .record s vs => .record (s.drop k c) (vs.drop k c)
+  | .variant s v vs => .variant (s.drop k c) v (vs.drop k c)
+  | .isBool t b => .isBool (t.drop k c) b
+  | .shapeTy s => .shapeTy (s.drop k c)
+  | .cases s t R arms => .cases (s.drop k c) (t.drop k c) (R.drop k c) (arms.drop k c)
+  | .model t R => .model (t.drop k c) (R.drop k c)
+  | t => t
+def KTms.drop (k c : Nat) : KTms → KTms
+  | .nil => .nil
+  | .cons t rest => .cons (t.drop k c) (rest.drop k c)
+def Shape.drop (k c : Nat) : Shape → Shape
+  | .scalar A => .scalar (A.drop k c)
+  | .proof A => .proof (A.drop k c)
+  | .record n fs => .record n (fs.drop k c 1)
+  | .enum n vs => .enum n (vs.drop k c 0)
+def Fields.drop (k c step : Nat) : Fields → Fields
+  | .nil => .nil
+  | .cons f s rest => .cons f (s.drop k c) (rest.drop k (c + step) step)
+end
+
+mutual
+/-- The term with each bound variable free at binder depth `d`, `i` with
+`i ≥ d`, replaced by `f (i - d) d`: its index outside the term and the
+binders it stands under (`terms::map_free`). -/
+def KTm.mapFree (f : Nat → Nat → KTm) (d : Nat) : KTm → KTm
+  | .bound i => if i ≥ d then f (i - d) d else .bound i
+  | .app g a => .app (g.mapFree f d) (a.mapFree f d)
+  | .lam A b => .lam (A.mapFree f d) (b.mapFree f (d + 1))
+  | .pi A b => .pi (A.mapFree f d) (b.mapFree f (d + 1))
+  | .letE A v b => .letE (A.mapFree f d) (v.mapFree f d) (b.mapFree f (d + 1))
+  | .field t g => .field (t.mapFree f d) g
+  | .setField t g v => .setField (t.mapFree f d) g (v.mapFree f d)
+  | .record s vs => .record (s.mapFree f d) (vs.mapFree f d)
+  | .variant s v vs => .variant (s.mapFree f d) v (vs.mapFree f d)
+  | .isBool t b => .isBool (t.mapFree f d) b
+  | .shapeTy s => .shapeTy (s.mapFree f d)
+  | .cases s t R arms => .cases (s.mapFree f d) (t.mapFree f d) (R.mapFree f d) (arms.mapFree f d)
+  | .model t R => .model (t.mapFree f d) (R.mapFree f d)
+  | t => t
+def KTms.mapFree (f : Nat → Nat → KTm) (d : Nat) : KTms → KTms
+  | .nil => .nil
+  | .cons t rest => .cons (t.mapFree f d) (rest.mapFree f d)
+def Shape.mapFree (f : Nat → Nat → KTm) (d : Nat) : Shape → Shape
+  | .scalar A => .scalar (A.mapFree f d)
+  | .proof A => .proof (A.mapFree f d)
+  | .record n fs => .record n (fs.mapFree f d 1)
+  | .enum n vs => .enum n (vs.mapFree f d 0)
+def Fields.mapFree (f : Nat → Nat → KTm) (d step : Nat) : Fields → Fields
+  | .nil => .nil
+  | .cons g s rest => .cons g (s.mapFree f d) (rest.mapFree f (d + step) step)
+end
+
+mutual
+/-- Replace variables by terms written `d` binders out, each moved under
+the binders it enters: unlike `subst`, an image may have bound variables. -/
+def KTm.instNames (σ : List (String × KTm)) (d : Nat) : KTm → KTm
+  | .var x => match σ.lookup x with
+    | some t => t.lift d 0
+    | none => .var x
+  | .app f a => .app (f.instNames σ d) (a.instNames σ d)
+  | .lam A b => .lam (A.instNames σ d) (b.instNames σ (d + 1))
+  | .pi A b => .pi (A.instNames σ d) (b.instNames σ (d + 1))
+  | .letE A v b => .letE (A.instNames σ d) (v.instNames σ d) (b.instNames σ (d + 1))
+  | .field t f => .field (t.instNames σ d) f
+  | .setField t f v => .setField (t.instNames σ d) f (v.instNames σ d)
+  | .record s vs => .record (s.instNames σ d) (vs.instNames σ d)
+  | .variant s v vs => .variant (s.instNames σ d) v (vs.instNames σ d)
+  | .isBool t b => .isBool (t.instNames σ d) b
+  | .shapeTy s => .shapeTy (s.instNames σ d)
+  | .cases s t R arms => .cases (s.instNames σ d) (t.instNames σ d) (R.instNames σ d) (arms.instNames σ d)
+  | .model t R => .model (t.instNames σ d) (R.instNames σ d)
+  | t => t
+def KTms.instNames (σ : List (String × KTm)) (d : Nat) : KTms → KTms
+  | .nil => .nil
+  | .cons t rest => .cons (t.instNames σ d) (rest.instNames σ d)
+def Shape.instNames (σ : List (String × KTm)) (d : Nat) : Shape → Shape
+  | .scalar A => .scalar (A.instNames σ d)
+  | .proof A => .proof (A.instNames σ d)
+  | .record n fs => .record n (fs.instNames σ d 1)
+  | .enum n vs => .enum n (vs.instNames σ d 0)
+def Fields.instNames (σ : List (String × KTm)) (d step : Nat) : Fields → Fields
+  | .nil => .nil
+  | .cons f s rest => .cons f (s.instNames σ d) (rest.instNames σ (d + step) step)
 end
 
 mutual
@@ -326,8 +460,11 @@ partial def KTms.abstr (p : String → Bool) : KTms → StateM (List KTm) KTms
   | .cons t rest => return .cons (← t.abstr p) (← rest.abstr p)
 partial def Shape.abstr (p : String → Bool) : Shape → StateM (List KTm) Shape
   | .scalar A => return .scalar (← A.abstr p)
+  | .proof A => return .proof (← A.abstr p)
   | .record n fs => return .record n (← fs.abstr p)
   | .enum n fs => return .enum n (← fs.abstr p)
+/-- A part that mentions an earlier field of its record is bound there,
+so it is kept. -/
 partial def Fields.abstr (p : String → Bool) : Fields → StateM (List KTm) Fields
   | .nil => pure .nil
   | .cons f s rest => return .cons f (← s.abstr p) (← rest.abstr p)
@@ -357,6 +494,7 @@ def KTms.fill (σ : List (Nat × KTm)) : KTms → KTms
   | .cons t rest => .cons (t.fill σ) (rest.fill σ)
 def Shape.fill (σ : List (Nat × KTm)) : Shape → Shape
   | .scalar A => .scalar (A.fill σ)
+  | .proof A => .proof (A.fill σ)
   | .record n fs => .record n (fs.fill σ)
   | .enum n vs => .enum n (vs.fill σ)
 def Fields.fill (σ : List (Nat × KTm)) : Fields → Fields
@@ -384,7 +522,7 @@ def KTms.holes : KTms → List (Nat × Option String)
   | .nil => []
   | .cons t rest => t.holes ++ rest.holes
 def Shape.holes : Shape → List (Nat × Option String)
-  | .scalar A => A.holes
+  | .scalar A | .proof A => A.holes
   | .record _ fs | .enum _ fs => fs.holes
 def Fields.holes : Fields → List (Nat × Option String)
   | .nil => []
@@ -399,6 +537,24 @@ def KTy.subst (σ : List (String × KTm)) : KTy → KTy
   | .held m => .held (m.subst σ)
   | .none => .none
   | .defined A v => .defined (A.subst σ) (v.subst σ)
+
+def KTy.instNames (σ : List (String × KTm)) (d : Nat) : KTy → KTy
+  | .ty A => .ty (A.instNames σ d)
+  | .snap s => .snap (s.instNames σ d)
+  | .perm n is => .perm n (is.instNames σ d)
+  | .root r => .root r
+  | .held m => .held (m.instNames σ d)
+  | .none => .none
+  | .defined A v => .defined (A.instNames σ d) (v.instNames σ d)
+
+def KTy.mapFree (f : Nat → Nat → KTm) (d : Nat) : KTy → KTy
+  | .ty A => .ty (A.mapFree f d)
+  | .snap s => .snap (s.mapFree f d)
+  | .perm n is => .perm n (is.mapFree f d)
+  | .root r => .root r
+  | .held m => .held (m.mapFree f d)
+  | .none => .none
+  | .defined A v => .defined (A.mapFree f d) (v.mapFree f d)
 
 def KTy.fill (σ : List (Nat × KTm)) : KTy → KTy
   | .ty A => .ty (A.fill σ)
@@ -997,6 +1153,14 @@ def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy))
 
 abbrev Ty := CTy KTm KTy
 abbrev TyParam := CoreSpec.TyParam KTm KTy
+
+/-- Element `i` of the tuple `elems`, outside the tuple: each element before
+it that it mentions as a bound variable named by its position, as a
+struct's field names an earlier one (`types.tuple.dependent`). Inside
+element `i`, `bound k` is element `i - 1 - k`. -/
+def tupleElement (elems : List Ty) (i : Nat) : Ty :=
+  let f (j d : Nat) : KTm := if j < i then .var (toString (i - 1 - j)) else .bound (j - i + d)
+  (elems.getD i .never).mapAt (fun d t => t.mapFree f d) (fun d A => A.mapFree f d) 0
 abbrev Bound := CoreSpec.Bound KTm KTy
 
 
@@ -1045,6 +1209,10 @@ structure StructDecl where
   typeParams : List TyParam := []
   indices : List String := []
   fields : List (String × Ty)
+  /-- The fields whose types are propositions, which elaboration knows
+  from the source: a proof field's snapshot is the proof
+  (`types.logical.snapshot`). -/
+  proofs : List String := []
   /-- Declared with no cleanup: not `!Discard` and no `Drop`. The struct is
   plain when this holds and its fields' types are plain. -/
   plain : Bool := false
@@ -1251,7 +1419,7 @@ partial def matchTy (vars : List String) (σ : List (String × Ty)) : Ty → Ty 
     else if T == .param a then some σ else none
   | .ptr p, .ptr T | .slice p, .slice T => matchTy vars σ p T
   | .array p n, .array T m => if n == m then matchTy vars σ p T else none
-  | .tuple ps, .tuple Ts => matchTys vars σ ps Ts
+  | .tuple ps .., .tuple Ts .. => matchTys vars σ ps Ts
   -- indices are disregarded: an implementation is selected by types alone
   -- (`gen.impl.coherence`), its index constraints checked after
   | .named n ps _, .named m Ts _ => if n == m then matchTys vars σ ps Ts else none
@@ -1298,7 +1466,7 @@ structure, pairwise: each index of a struct, enum or union in `p` with the
 one at the same place in `T`. -/
 partial def indexPairs : Ty → Ty → List (KTm × KTm)
   | .ptr p, .ptr T | .slice p, .slice T | .array p _, .array T _ => indexPairs p T
-  | .tuple ps, .tuple Ts => (ps.zip Ts).flatMap fun (p, T) => indexPairs p T
+  | .tuple ps .., .tuple Ts .. => (ps.zip Ts).flatMap fun (p, T) => indexPairs p T
   | .named _ ps is, .named _ Ts js =>
     is.zip js ++ (ps.zip Ts).flatMap fun (p, T) => indexPairs p T
   | .fnPtr _ ps r, .fnPtr _ Ts R | .externFn ps r, .externFn Ts R =>
@@ -1416,7 +1584,7 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
   | .ptr T => .ptr (normTyIn P seen T)
   | .array T n => .array (normTyIn P seen T) n
   | .slice T => .slice (normTyIn P seen T)
-  | .tuple Ts => .tuple (Ts.map (normTyIn P seen))
+  | .tuple Ts ps => .tuple (Ts.map (normTyIn P seen)) ps
   | .named n ts is => .named n (ts.map (normTyIn P seen)) is
   | .fnPtr ms ps r => .fnPtr ms (ps.map (normTyIn P seen)) (normTyIn P seen r)
   | .externFn ps r => .externFn (ps.map (normTyIn P seen)) (normTyIn P seen r)
@@ -1500,7 +1668,7 @@ def typeTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
   typeTermsWith P (fun v T => [(v, image T)]) types params
 
 def Shape.asType : Option Shape → KTm
-  | some (.scalar A) => A
+  | some (.scalar A) | some (.proof A) => A
   | some s => .shapeTy s
   | none => .unrepresented "the snapshot type of this type"
 
@@ -1519,6 +1687,14 @@ def StructDecl.fieldsAt (P : Program) (image model : Ty → KTm) (d : StructDecl
     some (d.fields.map fun f => (f.1, f.2.subst types (KTm.subst σ) (KTy.subst σ)))
   else none
 
+/-- The declaration with each field's mention of a field before it made
+the bound variable of that field (`Shape`), before any argument is put in
+for a parameter: an argument's variable is never taken for a field. -/
+def StructDecl.fieldsBound (d : StructDecl) : StructDecl :=
+  { d with fields := d.fields.mapIdx fun j (f, T) =>
+      let σ := (d.fields.take j).reverse.mapIdx fun i e => (e.1, KTm.bound i)
+      (f, T.subst [] (KTm.instNames σ 0) (KTy.instNames σ 0)) }
+
 /-- The variants of an enum at type arguments; none where the number of
 type arguments differs or one does not meet its bounds. -/
 def EnumDecl.variantsAt (P : Program) (image : Ty → KTm) (d : EnumDecl)
@@ -1534,7 +1710,9 @@ def EnumDecl.variantsAt (P : Program) (image : Ty → KTm) (d : EnumDecl)
 /-- The record shape of a tuple or a payload: its components named by
 position. -/
 def positional (name : String) (shapes : List Shape) : Shape :=
-  .record name (.ofList (shapes.mapIdx fun i s => (toString i, s)))
+  -- component `i`, written outside the record, is under the binders of
+  -- the `i` components before it
+  .record name (.ofList (shapes.mapIdx fun i s => (toString i, s.lift i 0)))
 
 /-! ### The kernel type of a trait value type (`core.any.kernel`) -/
 
@@ -1543,7 +1721,7 @@ stands in (`lvl` more were entered inside it). -/
 partial def mentionsAnyBinder (k : Nat) (lvl : Nat) : Ty → Bool
   | .param n => (anyBinderDepth? n).any fun d => d ≥ lvl && d < lvl + k
   | .ptr t | .slice t | .array t _ => mentionsAnyBinder k lvl t
-  | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.any (mentionsAnyBinder k lvl)
+  | .tuple ts .. | .named _ ts _ | .assoc _ _ ts _ => ts.any (mentionsAnyBinder k lvl)
   | .fnPtr _ ps r | .externFn ps r => ps.any (mentionsAnyBinder k lvl) || mentionsAnyBinder k lvl r
   | .any bs _ body =>
     (bs.any fun b => b.1.any fun e => e.2.any (mentionsAnyBinder k (lvl + 1)))
@@ -1567,7 +1745,7 @@ partial def anySkeletonAt (k : Nat) (T : Ty) : StateT (List Ty) Option String :=
   | .ptr t => return s!"Ptr<{← anySkeletonAt k t}>"
   | .slice t => return s!"[{← anySkeletonAt k t}]"
   | .array t (.lit n) => return s!"[{← anySkeletonAt k t}; {n}]"
-  | .tuple ts => return s!"({← list ts})"
+  | .tuple ts .. => return s!"({← list ts})"
   | .named n ts [] => return s!"{n}<{← list ts}>"
   | .assoc I N ts [] => return s!"{I}::{N}<{← list ts}>"
   | .fnPtr ms ps r =>
@@ -1696,16 +1874,22 @@ here. -/
 def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .bool => some (.scalar boolTy)
   | _, .char => some (.scalar charTy)
-  | _, .tuple [] => some (.scalar unitTy)
+  | _, .tuple [] .. => some (.scalar unitTy)
   | _, .int w s _ => some (.scalar (intTy w s))
   | _, .logical (.ty A) => some (.scalar A)
   | _, .logical (.perm _ _) => some (.scalar unitTy)
   | _, .param a => some (.scalar (.var a))
   | fuel + 1, .ptr T =>
     some (.scalar (.app (.const "Ptr" []) (Shape.asType (shapeOfTy P fuel T))))
-  | fuel + 1, .tuple Us => do
+  -- the telescope of its elements: element `i`, already under the binders
+  -- of the elements before it, is not moved; a proof's snapshot is the
+  -- proof (`types.tuple.dependent`)
+  | fuel + 1, .tuple Us ps => do
     let shapes ← Us.mapM (shapeOfTy P fuel)
-    some (positional "()" shapes)
+    let proofAt (i : Nat) : Shape → Shape
+      | .scalar A => if ps.contains i then .proof A else .scalar A
+      | s => s
+    some (.record "()" (.ofList (shapes.mapIdx fun i s => (toString i, proofAt i s))))
   | fuel + 1, .named n ts is => do
     if let some e := P.enums.find? (·.name == n) then
       let vs ← e.variantsAt P (fun T => Shape.asType (shapeOfTy P fuel T)) ts
@@ -1714,9 +1898,12 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
         some (v.1, positional (n ++ "::" ++ v.1) ps)
       return .enum n (.ofList shapes)
     let d ← P.structs.find? (·.name == n)
-    let fields ← d.fieldsAt P (fun T => Shape.asType (shapeOfTy P fuel T))
+    let fields ← (d.fieldsBound).fieldsAt P (fun T => Shape.asType (shapeOfTy P fuel T))
       (fun T => (modelOfTy P fuel T).getD (Shape.asType (shapeOfTy P fuel T))) ts is
-    let shapes ← fields.mapM fun f => (shapeOfTy P fuel f.2).map fun s => (f.1, s)
+    let shapes ← fields.mapM fun f => (shapeOfTy P fuel f.2).map fun s =>
+      (f.1, match s with
+        | .scalar A => if d.proofs.contains f.1 then .proof A else s
+        | s => s)
     some (.record n (.ofList shapes))
   | fuel + 1, .assoc I N ts is =>
     match normTy P (.assoc I N ts is) with
@@ -1753,7 +1940,7 @@ parameter's, and an associated type's of one, is its model variable. -/
 def modelOfTy (P : Program) : Nat → Ty → Option KTm
   | _, .char => some (c "Nat")
   | _, .bool => some boolTy
-  | _, .tuple [] => some unitTy
+  | _, .tuple [] .. => some unitTy
   | _, .int _ s _ => some (c (if s then "Int" else "Nat"))
   | _, .logical (.ty A) => some A
   -- a permission carries no value: its model is `()` (owner 2026-12-12)
@@ -1779,13 +1966,21 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
     | .assoc .. => none
     | T => modelOfTy P fuel T
   -- a tuple's is the tuple of its components' models, each a component's
-  -- snapshot type where it has no model of its own; none where no
-  -- component has one, the tuple then being seen by its snapshot type
-  | fuel + 1, .tuple Us => do
-    let ms := Us.map (modelOfTy P fuel)
+  -- snapshot type where it has no model of its own, its proofs left out,
+  -- each component named by its position; none where no component has
+  -- one, or where one mentions a component before it, the tuple then
+  -- being seen by its snapshot type (`types.tuple.dependent`)
+  | fuel + 1, .tuple Us ps => do
+    let kept := (List.range Us.length).filter (!ps.contains ·)
+    let ms := kept.map fun i => modelOfTy P fuel (Us.getD i .never)
     if ms.all Option.isNone then none
-    else some (.shapeTy (positional "()"
-      ((Us.zip ms).map fun (U, m) => .scalar (m.getD (Shape.asType (shapeOfTy P fuel U))))))
+    let parts ← (kept.zip ms).mapM fun (i, m) => do
+      let s := shapeOfTy P fuel (Us.getD i .never)
+      if s.any (·.boundBelow i 0) then none
+      let r := m.getD (Shape.asType s)
+      if r.boundBelow i 0 then none
+      pure (toString i, r.drop i 0)
+    some (.shapeTy (.record "()" (.ofList (parts.mapIdx fun j (f, r) => (f, .scalar (r.lift j 0))))))
   -- an array's or a slice's is the list of its elements' models
   -- (`types.logical.model.structural`)
   | _ + 1, .str => some (listTy (c "Nat"))
@@ -1872,7 +2067,7 @@ def typeModelTerms (P : Program) (image : Ty → KTm) (types : List (String × T
 
 /-- The fields of a struct type. -/
 def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
-  | .tuple Us => some (Us.mapIdx fun i U => (toString i, U))
+  | .tuple Us .. => some ((List.range Us.length).map fun i => (toString i, tupleElement Us i))
   | .named n ts is => do
     let d ← P.structs.find? (·.name == n)
     d.fieldsAt P (image P) (modelImage P) ts is
@@ -1904,10 +2099,13 @@ def PermRecord.type (r : PermRecord) (indices : List KTm) : KTy :=
   .perm r.name (.ofList indices)
 
 /-- The snapshot type of a permission record at the given indices: its
-logical values. -/
+logical values, each mentioning those before it as bound variables
+(`Shape`). -/
 def PermRecord.shape (r : PermRecord) (indices : List KTm) : Shape :=
   let σ := (r.indices.map Prod.fst).zip indices
-  .record r.name (.ofList (r.values.map fun e => (e.1, .scalar (e.2.subst σ))))
+  .record r.name (.ofList (r.values.mapIdx fun j e =>
+    let before := (r.values.take j).reverse.mapIdx fun i f => (f.1, KTm.bound i)
+    (e.1, .scalar ((e.2.instNames before 0).subst σ))))
 
 /-- The two erased functions a permission record's declaration gives
 (`fn.erase.generated`). `Name::new<; indices>(values; fields) -> (r, is)`
@@ -1954,15 +2152,28 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
     match L.lookup x with
     | some (.snap s) | some (.defined (.snap s) _) => pure s
     | _ => throw s!"{x} is not a described runtime value"
+  -- a field read as a struct or enum; one whose snapshot names the
+  -- fields before it is not
   | .field t f => do
     let .record _ fs ← shapeOf L bound t | throw s!"a field {f} of a value that is not a struct"
-    let some s := fs.toList.lookup f | throw s!"no field {f}"
-    pure s
+    let fs := fs.toList
+    let some i := fs.findIdx? (·.1 == f) | throw s!"no field {f}"
+    let s := fs[i]!.2
+    if s.boundBelow i 0 then
+      throw s!"the field {f}, whose snapshot type names the fields before it, read as a struct"
+    -- outside the binders of the fields before it
+    pure (s.drop i 0)
   | .setField t _ _ => shapeOf L bound t
   | .record s _ | .variant s _ _ => pure s
   -- a case into a snapshot type, as a payload write states it
   | .cases _ _ (.shapeTy s) _ => pure s
   | _ => throw "the type of this term is not a struct's snapshot type"
+
+/-- No field is a proof or names a field before it: the record's snapshot
+is the plain product `RuntimeModel.productType` builds. -/
+def plainFields (fs : List (String × Shape)) : Bool :=
+  (fs.zipIdx).all fun ((_, s), i) =>
+    !(match s with | .proof _ => true | _ => false) && !s.boundBelow i 0
 
 /-- The index of the variable among the binders: the names of `L` outermost
 first, then `depth` binders of the term itself. -/
@@ -1987,8 +2198,8 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
   | .field t f => do
     let .record n fs ← shapeOf L bound t | throw s!"a field {f} of a value that is not a struct"
     let some i := fs.toList.findIdx? (·.1 == f) | throw s!"no field {f}"
-    let types ← fs.toList.mapM fun e => lowerShape inds L names bound e.2
-    RuntimeModel.project types (RuntimeModel.marker { name := n }).1 (← lower inds L names bound t) i
+    let types ← fieldTypes inds L names bound fs.toList
+    RuntimeModel.telescopeProject types (RuntimeModel.marker { name := n }).1 (← lower inds L names bound t) i
   | .setField t f v => do
     let s ← shapeOf L bound t
     let .record _ fs := s | throw s!"a field {f} of a value that is not a struct"
@@ -1997,10 +2208,10 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
     lower inds L names bound (.record s (.ofList values))
   | .record s vs => do
     let .record n fs := s | throw "a struct value of a type that is not a struct"
-    let types ← fs.toList.mapM fun e => lowerShape inds L names bound e.2
+    let types ← fieldTypes inds L names bound fs.toList
     let values ← vs.toList.mapM (lower inds L names bound)
     let (tail, unit) := RuntimeModel.marker { name := n }
-    RuntimeModel.productValue types tail values unit
+    RuntimeModel.telescopeValue types tail values unit
   | .variant s v vs => do
     let .enum _ variants := s | throw "an enum value of a type that is not an enum"
     let some i := variants.toList.findIdx? (·.1 == v) | throw s!"no variant {v}"
@@ -2019,12 +2230,17 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
   -- a component whose model type is its snapshot type kept as it is
   | .model t (.shapeTy s@(.record "()" fs)) => do
     let .record _ sfs ← shapeOf L bound t | throw "the model of a tuple of a value that is not a tuple"
-    unless sfs.toList.length == fs.toList.length do throw "the model of a tuple with another number of components"
     let mut values := []
-    for (f, r) in fs.toList.zip sfs.toList do
-      let .scalar R := f.2 | throw "a tuple model component that is not a type"
+    -- a proof component has no model: the model's components are found in
+    -- the value's by name (`types.tuple.dependent`)
+    for (f, j) in fs.toList.zipIdx do
+      let some i := sfs.toList.findIdx? (·.1 == f.1) | throw "the model of a tuple with another component"
+      let r := sfs.toList.getD i f
+      -- model component `j` is under the binders of the `j` components
+      -- before it, and the value's component `i` under `i`
+      let .scalar R := f.2.drop j 0 | throw "a tuple model component that is not a type"
       let field := KTm.field t f.1
-      values := values ++ [if (← lowerShape inds L names bound r.2) == (← lower inds L names bound R)
+      values := values ++ [if (← lowerShape inds L names bound (r.2.drop i 0)) == (← lower inds L names bound R)
         then field else .model field R]
     lower inds L names bound (.record s (.ofList values))
   | .model t R => do
@@ -2035,10 +2251,10 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
   | .now _ x => throw s!"the value of {x} here is left to fill in"
 partial def lowerShape (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     Shape → Except String KTerm
-  | .scalar A => lower inds L names bound A
+  | .scalar A | .proof A => lower inds L names bound A
   | .record n fs => do
-    let types ← fs.toList.mapM fun e => lowerShape inds L names bound e.2
-    pure (RuntimeModel.productType types (RuntimeModel.marker { name := n }).1)
+    let types ← fieldTypes inds L names bound fs.toList
+    pure (RuntimeModel.telescopeType types (RuntimeModel.marker { name := n }).1)
   | .enum _ variants => do
     let payloads ← variants.toList.mapM fun e => payloadTypes inds L names bound e.2
     pure (EnumModel.payloadType payloads)
@@ -2056,19 +2272,38 @@ partial def lowered (inds : List ProofKernel.Inductive) (L : List (String × KTy
         some <$> lowered inds L names bound (match E with | .shapeTy s => s | E => .scalar E)
       | _ => pure none
     return .scalar (← lowerShape inds L names bound s) modelOf elem
+  | s@(.proof _) => return .scalar (← lowerShape inds L names bound s) none none
   | s@(.record n fs) => do
-    let fields ← fs.toList.mapM fun e => lowered inds L names bound e.2
+    unless plainFields fs.toList do throw "the model of a record with proof fields is not represented"
+    -- field `j` is under the binders of the `j` fields before it, which it
+    -- does not mention
+    let fields ← fs.toList.zipIdx.mapM fun (e, j) => lowered inds L names bound (e.2.drop j 0)
     return .record (← lowerShape inds L names bound s) fields (RuntimeModel.marker { name := n }).1
   | s@(.enum _ vs) => do
     let variants ← vs.toList.mapM fun e => match e.2 with
-      | .record _ fs => fs.toList.mapM fun f => lowered inds L names bound f.2
+      | .record _ fs => fs.toList.zipIdx.mapM fun (f, j) => lowered inds L names bound (f.2.drop j 0)
       | _ => throw "a payload that is not a record"
     return .enum (← lowerShape inds L names bound s) variants
 /-- The types of a payload's components. -/
 partial def payloadTypes (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     Shape → Except String (List KTerm)
-  | .record _ fs => fs.toList.mapM fun e => lowerShape inds L names bound e.2
+  | .record _ fs => do
+    unless plainFields fs.toList do throw "a payload with proof fields is not represented"
+    fs.toList.zipIdx.mapM fun (e, j) => lowerShape inds L names bound (e.2.drop j 0)
   | _ => throw "a payload that is not a record"
+/-- The types of a record's fields: each under the binders of the fields
+before it, which it mentions as bound variables, and in `Sort 0` for a
+proof, else in `Type` (`types.logical.snapshot`). -/
+partial def fieldTypes (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape))
+    (fs : List (String × Shape)) : Except String (List (KTerm × Nat)) := do
+  let mut out := []
+  let mut before : List (String × Shape) := []
+  for (f, s) in fs do
+    -- the nearest field before is the innermost binder
+    let T ← lowerShape inds L names (bound ++ before.map (some ·.2)) s
+    out := out ++ [(T, match s with | .proof _ => 0 | _ => 1)]
+    before := before ++ [(f, s)]
+  return out
 end
 
 def lowerTy (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
@@ -2517,7 +2752,7 @@ def isCopyF (P : Program) : Nat → Ty → Bool
   | n + 1, t =>
     match normTy P t with
     | .bool | .int _ _ _ | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. => true
-    | .tuple ts => ts.all (isCopyF P n)
+    | .tuple ts .. => ts.all (isCopyF P n)
     | .array e _ => isCopyF P n e
     | .any bs _ body => isCopyF (P.inAny bs) n body
     | .logical (.perm ..) => false
@@ -2552,7 +2787,7 @@ def isPlainF (P : Program) : Nat → Ty → Bool
   | n + 1, t =>
     match normTy P t with
     | .bool | .int _ _ _ | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. | .never => true
-    | .tuple ts => ts.all (isPlainF P n)
+    | .tuple ts .. => ts.all (isPlainF P n)
     | .array e _ => isPlainF P n e
     | .any bs _ body => isPlainF (P.inAny bs) n body
     | .logical (.perm ..) => false
@@ -2584,7 +2819,7 @@ def isDiscardF (P : Program) : Nat → Ty → Bool
     | .assoc I N _ _ =>
       (P.traits.find? (·.name == I)).any fun tr =>
         tr.assocs.contains N && !tr.maybeLinearAssocs.contains N
-    | .tuple ts => ts.all (isDiscardF P n)
+    | .tuple ts .. => ts.all (isDiscardF P n)
     | .array e _ => isDiscardF P n e
     | .any bs _ body => isDiscardF (P.inAny bs) n body
     | .logical (.perm k _) =>
@@ -2637,7 +2872,7 @@ def isPhantomF (P : Program) : Nat → Ty → Bool
   | n + 1, t =>
     match normTy P t with
     | .never | .logical _ => true
-    | .tuple ts => ts.all (isPhantomF P n)
+    | .tuple ts .. => ts.all (isPhantomF P n)
     | .array e _ => isPhantomF P n e
     | .param x => (P.scope.find? (·.name == x)).any (·.phantom)
     | .named nm args _ =>
@@ -2674,7 +2909,7 @@ def isSealedFrom (P : Program) (t : Ty) (m : Option String) : Bool :=
 /-- A value of the type exists only in checking (`fn.erase.body`): a
 Phantom type, or a struct whose fields all are. -/
 partial def isErasable (P : Program) : Ty → Bool
-  | .logical _ | .tuple [] => true
+  | .logical _ | .tuple [] .. => true
   | t@(.named n _ _) =>
     isPhantom P t ||
     match P.structs.find? (·.name == n) with
@@ -2692,7 +2927,7 @@ associated type left (`core.entry.held`). -/
 def tyKnown : Ty → Bool
   | .param _ | .assoc .. => false
   | .ptr T | .slice T | .array T _ => tyKnown T
-  | .tuple Ts | .named _ Ts _ => typesKnown Ts
+  | .tuple Ts .. | .named _ Ts _ => typesKnown Ts
   | .fnPtr _ Ts R | .externFn Ts R => tyKnown R && typesKnown Ts
   | _ => true
 
@@ -2784,7 +3019,7 @@ arguments for the parameters it holds inline (`held`), an associated type
 every part of its receiver and arguments. -/
 partial def holdsInline (held : List (String × List Bool)) : Ty → List String × List String
   | .param a => ([], [a])
-  | .tuple Ts => all held Ts
+  | .tuple Ts .. => all held Ts
   | .array T _ | .slice T => holdsInline held T
   | .named n Ts _ =>
     match held.lookup n with
@@ -2943,7 +3178,7 @@ def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Chk Unit
 partial def tyParamsOf : Ty → List String
   | .param a => [a]
   | .ptr T | .slice T | .array T _ => tyParamsOf T
-  | .tuple Ts | .named _ Ts _ | .assoc _ _ Ts _ => Ts.flatMap tyParamsOf
+  | .tuple Ts .. | .named _ Ts _ | .assoc _ _ Ts _ => Ts.flatMap tyParamsOf
   | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap tyParamsOf
   | _ => []
 
@@ -2967,7 +3202,7 @@ partial def unifyTy (vars : List String) (σ : List (String × Ty)) (a b : Ty) :
     else some ((σ.map fun (y, U) => (y, U.subst [(x, T)] id id)) ++ [(x, T)])
   | .ptr p, .ptr T | .slice p, .slice T => unifyTy vars σ p T
   | .array p n, .array T m => if n == m then unifyTy vars σ p T else none
-  | .tuple ps, .tuple Ts => unifyTys vars σ ps Ts
+  | .tuple ps .., .tuple Ts .. => unifyTys vars σ ps Ts
   | .named n ps _, .named m Ts _ => if n == m then unifyTys vars σ ps Ts else none
   | .fnPtr ms ps r, .fnPtr ns Ts R => if ms == ns then unifyTys vars σ (r :: ps) (R :: Ts) else none
   | .externFn ps r, .externFn Ts R => unifyTys vars σ (r :: ps) (R :: Ts)
@@ -3041,7 +3276,7 @@ slices, tuples and function types count as names; logical types and
 indices count nothing. -/
 partial def tySize : Ty → Nat
   | .ptr T | .slice T | .array T _ => 1 + tySize T
-  | .tuple Ts | .named _ Ts _ | .assoc _ _ Ts _ => 1 + (Ts.map tySize).sum
+  | .tuple Ts .. | .named _ Ts _ | .assoc _ _ Ts _ => 1 + (Ts.map tySize).sum
   | .fnPtr _ Ts R | .externFn Ts R => 1 + ((R :: Ts).map tySize).sum
   | .logical _ => 0
   | _ => 1
@@ -3064,7 +3299,7 @@ def goalBelow (goal head : List Ty) : Bool :=
 partial def namesAssoc : Ty → Bool
   | .assoc .. => true
   | .ptr T | .slice T | .array T _ => namesAssoc T
-  | .tuple Ts | .named _ Ts _ => Ts.any namesAssoc
+  | .tuple Ts .. | .named _ Ts _ => Ts.any namesAssoc
   | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).any namesAssoc
   | _ => false
 
@@ -3072,7 +3307,7 @@ partial def namesAssoc : Ty → Bool
 partial def assocGoals : Ty → List (List Ty)
   | .assoc _ _ Ts _ => [Ts]
   | .ptr T | .slice T | .array T _ => assocGoals T
-  | .tuple Ts | .named _ Ts _ => Ts.flatMap assocGoals
+  | .tuple Ts .. | .named _ Ts _ => Ts.flatMap assocGoals
   | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap assocGoals
   | _ => []
 
@@ -3292,7 +3527,7 @@ def Program.fill (P : Program) : Chk (List (String × List (Nat × KTm))) :=
 /-- Every trait value type inside a type, itself included. -/
 partial def anyNodes : Ty → List Ty
   | .ptr t | .slice t | .array t _ => anyNodes t
-  | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.flatMap anyNodes
+  | .tuple ts .. | .named _ ts _ | .assoc _ _ ts _ => ts.flatMap anyNodes
   | .fnPtr _ ps r | .externFn ps r => ps.flatMap anyNodes ++ anyNodes r
   | T@(.any bs _ body) =>
     T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap anyNodes) ++ anyNodes body

@@ -1,0 +1,12 @@
+{
+  "question": "Does square root preserve negative zero?",
+  "spec": [
+    "core.check.float"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn check() -> (r: f32)\n    gives(@(as_nat(snap!(r)) === 2147483648))\n{ (-0.0f32).sqrt() }\n"
+  }
+}

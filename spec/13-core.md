@@ -1019,7 +1019,9 @@ bound it has. Each function an implementation names takes `i..` first among
 its logical parameters. A trait's supertraits are implemented for every type
 that implements it: an implementation of `I` for `T` is accepted only where
 each supertrait of `I` holds for `T` under the implementation's own
-parameters and bounds, and no trait is its own supertrait. A member with a
+parameters and bounds, and no trait is its own supertrait. A trait
+lists which of its associated types are Copy: a projection of one is
+Copy, and an implementation's type for it must be Copy (gen.assoc.copy). A member with a
 default body names in the trait the function that is the body, over `Self: I`
 and the trait's parameters and then the member's own; `Self` there may be
 linear, since any type may implement the trait, so the body never drops a
