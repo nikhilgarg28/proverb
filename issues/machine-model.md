@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** the first memory slice (RFC 0082's phase 1), and through it `Box` and `Vec`
-- **Rules:** `mach.model`, `mach.value`, `corp.trait`, `place.trait`, `ptr.via`, `heap.grant`, `env.birth`, `mem.deeds`, `mem.trusted`
+- **Rules:** `mach.model`, `mach.value`, `corp.trait`, `place.trait`, `ptr.via`, `heap.grant`, `env.birth`, `mem.deeds`, `mem.trusted`, `perm.root`
 
 ## Question
 
@@ -28,19 +28,28 @@ Order: up to Heap first, then transmute, then threads.
 
 ## Open
 
-- **M1. Spelling of `Place`'s obligations.** Recommended: the logic
-  members `load_ok` and `store_ok` returning proofs, as in the RFC.
-  Alternative: contracts on hidden runtime members. Blocks step 1c.
-- **M2. How an implementation's stake is bounded.** Recommended: `held`,
-  computed by the compiler from the Shares among the type's fields, like
-  `Remains<T>`. Alternative: `Place` names one field that holds the Share.
-  Blocks step 1c.
-- **M3. Naming the allocator.** Recommended: a language item on a static
-  `Allocator` value, as Rust's `#[global_allocator]`, defaulting to the
-  system allocator. Blocks step 1e.
-- **M4. The range permission for `Vec`.** Recommended: `Grants<T, a, n, f>`
-  with state `Seq<Snap<Slot<T>>>`, split and joined by index. Blocks `Vec`
-  only.
+- **Q1. Spelling of the `Place` and `Corp` obligations.** Recommended: logic
+  members returning proofs (`load_ok`, `store_ok`, `books_empty`, ...), as
+  in the RFC. Alternative: contracts on hidden runtime members. Blocks
+  step 1c.
+- **Q2. How an implementation's stake is bounded.** Recommended: `stakes<C>`,
+  computed by the compiler from the Shares the type owns, never looking
+  inside a `Snap`, logical or proof field. Alternative: `Place` names one
+  field that holds the Share. Blocks step 1c.
+- **Q3. Naming the allocator.** Recommended: Heap's allocation takes an
+  `Allocator` (chapter 9's trait) and a language item names the default, as
+  Rust's `#[global_allocator]`, defaulting to the system allocator. Blocks
+  step 1e.
+- **Q4. The range permission for `Vec`.** Recommended: `Grants<T, a, n, f>`
+  with state `Seq<Snap<Slot<T>>>`, split and joined by index. Blocks step 1h.
+- **Q5. What a Corp's Shares are.** Recommended: RFC 0080's `Share` at one
+  reserved asset per Corp (`corp_asset<C>()`), where `create` never lands
+  and `update` is replaced by a books-preserving `exchange`. Alternative: a
+  separate sealed `foundation` type, which keeps `Share` untouched but adds
+  a second family of split/join rules. Blocks step 1c.
+- **Q6. The root `Heap` and the Heap Corp as one type.** Recommended: yes;
+  the root already means "may obtain a block from the system allocator".
+  Alternative: keep the root and name the Corp differently. Blocks step 1f.
 
 ## Log
 
@@ -49,3 +58,12 @@ Order: up to Heap first, then transmute, then threads.
 Raised with RFC 0082 after the owner's decisions L1 to L9 and the RFC
 number. The owner asked that the RFC carry the implementation plan, with
 Heap first, transmute second and threads third.
+
+An adversarial review in a fresh session (2026-12-18) found 22 issues, 9
+high: a Corp's books could see other Corps' blocks; Share creation and the
+start of the books were unstated; `held` counted Shares inside snapshots;
+the birth check looked only at the outer type; Heap's facts were not
+provable outside `std::heap`; `halves`/`whole` had no contracts; `1/2` was
+an expression index; allocation needed a retyping deferred to phase 2; and
+`alloc` dropped chapter 9's allocator shape. The RFC was revised for all of
+them; Q5 and Q6 are new.

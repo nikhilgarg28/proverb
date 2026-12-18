@@ -2,15 +2,17 @@
 //~ spec: heap.grant
 //~ rfc: 0082
 
-use std::heap::{alloc, free, init, Grant};
+use std::heap::{alloc, free, init, Grant, New, Heap};
+use std::perm::Abort;
 
-struct Point { x: u32, y: u32 }
+#[derive(!Discard)]
+struct Token { n: u32 }
 
-fn main() -> u32 {
-    let (a, p, g, b) = alloc<Point>();
-    let g = init(p, g, Point { x: 1, y: 2 });
+fn main() -> u32 needs(Heap, Abort) {
+    let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<Token>();
+    let g = init(p, g, Token { n: 1 });
     free(p, g, b); //~ error[P0312]: cannot prove
     0
 }
 
-//~ if-run: the value in the cell is lost without being dropped or taken
+//~ if-run: the `Token` in the cell, which may not be discarded, is lost with the memory

@@ -2,12 +2,13 @@
 //~ spec: ptr.via
 //~ rfc: 0082
 
-use std::heap::{alloc, free, init, take, Grant};
+use std::heap::{alloc, free, init, take, Grant, New, Heap};
+use std::perm::Abort;
 
 struct Point { x: u32, y: u32 }
 
-fn main() -> u32 {
-    let (a, p, g, b) = alloc<Point>();
+fn main() -> u32 needs(Heap, Abort) {
+    let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<Point>();
     let mut g = init(p, g, Point { x: 1, y: 2 });
     p.via_mut(&mut g).x = 5;                     // a place: written where it is
     let s = p.via(&g).x + p.via(&g).y;

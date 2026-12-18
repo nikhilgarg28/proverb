@@ -1,7 +1,7 @@
 # 82. Proposed: a sequential machine model, Corps, and the Heap (RFC 0082)
 
 **Every rule in this chapter is from
-[RFC 0082](../design/rfcs/0082-machine-model.md), a draft the owner has not
+[RFC 0082](../design/rfcs/0082-machine-model.md), a proposal the owner has not
 decided. None is implemented.** Until it is accepted and built, chapter 9
 stays in force.
 
@@ -12,58 +12,76 @@ uninitialized byte, a data byte, or the `i`-th byte of a pointer. The
 operations are loading and storing a value of a type, copying and moving a
 run of bytes, and `write_bytes`. An operation faults when its block is not
 live, its range leaves the block, its address is not aligned for its type,
-or a load's bytes are not a value of its type. Memory is sequential: one
-thread, no atomics. A checked program never reaches a fault.
+or a load's bytes are not a value of its type. Blocks are born and retired
+only by the environment and the stack. Memory is sequential: one thread, no
+atomics. A checked program never reaches a fault, provided the contracts of
+its trusted declarations are true.
 
 r[mach.value]
 A load or a store moves a whole value. Layout is opaque:
 `size_of<T>()` and `align_of<T>()` are constants of the target, and the
 compiler generates for every type an encoding into abstract bytes and a
-decoding back, with the law that decoding an encoded value gives the
-value. No other fact about a type's bytes is available.
+decoding back. Decoding also takes the logical tags of the unions inside the
+value, and decoding an encoded value with its own tags gives the value. A
+load takes those tags from the permission it is made through. No other fact
+about a type's bytes is available.
 
 r[corp.trait]
 A Corp is a type implementing `foundation::Corp`. It names the charter of
-its stakes and its books: a logical relation between the blocks tagged
-with it and the stakes it has handed out as Shares. A block belongs to one
-Corp, and a Corp's books mention only its own blocks. `reads<C, T>(x, a,
-v)` holds when in every memory that `C`'s books accept with the stake `x`
-and any compatible rest, loading a `T` at `a` does not fault and gives
-`v`; `writes<C, T>(x, a, v, y)` holds when storing `v` at `a` turns
-every such memory into one that `C`'s books accept with `y` and the same
-rest.
+its stakes and its books: a logical relation between the memory of the
+blocks tagged with it, which is all its books can see, and the join of the
+stakes it has handed out. Those stakes are held as Shares at the Corp's own
+asset, which `create` never returns. An implementation proves that its
+books accept the empty memory with the empty stake, that a birth keeps them
+with the born stake added, and that a retire keeps them with that stake
+removed. At a Corp's asset, a Share is created only by a birth, given up
+only by a retire, and otherwise split, joined, or changed by an access the
+books allow or by an exchange that keeps the books for every rest; `update`
+is refused there. `reads<C, T>(x, a, v)` holds when `a` is in a block of
+`C` and, in every memory that `C`'s books accept with `x` joined to some
+rest, loading a `T` at `a` does not fault and gives `v`;
+`writes<C, T>(x, a, v, y)` holds when `a` is in a block of `C` and storing
+`v` at `a` turns every such memory into one that `C`'s books accept with
+`y` and the same rest.
 
 r[place.trait]
 `Place<T, a>` is implemented for a permission that lets its holder read a
 `T` at address `a`, and `PlaceMut<T, a>` for one that lets it write. An
 implementation names its Corp and gives `ready`, `value` and the proof
-`load_ok`, and for `PlaceMut` also `set` and the proof `store_ok`, stated
-against `held<C>(self)`: the join of the stakes of every `Share<C, _>`
-among the permission's fields at any depth, which the compiler computes
-from the type's declaration. An implementation without its proof is
-rejected.
+`load_ok`, and for `PlaceMut` also `set` and the proofs `store_ok`,
+`set_ready` and `set_value`, stated against `stakes<C>(self)`: the join of
+the stakes of the Shares at `C`'s asset that the value owns. The compiler
+computes `stakes` as it computes `Held`: through fields of runtime and
+`Phantom` types and the active variant of an enum, never inside a `Snap`, a
+logical field or a proof field.
 
 r[ptr.via]
-A `Ptr<T>` is never dereferenced by `*`. `p.via(&c)` yields a read-only
-place of type `T` at `p`, and `p.via_mut(&mut c)` an exclusive one, where
-`c`'s type implements `Place<T, a>` or `PlaceMut<T, a>`. Each needs a
-proof that `p.addr === a` and one that `c` is ready, and the yielded place
-holds `c`'s value; when an exclusive place's use ends, `c` holds `set` of
-the value left in it. The place borrows `c` while it is in use.
+A `Ptr<T>` does not implement `Deref`, so `*p` is rejected. `p.via(&c)`
+yields a read-only place of type `T` at `p`, and `p.via_mut(&mut c)` an
+exclusive one, where `c`'s type implements `Place<T, a>` or
+`PlaceMut<T, a>`. Each needs a proof that `p.addr === a` and one that `c`
+is ready, and the yielded place holds `c`'s value; when an exclusive
+place's use ends, `c` holds `set` of the value left in it. The place
+borrows `c` while it is in use.
 
 r[heap.grant]
 `Grant<T, a, f>` from `std::heap` is the right, at fraction `f`, to the cell
 of type `T` at `a`. Its state `slot: Snap<Slot<T>>` is `Slot::Uninit` or
-`Slot::Init(v)`. Every Grant is a `Place<T, a>`, ready when its slot is
-`Init`; a Grant at fraction 1 is a `PlaceMut<T, a>` and a
-`PlaceMut<Slot<T>, a>`. A Grant at fraction 1 splits into two halves that
-agree on the slot and rejoin for the same address. `init` needs a slot that
-is `Uninit` and leaves `Init` of the value; `take` needs `Init` and leaves
-`Uninit`; `free` needs the Grant at fraction 1 with an `Uninit` slot and
-the allocation's `Block`.
+`Slot::Init(v)`; it may be read anywhere and assigned only inside
+`std::heap`. Every Grant is a `Place<T, a>`, ready when its slot is `Init`,
+and a Grant at fraction 1 is a `PlaceMut<T, a>`. A Grant at fraction 1
+splits into two at `HALF` that agree on the slot, and two at `HALF` with
+equal slots rejoin. `init` needs a Grant that is not ready and leaves it
+ready with the value; `take` needs a ready one and leaves it not ready;
+`free` needs the Grant at fraction 1, not ready, with the allocation's
+`Block`. Each of these gives its results' `ready` and `value` as facts.
+Allocation needs the root permission `Heap`, which is the Heap Corp's type.
 
 r[env.birth]
-A trusted declaration that gives a permission whose type is sealed
-(`perm.struct`) is accepted only in the module that declares that type, or
-one of its descendants. The memory such a declaration gives is born into
-the Corp of that permission.
+A trusted declaration whose results or `gives` contain a value of a sealed
+type (`perm.struct`), at any depth that `Held` counts, or that takes one by
+`&mut`, is accepted only in the module that declares that type or one of
+its descendants. When that value owns a Corp's Shares, the declaration's
+memory is born into that Corp with the stake `born`; a declaration that
+takes such Shares by value retires the block and takes back its whole
+`born` stake.

@@ -1,8 +1,10 @@
-//~ question: May a module's trusted C declaration give that module's own sealed permission for memory the C side provides?
+//~ question: May a module's trusted C declaration give that module's own sealed permission, one that owns no Corp's Share, for a device register?
 //~ spec: env.birth
 //~ rfc: 0082
 
-// This file is the module that declares `Reg`, so it may give one.
+// This file is the module that declares `Reg`, so it may give one. `Reg` owns
+// no Share, so no memory is born into a Corp: only this module's own
+// trusted declarations can use the register.
 #[derive(Phantom, !Discard)]
 pub struct Reg<a: Addr> { _seal: () }
 
