@@ -911,7 +911,7 @@ pub fn load_in(
         timings.reuse("elaborated-decl", hits, misses);
         timings.stages.push(serde_json::json!({
             "stage": "elaboration-ready", "ms": 0.0, "jobs": cache.streamed(),
-            "environment_reused": cache.environment_reused()
+            "fresh": cache.early(), "environment_reused": cache.environment_reused()
         }));
     }
     // The language rejects unbounded instantiation even for an

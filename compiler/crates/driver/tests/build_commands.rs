@@ -6656,6 +6656,15 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             expected.push(i != 0 && i < 6);
         }
         assert_eq!(environments, expected, "request {i}");
+        // The leaf has no other paths. Both live targets can elaborate it
+        // on the typing worker on edit and revert, before global admission.
+        for stage in stages.iter().filter(|e| e["stage"] == "elaboration-ready") {
+            assert_eq!(
+                stage["fresh"],
+                usize::from(matches!(i, 2 | 5)),
+                "request {i}"
+            );
+        }
         let prepared = stages
             .iter()
             .filter(|e| e["stage"] == "elaboration-ready")

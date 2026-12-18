@@ -363,3 +363,22 @@ One dump per binary with the same brk warning. Typed export fell 19.4%,
 type checking 2.7% and the whole dump 1.1%. The input favors declarations
 with few distinct paths and types. These numbers do not measure larger
 generic bodies or elapsed time. Export still visits each declaration.
+
+### Elaborating changed leaves on type workers
+
+Run `perf/session.py` with the default 10000 functions, two jobs, one
+warmup and 20 edits per mode. Every measured edit produced the expected
+report. On all 40 edits the production target accepted 9998 previously
+elaborated declarations and one freshly elaborated leaf from the typing
+workers. The test target accepted 10000 prior results and one fresh leaf.
+Both targets validated the complete environment before using the products.
+
+| Mode | First report median (ms) | First report p95 (ms) | Type checking (ms) | Remaining frontend (ms) | Core check (ms) |
+|---|---:|---:|---:|---:|---:|
+| AOT | 478.47 | 796.32 | 256.90 | 58.89 | 21.67 |
+| Jitter | 460.80 | 506.01 | 251.15 | 54.51 | 21.55 |
+
+Stage times are medians of the sum across the two targets. Type checking
+includes early elaboration. This measures where the work ran. It cannot
+isolate a latency benefit from overlapping the single small leaf. The
+remaining full-target work still dominates.

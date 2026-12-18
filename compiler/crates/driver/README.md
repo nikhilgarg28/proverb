@@ -414,8 +414,23 @@ bodies), `erased-instance` (including library instances), `linked-instance`
 the same typed input, including source node numbers, the same elaboration
 environment and a compatible term store. The `elaboration-ready` job
 count is the subset of those hits prepared on type workers and accepted
-after validating the environment. Live targets stream exports even without
-launch requests. Only launch requests activate priority scheduling.
+after validating the environment. The separate `fresh` count measures
+changed runtime bodies elaborated on type workers and accepted by the
+ordered reducer. They count as elaboration misses. Live targets stream
+exports even without launch requests. Only launch requests activate
+priority scheduling.
+
+When a runtime header matches and the function names no other path, its
+type worker can elaborate the new body in a private store based on the
+last environment. Other functions wait for the complete current environment
+before lowering. Both paths use the same elaborator. The reducer accepts
+early work only under the very same environment and ordered declaration
+snapshot, after checking the library prefix and term-store lineage. It
+imports new terms in source order. A different header elsewhere, stale
+snapshot or provisional error sends the body through normal elaboration.
+Only that pass can diagnose a failed speculative job. Core still checks
+the result and execution waits for admission of the complete target.
+
 The same record's `environment_reused` flag says whether the workers
 confirmed the complete ordered input to the client environment. An ordinary
 runtime block can change independently. The type exporter records the
