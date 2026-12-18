@@ -253,7 +253,10 @@ fn original_contract_is_checked_before_building_the_test_entry() {
                 .unwrap()
                 .1;
             let err = proverb_codegen::validate_entry_roots(sig, "a test entry").unwrap_err();
-            assert!(err.contains("may need only root permissions"), "{err}");
+            assert!(
+                err.contains("must have no arguments, logical requirements"),
+                "{err}"
+            );
         },
     )
     .unwrap();
