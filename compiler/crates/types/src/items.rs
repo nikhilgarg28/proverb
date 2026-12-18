@@ -2960,7 +2960,7 @@ fn written_runtime_type(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool 
 }
 
 /// Whether a type node is logical: a proof, or a name of a logical type.
-fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
+pub(crate) fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
     match n.kind() {
         K::ProofType => true,
         K::PathType => {

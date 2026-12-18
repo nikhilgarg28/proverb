@@ -1538,8 +1538,8 @@ fn replay_relocates_a_named_permission_output_with_its_call() {
         let source = format!(
             "use std::lifetime::{{Alive, Lifetime}};
             {extra}
-            fn pass<k: Lifetime>() needs(Alive(k)) gives(Alive(k)) {{}}
-            fn caller<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {{
+            fn pass<k: Lifetime>() needs(Alive<k>) gives(Alive<k>) {{}}
+            fn caller<k: Lifetime>() needs(own: Alive<k>) gives(Alive<k>) {{
                 let _ # returned = pass<k>() # (own);
                 pass<k>() # (returned);
             }}"
